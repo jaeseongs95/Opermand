@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.app.oauth;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
@@ -9,6 +10,7 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -16,9 +18,11 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
 import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
+import io.github.jaeseongs95.opermand.app.audit.AuditFailedException;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.SigningKeyRow;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
 
@@ -171,8 +175,8 @@ public final class OAuthKeyAdminService {
     private void deleteKeyFileSafely(Path keyDir, OAuthKeyId keyId) {
         try {
             keyStore.deleteKeyFileIfExists(keyDir, keyId);
-        } catch (RuntimeException e) {
-            LOG.warn("Failed to delete OAuth signing key file {}: {}", keyId.value(), e.getMessage());
+        } catch (UncheckedIOException | UnsafeStorageException e) {
+            LOG.warn("Failed to delete OAuth signing key file {}", keyId.value(), e);
         }
     }
 
@@ -185,8 +189,8 @@ public final class OAuthKeyAdminService {
                 null,
                 AuditEvent.truncateNote(note)
             ));
-        } catch (RuntimeException e) {
-            LOG.warn("Failed to record OAuth key audit event {} for {}: {}", action, subjectId, e.getMessage());
+        } catch (AuditFailedException | DataAccessException e) {
+            LOG.warn("Failed to record OAuth key audit event {} for {}", action, subjectId, e);
         }
     }
 }

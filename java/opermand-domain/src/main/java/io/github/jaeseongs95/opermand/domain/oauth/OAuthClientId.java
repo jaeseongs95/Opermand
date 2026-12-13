@@ -10,8 +10,13 @@ public record OAuthClientId(String value) {
 
     public OAuthClientId {
         Objects.requireNonNull(value, "value");
-        if (!SHAPE.matcher(value).matches()) {
+        if (!isValid(value)) {
             throw new IllegalArgumentException("OAuth client id must match oc_[A-Za-z0-9_-]{8,45}");
         }
+    }
+
+    /** Returns {@code true} when {@code raw} matches the canonical OAuth client identifier format. */
+    public static boolean isValid(String raw) {
+        return raw != null && SHAPE.matcher(raw).matches();
     }
 }

@@ -47,9 +47,17 @@ class OAuthDomainTest {
     @Test
     void valueIdsValidateFormat() {
         assertThat(new OAuthClientId("oc_abc12345").value()).isEqualTo("oc_abc12345");
+        assertThat(OAuthClientId.isValid("oc_abc12345")).isTrue();
+        assertThat(OAuthClientId.isValid("oc_" + "a".repeat(45))).isTrue();
+        assertThat(OAuthClientId.isValid(null)).isFalse();
+        assertThat(OAuthClientId.isValid("")).isFalse();
+        assertThat(OAuthClientId.isValid("oc_1234567")).isFalse();
+        assertThat(OAuthClientId.isValid("oc_" + "a".repeat(46))).isFalse();
+        assertThat(OAuthClientId.isValid("bad id!")).isFalse();
         assertThat(new OAuthKeyId("ok_2026_01").value()).isEqualTo("ok_2026_01");
         assertThat(OAuthFamilyId.random().value()).isNotBlank();
         assertThat(OAuthAuthCodeId.random().value()).isNotBlank();
+        assertThatThrownBy(() -> new OAuthClientId(null)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new OAuthClientId("bad id!")).isInstanceOf(IllegalArgumentException.class);
     }
 

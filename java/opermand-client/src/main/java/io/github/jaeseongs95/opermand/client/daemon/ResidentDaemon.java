@@ -4,18 +4,15 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -24,6 +21,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.core.task.TaskExecutor;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
@@ -53,6 +52,7 @@ import io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig;
  */
 public final class ResidentDaemon implements Closeable {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ResidentDaemon.class);
     private static final long DEFAULT_BATCH_WAIT_MS = 25_000L;
     private static final long IDLE_POLL_SLEEP_MS = 500L;
     private static final long SIDECAR_HEARTBEAT_TTL_MS = 30_000L;
@@ -203,7 +203,7 @@ public final class ResidentDaemon implements Closeable {
             } catch (RuntimeException ex) {
                 // Isolate per-route failures (e.g. bad token file/reparse point or transient observer crash)
                 // so sibling healthy routes continue polling in the same cycle.
-                Objects.requireNonNull(ex);
+                LOG.warn("Polling route '{}' failed; continuing with remaining routes", entry.getKey(), ex);
             }
         }
     }
@@ -222,6 +222,7 @@ public final class ResidentDaemon implements Closeable {
                     pollOnce(DEFAULT_BATCH_WAIT_MS);
                     backoffMs = 1_000L;
                 } catch (RuntimeException ex) {
+                    LOG.warn("Daemon watch loop iteration failed; backing off {}ms", backoffMs, ex);
                     awaitSignal(backoffMs);
                     backoffMs = Math.min(backoffMs * 2L, 30_000L);
                 }
@@ -429,7 +430,7 @@ public final class ResidentDaemon implements Closeable {
             ));
         } catch (RuntimeException ex) {
             // Best-effort mirror for backward compatibility with older hooks.
-            Objects.requireNonNull(ex);
+            LOG.debug("Best-effort legacy inbox mirror failed for receipt {}", entry.receipt(), ex);
         }
     }
 
@@ -632,7 +633,7 @@ public final class ResidentDaemon implements Closeable {
             fs.writeAtomicFsync(statusFile, jsonMapper.writeValueAsString(record) + "\n");
         } catch (RuntimeException ex) {
             // Non-fatal diagnostic status write; never abort daemon processing.
-            Objects.requireNonNull(ex);
+            LOG.debug("Failed writing diagnostic last-wake status for receipt {}", entry.receipt(), ex);
         }
     }
 
@@ -670,9 +671,14 @@ public final class ResidentDaemon implements Closeable {
     }
 
     private boolean isExpired(DaemonStateStore.WatchEntry w) {
+        String expiresAt = w.expiresAt();
+        if (expiresAt == null || expiresAt.isBlank()) {
+            return false;
+        }
         try {
-            return w.expiresAt() != null && !Instant.parse(w.expiresAt()).isAfter(clock.instant());
-        } catch (RuntimeException ex) {
+            return !Instant.parse(expiresAt).isAfter(clock.instant());
+        } catch (DateTimeParseException ex) {
+            LOG.warn("Ignoring unparseable watch expiry '{}' for watch {}", expiresAt, w.watchId(), ex);
             return false;
         }
     }
@@ -713,15 +719,16 @@ public final class ResidentDaemon implements Closeable {
         }
         executor.execute(() -> {
             try {
-                boolean early = closeDelayLatch.await(15L, java.util.concurrent.TimeUnit.MILLISECONDS);
-                Objects.requireNonNull(Boolean.valueOf(early));
+                if (!closeDelayLatch.await(15L, TimeUnit.MILLISECONDS)) {
+                    LOG.debug("Async shutdown close delay elapsed before explicit close");
+                }
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
             try {
                 close();
             } catch (IOException ex) {
-                Objects.requireNonNull(ex);
+                LOG.warn("Async daemon shutdown close failed", ex);
             }
         });
     }
@@ -738,22 +745,29 @@ public final class ResidentDaemon implements Closeable {
         }
         closed = true;
         try {
-            boolean stopped = watchLoopDone.await(2L, TimeUnit.SECONDS);
-            Objects.requireNonNull(Boolean.valueOf(stopped));
+            if (!watchLoopDone.await(2L, TimeUnit.SECONDS)) {
+                LOG.warn("Daemon watch loop did not terminate within 2s during close");
+            }
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
         }
+        closeResources(ipcServer, store);
+    }
+
+    static void closeResources(Closeable primary, Closeable secondary) throws IOException {
         IOException first = null;
         try {
-            ipcServer.close();
+            primary.close();
         } catch (IOException ex) {
             first = ex;
         }
         try {
-            store.close();
+            secondary.close();
         } catch (IOException ex) {
             if (first == null) {
                 first = ex;
+            } else {
+                first.addSuppressed(ex);
             }
         }
         if (first != null) {

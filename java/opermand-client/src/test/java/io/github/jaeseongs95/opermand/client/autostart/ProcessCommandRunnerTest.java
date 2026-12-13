@@ -3,9 +3,12 @@ package io.github.jaeseongs95.opermand.client.autostart;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -94,5 +97,50 @@ class ProcessCommandRunnerTest {
         );
         assertThat(pid).isPositive();
         ProcessHandle.of(pid).ifPresent(ph -> ph.onExit().orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join());
+    }
+
+    @Test
+    @DisplayName("readBoundedUtf8 and awaitStream propagate stream I/O and execution failures instead of silently returning empty strings")
+    void streamReadersPropagateIoAndExecutionFailures() {
+        InputStream broken = new InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("broken pipe");
+            }
+        };
+        assertThatThrownBy(() -> ProcessCommandRunner.readBoundedUtf8(broken))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasCauseInstanceOf(IOException.class);
+
+        CompletableFuture<String> ioFailed = CompletableFuture.failedFuture(
+            new UncheckedIOException(new IOException("stream io"))
+        );
+        assertThatThrownBy(() -> ProcessCommandRunner.awaitStream(ioFailed, "stdout"))
+            .isInstanceOf(UncheckedIOException.class);
+
+        CompletableFuture<String> otherFailed = CompletableFuture.failedFuture(new IllegalArgumentException("bad"));
+        assertThatThrownBy(() -> ProcessCommandRunner.awaitStream(otherFailed, "stderr"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasCauseInstanceOf(IllegalArgumentException.class);
+
+        CompletableFuture<String> pending = new CompletableFuture<>();
+        Thread.currentThread().interrupt();
+        try {
+            assertThatThrownBy(() -> ProcessCommandRunner.awaitStream(pending, "stdout"))
+                .isInstanceOf(IllegalStateException.class);
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+
+        CompletableFuture<String> hung = new CompletableFuture<>();
+        assertThatThrownBy(() -> ProcessCommandRunner.awaitStream(hung, "stderr", 10L))
+            .isInstanceOf(CommandTimeoutException.class)
+            .hasCauseInstanceOf(java.util.concurrent.TimeoutException.class);
+        assertThat(hung.isCancelled()).isTrue();
+
+        CommandTimeoutException timeoutEx = new CommandTimeoutException("timed out", new IOException("deadline"));
+        assertThat(timeoutEx).isInstanceOf(IllegalStateException.class);
+        assertThat(timeoutEx.getCause()).isInstanceOf(IOException.class);
     }
 }

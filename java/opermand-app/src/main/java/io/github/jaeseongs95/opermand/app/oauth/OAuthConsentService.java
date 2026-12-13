@@ -178,12 +178,7 @@ public final class OAuthConsentService {
     }
 
     private static boolean isValidClientId(String rawClientId) {
-        try {
-            new OAuthClientId(rawClientId);
-            return true;
-        } catch (RuntimeException e) {
-            return false;
-        }
+        return OAuthClientId.isValid(rawClientId);
     }
 
     private boolean matchesConfiguredResource(String requestedResource) {

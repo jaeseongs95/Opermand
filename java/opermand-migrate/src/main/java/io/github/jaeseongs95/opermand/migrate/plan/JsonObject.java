@@ -5,7 +5,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.boot.json.JsonParseException;
 import org.springframework.boot.json.JsonParser;
+
+import tools.jackson.core.JacksonException;
 
 /**
  * A JSON object of a 2.x body, read through the values Boot's {@link JsonParser} gives (maps, lists, strings, numbers, booleans). A key that is absent or null answers null;
@@ -22,8 +25,8 @@ final class JsonObject {
     static JsonObject parse(JsonParser parser, String text) {
         try {
             return new JsonObject(parser.parseMap(text));
-        } catch (RuntimeException e) {
-            throw new RowRejectedException("the body is not a JSON object: " + e.getMessage());
+        } catch (JsonParseException | JacksonException e) {
+            throw new RowRejectedException("the body is not a JSON object: " + e.getMessage(), e);
         }
     }
 

@@ -1,7 +1,9 @@
 package io.github.jaeseongs95.opermand.client.daemon;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -504,6 +506,25 @@ class ResidentDaemonBoundaryTest {
             pool.shutdown();
             assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
+    }
+
+    @Test
+    @DisplayName("ResidentDaemon.closeResources attaches secondary close IOException via addSuppressed when both IPC and store fail")
+    void closeResourcesPreservesSuppressedIoExceptionWhenBothFail() {
+        IOException ipcFailure = new IOException("ipc-close-failed");
+        IOException storeFailure = new IOException("store-close-failed");
+
+        assertThatThrownBy(() -> ResidentDaemon.closeResources(
+            () -> { throw ipcFailure; },
+            () -> { throw storeFailure; }
+        ))
+            .isSameAs(ipcFailure)
+            .satisfies(ex -> assertThat(ex.getSuppressed()).containsExactly(storeFailure));
+
+        assertThatThrownBy(() -> ResidentDaemon.closeResources(
+            () -> { },
+            () -> { throw storeFailure; }
+        )).isSameAs(storeFailure);
     }
 
     private static StandardEnvironment envOf(Map<String, Object> props) {

@@ -52,6 +52,7 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
+import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayloadException;
 import io.github.jaeseongs95.opermand.store.output.OutputFiles.PayloadKind;
 
 /**
@@ -248,9 +249,13 @@ class OutputStoreEdgeCasesTest {
         FormatSpan wrongTotalDigest = new FormatSpan(jsonSpan.offsetBytes(), jsonSpan.sizeBytes(), wrongDigest, jsonSpan.pageDigests());
         assertOutputFailed(() -> store.openFormat(OUT_ID, OutputFormat.JSON, wrongTotalDigest));
 
-        // 5. Corrupted .out file triggers damaged() in openFormat
+        // 5. Corrupted .out file triggers damaged() in openFormat and preserves the corruption cause
         Files.write(files.path(OUT_ID, PayloadKind.OUT), new byte[] {9, 9, 9, 9});
-        assertOutputFailed(() -> store.openFormat(OUT_ID, OutputFormat.JSON, jsonSpan));
+        assertThatThrownBy(() -> store.openFormat(OUT_ID, OutputFormat.JSON, jsonSpan))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> {
+                assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
+                assertThat(e.getCause()).isInstanceOf(CorruptedEncryptedPayloadException.class);
+            });
 
         // 6. Codec IOException in finish, openFormat, and retainedBytes translates to OUTPUT_CAPTURE_FAILED
         ChunkedAeadCodec failingCodec = new ChunkedAeadCodec(keyring, new SecureRandom()) {

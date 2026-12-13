@@ -160,8 +160,28 @@ test('rejects UTF-8 BOM, invalid UTF-8 bytes, replacement char U+FFFD, and disal
         fs.writeFileSync(enPath, Buffer.from([0xFF, 0xFE, 0x80]));
         assert.throws(
             () => assembleReleaseNotes({ rootDir: dir, tag: 'v1.2.4', repo: 'owner/repo' }),
-            /not valid UTF-8/
+            (error) => {
+                assert.ok(error instanceof Error);
+                assert.match(error.message, /not valid UTF-8/);
+                assert.ok(error.cause instanceof TypeError);
+                return true;
+            }
         );
+
+        fs.writeFileSync(enPath, original);
+        const originalDecode = TextDecoder.prototype.decode;
+        const unexpectedError = new RangeError('simulated unexpected decoder failure');
+        TextDecoder.prototype.decode = () => {
+            throw unexpectedError;
+        };
+        try {
+            assert.throws(
+                () => assembleReleaseNotes({ rootDir: dir, tag: 'v1.2.4', repo: 'owner/repo' }),
+                (error) => error === unexpectedError
+            );
+        } finally {
+            TextDecoder.prototype.decode = originalDecode;
+        }
 
         fs.writeFileSync(enPath, original.toString('utf8') + '\uFFFD', 'utf8');
         assert.throws(

@@ -9,6 +9,7 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
@@ -17,6 +18,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
 import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
+import io.github.jaeseongs95.opermand.app.audit.AuditFailedException;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthAccessTokenCodec.AccessTokenIssueRequest;
@@ -638,8 +640,8 @@ public final class OAuthTokenService {
     private void appendAuditSafely(AuditAction action, String subjectId, AuditActorKind actor, String note) {
         try {
             auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(subjectId), actor, null, AuditEvent.truncateNote(note)));
-        } catch (RuntimeException e) {
-            LOG.warn("Failed to append OAuth audit event {} for {}: {}", action, subjectId, e.getMessage());
+        } catch (AuditFailedException | DataAccessException e) {
+            LOG.warn("Failed to append OAuth audit event {} for {}", action, subjectId, e);
         }
     }
 }

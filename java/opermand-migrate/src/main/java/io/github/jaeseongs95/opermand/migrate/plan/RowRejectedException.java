@@ -11,4 +11,8 @@ final class RowRejectedException extends RuntimeException {
     RowRejectedException(String message) {
         super(message);
     }
+
+    RowRejectedException(String message, Throwable cause) {
+        super(message, cause);
+    }
 }

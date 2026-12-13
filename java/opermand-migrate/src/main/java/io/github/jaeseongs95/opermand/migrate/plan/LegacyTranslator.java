@@ -245,7 +245,7 @@ public final class LegacyTranslator {
         try {
             return new RequestKey(key);
         } catch (IllegalArgumentException e) {
-            throw new RowRejectedException("the request key \"" + key + "\" is not a 3.0 request key (16 to 128 characters of A-Z a-z 0-9 _ . : -); keys are never rewritten");
+            throw new RowRejectedException("the request key \"" + key + "\" is not a 3.0 request key (16 to 128 characters of A-Z a-z 0-9 _ . : -); keys are never rewritten", e);
         }
     }
 

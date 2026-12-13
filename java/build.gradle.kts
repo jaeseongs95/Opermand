@@ -85,12 +85,22 @@ val excludedFsTags: Set<String> = run {
         val target = probeDir.resolve("t")
         val link = probeDir.resolve("l")
         java.nio.file.Files.writeString(target, "x")
-        try {
+        supportsLinks = try {
             java.nio.file.Files.createSymbolicLink(link, target)
-            supportsLinks = true
-            java.nio.file.Files.deleteIfExists(link)
-        } catch (_: Exception) {
-            supportsLinks = false
+            true
+        } catch (_: java.io.IOException) {
+            false
+        } catch (_: UnsupportedOperationException) {
+            false
+        } catch (_: SecurityException) {
+            false
+        }
+        if (supportsLinks) {
+            try {
+                java.nio.file.Files.deleteIfExists(link)
+            } catch (_: java.io.IOException) {
+                // Best-effort cleanup; outer finally removes probeDir recursively.
+            }
         }
         if (supportsAcl) {
             val aclDir = java.nio.file.Files.createDirectory(probeDir.resolve("acl"))

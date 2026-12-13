@@ -4,12 +4,16 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
+import java.io.UncheckedIOException;
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.TimeoutException;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -20,6 +24,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
+import io.github.jaeseongs95.opermand.client.autostart.CommandTimeoutException;
 
 class CompletionWakerTest {
 
@@ -181,7 +186,7 @@ class CompletionWakerTest {
 
         // 4. Timeout -> unknown
         CommandRunner timeoutRunner = new CommandRunner() {
-            @Override public CommandResult run(List<String> command) { throw new IllegalStateException("Command timed out after 15s"); }
+            @Override public CommandResult run(List<String> command) { throw new CommandTimeoutException("Command timed out after 15s"); }
             @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 0L; }
         };
         assertThat(new CompletionWaker(pathEnv, JSON, timeoutRunner).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
@@ -208,7 +213,7 @@ class CompletionWakerTest {
         assertThat(new CompletionWaker(agEnv, JSON, fixedRun(new CommandRunner.CommandResult(2, "", "fail")))
             .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_EXIT_NONZERO"));
-        assertThat(new CompletionWaker(agEnv, JSON, throwingRun(new IllegalStateException("Command timed out")))
+        assertThat(new CompletionWaker(agEnv, JSON, throwingRun(new CommandTimeoutException("Command timed out")))
             .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_TIMEOUT"));
         assertThat(new CompletionWaker(agEnv, JSON, throwingRun(new IllegalStateException("io fail")))
@@ -292,6 +297,45 @@ class CompletionWakerTest {
         assertThat(new CompletionWaker(envOf(Map.of("OPERMAND_WAKE_EXECUTABLE", codexExe.toString())), JSON,
             throwingRun(new IllegalStateException((String) null))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_EXEC_FAILED"));
+    }
+
+    @Test
+    @DisplayName("Classifies timeout failures by exception type and cause chain rather than message substring matching")
+    void classifiesTimeoutsByExceptionTypeNotMessageText(@TempDir Path tempDir) throws Exception {
+        Path codexExe = tempDir.resolve("codex.exe");
+        Files.writeString(codexExe, "bin", StandardCharsets.UTF_8);
+        StandardEnvironment codexEnv = envOf(Map.of("OPERMAND_WAKE_EXECUTABLE", codexExe.toString()));
+
+        Path agExe = tempDir.resolve("agentapi.exe");
+        Files.writeString(agExe, "bin", StandardCharsets.UTF_8);
+        StandardEnvironment agEnv = envOf(Map.of(
+            "ANTIGRAVITY_AGENTAPI_EXE", agExe.toString(),
+            "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234",
+            "ANTIGRAVITY_CSRF_TOKEN", "csrf-val"
+        ));
+
+        for (RuntimeException timeoutFailure : List.of(
+            new CommandTimeoutException("child exceeded limit"),
+            new UncheckedIOException(new HttpTimeoutException("http request deadline")),
+            new UncheckedIOException(new SocketTimeoutException("socket read deadline")),
+            new IllegalStateException("wrapped", new TimeoutException("future deadline"))
+        )) {
+            assertThat(new CompletionWaker(codexEnv, JSON, throwingRun(timeoutFailure))
+                .wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+                .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_TIMEOUT"));
+            assertThat(new CompletionWaker(agEnv, JSON, throwingRun(timeoutFailure))
+                .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+                .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_TIMEOUT"));
+        }
+
+        // Unrelated IllegalStateException whose message happens to contain "timed out" must NOT be misclassified.
+        RuntimeException misleadingMessage = new IllegalStateException("path timed out dir");
+        assertThat(new CompletionWaker(codexEnv, JSON, throwingRun(misleadingMessage))
+            .wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_EXEC_FAILED"));
+        assertThat(new CompletionWaker(agEnv, JSON, throwingRun(misleadingMessage))
+            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_EXEC_FAILED"));
     }
 
     private static CommandRunner fixedRun(CommandRunner.CommandResult result) {

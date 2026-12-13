@@ -18,6 +18,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthOwnerIdFormat;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
+import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -189,7 +190,7 @@ public final class OAuthAccessTokenCodec {
             }
             byte[] sigBytes = B64_URL_DEC.decode(parts[2]);
             return new DecodedJwt(header, payload, parts[0] + "." + parts[1], sigBytes);
-        } catch (RuntimeException e) {
+        } catch (JacksonException | IllegalArgumentException e) {
             return null;
         }
     }

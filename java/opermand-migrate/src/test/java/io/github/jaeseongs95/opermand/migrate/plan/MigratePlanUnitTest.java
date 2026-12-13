@@ -41,7 +41,8 @@ class MigratePlanUnitTest {
     void jsonObjectTypeEnforcement() {
         assertThatThrownBy(() -> JsonObject.parse(parser, "not-json"))
             .isInstanceOf(RowRejectedException.class)
-            .hasMessageContaining("not a JSON object");
+            .hasMessageContaining("not a JSON object")
+            .hasCauseInstanceOf(JsonParseException.class);
 
         assertThat(JsonObject.firstOf(null, null)).isNull();
 
@@ -185,7 +186,8 @@ class MigratePlanUnitTest {
 
         assertThatThrownBy(() -> reader.read(JsonObject.parse(parser, "{\"execution\":{\"reason\":\"bogus\"}}"), "completed"))
             .isInstanceOf(RowRejectedException.class)
-            .hasMessageContaining("does not know");
+            .hasMessageContaining("does not know")
+            .hasCauseInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> reader.read(JsonObject.parse(parser, "{\"execution\":{},\"failure\":{\"code\":\"ssh_connect_failed\",\"remoteOutcome\":\"unknown\"}}"), "failed"))
             .isInstanceOf(RowRejectedException.class)
             .hasMessageContaining("failure.stage is missing");
@@ -305,6 +307,13 @@ class MigratePlanUnitTest {
                 + ",\"decision\":{\"decision\":\"execute\"},\"command\":\"ls\"}"));
         assertThat(deniedAfterExecute).isInstanceOf(Translation.Import.class);
         assertThat(((Translation.Import) deniedAfterExecute).plan().finalState()).isEqualTo(OperationState.DENIED);
+
+        // 12. Invalid request key triggers RowRejectedException with IllegalArgumentException cause preserved
+        LegacyRow badKeyRow = new LegacyRow("operations.sqlite", id19, "short",
+            "{\"id\":\"" + id19 + "\",\"kind\":\"command\",\"state\":\"completed\",\"createdAt\":" + t0 + ",\"command\":\"ls\"}", null);
+        assertThat(translator.translate(badKeyRow)).isInstanceOf(Translation.Rejected.class);
+        assertThat(new RowRejectedException("invalid key", new IllegalArgumentException("bad")).getCause())
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     private static String opId(int n) {

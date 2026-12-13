@@ -207,6 +207,39 @@ class DaemonIpcServerBoundaryTest {
         }
     }
 
+    @Test
+    @DisplayName("awaitAcceptBackoff returns true on timeout, false on shutdown signal, and restores interrupt; closeQuietly handles close IOException")
+    void backoffAndCloseQuietlyHandleShutdownInterruptAndCloseFailure() {
+        CountDownLatch openLatch = new CountDownLatch(1);
+        assertThat(DaemonIpcServer.awaitAcceptBackoff(openLatch, 1L)).isTrue();
+
+        openLatch.countDown();
+        assertThat(DaemonIpcServer.awaitAcceptBackoff(openLatch, 1_000L)).isFalse();
+
+        CountDownLatch interruptLatch = new CountDownLatch(1);
+        Thread.currentThread().interrupt();
+        try {
+            assertThat(DaemonIpcServer.awaitAcceptBackoff(interruptLatch, 1_000L)).isFalse();
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+
+        java.nio.channels.Channel failing = new java.nio.channels.Channel() {
+            @Override
+            public boolean isOpen() {
+                return true;
+            }
+
+            @Override
+            public void close() throws IOException {
+                throw new IOException("channel close failure");
+            }
+        };
+        DaemonIpcServer.closeQuietly(failing);
+        DaemonIpcServer.closeQuietly(null);
+    }
+
     private static SocketChannel openConnected(boolean isUnix, SocketAddress addr) throws IOException {
         SocketChannel sc = isUnix ? SocketChannel.open(StandardProtocolFamily.UNIX) : SocketChannel.open();
         sc.connect(addr);

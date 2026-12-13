@@ -143,7 +143,7 @@ final class OutcomeReader {
         try {
             return Enum.valueOf(type, text.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw new RowRejectedException(field + " is \"" + text + "\", which 3.0 does not know");
+            throw new RowRejectedException(field + " is \"" + text + "\", which 3.0 does not know", e);
         }
     }
 }

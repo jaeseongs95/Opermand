@@ -10,6 +10,7 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -33,6 +34,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
@@ -74,6 +77,7 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
  */
 public final class ClientCommand {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ClientCommand.class);
     public static final long MAX_WAIT_TIMEOUT_MS = 86_340_000L;
     public static final long DEFAULT_DAEMON_WAIT_SLICE_MS = 30_000L;
     private static final long DAEMON_STOP_WAIT_TIMEOUT_MS = 5_000L;
@@ -438,7 +442,8 @@ public final class ClientCommand {
                 return null;
             }
             return new WaiterSlot(ch, lock);
-        } catch (IOException | RuntimeException ex) {
+        } catch (IOException | UncheckedIOException | IllegalArgumentException | OverlappingFileLockException ex) {
+            LOG.debug("Unable to acquire waiter slot for host '{}' session '{}'", host, sessionId, ex);
             if (ch != null) {
                 try {
                     ch.close();
@@ -765,10 +770,14 @@ public final class ClientCommand {
     }
 
     private static String readOptionalTokenFile(Path tokenPath) {
+        if (tokenPath == null) {
+            return null;
+        }
         try {
             String content = SHARED_SAFE_FS.readBoundedUtf8File(tokenPath, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
             return content.isEmpty() ? null : content;
-        } catch (RuntimeException ex) {
+        } catch (IllegalArgumentException | UncheckedIOException ex) {
+            LOG.debug("Optional token file '{}' unavailable", tokenPath, ex);
             return null;
         }
     }
@@ -810,7 +819,9 @@ public final class ClientCommand {
                 return CompletionInbox.validateSafePath(source.toPath().toAbsolutePath().normalize());
             }
             return null;
-        } catch (RuntimeException ex) {
+        } catch (IllegalArgumentException | IllegalStateException | UncheckedIOException
+                 | SecurityException | FileSystemNotFoundException ex) {
+            LOG.debug("Unable to resolve client JAR from ApplicationHome", ex);
             return null;
         }
     }
@@ -864,7 +875,8 @@ public final class ClientCommand {
         }
         try {
             return SHARED_SAFE_FS.validateExecutableFile(rawPath.trim());
-        } catch (RuntimeException ex) {
+        } catch (IllegalArgumentException | UncheckedIOException ex) {
+            LOG.debug("Rejected candidate executable path '{}'", rawPath, ex);
             return null;
         }
     }
@@ -1086,7 +1098,7 @@ public final class ClientCommand {
             hookRegistered = true;
         } catch (IllegalStateException shutdownInProgress) {
             stopLatch.countDown();
-            Objects.requireNonNull(shutdownInProgress);
+            LOG.debug("JVM shutdown already in progress while registering shutdown hook", shutdownInProgress);
         }
         try {
             runner.accept(stopLatch);
@@ -1096,7 +1108,7 @@ public final class ClientCommand {
                 try {
                     Runtime.getRuntime().removeShutdownHook(hook);
                 } catch (IllegalStateException shutdownInProgress) {
-                    Objects.requireNonNull(shutdownInProgress);
+                    LOG.debug("JVM shutdown already in progress while removing shutdown hook", shutdownInProgress);
                 }
             }
         }
@@ -1310,7 +1322,8 @@ public final class ClientCommand {
             }
             long parsedVal = parsePidOrNegative(Files.readString(cursorFile, StandardCharsets.UTF_8).trim());
             return Math.max(0L, parsedVal);
-        } catch (IOException | RuntimeException ex) {
+        } catch (IOException | UncheckedIOException | IllegalArgumentException ex) {
+            LOG.debug("Unable to read wait cursor for host '{}' session '{}'", host, sessionId, ex);
             return 0L;
         }
     }
@@ -1319,7 +1332,8 @@ public final class ClientCommand {
         try {
             Path cursorFile = waitCursorFile(inbox, host, sessionId);
             fs.writeAtomicFsync(cursorFile, Long.toString(seq));
-        } catch (RuntimeException ex) {
+        } catch (UncheckedIOException | IllegalArgumentException ex) {
+            LOG.debug("Unable to persist wait cursor for host '{}' session '{}'", host, sessionId, ex);
             writeError("WAIT_CURSOR_WRITE_FAILED", ex.getMessage());
         }
     }
@@ -1578,7 +1592,7 @@ public final class ClientCommand {
                 inbox.ack(host, sessionId, receipt, claim);
             } catch (IllegalArgumentException | IllegalStateException ex) {
                 // Legacy mirror may not contain the entry when daemon-only state was used.
-                Objects.requireNonNull(ex);
+                LOG.debug("Legacy inbox mirror did not contain daemon-acked receipt {}", receipt, ex);
             }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("acked", true);

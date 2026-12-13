@@ -457,7 +457,7 @@ public final class OAuthAdminController {
     private static OAuthClientId parseClientId(String raw) {
         try {
             return new OAuthClientId(raw);
-        } catch (RuntimeException e) {
+        } catch (IllegalArgumentException | NullPointerException e) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
     }
@@ -465,7 +465,7 @@ public final class OAuthAdminController {
     private static OAuthFamilyId parseFamilyId(String raw) {
         try {
             return new OAuthFamilyId(raw);
-        } catch (RuntimeException e) {
+        } catch (IllegalArgumentException | NullPointerException e) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
     }
@@ -473,7 +473,7 @@ public final class OAuthAdminController {
     private static OAuthKeyId parseKeyId(String raw) {
         try {
             return new OAuthKeyId(raw);
-        } catch (RuntimeException e) {
+        } catch (IllegalArgumentException | NullPointerException e) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
     }

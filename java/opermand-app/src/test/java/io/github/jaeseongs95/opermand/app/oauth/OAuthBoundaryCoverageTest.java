@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.app.oauth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -28,6 +30,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
+import io.github.jaeseongs95.opermand.app.audit.AuditFailedException;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.AuthCodeRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow;
@@ -502,7 +505,7 @@ class OAuthBoundaryCoverageTest {
         );
         OAuthServerRuntime runtime = new OAuthServerRuntime(enabledSettings, policyHolder, keyRingHolder, uriPolicy, FIXED_CLOCK, new SecureRandom());
         OAuthServicesFlowTestRepo fullRepo = new OAuthServicesFlowTestRepo();
-        AuditLog throwingAudit = event -> { throw new RuntimeException("audit sink down"); };
+        AuditLog throwingAudit = event -> { throw new AuditFailedException("audit sink down"); };
         OAuthTokenService tokenSvc = new OAuthTokenService(runtime, fullRepo, codec, throwingAudit, noopTxManager());
         OAuthConsentService consentSvc = new OAuthConsentService(runtime, fullRepo, e -> {}, noopTxManager());
 
@@ -645,7 +648,7 @@ class OAuthBoundaryCoverageTest {
             }
             @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId id) {
                 diskKeys.remove(id.value());
-                throw new RuntimeException("simulated delete warning");
+                throw new UncheckedIOException(new IOException("simulated delete warning"));
             }
         };
 

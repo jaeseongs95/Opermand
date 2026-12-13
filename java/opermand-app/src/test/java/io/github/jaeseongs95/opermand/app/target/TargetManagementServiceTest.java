@@ -1437,5 +1437,20 @@ class TargetManagementServiceTest {
                 .extracting(e -> ((TargetManagementException) e).error())
                 .isEqualTo(TargetManagementError.INVALID_CONFIG);
         }
+
+        // 7. Wrapped IllegalArgumentException causes are preserved on TargetManagementException
+        assertThatThrownBy(() -> svc.attach(directAttach(11L, "bad target id!", "h.internal", null, null), "owner"))
+            .isInstanceOfSatisfying(TargetManagementException.class, ex -> {
+                assertThat(ex.error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+                assertThat(ex.getCause()).isInstanceOf(IllegalArgumentException.class);
+            });
+        assertThatThrownBy(() -> svc.attach(new TargetManagementPort.AttachTargetCommand(
+            11L, "badalias", null, TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, "bad alias!", "ex_rw1", null, null, null, null, null, null), "owner"))
+            .isInstanceOfSatisfying(TargetManagementException.class, ex -> {
+                assertThat(ex.error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+                assertThat(ex.getCause()).isInstanceOf(IllegalArgumentException.class);
+            });
     }
 }

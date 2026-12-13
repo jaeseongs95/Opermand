@@ -9,8 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.Locale;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -91,7 +89,10 @@ class OptionsParserAndCommandTest {
             .hasMessageContaining("at least 1");
         assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--unknown-budget=abc"}))
             .isInstanceOf(UsageException.class)
-            .hasMessageContaining("at least 1");
+            .hasMessageContaining("at least 1")
+            .hasCauseInstanceOf(NumberFormatException.class);
+        assertThat(new UsageException("io compare failed", new java.io.IOException("boom")).getCause())
+            .isInstanceOf(java.io.IOException.class);
 
         Path semiTarget = tempDir.resolve("bad;INIT=RUNSCRIPT");
         assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + semiTarget}))

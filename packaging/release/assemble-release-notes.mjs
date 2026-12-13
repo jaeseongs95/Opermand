@@ -227,8 +227,11 @@ function readStrictUtf8File(filePath, label) {
     let decoded;
     try {
         decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
-        throw new Error(`Release note file is not valid UTF-8: ${label}`);
+    } catch (error) {
+        if (error instanceof TypeError) {
+            throw new Error(`Release note file is not valid UTF-8: ${label}`, { cause: error });
+        }
+        throw error;
     }
     if (DISALLOWED_CONTROL_CHAR_PATTERN.test(decoded)) {
         throw new Error(`Release note file contains disallowed control or replacement characters: ${label}`);

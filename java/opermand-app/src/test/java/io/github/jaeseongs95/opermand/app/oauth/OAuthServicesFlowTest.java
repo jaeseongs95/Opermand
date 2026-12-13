@@ -36,6 +36,7 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
 import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
+import io.github.jaeseongs95.opermand.app.audit.AuditFailedException;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthAdminService.RegisteredClient;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService.AuthorizeRequest;
@@ -106,7 +107,7 @@ class OAuthServicesFlowTest {
         failAudit = new AtomicBoolean(false);
         AuditLog auditLog = event -> {
             if (failAudit.get()) {
-                throw new RuntimeException("audit store offline");
+                throw new AuditFailedException("audit store offline");
             }
             auditEvents.add(event);
         };
@@ -785,7 +786,10 @@ class OAuthServicesFlowTest {
         assertThat(saved.get().mcpOAuthEnabled()).isFalse();
 
         assertThatThrownBy(() -> control.updateUrls("http://evil.example/mcp", AUTH_URL, PUBLIC_URL, "owner"))
-            .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL));
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> {
+                assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL);
+                assertThat(e.getCause()).isInstanceOf(IllegalArgumentException.class);
+            });
         assertThat(control.updateUrls(PUBLIC_URL, AUTH_URL, PUBLIC_URL, "owner").changed()).isFalse();
         ChangeResult moved = control.updateUrls("https://mcp2.example/mcp", AUTH_URL, "https://mcp2.example/mcp", "owner");
         assertThat(moved.changed()).isTrue();
@@ -794,7 +798,10 @@ class OAuthServicesFlowTest {
 
         control.updateUrls("", AUTH_URL, "https://mcp2.example/mcp", "owner");
         assertThatThrownBy(() -> control.changeMode(OAuthOperatingMode.ON, "owner"))
-            .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL));
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> {
+                assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL);
+                assertThat(e.getCause()).isInstanceOf(IllegalArgumentException.class);
+            });
         assertThat(settings.mode()).as("a refused switch changes nothing").isEqualTo(OAuthOperatingMode.OFF);
         control.updateUrls("https://mcp2.example/mcp", AUTH_URL, "https://mcp2.example/mcp", "owner");
 
@@ -802,7 +809,10 @@ class OAuthServicesFlowTest {
             throw new IllegalStateException("disk full");
         });
         assertThatThrownBy(() -> failing.changeMode(OAuthOperatingMode.ON, "owner"))
-            .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.PERSIST_FAILED));
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> {
+                assertThat(e.refusal()).isEqualTo(Refusal.PERSIST_FAILED);
+                assertThat(e.getCause()).isInstanceOf(IllegalStateException.class).hasMessage("disk full");
+            });
         assertThat(settings.mode()).isEqualTo(OAuthOperatingMode.OFF);
 
         OAuthControlService memoryOnly = controlService(runtime, bootstrapService, null);
@@ -840,6 +850,30 @@ class OAuthServicesFlowTest {
         assertThatThrownBy(() -> noKeyControl.changeMode(OAuthOperatingMode.ON, "owner"))
             .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.KEY_RING_UNAVAILABLE));
         assertThat(noKeyDir.mode()).isEqualTo(OAuthOperatingMode.OFF);
+
+        // Key-ring bootstrap failure preserves underlying cause on ControlRefusedException
+        OAuthServerSettings brokenKeySettings = new OAuthServerSettings(
+            new OAuthServerSettings.Snapshot(false, false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL), keyDir, false);
+        OAuthServerSettings.KeyRingHolder ring3 = new OAuthServerSettings.KeyRingHolder();
+        OAuthServerRuntime brokenKeyRuntime = new OAuthServerRuntime(brokenKeySettings, policyHolder, ring3, new OAuthUriPolicy(), clock, new SecureRandom());
+        OAuthSigningKeyStore brokenKeyStore = new OAuthSigningKeyStore() {
+            @Override public void ensureSafeDirectory(Path directory) {}
+            @Override public Map<String, LoadedSigningKey> loadAllKeys(Path directory) {
+                throw new IllegalStateException("corrupted key directory");
+            }
+            @Override public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId keyId) {
+                throw new IllegalStateException("unreachable");
+            }
+            @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId keyId) {}
+        };
+        OAuthKeyBootstrapService brokenBootstrap = new OAuthKeyBootstrapService(brokenKeySettings, brokenKeyStore, freshRepo, ring3, txManager, clock, new SecureRandom());
+        OAuthControlService brokenKeyControl = new OAuthControlService(brokenKeyRuntime, freshRepo, brokenBootstrap,
+            new OAuthPruneService(freshRepo, brokenKeySettings, brokenKeyStore, brokenBootstrap, txManager, clock), singleProvider(null), auditEvents::add, txManager);
+        assertThatThrownBy(() -> brokenKeyControl.changeMode(OAuthOperatingMode.ON, "owner"))
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> {
+                assertThat(e.refusal()).isEqualTo(Refusal.KEY_RING_UNAVAILABLE);
+                assertThat(e.getCause()).isInstanceOf(IllegalStateException.class).hasMessage("corrupted key directory");
+            });
     }
 
     @Test

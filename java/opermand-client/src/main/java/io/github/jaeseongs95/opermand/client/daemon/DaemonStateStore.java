@@ -9,11 +9,11 @@ import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -29,6 +29,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.CRC32C;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.core.JacksonException;
@@ -44,6 +46,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class DaemonStateStore implements Closeable {
 
+    private static final Logger LOG = LoggerFactory.getLogger(DaemonStateStore.class);
     private static final int COMPACT_AFTER_WAL_RECORDS = 200;
     private static final int MAX_WAL_RECORD_BYTES = 262_144;
     private static final long ACKED_RETENTION_SECONDS = 7L * 24L * 3600L;
@@ -448,12 +451,15 @@ public final class DaemonStateStore implements Closeable {
                         applyAndPersistLocked(DaemonWalOp.UPSERT_NOTICE, claimed);
                         return Optional.of(claimed);
                     }
-                    if (currentWakeState == WakeState.DISPATCHING && n.wakeAttempts() < MAX_WAKE_ATTEMPTS && n.wakeLeaseUntil() != null) {
+                    if (currentWakeState == WakeState.DISPATCHING
+                        && n.wakeAttempts() < MAX_WAKE_ATTEMPTS
+                        && n.wakeLeaseUntil() != null
+                        && !n.wakeLeaseUntil().isBlank()) {
                         try {
                             long untilMs = Math.max(1L, Instant.parse(n.wakeLeaseUntil()).toEpochMilli() - now.toEpochMilli());
                             nearestExpiryWaitMs = Math.min(nearestExpiryWaitMs, untilMs);
-                        } catch (RuntimeException parseEx) {
-                            Objects.requireNonNull(parseEx);
+                        } catch (DateTimeParseException parseEx) {
+                            LOG.warn("Ignoring malformed wakeLeaseUntil '{}' for receipt {}", n.wakeLeaseUntil(), n.receipt(), parseEx);
                             nearestExpiryWaitMs = Math.min(nearestExpiryWaitMs, 1_000L);
                         }
                     }
@@ -617,6 +623,8 @@ public final class DaemonStateStore implements Closeable {
             } catch (IOException ex) {
                 if (first == null) {
                     first = ex;
+                } else {
+                    first.addSuppressed(ex);
                 }
             }
             try {
@@ -626,6 +634,8 @@ public final class DaemonStateStore implements Closeable {
             } catch (IOException ex) {
                 if (first == null) {
                     first = ex;
+                } else {
+                    first.addSuppressed(ex);
                 }
             }
             if (first != null) {
@@ -888,15 +898,20 @@ public final class DaemonStateStore implements Closeable {
         }
         try {
             return !Instant.parse(leaseUntil).isAfter(now);
-        } catch (RuntimeException ex) {
+        } catch (DateTimeParseException ex) {
+            LOG.warn("Treating malformed wakeLeaseUntil '{}' as expired", leaseUntil, ex);
             return true;
         }
     }
 
     private static Instant parseInstantOrNull(String raw, Instant fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
         try {
             return Instant.parse(raw);
-        } catch (RuntimeException ex) {
+        } catch (DateTimeParseException ex) {
+            LOG.warn("Falling back on unparseable timestamp '{}'", raw, ex);
             return fallback;
         }
     }

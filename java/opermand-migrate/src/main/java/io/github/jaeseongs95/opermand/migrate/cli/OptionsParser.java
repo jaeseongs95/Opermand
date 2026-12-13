@@ -82,7 +82,7 @@ final class OptionsParser {
                 && Files.exists(second, LinkOption.NOFOLLOW_LINKS)
                 && Files.isSameFile(first, second);
         } catch (IOException e) {
-            throw new UsageException("the paths --env-file and --env-out cannot be compared: " + e.getClass().getSimpleName());
+            throw new UsageException("the paths --env-file and --env-out cannot be compared: " + e.getClass().getSimpleName(), e);
         }
     }
 
@@ -123,7 +123,7 @@ final class OptionsParser {
             }
             return value;
         } catch (NumberFormatException e) {
-            throw new UsageException("--unknown-budget is a whole number of at least 1");
+            throw new UsageException("--unknown-budget is a whole number of at least 1", e);
         }
     }
 }

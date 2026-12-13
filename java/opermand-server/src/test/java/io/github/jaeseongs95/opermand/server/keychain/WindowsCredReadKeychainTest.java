@@ -12,6 +12,8 @@ import java.lang.foreign.StructLayout;
 import java.lang.foreign.SymbolLookup;
 import java.lang.foreign.ValueLayout;
 import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
@@ -177,5 +179,51 @@ class WindowsCredReadKeychainTest {
 
         StructLayout winLayout = MemoryLayout.structLayout(ValueLayout.JAVA_INT.withName("GetLastError"));
         assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(winLayout)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("tryCreate and lookup propagate JVM Error instead of swallowing it as null or Unavailable")
+    void propagatesJvmErrorsInsteadOfSwallowing() throws Exception {
+        StructLayout winLayout = MemoryLayout.structLayout(ValueLayout.JAVA_INT.withName("GetLastError"));
+        assertThat(WindowsCredReadKeychain.tryCreate(winLayout, () -> {
+            throw new UnsatisfiedLinkError("missing Advapi32");
+        })).isNull();
+        assertThat(WindowsCredReadKeychain.tryCreate(winLayout, () -> {
+            throw new IllegalArgumentException("library lookup unavailable");
+        })).isNull();
+        assertThatThrownBy(() -> WindowsCredReadKeychain.tryCreate(winLayout, () -> {
+            throw new AssertionError("fatal-vm-check");
+        })).isInstanceOf(AssertionError.class).hasMessage("fatal-vm-check");
+
+        MethodHandle throwingErrorHandle = MethodHandles.lookup().findStatic(
+            WindowsCredReadKeychainTest.class,
+            "throwAssertionErrorOnCredRead",
+            MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, int.class, int.class, MemorySegment.class)
+        );
+        WindowsCredReadKeychain errorKeychain = new WindowsCredReadKeychain(throwingErrorHandle, null);
+        assertThatThrownBy(() -> errorKeychain.lookup("svc", "acct"))
+            .isInstanceOf(AssertionError.class)
+            .hasMessage("simulated-native-error");
+
+        MethodHandle throwingRuntimeHandle = MethodHandles.lookup().findStatic(
+            WindowsCredReadKeychainTest.class,
+            "throwIllegalStateOnCredRead",
+            MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, int.class, int.class, MemorySegment.class)
+        );
+        WindowsCredReadKeychain runtimeFailKeychain = new WindowsCredReadKeychain(throwingRuntimeHandle, null);
+        assertThat(runtimeFailKeychain.lookup("svc", "acct"))
+            .isInstanceOf(KeychainLookupResult.Unavailable.class);
+    }
+
+    private static int throwAssertionErrorOnCredRead(
+        MemorySegment state, MemorySegment target, int type, int flags, MemorySegment outCred
+    ) {
+        throw new AssertionError("simulated-native-error");
+    }
+
+    private static int throwIllegalStateOnCredRead(
+        MemorySegment state, MemorySegment target, int type, int flags, MemorySegment outCred
+    ) {
+        throw new IllegalStateException("simulated-runtime-fault");
     }
 }

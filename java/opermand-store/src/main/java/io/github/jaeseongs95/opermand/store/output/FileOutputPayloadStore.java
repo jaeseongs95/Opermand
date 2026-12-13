@@ -130,7 +130,7 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
         try (FileChannel out = files.openRead(files.path(id, PayloadKind.OUT))) {
             bytes = codec.readRange(out, ChunkedAeadCodec.Scope.OUTPUT_OUT, id.value(), span.offsetBytes(), size);
         } catch (CorruptedEncryptedPayloadException e) {
-            throw damaged(id, format, e.getMessage());
+            throw damaged(id, format, e);
         } catch (IOException e) {
             throw new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED, e);
         }
@@ -273,6 +273,11 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
     private RequestRefusedException damaged(OutputId id, OutputFormat format, String reason) {
         LOG.warn("The {} rendering of the output {} failed verification: {}", format, id.value(), reason);
         return new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
+    }
+
+    private RequestRefusedException damaged(OutputId id, OutputFormat format, Throwable cause) {
+        LOG.warn("The {} rendering of the output {} failed verification", format, id.value(), cause);
+        return new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED, cause);
     }
 
     private RequestRefusedException damaged(OutputId id, String reason) {
