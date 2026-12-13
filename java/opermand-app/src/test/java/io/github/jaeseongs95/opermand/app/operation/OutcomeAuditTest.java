@@ -16,7 +16,6 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
-import io.github.jaeseongs95.opermand.app.audit.AuditAction;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
 import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;

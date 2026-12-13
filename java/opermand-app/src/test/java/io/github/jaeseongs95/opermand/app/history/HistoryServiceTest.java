@@ -20,7 +20,6 @@ import io.github.jaeseongs95.opermand.app.journal.TargetFilter;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.domain.error.HistoryErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
-import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;

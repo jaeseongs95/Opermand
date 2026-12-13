@@ -10,7 +10,6 @@ import io.github.jaeseongs95.opermand.app.remote.ElevationRequest;
 import io.github.jaeseongs95.opermand.app.remote.ElevationResult;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
 import io.github.jaeseongs95.opermand.app.remote.FileAccess;
-import io.github.jaeseongs95.opermand.app.remote.FileDiagnostic;
 import io.github.jaeseongs95.opermand.app.remote.FileMode;
 import io.github.jaeseongs95.opermand.app.remote.FixedRemoteCommand;
 import io.github.jaeseongs95.opermand.app.remote.PathPolicyBinding;

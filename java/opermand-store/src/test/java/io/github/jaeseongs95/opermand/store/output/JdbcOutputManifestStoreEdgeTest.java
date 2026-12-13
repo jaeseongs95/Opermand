@@ -25,7 +25,6 @@ import io.github.jaeseongs95.opermand.app.storage.DiskSpace;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
-import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRow;
 import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRowRepository;
 
 /**

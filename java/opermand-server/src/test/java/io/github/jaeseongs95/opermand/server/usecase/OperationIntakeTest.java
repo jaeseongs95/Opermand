@@ -6,7 +6,6 @@ import static org.awaitility.Awaitility.await;
 
 import java.time.Duration;
 import java.time.Instant;
-import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
@@ -35,7 +34,6 @@ import io.github.jaeseongs95.opermand.domain.operation.Deadline;
 import io.github.jaeseongs95.opermand.domain.operation.NewOperation;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
-import io.github.jaeseongs95.opermand.domain.operation.StartAuthority;
 
 /**
  * How operations enter, are approved, denied, expire and are observed, with the real journal over the embedded H2 database (stage 3 design 8.2 groups G2, G5, G6;

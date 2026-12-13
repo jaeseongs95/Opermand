@@ -48,7 +48,6 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.Reconciliation;
 import io.github.jaeseongs95.opermand.domain.operation.RecordedResult;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
-import io.github.jaeseongs95.opermand.domain.operation.StartAuthority;
 import io.github.jaeseongs95.opermand.store.journal.JdbcExecutionTimelineStore;
 
 /**

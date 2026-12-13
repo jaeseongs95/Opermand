@@ -18,7 +18,6 @@ import io.github.jaeseongs95.opermand.ssh.session.ChannelLease;
 import io.github.jaeseongs95.opermand.ssh.session.ChannelOpening;
 import io.github.jaeseongs95.opermand.ssh.session.TestChannelLeases;
 import io.github.jaeseongs95.opermand.ssh.testkit.AdapterFixture;
-import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;

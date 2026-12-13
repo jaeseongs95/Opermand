@@ -163,7 +163,6 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
-import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.domain.target.TargetDisplayName;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;

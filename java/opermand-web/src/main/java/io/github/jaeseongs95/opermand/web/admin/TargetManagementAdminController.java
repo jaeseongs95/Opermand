@@ -21,7 +21,6 @@ import tools.jackson.databind.JsonNode;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.target.ProfileMode;
 import io.github.jaeseongs95.opermand.app.target.SecretUpdateAction;
-import io.github.jaeseongs95.opermand.app.target.TargetManagementError;
 import io.github.jaeseongs95.opermand.app.target.TargetManagementException;
 import io.github.jaeseongs95.opermand.app.target.TargetManagementPort;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;

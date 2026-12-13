@@ -1,7 +1,7 @@
 {
   "schemaVersion": "1.0.0",
   "kind": "engineering-test-proof",
-  "planDigest": "sha256:491e65b5f7aeb323091fc31e98092495a10e38f4117e3affbc9aa42ed6abcd4b",
+  "planDigest": "sha256:2759be090fdf772a5c14d7425bb4876b6d85115df8a7f2dd4fa1712f7fdcadd0",
   "candidate": {
     "schemaVersion": "1.0.0",
     "kind": "engineering-snapshot",
@@ -33,11 +33,11 @@
       "status": "DEMONSTRATED",
       "red": {
         "path": "native/freerdp-input/proof/red.json",
-        "digest": "sha256:71dcce8a675dc6fab555fe0e7484fa6b01311d0b5431158c2ea034c8da092943"
+        "digest": "sha256:c14e3ddc217cd88002162a384d63f3202b8dc6917802b5721e33d8f23261d8ff"
       },
       "green": {
         "path": "native/freerdp-input/proof/green.json",
-        "digest": "sha256:9d8052c2c6fb4cd05b18098009c542a146c5416cc6376c852ef8ac18e183069a"
+        "digest": "sha256:935a2a72f6d91f8761fad8b53276d492323923c9d8f2d2222443b04c148cfe8e"
       },
       "mutationPaths": [
         "native/freerdp-input/agni.c"

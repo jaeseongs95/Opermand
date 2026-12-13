@@ -234,7 +234,7 @@ final class PortalRules {
 
     /**
      * A-NO-LOCAL-PROCESS (S3-AB-03): a remote command is an SSH channel, never a local process. A-PROCESS has an allow list; this rule keeps every class of opermand-ssh
-     * off that list for good, whatever the list holds (the opermand-desktop classes that start xfreerdp3 and Xvnc are the only reason the list exists).
+     * off that list for good, whatever the list holds (currently only {@code LinuxSecretToolKeychain} for Linux Secret Service access and {@code ProcessCommandRunner} for client autostart).
      */
     static List<ArchRule> noLocalProcess(ModuleTable table) {
         return List.of(ArchRuleDefinition.noClasses().that().resideInAPackage(table.packageOf("ssh") + "..")
