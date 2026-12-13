@@ -763,7 +763,13 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
   await flush();
   assert.ok(calls.includes('POST /api/oauth/keys/k_active_1/force-retire'));
 
-  // 8. Responsive table-wrap + data-label attributes on all 3 OAuth tables and .toast.success styling (never unstyled 'ok')
+  // 8. Responsive table-wrap + data-label attributes on all 3 OAuth tables, standard layout classes, and .toast.success styling
+  assert.ok(root.queryAll(n => n.className === 'section-header').length >= 2, 'OAuth cards must use standard .section-header');
+  assert.ok(root.queryAll(n => n.className === 'grid-two').length >= 3, 'OAuth forms must use standard .grid-two');
+  assert.equal(root.queryAll(n => String(n.className).split(/\s+/).includes('card-header')).length, 0, 'OAuth view must not emit undefined .card-header');
+  assert.equal(root.queryAll(n => String(n.className).split(/\s+/).includes('form-grid')).length, 0, 'OAuth view must not emit undefined .form-grid');
+  const keyActionCells = root.queryAll(n => n.tagName === 'TD' && String(n.className).includes('cell-action-multi'));
+  assert.ok(keyActionCells.length > 0, 'OAuth keys table action cells must use cell-action cell-action-multi');
   const tableWraps = root.queryAll(n => n.className === 'table-wrap');
   assert.equal(tableWraps.length, 3, 'clients, connections, and keys tables must be wrapped in .table-wrap');
   for (const wrap of tableWraps) {

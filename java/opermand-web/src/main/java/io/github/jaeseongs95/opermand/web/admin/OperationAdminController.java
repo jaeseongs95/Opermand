@@ -47,6 +47,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthOwnerIdFormat;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
@@ -344,8 +345,9 @@ public class OperationAdminController {
     /**
      * Metadata-only completion observation ({@code observe=1}, {@code /api/operations/by-key},
      * {@code POST /api/operations/watch}) permits an active owner-issued device token to watch its own
-     * operations as well as owner/MCP-submitted operations by 192-bit ID or exact {@code operationKey},
-     * while keeping other devices' operations strictly isolated.
+     * operations as well as owner, static MCP ({@code mcp:*}), and OAuth 2.1 MCP ({@code oauth:*})
+     * operations by 192-bit ID or exact {@code operationKey}, while keeping full operation payloads
+     * ({@code GET /api/{id}}) and other devices' operations strictly isolated.
      */
     private void requireDeviceObservable(Operation operation, Authentication authentication) {
         if (!isDeviceObservable(operation, authentication)) {
@@ -359,7 +361,9 @@ public class OperationAdminController {
             return true;
         }
         String opOwner = operation.owner().value();
-        return "owner".equals(opOwner) || opOwner.startsWith("mcp:");
+        return "owner".equals(opOwner)
+            || opOwner.startsWith("mcp:")
+            || opOwner.startsWith(OAuthOwnerIdFormat.PREFIX);
     }
 
     private DeferredResult<Envelope<OperationData>> observeAndReverifyAsync(

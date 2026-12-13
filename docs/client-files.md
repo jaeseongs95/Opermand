@@ -51,7 +51,7 @@ Client `upload` performs temporary staging only. It does not take an SSH target 
 
 A Java 25 runtime (JRE/JDK 25) is required. It uses existing owner/agent authentication tokens and never automatically runs login or installation.
 
-You must use valid credentials matching the administrator HTTPS origin's authentication (`token` or `oidc` owner/device token). `--origin` is the administrator site's origin, and the device token is supplied via `--token-file`, `--token-stdin`, `OPERMAND_DEVICE_TOKEN`, or `BRIDGE_DEVICE_TOKEN` (passing tokens via CLI arguments is rejected).
+You must use valid credentials matching the administrator HTTPS origin's authentication (`token` or `oidc` owner/device token). `--origin` is the administrator site's origin, and the device token is supplied via `--token-file`, `--token-stdin`, `OPERMAND_DEVICE_TOKEN`, or `BRIDGE_DEVICE_TOKEN` (passing tokens via CLI arguments is rejected). Active owner-issued device tokens may observe metadata-only completion status (`observe=1`, `/api/operations/by-key`, `POST /api/operations/watch`) for their own operations as well as owner, static MCP (`mcp:*`), and OAuth 2.1 MCP (`oauth:*`) operations by 192-bit ID or exact `operationKey`; full operation payloads (`GET /api/{id}`) and other devices' operations remain isolated.
 
 ```powershell
 $clientJar = 'C:/tools/opermand-client.jar'

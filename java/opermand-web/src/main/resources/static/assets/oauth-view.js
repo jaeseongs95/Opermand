@@ -222,7 +222,7 @@ function buildPolicyForm(ctx, policy) {
   };
 
   return el('form', { onSubmit: handleSubmit },
-    el('div', { className: 'form-grid' },
+    el('div', { className: 'grid-two' },
       fieldRow(t('envKey_BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS_label'), accessInput, '60..86400s'),
       fieldRow(t('envKey_BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS_label'), refreshInput, '300..31536000s'),
       fieldRow(t('envKey_BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS_label'), authCodeInput, '30..600s'),
@@ -238,7 +238,7 @@ function buildPolicyForm(ctx, policy) {
 
 function buildStatusAndPolicyCard(ctx, policy) {
   return el('section', { className: 'card' },
-    el('div', { className: 'card-header' },
+    el('div', { className: 'section-header' },
       el('h2', { textContent: t('oauthPolicyTitle') }),
       el('div', { className: 'inline-controls' },
         makeStatusPill(policy.mcpOAuthEnabled ? 'active' : 'inactive', `MCP OAuth: ${policy.mcpOAuthEnabled ? 'ON' : 'OFF'}`),
@@ -348,7 +348,7 @@ function buildUrlForm(ctx, control) {
   };
   return el('form', { onSubmit: handleSubmit, 'data-oauth-control': 'urls' },
     el('p', { className: 'muted', textContent: control.urlsEditable ? t('oauthControlUrlsHint') : t('oauthControlUrlsLockedHint') }),
-    el('div', { className: 'form-grid' },
+    el('div', { className: 'grid-two' },
       fieldRow(t('oauthControlPublicUrl'), publicInput, 'BRIDGE_OAUTH_PUBLIC_URL'),
       fieldRow(t('oauthControlAuthorizationUrl'), authInput, 'BRIDGE_OAUTH_AUTHORIZATION_URL'),
       fieldRow(t('oauthControlResourceUrl'), resourceInput, 'BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL')
@@ -436,7 +436,7 @@ function buildControlCard(ctx, control) {
   if (!control.persistenceAvailable) notices.push(alertBox('info', t('oauthControlMemoryOnlyNotice')));
   if (!control.keyDirectoryConfigured) notices.push(alertBox('warn', t('oauthControlNoKeyDirNotice')));
   return el('section', { className: 'card', 'data-oauth-section': 'control' },
-    el('div', { className: 'card-header' },
+    el('div', { className: 'section-header' },
       el('h2', { textContent: t('oauthControlTitle') }),
       makeStatusPill(modeToPillState(control.mode), t(`oauthMode_${control.mode}`))
     ),
@@ -505,7 +505,7 @@ function buildClientCreateForm(ctx) {
       });
     },
   },
-  el('div', { className: 'form-grid' },
+  el('div', { className: 'grid-two' },
     fieldRow(t('oauthClientName'), nameInput),
     fieldRow(t('oauthRedirectUris'), redirectInput),
     fieldRow(t('oauthAuthMethod'), authSelect)
@@ -635,7 +635,9 @@ function buildKeysCard(ctx, keys) {
             el('td', { 'data-label': 'kid' }, el('code', { textContent: k.keyId })),
             el('td', { 'data-label': t('status') }, makeStatusPill(keyStateToPillState(k.state), k.state)),
             el('td', { 'data-label': t('createdAt'), textContent: formatTime(k.createdAt) }),
-            el('td', { 'data-label': t('actions'), className: 'cell-action inline-controls' }, ...buildKeyActions(ctx, k))
+            el('td', { 'data-label': t('actions'), className: 'cell-action cell-action-multi' },
+              el('div', { className: 'actions inline-controls' }, ...buildKeyActions(ctx, k))
+            )
           ))
         )
       )

@@ -2009,3 +2009,45 @@ tbody tr:hover {
   font-size: 1.4em;
   overflow-wrap: anywhere;
 }
+
+.field-label {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.kv-list {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) minmax(0, 1fr);
+  gap: 8px 14px;
+  margin: 0 0 14px;
+  align-items: baseline;
+}
+
+.kv-list dt {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.kv-list dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 720px) {
+  .kv-list {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+
+  .kv-list dd {
+    margin-bottom: 8px;
+  }
+}
