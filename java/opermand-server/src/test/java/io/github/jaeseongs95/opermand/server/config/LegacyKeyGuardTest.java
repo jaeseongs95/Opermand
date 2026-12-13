@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.nio.file.Path;
 import java.util.Map;
 
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -92,6 +93,19 @@ class LegacyKeyGuardTest {
             assertThatThrownBy(() -> guard.applyDefaultDataSource(badEnv))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("delimiter or control character");
+        }
+
+        for (String uncOrDeviceDir : new String[] {
+            "\\\\evil.example\\share\\data",
+            "//evil.example/share/data",
+            "\\/evil.example/share/data",
+            "C:relative-data",
+            "CON "
+        }) {
+            StandardEnvironment unsafeEnv = cleanEnvironment(Map.of("bridge.data.dir", uncOrDeviceDir));
+            assertThatThrownBy(() -> guard.applyDefaultDataSource(unsafeEnv))
+                .isInstanceOf(UnsafeStorageException.class)
+                .hasMessageContaining("UNC network share");
         }
     }
 

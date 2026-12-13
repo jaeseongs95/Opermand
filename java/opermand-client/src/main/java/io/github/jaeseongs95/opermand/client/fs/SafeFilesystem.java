@@ -39,7 +39,7 @@ public final class SafeFilesystem {
     public static final int MAX_TOKEN_FILE_BYTES = 65_536;
     private static final int ATOMIC_MOVE_MAX_ATTEMPTS = 5;
     private static final long ATOMIC_MOVE_RETRY_BASE_MS = 25L;
-    private static final Pattern RESERVED_WINDOWS_NAME = Pattern.compile("^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?$");
+    private static final Pattern RESERVED_WINDOWS_NAME = Pattern.compile("^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])[ ]*(?:\\..*)?$");
     private static final Pattern DRIVE_RELATIVE_PATH = Pattern.compile("^[A-Za-z]:(?![\\\\/]).*");
     private static final Pattern FORBIDDEN_SCRIPT_EXT = Pattern.compile(
         ".*\\.(?:cmd|bat|ps1|vbs|js|wsf|hta|com|scr)$",
@@ -76,9 +76,6 @@ public final class SafeFilesystem {
             String segment = path.getName(i).toString();
             if ("..".equals(segment) || (".".equals(segment) && raw.contains(".."))) {
                 throw new IllegalArgumentException("Relative parent traversal is forbidden in path: " + raw);
-            }
-            if (RESERVED_WINDOWS_NAME.matcher(segment).matches()) {
-                throw new IllegalArgumentException("Reserved Windows device name is forbidden in path: " + segment);
             }
         }
         Path normalized = path.toAbsolutePath().normalize();
@@ -136,6 +133,25 @@ public final class SafeFilesystem {
         }
         if (DRIVE_RELATIVE_PATH.matcher(raw).matches()) {
             throw new IllegalArgumentException("Windows drive-relative paths are forbidden: " + raw);
+        }
+        rejectReservedWindowsSegments(raw);
+    }
+
+    private static void rejectReservedWindowsSegments(String raw) {
+        int start = 0;
+        int len = raw.length();
+        while (start < len) {
+            int sep = start;
+            while (sep < len && raw.charAt(sep) != '\\' && raw.charAt(sep) != '/') {
+                sep++;
+            }
+            if (sep > start) {
+                String segment = raw.substring(start, sep);
+                if (RESERVED_WINDOWS_NAME.matcher(segment).matches()) {
+                    throw new IllegalArgumentException("Reserved Windows device name is forbidden in path: " + segment);
+                }
+            }
+            start = sep + 1;
         }
     }
 

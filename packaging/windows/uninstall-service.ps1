@@ -42,9 +42,14 @@ function Resolve-SafeLocalPath {
         throw "$Label must be a rooted drive-letter path (for example C:\...): $InputPath"
     }
 
-    $segments = ($trimmed.Substring(3)) -split '[\\/]'
+    $remainder = $trimmed.Substring(3)
+    if ($remainder.Contains(':')) {
+        throw "$Label must not contain ':' (NTFS alternate data stream): $InputPath"
+    }
+    $segments = $remainder -split '[\\/]'
     foreach ($seg in $segments) {
-        if ($seg -match '^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$') {
+        $normalizedSeg = $seg.TrimEnd(' ', '.')
+        if ($normalizedSeg -match '^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])[ ]*(?:\..*)?$') {
             throw "$Label contains a reserved Windows device name: $seg"
         }
     }

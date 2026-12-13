@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.migrate.cli;
 
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -33,7 +34,7 @@ public record MigrateOptions(Path source, Path target, boolean dryRun, int unkno
 
     /** True when the embedded store already exists; a data source named on the command line is taken to exist. */
     boolean storeExists() {
-        return customDatabase || Files.exists(target.resolve(STORE_NAME + ".mv.db"));
+        return customDatabase || Files.exists(target.resolve(STORE_NAME + ".mv.db"), LinkOption.NOFOLLOW_LINKS);
     }
 
     /**

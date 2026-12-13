@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.server.health;
 
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.sql.Connection;
 import java.util.Objects;
@@ -46,7 +47,7 @@ public class StorageHealthIndicator implements HealthIndicator {
     private boolean isDataDirectoryWritable() {
         Path artifacts = storageSettings.artifactsFolder();
         Path dataDir = artifacts.getParent() != null ? artifacts.getParent() : artifacts;
-        return Files.isDirectory(dataDir) && Files.isWritable(dataDir);
+        return Files.isDirectory(dataDir, LinkOption.NOFOLLOW_LINKS) && Files.isWritable(dataDir);
     }
 
     private boolean isDatabaseReachable() {

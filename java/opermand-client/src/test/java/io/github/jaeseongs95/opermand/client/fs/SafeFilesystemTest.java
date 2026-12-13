@@ -106,13 +106,19 @@ class SafeFilesystemTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"CON", "prn", "Aux", "NUL", "COM1", "COM9", "LPT1", "LPT9", "con.txt", "nul.log"})
-    @DisplayName("validateSafePath rejects reserved Windows device names")
+    @ValueSource(strings = {"CON", "prn", "Aux", "NUL", "COM1", "COM9", "LPT1", "LPT9", "con.txt", "nul.log", "CON ", "NUL.", "COM1 .txt", "LPT9  "})
+    @DisplayName("validateSafePath rejects reserved Windows device names including trailing spaces and dots")
     void validateSafePathRejectsReservedDeviceNames(String reservedName, @TempDir Path tempDir) {
-        Path candidate = tempDir.resolve(reservedName);
-        assertThatThrownBy(() -> fs.validateSafePath(candidate))
+        String rawCandidate = tempDir + "/" + reservedName + "/child.txt";
+        assertThatThrownBy(() -> fs.validateSafePath(rawCandidate))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Reserved Windows device name");
+        if (!reservedName.endsWith(" ")) {
+            Path pathCandidate = tempDir.resolve(reservedName);
+            assertThatThrownBy(() -> fs.validateSafePath(pathCandidate))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Reserved Windows device name");
+        }
     }
 
     @ParameterizedTest
