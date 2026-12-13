@@ -2,9 +2,7 @@
 """TEST-only artifact packaging regression; never compiles or installs FreeRDP."""
 import importlib.util
 import json
-import os
 from pathlib import Path
-import subprocess
 import tarfile
 import tempfile
 import unittest
@@ -36,7 +34,10 @@ class BundleModes(unittest.TestCase):
             self.assertEqual(entries['runtime/bin/xfreerdp3'].mode, 0o755)
             self.assertEqual(entries['runtime/manifest.json'].mode, 0o644)
             self.assertTrue(all(not item.mode & 0o022 for item in entries.values()))
-            if os.name != 'nt':
+            probe = base / '.posix-mode-probe'
+            probe.write_text('')
+            probe.chmod(0o700)
+            if (probe.stat().st_mode & 0o077) == 0:
                 self.assertEqual((source/'overlay').stat().st_mode & 0o777, 0o775)
 
     def test_symlink_is_rejected_instead_of_followed(self):
@@ -45,13 +46,14 @@ class BundleModes(unittest.TestCase):
             runtime, source = base/'runtime', base/'source'
             runtime.mkdir(); source.mkdir()
             (runtime/'manifest.json').write_text('{"files":[]}')
-            if os.name == 'nt':
+            (source/'target').write_text('public fixture')
+            try:
+                (source/'link').symlink_to('target')
+            except OSError:
+                import _winapi
                 real_dir = base/'real-target'
                 real_dir.mkdir()
-                subprocess.run(['cmd.exe', '/c', 'mklink', '/J', str(source/'link'), str(real_dir)], check=True, capture_output=True)
-            else:
-                (source/'target').write_text('public fixture')
-                (source/'link').symlink_to('target')
+                _winapi.CreateJunction(str(real_dir), str(source/'link'))
             with self.assertRaisesRegex(RuntimeError, 'non-regular entry'):
                 builder.write_bundle(base/'bundle.tgz', runtime, source)
 

@@ -236,8 +236,8 @@ test('refuses symlink and Windows NTFS junction escapes including existing subdi
             'utf8'
         );
 
-        const linkType = process.platform === 'win32' ? 'junction' : 'dir';
-        fs.symlinkSync(outside, path.join(repo, 'docs', 'releases'), linkType);
+        // Node.js fs.symlinkSync ignores 'junction' on POSIX (creating a normal symlink) and creates an unprivileged NTFS junction on Windows.
+        fs.symlinkSync(outside, path.join(repo, 'docs', 'releases'), 'junction');
 
         assert.throws(
             () => assembleReleaseNotes({ rootDir: repo, tag: 'v2.0.0', repo: 'owner/repo' }),
@@ -246,7 +246,7 @@ test('refuses symlink and Windows NTFS junction escapes including existing subdi
 
         // Output escape through junction -> non-existent nested dir
         const outJunction = path.join(dir, 'out-link');
-        fs.symlinkSync(outside, outJunction, linkType);
+        fs.symlinkSync(outside, outJunction, 'junction');
         assert.throws(
             () => writeOutputFileSafely(path.join(outJunction, 'nested', 'notes.md'), 'hello\n'),
             /Refusing unsafe output ancestor/
@@ -268,7 +268,7 @@ test('refuses symlink and Windows NTFS junction escapes including existing subdi
             /Refusing to overwrite symlink or non-regular output target/
         );
         const existingJunctionOut = path.join(dir, 'existing-junction-target');
-        fs.symlinkSync(outside, existingJunctionOut, linkType);
+        fs.symlinkSync(outside, existingJunctionOut, 'junction');
         assert.throws(
             () => writeOutputFileSafely(existingJunctionOut, 'hello\n'),
             /Refusing to overwrite symlink or non-regular output target/
@@ -283,7 +283,7 @@ test('refuses symlink and Windows NTFS junction escapes including existing subdi
             fs.symlinkSync(outsideFile, symlinkOut, 'file');
             createdFileSymlink = true;
         } catch (error) {
-            if (process.platform !== 'win32' || (error && error.code !== 'EPERM')) {
+            if (!error || error.code !== 'EPERM') {
                 throw error;
             }
         }

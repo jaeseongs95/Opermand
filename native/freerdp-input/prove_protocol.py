@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 FILES=['native/freerdp-input/agni.c','native/freerdp-input/agni.h','native/freerdp-input/test_agni.c']
-ARGV=['sh','-c','./protocol-test; result=$?; exit "$result"']
+ARGV=['./protocol-test']
 
 def hashed(data):
     return 'sha256:'+hashlib.sha256(data).hexdigest()
@@ -60,7 +60,7 @@ def main():
             'snapshot':before,'afterDigest':after['digest'],'startedAt':started,'finishedAt':finished,
             'status':'PASS' if r.returncode==0 else 'FAIL','exitCode':r.returncode,'signal':None,
             'stdout':r.stdout,'stderr':r.stderr,'stdoutDigest':hashed(r.stdout.encode()),
-            'stderrDigest':hashed(r.stderr.encode()),'timeoutMs':30000,'executable':'sh',
+            'stderrDigest':hashed(r.stderr.encode()),'timeoutMs':30000,'executable':'./protocol-test',
             'nodeVersion':'native-C11-GCC13','platform':'linux',
             'environmentNote':'TEST Ubuntu24.04 pinned Docker, ASan+UBSan, CPU1 RAM2GiB'})
         (out/(label+'.json')).write_text(json.dumps(receipt,ensure_ascii=False,indent=2)+'\n')
