@@ -264,6 +264,16 @@ class OAuthServicesFlowTest {
         assertThat(keyRingHolder.current().activeKey()).isPresent();
         failAudit.set(false);
 
+        // Long actor (>512 chars) truncates audit note cleanly instead of failing AuditEvent construction
+        OAuthKeyId thirdKeyId = keyRingHolder.current().activeKey().orElseThrow().keyId();
+        String longActor = "owner-" + "x".repeat(600);
+        int auditsBefore = auditEvents.size();
+        keyAdminService.retireKey(thirdKeyId, longActor);
+        assertThat(auditEvents).hasSize(auditsBefore + 1);
+        AuditEvent lastKeyAudit = auditEvents.getLast();
+        assertThat(lastKeyAudit.action()).isEqualTo(AuditAction.OAUTH_KEY_RETIRED);
+        assertThat(lastKeyAudit.note().length()).isLessThanOrEqualTo(AuditEvent.MAX_NOTE_CHARS);
+
         // Runtime policy update delegates to persistence + holder + audit
         OAuthRuntimePolicy updatedPolicy = new OAuthRuntimePolicy(
             Duration.ofSeconds(600), Duration.ofSeconds(7200), Duration.ofSeconds(60),

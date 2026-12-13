@@ -84,7 +84,7 @@ import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthAuthorizeController;
 import io.github.jaeseongs95.opermand.web.mcp.oauth.OAuthMetadataController;
 import io.github.jaeseongs95.opermand.web.mcp.oauth.OAuthTokenController;
 import io.github.jaeseongs95.opermand.web.presentation.AdminExceptionHandler;
-import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
@@ -445,11 +445,17 @@ class OAuthControllersMockMvcTest {
             .andExpect(status().isUnauthorized())
             .andExpect(jsonPath("$.error").value("invalid_client"));
 
-        // 10. Authenticated revoke returns 200
+        // 10. Authenticated revoke returns 200 (including malformed JSON-null JWT token per RFC 7009)
         mockMvc.perform(post("/oauth/revoke")
                 .header(HttpHeaders.AUTHORIZATION, basicAuth)
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .param("token", refreshToken))
+            .andExpect(status().isOk());
+
+        mockMvc.perform(post("/oauth/revoke")
+                .header(HttpHeaders.AUTHORIZATION, basicAuth)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("token", "bnVsbA.bnVsbA.AAAA"))
             .andExpect(status().isOk());
 
         // 10b. Malformed DCR bodies & malformed Basic auth on /oauth/revoke

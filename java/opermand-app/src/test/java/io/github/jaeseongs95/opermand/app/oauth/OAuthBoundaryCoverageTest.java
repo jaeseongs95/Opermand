@@ -377,8 +377,11 @@ class OAuthBoundaryCoverageTest {
         String iss = "https://mcp.example";
         String aud = "https://mcp.example/mcp";
 
-        // Malformed JWT inputs
-        for (String bad : java.util.Arrays.asList(null, "   ", "x".repeat(8200), "only.two", ".b.c", "a..c", "a.b.", "%%%bad%%%.%%%bad%%%.%%%bad%%%")) {
+        // Malformed JWT inputs including base64url("null") JSON null header/payload segments
+        for (String bad : java.util.Arrays.asList(
+            null, "   ", "x".repeat(8200), "only.two", ".b.c", "a..c", "a.b.", "%%%bad%%%.%%%bad%%%.%%%bad%%%",
+            "bnVsbA.bnVsbA.AAAA", "bnVsbA.e30.AAAA", "e30.bnVsbA.AAAA"
+        )) {
             var res = codec.verify(bad, ring, iss, aud, T0, true);
             assertThat(res).isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("malformed_jwt"));
         }

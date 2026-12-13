@@ -178,7 +178,13 @@ public final class OAuthKeyAdminService {
 
     private void appendAuditSafely(AuditAction action, String subjectId, String note) {
         try {
-            auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(subjectId), AuditActorKind.OWNER, null, note));
+            auditLog.append(new AuditEvent(
+                action,
+                new AuditSubject.OAuthSubject(subjectId),
+                AuditActorKind.OWNER,
+                null,
+                AuditEvent.truncateNote(note)
+            ));
         } catch (RuntimeException e) {
             LOG.warn("Failed to record OAuth key audit event {} for {}: {}", action, subjectId, e.getMessage());
         }
