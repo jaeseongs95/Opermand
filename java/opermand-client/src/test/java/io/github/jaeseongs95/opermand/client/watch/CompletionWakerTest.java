@@ -124,10 +124,9 @@ class CompletionWakerTest {
     @Test
     @DisplayName("Wakes idle Codex thread via explicit executable, managed root, or PATH and classifies failures")
     void wakesCodexAcrossLaunchersAndClassifiesFailures(@TempDir Path tempDir) throws Exception {
-        boolean isWin = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
         Path binDir = tempDir.resolve("bin");
         Files.createDirectories(binDir);
-        Path codexBin = binDir.resolve(isWin ? "codex.exe" : "codex");
+        Path codexBin = binDir.resolve("codex");
         Files.writeString(codexBin, "bin", StandardCharsets.UTF_8);
 
         List<List<String>> calls = new ArrayList<>();
@@ -153,7 +152,7 @@ class CompletionWakerTest {
         Files.createDirectories(managedRoot.resolve("bin"));
         Path codexJs = managedRoot.resolve("bin").resolve("codex.js");
         Files.writeString(codexJs, "console.log('ok')", StandardCharsets.UTF_8);
-        Path nodeBin = binDir.resolve(isWin ? "node.exe" : "node");
+        Path nodeBin = binDir.resolve("node");
         Files.writeString(nodeBin, "bin", StandardCharsets.UTF_8);
         calls.clear();
         StandardEnvironment managedEnv = envOf(Map.of(

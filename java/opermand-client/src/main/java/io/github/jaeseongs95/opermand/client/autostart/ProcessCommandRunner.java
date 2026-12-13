@@ -1,7 +1,6 @@
 package io.github.jaeseongs95.opermand.client.autostart;
 
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -135,7 +134,9 @@ public final class ProcessCommandRunner implements CommandRunner {
             ProcessBuilder pb = new ProcessBuilder(command);
             scrubEnvironment(pb.environment(), preserveEnvKeys);
             pb.directory(workingDirectory.toFile());
-            pb.redirectInput(ProcessBuilder.Redirect.from(nullDevice()));
+            pb.redirectInput(ProcessBuilder.Redirect.from(
+                Objects.requireNonNull(ProcessBuilder.Redirect.DISCARD.file(), "ProcessBuilder.Redirect.DISCARD.file()")
+            ));
             pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
             pb.redirectError(ProcessBuilder.Redirect.DISCARD);
             return pb.start().pid();
@@ -189,9 +190,5 @@ public final class ProcessCommandRunner implements CommandRunner {
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("opermand-proc-");
         exec.setVirtualThreads(true);
         return exec;
-    }
-
-    private static File nullDevice() {
-        return new File("/dev/null").exists() ? new File("/dev/null") : new File("NUL");
     }
 }

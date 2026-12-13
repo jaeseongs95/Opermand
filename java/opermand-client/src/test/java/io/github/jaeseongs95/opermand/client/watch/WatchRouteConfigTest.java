@@ -635,29 +635,13 @@ class WatchRouteConfigTest {
         Files.writeString(realCf, "cf-bin", StandardCharsets.UTF_8);
         Files.writeString(realCfg, "{\"version\":1,\"routes\":[{\"name\":\"r\",\"origin\":\"https://a.example.test\"}]}", StandardCharsets.UTF_8);
 
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
-        Path linkCfg;
-        Path linkTok;
-        Path linkCf;
-        Path cleanupLink = null;
-        if (isWindows) {
-            Path junctionDir = tempDir.resolve("junction-dir");
-            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), realDir.toString())
-                .redirectErrorStream(true)
-                .start();
-            assertThat(proc.waitFor()).as("Windows NTFS junction creation via mklink /J must succeed without admin").isZero();
-            cleanupLink = junctionDir;
-            linkCfg = junctionDir.resolve("real-watch.json");
-            linkTok = junctionDir.resolve("real.tok");
-            linkCf = junctionDir.resolve("real-cf");
-        } else {
-            linkCfg = tempDir.resolve("link-watch.json");
-            linkTok = tempDir.resolve("link.tok");
-            linkCf = tempDir.resolve("link-cf");
-            Files.createSymbolicLink(linkCfg, realCfg);
-            Files.createSymbolicLink(linkTok, realTok);
-            Files.createSymbolicLink(linkCf, realCf);
-        }
+        Path linkDir = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(
+            tempDir.resolve("linked-dir"), realDir
+        );
+        Path cleanupLink = linkDir;
+        Path linkCfg = linkDir.resolve("real-watch.json");
+        Path linkTok = linkDir.resolve("real.tok");
+        Path linkCf = linkDir.resolve("real-cf");
 
         try {
             assertThatThrownBy(() -> WatchRouteConfig.load(linkCfg, JSON))

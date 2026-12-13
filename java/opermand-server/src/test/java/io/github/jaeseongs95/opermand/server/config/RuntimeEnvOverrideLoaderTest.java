@@ -324,12 +324,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(bound.oauth().enabled()).isFalse();
     }
 
-    private static void grantEveryoneReadAcl(Path file) throws IOException, InterruptedException {
-        Process p = new ProcessBuilder("icacls.exe", file.toAbsolutePath().toString(), "/grant", "*S-1-1-0:R")
-            .redirectErrorStream(true)
-            .start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).as("icacls grant *S-1-1-0:R output: %s", out).isZero();
+    private static void grantEveryoneReadAcl(Path file) throws IOException {
+        io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.widenFileReadPermission(file);
     }
 }

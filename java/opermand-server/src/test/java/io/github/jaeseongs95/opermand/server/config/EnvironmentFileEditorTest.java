@@ -335,16 +335,7 @@ class EnvironmentFileEditorTest {
 
         Path wideEnv = root.resolve("wide.env");
         writePrivateEnvFile(wideEnv, "BRIDGE_DISPLAY_NAME=Wide\n");
-        PosixFileAttributeView posix = Files.getFileAttributeView(wideEnv, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-        if (posix != null) {
-            posix.setPermissions(PosixFilePermissions.fromString("rw-r--r--"));
-        } else {
-            Process icacls = new ProcessBuilder("icacls.exe", wideEnv.toAbsolutePath().toString(), "/grant", "*S-1-1-0:R")
-                .redirectErrorStream(true)
-                .start();
-            assertThat(icacls.waitFor(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(icacls.exitValue()).isZero();
-        }
+        io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.widenFileReadPermission(wideEnv);
         EnvironmentFileEditor wideEditor = newEditor(wideEnv, root.resolve("backups"), new StartupFailureGuard(root.resolve("data-wide")));
         assertThatThrownBy(wideEditor::get).isInstanceOf(UncheckedIOException.class);
     }

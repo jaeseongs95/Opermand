@@ -230,8 +230,7 @@ class ResidentDaemonAndRelayTest {
 
         Path binDir = dir.resolve("bin");
         Files.createDirectories(binDir);
-        boolean isWin = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
-        Path codexBin = binDir.resolve(isWin ? "codex.exe" : "codex");
+        Path codexBin = binDir.resolve("codex");
         Files.writeString(codexBin, "bin", StandardCharsets.UTF_8);
 
         WatchRouteConfig routeConfig = new WatchRouteConfig(List.of(

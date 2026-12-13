@@ -272,47 +272,27 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         assertThatThrownBy(() -> files.quarantine(ID)).isInstanceOf(RuntimeException.class);
         Files.delete(quarantineBlocker);
 
-        // Windows NTFS junction at keyring/attachment bucket is refused without following (unprivileged mklink /J)
-        if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")) {
-            Path realTarget = Files.createDirectories(dir.resolve("junction-target"));
-            AttachmentId junctionChildId = new AttachmentId("ac" + "d".repeat(46));
-            Path junctionChildFile = realTarget.resolve(junctionChildId.value());
-            Files.write(junctionChildFile, new byte[] {9, 9});
-            Files.setLastModifiedTime(junctionChildFile, FileTime.from(T0.minusSeconds(60)));
-            Path junctionScanBucket = roots.attachments().resolve("ac");
-            Process juncScan = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionScanBucket.toString(), realTarget.toString())
-                .redirectErrorStream(true).start();
-            assertThat(juncScan.waitFor()).isZero();
-            assertThat(files.storedFilesOlderThan(T0)).doesNotContain(junctionChildId);
-            Files.deleteIfExists(junctionScanBucket);
+        // Symlink / NTFS junction at keyring or attachment bucket is refused without following on both POSIX and Windows
+        Path realTarget = Files.createDirectories(dir.resolve("link-target"));
+        AttachmentId linkedChildId = new AttachmentId("ac" + "d".repeat(46));
+        Path linkedChildFile = realTarget.resolve(linkedChildId.value());
+        Files.write(linkedChildFile, new byte[] {9, 9});
+        Files.setLastModifiedTime(linkedChildFile, FileTime.from(T0.minusSeconds(60)));
+        Path linkedScanBucket = TestStorage.createDirectoryLink(roots.attachments().resolve("ac"), realTarget);
+        assertThat(files.storedFilesOlderThan(T0)).doesNotContain(linkedChildId);
+        Files.deleteIfExists(linkedScanBucket);
 
-            Files.write(realTarget.resolve(ID.value()), new byte[] {9, 9});
-            Path junctionBucket = roots.attachments().resolve(ID.bucket());
-            TestStorage.deleteTree(junctionBucket);
-            Process junc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionBucket.toString(), realTarget.toString())
-                .redirectErrorStream(true).start();
-            assertThat(junc.waitFor()).isZero();
-            assertUnreadable(() -> files.read(ID, AttachmentRole.COMMAND_TEXT), Reason.IO_ERROR);
-            Path juncKeyParent = dir.resolve("junc-keys");
-            Process juncK = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", juncKeyParent.toString(), realTarget.toString())
-                .redirectErrorStream(true).start();
-            assertThat(juncK.waitFor()).isZero();
-            Files.writeString(realTarget.resolve("attachment.keys"), "# bad\n", StandardCharsets.UTF_8);
-            AttachmentKeyring juncRing = new AttachmentKeyring(juncKeyParent.resolve("attachment.keys"), TestStorage.rules(), new SecureRandom(), CLOCK);
-            assertThatThrownBy(juncRing::activeKey).isInstanceOf(UnsafeStorageException.class);
-            TestStorage.deleteTree(junctionBucket);
-            TestStorage.deleteTree(juncKeyParent);
-        } else {
-            Path realTarget = Files.createDirectories(dir.resolve("symlink-target"));
-            AttachmentId symlinkChildId = new AttachmentId("ac" + "d".repeat(46));
-            Path symlinkChildFile = realTarget.resolve(symlinkChildId.value());
-            Files.write(symlinkChildFile, new byte[] {9, 9});
-            Files.setLastModifiedTime(symlinkChildFile, FileTime.from(T0.minusSeconds(60)));
-            Path symlinkScanBucket = roots.attachments().resolve("ac");
-            Files.createSymbolicLink(symlinkScanBucket, realTarget);
-            assertThat(files.storedFilesOlderThan(T0)).doesNotContain(symlinkChildId);
-            Files.deleteIfExists(symlinkScanBucket);
-        }
+        Files.write(realTarget.resolve(ID.value()), new byte[] {9, 9});
+        Path linkedBucket = roots.attachments().resolve(ID.bucket());
+        TestStorage.deleteTree(linkedBucket);
+        TestStorage.createDirectoryLink(linkedBucket, realTarget);
+        assertUnreadable(() -> files.read(ID, AttachmentRole.COMMAND_TEXT), Reason.IO_ERROR);
+        Path linkedKeyParent = TestStorage.createDirectoryLink(dir.resolve("linked-keys"), realTarget);
+        Files.writeString(realTarget.resolve("attachment.keys"), "# bad\n", StandardCharsets.UTF_8);
+        AttachmentKeyring linkedRing = new AttachmentKeyring(linkedKeyParent.resolve("attachment.keys"), TestStorage.rules(), new SecureRandom(), CLOCK);
+        assertThatThrownBy(linkedRing::activeKey).isInstanceOf(UnsafeStorageException.class);
+        Files.deleteIfExists(linkedBucket);
+        Files.deleteIfExists(linkedKeyParent);
     }
 
     @Test

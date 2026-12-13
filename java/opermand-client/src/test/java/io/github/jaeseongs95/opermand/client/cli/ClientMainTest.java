@@ -1574,18 +1574,8 @@ class ClientMainTest {
         Path outsideWaiters = tempDir.resolve("outside-waiters");
         Files.createDirectories(outsideWaiters);
 
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
-        if (isWindows) {
-            Process p1 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedParent.toString(), outsideTarget.toString())
-                .redirectErrorStream(true).start();
-            assertThat(p1.waitFor()).isZero();
-            Process p2 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedWaiters.toString(), outsideWaiters.toString())
-                .redirectErrorStream(true).start();
-            assertThat(p2.waitFor()).isZero();
-        } else {
-            Files.createSymbolicLink(linkedParent, outsideTarget);
-            Files.createSymbolicLink(linkedWaiters, outsideWaiters);
-        }
+        io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkedParent, outsideTarget);
+        io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkedWaiters, outsideWaiters);
 
         // Direct linked stateDir and nested child under linked ancestor must both fail closed (false)
         assertThat(ClientCommand.isDaemonLockReleased(linkedParent)).isFalse();

@@ -417,4 +417,25 @@ public final class TestStorage {
             return false; // an entry whose size or owner cannot be read is not a candidate
         }
     }
+
+    /** Creates a directory symlink via NIO, falling back to an NTFS junction only when an ACL-only non-POSIX filesystem forbids unprivileged symlinks. */
+    public static Path createDirectoryLink(Path link, Path target) throws IOException, InterruptedException {
+        try {
+            Files.createSymbolicLink(link, target);
+            return link;
+        } catch (UnsupportedOperationException | IOException e) {
+            if (!Files.getFileStore(target).supportsFileAttributeView("acl")
+                || java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+                throw e;
+            }
+            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+                .redirectErrorStream(true)
+                .start();
+            String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            if (!p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS) || p.exitValue() != 0) {
+                throw new IOException("mklink /J failed: " + out);
+            }
+            return link;
+        }
+    }
 }

@@ -987,14 +987,7 @@ class PortalReleaseUpdaterTest {
         Path bak1 = Files.writeString(realDir.resolve("opermand.jar.bak.100"), "b1", StandardCharsets.UTF_8);
         Path bak2 = Files.writeString(realDir.resolve("opermand.jar.bak.200"), "b2", StandardCharsets.UTF_8);
         Path bak3 = Files.writeString(realDir.resolve("opermand.jar.bak.300"), "b3", StandardCharsets.UTF_8);
-        Path linkDir = root.resolve("link-backups");
-        if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")) {
-            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkDir.toString(), realDir.toString())
-                .redirectErrorStream(true).start();
-            assertThat(proc.waitFor()).isZero();
-        } else {
-            Files.createSymbolicLink(linkDir, realDir);
-        }
+        Path linkDir = io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createDirectoryLink(root.resolve("link-backups"), realDir);
         try {
             PortalReleaseUpdater linkedUpdater = updater(
                 refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, linkDir.resolve("opermand.jar"), "http://127.0.0.1:8080/dl/"

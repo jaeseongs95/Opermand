@@ -100,31 +100,14 @@ class SecretEnvFileLoaderTest {
             .isInstanceOf(RuntimeException.class);
 
         // Rejects non-owner-only permissions on both POSIX and ACL filesystems
-        if (Files.getFileAttributeView(dir, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS) != null) {
-            Path loosePosix = dir.resolve("loose-secret.env");
-            Files.writeString(loosePosix, "BRIDGE_ADMIN_TOKEN=abc\n", StandardCharsets.UTF_8);
-            Files.setPosixFilePermissions(loosePosix, Set.of(
-                PosixFilePermission.OWNER_READ,
-                PosixFilePermission.OWNER_WRITE,
-                PosixFilePermission.OTHERS_READ
-            ));
-            assertThatThrownBy(() -> loader.loadInto(emptyEnv, loosePosix))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("owner-only");
-        } else if (Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS) != null) {
-            Path looseAcl = PrivateFileVault.defaultVault().createNewOwnerOnly(
-                dir.resolve("loose-secret.env"),
-                "BRIDGE_ADMIN_TOKEN=abc\n".getBytes(StandardCharsets.UTF_8)
-            );
-            Process icacls = new ProcessBuilder("icacls.exe", looseAcl.toAbsolutePath().toString(), "/grant", "*S-1-1-0:R")
-                .redirectErrorStream(true)
-                .start();
-            assertThat(icacls.waitFor(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(icacls.exitValue()).isZero();
-            assertThatThrownBy(() -> loader.loadInto(emptyEnv, looseAcl))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("owner-only");
-        }
+        Path looseSecret = PrivateFileVault.defaultVault().createNewOwnerOnly(
+            dir.resolve("loose-secret.env"),
+            "BRIDGE_ADMIN_TOKEN=abc\n".getBytes(StandardCharsets.UTF_8)
+        );
+        io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.widenFileReadPermission(looseSecret);
+        assertThatThrownBy(() -> loader.loadInto(emptyEnv, looseSecret))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("owner-only");
     }
 
     @Test

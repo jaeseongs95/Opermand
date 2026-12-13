@@ -250,15 +250,6 @@ class SafeFilesystemTest {
     }
 
     private static void createDirectoryLinkCrossPlatform(Path linkDir, Path targetDir) throws IOException, InterruptedException {
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
-        if (isWindows) {
-            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkDir.toString(), targetDir.toString())
-                .redirectErrorStream(true)
-                .start();
-            int exit = proc.waitFor();
-            assertThat(exit).isZero();
-        } else {
-            Files.createSymbolicLink(linkDir, targetDir);
-        }
+        io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkDir, targetDir);
     }
 }

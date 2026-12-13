@@ -81,8 +81,9 @@ class StorageLocationTest {
         // Direct Path overload must also reject before any Files.* call even without invoking resolver
         assertThatThrownBy(() -> noIoValidator.validate(Path.of("\\\\fileserver\\share\\opermand")))
             .isInstanceOf(UnsafeStorageException.class);
-        if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")) {
-            assertThatThrownBy(() -> noIoValidator.validate(Path.of("//fileserver/share/opermand")))
+        Path uncSlash = Path.of("//fileserver/share/opermand");
+        if (StorageLocationValidator.isUncOrDevicePath(uncSlash.toString())) {
+            assertThatThrownBy(() -> noIoValidator.validate(uncSlash))
                 .isInstanceOf(UnsafeStorageException.class);
         }
         assertThat(StorageLocationValidator.isUncOrDevicePath(dir.toString())).isFalse();

@@ -12,6 +12,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
@@ -152,12 +153,11 @@ class CompletionInboxTest {
     }
 
     @Test
+    @Tag("windows-only")
     @DisplayName("Rejects Windows NTFS junctions (reparse points) and restricts non-POSIX ACLs to owner only")
     void rejectsNtfsJunctionsAndRestrictsAcls(@TempDir Path tempDir) throws Exception {
-        if (!java.nio.file.Files.getFileStore(tempDir).supportsFileAttributeView("acl")
-            || java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
-            return;
-        }
+        assertThat(java.nio.file.Files.getFileStore(tempDir).supportsFileAttributeView("acl")).isTrue();
+        assertThat(java.nio.file.FileSystems.getDefault().supportedFileAttributeViews()).doesNotContain("posix");
         Path realTarget = java.nio.file.Files.createDirectories(tempDir.resolve("real-target"));
         Path junction = tempDir.resolve("inbox-junction");
         Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realTarget.toString())

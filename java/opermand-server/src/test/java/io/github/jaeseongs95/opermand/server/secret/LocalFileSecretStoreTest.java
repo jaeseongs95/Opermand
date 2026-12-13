@@ -173,16 +173,7 @@ class LocalFileSecretStoreTest {
         Path strictDir = createPrivateDir(dir);
         Path wideFile = strictDir.resolve("wide-file");
         writePrivateSecret(wideFile, "wide-secret-value");
-        PosixFileAttributeView filePosix = Files.getFileAttributeView(wideFile, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-        if (filePosix != null) {
-            filePosix.setPermissions(PosixFilePermissions.fromString("rw-r--r--"));
-        } else {
-            Process icacls = new ProcessBuilder("icacls.exe", wideFile.toAbsolutePath().toString(), "/grant", "*S-1-1-0:R")
-                .redirectErrorStream(true)
-                .start();
-            assertThat(icacls.waitFor(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(icacls.exitValue()).isZero();
-        }
+        io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.widenFileReadPermission(wideFile);
         LocalFileSecretStore strictDirStore = new LocalFileSecretStore(strictDir);
         assertThatThrownBy(() -> strictDirStore.resolve(SecretReference.parse("secret://file/wide-file")))
             .isInstanceOf(SecretResolutionException.class)
@@ -312,21 +303,9 @@ class LocalFileSecretStoreTest {
         Path realOuter = Files.createDirectories(dir.resolve("real-outer"));
         Path innerSecrets = createPrivateDir(realOuter);
         writePrivateSecret(innerSecrets.resolve("nested-secret"), "nested-secret-value");
-        Path linkedOuter = dir.resolve("linked-outer");
+        Path linkedOuter = io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createDirectoryLink(dir.resolve("linked-outer"), realOuter);
         Path outsideTarget = Files.createDirectories(dir.resolve("outside-entry-target"));
-        Path linkedEntry = secretDir.resolve("linked-entry");
-        boolean isWin = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
-        if (isWin) {
-            Process p1 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedOuter.toString(), realOuter.toString()).redirectErrorStream(true).start();
-            assertThat(p1.waitFor(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(p1.exitValue()).isZero();
-            Process p2 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedEntry.toString(), outsideTarget.toString()).redirectErrorStream(true).start();
-            assertThat(p2.waitFor(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(p2.exitValue()).isZero();
-        } else {
-            Files.createSymbolicLink(linkedOuter, realOuter);
-            Files.createSymbolicLink(linkedEntry, outsideTarget);
-        }
+        Path linkedEntry = io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createDirectoryLink(secretDir.resolve("linked-entry"), outsideTarget);
         try {
             LocalFileSecretStore linkedAncestorStore = new LocalFileSecretStore(linkedOuter.resolve(innerSecrets.getFileName()));
             assertThatThrownBy(() -> linkedAncestorStore.resolve(SecretReference.parse("secret://file/nested-secret")))

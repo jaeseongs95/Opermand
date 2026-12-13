@@ -1106,12 +1106,10 @@ class AdminUiPlaywrightTest {
         if (!Files.isDirectory(root)) {
             return null;
         }
-        String exeName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")
-            ? "chrome-headless-shell.exe"
-            : "chrome-headless-shell";
+        java.util.Set<String> exeNames = java.util.Set.of("chrome-headless-shell.exe", "chrome-headless-shell");
         try (Stream<Path> walk = Files.walk(root, 4)) {
             return walk.filter(Files::isRegularFile)
-                .filter(p -> p.getFileName().toString().equals(exeName))
+                .filter(p -> exeNames.contains(p.getFileName().toString()))
                 .findFirst()
                 .orElse(null);
         } catch (IOException e) {
@@ -1313,8 +1311,9 @@ class AdminUiPlaywrightTest {
         }
 
         private static void generateKeystore(Path keystorePath) throws Exception {
-            Path keytool = Path.of(System.getProperty("java.home"), "bin",
-                System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "keytool.exe" : "keytool");
+            Path binDir = Path.of(System.getProperty("java.home"), "bin");
+            Path keytoolExe = binDir.resolve("keytool.exe");
+            Path keytool = Files.isRegularFile(keytoolExe) ? keytoolExe : binDir.resolve("keytool");
             Process proc = new ProcessBuilder(
                 keytool.toString(),
                 "-genkeypair",

@@ -152,23 +152,16 @@ class ClientUploadServiceTest {
         Path targetDir = Files.createDirectories(tempDir.resolve("real-upload-dir"));
         Path realFile = targetDir.resolve("payload.bin");
         Files.writeString(realFile, "payload", StandardCharsets.UTF_8);
-        boolean isWin = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
-        Path linkOrJunction = tempDir.resolve(isWin ? "upload-junction" : "upload-symlink");
-        if (isWin) {
-            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkOrJunction.toString(), targetDir.toString())
-                .redirectErrorStream(true).start();
-            assertThat(p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            assertThat(p.exitValue()).isZero();
+        Path linkOrJunction = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(
+            tempDir.resolve("upload-link"), targetDir
+        );
+        try {
             assertThatThrownBy(() -> new ClientUploadService(notReady, digester)
                 .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0007"), linkOrJunction.resolve("payload.bin")))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Symbolic link or reparse point");
-        } else {
-            Files.createSymbolicLink(linkOrJunction, realFile);
-            assertThatThrownBy(() -> new ClientUploadService(notReady, digester)
-                .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0007"), linkOrJunction))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Symbolic link or reparse point");
+        } finally {
+            Files.deleteIfExists(linkOrJunction);
         }
         assertThatThrownBy(() -> new ClientUploadService(notReady, digester)
             .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0008"), Path.of("\\/server/share/file.bin")))
