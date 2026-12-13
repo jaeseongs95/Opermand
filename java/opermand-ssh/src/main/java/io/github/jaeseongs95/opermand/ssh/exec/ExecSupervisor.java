@@ -122,6 +122,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         try {
             lease.session().getService(ConnectionService.class).registerChannel(channel);
         } catch (IOException | RuntimeException e) {
+            LOG.warn("Failed to register exec channel on SSH session for target {}", request.target().id().value(), e);
             lease.sessionLost();
             return outcomes.channelOpenFailed("The session could not open a channel; the command was not sent.");
         }

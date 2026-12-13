@@ -9,7 +9,6 @@ import io.github.jaeseongs95.opermand.domain.command.WindowsPolicyName;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
-import java.io.Serial;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -215,20 +214,6 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
     private record Word(String text, boolean quoted) {
     }
 
-    /**
-     * The "this line is not something the grammar knows" signal of the reader. It is control flow inside one {@link Reader#read()}, the counterpart of the
-     * JavaScript {@code unknown()} that throws, and it never leaves the reader: the answer of the grammar is a value.
-     */
-    private static final class Unknown extends RuntimeException {
-
-        @Serial
-        private static final long serialVersionUID = 1L;
-
-        Unknown() {
-            super(null, null, false, false);
-        }
-    }
-
     /** One reading of one line. It is made for one call and thrown away, so its state never reaches another call. */
     private static final class Reader {
 
@@ -238,25 +223,24 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         private final String source;
         private final Set<String> names = new LinkedHashSet<>();
         private int index;
+        private boolean incomplete;
 
         Reader(String source) {
             this.source = source;
         }
 
         Reading read() {
-            boolean complete = true;
-            try {
-                if (!withinLimit() || new Utf8Text(source).isBlank()
-                    || CURVED_OR_DASH.matcher(source).find() || CONTROL.matcher(source).find()
-                    || hasUnsafeUnicodeWhitespace(source)) {
-                    throw new Unknown();
-                }
-                commands();
-            } catch (Unknown refused) {
-                // The line is not one the grammar knows: the names found so far are kept and the answer is incomplete.
-                complete = false;
+            if (!withinLimit() || new Utf8Text(source).isBlank()
+                || CURVED_OR_DASH.matcher(source).find() || CONTROL.matcher(source).find()
+                || hasUnsafeUnicodeWhitespace(source)) {
+                return new Reading(List.of(), false);
             }
-            return new Reading(new ArrayList<>(names), complete);
+            commands();
+            return new Reading(new ArrayList<>(names), !incomplete);
+        }
+
+        private void markIncomplete() {
+            incomplete = true;
         }
 
         private boolean withinLimit() {
@@ -296,18 +280,29 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                     whitespace();
                 }
                 Word head = word();
+                if (head == null) {
+                    return;
+                }
                 if (!(WindowsPolicyName.parse(head.text()) instanceof NormalizedName.Accepted accepted) || (head.quoted() && !callOperator)) {
-                    throw new Unknown();
+                    markIncomplete();
+                    return;
                 }
                 String key = accepted.name().key();
                 names.add(key);
                 List<Word> args = new ArrayList<>();
                 whitespace();
                 while (index < source.length() && source.charAt(index) != ';' && source.charAt(index) != '|') {
-                    args.add(word());
+                    Word arg = word();
+                    if (arg == null) {
+                        return;
+                    }
+                    args.add(arg);
                     whitespace();
                 }
-                checkDangerousFlags(key, args);
+                if (hasDangerousFlags(key, args)) {
+                    markIncomplete();
+                    return;
+                }
                 if (index == source.length()) {
                     break;
                 }
@@ -316,12 +311,13 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 whitespace();
                 if (index == source.length()) {
                     if (separator == '|') {
-                        throw new Unknown();
+                        markIncomplete();
                     }
                     break;
                 }
                 if (source.charAt(index) == ';' || source.charAt(index) == '|') {
-                    throw new Unknown();
+                    markIncomplete();
+                    return;
                 }
             }
         }
@@ -344,24 +340,28 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                         break;
                     }
                     if (quote == '"' && (character == '$' || character == '`')) {
-                        throw new Unknown();
+                        markIncomplete();
+                        return null;
                     }
                     text.append(character);
                 }
                 if (!closed || (index < source.length() && WORD_END.indexOf(source.charAt(index)) < 0)) {
-                    throw new Unknown();
+                    markIncomplete();
+                    return null;
                 }
             } else {
                 while (index < source.length() && WORD_END.indexOf(source.charAt(index)) < 0) {
                     char character = source.charAt(index);
                     index++;
                     if (UNQUOTED_FORBIDDEN.indexOf(character) >= 0) {
-                        throw new Unknown();
+                        markIncomplete();
+                        return null;
                     }
                     text.append(character);
                 }
                 if (text.isEmpty() || STOP_PARSING.contentEquals(text)) {
-                    throw new Unknown();
+                    markIncomplete();
+                    return null;
                 }
             }
             return new Word(text.toString(), quote != 0);
@@ -369,46 +369,47 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
 
         /**
          * Flags known file-writing, code-execution, and interpreter flags on Windows PowerShell cmdlets and common executables
-         * as {@link Unknown} ({@code INCOMPLETE}) so {@code COMMAND_SET} cannot auto-approve arbitrary mutation or execution.
+         * as incomplete so {@code COMMAND_SET} cannot auto-approve arbitrary mutation or execution.
          */
-        private void checkDangerousFlags(String headKey, List<Word> args) {
+        private boolean hasDangerousFlags(String headKey, List<Word> args) {
             String exe = executableBasename(headKey);
             if (isUnsafeModuleCmdlet(headKey) || ALWAYS_UNSAFE_EXECUTABLES.contains(exe)) {
-                throw new Unknown();
+                return true;
             }
             if (WINDOWS_SHELL_EXES.contains(exe) && args.isEmpty()) {
-                throw new Unknown();
+                return true;
             }
             if ("tar.exe".equals(exe) && UTILITY_RULES.isUnsafeTarArgs(argTexts(args), true)) {
-                throw new Unknown();
+                return true;
             }
             if ("sort.exe".equals(exe) && UTILITY_RULES.isUnsafeSortArgs(argTexts(args), true)) {
-                throw new Unknown();
+                return true;
             }
             if (isUnsafePortedUtility(exe, args)
                 || ("certutil.exe".equals(exe) && isUnsafeCertutilArgs(args))
                 || (WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeWebRequestArgs(args))
                 || (isModuleCmdlet(headKey) && !WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeModuleCmdletArgs(headKey, args))) {
-                throw new Unknown();
+                return true;
             }
             boolean optionsEnded = false;
             for (Word arg : args) {
                 String raw = arg.text();
                 if (hasWindowsUncOrDevicePath(raw)) {
-                    throw new Unknown();
+                    return true;
                 }
                 String lower = raw.toLowerCase(Locale.ROOT);
                 String flagHead = stripFlagValue(lower);
                 if (WINDOWS_SHELL_EXES.contains(exe) && !SAFE_SHELL_INFO_FLAGS.contains(lower)) {
-                    throw new Unknown();
+                    return true;
                 }
                 if (isUnsafePowerShellFlag(flagHead)) {
-                    throw new Unknown();
+                    return true;
                 }
                 if (!optionsEnded && "--".equals(raw)) {
                     optionsEnded = true;
                 }
             }
+            return false;
         }
 
         private static boolean isModuleCmdlet(String headKey) {

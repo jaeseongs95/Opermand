@@ -2,6 +2,8 @@ package io.github.jaeseongs95.opermand.ssh.session;
 
 import java.util.Objects;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.SshConnectionTester;
@@ -13,6 +15,8 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
  */
 @Component
 public final class MinaSshConnectionTester implements SshConnectionTester {
+
+    private static final Logger LOG = LoggerFactory.getLogger(MinaSshConnectionTester.class);
 
     private final SessionConnector connector;
 
@@ -28,6 +32,7 @@ public final class MinaSshConnectionTester implements SshConnectionTester {
         try {
             outcome = connector.connect(alias);
         } catch (RuntimeException ex) {
+            LOG.warn("Unexpected error testing SSH connection for profile {}", alias.value(), ex);
             ConnectFailureCause cause = ConnectFailureCause.UNREACHABLE;
             return new ConnectionTestResult.Unreachable(cause.name(), cause.ownerText());
         }
