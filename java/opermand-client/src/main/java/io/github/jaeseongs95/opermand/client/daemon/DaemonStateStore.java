@@ -439,8 +439,12 @@ public final class DaemonStateStore implements Closeable {
                         continue;
                     }
                     WakeState currentWakeState = WakeState.fromWireValue(n.wakeState()).orElse(null);
+                    Instant leaseUntil = currentWakeState == WakeState.DISPATCHING
+                        ? parseInstantOrNull(n.wakeLeaseUntil(), null)
+                        : null;
+                    boolean leaseExpired = leaseUntil == null || !leaseUntil.isAfter(now);
                     boolean claimable = currentWakeState == WakeState.PENDING
-                        || (currentWakeState == WakeState.DISPATCHING && n.wakeAttempts() < MAX_WAKE_ATTEMPTS && isLeaseExpired(n.wakeLeaseUntil(), now));
+                        || (currentWakeState == WakeState.DISPATCHING && n.wakeAttempts() < MAX_WAKE_ATTEMPTS && leaseExpired);
                     if (claimable) {
                         NoticeEntry claimed = new NoticeEntry(
                             n.seq(), n.receipt(), n.claim(), n.routeName(), n.host(), n.sessionId(),
@@ -453,15 +457,9 @@ public final class DaemonStateStore implements Closeable {
                     }
                     if (currentWakeState == WakeState.DISPATCHING
                         && n.wakeAttempts() < MAX_WAKE_ATTEMPTS
-                        && n.wakeLeaseUntil() != null
-                        && !n.wakeLeaseUntil().isBlank()) {
-                        try {
-                            long untilMs = Math.max(1L, Instant.parse(n.wakeLeaseUntil()).toEpochMilli() - now.toEpochMilli());
-                            nearestExpiryWaitMs = Math.min(nearestExpiryWaitMs, untilMs);
-                        } catch (DateTimeParseException parseEx) {
-                            LOG.warn("Ignoring malformed wakeLeaseUntil '{}' for receipt {}", n.wakeLeaseUntil(), n.receipt(), parseEx);
-                            nearestExpiryWaitMs = Math.min(nearestExpiryWaitMs, 1_000L);
-                        }
+                        && leaseUntil != null) {
+                        long untilMs = Math.max(1L, leaseUntil.toEpochMilli() - now.toEpochMilli());
+                        nearestExpiryWaitMs = Math.min(nearestExpiryWaitMs, untilMs);
                     }
                 }
                 if (clampedWaitMs == 0L) {
@@ -890,18 +888,6 @@ public final class DaemonStateStore implements Closeable {
         CRC32C crc = new CRC32C();
         crc.update(bytes);
         return (int) crc.getValue();
-    }
-
-    private static boolean isLeaseExpired(String leaseUntil, Instant now) {
-        if (leaseUntil == null || leaseUntil.isBlank()) {
-            return true;
-        }
-        try {
-            return !Instant.parse(leaseUntil).isAfter(now);
-        } catch (DateTimeParseException ex) {
-            LOG.warn("Treating malformed wakeLeaseUntil '{}' as expired", leaseUntil, ex);
-            return true;
-        }
     }
 
     private static Instant parseInstantOrNull(String raw, Instant fallback) {

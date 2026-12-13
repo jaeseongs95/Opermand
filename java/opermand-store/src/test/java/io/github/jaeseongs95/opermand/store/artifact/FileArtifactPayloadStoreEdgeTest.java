@@ -191,6 +191,22 @@ class FileArtifactPayloadStoreEdgeTest {
         }
     }
 
+    @Test
+    @DisplayName("rawFileSize refuses a directory at an existing artifact path without following non-regular entries")
+    void rawFileSizeRefusesDirectoryAtArtifactEntry(@TempDir Path dir) throws Exception {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        ChunkedAeadCodec codec = new ChunkedAeadCodec(keyringIn(dir), new SecureRandom());
+        FileArtifactPayloadStore store = new FileArtifactPayloadStore(roots, TestStorage.rules(), codec);
+        Files.createDirectories(roots.artifacts().resolve(ID.value()));
+
+        assertThatThrownBy(() -> store.rawFileSize(ID))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> {
+                assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+                assertThat(e.getCause()).isInstanceOfSatisfying(UnsafeStorageException.class,
+                    cause -> assertThat(cause.reasonKind()).isEqualTo(UnsafeStorageException.Reason.NOT_REGULAR_FILE));
+            });
+    }
+
     private void assertRefusedUnsafeLink(ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOfSatisfying(RequestRefusedException.class, e -> {
             assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);

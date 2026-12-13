@@ -240,21 +240,13 @@ public final class CompletionWaker {
     }
 
     private static boolean hasTimeoutCause(Throwable ex) {
-        Throwable cursor = ex;
-        int depth = 0;
-        while (cursor != null && depth < 16) {
+        for (Throwable cursor = ex; cursor != null; cursor = cursor.getCause()) {
             if (cursor instanceof CommandTimeoutException
                 || cursor instanceof HttpTimeoutException
                 || cursor instanceof SocketTimeoutException
                 || cursor instanceof TimeoutException) {
                 return true;
             }
-            Throwable next = cursor.getCause();
-            if (next == cursor) {
-                break;
-            }
-            cursor = next;
-            depth++;
         }
         return false;
     }

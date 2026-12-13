@@ -422,6 +422,8 @@ class PosixCommandLineGrammarTest {
             "ls <> /tmp/rw",
             "ls &> /tmp/both",
             "ls &>> /tmp/both",
+            "ls &> 'unterminated",
+            "echo $(env -S 'id')",
             "find /tmp -exec rm {} +",
             "find /tmp -execdir sh -c id {} ;",
             "find /tmp -delete",

@@ -180,6 +180,17 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
     }
 
     private KeychainLookupResult readTarget(String targetName) {
+        try {
+            return readTargetWithArena(targetName);
+        } catch (Error err) {
+            throw err;
+        } catch (Throwable t) {
+            LOG.warn("Windows Credential Manager lookup failed ({})", t.getClass().getSimpleName(), t);
+            return new KeychainLookupResult.Unavailable("Windows Credential Manager lookup failed: " + t.getClass().getSimpleName());
+        }
+    }
+
+    private KeychainLookupResult readTargetWithArena(String targetName) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment targetWide = allocateWideString(arena, targetName);
             MemorySegment outCredPtr = arena.allocate(ValueLayout.ADDRESS);
@@ -226,11 +237,6 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
             } finally {
                 credFree.invokeExact(credRawPtr);
             }
-        } catch (Error err) {
-            throw err;
-        } catch (Throwable t) {
-            LOG.warn("Windows Credential Manager lookup failed ({})", t.getClass().getSimpleName(), t);
-            return new KeychainLookupResult.Unavailable("Windows Credential Manager lookup failed: " + t.getClass().getSimpleName());
         }
     }
 
