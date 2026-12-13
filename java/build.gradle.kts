@@ -171,6 +171,7 @@ subprojects {
             "implementation"("ch.qos.logback:logback-core:1.6.8")
             "implementation"("net.minidev:json-smart:2.6.1")
             "implementation"("org.apache.commons:commons-lang3:3.20.0")
+            "implementation"("org.bouncycastle:bcprov-jdk18on:1.86")
         }
         "testImplementation"("org.junit.jupiter:junit-jupiter")
         "testImplementation"("org.assertj:assertj-core")
