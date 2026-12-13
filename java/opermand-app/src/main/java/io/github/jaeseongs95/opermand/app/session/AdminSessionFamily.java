@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.app.session;
 
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import java.time.Instant;
 import java.util.Objects;
 
@@ -28,8 +29,10 @@ public record AdminSessionFamily(
             throw new IllegalArgumentException("familyId must be 1..36 chars");
         }
         Objects.requireNonNull(principalSubject, "principalSubject");
-        if (!"token".equals(authMode) && !"oidc".equals(authMode)) {
-            throw new IllegalArgumentException("authMode must be 'token' or 'oidc'");
+        if (AdminAuthMode.fromWireValue(authMode).isEmpty()) {
+            throw new IllegalArgumentException(
+                "authMode must be '" + AdminAuthMode.TOKEN.wire() + "' or '" + AdminAuthMode.OIDC.wire() + "'"
+            );
         }
         if (configFingerprint == null || !configFingerprint.matches("^[a-f0-9]{64}$")) {
             throw new IllegalArgumentException("configFingerprint must be 64 lowercase hex chars");

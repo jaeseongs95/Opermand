@@ -1,0 +1,40 @@
+package io.github.jaeseongs95.opermand.domain.auth;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+
+class AdminAuthModeTest {
+
+    @Test
+    @DisplayName("parse defaults null/blank to TOKEN, normalizes case and whitespace, and rejects unknown values")
+    void parseHandlesDefaultsCaseAndRejection() {
+        assertThat(AdminAuthMode.TOKEN.wire()).isEqualTo(AdminAuthMode.WIRE_TOKEN);
+        assertThat(AdminAuthMode.OIDC.wire()).isEqualTo(AdminAuthMode.WIRE_OIDC);
+
+        assertThat(AdminAuthMode.parse(null)).isEqualTo(AdminAuthMode.TOKEN);
+        assertThat(AdminAuthMode.parse("   ")).isEqualTo(AdminAuthMode.TOKEN);
+        assertThat(AdminAuthMode.parse("token")).isEqualTo(AdminAuthMode.TOKEN);
+        assertThat(AdminAuthMode.parse("  TOKEN ")).isEqualTo(AdminAuthMode.TOKEN);
+        assertThat(AdminAuthMode.parse("oidc")).isEqualTo(AdminAuthMode.OIDC);
+        assertThat(AdminAuthMode.parse("  OiDc ")).isEqualTo(AdminAuthMode.OIDC);
+
+        assertThatThrownBy(() -> AdminAuthMode.parse("kerberos"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Unsupported admin auth mode");
+    }
+
+    @Test
+    @DisplayName("fromWireValue strictly matches canonical lowercase wire values only")
+    void fromWireValueStrictMatching() {
+        assertThat(AdminAuthMode.fromWireValue("token")).contains(AdminAuthMode.TOKEN);
+        assertThat(AdminAuthMode.fromWireValue("oidc")).contains(AdminAuthMode.OIDC);
+        assertThat(AdminAuthMode.fromWireValue(null)).isEmpty();
+        assertThat(AdminAuthMode.fromWireValue("")).isEmpty();
+        assertThat(AdminAuthMode.fromWireValue("OIDC")).isEmpty();
+        assertThat(AdminAuthMode.fromWireValue(" token ")).isEmpty();
+        assertThat(AdminAuthMode.fromWireValue("access")).isEmpty();
+    }
+}

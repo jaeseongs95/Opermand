@@ -53,7 +53,7 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.web.mcp.CardResource;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
 import io.github.jaeseongs95.opermand.web.release.PortalReleaseChecker;
-import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
 import io.github.jaeseongs95.opermand.web.security.AdminSecurityConfiguration;

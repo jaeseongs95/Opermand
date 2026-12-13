@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.web.security;
 
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
+
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;

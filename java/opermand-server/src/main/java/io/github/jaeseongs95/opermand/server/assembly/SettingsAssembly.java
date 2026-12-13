@@ -95,7 +95,7 @@ import io.github.jaeseongs95.opermand.ssh.profile.TomlProfileLoader;
 import io.github.jaeseongs95.opermand.ssh.session.SessionReapSettings;
 import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
-import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**

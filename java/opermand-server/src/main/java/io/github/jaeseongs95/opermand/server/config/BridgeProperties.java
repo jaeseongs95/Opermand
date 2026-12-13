@@ -25,6 +25,7 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthUriPolicy;
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 
 /**
  * Strongly-typed binding of all 54 {@code BRIDGE_*} keys defined in {@code settings/settings-keys.json}.
@@ -145,7 +146,7 @@ public record BridgeProperties(
             validatePort("BRIDGE_ADMIN_PORT", port);
             validateSecretTokenLength("BRIDGE_ADMIN_TOKEN", token);
             origin = origin != null ? origin : "";
-            auth = auth != null ? auth : new Auth("token");
+            auth = auth != null ? auth : new Auth(AdminAuthMode.WIRE_TOKEN);
             session = session != null ? session : new Session();
             oauth = oauth != null ? oauth : new AdminOAuth();
             if (!origin.isEmpty()) {
@@ -155,11 +156,15 @@ public record BridgeProperties(
             }
         }
 
-        public record Auth(@DefaultValue("token") String mode) {
+        public record Auth(@DefaultValue(AdminAuthMode.WIRE_TOKEN) String mode) {
             public Auth {
-                mode = (mode == null || mode.isBlank()) ? "token" : mode.toLowerCase(Locale.ROOT);
-                if (!"token".equals(mode) && !"oidc".equals(mode)) {
-                    throw new IllegalArgumentException("BRIDGE_ADMIN_AUTH_MODE must be 'token' or 'oidc'");
+                try {
+                    mode = AdminAuthMode.parse(mode).wire();
+                } catch (IllegalArgumentException ex) {
+                    throw new IllegalArgumentException(
+                        "BRIDGE_ADMIN_AUTH_MODE must be '" + AdminAuthMode.WIRE_TOKEN + "' or '" + AdminAuthMode.WIRE_OIDC + "'",
+                        ex
+                    );
                 }
             }
         }

@@ -9,6 +9,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.List;
 
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.migrate.settings.EnvText.Entry;
 import io.github.jaeseongs95.opermand.migrate.settings.SettingsPlan.Problem;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
@@ -59,7 +60,8 @@ public final class SettingsPlanner {
             } else {
                 moved.add(entry.key());
                 lines.add(entry.key() + "=" + entry.written());
-                if (SettingsContract.ADMIN_AUTH_MODE.equals(entry.key()) && "oidc".equals(entry.value())) {
+                if (SettingsContract.ADMIN_AUTH_MODE.equals(entry.key())
+                    && AdminAuthMode.fromWireValue(entry.value()).orElse(null) == AdminAuthMode.OIDC) {
                     actions.add("set BRIDGE_OIDC_OWNER_SUBJECT (the subject identifier of the one owner account; 2.x admitted owners by e-mail address, which cannot be converted)"
                         + " and BRIDGE_OIDC_CLIENT_SECRET (3.0 logs in by the authorization code flow, 2.x had no client secret) in the new file before the 3.0 server starts");
                 }

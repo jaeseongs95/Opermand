@@ -49,7 +49,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
-import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.OAuthBearerAuthenticator;
 import io.github.jaeseongs95.opermand.web.security.OAuthBearerAuthenticator.AuthResult;
 import io.github.jaeseongs95.opermand.web.security.OAuthHandoffCookie;

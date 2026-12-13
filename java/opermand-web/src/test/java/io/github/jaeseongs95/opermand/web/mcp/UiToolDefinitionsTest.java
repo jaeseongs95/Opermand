@@ -194,7 +194,7 @@ import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
 import io.github.jaeseongs95.opermand.web.mcp.tool.SubmitKind;
 import io.github.jaeseongs95.opermand.web.mcp.tool.TransferDirection;
 import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
-import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
