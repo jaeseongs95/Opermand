@@ -277,6 +277,12 @@ test('release.yml enforces CI-only atomic publishing, SHA pinning, and privilege
         }
     }
 
+    // Attestation must only execute when actually publishing (not on dry-run)
+    assert.match(
+        workflow,
+        /- name: Attest build provenance\n\s+if: needs\.verify\.outputs\.should_publish == 'true'\n\s+uses: actions\/attest-build-provenance@[0-9a-f]{40}/
+    );
+
     // Publish job must have strict privilege separation: no actions/checkout, no --generate-notes, atomic draft publish + read-back
     const publishIdx = workflow.indexOf('\n  publish:\n');
     assert.ok(publishIdx > 0, 'release.yml must define a publish job');
