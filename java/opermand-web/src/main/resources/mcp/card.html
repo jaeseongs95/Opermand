@@ -933,7 +933,11 @@
           applyHostContext(init?.hostContext);
           rpcNotify('ui/notifications/initialized', {});
           render();
-        }).catch(() => {});
+        }).catch(err => {
+          if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+            console.warn('MCP host ui/initialize failed:', err);
+          }
+        });
       }
     })();
   </script>

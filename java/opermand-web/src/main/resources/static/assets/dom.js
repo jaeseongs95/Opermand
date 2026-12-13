@@ -1,5 +1,15 @@
 import { t } from './i18n.js';
 
+export const ADMIN_AUTH_MODE = Object.freeze({
+  TOKEN: 'token',
+  OIDC: 'oidc',
+});
+
+export const HOST_KEY_MODE = Object.freeze({
+  STRICT: 'strict',
+  TOFU: 'tofu',
+});
+
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
@@ -307,7 +317,7 @@ export function renderInlineActionAlert(targetSlot, message, actionEl, { toast =
 
 export function renderSessionRecoveryAlert(
   targetSlot,
-  { refreshed = null, fallbackMode = 'token', onSessionUpdated = null, lang = null } = {}
+  { refreshed = null, fallbackMode = ADMIN_AUTH_MODE.TOKEN, onSessionUpdated = null, lang = null } = {}
 ) {
   const tr = (key, vars = {}) => (lang ? t(key, vars, lang) : t(key, vars));
   if (refreshed) {
@@ -317,8 +327,8 @@ export function renderSessionRecoveryAlert(
     renderInlineActionAlert(targetSlot, tr('sessionReloadHint'), makeReloadButton(lang));
     return;
   }
-  const authMode = refreshed?.mode || fallbackMode || 'token';
-  const loginHref = authMode === 'oidc' ? '/oauth2/authorization/oidc' : '/login';
+  const authMode = refreshed?.mode || fallbackMode || ADMIN_AUTH_MODE.TOKEN;
+  const loginHref = authMode === ADMIN_AUTH_MODE.OIDC ? '/oauth2/authorization/oidc' : '/login';
   renderInlineActionAlert(
     targetSlot,
     tr('sessionExpiredHint'),
@@ -335,7 +345,7 @@ export function showErrorFeedback(slot, message) {
 }
 
 export function mountStepUpPrompt(feedbackSlot, {
-  authMode = 'token',
+  authMode = ADMIN_AUTH_MODE.TOKEN,
   reauth,
   retryFn,
   isStale = () => false,
@@ -364,7 +374,7 @@ export function mountStepUpPrompt(feedbackSlot, {
     },
   }) : null);
 
-  if (authMode === 'oidc') {
+  if (authMode === ADMIN_AUTH_MODE.OIDC) {
     const cancelBtn = makeCancelBtn();
     feedbackSlot.replaceChildren(
       el('div', { className: 'alert error step-up-prompt', role: 'alert' },
@@ -528,13 +538,13 @@ export async function mountLiveStepUp(feedbackSlot, {
     onClose?.('expired');
     renderSessionRecoveryAlert(feedbackSlot, {
       refreshed: liveSession,
-      fallbackMode: session?.mode || 'token',
+      fallbackMode: session?.mode || ADMIN_AUTH_MODE.TOKEN,
       onSessionUpdated,
       lang,
     });
     return;
   }
-  const authMode = liveSession?.mode || session?.mode || 'token';
+  const authMode = liveSession?.mode || session?.mode || ADMIN_AUTH_MODE.TOKEN;
   showToast(tr('stepUpToast'), 'warn', 4500);
   mountStepUpPrompt(feedbackSlot, {
     authMode,

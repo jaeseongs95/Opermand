@@ -1,5 +1,6 @@
 import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken, submitTokenLogin } from './api.js';
 import {
+  ADMIN_AUTH_MODE,
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
@@ -36,7 +37,7 @@ export function renderLoginView(root, session, { hasError, onAuthenticated }) {
   if (hasError) {
     card.append(alertBox('error', t('loginRefused')));
   }
-  if (session?.mode === 'oidc') {
+  if (session?.mode === ADMIN_AUTH_MODE.OIDC) {
     card.append(
       el('p', { className: 'muted', textContent: t('oidcModeHint') }),
       el('a', { className: 'btn', href: '/oauth2/authorization/oidc', id: 'oidc-login-link', textContent: t('oidcBtn') })

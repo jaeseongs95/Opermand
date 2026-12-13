@@ -85,9 +85,13 @@ function harness() {
     };
   };
   const elements = new Map();
+  const warnings = [];
   const context = vm.createContext({
     window: fakeWindow,
     parent: parentWin,
+    console: {
+      warn: (...args) => warnings.push(args),
+    },
     document: {
       hidden: false,
       documentElement: { setAttribute() {}, lang: 'en' },
@@ -133,6 +137,7 @@ function harness() {
     intervals,
     getClearIntervalCalls: () => clearIntervalCalls,
     docListeners,
+    warnings,
   };
 }
 
@@ -320,4 +325,21 @@ test('card.html dynamically localizes #lang-toggle aria-label across English and
 
   await langToggle.trigger('click');
   assert.equal(langToggle.getAttribute('aria-label'), 'Language');
+});
+
+test('card.html logs a warning when MCP host ui/initialize fails instead of silently swallowing the rejection', async () => {
+  const { onMessage, parentWin, parentMessages, warnings } = harness();
+  const initReq = parentMessages.find(m => m.msg?.method === 'ui/initialize');
+  assert.ok(initReq, 'Expected ui/initialize JSON-RPC request on iframe boot');
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      id: initReq.msg.id,
+      error: { message: 'host declined initialize' },
+    },
+  });
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(warnings.length, 1);
+  assert.match(String(warnings[0][0]), /ui\/initialize failed/);
 });

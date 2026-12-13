@@ -1,5 +1,6 @@
 import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
+  ADMIN_AUTH_MODE,
   alertBox,
   createEmptyState,
   createLoadingState,
@@ -184,11 +185,11 @@ export async function renderWorkView(
       activePrompts.delete(opId);
       const refreshed = err.payload && typeof err.payload.authenticated === 'boolean'
         ? err.payload
-        : await probeSession({ force: true }).catch(() => ({ mode: session?.mode || 'token', authenticated: false }));
+        : await probeSession({ force: true }).catch(() => ({ mode: session?.mode || ADMIN_AUTH_MODE.TOKEN, authenticated: false }));
       if (isStale()) return;
       renderSessionRecoveryAlert(targetSlot, {
         refreshed,
-        fallbackMode: session?.mode || 'token',
+        fallbackMode: session?.mode || ADMIN_AUTH_MODE.TOKEN,
         onSessionUpdated,
       });
       return;

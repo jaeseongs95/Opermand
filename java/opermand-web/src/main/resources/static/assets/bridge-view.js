@@ -1,5 +1,6 @@
 import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
+  HOST_KEY_MODE,
   alertBox,
   attachImeSafeEnter,
   createLoadingState,
@@ -35,7 +36,7 @@ const ENV_FIELD_META = {
   BRIDGE_UI_TOOL_PREFIX: { group: 'general', kind: 'text', defaultVal: 'opermand_' },
   BRIDGE_SOURCE_URL: { group: 'general', kind: 'url', defaultVal: '' },
 
-  BRIDGE_HOST_KEY_MODE: { group: 'security', kind: 'hostKey', defaultVal: 'strict' },
+  BRIDGE_HOST_KEY_MODE: { group: 'security', kind: 'hostKey', defaultVal: HOST_KEY_MODE.STRICT },
   BRIDGE_STEP_UP_WINDOW_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '900' },
   BRIDGE_ADMIN_SESSION_IDLE_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '1800' },
 
@@ -179,10 +180,10 @@ export async function renderBridgeView(
       const normalized = original.toLowerCase();
       const select = el('select', { className: 'env-control' },
         el('option', { value: '', textContent: t('envInheritDefaultOption', { value: meta.defaultVal }) }),
-        el('option', { value: 'strict', textContent: t('envHostKeyStrict') }),
-        el('option', { value: 'tofu', textContent: t('envHostKeyTofu') })
+        el('option', { value: HOST_KEY_MODE.STRICT, textContent: t('envHostKeyStrict') }),
+        el('option', { value: HOST_KEY_MODE.TOFU, textContent: t('envHostKeyTofu') })
       );
-      select.value = normalized === 'strict' || normalized === 'tofu' ? normalized : '';
+      select.value = normalized === HOST_KEY_MODE.STRICT || normalized === HOST_KEY_MODE.TOFU ? normalized : '';
       return { control: select, original: select.value };
     }
     const isNumeric = meta.kind === 'seconds' || meta.kind === 'bytes' || meta.kind === 'int';

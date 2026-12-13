@@ -114,6 +114,8 @@ async function dispatchDocument(type, ev = {}) {
 }
 
 const {
+  ADMIN_AUTH_MODE,
+  HOST_KEY_MODE,
   attachImeSafeEnter,
   clearToasts,
   createEmptyState,
@@ -664,4 +666,18 @@ test('createReadinessPoller handles pending->online, timeout+retry, poll errors,
   detachedPoller.stop();
   assert.equal(detachedProbes, 0);
   clearToasts();
+});
+
+test('ADMIN_AUTH_MODE and HOST_KEY_MODE are frozen enums with exact wire values', () => {
+  assert.equal(Object.isFrozen(ADMIN_AUTH_MODE), true);
+  assert.deepEqual(ADMIN_AUTH_MODE, { TOKEN: 'token', OIDC: 'oidc' });
+  assert.throws(() => {
+    ADMIN_AUTH_MODE.TOKEN = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(HOST_KEY_MODE), true);
+  assert.deepEqual(HOST_KEY_MODE, { STRICT: 'strict', TOFU: 'tofu' });
+  assert.throws(() => {
+    HOST_KEY_MODE.STRICT = 'other';
+  }, TypeError);
 });

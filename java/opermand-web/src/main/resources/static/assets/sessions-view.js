@@ -1,5 +1,6 @@
 import { apiRequest, isAbortError, probeSession, reauthWithToken, setCsrfToken } from './api.js';
 import {
+  ADMIN_AUTH_MODE,
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
@@ -82,8 +83,8 @@ export function formatAbsoluteDuration(minutes, lang = getLang()) {
 }
 
 export function formatSessionAuthMode(mode, lang = getLang()) {
-  if (mode === 'token') return t('sessionAuthModeToken', {}, lang);
-  if (mode === 'oidc') return t('sessionAuthModeOidc', {}, lang);
+  if (mode === ADMIN_AUTH_MODE.TOKEN) return t('sessionAuthModeToken', {}, lang);
+  if (mode === ADMIN_AUTH_MODE.OIDC) return t('sessionAuthModeOidc', {}, lang);
   return mode || '—';
 }
 

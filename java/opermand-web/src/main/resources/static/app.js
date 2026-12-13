@@ -1,5 +1,5 @@
 import { apiRequest, getSessionSeq, probeSession, signOut } from './assets/api.js';
-import { clearToasts, createLoadingState, el, makeReloadButton, runLocked, showToast } from './assets/dom.js';
+import { ADMIN_AUTH_MODE, clearToasts, createLoadingState, el, makeReloadButton, runLocked, showToast } from './assets/dom.js';
 import {
   detectBrowserLang,
   getLang,
@@ -256,8 +256,8 @@ function applyPreferences() {
 }
 
 function localizedAuthMode(mode, lang = getLang()) {
-  if (mode === 'oidc') return t('authModeOidc', {}, lang);
-  if (mode === 'token') return t('authModeToken', {}, lang);
+  if (mode === ADMIN_AUTH_MODE.OIDC) return t('authModeOidc', {}, lang);
+  if (mode === ADMIN_AUTH_MODE.TOKEN) return t('authModeToken', {}, lang);
   return mode || '';
 }
 
@@ -562,7 +562,9 @@ document.addEventListener('visibilitychange', () => {
         void renderCurrentRoute({ moveFocus: false });
       }
     })
-    .catch(() => {});
+    .catch(err => {
+      console.warn('Session refresh probe failed:', err);
+    });
 });
 
 if (topbarLang) {
@@ -578,7 +580,7 @@ if (topbarLang) {
 
 async function handleSignOut(triggerBtn) {
   await runLocked(triggerBtn, async () => {
-    const preservedMode = currentSession?.mode || document.body?.dataset?.authMode || 'token';
+    const preservedMode = currentSession?.mode || document.body?.dataset?.authMode || ADMIN_AUTH_MODE.TOKEN;
     try {
       await signOut();
     } catch (err) {
