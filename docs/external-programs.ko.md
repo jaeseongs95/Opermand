@@ -15,10 +15,11 @@
 | 프로그램 | 어디서 실행하는가 | 왜 Java로 대체하기 어려운가 | 코드 위치 |
 | --- | --- | --- | --- |
 | `secret-tool`(Linux Secret Service CLI) | 포털 호스트(Linux 전용). OS 키체인 비밀 저장소를 사용할 때 실행한다. | JDK에는 표준 D-Bus Secret Service API가 없다. | `opermand-server`의 `keychain.LinuxSecretToolKeychain`(`opermand-arch-checks`의 ArchUnit 규칙 A-PROCESS 허용 목록). |
-| 클라이언트 자동 시작·호스트 깨우기 도우미(`schtasks`, `systemctl`, `launchctl`, 호스트 CLI 실행기) | `opermand-client.jar`를 실행하는 사용자 PC(선택적 자동 시작·호스트 깨우기 기능 호출 시에만 사용). | OS 로그인 서비스 등록이나 호스트 CLI 호출에는 이식 가능한 JDK API가 없다. | `opermand-client`의 `autostart.ProcessCommandRunner`(`opermand-arch-checks`의 ArchUnit 규칙 A-PROCESS 허용 목록). |
-| `xfreerdp3`(X11 입력 패치를 적용한 FreeRDP 클라이언트), `Xvnc`, X11 보조 프로그램(`openbox`, `xterm`, `xdpyinfo`, `xwininfo`, `xprop`) | 전용 Linux 데스크톱 중계 환경(`native/freerdp-input/`)과 원격 Linux `xvnc` 대상(아래 원격 표 참조). | JDK에는 네이티브 RDP 클라이언트나 X11 디스플레이·창 관리 API가 없으며, FreeRDP 입력 채널(`AGNI`)은 FreeRDP 3.32.2 대상 네이티브 C 코드이다. | `native/freerdp-input/`에서 빌드하는 전용 네이티브 런타임; 원격 Linux `Xvnc` 세션은 `opermand-desktop`(`runtime.RemoteManagedXvncEndpointResolver`)이 SSH로 조율한다. |
+| Windows 자격 증명 관리자(JDK 25 FFM 경유 `Advapi32.dll` `CredReadW` / `CredFree`) | 포털 호스트(Windows 전용). OS 키체인 비밀 저장소를 사용할 때 실행한다. | JDK에는 표준 Windows 자격 증명 관리자 API가 없으며, 이 클래스만 ArchUnit 규칙 A-NATIVE 허용 목록과 JDK 25 제한 FFM 호출 예외로 격리된다. | `opermand-server`의 `keychain.WindowsCredReadKeychain`(`opermand-arch-checks`의 ArchUnit 규칙 A-NATIVE 단독 허용 목록). |
+| 클라이언트 자동 시작·호스트 깨우기 도우미(`reg.exe`, `systemctl --user`, 호스트 CLI 실행기) | `opermand-client.jar`를 실행하는 사용자 PC(선택적 자동 시작 `--platform windows|linux` 또는 호스트 깨우기 기능 호출 시에만 사용). | OS 로그인 서비스 등록이나 호스트 CLI 호출에는 이식 가능한 JDK API가 없다. | `opermand-client`의 `autostart.ClientAutostartManager` 및 `autostart.ProcessCommandRunner`(`opermand-arch-checks`의 ArchUnit 규칙 A-PROCESS 허용 목록). |
+| `xfreerdp3`(X11 입력 패치를 적용한 FreeRDP 클라이언트), `Xvnc`, X11 보조 프로그램(`openbox`, `xterm`, `xdpyinfo`, `xwininfo`, `xprop`) | 향후 Windows RDP 후속 도입을 위해 보류·유지하는 선택적 격리 Linux 네이티브 프로토타입 빌더(`native/freerdp-input/`, 기본 JAR·DEB·RPM·Windows 배포판에는 미포함)와 원격 Linux `xvnc` 대상(아래 원격 표 참조). 현행 운영 원격 데스크톱 전송은 `opermand-desktop`의 순수 Java RFB 3.8을 사용한다. | JDK에는 네이티브 RDP 클라이언트나 X11 디스플레이·창 관리 API가 없으며, FreeRDP 입력 채널(`AGNI`)은 FreeRDP 3.32.2 대상 네이티브 C 코드이다. | 선택적 네이티브 소스 `native/freerdp-input/`; 현행 운영 원격 데스크톱 세션은 `opermand-desktop`(`runtime.RemoteManagedXvncEndpointResolver`)이 순수 Java RFB 3.8과 원격 Linux `Xvnc`를 SSH로 조율한다. |
 
-ArchUnit 규칙 A-PROCESS 허용 목록에 명시된 클래스만 운영체제 프로세스를 시작할 수 있다. 다른 클래스가 시작하면 빌드가 실패하며, 규칙 A-NO-LOCAL-PROCESS는 `opermand-ssh` 모듈 전체에서 `ProcessBuilder`와 `Runtime.exec`를 금지한다.
+ArchUnit 규칙 A-PROCESS 허용 목록에 명시된 클래스만 운영체제 프로세스를 시작할 수 있고, 규칙 A-NATIVE는 JDK 25 FFM·네이티브 접근을 `WindowsCredReadKeychain` 단독으로 제한한다. 그 외 클래스의 위반이나 본문·테스트·빌드 스크립트의 OS 이름 분기(규칙 A-OS)는 빌드를 실패시키며, 규칙 A-NO-LOCAL-PROCESS는 `opermand-ssh` 모듈 전체에서 `ProcessBuilder`와 `Runtime.exec`를 금지한다.
 
 ## 원격 대상에서 실행하는 프로그램과 고정 명령
 
@@ -58,6 +59,6 @@ POSIX 대상에서 상승한 파일 작업은 SFTP로 한다. 외부 프로그�
 
 ## 확인하는 방법
 
-- ArchUnit 규칙 A-PROCESS는 `ProcessBuilder`와 `Runtime.exec`를 허용 목록의 클래스로만 제한하고, 규칙 A-NO-LOCAL-PROCESS는 `opermand-ssh`가 그 목록에 오르지 못하게 한다.
+- ArchUnit 규칙 A-PROCESS는 `ProcessBuilder`와 `Runtime.exec`를 허용 목록의 클래스로만 제한하고, 규칙 A-NATIVE는 JDK FFM·네이티브 접근을 `WindowsCredReadKeychain`으로 한정하며, 규칙 A-OS는 본문·테스트·Gradle 빌드 스크립트의 OS 이름 분기를 금지하고, 규칙 A-NO-LOCAL-PROCESS는 `opermand-ssh`가 프로세스 허용 목록에 오르지 못하게 한다.
 - `RemoteScriptsTest`는 `java/opermand-ssh/src/main/resources/ssh/remote/` 아래 고정 스크립트의 SHA-256을 고정한다.
 - 프로그램을 시작하는 코드를 더하는 변경에서는 같은 변경으로 이 문서에 그 프로그램과 Java로 대체하기 어려운 이유를 더한다.

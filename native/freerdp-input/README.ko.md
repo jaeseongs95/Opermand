@@ -2,6 +2,8 @@
 
 [English](README.md) | **한국어**
 
+> **유지 상태:** 3.0 이후 보류된 Windows RDP 후속 도입을 위해 보관하는 선택적 격리 네이티브 참조·빌더입니다. 표준 JAR·Debian·RPM·Windows Opermand 릴리즈에는 포함되지 않으며, 현행 운영 원격 데스크톱 세션은 `opermand-desktop`의 순수 Java RFB 3.8 전송을 사용합니다.
+
 FreeRDP 3.32.2 upstream `97eff6ddfbbfaa8e42a126d362686bd001ff8bdc`의 X11 client만 패치한다. 공개 FreeRDP/WinPR ABI와 RDP wire 형식은 바꾸지 않는다. 기존 X11 모드는 유지하고 `/opermand-input-fd:<n>` 모드에서만 X11 키·포인터·focus 동기화를 차단한다. 렌더링과 MappingNotify는 유지한다. clipboard와 자동 재접속은 꺼진다.
 
 `agni.c`는 같은 RDP mainloop에서만 호출한다. 별도 입력 스레드나 로컬 listener를 만들지 않는다. 상속 AF_UNIX SOCK_STREAM fd를 nonblocking/CLOEXEC로 바꾸고, payload를 완전히 검증한 뒤 최대 32 native calls씩 처리한다. frame/ACK deadline은 5초, 한 배치 dispatch deadline은 10초다. mainloop는 managed mode에서 최대 10ms마다 제어 채널을 진행한다. EOF/취소 때 미전송 입력을 버리고 자신이 누른 key/button만 best effort release한다. 세션 로그오프는 하지 않는다.
