@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.server.config;
 import java.io.IOException;
 import java.nio.file.FileStore;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Objects;
@@ -128,7 +129,7 @@ public class StorageLocationValidator {
 
     private static Path nearestExisting(Path path) {
         Path current = path.toAbsolutePath().normalize();
-        while (current.getParent() != null && !Files.exists(current)) {
+        while (current.getParent() != null && !Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
             current = current.getParent();
         }
         return current;

@@ -216,6 +216,11 @@ public final class OAuthTokenService {
         if (redirectUris == null || redirectUris.isEmpty() || redirectUris.size() > MAX_REDIRECT_URIS) {
             return new RedirectUriCheck(null, new DcrResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI));
         }
+        for (String raw : redirectUris) {
+            if (raw != null && containsControlOrFormatChar(raw)) {
+                return new RedirectUriCheck(null, new DcrResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI));
+            }
+        }
         List<String> cleanedUris = redirectUris.stream().map(u -> u == null ? "" : u.trim()).distinct().toList();
         for (String uri : cleanedUris) {
             try {
@@ -426,6 +431,7 @@ public final class OAuthTokenService {
         }
         RefreshTokenRow row = repository.findRefreshToken(tokenHash).orElse(null);
         if (row == null) {
+            status.setRollbackOnly();
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT);
         }
         TokenFamilyRow family = repository.findTokenFamily(row.familyId()).orElse(null);
@@ -433,7 +439,10 @@ public final class OAuthTokenService {
             status.setRollbackOnly();
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT);
         }
-        repository.updateTokenFamilyRefreshed(family.familyId(), now, now.plus(policy.refreshTokenTtl()));
+        if (repository.updateTokenFamilyRefreshed(family.familyId(), now, now.plus(policy.refreshTokenTtl())) != 1) {
+            status.setRollbackOnly();
+            return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT);
+        }
 
         String nextRawRefresh = OAuthProtocolConstants.REFRESH_TOKEN_PREFIX + OAuthTokens.randomOpaqueToken(random, 32);
         repository.insertRefreshToken(new RefreshTokenRow(
@@ -628,7 +637,7 @@ public final class OAuthTokenService {
 
     private void appendAuditSafely(AuditAction action, String subjectId, AuditActorKind actor, String note) {
         try {
-            auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(subjectId), actor, null, note));
+            auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(subjectId), actor, null, AuditEvent.truncateNote(note)));
         } catch (RuntimeException e) {
             LOG.warn("Failed to append OAuth audit event {} for {}: {}", action, subjectId, e.getMessage());
         }

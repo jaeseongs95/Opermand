@@ -446,8 +446,7 @@ public final class OAuthConsentService {
     }
 
     private void appendConsentAudit(AuditAction action, OAuthClientId clientId, String note) {
-        String bounded = note.length() > AuditEvent.MAX_NOTE_CHARS ? note.substring(0, AuditEvent.MAX_NOTE_CHARS) : note;
-        auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(clientId.value()), AuditActorKind.OWNER, null, bounded));
+        auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(clientId.value()), AuditActorKind.OWNER, null, AuditEvent.truncateNote(note)));
     }
 
     private String safeHostOf(String redirectUri) {

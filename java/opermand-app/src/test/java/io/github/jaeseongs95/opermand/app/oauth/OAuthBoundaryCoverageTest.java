@@ -1246,6 +1246,8 @@ class OAuthBoundaryCoverageTest {
 
         assertThat(stubRepo.markClientAuthorizedIfFirst(longCid, T0)).isZero();
         assertThat(stubRepo.invalidateAllUnconsumedAuthCodes(T0)).isZero();
+        assertThat(stubRepo.denyPendingHandoffsByClient(longCid, T0, "owner")).isZero();
+        assertThat(stubRepo.invalidateUnconsumedAuthCodesByClient(longCid, T0)).isZero();
     }
 
     private static class StubOAuthRepo implements OAuthRepository {

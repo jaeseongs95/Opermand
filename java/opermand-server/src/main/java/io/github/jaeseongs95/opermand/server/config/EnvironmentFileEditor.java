@@ -98,6 +98,12 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     /** Keys the managed override file may hold: the generic editor's keys plus the OAuth page's keys. */
     static final Set<String> OVERRIDE_FILE_KEYS = unionOf(EDITABLE_KEYS, OAUTH_CONSOLE_KEYS);
 
+    /** Numeric and boolean keys in {@link #OVERRIDE_FILE_KEYS} whose empty value must be ignored on startup binding. */
+    static final Set<String> SCALAR_OVERRIDE_KEYS = unionOf(
+        EditableEnvKey.scalarKeys(),
+        Set.of("BRIDGE_OAUTH_ENABLED", "BRIDGE_ADMIN_OAUTH_ENABLED", "BRIDGE_OAUTH_PAUSED")
+    );
+
     static final int MAX_ENV_FILE_BYTES = 262_144;
     private static final int MAX_VALUE_BYTES = 8192;
     private static final Set<String> SAVE_REQUEST_KEYS = Set.of("expectedRevision", "acknowledged", "changes");
@@ -231,7 +237,11 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             for (String key : settingsKeys.allowedKeys()) {
                 boolean secret = SECRET_KEYS.contains(key);
                 boolean editable = EDITABLE_KEYS.contains(key);
+                EditableEnvKey editableKey = EditableEnvKey.fromKey(key);
                 String fileValue = values.get(key);
+                if (fileValue != null && fileValue.isEmpty() && editableKey != null && editableKey.removeOnEmpty()) {
+                    fileValue = null;
+                }
                 String runtimeValue = (fileValue == null && baseEnvironment != null)
                     ? baseEnvironment.getProperty(key)
                     : null;
@@ -274,17 +284,22 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
                 updated.keySet().retainAll(OVERRIDE_FILE_KEYS);
             }
             for (Map.Entry<String, String> entry : req.changes().entrySet()) {
-                if (entry.getValue() == null) {
+                EditableEnvKey editableKey = EditableEnvKey.fromKey(entry.getKey());
+                if (entry.getValue() == null || (entry.getValue().isEmpty() && editableKey != null && editableKey.removeOnEmpty())) {
                     updated.remove(entry.getKey());
                 } else {
                     updated.put(entry.getKey(), entry.getValue());
                 }
             }
             validateEffectiveCombination(updated);
+            OAuthServerSettings.RuntimePolicyHolder holder = this.oauthPolicyHolder;
+            OAuthRuntimePolicy nextOAuthPolicy = buildNextOAuthPolicyIfChanged(holder, req.changes().keySet(), updated);
 
             byte[] nextBytes = formatEnv(updated).getBytes(StandardCharsets.UTF_8);
             writeWithBackupAndRollbackGuard(currentBytes, currentRevision, nextBytes);
-            syncOAuthPolicyIfChanged(req.changes().keySet(), updated);
+            if (holder != null && nextOAuthPolicy != null) {
+                holder.update(nextOAuthPolicy);
+            }
             String newRevision = revisionMacHex(nextBytes);
             return new EnvironmentMutationView(
                 true,
@@ -555,14 +570,17 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         return Set.copyOf(all);
     }
 
-    private void syncOAuthPolicyIfChanged(Set<String> changedKeys, Map<String, String> updated) {
-        OAuthServerSettings.RuntimePolicyHolder holder = this.oauthPolicyHolder;
+    private OAuthRuntimePolicy buildNextOAuthPolicyIfChanged(
+        OAuthServerSettings.RuntimePolicyHolder holder,
+        Set<String> changedKeys,
+        Map<String, String> updated
+    ) {
         if (holder == null) {
-            return;
+            return null;
         }
         boolean touched = changedKeys.stream().anyMatch(k -> k.startsWith("BRIDGE_OAUTH_"));
         if (!touched) {
-            return;
+            return null;
         }
         PropertyResolver baseEnvironment = managedOverrideMode ? runtimeBaseResolver() : null;
         OAuthRuntimePolicy cur = holder.current();
@@ -576,16 +594,20 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         long prune = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", baseEnvironment), cur.pruneRetention().toSeconds());
         String hostsRaw = effectiveCombinationValue(updated, "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", baseEnvironment);
         java.util.List<String> dcrHosts = hostsRaw == null ? cur.dcrRedirectHosts() : OAuthRuntimePolicy.parseHostList(hostsRaw);
-        holder.update(new OAuthRuntimePolicy(
-            java.time.Duration.ofSeconds(access),
-            java.time.Duration.ofSeconds(refresh),
-            java.time.Duration.ofSeconds(authCode),
-            java.time.Duration.ofSeconds(handoff),
-            dcrEnabled,
-            dcrMax,
-            java.time.Duration.ofSeconds(prune),
-            dcrHosts
-        ));
+        try {
+            return new OAuthRuntimePolicy(
+                java.time.Duration.ofSeconds(access),
+                java.time.Duration.ofSeconds(refresh),
+                java.time.Duration.ofSeconds(authCode),
+                java.time.Duration.ofSeconds(handoff),
+                dcrEnabled,
+                dcrMax,
+                java.time.Duration.ofSeconds(prune),
+                dcrHosts
+            );
+        } catch (IllegalArgumentException ex) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        }
     }
 
     private static long parseLongOr(String raw, long fallback) {
@@ -600,12 +622,17 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     }
 
     private String effectiveCombinationValue(Map<String, String> env, String key, PropertyResolver baseEnvironment) {
+        EditableEnvKey editableKey = EditableEnvKey.fromKey(key);
+        boolean emptyFallsBack = editableKey != null && editableKey.removeOnEmpty();
         if (env.containsKey(key)) {
-            return env.get(key);
+            String value = env.get(key);
+            if (!emptyFallsBack || (value != null && !value.isEmpty())) {
+                return value;
+            }
         }
         if (baseEnvironment != null) {
             String runtime = baseEnvironment.getProperty(key);
-            if (runtime != null) {
+            if (runtime != null && (!emptyFallsBack || !runtime.isEmpty())) {
                 return runtime;
             }
         }

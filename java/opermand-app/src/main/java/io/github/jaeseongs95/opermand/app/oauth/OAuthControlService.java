@@ -284,12 +284,12 @@ public final class OAuthControlService {
     }
 
     static String requireValidReason(String raw) {
+        if (raw != null && OAuthTokenService.containsControlOrFormatChar(raw)) {
+            throw new ControlRefusedException(Refusal.INVALID_REASON, "The reason must not contain control characters");
+        }
         String reason = raw == null ? "" : raw.strip();
         if (reason.isEmpty() || reason.length() > MAX_REASON_LENGTH) {
             throw new ControlRefusedException(Refusal.INVALID_REASON, "A reason of 1.." + MAX_REASON_LENGTH + " characters is required");
-        }
-        if (OAuthTokenService.containsControlOrFormatChar(reason)) {
-            throw new ControlRefusedException(Refusal.INVALID_REASON, "The reason must not contain control characters");
         }
         return reason;
     }
@@ -299,7 +299,6 @@ public final class OAuthControlService {
     }
 
     private void appendAudit(AuditAction action, String subjectId, String note) {
-        String bounded = note.length() > AuditEvent.MAX_NOTE_CHARS ? note.substring(0, AuditEvent.MAX_NOTE_CHARS) : note;
-        auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(subjectId), AuditActorKind.OWNER, null, bounded));
+        auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(subjectId), AuditActorKind.OWNER, null, AuditEvent.truncateNote(note)));
     }
 }

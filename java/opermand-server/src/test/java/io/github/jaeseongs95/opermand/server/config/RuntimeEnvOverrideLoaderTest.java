@@ -18,6 +18,9 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
@@ -290,6 +293,35 @@ class RuntimeEnvOverrideLoaderTest {
         assertThatThrownBy(() -> loader.loadInto(env, Path.of("\\\\127.0.0.1\\nonexistent-opermand-share\\opermand-overrides.env")))
             .isInstanceOf(IllegalStateException.class)
             .hasCauseInstanceOf(UnsafeStorageException.class);
+    }
+
+    @Test
+    @DisplayName("RuntimeEnvOverrideLoader ignores empty numeric/boolean overrides so BridgeProperties binds cleanly on restart")
+    void ignoresEmptyScalarOverridesDuringRestartBinding(@TempDir Path dataDir) throws Exception {
+        writeOwnerOnlyOverride(dataDir, """
+            BRIDGE_REQUEST_CAPACITY=
+            BRIDGE_STEP_UP_WINDOW_SECONDS=
+            BRIDGE_ADMIN_SESSION_IDLE_SECONDS=
+            BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS=
+            BRIDGE_OAUTH_ENABLED=
+            BRIDGE_DISPLAY_NAME=RestartSafe
+            """);
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new MapPropertySource("test", Map.of("BRIDGE_DATA_DIR", dataDir.toString())));
+        loader.postProcessEnvironment(env, new SpringApplication());
+
+        DefaultConversionService conversion = new DefaultConversionService();
+        conversion.addConverter(new SecretValueConverter());
+        conversion.addConverter(new BridgeTargetsConverter());
+        BridgeProperties bound = new Binder(ConfigurationPropertySources.get(env), null, conversion)
+            .bindOrCreate("bridge", BridgeProperties.class);
+        assertThat(bound.display().name()).isEqualTo("RestartSafe");
+        assertThat(bound.request().capacity()).isEqualTo(100);
+        assertThat(bound.step().up().window().seconds()).isEqualTo(900L);
+        assertThat(bound.admin().session().idle().seconds()).isEqualTo(1800L);
+        assertThat(bound.oauth().access().token().ttl().seconds()).isEqualTo(900L);
+        assertThat(bound.oauth().enabled()).isFalse();
     }
 
     private static void grantEveryoneReadAcl(Path file) throws IOException, InterruptedException {

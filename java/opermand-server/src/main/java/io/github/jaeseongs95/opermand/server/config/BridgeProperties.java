@@ -27,7 +27,7 @@ import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 
 /**
- * Strongly-typed binding of all 32 {@code BRIDGE_*} keys defined in {@code settings/settings-keys.json}.
+ * Strongly-typed binding of all 54 {@code BRIDGE_*} keys defined in {@code settings/settings-keys.json}.
  * Every nested record segment matches an underscore segment of the environment variable name so Spring Boot relaxed binding maps 1-to-1.
  */
 @Validated

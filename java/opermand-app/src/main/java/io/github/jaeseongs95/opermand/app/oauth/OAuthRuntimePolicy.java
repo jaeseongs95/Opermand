@@ -102,7 +102,7 @@ public record OAuthRuntimePolicy(
 
     /** True when {@code host} (already lower-cased, brackets removed for IPv6) is on the DCR redirect allowlist. */
     public boolean allowsDcrRedirectHost(String host) {
-        if (host == null || host.isBlank()) {
+        if (host == null || OAuthTokenService.containsControlOrFormatChar(host) || host.isBlank()) {
             return false;
         }
         String normalized = stripBrackets(host.trim().toLowerCase(Locale.ROOT));
@@ -139,6 +139,9 @@ public record OAuthRuntimePolicy(
         for (String raw : hosts) {
             if (raw == null) {
                 throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS must not contain empty entries");
+            }
+            if (OAuthTokenService.containsControlOrFormatChar(raw)) {
+                throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entries must not contain control or format characters");
             }
             String host = stripBrackets(raw.trim().toLowerCase(Locale.ROOT));
             validateHost(host);

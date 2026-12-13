@@ -152,6 +152,16 @@ public final class PrivateFileVault {
         return RESERVED_WINDOWS_DEVICES.contains(trimmed);
     }
 
+    /** Returns {@code true} when {@code path} or its root represents an unsafe UNC, Win32 device, drive-relative, or reserved device path. */
+    public static boolean isUncOrDevicePath(Path path) {
+        Objects.requireNonNull(path, "path");
+        if (isUncOrDevicePath(path.toString())) {
+            return true;
+        }
+        Path root = path.getRoot();
+        return root != null && isUncOrDevicePath(root.toString());
+    }
+
     /** Rejects UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device raw path strings before {@link Path#of} or OS I/O. */
     public static void requireLocalPath(String rawPath) {
         if (isUncOrDevicePath(rawPath)) {
@@ -232,7 +242,7 @@ public final class PrivateFileVault {
     /** Reads a regular non-link file up to {@code maxBytes} bytes without following symlinks or NTFS junctions. */
     public byte[] readBoundedRegularFile(Path file, int maxBytes) throws IOException {
         requireRegularNonLink(file);
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             long size = channel.size();
             if (size > maxBytes) {
                 throw new IOException("File exceeds maximum allowed size (" + size + " > " + maxBytes + "): " + file.getFileName());
