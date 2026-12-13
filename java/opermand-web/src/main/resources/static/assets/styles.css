@@ -769,6 +769,12 @@ pre.code-block {
   border: 1px solid var(--green);
 }
 
+.alert.warn {
+  background: var(--amber-bg);
+  color: var(--amber);
+  border: 1px solid var(--amber);
+}
+
 .token-reveal {
   background: var(--amber-bg);
   border: 1px solid var(--amber);

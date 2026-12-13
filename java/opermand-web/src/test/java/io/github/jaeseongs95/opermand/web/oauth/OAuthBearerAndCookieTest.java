@@ -207,14 +207,21 @@ class OAuthBearerAndCookieTest {
         nowRef.set(T0.plusSeconds(65));
         assertThat(limiter.tryAcquire(k1)).isZero();
 
-        // Populate >4096 entries in old window, then advance window to trigger evictExpired
-        for (int i = 0; i < 4105; i++) {
+        // Fill up to MAX_ENTRIES distinct sources in one window: map stays hard-capped and unseen 4097th source fails closed
+        OAuthDcrRateLimiter capped = new OAuthDcrRateLimiter(mutableClock, 2, 60);
+        for (int i = 0; i < OAuthDcrRateLimiter.MAX_ENTRIES; i++) {
             int b3 = (i / 250) % 250;
             int b4 = (i % 250) + 1;
-            limiter.tryAcquire(SourceAddressKey.fromRemoteAddr("198.51." + b3 + "." + b4));
+            assertThat(capped.tryAcquire(SourceAddressKey.fromRemoteAddr("198.51." + b3 + "." + b4))).isZero();
         }
+        assertThat(capped.trackedEntryCount()).isEqualTo(OAuthDcrRateLimiter.MAX_ENTRIES);
+        assertThat(capped.tryAcquire(SourceAddressKey.fromRemoteAddr("198.51.250.1"))).isGreaterThan(0L);
+        assertThat(capped.trackedEntryCount()).isEqualTo(OAuthDcrRateLimiter.MAX_ENTRIES);
+
+        // Advance to next window -> evictExpired frees stale buckets and new sources succeed cleanly
         nowRef.set(T0.plusSeconds(180));
-        assertThat(limiter.tryAcquire(k1)).isZero();
+        assertThat(capped.tryAcquire(SourceAddressKey.fromRemoteAddr("198.51.250.1"))).isZero();
+        assertThat(capped.trackedEntryCount()).isEqualTo(1);
     }
 
     private static PlatformTransactionManager noopTxManager() {

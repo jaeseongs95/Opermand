@@ -1471,8 +1471,32 @@ class OAuthControllersMockMvcTest {
         @Override public int denyAllPendingHandoffs(Instant now, String deniedBy) {
             int count = 0;
             for (AuthCodeRow r : List.copyOf(authCodes.values())) {
-                if (r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)) {
-                    count += consumeHandoffDenied(r.handoffHash(), now, deniedBy);
+                if (r.handedOffAt() == null && !r.handoffExpiresAt().isBefore(now)) {
+                    authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), null, r.clientId(), null, deniedBy, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, null, now, null));
+                    count++;
+                }
+            }
+            return count;
+        }
+        @Override public int denyPendingHandoffsByClient(OAuthClientId clientId, Instant now, String deniedBy) {
+            int count = 0;
+            for (AuthCodeRow r : List.copyOf(authCodes.values())) {
+                if (clientId.equals(r.clientId()) && r.handedOffAt() == null && !r.handoffExpiresAt().isBefore(now)) {
+                    authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), null, r.clientId(), null, deniedBy, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, null, now, null));
+                    count++;
+                }
+            }
+            return count;
+        }
+        @Override public int invalidateUnconsumedAuthCodesByClient(OAuthClientId clientId, Instant now) {
+            int count = 0;
+            for (AuthCodeRow r : List.copyOf(authCodes.values())) {
+                if (clientId.equals(r.clientId()) && r.codeHash() != null && r.consumedAt() == null) {
+                    authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), r.codeHash(), r.clientId(),
+                        r.ownerId(), r.approvedBy(), r.redirectUri(), r.clientState(), r.codeChallenge(),
+                        r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(),
+                        r.handedOffAt(), r.expiresAt(), now, r.familyId()));
+                    count++;
                 }
             }
             return count;

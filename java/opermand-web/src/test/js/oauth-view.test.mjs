@@ -762,6 +762,18 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
   await keyForceBtn.click();
   await flush();
   assert.ok(calls.includes('POST /api/oauth/keys/k_active_1/force-retire'));
+
+  // 8. Responsive table-wrap + data-label attributes on all 3 OAuth tables and .toast.success styling (never unstyled 'ok')
+  const tableWraps = root.queryAll(n => n.className === 'table-wrap');
+  assert.equal(tableWraps.length, 3, 'clients, connections, and keys tables must be wrapped in .table-wrap');
+  for (const wrap of tableWraps) {
+    const tbl = wrap.querySelector('table.data-table.responsive-table');
+    assert.ok(tbl, 'each OAuth table must carry data-table responsive-table classes');
+    const cells = tbl.queryAll(n => n.tagName === 'TD');
+    assert.ok(cells.length > 0 && cells.every(td => Boolean(td.getAttribute('data-label'))), 'every OAuth <td> must set data-label for mobile card layout');
+  }
+  assert.ok(toastRegion.children.some(n => String(n.className).includes('toast success')), 'OAuth success toasts must use .toast.success');
+  assert.equal(toastRegion.children.some(n => String(n.className).split(/\s+/).includes('ok')), false, 'OAuth toasts must never emit unstyled .toast.ok');
 });
 
 test('renderOAuthView surfaces initial load failure and action failure cleanly and falls back when consent probe rejects', async () => {

@@ -507,6 +507,7 @@ test('token login preserves ?tab=keys query string on /oauth and redirects /logi
   for (const [startPath, startSearch, expectedPath, expectedSearch] of [
     ['/oauth', '?tab=keys', '/oauth', '?tab=keys'],
     ['/login', '?error=1', '/', ''],
+    ['/unknown', '?tab=x', '/', ''],
   ]) {
     api.invalidateSessionState();
     let authenticated = false;

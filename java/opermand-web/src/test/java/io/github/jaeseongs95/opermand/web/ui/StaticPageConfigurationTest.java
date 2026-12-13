@@ -86,6 +86,7 @@ class StaticPageConfigurationTest {
         "/history",
         "/devices",
         "/sessions",
+        "/oauth",
         "/reconciliation",
         "/login",
         "/signed-out"
@@ -160,7 +161,8 @@ class StaticPageConfigurationTest {
                 "/assets/history-view.js",
                 "/assets/bridge-view.js",
                 "/assets/updates-view.js",
-                "/assets/sessions-view.js"
+                "/assets/sessions-view.js",
+                "/assets/oauth-view.js"
             )) {
                 mvc.perform(get(moduleAsset))
                     .andExpect(status().isOk())
@@ -189,7 +191,7 @@ class StaticPageConfigurationTest {
             assertThat(ctx.getBean(PortalReleaseChecker.class)).isNotNull();
 
             // Pre-auth static resources & /login?error work anonymously without setting a session cookie
-            for (String path : List.of("/", "/login?error", "/signed-out", "/devices", "/reconciliation", "/updates", "/favicon.ico", "/app.js", "/assets/api.js", "/assets/i18n.js", "/assets/views.js", "/assets/updates-view.js", "/assets/favicon.svg", "/assets/styles.css")) {
+            for (String path : List.of("/", "/login?error", "/signed-out", "/devices", "/oauth", "/reconciliation", "/updates", "/favicon.ico", "/app.js", "/assets/api.js", "/assets/i18n.js", "/assets/views.js", "/assets/updates-view.js", "/assets/oauth-view.js", "/assets/favicon.svg", "/assets/styles.css")) {
                 mvc.perform(get(path))
                     .andExpect(status().isOk())
                     .andExpect(header().doesNotExist(HttpHeaders.SET_COOKIE))
@@ -260,6 +262,7 @@ class StaticPageConfigurationTest {
         String bridgeJs = readClasspath("static/assets/bridge-view.js");
         String updatesJs = readClasspath("static/assets/updates-view.js");
         String sessionsJs = readClasspath("static/assets/sessions-view.js");
+        String oauthJs = readClasspath("static/assets/oauth-view.js");
         String importJs = readClasspath("static/assets/command-line-import.js");
         String domJs = readClasspath("static/assets/dom.js");
         String stylesCss = readClasspath("static/assets/styles.css");
@@ -296,7 +299,8 @@ class StaticPageConfigurationTest {
         assertThat(bridgeJs).contains("/api/environment").doesNotContain("/api/version");
         assertThat(updatesJs).contains("/api/version").contains("/api/version/update");
         assertThat(sessionsJs).contains("/api/session/policy").contains("/api/session/revoke").contains("/api/session/revoke-all");
-        assertThat(stylesCss).contains(".banner.saturated");
+        assertThat(oauthJs).contains("/api/oauth/policy").contains("/api/oauth/control").contains("/api/oauth/clients");
+        assertThat(stylesCss).contains(".banner.saturated").contains(".alert.warn");
 
         CardResource card = new CardResource();
         assertThat(card.uri()).matches("^ui://opermand/card-[a-f0-9]{64}\\.html$");
