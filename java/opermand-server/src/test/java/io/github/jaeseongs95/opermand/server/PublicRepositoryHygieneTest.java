@@ -32,6 +32,10 @@ class PublicRepositoryHygieneTest {
     private static final Pattern INTERNAL_LEDGER_OR_AUDIT_TOKEN = Pattern.compile(
         "\\b(?:SSH_" + "PORTAL(?:-[A-Z]+-\\d+)?|ADR-\\d{4}|VER-\\d{4}|[ISTCD]-\\d{4})\\b"
             + "|(?i:(?:^|[^a-z0-9])sec-?\\d{2,4}(?=$|[^a-z0-9]))"
+            + "|(?i:\\bre-" + "audit\\b)"
+            + "|(?i:\\baudit\\s+round\\s+R?\\d+\\b)"
+            + "|(?i:\\bround\\s+R\\d+\\b)"
+            + "|(?i:\\baudit\\s+condition\\s+\\d+\\b)"
     );
     private static final Pattern INTERNAL_SONAR_RULE_TOKEN = Pattern.compile(
         "\\b(?:java|javascript|typescript|python|kotlin|xml|docker|sh|c|cpp|Web):S\\d{3,4}\\b"
@@ -209,7 +213,15 @@ class PublicRepositoryHygieneTest {
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "sec" + "01-op").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("prefix_" + "sec" + "01_off").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("SSH_" + "PORTAL-" + "I" + "-0581").find()).isTrue();
-        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("cases S-01 .. S-10 and SHA-256 and RFC-9728").find()).isFalse();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// (" + "re-" + "audit C2, R3): elevated channel").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// (" + "re-" + "audit condition 1): sftp init").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// (" + "re-" + "audit C1): early stop").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// " + "RE-" + "AUDIT review").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// audit " + "round " + "R" + "3 finding").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// audit " + "round 13 finding").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// round " + "R" + "3 marker").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// audit " + "condition 2 note").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("cases S-01 .. S-10, C0/C1 control ranges, SHA-256 and RFC-9728").find()).isFalse();
 
         assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "java" + ":S3776").find()).isTrue();
         assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "javascript" + ":S1234").find()).isTrue();
