@@ -232,7 +232,7 @@ public class AdminWebConfiguration {
     static final class OidcModeCondition implements Condition {
         @Override
         public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-            String mode = context.getEnvironment().getProperty("bridge.admin.auth.mode", "token");
+            String mode = context.getEnvironment().getProperty("bridge.admin.auth.mode", AdminAuthMode.WIRE_TOKEN);
             return AdminAuthMode.parse(mode) == AdminAuthMode.OIDC;
         }
     }

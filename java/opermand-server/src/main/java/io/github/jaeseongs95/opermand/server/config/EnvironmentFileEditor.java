@@ -44,6 +44,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.i18n.PortalMessages;
+import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartOutcome;
@@ -435,8 +436,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     }
 
     private static void requireHostKeyMode(String value) {
-        String lower = value.toLowerCase(Locale.ROOT);
-        if (!"strict".equals(lower) && !"tofu".equals(lower)) {
+        if (HostKeyMode.fromWireValue(value.toLowerCase(Locale.ROOT)).isEmpty()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
     }
