@@ -231,11 +231,12 @@ class HttpOperationObserverTest {
             assertThat(ok.batchSupported()).isTrue();
             assertThat(ok.timedOut()).isTrue();
             assertThat(ok.items()).hasSize(3);
+            assertThat(ok.items().get(0).status()).isEqualTo(BatchWatchItemStatus.CHANGED);
             assertThat(ok.items().get(0).version()).isEqualTo(7L);
             assertThat(ok.items().get(0).operation()).isNotNull();
-            assertThat(ok.items().get(1).status()).isEqualTo("UNCHANGED");
+            assertThat(ok.items().get(1).status()).isEqualTo(BatchWatchItemStatus.UNCHANGED);
             assertThat(ok.items().get(1).operation()).isNull();
-            assertThat(ok.items().get(2).status()).isEqualTo("UNKNOWN");
+            assertThat(ok.items().get(2).status()).isEqualTo(BatchWatchItemStatus.UNKNOWN);
             assertThat(receivedPayload.get().path("items").get(0).path("afterVersion").asLong()).isZero();
             assertThat(receivedPayload.get().path("items").get(1).path("operationKey").asString()).isEqualTo(OP_KEY);
 

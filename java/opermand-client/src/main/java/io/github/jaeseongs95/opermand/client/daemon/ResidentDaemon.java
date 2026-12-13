@@ -35,6 +35,7 @@ import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
 import io.github.jaeseongs95.opermand.client.watch.CompletionWaker;
+import io.github.jaeseongs95.opermand.client.watch.BatchWatchItemStatus;
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.WakeOutcome;
 import io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig;
@@ -338,9 +339,9 @@ public final class ResidentDaemon implements Closeable {
                 continue;
             }
             long version = item.version() != null ? item.version() : watch.lastSeenVersion();
-            if ("CHANGED".equals(item.status()) && item.operation() != null) {
+            if (item.status() == BatchWatchItemStatus.CHANGED && item.operation() != null) {
                 handleObservedOperation(routeName, watch, item.operation(), version);
-            } else if ("UNCHANGED".equals(item.status())) {
+            } else if (item.status() == BatchWatchItemStatus.UNCHANGED) {
                 store.updateWatchProgress(
                     watch.watchId(),
                     item.id() != null && !item.id().isBlank() ? item.id() : watch.requestId(),

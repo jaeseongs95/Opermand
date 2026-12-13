@@ -145,7 +145,8 @@ public final class HttpOperationObserver implements OperationObserver {
                 ObservedOperation op = itemNode.has("operation") && itemNode.path("operation").isObject()
                     ? parseObservedOperation(itemNode.path("operation"))
                     : null;
-                parsedItems.add(new BatchWatchItemResult(id, operationKey, itemStatus == null ? "UNKNOWN" : itemStatus, version, op));
+                parsedItems.add(new BatchWatchItemResult(
+                    id, operationKey, BatchWatchItemStatus.fromWireValueOrUnknown(itemStatus), version, op));
             }
         }
         return new BatchWatchResult(true, List.copyOf(parsedItems), timedOut);

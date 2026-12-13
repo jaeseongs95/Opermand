@@ -63,7 +63,7 @@ public final class DaemonIpcServer implements Closeable {
     private final long requestReadTimeoutMs;
 
     private final ServerSocketChannel serverChannel;
-    private final String transport;
+    private final DaemonIpcTransport transport;
     private final int port;
     private final String nonce;
     private final byte[] nonceBytes;
@@ -126,6 +126,10 @@ public final class DaemonIpcServer implements Closeable {
     }
 
     public String transport() {
+        return transport.wireValue();
+    }
+
+    public DaemonIpcTransport transportKind() {
         return transport;
     }
 
@@ -140,7 +144,7 @@ public final class DaemonIpcServer implements Closeable {
     private void writeEndpointDescriptor() {
         Map<String, Object> descriptor = new LinkedHashMap<>();
         descriptor.put("schemaVersion", 1);
-        descriptor.put("transport", transport);
+        descriptor.put("transport", transport.wireValue());
         if (unixSocketPath != null) {
             descriptor.put("path", unixSocketPath.toString());
         } else {
@@ -294,7 +298,7 @@ public final class DaemonIpcServer implements Closeable {
                 removeStaleUnixSocket(sock);
                 unix = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
                 unix.bind(UnixDomainSocketAddress.of(sock), 128);
-                return new BoundChannel(unix, "unix", sock, 0);
+                return new BoundChannel(unix, DaemonIpcTransport.UNIX, sock, 0);
             } catch (IOException | UnsupportedOperationException ex) {
                 closeQuietly(unix);
                 // Fall back to hardened ephemeral loopback below.
@@ -306,7 +310,7 @@ public final class DaemonIpcServer implements Closeable {
             tcp = ServerSocketChannel.open();
             tcp.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0), 128);
             InetSocketAddress local = (InetSocketAddress) tcp.getLocalAddress();
-            return new BoundChannel(tcp, "loopback", null, local.getPort());
+            return new BoundChannel(tcp, DaemonIpcTransport.LOOPBACK, null, local.getPort());
         } catch (IOException ex) {
             closeQuietly(tcp);
             throw new UncheckedIOException("Failed binding daemon IPC channel", ex);
@@ -371,6 +375,6 @@ public final class DaemonIpcServer implements Closeable {
         }
     }
 
-    private record BoundChannel(ServerSocketChannel channel, String transport, Path socketPath, int port) {
+    private record BoundChannel(ServerSocketChannel channel, DaemonIpcTransport transport, Path socketPath, int port) {
     }
 }

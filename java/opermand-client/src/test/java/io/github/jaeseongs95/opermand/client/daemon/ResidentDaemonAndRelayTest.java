@@ -37,6 +37,7 @@ import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
 import io.github.jaeseongs95.opermand.client.cli.ClientCommand;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 import io.github.jaeseongs95.opermand.client.upload.UploadTransport;
+import io.github.jaeseongs95.opermand.client.watch.BatchWatchItemStatus;
 import io.github.jaeseongs95.opermand.client.watch.CompletionWaker;
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.OperationWatcher;
@@ -113,7 +114,7 @@ class ResidentDaemonAndRelayTest {
                     results.add(new BatchWatchItemResult(
                         OP_ID,
                         target.operationKey(),
-                        "CHANGED",
+                        BatchWatchItemStatus.CHANGED,
                         2L,
                         new ObservedOperation(OP_ID, target.operationKey(), "srv-1", "COMPLETED", false, null, 0, false)
                     ));
@@ -1151,11 +1152,11 @@ class ResidentDaemonAndRelayTest {
                     observedIds.add(target.id());
                     if (watch65Id.equals(target.id()) || watch70Id.equals(target.id())) {
                         items.add(new BatchWatchItemResult(
-                            target.id(), null, "CHANGED", 2L,
+                            target.id(), null, BatchWatchItemStatus.CHANGED, 2L,
                             new ObservedOperation(target.id(), null, "srv-1", "COMPLETED", false, null, 0, false)
                         ));
                     } else {
-                        items.add(new BatchWatchItemResult(target.id(), null, "UNCHANGED", 1L, null));
+                        items.add(new BatchWatchItemResult(target.id(), null, BatchWatchItemStatus.UNCHANGED, 1L, null));
                     }
                 }
                 return new BatchWatchResult(true, items, false);
@@ -1660,7 +1661,7 @@ class ResidentDaemonAndRelayTest {
                 for (BatchWatchTarget t : targets) {
                     String resolvedId = t.id() != null ? t.id() : "5".repeat(48);
                     items.add(new BatchWatchItemResult(
-                        resolvedId, t.operationKey(), "CHANGED", 2L,
+                        resolvedId, t.operationKey(), BatchWatchItemStatus.CHANGED, 2L,
                         new ObservedOperation(resolvedId, t.operationKey(), "srv-good", "COMPLETED", false, null, 0, false)
                     ));
                 }
@@ -2242,11 +2243,11 @@ class ResidentDaemonAndRelayTest {
                 routeAObsCalls.incrementAndGet();
                 // Return in REVERSED order + one unknown spurious ID that must be ignored.
                 return new BatchWatchResult(true, List.of(
-                    new BatchWatchItemResult("9".repeat(48), null, "CHANGED", 9L,
+                    new BatchWatchItemResult("9".repeat(48), null, BatchWatchItemStatus.CHANGED, 9L,
                         new ObservedOperation("9".repeat(48), null, "srv", "COMPLETED", false, null, 0, false)),
-                    new BatchWatchItemResult(id2, "k2-0123456789abcdef", "CHANGED", 5L,
+                    new BatchWatchItemResult(id2, "k2-0123456789abcdef", BatchWatchItemStatus.CHANGED, 5L,
                         new ObservedOperation(id2, "k2-0123456789abcdef", "srv", "FAILED", false, null, 2, true)),
-                    new BatchWatchItemResult(id1, "k1-0123456789abcdef", "UNCHANGED", 3L, null)
+                    new BatchWatchItemResult(id1, "k1-0123456789abcdef", BatchWatchItemStatus.UNCHANGED, 3L, null)
                 ), false);
             }
             @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }

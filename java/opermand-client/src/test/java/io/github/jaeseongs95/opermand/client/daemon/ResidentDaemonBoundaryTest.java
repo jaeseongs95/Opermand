@@ -30,6 +30,7 @@ import org.springframework.core.task.TaskExecutor;
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
+import io.github.jaeseongs95.opermand.client.watch.BatchWatchItemStatus;
 import io.github.jaeseongs95.opermand.client.watch.CompletionWaker;
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig;
@@ -178,20 +179,20 @@ class ResidentDaemonBoundaryTest {
                     return new BatchWatchResult(true, Arrays.asList(
                         null,
                         new BatchWatchItemResult(
-                            "   ", keyOnly, "CHANGED", null,
+                            "   ", keyOnly, BatchWatchItemStatus.CHANGED, null,
                             new ObservedOperation("1".repeat(48), null, null, "COMPLETED", true, "ERR", null, false)
                         ),
-                        new BatchWatchItemResult(idUnchanged, null, "UNCHANGED", 4L, null),
+                        new BatchWatchItemResult(idUnchanged, null, BatchWatchItemStatus.UNCHANGED, 4L, null),
                         new BatchWatchItemResult(
-                            idUnknown, null, "CHANGED", 2L,
+                            idUnknown, null, BatchWatchItemStatus.CHANGED, 2L,
                             new ObservedOperation(idUnknown, null, "srv-u", "UNKNOWN", null, null, null, false)
                         ),
-                        new BatchWatchItemResult(idChangedNullOp, null, "CHANGED", 2L, null),
-                        new BatchWatchItemResult(idOtherStatus, null, "NOT_FOUND", 2L, null)
+                        new BatchWatchItemResult(idChangedNullOp, null, BatchWatchItemStatus.CHANGED, 2L, null),
+                        new BatchWatchItemResult(idOtherStatus, null, BatchWatchItemStatus.fromWireValueOrUnknown("NOT_FOUND"), 2L, null)
                     ), false);
                 }
                 return new BatchWatchResult(true, List.of(
-                    new BatchWatchItemResult(idUnchanged, "   ", "UNCHANGED", 6L, null)
+                    new BatchWatchItemResult(idUnchanged, "   ", BatchWatchItemStatus.UNCHANGED, 6L, null)
                 ), false);
             }
             @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
@@ -294,13 +295,13 @@ class ResidentDaemonBoundaryTest {
                 int r = round.getAndIncrement();
                 if (r == 0) {
                     return new BatchWatchResult(true, List.of(
-                        new BatchWatchItemResult(null, keyWithBlankId, "UNCHANGED", 5L, null),
-                        new BatchWatchItemResult(null, "   ", "UNCHANGED", 9L, null),
-                        new BatchWatchItemResult("9".repeat(48), null, "UNCHANGED", 9L, null)
+                        new BatchWatchItemResult(null, keyWithBlankId, BatchWatchItemStatus.UNCHANGED, 5L, null),
+                        new BatchWatchItemResult(null, "   ", BatchWatchItemStatus.UNCHANGED, 9L, null),
+                        new BatchWatchItemResult("9".repeat(48), null, BatchWatchItemStatus.UNCHANGED, 9L, null)
                     ), false);
                 }
                 return new BatchWatchResult(true, List.of(
-                    new BatchWatchItemResult("   ", keyWithBlankId, "UNCHANGED", 7L, null)
+                    new BatchWatchItemResult("   ", keyWithBlankId, BatchWatchItemStatus.UNCHANGED, 7L, null)
                 ), false);
             }
             @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
@@ -444,7 +445,7 @@ class ResidentDaemonBoundaryTest {
             public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
                 return new BatchWatchResult(true, List.of(
                     new BatchWatchItemResult(
-                        "a".repeat(48), null, "CHANGED", 2L,
+                        "a".repeat(48), null, BatchWatchItemStatus.CHANGED, 2L,
                         new ObservedOperation("a".repeat(48), null, "srv", "COMPLETED", false, null, 0, false)
                     )
                 ), false);
