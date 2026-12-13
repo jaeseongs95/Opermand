@@ -25,6 +25,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -60,6 +61,43 @@ class ChunkedAeadCodecEdgeCasesTest {
 
         Path corrupt = Files.write(dir.resolve("corrupt.bin"), new byte[] {1, 2, 3, 4, 5});
         assertThat(codec.plaintextLengthOrRawSize(corrupt, Scope.ARTIFACT, FILE_ID)).isEqualTo(5L);
+    }
+
+    @Test
+    @DisplayName("plaintextLengthOrRawSize rejects directory links, NTFS junctions, and non-regular directories")
+    void plaintextLengthOrRawSizeRejectsDirectoryLinksAndDirectories(@TempDir Path dir) throws Exception {
+        ChunkedAeadCodec codec = new ChunkedAeadCodec(keyringIn(dir), new SecureRandom());
+        Path realDir = Files.createDirectories(dir.resolve("real-dir"));
+        Path realFile = Files.write(realDir.resolve("payload.bin"), new byte[] {1, 2, 3, 4});
+        assertThat(codec.plaintextLengthOrRawSize(realFile, Scope.ARTIFACT, FILE_ID)).isEqualTo(4L);
+
+        assertThatThrownBy(() -> codec.plaintextLengthOrRawSize(realDir, Scope.ARTIFACT, FILE_ID))
+                .isInstanceOf(IOException.class);
+
+        Path linkedDir = TestStorage.createDirectoryLink(dir.resolve("linked-dir"), realDir);
+        try {
+            assertThatThrownBy(() -> codec.plaintextLengthOrRawSize(linkedDir, Scope.ARTIFACT, FILE_ID))
+                    .isInstanceOf(IOException.class);
+            assertThatThrownBy(() -> codec.plaintextLengthOrRawSize(linkedDir.resolve("payload.bin"), Scope.ARTIFACT, FILE_ID))
+                    .isInstanceOf(IOException.class);
+        } finally {
+            Files.deleteIfExists(linkedDir);
+        }
+    }
+
+    @Test
+    @Tag("fs-links")
+    @DisplayName("plaintextLengthOrRawSize rejects file symbolic links without following target")
+    void plaintextLengthOrRawSizeRejectsFileSymlink(@TempDir Path dir) throws Exception {
+        ChunkedAeadCodec codec = new ChunkedAeadCodec(keyringIn(dir), new SecureRandom());
+        Path target = Files.write(dir.resolve("outside.bin"), new byte[] {1, 2, 3, 4, 5});
+        Path symlink = Files.createSymbolicLink(dir.resolve("link.bin"), target);
+        try {
+            assertThatThrownBy(() -> codec.plaintextLengthOrRawSize(symlink, Scope.ARTIFACT, FILE_ID))
+                    .isInstanceOf(IOException.class);
+        } finally {
+            Files.deleteIfExists(symlink);
+        }
     }
 
     @Test

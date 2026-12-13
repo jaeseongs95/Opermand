@@ -22,6 +22,7 @@ import java.util.Set;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
@@ -35,7 +36,6 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
-import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayloadException;
 
 /**
  * Error-path, lock-contention, corruption, and unsafe-storage tests for {@link FileArtifactPayloadStore}.
@@ -145,6 +145,58 @@ class FileArtifactPayloadStoreEdgeTest {
         FileArtifactPayloadStore ioStore = new FileArtifactPayloadStore(new StorageRoots(dir.resolve("missing-b"), dir.resolve("out-b")), ioStorages, codec);
         assertRefused(ioStore::usable, ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
         assertRefused(ioStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+    }
+
+    @Test
+    @DisplayName("Refuses directory link or NTFS junction in truncate, length, open, rawFileSize, and append paths")
+    void refusesDirectoryLinkOrJunctionAcrossPayloadOperations(@TempDir Path dir) throws Exception {
+        Path externalDir = Files.createDirectories(dir.resolve("external-target"));
+        Path externalFile = Files.write(externalDir.resolve(ID.value()), new byte[] {1, 2, 3, 4});
+        Path linkedArtifactsRoot = TestStorage.createDirectoryLink(dir.resolve("linked-artifacts"), externalDir);
+        try {
+            StorageRoots linkedRoots = new StorageRoots(linkedArtifactsRoot, dir.resolve("outputs"));
+            ChunkedAeadCodec codec = new ChunkedAeadCodec(keyringIn(dir), new SecureRandom());
+            FileArtifactPayloadStore store = new FileArtifactPayloadStore(linkedRoots, TestStorage.rules(), codec);
+
+            assertRefusedUnsafeLink(() -> store.truncate(ID, 0L));
+            assertRefusedUnsafeLink(() -> store.length(ID));
+            assertRefusedUnsafeLink(() -> store.open(ID));
+            assertRefusedUnsafeLink(() -> store.rawFileSize(ID));
+            assertRefusedUnsafeLink(() -> store.append(ID, 0L, new byte[] {9}));
+            assertThat(Files.readAllBytes(externalFile)).containsExactly(1, 2, 3, 4);
+        } finally {
+            Files.deleteIfExists(linkedArtifactsRoot);
+        }
+    }
+
+    @Test
+    @Tag("fs-links")
+    @DisplayName("Refuses file symbolic link at artifact entry across truncate, length, open, rawFileSize, and append")
+    void refusesFileSymlinkAcrossPayloadOperations(@TempDir Path dir) throws Exception {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        ChunkedAeadCodec codec = new ChunkedAeadCodec(keyringIn(dir), new SecureRandom());
+        FileArtifactPayloadStore store = new FileArtifactPayloadStore(roots, TestStorage.rules(), codec);
+        Files.createDirectories(roots.artifacts());
+        Path external = Files.write(dir.resolve("outside.bin"), new byte[] {1, 2, 3, 4});
+        Path symlink = Files.createSymbolicLink(roots.artifacts().resolve(ID.value()), external);
+        try {
+            assertRefusedUnsafeLink(() -> store.truncate(ID, 0L));
+            assertRefusedUnsafeLink(() -> store.length(ID));
+            assertRefusedUnsafeLink(() -> store.open(ID));
+            assertRefusedUnsafeLink(() -> store.rawFileSize(ID));
+            assertRefusedUnsafeLink(() -> store.append(ID, 0L, new byte[] {9}));
+            assertThat(Files.readAllBytes(external)).containsExactly(1, 2, 3, 4);
+        } finally {
+            Files.deleteIfExists(symlink);
+        }
+    }
+
+    private void assertRefusedUnsafeLink(ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(RequestRefusedException.class, e -> {
+            assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+            assertThat(e.getCause()).isInstanceOfSatisfying(UnsafeStorageException.class,
+                cause -> assertThat(cause.reasonKind()).isEqualTo(UnsafeStorageException.Reason.LINK_OR_REPARSE));
+        });
     }
 
     private ChunkedAeadCodec throwingReadCodec(AttachmentKeyring ring, IOException failure) {

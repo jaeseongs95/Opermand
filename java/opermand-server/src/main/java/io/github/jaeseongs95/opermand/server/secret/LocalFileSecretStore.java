@@ -21,7 +21,6 @@ import java.nio.file.attribute.UserPrincipal;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -131,8 +130,7 @@ public class LocalFileSecretStore implements SecretProvider {
         try {
             new PrivateFileVault(privateStorages).requireRegularNonLink(candidate);
         } catch (UnsafeStorageException ex) {
-            String msg = ex.getMessage() != null ? ex.getMessage().toLowerCase(Locale.ROOT) : "";
-            if (msg.contains("symbolic link") || msg.contains("junction")) {
+            if (ex.reasonKind() == UnsafeStorageException.Reason.LINK_OR_REPARSE) {
                 throw new SecretResolutionException(reference, "Symbolic links and NTFS junctions are not permitted in the secret store", ex);
             }
             throw new SecretResolutionException(reference, "Secret entry is not a regular file", ex);

@@ -93,6 +93,22 @@ class LocalFileSecretStoreTest {
             .isInstanceOf(SecretResolutionException.class)
             .hasMessageContaining("not a regular file");
 
+        // Regular subdirectories named "junction" or under a path containing "symbolic link"
+        // must be classified by structured UnsafeStorageException.Reason rather than message text.
+        Files.createDirectory(secretDir.resolve("junction"));
+        assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/junction")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("Secret entry is not a regular file")
+            .hasMessageNotContaining("Symbolic links");
+
+        Path symlinkNamedParent = createPrivateDir(Files.createDirectories(dir.resolve("symbolic link dir")));
+        Files.createDirectory(symlinkNamedParent.resolve("entry"));
+        LocalFileSecretStore symlinkNamedStore = new LocalFileSecretStore(symlinkNamedParent);
+        assertThatThrownBy(() -> symlinkNamedStore.resolve(SecretReference.parse("secret://file/entry")))
+            .isInstanceOf(SecretResolutionException.class)
+            .hasMessageContaining("Secret entry is not a regular file")
+            .hasMessageNotContaining("Symbolic links");
+
         writePrivateSecret(secretDir.resolve("empty"), "\r\n");
         assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/empty")))
             .isInstanceOf(SecretResolutionException.class)

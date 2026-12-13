@@ -6,8 +6,10 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.GeneralSecurityException;
 import java.security.SecureRandom;
 import java.util.Arrays;
@@ -20,6 +22,9 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 import org.springframework.stereotype.Component;
+
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * Fixed-chunk framed AEAD codec ({@code PAE1}) for streaming, appendable, truncatable, and random-seekable payload files (artifacts and command outputs, B6-Crypto2).
@@ -89,11 +94,20 @@ public class ChunkedAeadCodec {
      * {@code PAE1} envelope.
      */
     public long plaintextLengthOrRawSize(Path file, Scope scope, String fileId) throws IOException {
-        long rawSize = Files.size(file);
+        try {
+            PrivateFileVault.requireNoLinkOrReparseInChain(file);
+        } catch (UnsafeStorageException e) {
+            throw new IOException(e.getMessage(), e);
+        }
+        BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isRegularFile()) {
+            throw new IOException("Path is not a regular non-link file: " + file.getFileName());
+        }
+        long rawSize = attrs.size();
         if (rawSize == 0L) {
             return 0L;
         }
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             return plaintextLength(channel, scope, fileId);
         } catch (CorruptedEncryptedPayloadException e) {
             return rawSize;

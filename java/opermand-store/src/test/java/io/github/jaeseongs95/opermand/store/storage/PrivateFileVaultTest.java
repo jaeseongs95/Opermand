@@ -113,7 +113,9 @@ class PrivateFileVaultTest {
         assertThat(Files.readString(q2, StandardCharsets.UTF_8)).isEqualTo("two");
 
         Path notAFile = Files.createDirectory(dir.resolve("subdir"));
-        assertThatThrownBy(() -> vault.requireRegularFile(notAFile)).isInstanceOf(UnsafeStorageException.class);
+        assertThatThrownBy(() -> vault.requireRegularFile(notAFile))
+            .isInstanceOfSatisfying(UnsafeStorageException.class,
+                ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.NOT_REGULAR_FILE));
         assertThat(vault.deleteIfExists(q1)).isTrue();
         assertThat(vault.deleteIfExists(q1)).isFalse();
     }
@@ -155,15 +157,22 @@ class PrivateFileVaultTest {
 
         // Missing file and directory rejected as UnsafeStorageException (and translated to IOException by *Io)
         Path missing = dir.resolve("missing.bin");
-        assertThatThrownBy(() -> vault.readBoundedRegularFile(missing, 64)).isInstanceOf(UnsafeStorageException.class);
+        assertThatThrownBy(() -> vault.readBoundedRegularFile(missing, 64))
+            .isInstanceOfSatisfying(UnsafeStorageException.class,
+                ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.NOT_REGULAR_FILE));
         assertThatThrownBy(() -> vault.readBoundedRegularFileIo(missing, 64))
             .isInstanceOf(IOException.class)
             .hasCauseInstanceOf(UnsafeStorageException.class);
-        assertThatThrownBy(() -> vault.readBoundedRegularFile(nestedFile.getParent(), 64)).isInstanceOf(UnsafeStorageException.class);
+        assertThatThrownBy(() -> vault.readBoundedRegularFile(nestedFile.getParent(), 64))
+            .isInstanceOfSatisfying(UnsafeStorageException.class,
+                ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.NOT_REGULAR_FILE));
 
         // Directory check accepts missing/real folders and translates regular-file collision to IOException
         vault.requireDirectoryNonLinkIo(dir.resolve("not-yet-created"));
         vault.requireDirectoryNonLinkIo(nestedFile.getParent());
+        assertThatThrownBy(() -> vault.requireDirectoryNonLink(nestedFile))
+            .isInstanceOfSatisfying(UnsafeStorageException.class,
+                ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.NOT_DIRECTORY));
         assertThatThrownBy(() -> vault.requireDirectoryNonLinkIo(nestedFile))
             .isInstanceOf(IOException.class)
             .hasCauseInstanceOf(UnsafeStorageException.class);
@@ -212,16 +221,20 @@ class PrivateFileVaultTest {
         try {
             Path fileThroughLink = linkedDir.resolve("data.txt");
             assertThatThrownBy(() -> PrivateFileVault.requireNoLinkOrReparseInChain(linkedDir))
-                .isInstanceOf(UnsafeStorageException.class);
+                .isInstanceOfSatisfying(UnsafeStorageException.class,
+                    ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.LINK_OR_REPARSE));
             assertThatThrownBy(() -> PrivateFileVault.requireNotLinkOrReparse(linkedDir))
-                .isInstanceOf(UnsafeStorageException.class);
+                .isInstanceOfSatisfying(UnsafeStorageException.class,
+                    ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.LINK_OR_REPARSE));
             assertThatThrownBy(() -> vault.requireDirectoryNonLink(linkedDir))
-                .isInstanceOf(UnsafeStorageException.class);
+                .isInstanceOfSatisfying(UnsafeStorageException.class,
+                    ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.LINK_OR_REPARSE));
             assertThatThrownBy(() -> vault.requireDirectoryNonLinkIo(linkedDir))
                 .isInstanceOf(IOException.class)
                 .hasCauseInstanceOf(UnsafeStorageException.class);
             assertThatThrownBy(() -> vault.requireRegularNonLink(fileThroughLink))
-                .isInstanceOf(UnsafeStorageException.class);
+                .isInstanceOfSatisfying(UnsafeStorageException.class,
+                    ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.LINK_OR_REPARSE));
             assertThatThrownBy(() -> vault.readBoundedRegularFile(fileThroughLink, 1024))
                 .isInstanceOf(UnsafeStorageException.class);
             assertThatThrownBy(() -> vault.readBoundedRegularFileIo(fileThroughLink, 1024))
@@ -239,8 +252,12 @@ class PrivateFileVaultTest {
         PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
         Path regular = Files.writeString(dir.resolve("blocker.txt"), "not-a-dir", StandardCharsets.UTF_8);
 
-        assertThatThrownBy(() -> vault.ensureDirectory(regular)).isInstanceOf(UnsafeStorageException.class);
-        assertThatThrownBy(() -> vault.ensureDirectory(regular.resolve("child"))).isInstanceOf(UnsafeStorageException.class);
+        assertThatThrownBy(() -> vault.ensureDirectory(regular))
+            .isInstanceOfSatisfying(UnsafeStorageException.class,
+                ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.NOT_DIRECTORY));
+        assertThatThrownBy(() -> vault.ensureDirectory(regular.resolve("child")))
+            .isInstanceOfSatisfying(UnsafeStorageException.class,
+                ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.NOT_DIRECTORY));
 
         Path nested = dir.resolve("level-one").resolve("level-two");
         assertThat(vault.ensureDirectory(nested)).isEqualTo(nested);
@@ -320,8 +337,11 @@ class PrivateFileVaultTest {
             assertThat(PrivateFileVault.isUncOrDevicePath(unsafeRaw)).as("raw=%s", unsafeRaw).isTrue();
             assertThatThrownBy(() -> PrivateFileVault.requireLocalPath(unsafeRaw))
                 .as("requireLocalPath(String) for %s", unsafeRaw)
-                .isInstanceOf(UnsafeStorageException.class);
+                .isInstanceOfSatisfying(UnsafeStorageException.class,
+                    ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.UNSAFE_PATH));
         }
+        assertThat(new UnsafeStorageException("p", "legacy").reasonKind()).isEqualTo(UnsafeStorageException.Reason.OTHER);
+        assertThat(new UnsafeStorageException("p", "legacy", new IOException("cause")).reasonKind()).isEqualTo(UnsafeStorageException.Reason.OTHER);
         assertThat(PrivateFileVault.isUncOrDevicePath(dir.toString())).isFalse();
         assertThat(PrivateFileVault.isUncOrDevicePath("/tmp/console/common")).isFalse();
 
