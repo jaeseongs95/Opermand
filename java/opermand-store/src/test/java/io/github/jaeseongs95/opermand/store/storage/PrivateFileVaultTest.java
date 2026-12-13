@@ -18,7 +18,6 @@ import java.nio.file.StandardOpenOption;
 import java.security.SecureRandom;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -140,10 +139,15 @@ class PrivateFileVaultTest {
         assertThat(vault.readBoundedRegularFile(nestedFile, payload.length)).isEqualTo(payload);
         assertThat(vault.readBoundedRegularFileIo(nestedFile, payload.length)).isEqualTo(payload);
 
-        // Oversized file is rejected fail-closed
+        // Oversized file is rejected fail-closed with typed BoundedFileTooLargeException
         assertThatThrownBy(() -> vault.readBoundedRegularFile(nestedFile, payload.length - 1))
-            .isInstanceOf(IOException.class)
-            .hasMessageContaining("exceeds maximum allowed size");
+            .isInstanceOfSatisfying(BoundedFileTooLargeException.class, ex -> {
+                assertThat(ex.actualBytes()).isEqualTo(payload.length);
+                assertThat(ex.maxBytes()).isEqualTo(payload.length - 1);
+                assertThat(ex.getMessage()).contains("exceeds maximum allowed size");
+            });
+        assertThatThrownBy(() -> vault.readBoundedRegularFileIo(nestedFile, payload.length - 1))
+            .isInstanceOf(BoundedFileTooLargeException.class);
 
         // Empty file reads cleanly with maxBytes=0
         Path emptyFile = vault.createNewOwnerOnly(dir.resolve("empty.bin"), new byte[0]);

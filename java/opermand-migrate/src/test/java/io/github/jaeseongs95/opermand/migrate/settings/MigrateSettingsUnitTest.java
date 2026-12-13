@@ -85,11 +85,19 @@ class MigrateSettingsUnitTest {
         assertThat(dirProfilePlan.hasProblems()).isFalse();
         assertThat(dirProfilePlan.notes()).anyMatch(n -> n.contains("names no regular file here"));
 
-        // Passing an existing directory as the 2.x environment file surfaces an IOException read problem
-        Path dirAsEnv = Files.createDirectories(tempDir.resolve("dir-as-env"));
+        // Passing an existing directory (even one named "exceeds maximum") surfaces a read problem, not a size-limit error
+        Path dirAsEnv = Files.createDirectories(tempDir.resolve("dir exceeds maximum"));
         SettingsPlan unreadableEnvPlan = new SettingsPlanner().plan(dirAsEnv, tempDir.resolve("unreadable-out.env"), tempDir.resolve("data"));
         assertThat(unreadableEnvPlan.hasProblems()).isTrue();
         assertThat(unreadableEnvPlan.problems()).anyMatch(p -> "SETTINGS_FILE".equals(p.code()) && p.message().contains("cannot be read"));
+        assertThat(unreadableEnvPlan.problems()).noneMatch(p -> p.message().contains("is larger than"));
+
+        // Oversized 2.x env file triggers typed BoundedFileTooLargeException handling
+        Path oversizedEnv = tempDir.resolve("oversized.env");
+        Files.write(oversizedEnv, new byte[EnvText.MAX_BYTES + 1]);
+        SettingsPlan oversizedPlan = new SettingsPlanner().plan(oversizedEnv, tempDir.resolve("oversized-out.env"), tempDir.resolve("data"));
+        assertThat(oversizedPlan.hasProblems()).isTrue();
+        assertThat(oversizedPlan.problems()).anyMatch(p -> "SETTINGS_FILE".equals(p.code()) && p.message().contains("is larger than"));
     }
 
     @Test

@@ -245,7 +245,7 @@ public final class PrivateFileVault {
         try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             long size = channel.size();
             if (size > maxBytes) {
-                throw new IOException("File exceeds maximum allowed size (" + size + " > " + maxBytes + "): " + file.getFileName());
+                throw new BoundedFileTooLargeException(size, maxBytes, String.valueOf(file.getFileName()));
             }
             int len = (int) size;
             byte[] out = new byte[len];

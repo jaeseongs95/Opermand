@@ -12,6 +12,7 @@ import java.util.List;
 import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.migrate.settings.EnvText.Entry;
 import io.github.jaeseongs95.opermand.migrate.settings.SettingsPlan.Problem;
+import io.github.jaeseongs95.opermand.store.storage.BoundedFileTooLargeException;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
@@ -138,11 +139,10 @@ public final class SettingsPlanner {
                 return null;
             }
             return PrivateFileVault.defaultVault().readBoundedRegularFileIo(file, EnvText.MAX_BYTES);
+        } catch (BoundedFileTooLargeException e) {
+            problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file is larger than " + EnvText.MAX_BYTES + " bytes, which 2.x refused too"));
+            return null;
         } catch (IOException e) {
-            if (e.getMessage() != null && e.getMessage().contains("exceeds maximum")) {
-                problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file is larger than " + EnvText.MAX_BYTES + " bytes, which 2.x refused too"));
-                return null;
-            }
             problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file cannot be read: " + e.getClass().getSimpleName()));
             return null;
         }
