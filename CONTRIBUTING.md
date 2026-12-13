@@ -80,3 +80,12 @@ Because Gradle skips writing `<sha256>` entries for artifacts whose PGP signatur
 3. Verify the metadata before committing:
    - Delete `$TMP_COLD_HOME/caches` and run the same command without `--write-verification-metadata` against `$TMP_MIRROR` to prove cold-cache verification passes with zero `.asc` files, confirm every non-`.asc` file in `$TMP_GRADLE_HOME/caches/modules-2/files-2.1` has a matching `<sha256>` entry (including redirected `.pom` descriptors when `.module` metadata is present), then delete all temporary paths (`$TMP_GRADLE_HOME`, `$TMP_MIRROR`, `$TMP_COLD_HOME`, `$TMP_INIT`).
    - Inspect `git diff java/gradle/verification-metadata.xml` to confirm `<verify-signatures>true</verify-signatures>` and `<trusted-keys>` remain intact, and compare every new `<sha256>` value with the hash published by its upstream repository.
+
+## Release Publishing
+
+GitHub Releases are published exclusively by the `Release` GitHub Actions workflow (`.github/workflows/release.yml`)—never by creating or editing releases manually before CI finishes:
+
+1. Commit the version update (`java/gradle.properties` and packaging manifests) together with bilingual release notes (`docs/releases/vX.Y.Z.md` and `docs/releases/vX.Y.Z.ko.md`) and merge into `main`.
+2. Trigger CI publication either by pushing the annotated tag `vX.Y.Z` on `main` or by running the `Release` workflow on `main` with `publish_release=true` (leaving `publish_release=false` runs a dry-run verify and build without publishing).
+3. CI verifies tests, dependency licenses, and bilingual release notes (`packaging/release/assemble-release-notes.mjs`), builds the three boot JARs, `.deb`, `.rpm`, `SHA256SUMS.txt`, and SLSA build provenance attestations, stages a draft GitHub Release with all assets and assembled EN/KO notes, validates every uploaded asset size and UTF-8 body on the draft, and only then flips the release from draft to published atomically followed by live read-back verification.
+

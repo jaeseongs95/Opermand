@@ -80,3 +80,12 @@ cd java
 3. 커밋 전에 메타데이터를 검증합니다.
    - `$TMP_COLD_HOME/caches`를 비운 뒤 `--write-verification-metadata` 없이 같은 명령을 `$TMP_MIRROR` 대상으로 실행해 `.asc`가 0건인 콜드 캐시에서도 검증이 통과하는지 확인하고, `$TMP_GRADLE_HOME/caches/modules-2/files-2.1`의 모든 비-`.asc` 파일(`.module` 리다이렉트 `.pom` 포함)에 `<sha256>`이 기록되었는지 확인한 다음 임시 경로(`$TMP_GRADLE_HOME`, `$TMP_MIRROR`, `$TMP_COLD_HOME`, `$TMP_INIT`)를 모두 삭제합니다.
    - `git diff java/gradle/verification-metadata.xml`로 `<verify-signatures>true</verify-signatures>`와 `<trusted-keys>`가 유지되었는지 확인하고, 새로 추가된 `<sha256>` 값마다 원본 저장소가 공개한 해시와 일치하는지 대조합니다.
+
+## 릴리즈 발행
+
+GitHub Release는 CI가 완료되기 전에 수동으로 생성·편집하지 않고, `Release` GitHub Actions 워크플로(`.github/workflows/release.yml`)를 통해서만 발행합니다.
+
+1. 버전 갱신(`java/gradle.properties` 및 패키징 매니페스트)과 영문·한글 릴리즈 노트(`docs/releases/vX.Y.Z.md`, `docs/releases/vX.Y.Z.ko.md`)를 커밋하고 `main`에 병합합니다.
+2. `main`에 annotated tag `vX.Y.Z`를 푸시하거나, `main` 브랜치에서 `Release` 워크플로를 `publish_release=true`로 수동 실행합니다(`publish_release=false`로 두면 발행 없이 검증·빌드 드라이런만 수행합니다).
+3. CI가 테스트·의존성 라이선스·이중언어 릴리즈 노트(`packaging/release/assemble-release-notes.mjs`)를 검증하고 3종 boot JAR, `.deb`, `.rpm`, `SHA256SUMS.txt`, SLSA 빌드 출처 증명을 생성한 뒤, 모든 산출물과 영문·한글 노트를 **드래프트 릴리즈**에 먼저 올려 파일 크기와 UTF-8 본문을 검증하고 통과한 경우에만 원자적으로 공개(`draft=false`)한 뒤 최종 Read-Back 검증까지 완료합니다.
+

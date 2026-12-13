@@ -5,6 +5,12 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: 'Publish GitHub Release for java/gradle.properties version from main (or existing v* tag); leave unchecked for dry-run verify & build'
+        required: false
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -14,11 +20,14 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify tests and dependency licenses
+    name: Verify tests, release notes, and dependency licenses
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     timeout-minutes: 30
+    outputs:
+      should_publish: ${{ steps.release_gate.outputs.should_publish }}
+      release_tag: ${{ steps.release_gate.outputs.release_tag }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -27,6 +36,57 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'
+      - name: Verify release policy, tooling tests, and bilingual release notes
+        id: release_gate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          GITHUB_REF_FULL: ${{ github.ref }}
+          GITHUB_REF_NAME: ${{ github.ref_name }}
+          GH_REPO: ${{ github.repository }}
+          INPUT_PUBLISH: ${{ inputs.publish_release }}
+        run: |
+          set -euo pipefail
+          node --test packaging/release/*.test.mjs
+
+          PROJECT_VERSION=$(sed -n 's/^version=//p' java/gradle.properties | head -n 1 | tr -d '\r')
+          if ! printf '%s\n' "$PROJECT_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'; then
+            echo "Invalid version in java/gradle.properties: $PROJECT_VERSION" >&2
+            exit 1
+          fi
+          EXPECTED_TAG="v$PROJECT_VERSION"
+
+          SHOULD_PUBLISH="false"
+          RELEASE_TAG="$EXPECTED_TAG"
+          case "$GITHUB_REF_FULL" in
+            refs/tags/v*)
+              if [ "$GITHUB_REF_NAME" != "$EXPECTED_TAG" ]; then
+                echo "Tag $GITHUB_REF_NAME does not match java/gradle.properties version $PROJECT_VERSION" >&2
+                exit 1
+              fi
+              SHOULD_PUBLISH="true"
+              RELEASE_TAG="$GITHUB_REF_NAME"
+              ;;
+            *)
+              if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_PUBLISH" = "true" ]; then
+                if [ "$GITHUB_REF_FULL" != "refs/heads/main" ]; then
+                  echo "Publishing a release via workflow_dispatch is allowed only on refs/heads/main or a v* tag (got: $GITHUB_REF_FULL)" >&2
+                  exit 1
+                fi
+                SHOULD_PUBLISH="true"
+              fi
+              ;;
+          esac
+
+          if [ "$SHOULD_PUBLISH" = "true" ] || { [ -f "docs/releases/${RELEASE_TAG}.md" ] && [ -f "docs/releases/${RELEASE_TAG}.ko.md" ]; }; then
+            CHECK_OUT="${RUNNER_TEMP}/release-notes-verify.md"
+            node packaging/release/assemble-release-notes.mjs --tag "$RELEASE_TAG" --repo "$GH_REPO" --out "$CHECK_OUT"
+            rm -f "$CHECK_OUT"
+          fi
+
+          {
+            printf 'should_publish=%s\n' "$SHOULD_PUBLISH"
+            printf 'release_tag=%s\n' "$RELEASE_TAG"
+          } >> "$GITHUB_OUTPUT"
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
         with:
           distribution: temurin
@@ -75,7 +135,7 @@ jobs:
           ./gradlew --no-daemon --console=plain check checkDependencyLicenses -Pportal.test.require=posix,links
 
   build:
-    name: Build artifacts and attest provenance
+    name: Build artifacts, release notes, and attest provenance
     needs: verify
     runs-on: ubuntu-24.04
     permissions:
@@ -88,14 +148,17 @@ jobs:
         with:
           persist-credentials: false
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      - name: Verify tag matches project version
-        if: startsWith(github.ref, 'refs/tags/v')
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.nvmrc'
+      - name: Verify release tag matches project version
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ needs.verify.outputs.release_tag }}
         run: |
+          set -euo pipefail
           PROJECT_VERSION=$(sed -n 's/^version=//p' java/gradle.properties | head -n 1 | tr -d '\r')
-          if [ "$TAG_NAME" != "v$PROJECT_VERSION" ]; then
-            echo "Tag $TAG_NAME does not match java/gradle.properties version $PROJECT_VERSION" >&2
+          if [ "$RELEASE_TAG" != "v$PROJECT_VERSION" ]; then
+            echo "Release tag $RELEASE_TAG does not match java/gradle.properties version $PROJECT_VERSION" >&2
             exit 1
           fi
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
@@ -137,6 +200,7 @@ jobs:
           done
       - name: Assemble release bundle and SHA256SUMS
         run: |
+          set -euo pipefail
           mkdir -p dist
           cp java/opermand-server/build/libs/opermand-server.jar dist/opermand-server.jar
           cp java/opermand-client/build/libs/opermand-client.jar dist/
@@ -149,7 +213,33 @@ jobs:
           (cd dist && sha256sum opermand-* opermand_* > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
           SUM_COUNT=$(wc -l < dist/SHA256SUMS.txt | tr -d ' ')
-          test "$SUM_COUNT" -ge 5
+          test "$SUM_COUNT" -eq 5
+          (cd dist && sha256sum -c SHA256SUMS.txt)
+      - name: Assemble bilingual GitHub Release notes and manifest
+        if: needs.verify.outputs.should_publish == 'true'
+        env:
+          RELEASE_TAG: ${{ needs.verify.outputs.release_tag }}
+          GH_REPO: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-meta
+          node packaging/release/assemble-release-notes.mjs \
+            --tag "$RELEASE_TAG" \
+            --repo "$GH_REPO" \
+            --out release-meta/release-notes.md
+          node -e '
+            const fs = require("node:fs");
+            const tag = process.env.RELEASE_TAG;
+            const manifest = {
+              tag,
+              commit: process.env.GITHUB_SHA,
+              repo: process.env.GH_REPO,
+              prerelease: tag.includes("-")
+            };
+            fs.writeFileSync("release-meta/release-manifest.json", JSON.stringify(manifest, null, 2) + "\n", "utf8");
+          '
+          (cd release-meta && sha256sum release-notes.md release-manifest.json > release-meta.sha256)
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
@@ -164,11 +254,18 @@ jobs:
           name: release-dist
           path: dist/
           if-no-files-found: error
+      - name: Upload release notes metadata
+        if: needs.verify.outputs.should_publish == 'true'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-meta
+          path: release-meta/
+          if-no-files-found: error
 
   publish:
-    name: Verify checksums and attach release assets
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Verify checksums and publish GitHub Release atomically
+    needs: [verify, build]
+    if: needs.verify.outputs.should_publish == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -179,15 +276,258 @@ jobs:
         with:
           name: release-dist
           path: dist
-      - name: Verify SHA256SUMS and upload to GitHub Release
+      - name: Download release notes metadata
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-meta
+          path: release-meta
+      - name: Verify checksums, publish draft atomically, and read-back verify
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-          TAG_NAME: ${{ github.ref_name }}
+          GITHUB_SHA: ${{ github.sha }}
+          RELEASE_TAG: ${{ needs.verify.outputs.release_tag }}
         run: |
+          set -euo pipefail
           (cd dist && sha256sum -c SHA256SUMS.txt)
-          if gh release view "$TAG_NAME" --repo "$GH_REPO" >/dev/null 2>&1; then
-            gh release upload "$TAG_NAME" dist/* --clobber --repo "$GH_REPO"
-          else
-            gh release create "$TAG_NAME" dist/* --generate-notes --repo "$GH_REPO"
-          fi
+          (cd release-meta && sha256sum -c release-meta.sha256)
+
+          python3 - <<'PY'
+          import datetime
+          import json
+          import os
+          import re
+          import subprocess
+          import sys
+          import time
+
+          gh_repo = os.environ["GH_REPO"]
+          github_sha = os.environ["GITHUB_SHA"]
+          release_tag = os.environ["RELEASE_TAG"]
+
+          if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", release_tag):
+              raise SystemExit(f"Invalid RELEASE_TAG: {release_tag}")
+          if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", gh_repo):
+              raise SystemExit(f"Invalid GH_REPO: {gh_repo}")
+          if not re.fullmatch(r"[0-9a-f]{40}", github_sha):
+              raise SystemExit(f"Invalid GITHUB_SHA: {github_sha}")
+
+          with open("release-meta/release-manifest.json", "r", encoding="utf-8") as fh:
+              manifest = json.load(fh)
+          if manifest.get("tag") != release_tag or manifest.get("commit") != github_sha or manifest.get("repo") != gh_repo:
+              raise SystemExit(f"Release manifest mismatch: {manifest}")
+          expected_prerelease = bool(manifest.get("prerelease", False))
+
+          with open("release-meta/release-notes.md", "rb") as fh:
+              raw_notes = fh.read()
+          if not raw_notes or raw_notes.startswith(b"\xef\xbb\xbf"):
+              raise SystemExit("release-notes.md is empty or contains a UTF-8 BOM")
+          expected_body = raw_notes.decode("utf-8").replace("\r\n", "\n").rstrip("\n")
+          if re.search(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]", expected_body):
+              raise SystemExit("release-notes.md contains disallowed control or replacement characters")
+
+          checksum_entries = []
+          with open("dist/SHA256SUMS.txt", "r", encoding="utf-8") as fh:
+              for raw_line in fh:
+                  line = raw_line.strip()
+                  if not line:
+                      continue
+                  m = re.fullmatch(r"[0-9a-f]{64}\s+\*?([A-Za-z0-9._-]+)", line)
+                  if not m:
+                      raise SystemExit(f"Malformed SHA256SUMS.txt line: {line}")
+                  checksum_entries.append(m.group(1))
+          expected_files = set(checksum_entries) | {"SHA256SUMS.txt"}
+          if len(checksum_entries) != 5 or len(expected_files) != 6:
+              raise SystemExit(f"Unexpected SHA256SUMS.txt entries: {checksum_entries}")
+
+          actual_entries = sorted(os.listdir("dist"))
+          if set(actual_entries) != expected_files:
+              raise SystemExit(f"dist/ contents mismatch: expected={sorted(expected_files)} actual={actual_entries}")
+
+          local_sizes = {}
+          dist_paths = []
+          for name in actual_entries:
+              if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+                  raise SystemExit(f"Unsafe dist filename: {name}")
+              full_path = os.path.join("dist", name)
+              st = os.lstat(full_path)
+              if not os.path.isfile(full_path) or os.path.islink(full_path) or st.st_size <= 0:
+                  raise SystemExit(f"Invalid dist artifact: {full_path}")
+              local_sizes[name] = st.st_size
+              dist_paths.append(full_path)
+
+          def run_cmd(args, *, input_text=None, allow_fail=False):
+              proc = subprocess.run(
+                  args,
+                  input=input_text,
+                  text=True,
+                  capture_output=True,
+                  check=False,
+              )
+              if proc.returncode != 0 and not allow_fail:
+                  sys.stderr.write(proc.stdout)
+                  sys.stderr.write(proc.stderr)
+                  raise SystemExit(f"Command failed ({proc.returncode}): {' '.join(args)}")
+              return proc
+
+          def gh_api_json(endpoint, *, method="GET", payload=None, paginate_slurp=False, allow_fail=False):
+              cmd = ["gh", "api"]
+              if method != "GET":
+                  cmd += ["--method", method]
+              if paginate_slurp:
+                  cmd += ["--paginate", "--slurp"]
+              cmd.append(endpoint)
+              input_text = None
+              if payload is not None:
+                  cmd += ["--input", "-"]
+                  input_text = json.dumps(payload)
+              proc = run_cmd(cmd, input_text=input_text, allow_fail=allow_fail)
+              if proc.returncode != 0:
+                  return None
+              return json.loads(proc.stdout) if proc.stdout.strip() else {}
+
+          # 1. Ensure annotated tag exists and points to exact verified commit GITHUB_SHA.
+          tag_ref = gh_api_json(f"repos/{gh_repo}/git/ref/tags/{release_tag}", allow_fail=True)
+          if isinstance(tag_ref, list):
+              tag_ref = next((r for r in tag_ref if r.get("ref") == f"refs/tags/{release_tag}"), None)
+          elif isinstance(tag_ref, dict) and tag_ref.get("ref") != f"refs/tags/{release_tag}":
+              tag_ref = None
+          if tag_ref is not None:
+              obj = tag_ref["object"]
+              target_commit = obj["sha"]
+              if obj.get("type") == "tag":
+                  tag_obj = gh_api_json(f"repos/{gh_repo}/git/tags/{target_commit}")
+                  target_commit = tag_obj["object"]["sha"]
+              if target_commit != github_sha:
+                  raise SystemExit(
+                      f"Existing tag {release_tag} points to {target_commit}, expected {github_sha}"
+                  )
+              print(f"Verified existing tag {release_tag} -> {target_commit}")
+          else:
+              now_utc = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+              tag_obj = gh_api_json(
+                  f"repos/{gh_repo}/git/tags",
+                  method="POST",
+                  payload={
+                      "tag": release_tag,
+                      "message": f"Opermand {release_tag}",
+                      "object": github_sha,
+                      "type": "commit",
+                      "tagger": {
+                          "name": "github-actions[bot]",
+                          "email": "41898282+github-actions[bot]@users.noreply.github.com",
+                          "date": now_utc,
+                      },
+                  },
+              )
+              gh_api_json(
+                  f"repos/{gh_repo}/git/refs",
+                  method="POST",
+                  payload={
+                      "ref": f"refs/tags/{release_tag}",
+                      "sha": tag_obj["sha"],
+                  },
+              )
+              print(f"Created annotated tag {release_tag} ({tag_obj['sha']}) -> {github_sha}")
+
+          def list_all_releases():
+              pages = gh_api_json(f"repos/{gh_repo}/releases?per_page=100", paginate_slurp=True)
+              return [item for page in pages for item in page]
+
+          def verify_release_payload(release_obj, *, expect_draft):
+              if release_obj.get("tag_name") != release_tag:
+                  raise SystemExit(f"Read-back tag_name mismatch: {release_obj.get('tag_name')}")
+              if release_obj.get("name") != release_tag:
+                  raise SystemExit(f"Read-back title mismatch: {release_obj.get('name')}")
+              if bool(release_obj.get("draft")) is not expect_draft:
+                  raise SystemExit(f"Read-back draft mismatch: expected={expect_draft} actual={release_obj.get('draft')}")
+              if bool(release_obj.get("prerelease")) is not expected_prerelease:
+                  raise SystemExit(
+                      f"Read-back prerelease mismatch: expected={expected_prerelease} actual={release_obj.get('prerelease')}"
+                  )
+              actual_body = (release_obj.get("body") or "").replace("\r\n", "\n").rstrip("\n")
+              if re.search(r"[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]", actual_body):
+                  raise SystemExit("Read-back body contains control or replacement characters")
+              if actual_body != expected_body:
+                  raise SystemExit(
+                      f"Read-back body mismatch (expected {len(expected_body)} chars, got {len(actual_body)} chars)"
+                  )
+              assets = {a["name"]: a for a in release_obj.get("assets", [])}
+              if set(assets.keys()) != set(local_sizes.keys()):
+                  raise SystemExit(f"Read-back asset set mismatch: expected={sorted(local_sizes)} actual={sorted(assets)}")
+              for name, expected_size in sorted(local_sizes.items()):
+                  asset = assets[name]
+                  if asset.get("state") != "uploaded":
+                      raise SystemExit(f"Asset {name} not uploaded cleanly: state={asset.get('state')}")
+                  if int(asset.get("size", -1)) != expected_size:
+                      raise SystemExit(f"Asset {name} size mismatch: expected={expected_size} actual={asset.get('size')}")
+
+          # 2. Clean any stale draft from a previous aborted attempt, or update an already-published release.
+          matching = [r for r in list_all_releases() if r.get("tag_name") == release_tag]
+          published_existing = next((r for r in matching if not r.get("draft")), None)
+          for stale_draft in (r for r in matching if r.get("draft")):
+              print(f"Removing stale draft release id={stale_draft['id']} for {release_tag}")
+              gh_api_json(f"repos/{gh_repo}/releases/{stale_draft['id']}", method="DELETE")
+
+          if published_existing is not None:
+              print(f"Updating existing published release {release_tag} (id={published_existing['id']})")
+              run_cmd(["gh", "release", "upload", release_tag, *dist_paths, "--clobber", "--repo", gh_repo])
+              edit_cmd = [
+                  "gh", "release", "edit", release_tag,
+                  "--title", release_tag,
+                  "--notes-file", "release-meta/release-notes.md",
+                  "--repo", gh_repo,
+              ]
+              if expected_prerelease:
+                  edit_cmd.append("--prerelease")
+              run_cmd(edit_cmd)
+          else:
+              create_cmd = [
+                  "gh", "release", "create", release_tag, *dist_paths,
+                  "--draft",
+                  "--title", release_tag,
+                  "--notes-file", "release-meta/release-notes.md",
+                  "--verify-tag",
+                  "--repo", gh_repo,
+              ]
+              if expected_prerelease:
+                  create_cmd.append("--prerelease")
+              run_cmd(create_cmd)
+
+              drafts = [r for r in list_all_releases() if r.get("tag_name") == release_tag and r.get("draft")]
+              if len(drafts) != 1:
+                  raise SystemExit(f"Expected exactly 1 draft release for {release_tag}, found {len(drafts)}")
+              draft_obj = drafts[0]
+              verify_release_payload(draft_obj, expect_draft=True)
+              print(f"Pre-publish draft verification passed for {release_tag} (id={draft_obj['id']}, {len(local_sizes)} assets)")
+
+              gh_api_json(
+                  f"repos/{gh_repo}/releases/{draft_obj['id']}",
+                  method="PATCH",
+                  payload={"draft": False},
+              )
+
+          # 3. Post-publish read-back verification against live published endpoint.
+          live_release = None
+          for attempt in range(1, 5):
+              live_release = gh_api_json(f"repos/{gh_repo}/releases/tags/{release_tag}", allow_fail=True)
+              if live_release is not None:
+                  break
+              if attempt < 4:
+                  time.sleep(2)
+          if live_release is None:
+              raise SystemExit(f"Published release {release_tag} did not appear at /releases/tags/{release_tag}")
+          verify_release_payload(live_release, expect_draft=False)
+          print(f"Published and read-back verified {release_tag}: {live_release['html_url']}")
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as sf:
+                  sf.write(f"## Published Opermand `{release_tag}`\n\n")
+                  sf.write(f"- **Release URL**: {live_release['html_url']}\n")
+                  sf.write(f"- **Commit**: `{github_sha}`\n")
+                  sf.write(f"- **Assets verified**: {len(local_sizes)}\n\n")
+                  sf.write("| Asset | Size (bytes) |\n|---|---:|\n")
+                  for name, size in sorted(local_sizes.items()):
+                      sf.write(f"| `{name}` | {size} |\n")
+          PY
