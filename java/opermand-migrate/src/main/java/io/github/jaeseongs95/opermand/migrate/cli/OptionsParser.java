@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.migrate.cli;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Set;
@@ -10,6 +11,7 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.DefaultApplicationArguments;
 
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * Reads the command line with Spring Boot's own argument parser ({@code --name=value}). Only the options of the migration are accepted, and the {@code spring.*} options, which
@@ -39,12 +41,12 @@ final class OptionsParser {
                 throw new UsageException("unknown option --" + name);
             }
         }
-        String source = single(arguments, "source");
+        Path source = path(arguments, "source");
         if (source == null) {
             throw new UsageException("--source is required");
         }
         boolean custom = arguments.containsOption("spring.datasource.url");
-        String target = single(arguments, "target");
+        Path target = path(arguments, "target");
         if (target == null && !custom) {
             throw new UsageException("--target is required (or --spring.datasource.url to name the 3.0 store)");
         }
@@ -56,13 +58,18 @@ final class OptionsParser {
         if (envFile != null && sameFile(envFile, envOut)) {
             throw new UsageException("--env-out is the 2.x environment file itself; the 2.x file is never changed, name a new file");
         }
-        return new MigrateOptions(Path.of(source).toAbsolutePath(), target == null ? null : Path.of(target).toAbsolutePath(), flag(arguments, "dry-run"), budget(arguments), custom,
-            envFile, envOut);
+        return new MigrateOptions(source, target, flag(arguments, "dry-run"), budget(arguments), custom, envFile, envOut);
     }
 
     private Path path(ApplicationArguments arguments, String name) {
         String text = single(arguments, name);
-        return text == null ? null : Path.of(text).toAbsolutePath();
+        if (text == null) {
+            return null;
+        }
+        if (PrivateFileVault.isUncOrDevicePath(text)) {
+            throw new UsageException("--" + name + " must be a local path without UNC shares, drive-relative paths, or Windows device names");
+        }
+        return Path.of(text).toAbsolutePath();
     }
 
     /** The same path, or two names of one existing file (a link, a different spelling): the file system decides, not the text. */
@@ -71,7 +78,9 @@ final class OptionsParser {
             return true;
         }
         try {
-            return Files.exists(first) && Files.exists(second) && Files.isSameFile(first, second);
+            return Files.exists(first, LinkOption.NOFOLLOW_LINKS)
+                && Files.exists(second, LinkOption.NOFOLLOW_LINKS)
+                && Files.isSameFile(first, second);
         } catch (IOException e) {
             throw new UsageException("the paths --env-file and --env-out cannot be compared: " + e.getClass().getSimpleName());
         }

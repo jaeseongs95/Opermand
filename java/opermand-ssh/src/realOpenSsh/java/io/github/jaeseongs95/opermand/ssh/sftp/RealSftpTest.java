@@ -246,16 +246,19 @@ class RealSftpTest {
                 + "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encodedPath + "')).Replace('/','\\');"
                 + "Write-Output ('SDDL=' + (Get-Acl -LiteralPath $p).Sddl);"
                 + "Write-Output ('CTIME=' + [IO.File]::GetCreationTimeUtc($p).ToString('o'));"
-                + "$ic=(& icacls.exe $p) -join ' | ';"
+                + "$save=$p + '.sddl.tmp';"
+                + "try{& icacls.exe $p /save $save | Out-Null;"
                 + "if($LASTEXITCODE -ne 0){exit 12};"
-                + "Write-Output ('ICACLS=' + $ic);exit 0";
+                + "$saved=([IO.File]::ReadAllText($save,[Text.Encoding]::Unicode) -replace \"`r?`n\",' | ');"
+                + "Write-Output ('ICACLS_SDDL=' + $saved)}finally{if([IO.File]::Exists($save)){[IO.File]::Delete($save)}};"
+                + "exit 0";
             RealServer.Result before = runWindowsPowerShell(inspectScript);
             assertThat(before.exitStatus()).as("before inspect stdout [%s] stderr [%s]", before.stdout(), before.stderr()).isZero();
             String sddlBefore = requiredLineValue(before.stdout(), "SDDL=");
             String ctimeBefore = requiredLineValue(before.stdout(), "CTIME=");
-            String icaclsBefore = requiredLineValue(before.stdout(), "ICACLS=");
+            String icaclsSddlBefore = requiredLineValue(before.stdout(), "ICACLS_SDDL=");
             assertThat(sddlBefore).contains("D:P");
-            assertThat(icaclsBefore).contains("Mandatory Label\\Low Mandatory Level");
+            assertThat(icaclsSddlBefore).contains("(ML;;NW;;;LW)");
 
             UploadResult replaced = transfer.upload(upload(file, updated, OverwriteMode.REPLACE), source(updated), control());
             assertThat(replaced).as("Windows overwrite result (diagnostics: %s)", server.diagnostics()).isInstanceOf(UploadResult.Published.class);
@@ -269,7 +272,7 @@ class RealSftpTest {
             RealServer.Result after = runWindowsPowerShell(inspectScript);
             assertThat(after.exitStatus()).as("after inspect stdout [%s] stderr [%s]", after.stdout(), after.stderr()).isZero();
             assertThat(requiredLineValue(after.stdout(), "SDDL=")).isEqualTo(sddlBefore);
-            assertThat(requiredLineValue(after.stdout(), "ICACLS=")).contains("Mandatory Label\\Low Mandatory Level");
+            assertThat(requiredLineValue(after.stdout(), "ICACLS_SDDL=")).contains("(ML;;NW;;;LW)");
             assertThat(requiredLineValue(after.stdout(), "CTIME=")).isEqualTo(ctimeBefore);
         } else {
             RealServer.Result chmod = server.exec("chmod 0640 \"$HOME/" + directoryName + "/acl-preserve.txt\"");

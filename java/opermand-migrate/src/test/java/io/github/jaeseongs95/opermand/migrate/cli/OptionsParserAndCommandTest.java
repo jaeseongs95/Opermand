@@ -96,6 +96,35 @@ class OptionsParserAndCommandTest {
         Path semiTarget = tempDir.resolve("bad;INIT=RUNSCRIPT");
         assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + semiTarget}))
             .isInstanceOf(IllegalArgumentException.class);
+
+        // UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device names must be rejected before OS I/O
+        for (String unsafePath : java.util.List.of(
+            "\\\\127.0.0.1\\nonexistent-share\\data",
+            "//127.0.0.1/nonexistent-share/data",
+            "\\/127.0.0.1/nonexistent-share/data",
+            "/\\127.0.0.1/nonexistent-share/data",
+            "\\\\.\\pipe\\opermand",
+            "C:relative\\path",
+            "NUL",
+            "CON "
+        )) {
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + unsafePath, "--target=" + dst}))
+                .as("--source=%s", unsafePath)
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("local path");
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + unsafePath}))
+                .as("--target=%s", unsafePath)
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("local path");
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--env-file=" + unsafePath, "--env-out=" + envOut}))
+                .as("--env-file=%s", unsafePath)
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("local path");
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--env-file=" + envIn, "--env-out=" + unsafePath}))
+                .as("--env-out=%s", unsafePath)
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("local path");
+        }
     }
 
     @Test

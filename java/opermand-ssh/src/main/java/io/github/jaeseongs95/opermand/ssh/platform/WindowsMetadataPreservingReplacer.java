@@ -97,8 +97,8 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
         catch [UnauthorizedAccessException]{$bp=$true;try{[void][IO.File]::GetAttributes($bak)}catch [IO.FileNotFoundException]{$bp=$false}catch{$bp=$true};if($bp){exit %d};exit %d}
         catch{$bp=$true;try{[void][IO.File]::GetAttributes($bak)}catch [IO.FileNotFoundException]{$bp=$false}catch{$bp=$true};if($bp){exit %d};exit %d}
         """).formatted(
-            EXIT_FILE_CHANGED,
-            EXIT_FILE_CHANGED, EXIT_FILE_CHANGED, EXIT_PERMISSION_DENIED, EXIT_STAGING_UNAVAILABLE,
+            EXIT_UNSAFE_PATH,
+            EXIT_UNSAFE_PATH, EXIT_FILE_CHANGED, EXIT_PERMISSION_DENIED, EXIT_STAGING_UNAVAILABLE,
             EXIT_UNSAFE_PATH, EXIT_UNSAFE_PATH, EXIT_UNSAFE_PATH,
             EXIT_FILE_CHANGED, EXIT_PERMISSION_DENIED, EXIT_STAGING_UNAVAILABLE, EXIT_UNSAFE_PATH,
             EXIT_FILE_CHANGED, EXIT_PERMISSION_DENIED, EXIT_STAGING_UNAVAILABLE, EXIT_UNSAFE_PATH, EXIT_FILE_CHANGED,

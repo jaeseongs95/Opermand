@@ -101,6 +101,9 @@ public final class SettingsPlanner {
     }
 
     private String profileFileState(String configured) {
+        if (PrivateFileVault.isUncOrDevicePath(configured)) {
+            return "the SSH profile file: BRIDGE_CONFIG_PATH names an unsafe UNC, drive-relative, or Windows device path; 3.0 refuses to start with it";
+        }
         Path file;
         try {
             file = Path.of(configured);
@@ -123,6 +126,10 @@ public final class SettingsPlanner {
     }
 
     private byte[] read(Path file, List<Problem> problems) {
+        if (PrivateFileVault.isUncOrDevicePath(file)) {
+            problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file path is an unsafe UNC, drive-relative, or Windows device path"));
+            return null;
+        }
         try {
             if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
                 problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file is not a regular file (or it does not exist)"));

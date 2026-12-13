@@ -194,7 +194,7 @@ public final class TestFiles {
             if (Files.isDirectory(path)) {
                 entry.setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT);
             }
-            acl.add(0, entry.build());
+            acl.addFirst(entry.build());
             view.setAcl(acl);
         }
     }

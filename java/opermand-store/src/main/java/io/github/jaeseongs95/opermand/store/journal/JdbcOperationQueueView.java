@@ -44,20 +44,17 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 public class JdbcOperationQueueView implements OperationQueueView {
 
     private final OperationRowRepository operations;
-    private final OperationFenceRowRepository fences;
     private final OperationStorage storage;
     private final Digester digester;
     private final JdbcClient jdbc;
 
     public JdbcOperationQueueView(
         OperationRowRepository operations,
-        OperationFenceRowRepository fences,
         OperationStorage storage,
         Digester digester,
         JdbcClient jdbc
     ) {
         this.operations = Objects.requireNonNull(operations, "operations");
-        this.fences = Objects.requireNonNull(fences, "fences");
         this.storage = Objects.requireNonNull(storage, "storage");
         this.digester = Objects.requireNonNull(digester, "digester");
         this.jdbc = Objects.requireNonNull(jdbc, "jdbc");

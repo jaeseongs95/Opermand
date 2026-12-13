@@ -181,4 +181,43 @@ class MigrateSettingsFailureTest {
             assertThat(store.total()).as("nothing was moved twice").isEqualTo(2);
         }
     }
+
+    @Test
+    void settingsPlannerRejectsUncMixedSlashAndDevicePathsBeforeFilesystemIo(@TempDir Path root) {
+        var planner = new io.github.jaeseongs95.opermand.migrate.settings.SettingsPlanner();
+        Path out = root.resolve("out.env");
+        for (String unsafePath : List.of(
+            "\\\\127.0.0.1\\nonexistent-share\\bridge.env",
+            "//127.0.0.1/nonexistent-share/bridge.env",
+            "\\/127.0.0.1/nonexistent-share/bridge.env",
+            "/\\127.0.0.1/nonexistent-share/bridge.env",
+            "\\\\.\\pipe\\opermand",
+            "C:relative\\bridge.env",
+            "NUL"
+        )) {
+            Path synthetic = (Path) java.lang.reflect.Proxy.newProxyInstance(
+                Path.class.getClassLoader(),
+                new Class<?>[]{Path.class},
+                (proxy, method, args) -> {
+                    if ("toString".equals(method.getName())) {
+                        return unsafePath;
+                    }
+                    if ("getRoot".equals(method.getName())) {
+                        return null;
+                    }
+                    return method.invoke(root, args);
+                }
+            );
+            var envPlan = planner.plan(synthetic, out, root.resolve("v3"));
+            assertThat(envPlan.problems()).as("unsafe envFile %s", unsafePath).isNotEmpty();
+            assertThat(envPlan.problems().getFirst().code()).isEqualTo("SETTINGS_FILE");
+            assertThat(envPlan.problems().getFirst().message()).contains("unsafe UNC");
+
+            Path cleanEnv = LegacyEnvFixture.write(root.resolve("cfg-" + Math.abs(unsafePath.hashCode()) + ".env"),
+                "BRIDGE_CONFIG_PATH=" + unsafePath);
+            var cfgPlan = planner.plan(cleanEnv, out, root.resolve("v3"));
+            assertThat(cfgPlan.notes()).as("unsafe BRIDGE_CONFIG_PATH %s", unsafePath)
+                .anyMatch(note -> note.contains("unsafe UNC"));
+        }
+    }
 }

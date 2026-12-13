@@ -166,7 +166,7 @@ public final class TestStorage {
             if (Files.isDirectory(path)) {
                 entry.setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT);
             }
-            acl.add(0, entry.build());
+            acl.addFirst(entry.build());
             view.setAcl(acl);
         } else {
             throw new IllegalStateException("The file store has neither the posix nor the acl view");
