@@ -590,6 +590,50 @@ class OAuthStoreIntegrationTest {
         }
         assertThatThrownBy(() -> store.loadAllKeys(threeLineDir))
             .isInstanceOf(UnsafeStorageException.class);
+
+        // Existing target .ed25519 refuses overwrite and leaves existing key intact with zero stray temp files
+        Path existingDir = tempDir.resolve("existing-target-key");
+        var originalKey = store.generateAndSaveKey(existingDir, new OAuthKeyId("ok_dup_1"));
+        assertThatThrownBy(() -> store.generateAndSaveKey(existingDir, new OAuthKeyId("ok_dup_1")))
+            .isInstanceOf(java.io.UncheckedIOException.class)
+            .hasCauseInstanceOf(java.nio.file.FileAlreadyExistsException.class);
+        try (var list = Files.list(existingDir)) {
+            assertThat(list.map(p -> p.getFileName().toString()).toList()).containsExactly("ok_dup_1.ed25519");
+        }
+        assertThat(store.loadAllKeys(existingDir).get("ok_dup_1").rawPublicKeyBase64Url())
+            .isEqualTo(originalKey.rawPublicKeyBase64Url());
+
+        // Post-move verifyOwnerOnly failure removes moved target .ed25519 so zero orphan files remain
+        Path postMoveFailDir = tempDir.resolve("post-move-fail-keys");
+        var postMoveFailingStorages = new PrivateStorages(List.of(new io.github.jaeseongs95.opermand.app.storage.PrivateStorage() {
+            private final PrivateStorages delegate = privateStorages;
+            @Override public boolean supports(java.nio.file.FileStore fileStore) { return true; }
+            @Override public void createFolder(Path dir) throws java.io.IOException { delegate.createFolder(dir); }
+            @Override public java.nio.channels.FileChannel open(Path file, Set<? extends java.nio.file.OpenOption> opts) throws java.io.IOException {
+                return delegate.open(file, opts);
+            }
+            @Override public void verifyOwnerOnly(Path file) throws java.io.IOException {
+                if (file.getFileName().toString().endsWith(".ed25519")) {
+                    throw new UnsafeStorageException(file.toString(), "simulated post-move ACL verification failure");
+                }
+                delegate.requireOwnerOnlyFile(file);
+            }
+            @Override public void verifyOwnerOnlyDirectory(Path dir) throws java.io.IOException {
+                delegate.requireOwnerOnlyDirectory(dir);
+            }
+        }));
+        FileOAuthSigningKeyStore postMoveFailStore = new FileOAuthSigningKeyStore(postMoveFailingStorages);
+        assertThatThrownBy(() -> postMoveFailStore.generateAndSaveKey(postMoveFailDir, new OAuthKeyId("ok_post_fail_1")))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("post-move");
+        try (var list = Files.list(postMoveFailDir)) {
+            assertThat(list.toList()).isEmpty();
+        }
+
+        // PrivateFileVault.isUncOrDevicePath(Path) lexical boundary checks
+        assertThat(io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.isUncOrDevicePath(Path.of("\\\\server\\share\\file.env"))).isTrue();
+        assertThat(io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.isUncOrDevicePath(tempDir.resolve("CON.txt"))).isTrue();
+        assertThat(io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.isUncOrDevicePath(tempDir.resolve("safe-key.ed25519"))).isFalse();
     }
 
     @Test

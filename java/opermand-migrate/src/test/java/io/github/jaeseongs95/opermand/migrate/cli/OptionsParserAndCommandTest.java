@@ -156,6 +156,18 @@ class OptionsParserAndCommandTest {
         assertThat(exit2).isEqualTo(1);
         assertThat(Files.exists(envOut)).isFalse();
         assertThat(buf2.toString(StandardCharsets.UTF_8)).contains("not written");
+
+        // Two distinct existing files pass sameFile check, whereas same existing file via unnormalized alias fails
+        Path existingOut = tempDir.resolve("existing-out.env");
+        Files.writeString(existingOut, "BRIDGE_MCP_PORT=39124\n", StandardCharsets.UTF_8);
+        MigrateOptions distinctExisting = new OptionsParser().parse(new String[] {
+            "--source=" + srcWithOps,
+            "--target=" + tempDir.resolve("t-distinct"),
+            "--env-file=" + envIn,
+            "--env-out=" + existingOut
+        });
+        assertThat(distinctExisting.envFile()).isEqualTo(envIn.toAbsolutePath());
+        assertThat(distinctExisting.envOut()).isEqualTo(existingOut.toAbsolutePath());
     }
 
     @Test

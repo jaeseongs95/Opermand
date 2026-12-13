@@ -1269,6 +1269,68 @@ class OAuthServicesFlowTest {
         assertThat(result).isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT));
         assertThat(rolledBack.get()).isTrue();
         assertThat(racingRepo.refreshTokens).hasSize(refreshCountBefore);
+
+        // Simulate missing refresh token row after rotation -> rolls back & rejects INVALID_GRANT
+        AtomicBoolean missingRolledBack = new AtomicBoolean(false);
+        PlatformTransactionManager missingTx = new PlatformTransactionManager() {
+            @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+            @Override public void commit(TransactionStatus status) {
+                if (status.isRollbackOnly()) {
+                    missingRolledBack.set(true);
+                }
+            }
+            @Override public void rollback(TransactionStatus status) { missingRolledBack.set(true); }
+        };
+        InMemoryOAuthRepository missingRowRepo = new InMemoryOAuthRepository() {
+            @Override
+            public int rotateRefreshTokenIfActive(String tokenHash, Instant rotatedAt) {
+                return 1;
+            }
+            @Override
+            public Optional<RefreshTokenRow> findRefreshToken(String tokenHash) {
+                return Optional.empty();
+            }
+        };
+        missingRowRepo.clients.putAll(repo.clients);
+        missingRowRepo.families.putAll(repo.families);
+        OAuthTokenService missingRowService = new OAuthTokenService(runtime, missingRowRepo, new OAuthAccessTokenCodec(JsonMapper.shared()), auditEvents::add, missingTx);
+        var missingResult = missingRowService.exchangeToken(new OAuthTokenService.TokenRequest(
+            "refresh_token", null, null, null, issued.refreshToken(),
+            "https://mcp.example/mcp", client.clientId().value(), null, OAuthClientAuthMethod.NONE
+        ));
+        assertThat(missingResult).isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT));
+        assertThat(missingRolledBack.get()).isTrue();
+    }
+
+    @Test
+    void auditNoteTruncationAndValidationEdgeBoundaries() {
+        assertThat(AuditEvent.truncateNote("hello", 0)).isEmpty();
+        assertThat(AuditEvent.truncateNote("hi", 10)).isEqualTo("hi");
+        assertThat(AuditEvent.truncateNote("ab\uD83D\uDE00cd", 3)).isEqualTo("ab");
+        assertThatThrownBy(() -> AuditEvent.truncateNote("hello", -1))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        // Very long updatedBy forces header-only truncation fallback (availableForHosts <= 0) without throwing
+        List<String> hosts = List.of("alpha.example.com", "beta.example.com", "gamma.example.com");
+        OAuthRuntimePolicy policy = new OAuthRuntimePolicy(
+            Duration.ofSeconds(900), Duration.ofSeconds(3600), Duration.ofSeconds(120), Duration.ofSeconds(300),
+            true, 32, Duration.ofSeconds(86_400), hosts
+        );
+        int auditBefore = auditEvents.size();
+        adminService.updateRuntimePolicy(policy, "owner-" + "x".repeat(420));
+        assertThat(auditEvents).hasSize(auditBefore + 1);
+        assertThat(auditEvents.getLast().note().length()).isLessThanOrEqualTo(AuditEvent.MAX_NOTE_CHARS);
+
+        // Client name null / blank / > 200 chars rejected cleanly
+        for (String badName : new String[] { null, "   ", "a".repeat(201) }) {
+            assertThatThrownBy(() -> adminService.registerManualClient(
+                badName, List.of("https://client.example/cb"), OAuthClientAuthMethod.NONE, "owner"
+            )).isInstanceOf(IllegalArgumentException.class);
+        }
+
+        // Null control reason rejected cleanly
+        assertThatThrownBy(() -> OAuthControlService.requireValidReason(null))
+            .isInstanceOf(OAuthControlService.ControlRefusedException.class);
     }
 
     private List<TokenFamilyRow> families() {

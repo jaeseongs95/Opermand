@@ -35,33 +35,31 @@ public final class OAuthDcrRateLimiter {
         Objects.requireNonNull(key, "key");
         long nowSec = clock.instant().getEpochSecond();
         long windowStart = (nowSec / windowSeconds) * windowSeconds;
-        if (!buckets.containsKey(key)) {
-            synchronized (capacityLock) {
-                if (!buckets.containsKey(key)) {
-                    if (buckets.size() >= MAX_ENTRIES) {
-                        evictExpired(windowStart);
-                        if (buckets.size() >= MAX_ENTRIES) {
-                            return retryAfterSeconds(windowStart, nowSec);
-                        }
-                    }
-                    buckets.putIfAbsent(key, new WindowBucket(windowStart, new AtomicInteger(0)));
+        WindowBucket existing = buckets.computeIfPresent(key, (k, cur) -> advanceOrReset(cur, windowStart));
+        if (existing != null) {
+            return existing.count.get() > maxRequestsPerWindow ? retryAfterSeconds(windowStart, nowSec) : 0L;
+        }
+        synchronized (capacityLock) {
+            if (!buckets.containsKey(key) && buckets.size() >= MAX_ENTRIES) {
+                evictExpired(windowStart);
+                if (buckets.size() >= MAX_ENTRIES) {
+                    return retryAfterSeconds(windowStart, nowSec);
                 }
             }
+            WindowBucket bucket = buckets.compute(
+                key,
+                (k, cur) -> cur == null ? new WindowBucket(windowStart, new AtomicInteger(1)) : advanceOrReset(cur, windowStart)
+            );
+            return bucket.count.get() > maxRequestsPerWindow ? retryAfterSeconds(windowStart, nowSec) : 0L;
         }
-        WindowBucket bucket = buckets.compute(key, (k, existing) -> {
-            if (existing == null) {
-                return null;
-            }
-            if (existing.windowStart != windowStart) {
-                return new WindowBucket(windowStart, new AtomicInteger(1));
-            }
-            existing.count.incrementAndGet();
-            return existing;
-        });
-        if (bucket == null || bucket.count.get() > maxRequestsPerWindow) {
-            return retryAfterSeconds(windowStart, nowSec);
+    }
+
+    private static WindowBucket advanceOrReset(WindowBucket cur, long windowStart) {
+        if (cur.windowStart != windowStart) {
+            return new WindowBucket(windowStart, new AtomicInteger(1));
         }
-        return 0L;
+        cur.count.incrementAndGet();
+        return cur;
     }
 
     /** Number of tracked per-source buckets currently held in memory (always {@code <= MAX_ENTRIES}). */

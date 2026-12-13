@@ -447,4 +447,41 @@ class OAuthEnvironmentEditorTest {
         );
         assertThat(forcedOff.oauth().force().off()).isTrue();
     }
+
+    @Test
+    void editableEnvKeyCatalogAndCrossFieldOAuthValidationBeforeDiskWrite(@TempDir Path tmp) throws Exception {
+        // EditableEnvKey catalog metadata contract
+        assertThat(EditableEnvKey.fromKey(null)).isNull();
+        assertThat(EditableEnvKey.fromKey("UNKNOWN_KEY")).isNull();
+        for (EditableEnvKey entry : EditableEnvKey.values()) {
+            assertThat(EditableEnvKey.fromKey(entry.key())).isEqualTo(entry);
+            assertThat(EditableEnvKey.allKeys()).contains(entry.key());
+            assertThat(EditableEnvKey.scalarKeys().contains(entry.key())).isEqualTo(entry.scalarValue());
+        }
+
+        // Cross-field OAuth policy failure via EnvironmentFileEditor (access > refresh) rejects 400 before writing disk
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        Path envBadPolicy = tmp.resolve("opermand-bad-policy.env");
+        try (FileChannel ch = storages.open(envBadPolicy, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ch.write(ByteBuffer.wrap("BRIDGE_DISPLAY_NAME=BeforeBadPolicy\n".getBytes(StandardCharsets.UTF_8)));
+        }
+        EnvironmentFileEditor badPolicyEditor = new EnvironmentFileEditor(
+            new EnvironmentFileEditor.StorageLocations(envBadPolicy, tmp.resolve("backups-bad-policy"), SettingsKeys.loadDefault(), storages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                new StartupFailureGuard(tmp.resolve("pending-bad-policy.json")),
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC),
+                new PortalMessages(PortalMessages.defaultMessageSource())
+            )
+        );
+        badPolicyEditor.setOAuthPolicyHolder(new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults()));
+        String revBad = badPolicyEditor.get().revision();
+        assertThatThrownBy(() -> badPolicyEditor.save(
+            "{\"expectedRevision\":\"" + revBad + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"7200\","
+                + "\"BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS\":\"3600\"}}"
+        )).isInstanceOf(AdminApiException.class)
+          .hasMessageContaining("INVALID_OPERATION_INPUT");
+        assertThat(Files.readString(envBadPolicy, StandardCharsets.UTF_8)).isEqualTo("BRIDGE_DISPLAY_NAME=BeforeBadPolicy\n");
+    }
 }
