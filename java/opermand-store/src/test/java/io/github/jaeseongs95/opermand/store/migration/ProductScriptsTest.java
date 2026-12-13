@@ -43,32 +43,32 @@ class ProductScriptsTest {
     }
 
     @Test
-    @DisplayName("the scripts are directly under db/expand, numbered 1 to 19 without a gap; there is no db/migration, no folder per DBMS, and no contract script yet")
+    @DisplayName("the scripts are directly under db/expand, numbered 1 to 22 without a gap; there is no db/migration, no folder per DBMS, and no contract script yet")
     void theScriptsAreOneFolderOfConsecutiveNumbers() throws IOException {
-        assertThat(MigrationScript.load(Phase.EXPAND.location())).extracting(MigrationScript::version).containsExactlyElementsOf(LongStream.rangeClosed(1, 21).boxed().toList());
+        assertThat(MigrationScript.load(Phase.EXPAND.location())).extracting(MigrationScript::version).containsExactlyElementsOf(LongStream.rangeClosed(1, 22).boxed().toList());
 
         List<String> scripts = new ArrayList<>();
         for (Resource script : RESOURCES.getResources("classpath*:db/expand/**/*.sql")) {
             scripts.add(script.getURL().getPath());
         }
-        assertThat(scripts).hasSize(21).allMatch(path -> DIRECT_CHILD.matcher(path).matches());
+        assertThat(scripts).hasSize(22).allMatch(path -> DIRECT_CHILD.matcher(path).matches());
         assertThat(RESOURCES.getResources("classpath*:db/migration/**")).as("no Flyway-era folder, no folder per DBMS").isEmpty();
         assertThat(MigrationScript.load(Phase.CONTRACT.location())).as("the product has no contract script yet").isEmpty();
     }
 
     @Test
-    @DisplayName("on an embedded H2 database without a compatibility mode the whole set applies: mode REGULAR, 19 scripts, 38 tables, and no Flyway table")
+    @DisplayName("on an embedded H2 database without a compatibility mode the whole set applies: mode REGULAR, 22 scripts, 43 tables, and no Flyway table")
     void theWholeSetAppliesOnPlainH2() {
         assertThat(freshUrl()).doesNotContain("MODE=");
         DataSource database = freshDatabase();
         JdbcTemplate jdbc = new JdbcTemplate(database);
 
-        assertThat(new MigrationRunner(CLOCK, database).run(Phase.EXPAND)).isEqualTo(21);
+        assertThat(new MigrationRunner(CLOCK, database).run(Phase.EXPAND)).isEqualTo(22);
 
         assertThat(jdbc.queryForObject("SELECT SETTING_VALUE FROM INFORMATION_SCHEMA.SETTINGS WHERE SETTING_NAME = 'MODE'", String.class)).isEqualTo("REGULAR");
         assertThat(history(jdbc, Phase.EXPAND)).containsExactly("1/1/SUCCEEDED", "2/1/SUCCEEDED", "3/1/SUCCEEDED", "4/1/SUCCEEDED", "5/1/SUCCEEDED", "6/1/SUCCEEDED",
             "7/1/SUCCEEDED", "8/1/SUCCEEDED", "9/1/SUCCEEDED", "10/1/SUCCEEDED", "11/1/SUCCEEDED", "12/1/SUCCEEDED", "13/1/SUCCEEDED", "14/1/SUCCEEDED", "15/1/SUCCEEDED",
-            "16/1/SUCCEEDED", "17/1/SUCCEEDED", "18/1/SUCCEEDED", "19/1/SUCCEEDED", "20/1/SUCCEEDED", "21/1/SUCCEEDED");
+            "16/1/SUCCEEDED", "17/1/SUCCEEDED", "18/1/SUCCEEDED", "19/1/SUCCEEDED", "20/1/SUCCEEDED", "21/1/SUCCEEDED", "22/1/SUCCEEDED");
         assertThat(count(jdbc, "SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES WHERE TABLE_SCHEMA = 'PUBLIC' AND TABLE_TYPE = 'BASE TABLE'")).isEqualTo(43);
         assertThat(tableExists(jdbc, "PUBLIC", "managed_target")).isTrue();
         assertThat(tableExists(jdbc, "PUBLIC", "agent_cli_request")).isFalse();
@@ -79,7 +79,7 @@ class ProductScriptsTest {
     @DisplayName("upgrading from V1..V16 to V17 drops agent_cli_request, removes legacy AGENT_CLI rows, normalizes surviving decision/result rows, and preserves COMMAND rows")
     void upgradingFromV16ToV17RemovesAgentCliDataSafely() {
         List<MigrationScript> all = MigrationScript.load(Phase.EXPAND.location());
-        assertThat(all).hasSize(21);
+        assertThat(all).hasSize(22);
         DataSource database = freshDatabase();
         JdbcTemplate jdbc = new JdbcTemplate(database);
         assertThat(new MigrationRunner(CLOCK, database).run(Phase.EXPAND, all.subList(0, 16))).isEqualTo(16);
@@ -127,7 +127,7 @@ class ProductScriptsTest {
             + " dispatch_stage, evidence_kind, result_texts_attachment_id) VALUES ('" + cmdOp
             + "', 'REFUSED', 'FAILED', 'NO_EXIT', 'NONE', 'REFUSED', 'PLAN_EXPIRED', 'CLI_GUARD', 'NO_EVIDENCE', '" + att + "')");
 
-        assertThat(new MigrationRunner(CLOCK, database).run(Phase.EXPAND, all)).isEqualTo(5);
+        assertThat(new MigrationRunner(CLOCK, database).run(Phase.EXPAND, all)).isEqualTo(6);
 
         assertThat(tableExists(jdbc, "PUBLIC", "agent_cli_request")).isFalse();
         assertThat(count(jdbc, "SELECT COUNT(*) FROM operation")).isEqualTo(1);
@@ -138,6 +138,38 @@ class ProductScriptsTest {
         assertThat(jdbc.queryForObject("SELECT reason_code FROM operation_decision WHERE operation_id = ?", String.class, cmdOp)).isEqualTo("NO_MATCHING_RULE");
         assertThat(jdbc.queryForObject("SELECT dispatch_reason FROM operation_result WHERE operation_id = ?", String.class, cmdOp)).isEqualTo("UNKNOWN");
         assertThat(jdbc.queryForObject("SELECT dispatch_stage FROM operation_result WHERE operation_id = ?", String.class, cmdOp)).isEqualTo("UNKNOWN");
+    }
+
+    @Test
+    @DisplayName("upgrading from V21 to V22 backfills first_authorized_at for clients with families or issued codes and leaves never-authorized clients null")
+    void upgradingFromV21ToV22BackfillsFirstAuthorizedAt() {
+        List<MigrationScript> all = MigrationScript.load(Phase.EXPAND.location());
+        assertThat(all).hasSize(22);
+        DataSource database = freshDatabase();
+        JdbcTemplate jdbc = new JdbcTemplate(database);
+        assertThat(new MigrationRunner(CLOCK, database).run(Phase.EXPAND, all.subList(0, 21))).isEqualTo(21);
+
+        String stamp = "TIMESTAMP '2026-12-10 00:00:00'";
+        String hex1 = "1".repeat(64);
+        String hex2 = "2".repeat(64);
+        String hex3 = "3".repeat(64);
+        jdbc.update("INSERT INTO oauth_client (client_id, client_name, redirect_uris_json, reg_kind, auth_method, created_at, created_by)"
+            + " VALUES ('oc_v22_fam1', 'With Family', '[\"http://127.0.0.1/cb\"]', 'DCR', 'NONE', " + stamp + ", 'dcr')");
+        jdbc.update("INSERT INTO oauth_client (client_id, client_name, redirect_uris_json, reg_kind, auth_method, created_at, created_by)"
+            + " VALUES ('oc_v22_code', 'With Code', '[\"http://127.0.0.1/cb\"]', 'DCR', 'NONE', " + stamp + ", 'dcr')");
+        jdbc.update("INSERT INTO oauth_client (client_id, client_name, redirect_uris_json, reg_kind, auth_method, created_at, created_by)"
+            + " VALUES ('oc_v22_pend', 'Pending Only', '[\"http://127.0.0.1/cb\"]', 'DCR', 'NONE', " + stamp + ", 'dcr')");
+        jdbc.update("INSERT INTO oauth_token_family (family_id, client_id, owner_id, resource_uri, granted_scopes, approved_by, created_at, expires_at)"
+            + " VALUES ('11111111-1111-4111-8111-111111111111', 'oc_v22_fam1', 'oauth:u1', 'https://mcp.example/mcp', 'mcp:tools', 'owner', " + stamp + ", " + stamp + ")");
+        jdbc.update("INSERT INTO oauth_auth_code (id, handoff_hash, code_hash, client_id, redirect_uri, code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at)"
+            + " VALUES ('22222222-2222-4222-8222-222222222222', '" + hex1 + "', '" + hex2 + "', 'oc_v22_code', 'http://127.0.0.1/cb', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'https://mcp.example/mcp', 'mcp:tools', " + stamp + ", " + stamp + ")");
+        jdbc.update("INSERT INTO oauth_auth_code (id, handoff_hash, code_hash, client_id, redirect_uri, code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at)"
+            + " VALUES ('33333333-3333-4333-8333-333333333333', '" + hex3 + "', NULL, 'oc_v22_pend', 'http://127.0.0.1/cb', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'https://mcp.example/mcp', 'mcp:tools', " + stamp + ", " + stamp + ")");
+
+        assertThat(new MigrationRunner(CLOCK, database).run(Phase.EXPAND, all)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT first_authorized_at FROM oauth_client WHERE client_id = 'oc_v22_fam1'", Object.class)).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT first_authorized_at FROM oauth_client WHERE client_id = 'oc_v22_code'", Object.class)).isNotNull();
+        assertThat(jdbc.queryForObject("SELECT first_authorized_at FROM oauth_client WHERE client_id = 'oc_v22_pend'", Object.class)).isNull();
     }
 
     @Test

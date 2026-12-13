@@ -16,6 +16,8 @@ class OAuthDomainTest {
         OwnerId parsed = OAuthOwnerIdFormat.parse("oauth:claude-desktop_1");
         assertThat(parsed.value()).isEqualTo("oauth:claude-desktop_1");
 
+        assertThat(OAuthOwnerIdFormat.isValid(null)).isFalse();
+        assertThatThrownBy(() -> OAuthOwnerIdFormat.parse(null)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> OAuthOwnerIdFormat.parse("claude-desktop")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> OAuthOwnerIdFormat.parse("oauth:")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> OAuthOwnerIdFormat.parse("oauth:UPPER")).isInstanceOf(IllegalArgumentException.class);
@@ -63,7 +65,9 @@ class OAuthDomainTest {
         );
         assertThat(OAuthRegistrationKind.values()).isNotEmpty();
         assertThatThrownBy(() -> new OAuthFamilyId("bad")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new OAuthFamilyId("550E8400-E29B-41D4-A716-446655440000")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new OAuthAuthCodeId("bad")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new OAuthAuthCodeId("550E8400-E29B-41D4-A716-446655440000")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new OAuthKeyId("bad id")).isInstanceOf(IllegalArgumentException.class);
         assertThat(OAuthScope.parseSpaceDelimited(null)).isEmpty();
         assertThat(OAuthScope.parseSpaceDelimited("   ")).isEmpty();

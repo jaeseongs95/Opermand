@@ -1,6 +1,6 @@
 package io.github.jaeseongs95.opermand.app.oauth;
 
-/** OAuth operating state shown and chosen on the admin page (ADR-0013 decision 1). */
+/** OAuth operating state shown and chosen on the admin page. */
 public enum OAuthOperatingMode {
     /** MCP OAuth endpoints answer 404, OAuth bearer tokens are refused, the consent page is closed. Data is kept. */
     OFF,

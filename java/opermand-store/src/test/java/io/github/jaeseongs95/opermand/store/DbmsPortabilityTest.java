@@ -202,11 +202,11 @@ class DbmsPortabilityTest {
     // ---- S2-DB-15: migration scripts and schema ----
 
     @Test
-    @DisplayName("S2-DB-15: the migration applied the 19 scripts of db/expand once each and in order (one folder for every DBMS), in the schema the connection works in")
+    @DisplayName("S2-DB-15: the migration applied the 22 scripts of db/expand once each and in order (one folder for every DBMS), in the schema the connection works in")
     void theMigrationAndTheSchemaAreTheOnesInUse() {
         List<String> scripts = jdbc.queryForList("SELECT script FROM portal_meta.expand_history WHERE outcome = 'SUCCEEDED' ORDER BY version", String.class);
-        assertThat(scripts).hasSize(21);
-        for (int number = 1; number <= 21; number++) {
+        assertThat(scripts).hasSize(22);
+        for (int number = 1; number <= 22; number++) {
             assertThat(scripts.get(number - 1)).startsWith("V" + number + "__").endsWith(".sql");
         }
 

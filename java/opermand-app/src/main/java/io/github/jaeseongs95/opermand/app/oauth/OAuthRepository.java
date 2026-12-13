@@ -51,11 +51,21 @@ public interface OAuthRepository {
 
     int revokeClient(OAuthClientId clientId, Instant revokedAt, String revokedBy);
 
+    /** Stamps {@code first_authorized_at} the first time a client receives an authorization code or token family. */
+    default int markClientAuthorizedIfFirst(OAuthClientId clientId, Instant authorizedAt) {
+        return 0;
+    }
+
+    /** Atomically revokes an unused DCR client only while it still has never been authorized. */
+    default int revokeUnusedDcrClient(OAuthClientId clientId, Instant revokedAt, String revokedBy) {
+        return revokeClient(clientId, revokedAt, revokedBy);
+    }
+
     // ---- Authorization codes / handoffs ----
 
     long countPendingHandoffs(Instant now);
 
-    /** Unconsumed, unexpired handoffs of one client (ADR-0014 per-client pending consent cap). */
+    /** Unconsumed, unexpired handoffs of one client (per-client pending consent cap). */
     long countPendingHandoffsByClient(OAuthClientId clientId, Instant now);
 
     void insertHandoff(AuthCodeRow row);
@@ -81,8 +91,13 @@ public interface OAuthRepository {
     /** CAS 1 (deny): atomically consume browser handoff without issuing a code. */
     int consumeHandoffDenied(String handoffHash, Instant now, String deniedBy);
 
-    /** Consumes every live pending consent as denied (ADR-0013 8, "clear pending consents"). */
+    /** Consumes every live pending consent as denied ("clear pending consents"). */
     int denyAllPendingHandoffs(Instant now, String deniedBy);
+
+    /** Marks every unconsumed issued authorization code as consumed so it cannot be exchanged for tokens. */
+    default int invalidateAllUnconsumedAuthCodes(Instant now) {
+        return 0;
+    }
 
     /** CAS 2: atomically consume authorization code and bind it to the created token family (affectedRows == 1). */
     int consumeAuthCode(OAuthAuthCodeId id, Instant now, OAuthFamilyId familyId);
@@ -103,7 +118,7 @@ public interface OAuthRepository {
 
     int revokeTokenFamiliesByClient(OAuthClientId clientId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason);
 
-    /** Revokes every token family that is not revoked yet (ADR-0013 7, "disconnect everything"). */
+    /** Revokes every token family that is not revoked yet ("disconnect everything"). */
     int revokeAllTokenFamilies(Instant revokedAt, String revokedBy, OAuthRevocationReason reason);
 
     void insertRefreshToken(RefreshTokenRow row);
@@ -127,11 +142,15 @@ public interface OAuthRepository {
 
     int deleteAuthCodesByIds(List<String> ids);
 
-    List<String> findPrunableUnusedDcrClientIds(Instant createdBefore, int limit);
+    /**
+     * Already-revoked, never-authorized DCR clients whose {@code revoked_at} is at or before {@code revokedBefore}
+     * and that have no remaining auth code or token family references.
+     */
+    List<String> findPrunableUnusedDcrClientIds(Instant revokedBefore, int limit);
 
     /**
-     * Live DCR clients created at or before {@code createdBefore} that were never approved (no handed-off code, no token
-     * family) and have no pending handoff that is still open at {@code now} (ADR-0014 6d).
+     * Live DCR clients created at or before {@code createdBefore} that were never approved ({@code first_authorized_at IS NULL},
+     * no handed-off code, no token family) and have no pending handoff that is still open at {@code now}.
      */
     List<String> findUnusedDcrClientIdsToRevoke(Instant createdBefore, Instant now, int limit);
 

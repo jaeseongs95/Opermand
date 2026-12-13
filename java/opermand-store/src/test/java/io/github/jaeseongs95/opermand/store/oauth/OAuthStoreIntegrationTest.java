@@ -158,17 +158,17 @@ class OAuthStoreIntegrationTest {
         repository.insertClient(new ClientRow(
             manualId, OAuthTokens.sha256Hex("secret-1"), "Manual One",
             List.of("https://client.example/cb"), OAuthRegistrationKind.MANUAL,
-            OAuthClientAuthMethod.CLIENT_SECRET_POST, t0, "owner", null, null
+            OAuthClientAuthMethod.CLIENT_SECRET_POST, t0, "owner", null, null, null
         ));
         repository.insertClient(new ClientRow(
             dcrId, null, "DCR One",
             List.of("http://127.0.0.1/cb"), OAuthRegistrationKind.DCR,
-            OAuthClientAuthMethod.NONE, t0, "dcr", null, null
+            OAuthClientAuthMethod.NONE, t0, "dcr", null, null, null
         ));
         repository.insertClient(new ClientRow(
             dcrUnused2, null, "DCR Two",
             List.of("http://127.0.0.1/cb"), OAuthRegistrationKind.DCR,
-            OAuthClientAuthMethod.NONE, t0, "dcr", null, null
+            OAuthClientAuthMethod.NONE, t0, "dcr", null, null, null
         ));
 
         assertThat(repository.findClient(manualId)).isPresent();
@@ -192,7 +192,7 @@ class OAuthStoreIntegrationTest {
         assertThat(repository.countPendingHandoffsByClient(dcrId, t0)).isZero();
         assertThat(repository.countPendingHandoffsByClient(manualId, t1)).as("expired handoffs are not pending").isZero();
 
-        // Unused DCR clients (ADR-0014 9): DCR only, created before the cutoff, no live or used handoff, no token family.
+        // Unused DCR clients: DCR only, created before the cutoff, no live or used handoff, no token family.
         assertThat(repository.findUnusedDcrClientIdsToRevoke(t0.minusSeconds(1), t0, 10)).isEmpty();
         assertThat(repository.findUnusedDcrClientIdsToRevoke(t0, t0, 10)).containsExactly(dcrId.value(), dcrUnused2.value());
         assertThat(repository.findUnusedDcrClientIdsToRevoke(t0, t0, 1)).containsExactly(dcrId.value());
@@ -307,11 +307,71 @@ class OAuthStoreIntegrationTest {
         assertThat(codeIds).contains(codeId.value(), deniedCodeId.value());
         assertThat(repository.deleteAuthCodesByIds(codeIds)).isGreaterThanOrEqualTo(2);
 
+        // Active (unrevoked) DCR clients are never directly deleted by retention prune.
+        assertThat(repository.findPrunableUnusedDcrClientIds(cutoff, 50)).isEmpty();
+        assertThat(repository.revokeClient(dcrId, t1, "system:dcr-unused")).isEqualTo(1);
+        assertThat(repository.revokeClient(dcrUnused2, t1, "system:dcr-unused")).isEqualTo(1);
+        assertThat(repository.findPrunableUnusedDcrClientIds(t1.minusSeconds(1), 50)).isEmpty();
         assertThat(repository.findPrunableUnusedDcrClientIds(cutoff, 1)).hasSize(1);
         List<String> unusedDcr = repository.findPrunableUnusedDcrClientIds(cutoff, 50);
         assertThat(unusedDcr).contains(dcrId.value(), dcrUnused2.value());
         assertThat(repository.deleteClientById(dcrId.value())).isEqualTo(1);
         assertThat(repository.findClient(dcrId)).isEmpty();
+    }
+
+    @Test
+    void firstAuthorizedAtAndInvalidateAllUnconsumedAuthCodesPreserveUsedDcrClients() {
+        Instant t0 = Instant.parse("2026-12-12T10:00:00Z");
+        Instant t1 = t0.plusSeconds(60);
+        Instant t2 = t0.plusSeconds(3600);
+        OAuthClientId usedDcr = new OAuthClientId("oc_dcr_used_keep");
+        OAuthClientId neverUsedDcr = new OAuthClientId("oc_dcr_never_del");
+        repository.insertClient(new ClientRow(
+            usedDcr, null, "Used DCR", List.of("http://127.0.0.1/cb"), OAuthRegistrationKind.DCR,
+            OAuthClientAuthMethod.NONE, t0, "dcr", null, null, null
+        ));
+        repository.insertClient(new ClientRow(
+            neverUsedDcr, null, "Never Used DCR", List.of("http://127.0.0.1/cb"), OAuthRegistrationKind.DCR,
+            OAuthClientAuthMethod.NONE, t0, "dcr", null, null, null
+        ));
+
+        assertThat(repository.findClient(usedDcr).orElseThrow().firstAuthorizedAt()).isNull();
+        assertThat(repository.markClientAuthorizedIfFirst(usedDcr, t1)).isEqualTo(1);
+        assertThat(repository.markClientAuthorizedIfFirst(usedDcr, t2)).isZero();
+        assertThat(repository.findClient(usedDcr).orElseThrow().firstAuthorizedAt()).isEqualTo(t1);
+
+        // invalidateAllUnconsumedAuthCodes marks only issued, unconsumed codes and leaves pending handoffs & consumed codes intact.
+        AuthCodeRow pendingRow = handoff(OAuthTokens.sha256Hex("inv-pending"), usedDcr, t0, t2);
+        AuthCodeRow issuedRow = handoff(OAuthTokens.sha256Hex("inv-issued"), usedDcr, t0, t2);
+        AuthCodeRow consumedRow = handoff(OAuthTokens.sha256Hex("inv-consumed"), usedDcr, t0, t2);
+        repository.insertHandoff(pendingRow);
+        repository.insertHandoff(issuedRow);
+        repository.insertHandoff(consumedRow);
+        assertThat(repository.consumeHandoffAndIssueCode(issuedRow.handoffHash(), t0, OAuthTokens.sha256Hex("inv-code-1"), "oauth:u1", "owner", t2)).isEqualTo(1);
+        assertThat(repository.consumeHandoffAndIssueCode(consumedRow.handoffHash(), t0, OAuthTokens.sha256Hex("inv-code-2"), "oauth:u1", "owner", t2)).isEqualTo(1);
+        assertThat(repository.consumeAuthCode(consumedRow.id(), t1, OAuthFamilyId.random())).isEqualTo(1);
+
+        Instant invalidateAt = t1.plusSeconds(10);
+        assertThat(repository.invalidateAllUnconsumedAuthCodes(invalidateAt)).isEqualTo(1);
+        assertThat(repository.invalidateAllUnconsumedAuthCodes(t2)).isZero();
+        assertThat(repository.findAuthCodeById(issuedRow.id()).orElseThrow().consumedAt()).isEqualTo(invalidateAt);
+        assertThat(repository.consumeAuthCode(issuedRow.id(), invalidateAt.plusSeconds(5), OAuthFamilyId.random())).isZero();
+        assertThat(repository.findAuthCodeById(pendingRow.id()).orElseThrow().consumedAt()).isNull();
+        assertThat(repository.findAuthCodeById(consumedRow.id()).orElseThrow().consumedAt()).isEqualTo(t1);
+
+        // Remove all auth codes for usedDcr (simulating retention prune) -> first_authorized_at still protects usedDcr from revoke & delete.
+        assertThat(repository.deleteAuthCodesByIds(List.of(pendingRow.id().value(), issuedRow.id().value(), consumedRow.id().value()))).isEqualTo(3);
+        assertThat(repository.findUnusedDcrClientIdsToRevoke(t2, t2, 50))
+            .contains(neverUsedDcr.value())
+            .doesNotContain(usedDcr.value());
+
+        assertThat(repository.revokeUnusedDcrClient(usedDcr, t1, "system:dcr-unused")).isZero();
+        assertThat(repository.revokeUnusedDcrClient(neverUsedDcr, t1, "system:dcr-unused")).isEqualTo(1);
+        assertThat(repository.revokeUnusedDcrClient(neverUsedDcr, t1, "system:dcr-unused")).isZero();
+        assertThat(repository.revokeClient(usedDcr, t1, "owner")).isEqualTo(1);
+        assertThat(repository.findPrunableUnusedDcrClientIds(t2, 50))
+            .contains(neverUsedDcr.value())
+            .doesNotContain(usedDcr.value());
     }
 
     @Test
@@ -324,7 +384,7 @@ class OAuthStoreIntegrationTest {
         for (OAuthClientId id : List.of(dcrDenied, dcrCoded)) {
             repository.insertClient(new ClientRow(
                 id, null, "DCR " + id.value(), List.of("http://127.0.0.1/cb"), OAuthRegistrationKind.DCR,
-                OAuthClientAuthMethod.NONE, t0, "dcr", null, null
+                OAuthClientAuthMethod.NONE, t0, "dcr", null, null, null
             ));
         }
         String liveHash = OAuthTokens.sha256Hex("control-live");

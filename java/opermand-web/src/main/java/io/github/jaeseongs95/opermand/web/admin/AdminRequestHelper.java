@@ -150,6 +150,15 @@ public class AdminRequestHelper {
             .anyMatch(authority -> BearerTokenAuthenticationProvider.ROLE_OWNER.equals(authority.getAuthority()));
     }
 
+    /** Extracts an interactive browser {@link AdminPrincipal.OwnerSession}, rejecting static tokens and non-owner principals with 403 {@code FORBIDDEN}. */
+    public AdminPrincipal.OwnerSession requireBrowserOwnerSession(Authentication authentication) {
+        AdminPrincipal principal = requirePrincipal(authentication);
+        if (principal instanceof AdminPrincipal.OwnerSession ownerSession) {
+            return ownerSession;
+        }
+        throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+    }
+
     /** Returns the canonical {@link OwnerId} for audit/staging attribution. */
     public OwnerId ownerIdOf(Authentication authentication) {
         return new OwnerId(requirePrincipal(authentication).ownerIdentity());
@@ -314,7 +323,11 @@ public class AdminRequestHelper {
     /** Reads and parses a bounded UTF-8 JSON object from the servlet input stream. */
     public JsonNode readJsonObject(HttpServletRequest request, int maxBytes, String tooLargeCode, String invalidJsonCode) {
         byte[] raw = readBoundedBytes(request, maxBytes, tooLargeCode);
-        String text = decodeStrictUtf8(raw, invalidJsonCode);
+        return parseJsonObject(decodeStrictUtf8(raw, invalidJsonCode), invalidJsonCode);
+    }
+
+    /** Parses a JSON object string using the shared portal {@link JsonMapper}. */
+    public JsonNode parseJsonObject(String text, String invalidJsonCode) {
         JsonNode node;
         try {
             node = jsonMapper.readTree(text);

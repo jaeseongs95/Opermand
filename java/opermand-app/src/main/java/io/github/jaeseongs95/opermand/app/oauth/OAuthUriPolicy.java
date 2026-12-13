@@ -152,7 +152,7 @@ public final class OAuthUriPolicy {
     }
 
     /**
-     * ADR-0014 2: a dynamically registered client may redirect only to loopback {@code http://} or to an {@code https://}
+     * A dynamically registered client may redirect only to loopback {@code http://} or to an {@code https://}
      * host on the owner's exact-host allowlist ({@code BRIDGE_OAUTH_DCR_REDIRECT_HOSTS}); an empty list means loopback only.
      */
     public boolean isAllowedDcrRedirect(String rawUri, OAuthRuntimePolicy policy) {
@@ -171,7 +171,88 @@ public final class OAuthUriPolicy {
         return SCHEME_HTTPS.equals(scheme) && policy.allowsDcrRedirectHost(host);
     }
 
+    /**
+     * Validates the three OAuth server URLs against required presence for the enabled modes,
+     * strict URL syntax, authorization endpoint path, and cross-URL invariants.
+     */
+    public static void validateConfiguredUrls(
+        String publicUrl,
+        String authorizationUrl,
+        String adminMcpResourceUrl,
+        boolean mcpEnabled,
+        boolean adminEnabled
+    ) {
+        String pub = publicUrl == null ? "" : publicUrl.trim();
+        String auth = authorizationUrl == null ? "" : authorizationUrl.trim();
+        String adminRes = adminMcpResourceUrl == null ? "" : adminMcpResourceUrl.trim();
+        if (mcpEnabled) {
+            if (pub.isEmpty()) {
+                throw new IllegalArgumentException("BRIDGE_OAUTH_PUBLIC_URL is required when BRIDGE_OAUTH_ENABLED=true");
+            }
+            if (auth.isEmpty()) {
+                throw new IllegalArgumentException("BRIDGE_OAUTH_AUTHORIZATION_URL is required when BRIDGE_OAUTH_ENABLED=true");
+            }
+        }
+        if (adminEnabled && adminRes.isEmpty()) {
+            throw new IllegalArgumentException("BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL is required when BRIDGE_ADMIN_OAUTH_ENABLED=true");
+        }
+        validateNonEmptyUrlCrossInvariants(pub, auth, adminRes);
+    }
+
+    /**
+     * Validates syntax and cross-URL invariants for every non-empty OAuth URL.
+     * Empty or null values are skipped so partial or cleared configurations remain valid while OAuth is OFF.
+     */
+    public static void validateNonEmptyUrlCrossInvariants(
+        String publicUrl,
+        String authorizationUrl,
+        String adminMcpResourceUrl
+    ) {
+        String normPub = normalizeOptionalResourceUrl(publicUrl);
+        String normAuth = normalizeOptionalResourceUrl(authorizationUrl);
+        String normAdminRes = normalizeOptionalResourceUrl(adminMcpResourceUrl);
+
+        if (normAuth != null) {
+            validateAuthorizationEndpointPath(normAuth);
+        }
+        if (normPub != null && normAdminRes != null && !normPub.equals(normAdminRes)) {
+            throw new IllegalArgumentException(
+                "BRIDGE_OAUTH_PUBLIC_URL and BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL must refer to the same MCP resource URL"
+            );
+        }
+        String authOrigin = normAuth == null ? null : originOfValue(normAuth);
+        if (authOrigin != null && normPub != null && authOrigin.equals(originOfValue(normPub))) {
+            throw new IllegalArgumentException(
+                "BRIDGE_OAUTH_AUTHORIZATION_URL must not share the same origin as BRIDGE_OAUTH_PUBLIC_URL"
+            );
+        }
+        if (authOrigin != null && normAdminRes != null && authOrigin.equals(originOfValue(normAdminRes))) {
+            throw new IllegalArgumentException(
+                "BRIDGE_OAUTH_AUTHORIZATION_URL must not share the same origin as BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL"
+            );
+        }
+    }
+
+    private static String normalizeOptionalResourceUrl(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        return normalizeResourceUrlValue(raw);
+    }
+
+    private static void validateAuthorizationEndpointPath(String normalizedAuthUrl) {
+        URI authUri = parseStrictUri(normalizedAuthUrl);
+        String authPath = normalizeResourcePath(authUri.getRawPath());
+        if (!authPath.endsWith("/oauth/authorize")) {
+            throw new IllegalArgumentException("BRIDGE_OAUTH_AUTHORIZATION_URL path must end with /oauth/authorize");
+        }
+    }
+
     public String normalizeResourceUrl(String raw) {
+        return normalizeResourceUrlValue(raw);
+    }
+
+    private static String normalizeResourceUrlValue(String raw) {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException("Resource URL must not be blank");
         }
@@ -179,7 +260,7 @@ public final class OAuthUriPolicy {
         String scheme = lower(uri.getScheme());
         String host = lower(uri.getHost());
         if (host == null || host.isBlank()
-            || (!SCHEME_HTTPS.equals(scheme) && !(SCHEME_HTTP.equals(scheme) && isLoopbackHost(host)))
+            || (!SCHEME_HTTPS.equals(scheme) && !(SCHEME_HTTP.equals(scheme) && isLoopbackHostValue(host)))
             || uri.getRawFragment() != null || uri.getRawUserInfo() != null || uri.getRawQuery() != null) {
             throw new IllegalArgumentException("Invalid OAuth resource URL: " + raw);
         }
@@ -189,6 +270,10 @@ public final class OAuthUriPolicy {
     }
 
     public String originOf(String rawUrl) {
+        return originOfValue(rawUrl);
+    }
+
+    private static String originOfValue(String rawUrl) {
         if (rawUrl == null || rawUrl.isBlank()) {
             throw new IllegalArgumentException("URL must not be blank");
         }
@@ -211,6 +296,10 @@ public final class OAuthUriPolicy {
     }
 
     public boolean isLoopbackHost(String host) {
+        return isLoopbackHostValue(host);
+    }
+
+    private static boolean isLoopbackHostValue(String host) {
         if (host == null) {
             return false;
         }

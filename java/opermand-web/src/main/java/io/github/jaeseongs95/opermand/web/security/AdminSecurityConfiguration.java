@@ -100,6 +100,21 @@ public class AdminSecurityConfiguration {
     }
 
     @Bean
+    public BrowserSessionSupport browserSessionSupport(
+        BrowserSessionAdapter sessionAdapter,
+        PreAuthSessionGuard preAuthSessionGuard,
+        SecurityRefusal securityRefusal,
+        ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider
+    ) {
+        return new BrowserSessionSupport(
+            sessionAdapter,
+            preAuthSessionGuard,
+            securityRefusal,
+            persistentSessionServiceProvider.getIfAvailable()
+        );
+    }
+
+    @Bean
     @Order(3)
     public SecurityFilterChain browserSecurityFilterChain(
         HttpSecurity http,
@@ -107,13 +122,13 @@ public class AdminSecurityConfiguration {
         List<AdminAuthMethod> authMethods,
         AdminRouteMatchers routes,
         AdminRequestPolicy requestPolicy,
-        BrowserSessionAdapter sessionAdapter,
-        PreAuthSessionGuard preAuthSessionGuard,
-        SecurityRefusal securityRefusal,
-        ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider
+        BrowserSessionSupport sessionSupport
     ) throws Exception {
         AdminAuthMethod activeMethod = selectAuthMethod(authMethods, settings.authMode());
-        AdminPersistentSessionService persistentSessionService = persistentSessionServiceProvider.getIfAvailable();
+        BrowserSessionAdapter sessionAdapter = sessionSupport.sessionAdapter();
+        PreAuthSessionGuard preAuthSessionGuard = sessionSupport.preAuthSessionGuard();
+        SecurityRefusal securityRefusal = sessionSupport.securityRefusal();
+        AdminPersistentSessionService persistentSessionService = sessionSupport.persistentSessionService();
 
         AdminSessionCsrfTokenRepository csrfRepository = new AdminSessionCsrfTokenRepository();
         CsrfTokenRequestAttributeHandler csrfHandler = new CsrfTokenRequestAttributeHandler();
@@ -183,6 +198,19 @@ public class AdminSecurityConfiguration {
             .filter(m -> m.mode() == mode)
             .findFirst()
             .orElseThrow(() -> new IllegalStateException("No AdminAuthMethod registered for mode " + mode));
+    }
+
+    public record BrowserSessionSupport(
+        BrowserSessionAdapter sessionAdapter,
+        PreAuthSessionGuard preAuthSessionGuard,
+        SecurityRefusal securityRefusal,
+        AdminPersistentSessionService persistentSessionService
+    ) {
+        public BrowserSessionSupport {
+            Objects.requireNonNull(sessionAdapter, "sessionAdapter");
+            Objects.requireNonNull(preAuthSessionGuard, "preAuthSessionGuard");
+            Objects.requireNonNull(securityRefusal, "securityRefusal");
+        }
     }
 
     private static final class StandardHeadersFilter extends OncePerRequestFilter {
@@ -459,6 +487,10 @@ public class AdminSecurityConfiguration {
             }
             if (principal instanceof AdminPrincipal.OperatorToken) {
                 return routes.operatorAllowed().matches(request);
+            }
+            if (principal instanceof AdminPrincipal.OwnerToken) {
+                String path = routes.pathOf(request);
+                return !"/api/oauth".equals(path) && !path.startsWith("/api/oauth/");
             }
             return true;
         }

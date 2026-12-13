@@ -101,18 +101,27 @@ class SecurityChainsCoverageTest {
         bearerFilter.doFilter(postHealth, postHealthResp, new MockFilterChain());
         assertThat(postHealthResp.getStatus()).isEqualTo(401);
 
-        // Missing header, non-Bearer header, blank Bearer, wrong token -> 401 until 5th -> 429, 6th throttled -> 429
+        // Missing header, non-Bearer header, blank Bearer -> always 401 and never consume LoginThrottle
         for (int i = 0; i < 6; i++) {
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/mcp");
             req.setServletPath("/mcp");
             req.setRemoteAddr("198.51.100.10");
-            if (i == 1) {
+            if (i % 3 == 1) {
                 req.addHeader(HttpHeaders.AUTHORIZATION, "Basic abc");
-            } else if (i == 2) {
+            } else if (i % 3 == 2) {
                 req.addHeader(HttpHeaders.AUTHORIZATION, "Bearer    ");
-            } else if (i >= 3) {
-                req.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN);
             }
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            bearerFilter.doFilter(req, resp, new MockFilterChain());
+            assertThat(resp.getStatus()).isEqualTo(401);
+        }
+
+        // Wrong Bearer token -> 401 until 5th -> 429, 6th throttled -> 429
+        for (int i = 0; i < 6; i++) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/mcp");
+            req.setServletPath("/mcp");
+            req.setRemoteAddr("198.51.100.10");
+            req.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN);
             MockHttpServletResponse resp = new MockHttpServletResponse();
             bearerFilter.doFilter(req, resp, new MockFilterChain());
             assertThat(resp.getStatus()).isEqualTo(i >= 4 ? 429 : 401);

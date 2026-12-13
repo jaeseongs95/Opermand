@@ -58,7 +58,6 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthAdminService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyAdminService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyBootstrapService;
-import io.github.jaeseongs95.opermand.app.oauth.OAuthPolicyPersistencePort;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.AuthCodeRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.RefreshTokenRow;
@@ -107,6 +106,7 @@ class OAuthControllersMockMvcTest {
     private InMemoryOAuthRepository repo;
     private InMemoryKeyStore keyStore;
     private WebSecuritySettings webSecuritySettings;
+    private AdminRequestHelper adminHelper;
     private BrowserSessionAdapter sessionAdapter;
     private AtomicReference<OAuthRuntimePolicy> persistedPolicy;
     private AtomicReference<OAuthServerSettings.Snapshot> persistedControl;
@@ -138,7 +138,7 @@ class OAuthControllersMockMvcTest {
         bootstrap.run();
 
         OAuthKeyAdminService keyAdminService = new OAuthKeyAdminService(settings, keyStore, repo, bootstrap, auditLog, tx, FIXED_CLOCK);
-        OAuthConsentService consentService = new OAuthConsentService(runtime, repo, tx);
+        OAuthConsentService consentService = new OAuthConsentService(runtime, repo, auditLog, tx);
         OAuthTokenService tokenService = new OAuthTokenService(runtime, repo, new OAuthAccessTokenCodec(jsonMapper), auditLog, tx);
         OAuthAdminService adminService = new OAuthAdminService(runtime, repo, singleProvider(p -> {
             persistedPolicy.set(p);
@@ -170,9 +170,10 @@ class OAuthControllersMockMvcTest {
         );
         ConfiguredTargets configuredTargets = List::of;
         TargetSource targetSource = id -> new io.github.jaeseongs95.opermand.domain.target.TargetLookup.NotRegistered(id);
-        AdminRequestHelper helper = new AdminRequestHelper(
+        adminHelper = new AdminRequestHelper(
             jsonMapper, deviceTokens, sessionAdapter, webSecuritySettings, configuredTargets, targetSource
         );
+        AdminRequestHelper helper = adminHelper;
 
         OAuthMetadataController metadataController = new OAuthMetadataController(settings, policyHolder, keyRingHolder, uriPolicy);
         OAuthTokenController tokenController = new OAuthTokenController(
@@ -301,7 +302,7 @@ class OAuthControllersMockMvcTest {
         String rawHandoff = extractCookieValue(setCookieHeader, OAuthHandoffCookie.HOST_COOKIE_NAME);
         Cookie handoffCookie = new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, rawHandoff);
 
-        // 4. Current consent view shows pending summary, including the consentId the decision must echo (ADR-0014)
+        // 4. Current consent view shows pending summary, including the consentId the decision must echo
         MvcResult consentView = mockMvc.perform(get("/api/oauth/consent/current")
                 .session(ownerSession)
                 .principal(ownerAuth)
@@ -357,6 +358,9 @@ class OAuthControllersMockMvcTest {
             .andReturn();
         assertThat(approveRes.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
             .anyMatch(h -> h.contains("Max-Age=0"));
+        assertThat(auditEvents)
+            .extracting(io.github.jaeseongs95.opermand.app.audit.AuditEvent::action)
+            .contains(io.github.jaeseongs95.opermand.app.audit.AuditAction.OAUTH_CONSENT_APPROVED);
 
         String redirectUrl = jsonMapper.readTree(approveRes.getResponse().getContentAsString()).path("redirectUrl").asString();
         String code = extractQueryParam(redirectUrl, "code");
@@ -472,7 +476,16 @@ class OAuthControllersMockMvcTest {
             .andExpect(status().isUnauthorized())
             .andExpect(jsonPath("$.error").value("invalid_client"));
 
-        // 11. DCR registration works over HTTP
+        // 11. DCR registration works over HTTP and returns error_description when redirect host is disallowed
+        mockMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"client_name":"Unlisted Host Client","redirect_uris":["https://unlisted.example/cb"],"token_endpoint_auth_method":"none"}
+                    """))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error").value("invalid_redirect_uri"))
+            .andExpect(jsonPath("$.error_description").isNotEmpty());
+
         mockMvc.perform(post("/oauth/register")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("""
@@ -624,7 +637,7 @@ class OAuthControllersMockMvcTest {
         assertThat(persistedPolicy.get()).isNotNull();
         assertThat(persistedPolicy.get().dcrMaxClients()).isEqualTo(25);
 
-        // DCR redirect host allowlist round-trips through the policy API (ADR-0014 2)
+        // DCR redirect host allowlist round-trips through the policy API
         mockMvc.perform(put("/api/oauth/policy")
                 .session(ownerSession)
                 .principal(ownerAuth)
@@ -865,7 +878,7 @@ class OAuthControllersMockMvcTest {
         OAuthServerSettings disabledAdminSettings = new OAuthServerSettings(false, false, "", "", "", tempDir.resolve("disabled-keys"));
         OAuthServerRuntime disabledRuntime = new OAuthServerRuntime(disabledAdminSettings, policyHolder, keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom());
         PlatformTransactionManager tx = new NoopTxManager();
-        OAuthConsentService disabledConsent = new OAuthConsentService(disabledRuntime, repo, tx);
+        OAuthConsentService disabledConsent = new OAuthConsentService(disabledRuntime, repo, e -> {}, tx);
         OAuthAuthorizeController disabledAuthorize = new OAuthAuthorizeController(disabledAdminSettings, disabledConsent, webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 1, 60));
         OAuthKeyBootstrapService bs = new OAuthKeyBootstrapService(disabledAdminSettings, keyStore, repo, keyRingHolder, tx, FIXED_CLOCK, new SecureRandom());
         OAuthAdminController disabledAdmin = new OAuthAdminController(
@@ -904,7 +917,7 @@ class OAuthControllersMockMvcTest {
         // Authorize & DCR rate-limit 429 verification with capacity=1
         OAuthServerRuntime enabledRuntime = new OAuthServerRuntime(settings, policyHolder, keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom());
         OAuthAuthorizeController tightAuthCtrl = new OAuthAuthorizeController(
-            settings, new OAuthConsentService(enabledRuntime, repo, tx), webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 1, 60)
+            settings, new OAuthConsentService(enabledRuntime, repo, e -> {}, tx), webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 1, 60)
         );
         OAuthTokenController tightTokCtrl = new OAuthTokenController(
             new OAuthTokenService(enabledRuntime, repo, new OAuthAccessTokenCodec(jsonMapper), e -> {}, tx),
@@ -932,12 +945,12 @@ class OAuthControllersMockMvcTest {
         ClientRow validClient = new ClientRow(
             new OAuthClientId("oc_active_503_test"), null, "Active503", List.of("http://127.0.0.1/cb503"),
             io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind.MANUAL,
-            io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod.NONE, FIXED_CLOCK.instant(), "owner", null, null
+            io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod.NONE, FIXED_CLOCK.instant(), "owner", null, null, null
         );
         repo.insertClient(validClient);
         saturatedRepo.insertClient(validClient);
         OAuthAuthorizeController saturatedCtrl = new OAuthAuthorizeController(
-            settings, new OAuthConsentService(enabledRuntime, saturatedRepo, tx), webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 30, 60)
+            settings, new OAuthConsentService(enabledRuntime, saturatedRepo, e -> {}, tx), webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 30, 60)
         );
         MockMvc saturatedMvc = MockMvcBuilders.standaloneSetup(saturatedCtrl).build();
         String challenge503 = pkceS256("v".repeat(43));
@@ -954,7 +967,7 @@ class OAuthControllersMockMvcTest {
             "viewer-user", null, List.of(new SimpleGrantedAuthority("ROLE_VIEWER"))
         );
         MockMvc normalAuthMvc = MockMvcBuilders.standaloneSetup(
-            new OAuthAuthorizeController(settings, new OAuthConsentService(enabledRuntime, repo, tx), webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 30, 60))
+            new OAuthAuthorizeController(settings, new OAuthConsentService(enabledRuntime, repo, e -> {}, tx), webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 30, 60))
         ).build();
         normalAuthMvc.perform(get("/oauth/authorize")
                 .principal(viewerAuth)
@@ -966,6 +979,281 @@ class OAuthControllersMockMvcTest {
                 .param("resource", PUBLIC_URL))
             .andExpect(status().isFound())
             .andExpect(header().string(HttpHeaders.LOCATION, "/login"));
+    }
+
+    @Test
+    void staticOwnerTokenIsRejectedOnAllAdminOAuthEndpoints() throws Exception {
+        Authentication ownerTokenAuth = UsernamePasswordAuthenticationToken.authenticated(
+            new AdminPrincipal.OwnerToken(),
+            null,
+            List.of(new SimpleGrantedAuthority(BearerTokenAuthenticationProvider.ROLE_OWNER))
+        );
+        String familyId = OAuthFamilyId.random().value();
+
+        mockMvc.perform(get("/api/oauth/consent/current").principal(ownerTokenAuth))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(post("/api/oauth/consent/current").principal(ownerTokenAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"decision\":\"deny\",\"consentId\":\"c1\"}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(get("/api/oauth/clients").principal(ownerTokenAuth))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(post("/api/oauth/clients").principal(ownerTokenAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"clientName\":\"X\",\"redirectUris\":[\"http://127.0.0.1/cb\"]}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(put("/api/oauth/clients/oc_any_client_1").principal(ownerTokenAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"clientName\":\"X\",\"redirectUris\":[\"http://127.0.0.1/cb\"]}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(post("/api/oauth/clients/oc_any_client_1/revoke").principal(ownerTokenAuth))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(get("/api/oauth/connections").principal(ownerTokenAuth))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(post("/api/oauth/connections/" + familyId + "/revoke").principal(ownerTokenAuth))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(get("/api/oauth/keys").principal(ownerTokenAuth))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(post("/api/oauth/keys/k_any_key_1/retire").principal(ownerTokenAuth))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(post("/api/oauth/keys/k_any_key_1/force-retire").principal(ownerTokenAuth))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(get("/api/oauth/policy").principal(ownerTokenAuth))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(put("/api/oauth/policy").principal(ownerTokenAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"dcrEnabled\":false}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(get("/api/oauth/control").principal(ownerTokenAuth))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(put("/api/oauth/control/mode").principal(ownerTokenAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"OFF\"}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(put("/api/oauth/control/urls").principal(ownerTokenAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"publicUrl\":\"\",\"authorizationUrl\":\"\",\"adminMcpResourceUrl\":\"\"}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(post("/api/oauth/control/revoke-all").principal(ownerTokenAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"reason\":\"audit\"}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(post("/api/oauth/control/pending-consents/clear").principal(ownerTokenAuth))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mockMvc.perform(post("/api/oauth/control/dcr-clients/cleanup").principal(ownerTokenAuth))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+    }
+
+    @Test
+    void consentDenyOnDisallowedDcrHostDeniesLocallyClearsCookieAndRecordsAudit() throws Exception {
+        OAuthRuntimePolicy cur = policyHolder.current();
+        policyHolder.update(new OAuthRuntimePolicy(
+            cur.accessTokenTtl(), cur.refreshTokenTtl(), cur.authCodeTtl(), cur.handoffTtl(),
+            true, cur.dcrMaxClients(), cur.pruneRetention(), List.of("allowed.example")
+        ));
+
+        MvcResult regRes = mockMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("""
+                    {"client_name":"Dynamic Host Client","redirect_uris":["https://allowed.example/cb"],"token_endpoint_auth_method":"none"}
+                    """))
+            .andExpect(status().isCreated())
+            .andReturn();
+        String dcrClientId = jsonMapper.readTree(regRes.getResponse().getContentAsString()).path("client_id").asString();
+
+        String challenge = pkceS256("a".repeat(43));
+        MvcResult authRes = mockMvc.perform(get("/oauth/authorize")
+                .principal(ownerAuth)
+                .param("client_id", dcrClientId)
+                .param("redirect_uri", "https://allowed.example/cb")
+                .param("response_type", "code")
+                .param("code_challenge", challenge)
+                .param("code_challenge_method", "S256")
+                .param("resource", PUBLIC_URL)
+                .param("scope", "mcp:tools")
+                .param("state", "st-deny-local"))
+            .andExpect(status().isFound())
+            .andExpect(header().string(HttpHeaders.LOCATION, "/oauth"))
+            .andReturn();
+        String rawHandoff = extractCookieValue(authRes.getResponse().getHeader(HttpHeaders.SET_COOKIE), OAuthHandoffCookie.HOST_COOKIE_NAME);
+        Cookie handoffCookie = new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, rawHandoff);
+
+        MvcResult consentView = mockMvc.perform(get("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .cookie(handoffCookie))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.pending").value(true))
+            .andReturn();
+        String consentId = jsonMapper.readTree(consentView.getResponse().getContentAsString()).path("consentId").asString();
+
+        // Remove allowed.example from DCR redirect host allowlist before owner denies consent
+        policyHolder.update(new OAuthRuntimePolicy(
+            cur.accessTokenTtl(), cur.refreshTokenTtl(), cur.authCodeTtl(), cur.handoffTtl(),
+            true, cur.dcrMaxClients(), cur.pruneRetention(), List.of()
+        ));
+        auditEvents.clear();
+
+        MvcResult denyRes = mockMvc.perform(post("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .cookie(handoffCookie)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"deny\",\"consentId\":\"" + consentId + "\"}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.redirectUrl").doesNotExist())
+            .andReturn();
+        assertThat(denyRes.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
+            .anyMatch(h -> h.contains("Max-Age=0"));
+        assertThat(auditEvents)
+            .extracting(io.github.jaeseongs95.opermand.app.audit.AuditEvent::action)
+            .contains(io.github.jaeseongs95.opermand.app.audit.AuditAction.OAUTH_CONSENT_DENIED);
+    }
+
+    @Test
+    void controlAndConsentControllersRejectMalformedPayloadsAndMapAllRefusals() throws Exception {
+        // Non-string reason on revoke-all -> 400 INVALID_OPERATION_INPUT
+        mockMvc.perform(post("/api/oauth/control/revoke-all")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":123}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+
+        // Non-string URL on updateUrls -> 400 INVALID_OPERATION_INPUT
+        mockMvc.perform(put("/api/oauth/control/urls")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"publicUrl\":123,\"authorizationUrl\":\"\",\"adminMcpResourceUrl\":\"\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+
+        // Non-string / blank consentId and null ownerId on decideConsent
+        mockMvc.perform(post("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"deny\",\"consentId\":42,\"ownerId\":null}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        mockMvc.perform(post("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"decision\":\"deny\",\"consentId\":\"   \"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+
+        // Real end-to-end HTTP refusal mappings on OAuthControlController:
+        // 1) URLS_LOCKED while OAuth is ON -> 409 OAUTH_URLS_LOCKED
+        mockMvc.perform(put("/api/oauth/control/urls")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"publicUrl\":\"https://mcp.example/mcp\",\"authorizationUrl\":\"https://admin.example/oauth/authorize\",\"adminMcpResourceUrl\":\"https://mcp.example/mcp\"}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OAUTH_URLS_LOCKED"));
+
+        // 2) INVALID_REASON (blank reason) -> 400 INVALID_OPERATION_INPUT
+        mockMvc.perform(post("/api/oauth/control/revoke-all")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"reason\":\"   \"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+
+        // 3) FORCED_OFF -> GET /api/oauth/control shows urlsEditable=false and PUT mode ON -> 409 OAUTH_FORCED_OFF
+        OAuthServerSettings forcedSettings = new OAuthServerSettings(
+            new OAuthServerSettings.Snapshot(false, false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL), null, true
+        );
+        OAuthServerRuntime forcedRuntime = new OAuthServerRuntime(forcedSettings, policyHolder, keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom());
+        PlatformTransactionManager tx = new NoopTxManager();
+        OAuthKeyBootstrapService forcedBs = new OAuthKeyBootstrapService(forcedSettings, keyStore, repo, keyRingHolder, tx, FIXED_CLOCK, new SecureRandom());
+        var forcedCtrl = new io.github.jaeseongs95.opermand.web.admin.oauth.OAuthControlController(
+            new io.github.jaeseongs95.opermand.app.oauth.OAuthControlService(
+                forcedRuntime, repo, forcedBs,
+                new io.github.jaeseongs95.opermand.app.oauth.OAuthPruneService(repo, forcedSettings, keyStore, forcedBs, tx, FIXED_CLOCK),
+                singleProvider(null), auditEvents::add, tx
+            ),
+            adminHelper
+        );
+        MockMvc forcedMvc = MockMvcBuilders.standaloneSetup(forcedCtrl)
+            .setControllerAdvice(new AdminExceptionHandler(new io.github.jaeseongs95.opermand.web.presentation.ResultPresenter(new io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable())))
+            .build();
+        forcedMvc.perform(get("/api/oauth/control").session(ownerSession).principal(ownerAuth))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.forceOff").value(true))
+            .andExpect(jsonPath("$.urlsEditable").value(false));
+        forcedMvc.perform(put("/api/oauth/control/mode")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"mode\":\"ON\"}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OAUTH_FORCED_OFF"));
+
+        // 4) KEY_RING_UNAVAILABLE (null keyDirectory) -> 409 OAUTH_KEY_RING_UNAVAILABLE
+        OAuthServerSettings noKeySettings = new OAuthServerSettings(
+            new OAuthServerSettings.Snapshot(false, false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL), null, false
+        );
+        OAuthServerRuntime noKeyRuntime = new OAuthServerRuntime(noKeySettings, policyHolder, keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom());
+        OAuthKeyBootstrapService noKeyBs = new OAuthKeyBootstrapService(noKeySettings, keyStore, repo, keyRingHolder, tx, FIXED_CLOCK, new SecureRandom());
+        var noKeyCtrl = new io.github.jaeseongs95.opermand.web.admin.oauth.OAuthControlController(
+            new io.github.jaeseongs95.opermand.app.oauth.OAuthControlService(
+                noKeyRuntime, repo, noKeyBs,
+                new io.github.jaeseongs95.opermand.app.oauth.OAuthPruneService(repo, noKeySettings, keyStore, noKeyBs, tx, FIXED_CLOCK),
+                singleProvider(null), auditEvents::add, tx
+            ),
+            adminHelper
+        );
+        MockMvc noKeyMvc = MockMvcBuilders.standaloneSetup(noKeyCtrl)
+            .setControllerAdvice(new AdminExceptionHandler(new io.github.jaeseongs95.opermand.web.presentation.ResultPresenter(new io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable())))
+            .build();
+        noKeyMvc.perform(put("/api/oauth/control/mode")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"mode\":\"ON\"}"))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OAUTH_KEY_RING_UNAVAILABLE"));
+
+        // 5) PERSIST_FAILED -> 503 OAUTH_SETTINGS_NOT_SAVED
+        var failingPersistCtrl = new io.github.jaeseongs95.opermand.web.admin.oauth.OAuthControlController(
+            new io.github.jaeseongs95.opermand.app.oauth.OAuthControlService(
+                noKeyRuntime, repo, noKeyBs,
+                new io.github.jaeseongs95.opermand.app.oauth.OAuthPruneService(repo, noKeySettings, keyStore, noKeyBs, tx, FIXED_CLOCK),
+                singleProvider((io.github.jaeseongs95.opermand.app.oauth.OAuthControlPersistencePort) snap -> {
+                    throw new IllegalStateException("disk full");
+                }),
+                auditEvents::add, tx
+            ),
+            adminHelper
+        );
+        MockMvc failPersistMvc = MockMvcBuilders.standaloneSetup(failingPersistCtrl)
+            .setControllerAdvice(new AdminExceptionHandler(new io.github.jaeseongs95.opermand.web.presentation.ResultPresenter(new io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable())))
+            .build();
+        failPersistMvc.perform(put("/api/oauth/control/urls")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"publicUrl\":\"https://mcp2.example/mcp\",\"authorizationUrl\":\"https://admin2.example/oauth/authorize\",\"adminMcpResourceUrl\":\"https://mcp2.example/mcp\"}"))
+            .andExpect(status().isServiceUnavailable())
+            .andExpect(jsonPath("$.code").value("OAUTH_SETTINGS_NOT_SAVED"));
     }
 
     private static String pkceS256(String verifier) throws Exception {
@@ -1090,13 +1378,13 @@ class OAuthControllersMockMvcTest {
         @Override public int updateManualClient(OAuthClientId clientId, String clientName, List<String> redirectUris) {
             ClientRow cur = clients.get(clientId);
             if (cur == null || cur.isRevoked() || cur.registrationKind() != io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind.MANUAL) return 0;
-            clients.put(clientId, new ClientRow(cur.clientId(), cur.secretHash(), clientName, redirectUris, cur.registrationKind(), cur.authMethod(), cur.createdAt(), cur.createdBy(), null, null));
+            clients.put(clientId, new ClientRow(cur.clientId(), cur.secretHash(), clientName, redirectUris, cur.registrationKind(), cur.authMethod(), cur.createdAt(), cur.createdBy(), null, null, cur.firstAuthorizedAt()));
             return 1;
         }
         @Override public int revokeClient(OAuthClientId clientId, Instant revokedAt, String revokedBy) {
             ClientRow cur = clients.get(clientId);
             if (cur == null || cur.isRevoked()) return 0;
-            clients.put(clientId, new ClientRow(cur.clientId(), cur.secretHash(), cur.clientName(), cur.redirectUris(), cur.registrationKind(), cur.authMethod(), cur.createdAt(), cur.createdBy(), revokedAt, revokedBy));
+            clients.put(clientId, new ClientRow(cur.clientId(), cur.secretHash(), cur.clientName(), cur.redirectUris(), cur.registrationKind(), cur.authMethod(), cur.createdAt(), cur.createdBy(), revokedAt, revokedBy, cur.firstAuthorizedAt()));
             return 1;
         }
 

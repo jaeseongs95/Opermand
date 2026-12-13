@@ -69,11 +69,7 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.schedule.AdmissionLimits;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
-import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
-import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
-import io.github.jaeseongs95.opermand.domain.target.ResolvedTargets;
-import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
 import io.github.jaeseongs95.opermand.server.config.BridgeTargetsConverter;
@@ -286,6 +282,36 @@ public class SettingsAssembly {
         return new CompositeSshCredentialSource(targetSource, environmentCredentialSource, targetSecretStore.getIfAvailable());
     }
 
+    public record TargetManagementCollaborators(
+        ActiveTargetWorkCheck activeTargetWorkCheck,
+        SessionPoolControl sessionPoolControl,
+        SshConnectionTester sshConnectionTester,
+        AuditLog auditLog,
+        PlatformTransactionManager transactionManager,
+        Digester digester
+    ) {
+    }
+
+    @Bean
+    @ConditionalOnMissingBean(io.github.jaeseongs95.opermand.app.target.TargetManagementPort.class)
+    public TargetManagementCollaborators targetManagementCollaborators(
+        ActiveTargetWorkCheck activeTargetWorkCheck,
+        SessionPoolControl sessionPoolControl,
+        SshConnectionTester sshConnectionTester,
+        AuditLog auditLog,
+        PlatformTransactionManager transactionManager,
+        Digester digester
+    ) {
+        return new TargetManagementCollaborators(
+            activeTargetWorkCheck,
+            sessionPoolControl,
+            sshConnectionTester,
+            auditLog,
+            transactionManager,
+            digester
+        );
+    }
+
     @Bean
     @org.springframework.core.annotation.Order(io.github.jaeseongs95.opermand.app.lifecycle.StartupStep.TARGETS)
     @ConditionalOnMissingBean(io.github.jaeseongs95.opermand.app.target.TargetManagementPort.class)
@@ -293,12 +319,7 @@ public class SettingsAssembly {
         LiveTargetRegistry targetSource,
         ManagedTargetStore managedTargetStore,
         ObjectProvider<TargetSecretStore> targetSecretStore,
-        ActiveTargetWorkCheck activeTargetWorkCheck,
-        SessionPoolControl sessionPoolControl,
-        SshConnectionTester sshConnectionTester,
-        AuditLog auditLog,
-        PlatformTransactionManager transactionManager,
-        Digester digester,
+        TargetManagementCollaborators collaborators,
         Clock clock,
         ManagedTargetSnapshot bootstrapManagedSnapshot
     ) {
@@ -306,12 +327,12 @@ public class SettingsAssembly {
             targetSource,
             managedTargetStore,
             targetSecretStore.getIfAvailable(),
-            activeTargetWorkCheck,
-            sessionPoolControl,
-            sshConnectionTester,
-            auditLog,
-            transactionManager,
-            digester,
+            collaborators.activeTargetWorkCheck(),
+            collaborators.sessionPoolControl(),
+            collaborators.sshConnectionTester(),
+            collaborators.auditLog(),
+            collaborators.transactionManager(),
+            collaborators.digester(),
             clock,
             bootstrapManagedSnapshot
         );
@@ -536,41 +557,49 @@ public class SettingsAssembly {
             if (!beanFactory.containsBeanDefinition("expandOnStart")) {
                 return;
             }
-            List<String> preMigrationBeans = new ArrayList<>();
-            for (String candidate : List.of("storageSettings", "sshSettings", "targetSource", "webSecuritySettings", "concurrencyLimits")) {
-                if (beanFactory.containsBeanDefinition(candidate)) {
-                    preMigrationBeans.add(candidate);
-                }
-            }
+            List<String> preMigrationBeans = findPresentPreMigrationBeans(beanFactory);
             if (preMigrationBeans.isEmpty()) {
                 return;
             }
             BeanDefinition expandDef = beanFactory.getBeanDefinition("expandOnStart");
-            List<String> dependsOn = new ArrayList<>();
-            String[] existing = expandDef.getDependsOn();
-            if (existing != null) {
-                for (String dep : existing) {
-                    if (!dependsOn.contains(dep)) {
-                        dependsOn.add(dep);
-                    }
-                }
-            }
-            for (String beanName : preMigrationBeans) {
-                if (!dependsOn.contains(beanName)) {
-                    dependsOn.add(beanName);
-                }
-            }
+            List<String> dependsOn = mergeUniqueDependencies(expandDef.getDependsOn(), preMigrationBeans);
             expandDef.setDependsOn(dependsOn.toArray(String[]::new));
         };
+    }
+
+    private static List<String> findPresentPreMigrationBeans(
+        org.springframework.beans.factory.config.ConfigurableListableBeanFactory beanFactory
+    ) {
+        List<String> present = new ArrayList<>();
+        for (String candidate : List.of("storageSettings", "sshSettings", "targetSource", "webSecuritySettings", "concurrencyLimits")) {
+            if (beanFactory.containsBeanDefinition(candidate)) {
+                present.add(candidate);
+            }
+        }
+        return present;
+    }
+
+    private static List<String> mergeUniqueDependencies(String[] existing, List<String> additions) {
+        List<String> merged = new ArrayList<>();
+        if (existing != null) {
+            appendUnique(merged, List.of(existing));
+        }
+        appendUnique(merged, additions);
+        return merged;
+    }
+
+    private static void appendUnique(List<String> target, List<String> candidates) {
+        for (String name : candidates) {
+            if (!target.contains(name)) {
+                target.add(name);
+            }
+        }
     }
 
     @Bean
     public OAuthServerSettings oauthServerSettings(BridgeProperties properties, ObjectProvider<StorageRoots> storageRootsProvider) {
         StorageRoots roots = storageRootsProvider.getIfAvailable();
-        Path configuredDir = properties.oauth().key().directory();
-        Path keyDir = configuredDir != null
-            ? configuredDir
-            : (roots != null ? roots.keyring().resolve("oauth") : null);
+        Path keyDir = resolveOAuthKeyDirectory(properties, roots);
         return new OAuthServerSettings(
             new OAuthServerSettings.Snapshot(
                 properties.oauth().enabled(),
@@ -583,6 +612,14 @@ public class SettingsAssembly {
             keyDir,
             properties.oauth().force().off()
         );
+    }
+
+    private static Path resolveOAuthKeyDirectory(BridgeProperties properties, StorageRoots roots) {
+        Path configuredDir = properties.oauth().key().directory();
+        if (configuredDir != null) {
+            return configuredDir;
+        }
+        return roots != null ? roots.keyring().resolve("oauth") : null;
     }
 
     @Bean

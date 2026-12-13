@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.app.oauth;
 
 import java.time.Clock;
 import java.time.Instant;
-import java.util.List;
 import java.util.Objects;
 
 import org.slf4j.Logger;
@@ -20,8 +19,8 @@ import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 
 /**
- * Admin-page control of the OAuth operating state, its addresses, and the emergency and capacity actions
- * (ADR-0013 decisions 1-8, ADR-0014 decision 7). Every change is applied without restart and leaves an audit event.
+ * Admin-page control of the OAuth operating state, its addresses, and the emergency and capacity actions.
+ * Every change is applied without restart and leaves an audit event.
  */
 @Service
 public final class OAuthControlService {
@@ -87,9 +86,11 @@ public final class OAuthControlService {
     public record ChangeResult(ControlStatus status, boolean changed, boolean persisted) {
     }
 
+    private record RevokeAllCounts(int families, int codes, int pendingConsents) {
+    }
+
     private final OAuthServerSettings settings;
     private final OAuthServerSettings.RuntimePolicyHolder policyHolder;
-    private final OAuthUriPolicy uriPolicy;
     private final Clock clock;
     private final OAuthRepository repository;
     private final OAuthKeyBootstrapService keyBootstrap;
@@ -112,7 +113,6 @@ public final class OAuthControlService {
         Objects.requireNonNull(runtime, "runtime");
         this.settings = runtime.settings();
         this.policyHolder = runtime.policyHolder();
-        this.uriPolicy = runtime.uriPolicy();
         this.clock = runtime.clock();
         this.repository = Objects.requireNonNull(repository, "repository");
         this.keyBootstrap = Objects.requireNonNull(keyBootstrap, "keyBootstrap");
@@ -153,7 +153,7 @@ public final class OAuthControlService {
         );
     }
 
-    /** Switches to OFF, PAUSED or ON (ADR-0013 decisions 1, 3, 6). */
+    /** Switches to OFF, PAUSED or ON. */
     public ChangeResult changeMode(OAuthOperatingMode target, String changedBy) {
         Objects.requireNonNull(target, "target");
         if (target == OAuthOperatingMode.MIXED) {
@@ -182,7 +182,7 @@ public final class OAuthControlService {
         }
     }
 
-    /** Changes the three addresses; allowed only while OFF (ADR-0013 decision 3). Blank values clear an address. */
+    /** Changes the three addresses; allowed only while OFF. Blank values clear an address. */
     public ChangeResult updateUrls(String publicUrl, String authorizationUrl, String adminMcpResourceUrl, String changedBy) {
         synchronized (controlLock) {
             OAuthServerSettings.Snapshot current = settings.snapshot();
@@ -190,10 +190,12 @@ public final class OAuthControlService {
                 throw new ControlRefusedException(Refusal.URLS_LOCKED, "Turn OAuth off before changing its addresses");
             }
             OAuthServerSettings.Snapshot next = current.withUrls(publicUrl, authorizationUrl, adminMcpResourceUrl);
-            for (String url : List.of(next.publicUrl(), next.authorizationUrl(), next.adminMcpResourceUrl())) {
-                if (!url.isEmpty()) {
-                    requireValidUrl(url);
-                }
+            try {
+                OAuthUriPolicy.validateNonEmptyUrlCrossInvariants(
+                    next.publicUrl(), next.authorizationUrl(), next.adminMcpResourceUrl()
+                );
+            } catch (IllegalArgumentException e) {
+                throw new ControlRefusedException(Refusal.INVALID_URL, e.getMessage());
             }
             if (next.equals(current)) {
                 return new ChangeResult(status(), false, false);
@@ -209,18 +211,26 @@ public final class OAuthControlService {
         }
     }
 
-    /** Revokes every OAuth connection (token family); requires a reason (ADR-0013 decision 7). */
+    /** Revokes every OAuth connection, unconsumed authorization code, and pending consent; requires a reason. */
     public int revokeAllConnections(String reason, String revokedBy) {
         String cleanReason = requireValidReason(reason);
         Instant now = clock.instant();
-        Integer revoked = tx.execute(status -> repository.revokeAllTokenFamilies(now, revokedBy, OAuthRevocationReason.OWNER_REVOKED));
-        int count = revoked == null ? 0 : revoked;
+        RevokeAllCounts counts = tx.execute(status -> {
+            // Sweep in forward causal order (pending handoffs -> unconsumed auth codes -> token families)
+            // so concurrent approve or token-exchange transactions cannot advance past the kill-switch under READ COMMITTED.
+            int pending = repository.denyAllPendingHandoffs(now, revokedBy);
+            int codes = repository.invalidateAllUnconsumedAuthCodes(now);
+            int families = repository.revokeAllTokenFamilies(now, revokedBy, OAuthRevocationReason.OWNER_REVOKED);
+            return new RevokeAllCounts(families, codes, pending);
+        });
+        RevokeAllCounts resolved = counts == null ? new RevokeAllCounts(0, 0, 0) : counts;
         appendAudit(AuditAction.OAUTH_ALL_GRANTS_REVOKED, SUBJECT_CONNECTIONS,
-            "Owner " + revokedBy + " disconnected all " + count + " OAuth connections. Reason: " + cleanReason);
-        return count;
+            "Owner " + revokedBy + " disconnected all " + resolved.families() + " OAuth connections (invalidated "
+                + resolved.codes() + " authorization codes, cleared " + resolved.pendingConsents() + " pending consents). Reason: " + cleanReason);
+        return resolved.families();
     }
 
-    /** Consumes every live pending consent as denied (ADR-0013 decision 8). */
+    /** Consumes every live pending consent as denied. */
     public int clearPendingConsents(String clearedBy) {
         Instant now = clock.instant();
         Integer cleared = tx.execute(status -> repository.denyAllPendingHandoffs(now, clearedBy));
@@ -230,7 +240,7 @@ public final class OAuthControlService {
         return count;
     }
 
-    /** Revokes dynamically registered clients that were never used (ADR-0014 decision 7). */
+    /** Revokes dynamically registered clients that were never used. */
     public int cleanupUnusedDcrClients(String cleanedBy) {
         int count = pruneService.revokeNeverUsedDcrClients(clock.instant(), cleanedBy);
         appendAudit(AuditAction.OAUTH_UNUSED_DCR_CLEANED, SUBJECT_DCR_CLIENTS,
@@ -238,20 +248,13 @@ public final class OAuthControlService {
         return count;
     }
 
-    private void requireValidUrls(OAuthServerSettings.Snapshot next) {
-        for (String url : List.of(next.publicUrl(), next.authorizationUrl(), next.adminMcpResourceUrl())) {
-            if (url.isEmpty()) {
-                throw new ControlRefusedException(Refusal.INVALID_URL, "All three OAuth addresses are required to turn OAuth on");
-            }
-            requireValidUrl(url);
-        }
-    }
-
-    private void requireValidUrl(String url) {
+    private static void requireValidUrls(OAuthServerSettings.Snapshot next) {
         try {
-            uriPolicy.normalizeResourceUrl(url);
+            OAuthUriPolicy.validateConfiguredUrls(
+                next.publicUrl(), next.authorizationUrl(), next.adminMcpResourceUrl(), true, true
+            );
         } catch (IllegalArgumentException e) {
-            throw new ControlRefusedException(Refusal.INVALID_URL, "Invalid OAuth address");
+            throw new ControlRefusedException(Refusal.INVALID_URL, e.getMessage());
         }
     }
 
@@ -285,12 +288,8 @@ public final class OAuthControlService {
         if (reason.isEmpty() || reason.length() > MAX_REASON_LENGTH) {
             throw new ControlRefusedException(Refusal.INVALID_REASON, "A reason of 1.." + MAX_REASON_LENGTH + " characters is required");
         }
-        for (int i = 0; i < reason.length(); i++) {
-            int type = Character.getType(reason.charAt(i));
-            if (type == Character.CONTROL || type == Character.FORMAT
-                || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR) {
-                throw new ControlRefusedException(Refusal.INVALID_REASON, "The reason must not contain control characters");
-            }
+        if (OAuthTokenService.containsControlOrFormatChar(reason)) {
+            throw new ControlRefusedException(Refusal.INVALID_REASON, "The reason must not contain control characters");
         }
         return reason;
     }

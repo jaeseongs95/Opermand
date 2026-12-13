@@ -279,7 +279,7 @@ class MigrationRunnerTest {
     @Test
     @DisplayName("Legacy pre-sanitization digests are accepted for sanitized expand scripts only, while tampered digests still fail")
     void acceptsLegacyPreSanitizationDigestsForExpandOnly() {
-        List<MigrationScript> scripts = java.util.stream.LongStream.rangeClosed(1, 14)
+        List<MigrationScript> scripts = java.util.stream.LongStream.rangeClosed(1, 21)
             .mapToObj(version -> script(version, "CREATE TABLE legacy_t_" + version + " (id INTEGER NOT NULL)"))
             .toList();
         runner.run(Phase.EXPAND, List.of(scripts.get(0)));
@@ -293,7 +293,8 @@ class MigrationRunnerTest {
             10L, "44109e009aaeca93b307c82a30998093e4d1f1b6d00473bcf56e4ea7c38ddfcd",
             12L, "42178fa4fba4b12366b924ab166af60d24100c0a04554d878ed1f35efe682d6a",
             13L, "d807d35fad473b0ab9a3233954b2e7e380b1c3e3ea8f275e715c849cf1f156e1",
-            14L, "f7e1c731b73edf03e063411b213d4ce57a66b4a634838f13b25b7242ccf54d17"
+            14L, "f7e1c731b73edf03e063411b213d4ce57a66b4a634838f13b25b7242ccf54d17",
+            21L, "48736c1dd206e5d72872ed1611449a289366078afbe1b6d835a128aac2cf9f60"
         );
         jdbc.update("DELETE FROM " + Phase.EXPAND.table());
         for (MigrationScript s : scripts) {

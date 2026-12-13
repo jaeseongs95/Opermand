@@ -82,7 +82,9 @@ public class JdbcOAuthRepository implements OAuthRepository {
         SELECT c.client_id
         FROM oauth_client c
         WHERE c.reg_kind = 'DCR'
-          AND c.created_at <= :before
+          AND c.revoked_at IS NOT NULL
+          AND c.revoked_at <= :before
+          AND c.first_authorized_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id)
           AND NOT EXISTS (SELECT 1 FROM oauth_token_family f WHERE f.client_id = c.client_id)
         ORDER BY c.client_id ASC
@@ -93,6 +95,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         FROM oauth_client c
         WHERE c.reg_kind = 'DCR'
           AND c.revoked_at IS NULL
+          AND c.first_authorized_at IS NULL
           AND c.created_at <= :before
           AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id AND a.code_hash IS NOT NULL)
           AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id AND a.handed_off_at IS NULL AND a.handoff_expires_at > :now)
@@ -202,7 +205,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
     public List<ClientRow> listClients() {
         return jdbc.query(
             "SELECT client_id, secret_hash, client_name, redirect_uris_json, reg_kind, auth_method, "
-                + "created_at, created_by, revoked_at, revoked_by "
+                + "created_at, created_by, revoked_at, revoked_by, first_authorized_at "
                 + "FROM oauth_client ORDER BY created_at DESC, client_id ASC",
             this::mapClient
         );
@@ -212,7 +215,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
     public Optional<ClientRow> findClient(OAuthClientId clientId) {
         List<ClientRow> rows = jdbc.query(
             "SELECT client_id, secret_hash, client_name, redirect_uris_json, reg_kind, auth_method, "
-                + "created_at, created_by, revoked_at, revoked_by "
+                + "created_at, created_by, revoked_at, revoked_by, first_authorized_at "
                 + "FROM oauth_client WHERE client_id = :clientId",
             new MapSqlParameterSource("clientId", clientId.value()),
             this::mapClient
@@ -242,12 +245,13 @@ public class JdbcOAuthRepository implements OAuthRepository {
             .addValue("createdAt", timestamps.write(row.createdAt()))
             .addValue("createdBy", row.createdBy())
             .addValue("revokedAt", writeNullable(row.revokedAt()))
-            .addValue("revokedBy", row.revokedBy());
+            .addValue("revokedBy", row.revokedBy())
+            .addValue("firstAuthorizedAt", writeNullable(row.firstAuthorizedAt()));
         jdbc.update(
             "INSERT INTO oauth_client (client_id, secret_hash, client_name, redirect_uris_json, reg_kind, auth_method, "
-                + "created_at, created_by, revoked_at, revoked_by) "
+                + "created_at, created_by, revoked_at, revoked_by, first_authorized_at) "
                 + "VALUES (:clientId, :secretHash, :clientName, :redirectUrisJson, :regKind, :authMethod, "
-                + ":createdAt, :createdBy, :revokedAt, :revokedBy)",
+                + ":createdAt, :createdBy, :revokedAt, :revokedBy, :firstAuthorizedAt)",
             params
         );
     }
@@ -269,6 +273,29 @@ public class JdbcOAuthRepository implements OAuthRepository {
         return jdbc.update(
             "UPDATE oauth_client SET revoked_at = :now, revoked_by = :by "
                 + "WHERE client_id = :clientId AND revoked_at IS NULL",
+            new MapSqlParameterSource()
+                .addValue("clientId", clientId.value())
+                .addValue("now", timestamps.write(revokedAt))
+                .addValue("by", revokedBy)
+        );
+    }
+
+    @Override
+    public int markClientAuthorizedIfFirst(OAuthClientId clientId, Instant authorizedAt) {
+        return jdbc.update(
+            "UPDATE oauth_client SET first_authorized_at = :at "
+                + "WHERE client_id = :clientId AND first_authorized_at IS NULL",
+            new MapSqlParameterSource()
+                .addValue("clientId", clientId.value())
+                .addValue("at", timestamps.write(authorizedAt))
+        );
+    }
+
+    @Override
+    public int revokeUnusedDcrClient(OAuthClientId clientId, Instant revokedAt, String revokedBy) {
+        return jdbc.update(
+            "UPDATE oauth_client SET revoked_at = :now, revoked_by = :by "
+                + "WHERE client_id = :clientId AND reg_kind = 'DCR' AND revoked_at IS NULL AND first_authorized_at IS NULL",
             new MapSqlParameterSource()
                 .addValue("clientId", clientId.value())
                 .addValue("now", timestamps.write(revokedAt))
@@ -423,6 +450,15 @@ public class JdbcOAuthRepository implements OAuthRepository {
             new MapSqlParameterSource()
                 .addValue("now", timestamps.write(now))
                 .addValue("deniedBy", deniedBy)
+        );
+    }
+
+    @Override
+    public int invalidateAllUnconsumedAuthCodes(Instant now) {
+        return jdbc.update(
+            "UPDATE oauth_auth_code SET consumed_at = :now "
+                + "WHERE code_hash IS NOT NULL AND consumed_at IS NULL",
+            new MapSqlParameterSource("now", timestamps.write(now))
         );
     }
 
@@ -650,10 +686,10 @@ public class JdbcOAuthRepository implements OAuthRepository {
     }
 
     @Override
-    public List<String> findPrunableUnusedDcrClientIds(Instant createdBefore, int limit) {
+    public List<String> findPrunableUnusedDcrClientIds(Instant revokedBefore, int limit) {
         return Objects.requireNonNull(jdbc.execute(
             FIND_PRUNABLE_UNUSED_DCR_CLIENT_IDS_SQL,
-            new MapSqlParameterSource("before", timestamps.write(createdBefore)),
+            new MapSqlParameterSource("before", timestamps.write(revokedBefore)),
             readLimited(limit, (rs, i) -> rs.getString(1))
         ));
     }
@@ -719,7 +755,8 @@ public class JdbcOAuthRepository implements OAuthRepository {
             readRequired(rs, "created_at"),
             rs.getString("created_by"),
             readNullable(rs, "revoked_at"),
-            rs.getString("revoked_by")
+            rs.getString("revoked_by"),
+            readNullable(rs, "first_authorized_at")
         );
     }
 
