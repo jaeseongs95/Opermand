@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.server.secret;
 
-import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.URI;

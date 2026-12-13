@@ -55,7 +55,7 @@ import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
 /**
- *,,,: tests {@link EnvironmentFileEditor}
+ * Tests {@link EnvironmentFileEditor}
  * and {@link EnvironmentEditorConfiguration}.
  */
 class EnvironmentFileEditorTest {
