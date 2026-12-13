@@ -32,9 +32,51 @@ cd java
 
 ## 의존성 검증 메타데이터
 
-`java/gradle/verification-metadata.xml`은 서명을 검증하고, 빌드가 내려받는 모든 산출물(빌드 플러그인 클래스패스와 각 모듈의 컴파일·런타임·테스트 의존성)에 sha256 체크섬도 고정합니다. Gradle은 온라인 빌드에서 서명 파일을 다시 확인하는데, 그 요청이 하나라도 실패하면(예: Maven Central의 HTTP 429) 체크섬으로 산출물을 검증해 검증 실패로 빌드가 멈추지 않게 합니다. 의존성이나 Gradle 플러그인을 추가하거나 올릴 때는 CI가 돌리는 작업으로 체크섬을 갱신하고, 커밋 전에 새 값마다 저장소가 공개한 해시와 같은지 확인합니다.
+`java/gradle/verification-metadata.xml`은 PGP 서명(`<verify-signatures>true</verify-signatures>`)을 검증하고, 빌드가 내려받는 모든 산출물(빌드 플러그인 클래스패스와 각 모듈의 컴파일·런타임·테스트 의존성)에 `sha256` 체크섬도 함께 고정합니다. Gradle은 온라인 빌드에서 서명 파일을 다시 확인하는데, 그 요청이 하나라도 실패하면(예: Maven Central의 HTTP 429) 고정된 체크섬으로 산출물을 검증해 검증 실패로 빌드가 멈추지 않게 합니다.
 
-```bash
-cd java
-./gradlew --no-daemon --write-verification-metadata sha256 check checkDependencyLicenses jacocoRootReport :opermand-server:bootJar :opermand-client:bootJar :opermand-migrate:bootJar
-```
+`<verify-signatures>true</verify-signatures>`가 활성화된 상태에서 온라인으로 `--write-verification-metadata sha256`만 실행하면 PGP 서명이 통과한 산출물의 `<sha256>` 항목은 기록되지 않습니다. 의존성이나 Gradle 플러그인을 추가하거나 올릴 때는 격리된 임시 `GRADLE_USER_HOME`에서 전체 CI 작업 집합으로 키와 체크섬을 갱신합니다.
+
+1. 격리된 `GRADLE_USER_HOME`에서 전체 CI 작업 산출물을 온라인으로 해석해 PGP 서명을 검증하고 필요한 경우 신뢰 키를 내보냅니다.
+
+   ```bash
+   cd java
+   TMP_GRADLE_HOME="$(mktemp -d)"
+   GRADLE_USER_HOME="$TMP_GRADLE_HOME" ./gradlew --no-daemon --write-verification-metadata pgp,sha256 --export-keys \
+     tasks buildEnvironment check checkDependencyLicenses jacocoRootReport \
+     uiPlaywrightClasses realOpenSshClasses sonarResolver \
+     :opermand-server:bootJar :opermand-client:bootJar :opermand-migrate:bootJar
+   ```
+
+2. Gradle의 `caches/modules-2/metadata-*`는 `--offline` 실행 시 이전 PGP 검증 결과를 기억해 체크섬 기록을 건너뛰므로, `$TMP_GRADLE_HOME/caches/modules-2/files-2.1`에서 검증된 비-`.asc` 파일만 `.asc` 없는 임시 로컬 Maven 미러(`$TMP_MIRROR`)로 복사한 뒤 완전히 빈 `GRADLE_USER_HOME`(`$TMP_COLD_HOME`)과 임시 `--init-script`로 `--write-verification-metadata sha256`을 실행합니다.
+
+   ```bash
+   TMP_MIRROR="$(mktemp -d)"
+   TMP_COLD_HOME="$(mktemp -d)"
+   TMP_INIT="$(mktemp --suffix=.gradle)"
+   # 비-.asc 파일만 Maven 레이아웃(<group/as/path>/<name>/<version>/<file>)으로 미러링
+   python3 -c '
+   import os, shutil, sys
+   src, dst = sys.argv[1], sys.argv[2]
+   for r, _, fs in os.walk(src):
+       for f in fs:
+           if f.endswith(".asc"): continue
+           p = os.path.relpath(os.path.join(r, f), src).split(os.sep)
+           if len(p) >= 4:
+               d = os.path.join(dst, *p[0].split("."), p[1], p[2])
+               os.makedirs(d, exist_ok=True)
+               shutil.copy2(os.path.join(r, f), os.path.join(d, f))
+   ' "$TMP_GRADLE_HOME/caches/modules-2/files-2.1" "$TMP_MIRROR"
+   cat > "$TMP_INIT" <<EOF
+   def mirrorUrl = 'file://$TMP_MIRROR'
+   beforeSettings { s -> s.pluginManagement.repositories.clear(); s.pluginManagement.repositories.maven { url = mirrorUrl } }
+   allprojects { buildscript { repositories.clear(); repositories.maven { url = mirrorUrl } }; repositories.clear(); repositories.maven { url = mirrorUrl } }
+   EOF
+   GRADLE_USER_HOME="$TMP_COLD_HOME" ./gradlew --no-daemon --init-script "$TMP_INIT" --write-verification-metadata sha256 \
+     tasks buildEnvironment compileJava compileTestJava testClasses uiPlaywrightClasses realOpenSshClasses \
+     sonarResolver checkDependencyLicenses jacocoRootReport \
+     :opermand-server:bootJar :opermand-client:bootJar :opermand-migrate:bootJar
+   ```
+
+3. 커밋 전에 메타데이터를 검증합니다.
+   - `$TMP_COLD_HOME/caches`를 비운 뒤 `--write-verification-metadata` 없이 같은 명령을 `$TMP_MIRROR` 대상으로 실행해 `.asc`가 0건인 콜드 캐시에서도 검증이 통과하는지 확인하고, `$TMP_GRADLE_HOME/caches/modules-2/files-2.1`의 모든 비-`.asc` 파일(`.module` 리다이렉트 `.pom` 포함)에 `<sha256>`이 기록되었는지 확인한 다음 임시 경로(`$TMP_GRADLE_HOME`, `$TMP_MIRROR`, `$TMP_COLD_HOME`, `$TMP_INIT`)를 모두 삭제합니다.
+   - `git diff java/gradle/verification-metadata.xml`로 `<verify-signatures>true</verify-signatures>`와 `<trusted-keys>`가 유지되었는지 확인하고, 새로 추가된 `<sha256>` 값마다 원본 저장소가 공개한 해시와 일치하는지 대조합니다.

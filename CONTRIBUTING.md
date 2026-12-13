@@ -32,9 +32,51 @@ cd java
 
 ## Dependency Verification Metadata
 
-`java/gradle/verification-metadata.xml` verifies signatures, and it also pins a sha256 checksum for every artifact the build resolves: the build plugin classpath and every module's compile, runtime and test dependencies. Gradle checks signature files again on online builds; when one of those requests fails (for example HTTP 429 from Maven Central), the checksum lets the build verify the artifact instead of failing verification. When you add or upgrade a dependency or a Gradle plugin, refresh the checksums by running the tasks CI runs, and compare each new value with the hash its repository publishes before committing:
+`java/gradle/verification-metadata.xml` verifies PGP signatures (`<verify-signatures>true</verify-signatures>`) and also pins a `sha256` checksum for every artifact the build resolves: the build plugin classpath and every module's compile, runtime, and test dependencies. Gradle checks signature files again on online builds; when one of those requests fails (for example HTTP 429 from Maven Central), the pinned checksum lets the build verify the artifact instead of failing verification.
 
-```bash
-cd java
-./gradlew --no-daemon --write-verification-metadata sha256 check checkDependencyLicenses jacocoRootReport :opermand-server:bootJar :opermand-client:bootJar :opermand-migrate:bootJar
-```
+Because Gradle skips writing `<sha256>` entries for artifacts whose PGP signature already passes when `<verify-signatures>true</verify-signatures>` is active, running `--write-verification-metadata sha256` alone on an online build will not pin checksums for signed artifacts. When you add or upgrade a dependency or Gradle plugin, refresh keys and checksums in an isolated temporary `GRADLE_USER_HOME` using the full CI task set:
+
+1. Resolve all CI task artifacts online in an isolated `GRADLE_USER_HOME` so PGP signatures are verified and trusted keys are exported if needed:
+
+   ```bash
+   cd java
+   TMP_GRADLE_HOME="$(mktemp -d)"
+   GRADLE_USER_HOME="$TMP_GRADLE_HOME" ./gradlew --no-daemon --write-verification-metadata pgp,sha256 --export-keys \
+     tasks buildEnvironment check checkDependencyLicenses jacocoRootReport \
+     uiPlaywrightClasses realOpenSshClasses sonarResolver \
+     :opermand-server:bootJar :opermand-client:bootJar :opermand-migrate:bootJar
+   ```
+
+2. Because Gradle's `caches/modules-2/metadata-*` remembers prior PGP verification results on `--offline` runs, mirror the verified non-`.asc` files from `$TMP_GRADLE_HOME/caches/modules-2/files-2.1` into a temporary `.asc`-free local Maven directory `$TMP_MIRROR` and run `--write-verification-metadata sha256` against a fresh empty `GRADLE_USER_HOME` (`$TMP_COLD_HOME`) with a temporary `--init-script` pointing repositories to `file://$TMP_MIRROR`:
+
+   ```bash
+   TMP_MIRROR="$(mktemp -d)"
+   TMP_COLD_HOME="$(mktemp -d)"
+   TMP_INIT="$(mktemp --suffix=.gradle)"
+   # Copy non-.asc files into Maven layout (<group/as/path>/<name>/<version>/<file>)
+   python3 -c '
+   import os, shutil, sys
+   src, dst = sys.argv[1], sys.argv[2]
+   for r, _, fs in os.walk(src):
+       for f in fs:
+           if f.endswith(".asc"): continue
+           p = os.path.relpath(os.path.join(r, f), src).split(os.sep)
+           if len(p) >= 4:
+               d = os.path.join(dst, *p[0].split("."), p[1], p[2])
+               os.makedirs(d, exist_ok=True)
+               shutil.copy2(os.path.join(r, f), os.path.join(d, f))
+   ' "$TMP_GRADLE_HOME/caches/modules-2/files-2.1" "$TMP_MIRROR"
+   cat > "$TMP_INIT" <<EOF
+   def mirrorUrl = 'file://$TMP_MIRROR'
+   beforeSettings { s -> s.pluginManagement.repositories.clear(); s.pluginManagement.repositories.maven { url = mirrorUrl } }
+   allprojects { buildscript { repositories.clear(); repositories.maven { url = mirrorUrl } }; repositories.clear(); repositories.maven { url = mirrorUrl } }
+   EOF
+   GRADLE_USER_HOME="$TMP_COLD_HOME" ./gradlew --no-daemon --init-script "$TMP_INIT" --write-verification-metadata sha256 \
+     tasks buildEnvironment compileJava compileTestJava testClasses uiPlaywrightClasses realOpenSshClasses \
+     sonarResolver checkDependencyLicenses jacocoRootReport \
+     :opermand-server:bootJar :opermand-client:bootJar :opermand-migrate:bootJar
+   ```
+
+3. Verify the metadata before committing:
+   - Delete `$TMP_COLD_HOME/caches` and run the same command without `--write-verification-metadata` against `$TMP_MIRROR` to prove cold-cache verification passes with zero `.asc` files, confirm every non-`.asc` file in `$TMP_GRADLE_HOME/caches/modules-2/files-2.1` has a matching `<sha256>` entry (including redirected `.pom` descriptors when `.module` metadata is present), then delete all temporary paths (`$TMP_GRADLE_HOME`, `$TMP_MIRROR`, `$TMP_COLD_HOME`, `$TMP_INIT`).
+   - Inspect `git diff java/gradle/verification-metadata.xml` to confirm `<verify-signatures>true</verify-signatures>` and `<trusted-keys>` remain intact, and compare every new `<sha256>` value with the hash published by its upstream repository.

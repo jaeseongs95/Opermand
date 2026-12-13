@@ -34,8 +34,33 @@ jobs:
           cache: 'gradle'
           cache-dependency-path: |
             java/**/*.gradle*
-            java/gradle.properties
+            java/gradle/bom-versions.properties
+            java/gradle/verification-metadata.xml
             java/gradle/wrapper/gradle-wrapper.properties
+      - name: Warm up Gradle dependencies
+        shell: bash
+        working-directory: java
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          LOG_FILE="$(mktemp)"
+          trap 'rm -f "$LOG_FILE"' EXIT
+          for attempt in 1 2 3; do
+            set +e
+            ./gradlew --no-daemon --console=plain testClasses checkDependencyLicenses 2>&1 | tee "$LOG_FILE"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+              delay=$((attempt * 5))
+              echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
+              sleep "$delay"
+            else
+              exit "$status"
+            fi
+          done
       - name: Run Admin UI JavaScript unit tests
         run: |
           node -v
@@ -77,13 +102,33 @@ jobs:
           cache: 'gradle'
           cache-dependency-path: |
             java/**/*.gradle*
-            java/gradle.properties
+            java/gradle/bom-versions.properties
+            java/gradle/verification-metadata.xml
             java/gradle/wrapper/gradle-wrapper.properties
       - name: Build JARs and packages
+        shell: bash
         working-directory: java
         run: |
+          set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew --no-daemon --console=plain :opermand-server:bootJar :opermand-client:bootJar :opermand-migrate:bootJar
+          LOG_FILE="$(mktemp)"
+          trap 'rm -f "$LOG_FILE"' EXIT
+          for attempt in 1 2 3; do
+            set +e
+            ./gradlew --no-daemon --console=plain :opermand-server:bootJar :opermand-client:bootJar :opermand-migrate:bootJar 2>&1 | tee "$LOG_FILE"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+              delay=$((attempt * 5))
+              echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
+              sleep "$delay"
+            else
+              exit "$status"
+            fi
+          done
       - name: Assemble release bundle and SHA256SUMS
         run: |
           mkdir -p dist

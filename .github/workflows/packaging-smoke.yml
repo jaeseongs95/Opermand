@@ -40,13 +40,33 @@ jobs:
           cache: 'gradle'
           cache-dependency-path: |
             java/**/*.gradle*
-            java/gradle.properties
+            java/gradle/bom-versions.properties
+            java/gradle/verification-metadata.xml
             java/gradle/wrapper/gradle-wrapper.properties
       - name: Build server and client boot JARs
+        shell: bash
         working-directory: java
         run: |
+          set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew --no-daemon --console=plain :opermand-server:bootJar :opermand-client:bootJar
+          LOG_FILE="$(mktemp)"
+          trap 'rm -f "$LOG_FILE"' EXIT
+          for attempt in 1 2 3; do
+            set +e
+            ./gradlew --no-daemon --console=plain :opermand-server:bootJar :opermand-client:bootJar 2>&1 | tee "$LOG_FILE"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+              delay=$((attempt * 5))
+              echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
+              sleep "$delay"
+            else
+              exit "$status"
+            fi
+          done
       - name: Build .deb and verify metadata and lifecycle scripts
         run: |
           sh -n packaging/debian/postinst packaging/debian/prerm packaging/debian/postrm packaging/debian/build-deb.sh
@@ -97,13 +117,33 @@ jobs:
           cache: 'gradle'
           cache-dependency-path: |
             java/**/*.gradle*
-            java/gradle.properties
+            java/gradle/bom-versions.properties
+            java/gradle/verification-metadata.xml
             java/gradle/wrapper/gradle-wrapper.properties
       - name: Build server boot JAR
+        shell: bash
         working-directory: java
         run: |
+          set -euo pipefail
           chmod +x ./gradlew
-          ./gradlew --no-daemon --console=plain :opermand-server:bootJar
+          LOG_FILE="$(mktemp)"
+          trap 'rm -f "$LOG_FILE"' EXIT
+          for attempt in 1 2 3; do
+            set +e
+            ./gradlew --no-daemon --console=plain :opermand-server:bootJar 2>&1 | tee "$LOG_FILE"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+              delay=$((attempt * 5))
+              echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
+              sleep "$delay"
+            else
+              exit "$status"
+            fi
+          done
       - name: Build .rpm and verify install/remove in Fedora container
         run: |
           sh -n packaging/rpm/build-rpm.sh
@@ -142,8 +182,33 @@ jobs:
           cache: 'gradle'
           cache-dependency-path: |
             java/**/*.gradle*
-            java/gradle.properties
+            java/gradle/bom-versions.properties
+            java/gradle/verification-metadata.xml
             java/gradle/wrapper/gradle-wrapper.properties
+      - name: Warm up Gradle dependencies
+        shell: bash
+        working-directory: java
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          LOG_FILE="$(mktemp)"
+          trap 'rm -f "$LOG_FILE"' EXIT
+          for attempt in 1 2 3; do
+            set +e
+            ./gradlew --no-daemon --console=plain :opermand-domain:testClasses :opermand-client:testClasses :opermand-server:classes 2>&1 | tee "$LOG_FILE"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+              delay=$((attempt * 5))
+              echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
+              sleep "$delay"
+            else
+              exit "$status"
+            fi
+          done
       - name: Verify architecture, unit tests, and package assembly on ARM64
         working-directory: java
         run: |
@@ -171,8 +236,32 @@ jobs:
           cache: 'gradle'
           cache-dependency-path: |
             java/**/*.gradle*
-            java/gradle.properties
+            java/gradle/bom-versions.properties
+            java/gradle/verification-metadata.xml
             java/gradle/wrapper/gradle-wrapper.properties
+      - name: Warm up Gradle dependencies
+        shell: bash
+        working-directory: java
+        run: |
+          set -euo pipefail
+          LOG_FILE="$(mktemp)"
+          trap 'rm -f "$LOG_FILE"' EXIT
+          for attempt in 1 2 3; do
+            set +e
+            ./gradlew --no-daemon --console=plain :opermand-server:testClasses 2>&1 | tee "$LOG_FILE"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+              delay=$((attempt * 5))
+              echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
+              sleep "$delay"
+            else
+              exit "$status"
+            fi
+          done
       - name: Run Windows packaging & dangling-junction checks
         working-directory: java
         run: ./gradlew.bat --no-daemon --console=plain :opermand-server:test --tests "*PackagingDeliverables*"
