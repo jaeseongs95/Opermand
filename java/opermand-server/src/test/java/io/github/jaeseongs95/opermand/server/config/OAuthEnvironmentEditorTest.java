@@ -44,14 +44,13 @@ class OAuthEnvironmentEditorTest {
         Clock clock = Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC);
         StartupFailureGuard guard = new StartupFailureGuard(tmp.resolve("pending.json"));
         EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            envFile,
-            backupDir,
-            SettingsKeys.loadDefault(),
-            storages,
-            guard,
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            clock,
-            new PortalMessages(PortalMessages.defaultMessageSource())
+            new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), storages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                guard,
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                clock,
+                new PortalMessages(PortalMessages.defaultMessageSource())
+            )
         );
 
         OAuthServerSettings.RuntimePolicyHolder holder = new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults());
@@ -100,7 +99,7 @@ class OAuthEnvironmentEditorTest {
         assertThat(holder.current().dcrMaxClients()).isEqualTo(50);
         assertThat(holder.current().pruneRetention()).isEqualTo(Duration.ofSeconds(86_400));
 
-        // DCR redirect host allowlist (ADR-0014 2): invalid host refused, valid list saved and applied live
+        // DCR redirect host allowlist: invalid host refused, valid list saved and applied live
         String hostRev = editor.get().revision();
         assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + hostRev + "\",\"acknowledged\":true,\"changes\":{"
                 + "\"BRIDGE_OAUTH_DCR_REDIRECT_HOSTS\":\"ok.example, bad host!\"}}"))
@@ -130,7 +129,7 @@ class OAuthEnvironmentEditorTest {
         assertThat(fileText).contains("BRIDGE_OAUTH_DCR_MAX_CLIENTS=25");
         assertThat(fileText).contains("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS=app.example.com,client.example.org");
 
-        // The admin console's OAuth state (ADR-0013 4) is written by persistControl() only, never by the generic editor.
+        // The admin console's OAuth state is written by persistControl() only, never by the generic editor.
         editor.persistControl(new OAuthServerSettings.Snapshot(
             true, true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize", "https://mcp.example/mcp"));
         String controlText = Files.readString(envFile, StandardCharsets.UTF_8);
@@ -247,10 +246,13 @@ class OAuthEnvironmentEditorTest {
         }
         Clock clock = Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC);
         EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            envFile, backupDir, SettingsKeys.loadDefault(), storages,
-            new StartupFailureGuard(tmp.resolve("pending2.json")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            clock, new PortalMessages(PortalMessages.defaultMessageSource())
+            new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), storages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                new StartupFailureGuard(tmp.resolve("pending2.json")),
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                clock,
+                new PortalMessages(PortalMessages.defaultMessageSource())
+            )
         );
         OAuthServerSettings.RuntimePolicyHolder holder = new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults());
         editor.setOAuthPolicyHolder(holder);
@@ -284,9 +286,13 @@ class OAuthEnvironmentEditorTest {
         }
         StartupFailureGuard freshGuard = new StartupFailureGuard(tmp.resolve("pending-fresh.json"));
         EnvironmentFileEditor freshEditor = new EnvironmentFileEditor(
-            env3, tmp.resolve("backups3"), SettingsKeys.loadDefault(), storages, freshGuard,
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            clock, new PortalMessages(PortalMessages.defaultMessageSource())
+            new EnvironmentFileEditor.StorageLocations(env3, tmp.resolve("backups3"), SettingsKeys.loadDefault(), storages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                freshGuard,
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                clock,
+                new PortalMessages(PortalMessages.defaultMessageSource())
+            )
         );
         assertThat(freshGuard.hasPending()).isFalse();
         assertThat(freshEditor.persistPolicy(OAuthRuntimePolicy.defaults())).isTrue();
@@ -294,9 +300,13 @@ class OAuthEnvironmentEditorTest {
 
         StartupFailureGuard rollbackGuard = new StartupFailureGuard(tmp.resolve("pending-rollback.json"));
         EnvironmentFileEditor failingEditor = new EnvironmentFileEditor(
-            env3, tmp.resolve("backups-fail"), SettingsKeys.loadDefault(), storages, rollbackGuard,
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            clock, new PortalMessages(PortalMessages.defaultMessageSource()),
+            new EnvironmentFileEditor.StorageLocations(env3, tmp.resolve("backups-fail"), SettingsKeys.loadDefault(), storages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                rollbackGuard,
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                clock,
+                new PortalMessages(PortalMessages.defaultMessageSource())
+            ),
             (src, dst) -> { throw new java.io.IOException("simulated replace failure"); }
         );
         assertThatThrownBy(() -> failingEditor.persistPolicy(OAuthRuntimePolicy.defaults()))
@@ -312,11 +322,14 @@ class OAuthEnvironmentEditorTest {
             .withProperty("BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS", "600")
             .withProperty("BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", "7200");
         EnvironmentFileEditor managedEditor = new EnvironmentFileEditor(
-            env4, tmp.resolve("backups4"), SettingsKeys.loadDefault(), storages,
-            new StartupFailureGuard(tmp.resolve("pending4.json")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            clock, new PortalMessages(PortalMessages.defaultMessageSource()),
-            baseEnv, true
+            new EnvironmentFileEditor.StorageLocations(env4, tmp.resolve("backups4"), SettingsKeys.loadDefault(), storages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                new StartupFailureGuard(tmp.resolve("pending4.json")),
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                clock,
+                new PortalMessages(PortalMessages.defaultMessageSource())
+            ),
+            EnvironmentFileEditor.RuntimeOptions.managed(baseEnv)
         );
         OAuthServerSettings.RuntimePolicyHolder managedHolder = new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults());
         managedEditor.setOAuthPolicyHolder(managedHolder);
@@ -328,5 +341,65 @@ class OAuthEnvironmentEditorTest {
 
         assertThat(managedEditor.persistPolicy(OAuthRuntimePolicy.defaults())).isTrue();
         assertThat(Files.readString(env4, StandardCharsets.UTF_8)).doesNotContain("BRIDGE_ADMIN_TOKEN");
+    }
+
+    @Test
+    void bridgePropertiesRejectsStartupOAuthUrlCrossInvariantViolations() {
+        var adminForMcpB = new BridgeProperties.Admin(
+            39125, null, "", null, null,
+            new BridgeProperties.Admin.AdminOAuth(true, new BridgeProperties.Admin.AdminOAuth.McpResource(
+                new BridgeProperties.Admin.AdminOAuth.McpResource.ResourceUrl("https://mcp-b.example/mcp")
+            ))
+        );
+        var oauthForMcpA = new BridgeProperties.OAuth(
+            true,
+            new BridgeProperties.OAuth.UrlHolder("https://mcp-a.example/mcp"),
+            new BridgeProperties.OAuth.UrlHolder("https://admin.example/oauth/authorize"),
+            null, null, null, null, null, null, null
+        );
+        assertThatThrownBy(() -> new BridgeProperties(
+            null, adminForMcpB, null, null, null, null, null, null, null, null, null, null,
+            null, null, null, null, null, null, null, null, null, null, null, oauthForMcpA
+        )).isInstanceOf(IllegalArgumentException.class);
+
+        var adminForMcpA = new BridgeProperties.Admin(
+            39125, null, "", null, null,
+            new BridgeProperties.Admin.AdminOAuth(true, new BridgeProperties.Admin.AdminOAuth.McpResource(
+                new BridgeProperties.Admin.AdminOAuth.McpResource.ResourceUrl("https://mcp-a.example/mcp")
+            ))
+        );
+        var collidingAuthOrigin = new BridgeProperties.OAuth(
+            true,
+            new BridgeProperties.OAuth.UrlHolder("https://mcp-a.example/mcp"),
+            new BridgeProperties.OAuth.UrlHolder("https://mcp-a.example/oauth/authorize"),
+            null, null, null, null, null, null, null
+        );
+        assertThatThrownBy(() -> new BridgeProperties(
+            null, adminForMcpA, null, null, null, null, null, null, null, null, null, null,
+            null, null, null, null, null, null, null, null, null, null, null, collidingAuthOrigin
+        )).isInstanceOf(IllegalArgumentException.class);
+
+        var badAuthPath = new BridgeProperties.OAuth(
+            true,
+            new BridgeProperties.OAuth.UrlHolder("https://mcp-a.example/mcp"),
+            new BridgeProperties.OAuth.UrlHolder("https://admin.example/not-authorize"),
+            null, null, null, null, null, null, null
+        );
+        assertThatThrownBy(() -> new BridgeProperties(
+            null, adminForMcpA, null, null, null, null, null, null, null, null, null, null,
+            null, null, null, null, null, null, null, null, null, null, null, badAuthPath
+        )).isInstanceOf(IllegalArgumentException.class);
+
+        var forceOffWithInvalidUrls = new BridgeProperties.OAuth(
+            true,
+            new BridgeProperties.OAuth.UrlHolder("http://insecure.example/mcp"),
+            new BridgeProperties.OAuth.UrlHolder("https://admin.example/not-authorize"),
+            null, null, null, null, null, null, null, false, new BridgeProperties.OAuth.Force(true)
+        );
+        BridgeProperties forcedOff = new BridgeProperties(
+            null, adminForMcpB, null, null, null, null, null, null, null, null, null, null,
+            null, null, null, null, null, null, null, null, null, null, null, forceOffWithInvalidUrls
+        );
+        assertThat(forcedOff.oauth().force().off()).isTrue();
     }
 }

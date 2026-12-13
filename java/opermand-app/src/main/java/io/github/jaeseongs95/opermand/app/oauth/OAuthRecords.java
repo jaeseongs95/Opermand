@@ -38,7 +38,8 @@ public final class OAuthRecords {
         Instant createdAt,
         String createdBy,
         Instant revokedAt,
-        String revokedBy
+        String revokedBy,
+        Instant firstAuthorizedAt
     ) {
         public boolean isRevoked() {
             return revokedAt != null;

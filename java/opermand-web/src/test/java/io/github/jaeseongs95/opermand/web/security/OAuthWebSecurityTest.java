@@ -491,6 +491,7 @@ class OAuthWebSecurityTest {
         OAuthConsentService consentService = new OAuthConsentService(
             consentRuntime,
             stubRepo,
+            event -> {},
             noopTx
         );
 
@@ -519,6 +520,53 @@ class OAuthWebSecurityTest {
         SessionProbeController.SessionProbeResponse authRes = controller.probe(authReq, auth);
         assertThat(authRes.authenticated()).isTrue();
         assertThat(authRes.hasPendingOAuthConsent()).isTrue();
+    }
+
+    @Test
+    void adminBearerChainRejectsStaticOwnerTokenOnOAuthApiPaths() throws Exception {
+        WebSecuritySettings webSettings = defaultWebSettings();
+        AdminRouteMatchers routes = new AdminRouteMatchers();
+        AdminRequestPolicy requestPolicy = new AdminRequestPolicy(webSettings);
+        LoginThrottle throttle = new LoginThrottle(FIXED_CLOCK);
+        SecurityRefusal refusal = new SecurityRefusal(JsonMapper.shared());
+        var deviceTokens = new io.github.jaeseongs95.opermand.app.device.DeviceTokenService(
+            new io.github.jaeseongs95.opermand.app.device.DeviceTokenStore() {
+                @Override public void insert(io.github.jaeseongs95.opermand.domain.device.DeviceToken token) {}
+                @Override public Optional<io.github.jaeseongs95.opermand.domain.device.DeviceToken> findById(io.github.jaeseongs95.opermand.domain.device.DeviceTokenId id) { return Optional.empty(); }
+                @Override public List<io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary> listAll() { return List.of(); }
+                @Override public boolean appendRevocationIfAbsent(io.github.jaeseongs95.opermand.domain.device.DeviceTokenId id, Instant revokedAt, String revokedBy) { return false; }
+            },
+            event -> {},
+            new io.github.jaeseongs95.opermand.domain.id.Sha256Digester(),
+            FIXED_CLOCK
+        );
+        var refusalRecorder = new LoginRefusalRecorder(
+            new io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog() {
+                @Override public void record(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, String subjectKey, Instant at) {}
+                @Override public void closeOpen(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, Instant at) {}
+            },
+            FIXED_CLOCK
+        );
+        BearerTokenAuthenticationProvider provider = new BearerTokenAuthenticationProvider(webSettings, deviceTokens, refusalRecorder);
+        SecurityFilterChain bearerChain = new AdminSecurityConfiguration()
+            .bearerSecurityFilterChain(routes, webSettings, provider, requestPolicy, throttle, refusal);
+
+        for (String path : List.of("/api/oauth", "/api/oauth/control", "/api/oauth/policy", "/api/oauth/clients", "/api/oauth/keys", "/api/oauth/connections")) {
+            MockHttpServletRequest req = new MockHttpServletRequest("GET", path);
+            req.setServletPath(path);
+            req.addHeader("Authorization", "Bearer admin-secret-token-012345");
+            MockHttpServletResponse res = new MockHttpServletResponse();
+            runChain(bearerChain, req, res);
+            assertThat(res.getStatus()).as("static owner token must be forbidden on %s", path).isEqualTo(403);
+            assertThat(res.getContentAsString()).contains("FORBIDDEN");
+        }
+
+        MockHttpServletRequest allowedReq = new MockHttpServletRequest("GET", "/api/targets");
+        allowedReq.setServletPath("/api/targets");
+        allowedReq.addHeader("Authorization", "Bearer admin-secret-token-012345");
+        MockHttpServletResponse allowedRes = new MockHttpServletResponse();
+        runChain(bearerChain, allowedReq, allowedRes);
+        assertThat(allowedRes.getStatus()).isEqualTo(200);
     }
 
     private static WebSecuritySettings defaultWebSettings() {

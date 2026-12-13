@@ -34,8 +34,36 @@ jobs:
           cache: 'gradle'
           cache-dependency-path: |
             java/**/*.gradle*
-            java/gradle.properties
+            java/gradle/bom-versions.properties
+            java/gradle/verification-metadata.xml
             java/gradle/wrapper/gradle-wrapper.properties
+      - name: Warm up Gradle dependencies
+        shell: bash
+        working-directory: java
+        run: |
+          set -euo pipefail
+          chmod +x ./gradlew
+          LOG_FILE="$(mktemp)"
+          trap 'rm -f "$LOG_FILE"' EXIT
+          backoff=(15 30 60 90)
+          for attempt in 1 2 3 4 5; do
+            extra=()
+            if [ "$attempt" -gt 1 ]; then extra=(--max-workers=2); fi
+            set +e
+            ./gradlew --no-daemon --console=plain "${extra[@]}" testClasses 2>&1 | tee "$LOG_FILE"
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 5 ] && grep -Eiq 'HTTP/?[0-9.]*[[:space:]]+(429|502|503|504)|status code (429|502|503|504)|Too Many Requests|Could not resolve|Could not download|Read timed out|Connection reset|Temporary failure' "$LOG_FILE"; then
+              delay="${backoff[$((attempt - 1))]}"
+              echo "Transient dependency resolution error on attempt $attempt; retrying in ${delay}s..." >&2
+              sleep "$delay"
+            else
+              exit "$status"
+            fi
+          done
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: '.nvmrc'

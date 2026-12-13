@@ -28,7 +28,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 @Service
 public final class OAuthPruneService {
 
-    /** How long a never-approved DCR client may stay live (ADR-0014 6d). */
+    /** How long a never-approved DCR client may stay live. */
     public static final java.time.Duration UNUSED_DCR_GRACE = java.time.Duration.ofHours(24);
     static final String UNUSED_DCR_REVOKED_BY = "system:dcr-unused";
 
@@ -90,7 +90,7 @@ public final class OAuthPruneService {
     }
 
     /**
-     * ADR-0014 6d: a dynamically registered client that nobody approved within {@link #UNUSED_DCR_GRACE} is revoked, so
+     * A dynamically registered client that nobody approved within {@link #UNUSED_DCR_GRACE} is revoked, so
      * unauthenticated registrations stop counting toward the DCR limit after a day instead of after the retention period.
      * The revoked row is deleted later by the ordinary retention prune.
      */
@@ -99,7 +99,7 @@ public final class OAuthPruneService {
     }
 
     /**
-     * ADR-0014 7: the owner's cleanup button revokes every dynamically registered client that never received an
+     * The owner's cleanup button revokes every dynamically registered client that never received an
      * authorization code or connection and has no live pending consent, whatever its age.
      */
     public int revokeNeverUsedDcrClients(Instant now, String revokedBy) {
@@ -112,7 +112,7 @@ public final class OAuthPruneService {
             Integer revoked = tx.execute(status -> {
                 int count = 0;
                 for (String clientId : repository.findUnusedDcrClientIdsToRevoke(createdBefore, now, BATCH_SIZE)) {
-                    count += repository.revokeClient(new OAuthClientId(clientId), now, revokedBy);
+                    count += repository.revokeUnusedDcrClient(new OAuthClientId(clientId), now, revokedBy);
                 }
                 return count;
             });

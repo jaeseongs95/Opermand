@@ -88,16 +88,7 @@ class EnvironmentFileEditorTest {
             SupervisorKind.SYSTEMD,
             exitStatus::set
         );
-        EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            envFile,
-            backupDir,
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
-            guard,
-            requester,
-            CLOCK,
-            MESSAGES
-        );
+        EnvironmentFileEditor editor = newEditor(envFile, backupDir, guard, requester);
 
         EnvironmentEditorPort.EnvironmentStateView state = editor.get();
         assertThat(state.editable()).isTrue();
@@ -178,16 +169,7 @@ class EnvironmentFileEditorTest {
         writePrivateEnvFile(envFile, original);
 
         StartupFailureGuard guard = new StartupFailureGuard(dataDir);
-        EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            envFile,
-            backupDir,
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
-            guard,
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK,
-            MESSAGES
-        );
+        EnvironmentFileEditor editor = newEditor(envFile, backupDir, guard);
         String rev = editor.get().revision();
 
         // Removed key -> refused, file untouched
@@ -237,16 +219,7 @@ class EnvironmentFileEditorTest {
 
         // Missing env file & export lines + empty string formatting
         Path freshEnvFile = root.resolve("missing.env");
-        EnvironmentFileEditor freshEditor = new EnvironmentFileEditor(
-            freshEnvFile,
-            backupDir,
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
-            new StartupFailureGuard(root.resolve("data-fresh")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK,
-            MESSAGES
-        );
+        EnvironmentFileEditor freshEditor = newEditor(freshEnvFile, backupDir, new StartupFailureGuard(root.resolve("data-fresh")));
         String freshRev = freshEditor.get().revision();
         EnvironmentEditorPort.EnvironmentMutationView freshSaved = freshEditor.save(
             "{\"expectedRevision\":\"" + freshRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"\",\"BRIDGE_SOURCE_URL\":\"\",\"BRIDGE_REQUEST_CAPACITY\":\"\"}}"
@@ -261,15 +234,11 @@ class EnvironmentFileEditorTest {
         assertThat(noSup.restartRequested()).isFalse();
         assertThat(noSup.message()).contains("supervisor");
 
-        EnvironmentFileEditor busyEditor = new EnvironmentFileEditor(
+        EnvironmentFileEditor busyEditor = newEditor(
             envFile,
             backupDir,
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
             guard,
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.BUSY, List.of("maintenance")),
-            CLOCK,
-            MESSAGES
+            reason -> new RestartOutcome.Refused(RestartRefusalReason.BUSY, List.of("maintenance"))
         );
         String busyRev = busyEditor.get().revision();
         EnvironmentEditorPort.EnvironmentMutationView busy = busyEditor.restart("{\"expectedRevision\":\"" + busyRev + "\",\"acknowledged\":true}");
@@ -277,15 +246,10 @@ class EnvironmentFileEditorTest {
         assertThat(busy.message()).contains("maintenance");
 
         // atomic replace failure leaves original file intact and cleans up temp file
-        EnvironmentFileEditor failingReplacerEditor = new EnvironmentFileEditor(
+        EnvironmentFileEditor failingReplacerEditor = newEditorWithReplacer(
             envFile,
             backupDir,
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
             guard,
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK,
-            MESSAGES,
             (src, dst) -> {
                 throw new IOException("simulated disk failure during rename");
             }
@@ -357,16 +321,7 @@ class EnvironmentFileEditorTest {
         String content = "BRIDGE_DISPLAY_NAME=Alpha\nBRIDGE_ADMIN_TOKEN=token-value-123456\n";
         writePrivateEnvFile(envFile, content);
 
-        EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            envFile,
-            root.resolve("backups"),
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
-            new StartupFailureGuard(root.resolve("data")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK,
-            MESSAGES
-        );
+        EnvironmentFileEditor editor = newEditor(envFile, root.resolve("backups"), new StartupFailureGuard(root.resolve("data")));
         String unkeyedSha = HexFormat.of().formatHex(
             MessageDigest.getInstance("SHA-256").digest(content.getBytes(StandardCharsets.UTF_8))
         );
@@ -375,16 +330,7 @@ class EnvironmentFileEditorTest {
 
         Path bigEnv = root.resolve("big.env");
         writePrivateEnvFile(bigEnv, "BRIDGE_DISPLAY_NAME=" + "X".repeat(EnvironmentFileEditor.MAX_ENV_FILE_BYTES + 32) + "\n");
-        EnvironmentFileEditor bigEditor = new EnvironmentFileEditor(
-            bigEnv,
-            root.resolve("backups"),
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
-            new StartupFailureGuard(root.resolve("data-big")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK,
-            MESSAGES
-        );
+        EnvironmentFileEditor bigEditor = newEditor(bigEnv, root.resolve("backups"), new StartupFailureGuard(root.resolve("data-big")));
         assertThatThrownBy(bigEditor::get).isInstanceOf(UncheckedIOException.class);
 
         Path wideEnv = root.resolve("wide.env");
@@ -399,16 +345,7 @@ class EnvironmentFileEditorTest {
             assertThat(icacls.waitFor(10, TimeUnit.SECONDS)).isTrue();
             assertThat(icacls.exitValue()).isZero();
         }
-        EnvironmentFileEditor wideEditor = new EnvironmentFileEditor(
-            wideEnv,
-            root.resolve("backups"),
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
-            new StartupFailureGuard(root.resolve("data-wide")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK,
-            MESSAGES
-        );
+        EnvironmentFileEditor wideEditor = newEditor(wideEnv, root.resolve("backups"), new StartupFailureGuard(root.resolve("data-wide")));
         assertThatThrownBy(wideEditor::get).isInstanceOf(UncheckedIOException.class);
     }
 
@@ -421,16 +358,7 @@ class EnvironmentFileEditorTest {
         Path linkEnv = root.resolve("link.env");
         Files.createSymbolicLink(linkEnv, realTarget);
 
-        EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            linkEnv,
-            root.resolve("backups"),
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
-            new StartupFailureGuard(root.resolve("data-sym")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK,
-            MESSAGES
-        );
+        EnvironmentFileEditor editor = newEditor(linkEnv, root.resolve("backups"), new StartupFailureGuard(root.resolve("data-sym")));
         assertThatThrownBy(editor::get).isInstanceOf(UncheckedIOException.class);
     }
 
@@ -444,16 +372,7 @@ class EnvironmentFileEditorTest {
         writePrivateEnvFile(envFile, initialEnv);
 
         StartupFailureGuard guard = new StartupFailureGuard(dataDir);
-        EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            envFile,
-            backupDir,
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
-            guard,
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK,
-            MESSAGES
-        );
+        EnvironmentFileEditor editor = newEditor(envFile, backupDir, guard);
         String rev = editor.get().revision();
 
         // Control char (\u0007) & tab allowed -> \u0007 rejected, \t accepted
@@ -475,12 +394,7 @@ class EnvironmentFileEditorTest {
         // Oversized > 1 MiB env file rejected on read
         Path hugeEnv = root.resolve("huge.env");
         writePrivateEnvFile(hugeEnv, "# " + "A".repeat(1024 * 1024 + 16));
-        EnvironmentFileEditor hugeEditor = new EnvironmentFileEditor(
-            hugeEnv, backupDir, SettingsKeys.loadDefault(), PRIVATE_STORAGES,
-            new StartupFailureGuard(root.resolve("data-huge")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK, MESSAGES
-        );
+        EnvironmentFileEditor hugeEditor = newEditor(hugeEnv, backupDir, new StartupFailureGuard(root.resolve("data-huge")));
         assertThatThrownBy(hugeEditor::get).isInstanceOf(UncheckedIOException.class);
     }
 
@@ -496,12 +410,7 @@ class EnvironmentFileEditorTest {
             "BRIDGE_TRANSFER_BUDGET_BYTES", "2048"
         )));
 
-        EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            overrideFile, backupDir, SettingsKeys.loadDefault(), PRIVATE_STORAGES,
-            new StartupFailureGuard(root),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK, MESSAGES, runtimeEnv, true
-        );
+        EnvironmentFileEditor editor = newManagedEditor(overrideFile, backupDir, new StartupFailureGuard(root), runtimeEnv);
 
         EnvironmentEditorPort.EnvironmentStateView initial = editor.get();
         Map<String, EnvironmentEditorPort.EnvironmentEntryView> byKey = new LinkedHashMap<>();
@@ -554,12 +463,7 @@ class EnvironmentFileEditorTest {
 
         Path envFile = root.resolve("quotes.env");
         Path backupDir = root.resolve("backups");
-        EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            envFile, backupDir, SettingsKeys.loadDefault(), PRIVATE_STORAGES,
-            new StartupFailureGuard(root.resolve("data-quotes")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK, MESSAGES
-        );
+        EnvironmentFileEditor editor = newEditor(envFile, backupDir, new StartupFailureGuard(root.resolve("data-quotes")));
 
         String rev = editor.get().revision();
         for (int round = 0; round < 3; round++) {
@@ -610,12 +514,7 @@ class EnvironmentFileEditorTest {
         assertThat(runtimeEnv.getProperty("BRIDGE_DISPLAY_NAME")).isEqualTo("Override Display");
         assertThat(runtimeEnv.getProperty("BRIDGE_TRANSFER_BUDGET_BYTES")).isEqualTo("10000000");
 
-        EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            overrideFile, root.resolve("env-backups"), SettingsKeys.loadDefault(), PRIVATE_STORAGES,
-            new StartupFailureGuard(root.resolve("guard")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK, MESSAGES, runtimeEnv, true
-        );
+        EnvironmentFileEditor editor = newManagedEditor(overrideFile, root.resolve("env-backups"), new StartupFailureGuard(root.resolve("guard")), runtimeEnv);
 
         // Before deletion: override file values are reflected.
         var before = editor.get();
@@ -690,11 +589,7 @@ class EnvironmentFileEditorTest {
         // Oversized .env (> MAX_ENV_FILE_BYTES) fails closed when read
         Path oversizedEnv = root.resolve("oversized.env");
         writePrivateEnvFile(oversizedEnv, "BRIDGE_DISPLAY_NAME=" + "A".repeat(300_000) + "\n");
-        EnvironmentFileEditor oversizedEditor = new EnvironmentFileEditor(
-            oversizedEnv, root.resolve("oversized-bak"), SettingsKeys.loadDefault(), PRIVATE_STORAGES,
-            new StartupFailureGuard(root.resolve("oversized-data")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()), CLOCK, MESSAGES
-        );
+        EnvironmentFileEditor oversizedEditor = newEditor(oversizedEnv, root.resolve("oversized-bak"), new StartupFailureGuard(root.resolve("oversized-data")));
         assertThatThrownBy(oversizedEditor::get).isInstanceOf(UncheckedIOException.class);
 
         // Integer.MAX_VALUE cap on capacities and 64 MiB cap on BRIDGE_TRANSFER_MAX_BYTES
@@ -718,11 +613,7 @@ class EnvironmentFileEditorTest {
         // Systemd-compatible round-trip with apostrophes, double quotes, backslashes, spaces, and '#' via SecretEnvFileLoader
         Path rtEnv = root.resolve("roundtrip-special.env");
         writePrivateEnvFile(rtEnv, "BRIDGE_DISPLAY_NAME=Init\n");
-        EnvironmentFileEditor rtEditor = new EnvironmentFileEditor(
-            rtEnv, root.resolve("rt-bak"), SettingsKeys.loadDefault(), PRIVATE_STORAGES,
-            new StartupFailureGuard(root.resolve("rt-data")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()), CLOCK, MESSAGES
-        );
+        EnvironmentFileEditor rtEditor = newEditor(rtEnv, root.resolve("rt-bak"), new StartupFailureGuard(root.resolve("rt-data")));
         String rtRev = rtEditor.get().revision();
         EnvironmentEditorPort.EnvironmentMutationView savedSpecial = rtEditor.save(
             "{\"expectedRevision\":\"" + rtRev + "\",\"acknowledged\":true,\"changes\":{"
@@ -746,16 +637,7 @@ class EnvironmentFileEditorTest {
         assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
         assertThat(p.exitValue()).isZero();
 
-        EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            junction.resolve("opermand.env"),
-            root.resolve("backups-junc"),
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
-            new StartupFailureGuard(root.resolve("data-junc")),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK,
-            MESSAGES
-        );
+        EnvironmentFileEditor editor = newEditor(junction.resolve("opermand.env"), root.resolve("backups-junc"), new StartupFailureGuard(root.resolve("data-junc")));
         assertThatThrownBy(editor::get).isInstanceOf(UncheckedIOException.class);
     }
 
@@ -768,16 +650,7 @@ class EnvironmentFileEditorTest {
         writePrivateEnvFile(envFile, "BRIDGE_DISPLAY_NAME=Init\nBRIDGE_TRANSFER_MAX_BYTES=1024\nBRIDGE_TRANSFER_BUDGET_BYTES=4096\n");
 
         StartupFailureGuard guard = new StartupFailureGuard(dataDir);
-        EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            envFile,
-            backupDir,
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
-            guard,
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK,
-            MESSAGES
-        );
+        EnvironmentFileEditor editor = newEditor(envFile, backupDir, guard);
         String rev = editor.get().revision();
 
         // 1. containsDisallowedPlaceholder null check
@@ -842,33 +715,17 @@ class EnvironmentFileEditorTest {
             .isEqualTo("INVALID_OPERATION_INPUT");
 
         // 6. Managed override mode with null springEnvironment falls back safely in runtimeBaseResolver()
-        EnvironmentFileEditor nullSpringEnvManaged = new EnvironmentFileEditor(
-            envFile,
-            backupDir,
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
-            guard,
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK,
-            MESSAGES,
-            null,
-            true
-        );
+        EnvironmentFileEditor nullSpringEnvManaged = newManagedEditor(envFile, backupDir, guard, null);
         assertThat(nullSpringEnvManaged.get().editable()).isTrue();
 
         // 7. When a pending marker ALREADY exists before save and atomic replacement fails (with temp cleanup also failing),
         //    the pre-existing pending marker is preserved rather than cleared.
         assertThat(guard.hasPending()).isTrue();
         String markerBefore = Files.readString(guard.markerPath(), StandardCharsets.UTF_8);
-        EnvironmentFileEditor failingWithExistingPending = new EnvironmentFileEditor(
+        EnvironmentFileEditor failingWithExistingPending = newEditorWithReplacer(
             envFile,
             backupDir,
-            SettingsKeys.loadDefault(),
-            PRIVATE_STORAGES,
             guard,
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            CLOCK,
-            MESSAGES,
             (src, dst) -> {
                 Files.delete(src);
                 Files.createDirectories(src.resolve("keep-temp-dir-non-empty"));
@@ -881,6 +738,53 @@ class EnvironmentFileEditorTest {
         )).isInstanceOf(UncheckedIOException.class);
         assertThat(guard.hasPending()).isTrue();
         assertThat(Files.readString(guard.markerPath(), StandardCharsets.UTF_8)).isEqualTo(markerBefore);
+    }
+
+    private static EnvironmentFileEditor newEditor(Path envFile, Path backupDir, StartupFailureGuard guard) {
+        return newEditor(envFile, backupDir, guard, reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()));
+    }
+
+    private static EnvironmentFileEditor newEditor(Path envFile, Path backupDir, StartupFailureGuard guard, RestartRequester requester) {
+        return new EnvironmentFileEditor(
+            new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), PRIVATE_STORAGES),
+            new EnvironmentFileEditor.LifecycleHooks(guard, requester, CLOCK, MESSAGES)
+        );
+    }
+
+    private static EnvironmentFileEditor newManagedEditor(
+        Path envFile,
+        Path backupDir,
+        StartupFailureGuard guard,
+        StandardEnvironment runtimeEnv
+    ) {
+        return new EnvironmentFileEditor(
+            new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), PRIVATE_STORAGES),
+            new EnvironmentFileEditor.LifecycleHooks(
+                guard,
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                CLOCK,
+                MESSAGES
+            ),
+            EnvironmentFileEditor.RuntimeOptions.managed(runtimeEnv)
+        );
+    }
+
+    private static EnvironmentFileEditor newEditorWithReplacer(
+        Path envFile,
+        Path backupDir,
+        StartupFailureGuard guard,
+        EnvironmentFileEditor.FileReplacer replacer
+    ) {
+        return new EnvironmentFileEditor(
+            new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), PRIVATE_STORAGES),
+            new EnvironmentFileEditor.LifecycleHooks(
+                guard,
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                CLOCK,
+                MESSAGES
+            ),
+            replacer
+        );
     }
 
     private static void writePrivateEnvFile(Path file, String text) throws IOException {

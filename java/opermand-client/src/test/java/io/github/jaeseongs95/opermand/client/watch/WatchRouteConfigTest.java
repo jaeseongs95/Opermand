@@ -60,14 +60,14 @@ class WatchRouteConfigTest {
                   "origin": "https://test-approve.example.test",
                   "tokenFile": "%s",
                   "tokenEnv": "OPERMAND_TEST_DEVICE_TOKEN",
-                  "servers": ["test_server_mcp", "ssh-test"],
+                  "servers": ["staging_mcp", "ssh-test"],
                   "tools": ["ssh-test_submit", "ssh-test_observe", "mcp__ssh-test__submit"]
                 },
                 {
                   "name": "prod",
                   "origin": "https://prod-approve.example.test",
                   "tokenEnv": "OPERMAND_PROD_DEVICE_TOKEN",
-                  "servers": ["prod_server_mcp", "ssh-approval-bridge"],
+                  "servers": ["primary_mcp", "ssh-approval-bridge"],
                   "tools": ["ssh-approval-bridge_submit", "mcp__ssh-approval-bridge__submit"]
                 }
               ]
@@ -84,10 +84,10 @@ class WatchRouteConfigTest {
         assertThat(cfg.matchTool("mcp__ssh-test__submit", null, null).orElseThrow().name()).isEqualTo("test");
         assertThat(cfg.matchTool("mcp__ssh-approval-bridge__submit", null, null).orElseThrow().name()).isEqualTo("prod");
         // Antigravity call_mcp_tool ServerName / ToolName and eager mcp:<server>:<tool> matching
-        assertThat(cfg.matchTool("call_mcp_tool", "test_server_mcp", "ssh-test_submit").orElseThrow().name()).isEqualTo("test");
-        assertThat(cfg.matchTool("call_mcp_tool", "prod_server_mcp", "ssh-approval-bridge_observe").orElseThrow().name()).isEqualTo("prod");
-        assertThat(cfg.matchTool("mcp:test_server_mcp:ssh-test_submit", null, null).orElseThrow().name()).isEqualTo("test");
-        assertThat(cfg.matchTool("mcp:prod_server_mcp:ssh-approval-bridge_submit", null, null).orElseThrow().name()).isEqualTo("prod");
+        assertThat(cfg.matchTool("call_mcp_tool", "staging_mcp", "ssh-test_submit").orElseThrow().name()).isEqualTo("test");
+        assertThat(cfg.matchTool("call_mcp_tool", "primary_mcp", "ssh-approval-bridge_observe").orElseThrow().name()).isEqualTo("prod");
+        assertThat(cfg.matchTool("mcp:staging_mcp:ssh-test_submit", null, null).orElseThrow().name()).isEqualTo("test");
+        assertThat(cfg.matchTool("mcp:primary_mcp:ssh-approval-bridge_submit", null, null).orElseThrow().name()).isEqualTo("prod");
         assertThat(cfg.matchTool("mcp__other__tool", "other", "read")).isEmpty();
 
         // Rejects literal tokens in config
@@ -138,7 +138,7 @@ class WatchRouteConfigTest {
         String testOpId = "a".repeat(48);
         String prodOpId = "b".repeat(48);
         String testHookIn = """
-            {"session_id":"s-test","hook_event_name":"PostToolUse","tool_name":"call_mcp_tool","tool_input":{"ServerName":"test_server_mcp","ToolName":"ssh-test_submit"},"tool_response":{"structuredContent":{"ok":true,"data":{"id":"%s","state":"pending"}}}}
+            {"session_id":"s-test","hook_event_name":"PostToolUse","tool_name":"call_mcp_tool","tool_input":{"ServerName":"staging_mcp","ToolName":"ssh-test_submit"},"tool_response":{"structuredContent":{"ok":true,"data":{"id":"%s","state":"pending"}}}}
             """.formatted(testOpId);
         String prodHookIn = """
             {"session_id":"s-prod","hook_event_name":"PostToolUse","tool_name":"mcp__ssh-approval-bridge__submit","tool_response":{"structuredContent":{"ok":true,"data":{"id":"%s","state":"pending"}}}}
@@ -182,7 +182,7 @@ class WatchRouteConfigTest {
                   "origin": "https://test-approve.example.test",
                   "tokenFile": "%s",
                   "tokenEnv": "OPERMAND_TEST_DEVICE_TOKEN",
-                  "servers": ["test_server_mcp"],
+                  "servers": ["staging_mcp"],
                   "tools": ["ssh-test_submit"]
                 },
                 {
@@ -241,7 +241,7 @@ class WatchRouteConfigTest {
         CommandRunner runner = recordingRunner(spawned);
 
         String testHookIn = """
-            {"session_id":"s-test","hook_event_name":"PostToolUse","tool_name":"call_mcp_tool","tool_input":{"ServerName":"test_server_mcp","ToolName":"ssh-test_submit"},"tool_response":{"structuredContent":{"ok":true,"data":{"id":"%s","state":"pending"}}}}
+            {"session_id":"s-test","hook_event_name":"PostToolUse","tool_name":"call_mcp_tool","tool_input":{"ServerName":"staging_mcp","ToolName":"ssh-test_submit"},"tool_response":{"structuredContent":{"ok":true,"data":{"id":"%s","state":"pending"}}}}
             """.formatted("d".repeat(48));
         assertThat(new ClientCommand(env, JSON, FIXED_CLOCK,
             new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
@@ -789,7 +789,7 @@ class WatchRouteConfigTest {
             .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("test");
         // Serverless tool-only route still matches when structured server is unconfigured
         WatchRouteConfig withServerless = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, null, null, List.of("prod_server_mcp"), List.of("ssh-approval-bridge_submit")),
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, null, null, List.of("primary_mcp"), List.of("ssh-approval-bridge_submit")),
             new WatchRouteConfig.Route("fallback", "https://fallback.example.test", null, null, null, List.of(), List.of("generic_submit"))
         ), null);
         assertThat(withServerless.matchTool("mcp__other_staging_mcp__ssh-approval-bridge_submit", null, null)).isEmpty();

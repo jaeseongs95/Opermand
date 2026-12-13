@@ -38,17 +38,41 @@ public class EnvironmentEditorConfiguration {
         return SettingsKeys.loadDefault();
     }
 
-    @Bean
-    public EnvironmentFileEditor environmentFileEditor(
-        EnvironmentEditorProperties envProperties,
-        BridgeProperties bridgeProperties,
-        SettingsKeys settingsKeys,
+    public record EditorSupport(
         PrivateStorages privateStorages,
         StartupFailureGuard startupFailureGuard,
         RestartRequester restartRequester,
         Clock clock,
         ObjectProvider<PortalMessages> messagesProvider,
-        ObjectProvider<JsonMapper> jsonMapperProvider,
+        ObjectProvider<JsonMapper> jsonMapperProvider
+    ) {
+    }
+
+    @Bean
+    public EditorSupport environmentEditorSupport(
+        PrivateStorages privateStorages,
+        StartupFailureGuard startupFailureGuard,
+        RestartRequester restartRequester,
+        Clock clock,
+        ObjectProvider<PortalMessages> messagesProvider,
+        ObjectProvider<JsonMapper> jsonMapperProvider
+    ) {
+        return new EditorSupport(
+            privateStorages,
+            startupFailureGuard,
+            restartRequester,
+            clock,
+            messagesProvider,
+            jsonMapperProvider
+        );
+    }
+
+    @Bean
+    public EnvironmentFileEditor environmentFileEditor(
+        EnvironmentEditorProperties envProperties,
+        BridgeProperties bridgeProperties,
+        SettingsKeys settingsKeys,
+        EditorSupport support,
         Environment environment
     ) {
         Path explicitFile = envProperties.file();
@@ -67,21 +91,13 @@ public class EnvironmentEditorConfiguration {
                 ? dataDir.resolve("env-backups")
                 : envFile.toAbsolutePath().normalize().getParent().resolve("env-backups");
         }
-        PortalMessages messages = messagesProvider.getIfAvailable(
+        PortalMessages messages = support.messagesProvider().getIfAvailable(
             () -> new PortalMessages(PortalMessages.defaultMessageSource())
         );
         return new EnvironmentFileEditor(
-            envFile,
-            backupDir,
-            settingsKeys,
-            privateStorages,
-            startupFailureGuard,
-            restartRequester,
-            clock,
-            messages,
-            environment,
-            managedOverrideMode,
-            jsonMapperProvider.getIfAvailable()
+            new EnvironmentFileEditor.StorageLocations(envFile, backupDir, settingsKeys, support.privateStorages()),
+            new EnvironmentFileEditor.LifecycleHooks(support.startupFailureGuard(), support.restartRequester(), support.clock(), messages),
+            new EnvironmentFileEditor.RuntimeOptions(environment, managedOverrideMode, support.jsonMapperProvider().getIfAvailable())
         );
     }
 

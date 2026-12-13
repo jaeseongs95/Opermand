@@ -42,7 +42,7 @@ cd Opermand/java
 ### Build container image
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:4.5.1 .
+docker build -f docker/Dockerfile.java -t opermand:4.5.2 .
 ```
 
 ## Quickstart
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:4.5.1
+  opermand:4.5.2
 ```
 
 Verify local health:
@@ -105,7 +105,7 @@ Connect your MCP client to `http://127.0.0.1:39124/mcp` (published behind protec
 
 ## Configuration
 
-Core environment variables supported by Opermand 4.5.1:
+Core environment variables supported by Opermand 4.5.2:
 
 | Env Var | Required | Default | Description |
 | --- | :---: | --- | --- |
@@ -144,7 +144,7 @@ Opermand includes an optional built-in OAuth 2.1 authorization server for remote
 | Document | Description |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.md) | Version history and upgrade summary ([한국어](CHANGELOG.ko.md)) |
-| [v4.5.1 Release Notes](docs/releases/v4.5.1.md) | Latest 4.5.1 static MCP tokens on any MCP host name, public MCP address while OAuth is off, and OAuth Admin Console page tabs ([한국어](docs/releases/v4.5.1.ko.md)) |
+| [v4.5.2 Release Notes](docs/releases/v4.5.2.md) | Latest 4.5.2 MCP/OAuth security hardening (`V22`), Windows NTFS metadata preservation on overwrite, and CI dependency verification reliability ([한국어](docs/releases/v4.5.2.ko.md)) |
 | [Security Policy](SECURITY.md) | Supported versions and private vulnerability reporting ([한국어](SECURITY.ko.md)) |
 | [Governance](GOVERNANCE.md) | Project governance and verification boundaries ([한국어](GOVERNANCE.ko.md)) |
 | [Contributing Policy](CONTRIBUTING.md) | Sole-copyright contribution policy and maintainer verification commands ([한국어](CONTRIBUTING.ko.md)) |

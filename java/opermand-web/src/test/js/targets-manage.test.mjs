@@ -455,3 +455,200 @@ test('renderManagedTargetsPanel propagates route AbortSignal and aborts in-fligh
   assert.equal(capturedSignal.aborted, true);
   assert.equal(container.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
 });
+
+test('validateTargetFormInput and buildAttachPayload cover remaining host, port, user, capacity, and existing-profile branches', () => {
+  assert.equal(validateTargetFormInput({ targetId: 'a1', profileMode: 'direct', host: '', port: 22, user: 'ops', trustedHostKey: VALID_PIN }).key, 'targetErrHost');
+  assert.equal(validateTargetFormInput({ targetId: 'a1', profileMode: 'direct', host: '10.0.0.1', port: 0, user: 'ops', trustedHostKey: VALID_PIN }).key, 'targetErrPort');
+  assert.equal(validateTargetFormInput({ targetId: 'a1', profileMode: 'direct', host: '10.0.0.1', port: 22, user: '', trustedHostKey: VALID_PIN }).key, 'targetErrUser');
+  assert.equal(validateTargetFormInput({ targetId: 'a1', profileMode: 'direct', host: '10.0.0.1', port: 22, user: 'ops', trustedHostKey: VALID_PIN, queueCapacity: '0' }).key, 'targetErrCapacityRange');
+  assert.equal(validateTargetFormInput({ targetId: 'a1', profileMode: 'direct', host: '10.0.0.1', port: 22, user: 'ops', trustedHostKey: VALID_PIN, maxConcurrency: '1001' }).key, 'targetErrCapacityRange');
+
+  const existingAttach = buildAttachPayload({
+    targetId: 'win-existing',
+    os: 'windows',
+    profileMode: 'existing',
+    readProfile: 'win_ro',
+    writeProfile: 'win_rw',
+    windowsWorkdir: 'C:\\Work',
+    windowsPython: 'C:\\Python\\python.exe',
+  }, 2);
+  assert.equal(existingAttach.readProfile, 'win_ro');
+  assert.equal(existingAttach.writeProfile, 'win_rw');
+  assert.equal(existingAttach.windowsWorkdir, 'C:\\Work');
+  assert.equal(existingAttach.allowedRoot, null);
+});
+
+test('renderManagedTargetsPanel covers add/cancel form, validation errors, step-up reauth, unreachable test, detach cancel/edit-close, and fallback', async () => {
+  let version = 1;
+  let attachStepUpDone = false;
+  let testMode = 'unreachable';
+  let toggleMode = 'reauth';
+  let detachMode = 'error';
+  const target = {
+    id: 'delta',
+    displayName: 'Delta',
+    origin: 'bootstrap',
+    profileMode: 'direct',
+    enabled: false,
+    os: 'linux',
+    readProfile: 'delta_ro',
+    writeProfile: 'delta_rw',
+    credentialRevision: 'v1',
+    host: '10.0.0.20',
+    port: 22,
+    user: 'ops',
+    trustedHostKey: VALID_PIN,
+    via: 'bastion',
+    auth: 'key',
+    hasStoredKey: true,
+    hasStoredPassword: true,
+    hasStoredPassphrase: true,
+    updatedAt: '2026-12-06T00:00:00Z',
+  };
+  let targets = [target];
+  const profiles = [
+    { alias: 'bastion', user: 'jump', host: '10.0.0.1', port: 22, ownerTargetId: 'jumpbox' },
+    { alias: 'delta_ro', user: 'ops', host: '10.0.0.20', port: 22, ownerTargetId: 'delta' },
+  ];
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/session') return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'tm-csrf' });
+    if (url === '/api/session/reauth' && method === 'POST') {
+      attachStepUpDone = true;
+      toggleMode = 'error';
+      return jsonResponse({ authenticated: true, csrfToken: 'tm-csrf-2' });
+    }
+    if (method === 'GET' && url === '/api/targets/manage') {
+      return jsonResponse({ version, updatedAt: '2026-12-06T00:00:00Z', targets, profiles });
+    }
+    if (method === 'POST' && url === '/api/targets/manage') {
+      if (!attachStepUpDone) return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+      version += 1;
+      const body = JSON.parse(opts.body);
+      targets = [...targets, { ...target, id: body.targetId, displayName: body.displayName || body.targetId, origin: 'managed', enabled: true }];
+      return jsonResponse({ version, target: targets.at(-1) });
+    }
+    if (method === 'POST' && url === '/api/targets/manage/delta/test') {
+      if (testMode === 'unreachable') return jsonResponse({ id: 'delta', reachable: false, statusCode: 'TIMEOUT', summary: 'timed out' });
+      if (testMode === 'reauth') return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+      return jsonResponse({ detail: 'probe crashed' }, 500);
+    }
+    if (method === 'PUT' && url === '/api/targets/manage/delta') {
+      if (toggleMode === 'reauth') return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+      return jsonResponse({ detail: 'toggle failed' }, 409);
+    }
+    if (method === 'DELETE' && url.startsWith('/api/targets/manage/delta?')) {
+      if (detachMode === 'error') return jsonResponse({ detail: 'in use' }, 409);
+      if (detachMode === 'reauth') return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+      version += 1;
+      targets = targets.filter(x => x.id !== 'delta');
+      return jsonResponse({ version, id: 'delta' });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const container = new FakeElement('div');
+  await renderManagedTargetsPanel(container, { session: { mode: 'token' } });
+
+  // Open add form, test cancel, re-open, submit invalid -> validation alert, then valid -> step-up -> succeeds
+  await container.queryAll(n => n.id === 'target-add-btn')[0].click();
+  assert.equal(container.queryAll(n => n.id === 'target-manage-form').length, 1);
+  // Via select includes bastion profile
+  const viaSelect = container.queryAll(n => n.id === 'tm-via')[0];
+  assert.ok(viaSelect.children.some(o => o.value === 'bastion'));
+
+  const initialForm = container.queryAll(n => n.id === 'target-manage-form')[0];
+  const cancelBtn = initialForm.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Cancel')[0];
+  await cancelBtn.click();
+  assert.equal(container.queryAll(n => n.id === 'target-manage-form').length, 0);
+
+  await container.queryAll(n => n.id === 'target-add-btn')[0].click();
+  const form = container.queryAll(n => n.id === 'target-manage-form')[0];
+  // Invalid submit (empty id)
+  await form.dispatch('submit');
+  assert.ok(form.queryAll(n => n.getAttribute('role') === 'alert').length >= 1);
+
+  // Fill valid new target + private key -> triggers OWNER_REAUTH_REQUIRED -> verify retries POST
+  container.queryAll(n => n.id === 'tm-id')[0].value = 'new-node';
+  container.queryAll(n => n.id === 'tm-host')[0].value = '10.0.0.55';
+  container.queryAll(n => n.id === 'tm-user')[0].value = 'ops';
+  container.queryAll(n => n.id === 'tm-pin')[0].value = VALID_PIN;
+  container.queryAll(n => n.id === 'tm-private-key')[0].value = '-----BEGIN OPENSSH PRIVATE KEY-----';
+  await form.dispatch('submit');
+  await new Promise(r => setTimeout(r, 20));
+
+  const pwInput = container.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'password')[0];
+  const verifyBtn = container.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+  assert.ok(pwInput && verifyBtn);
+  pwInput.value = 'secret-token';
+  await verifyBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(container.queryAll(n => n.id === 'target-manage-form').length, 0);
+  assert.equal(targets.length, 2);
+
+  // Test connection unreachable, reauth, and generic error
+  const testBtn = () => container.queryAll(n => n.getAttribute('data-target-action') === 'test' && n.getAttribute('data-target-id') === 'delta')[0];
+  await testBtn().click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(container.queryAll(n => n.textContent.includes('TIMEOUT')).length > 0);
+
+  testMode = 'reauth';
+  await testBtn().click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(container.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry').length >= 1);
+
+  testMode = 'error';
+  await testBtn().click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(container.queryAll(n => n.textContent.includes('probe crashed')).length > 0);
+
+  // Toggle reauth + error
+  const toggleBtn = () => container.queryAll(n => n.getAttribute('data-target-action') === 'toggle' && n.getAttribute('data-target-id') === 'delta')[0];
+  await toggleBtn().click();
+  await new Promise(r => setTimeout(r, 15));
+  toggleMode = 'error';
+  await toggleBtn().click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(container.queryAll(n => n.textContent.includes('toggle failed')).length > 0);
+
+  // Detach confirm toggle, cancel detach, error, reauth, and successful detach closing active edit form
+  const detachBtn = () => container.queryAll(n => n.getAttribute('data-target-action') === 'detach' && n.getAttribute('data-target-id') === 'delta')[0];
+  const confirmRow = () => container.queryAll(n => n.className.includes('target-detach-confirm'))[0];
+  await detachBtn().click();
+  assert.equal(confirmRow().hidden, false);
+  const cancelDetach = confirmRow().queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Cancel')[0];
+  await cancelDetach.click();
+  assert.equal(confirmRow().hidden, true);
+
+  await detachBtn().click();
+  const confirmDetachBtn = () => container.queryAll(n => n.getAttribute('data-target-action') === 'confirm-detach' && n.getAttribute('data-target-id') === 'delta')[0];
+  await confirmDetachBtn().click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(container.queryAll(n => n.textContent.includes('in use')).length > 0);
+
+  detachMode = 'reauth';
+  await confirmDetachBtn().click();
+  await new Promise(r => setTimeout(r, 15));
+
+  // Open edit form for delta, then detach delta -> form closes cleanly
+  await container.queryAll(n => n.getAttribute('data-target-action') === 'edit' && n.getAttribute('data-target-id') === 'delta')[0].click();
+  assert.equal(container.queryAll(n => n.id === 'target-manage-form').length, 1);
+  detachMode = 'ok';
+  await confirmDetachBtn().click();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(container.queryAll(n => n.id === 'target-manage-form').length, 0);
+
+  // 404 fallback & 500 error in loadInventory
+  globalThis.fetch = async () => jsonResponse({ detail: 'disabled' }, 404);
+  const fbContainer = new FakeElement('div');
+  await renderManagedTargetsPanel(fbContainer, {
+    loadFallbackTargets: () => { const el = new FakeElement('p'); el.textContent = 'fallback-ok'; return el; },
+  });
+  assert.equal(fbContainer.children[0].textContent, 'fallback-ok');
+
+  globalThis.fetch = async () => jsonResponse({ detail: 'inventory down' }, 500);
+  const errContainer = new FakeElement('div');
+  await renderManagedTargetsPanel(errContainer, {});
+  assert.ok(errContainer.queryAll(n => n.textContent.includes('inventory down')).length > 0);
+});

@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.app.oauth;
 
+import java.net.Inet6Address;
+import java.net.InetAddress;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
@@ -16,7 +18,7 @@ import java.util.regex.Pattern;
  *
  * <p>{@code dcrRedirectHosts} is the exact-host allowlist for {@code https://} redirect URIs of dynamically registered
  * clients ({@code BRIDGE_OAUTH_DCR_REDIRECT_HOSTS}). An empty list allows only loopback redirects for DCR clients, so an
- * unauthenticated registration cannot point the owner's consent screen at an arbitrary site (ADR-0013).</p>
+ * unauthenticated registration cannot point the owner's consent screen at an arbitrary site.</p>
  */
 public record OAuthRuntimePolicy(
     Duration accessTokenTtl,
@@ -55,8 +57,10 @@ public record OAuthRuntimePolicy(
 
     public static final int MAX_DCR_REDIRECT_HOSTS = 32;
     public static final int MAX_DCR_REDIRECT_HOST_LENGTH = 253;
-    private static final Pattern HOST_LABEL_CHARS = Pattern.compile("[a-z0-9.-]+");
-    private static final Pattern IPV6_LITERAL = Pattern.compile("[0-9a-f:.]+");
+    private static final int MAX_DNS_LABEL_LENGTH = 63;
+    private static final Pattern DNS_LABEL = Pattern.compile("[a-z0-9-]+");
+    private static final String INVALID_HOST_MESSAGE =
+        "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entry must be an exact host name without scheme, port, path or wildcard: ";
 
     /** Compatibility constructor for callers that do not set the DCR redirect host allowlist (empty: loopback only). */
     public OAuthRuntimePolicy(
@@ -151,19 +155,45 @@ public record OAuthRuntimePolicy(
             throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entries must be 1.." + MAX_DCR_REDIRECT_HOST_LENGTH + " characters");
         }
         if (host.contains(":")) {
-            if (!IPV6_LITERAL.matcher(host).matches()) {
-                throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entry is not a host name: " + host);
-            }
+            validateIpv6Literal(host);
             return;
         }
-        if (!HOST_LABEL_CHARS.matcher(host).matches() || host.startsWith(".") || host.endsWith(".")
-            || host.startsWith("-") || host.contains("..")) {
-            throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entry must be an exact host name without scheme, port, path or wildcard: " + host);
+        validateDnsHost(host);
+    }
+
+    private static void validateIpv6Literal(String host) {
+        InetAddress parsed;
+        try {
+            parsed = InetAddress.ofLiteral(host);
+        } catch (IllegalArgumentException e) {
+            throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entry is not a valid IPv6 literal: " + host, e);
+        }
+        if (!(parsed instanceof Inet6Address)) {
+            throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entry is not a valid IPv6 literal: " + host);
         }
     }
 
+    private static void validateDnsHost(String host) {
+        if (host.startsWith(".") || host.endsWith(".")) {
+            throw new IllegalArgumentException(INVALID_HOST_MESSAGE + host);
+        }
+        for (String label : host.split("\\.", -1)) {
+            if (!isValidDnsLabel(label)) {
+                throw new IllegalArgumentException(INVALID_HOST_MESSAGE + host);
+            }
+        }
+    }
+
+    private static boolean isValidDnsLabel(String label) {
+        return !label.isEmpty()
+            && label.length() <= MAX_DNS_LABEL_LENGTH
+            && !label.startsWith("-")
+            && !label.endsWith("-")
+            && DNS_LABEL.matcher(label).matches();
+    }
+
     private static String stripBrackets(String host) {
-        if (host.startsWith("[") && host.endsWith("]") && host.length() > 2) {
+        if (host.startsWith("[") && host.endsWith("]") && host.length() > 2 && host.contains(":")) {
             return host.substring(1, host.length() - 1);
         }
         return host;

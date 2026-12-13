@@ -889,3 +889,133 @@ test('renderServersView propagates route AbortSignal to initial panel loads and 
   assert.equal(seenSignals.get('/api/capacity').aborted, true);
   assert.equal(seenSignals.get('/api/command-policy').aborted, true);
 });
+
+test('renderServersView covers tab keyboard nav, capacity save & error, desktop pointer click/sendText/Shift+key, and panel load errors', async () => {
+  const postedCapacity = [];
+  const desktopInputs = [];
+  let failCapacitySave = false;
+  let targetsList = [{ id: 'desk-1', displayName: 'Desk One', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }];
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/targets') return jsonResponse({ targets: targetsList });
+    if (url === '/api/targets/manage') return jsonResponse({ version: 1, targets: [], profiles: [] });
+    if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+    if (url === '/api/capacity' && method === 'GET') {
+      return jsonResponse({ version: 2, queueCapacity: 20, maxConcurrency: 4, targets: [{ targetId: 'desk-1', queueCapacity: 5, maxConcurrency: 1 }] });
+    }
+    if (url === '/api/capacity' && method === 'POST') {
+      postedCapacity.push(JSON.parse(opts.body));
+      if (failCapacitySave) return jsonResponse({ detail: 'capacity conflict' }, 409);
+      return jsonResponse({ version: 3, queueCapacity: 20, maxConcurrency: 4, targets: [] });
+    }
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 1, running: 2 });
+    if (url === '/api/desktop/open') {
+      return jsonResponse({ sessionId: 's-ui', epoch: 1, state: 'active', targetId: 'desk-1', detail: 'ok' });
+    }
+    if (url === '/api/desktop/observe') {
+      return jsonResponse({
+        sessionId: 's-ui', epoch: 1, state: 'active', targetId: 'desk-1',
+        detail: JSON.stringify({
+          frameId: 'f1', geometryRevision: 1, width: 1000, height: 500, nextInputSequence: 1,
+          imageDataUrl: 'data:image/png;base64,AA==',
+        }),
+      });
+    }
+    if (url === '/api/desktop/input') {
+      desktopInputs.push(JSON.parse(opts.body));
+      return jsonResponse({ sessionId: 's-ui', epoch: 1, state: 'active', targetId: 'desk-1', detail: 'ok' });
+    }
+    if (url === '/api/desktop/close') {
+      return jsonResponse({ sessionId: 's-ui', epoch: 1, state: 'closed', detail: '{}' });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  let cleanupFn = null;
+  const root = new FakeElement('div');
+  await renderServersView(root, { registerCleanup: fn => { cleanupFn = fn; } });
+
+  // Tab keyboard navigation: ArrowRight, ArrowLeft, End, Home
+  const tabs = root.queryAll(n => n.getAttribute('role') === 'tab');
+  assert.equal(tabs.length, 4);
+  await tabs[0].dispatch('keydown', { key: 'ArrowRight' });
+  assert.equal(tabs[1].getAttribute('aria-selected'), 'true');
+  assert.ok(tabs[1].focusCalls >= 1);
+  await tabs[1].dispatch('keydown', { key: 'ArrowLeft' });
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+  await tabs[0].dispatch('keydown', { key: 'End' });
+  assert.equal(tabs[3].getAttribute('aria-selected'), 'true');
+  await tabs[3].dispatch('keydown', { key: 'Home' });
+  assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+
+  // Capacity form submission (success + error)
+  const capPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-capacity')[0];
+  const capForm = capPanel.queryAll(n => n.tagName === 'FORM')[0];
+  const capInputs = capPanel.queryAll(n => n.tagName === 'INPUT');
+  capInputs[0].value = '8';
+  capInputs[1].value = '2';
+  await capForm.dispatch('submit');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(postedCapacity.length, 1);
+  assert.deepEqual(postedCapacity[0].targets, [{ targetId: 'desk-1', queueCapacity: 8, maxConcurrency: 2 }]);
+  assert.equal(postedCapacity[0].expectedVersion, 2);
+
+  failCapacitySave = true;
+  await capForm.dispatch('submit');
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(capPanel.fullText().includes('capacity conflict'));
+  failCapacitySave = false;
+
+  // Desktop panel: open -> observe -> frameImg click -> sendText -> Shift+Tab -> Escape with closeBtn disabled
+  const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
+  const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
+  await openBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+  const observeBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh frame')[0];
+  await observeBtn.click();
+  await new Promise(r => setTimeout(r, 20));
+
+  const frameImg = deskPanel.queryAll(n => n.tagName === 'IMG')[0];
+  frameImg.clientWidth = 500;
+  frameImg.clientHeight = 250;
+  frameImg.getBoundingClientRect = () => ({ left: 10, top: 20, width: 500, height: 250 });
+  await frameImg.dispatch('click', { clientX: 260, clientY: 145 });
+  await new Promise(r => setTimeout(r, 25));
+  assert.ok(desktopInputs.some(req => req.actions?.[0]?.type === 'pointer' && req.actions[0].x === 500 && req.actions[0].y === 250));
+
+  const textInput = deskPanel.queryAll(n => n.tagName === 'INPUT' && n.type === 'text')[0];
+  const sendTextBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Send text')[0];
+  textInput.value = 'hello world';
+  await sendTextBtn.click();
+  await new Promise(r => setTimeout(r, 25));
+  assert.ok(desktopInputs.some(req => req.actions?.[0]?.type === 'text' && req.actions[0].text === 'hello world'));
+  assert.equal(textInput.value, '');
+
+  const canvasWrap = deskPanel.queryAll(n => n.className.includes('desktop-canvas-wrap'))[0];
+  await canvasWrap.dispatch('keydown', { key: 'Enter', shiftKey: true });
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(desktopInputs.some(req => req.actions?.some(a => a.keysym === 0xffe1)));
+
+  // Escape when closeBtn is disabled focuses desktop tab button
+  const closeBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Close session')[0];
+  closeBtn.disabled = true;
+  await canvasWrap.dispatch('keydown', { key: 'Escape', shiftKey: true });
+  assert.ok(tabs[3].focusCalls >= 1);
+  closeBtn.disabled = false;
+
+  cleanupFn?.();
+
+  // Panel load errors (capacity 500, policy 500, empty read-only targets fallback when /api/targets/manage returns 404)
+  globalThis.fetch = async url => {
+    if (url === '/api/targets') return jsonResponse({ targets: [] });
+    if (url === '/api/targets/manage') return jsonResponse({ detail: 'disabled' }, 404);
+    if (url === '/api/capacity') return jsonResponse({ detail: 'cap err' }, 500);
+    if (url === '/api/command-policy') return jsonResponse({ detail: 'pol err' }, 500);
+    return jsonResponse({}, 404);
+  };
+  const errRoot = new FakeElement('div');
+  await renderServersView(errRoot, {});
+  assert.ok(errRoot.fullText().includes('cap err'));
+  assert.ok(errRoot.fullText().includes('pol err'));
+});

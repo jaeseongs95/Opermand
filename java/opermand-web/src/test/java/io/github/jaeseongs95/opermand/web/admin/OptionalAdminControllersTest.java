@@ -199,6 +199,34 @@ class OptionalAdminControllersTest {
         mvc.perform(post("/api/environment")
                 .principal(ownerToken)
                 .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"expectedRevision\":\"rev-1\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Updated\"}}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.saved").value(true))
+            .andExpect(jsonPath("$.restartRequested").value(false));
+
+        // Static OwnerToken cannot mutate OAuth keys through /api/environment (must use interactive OwnerSession)
+        mvc.perform(post("/api/environment")
+                .principal(ownerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"expectedRevision\":\"rev-1\",\"acknowledged\":true,\"changes\":{\"BRIDGE_OAUTH_DCR_ENABLED\":\"true\"}}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(post("/api/environment")
+                .principal(ownerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"expectedRevision\":\"rev-1\",\"acknowledged\":true,\"changes\":{\"BRIDGE_ADMIN_OAUTH_ENABLED\":\"true\"}}"))
+            .andExpect(status().isForbidden())
+            .andExpect(jsonPath("$.code").value("FORBIDDEN"));
+        mvc.perform(post("/api/environment")
+                .principal(ownerToken)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{not-valid-json"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_JSON"));
+
+        mvc.perform(post("/api/environment")
+                .principal(ownerToken)
+                .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"values\":{}}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.saved").value(true))
@@ -212,7 +240,7 @@ class OptionalAdminControllersTest {
             .andExpect(jsonPath("$.restartRequested").value(true));
 
         assertThat(new AdminApiConfiguration().defaultReleaseCheckPort(java.time.Clock.systemUTC()).check(false).currentVersion())
-            .isEqualTo("4.5.1");
+            .isEqualTo("4.5.2");
     }
 
     private AdminRequestHelper minimalHelper() {

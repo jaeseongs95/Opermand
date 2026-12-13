@@ -5,7 +5,7 @@ import java.util.Objects;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * OAuth 2.1 operating state and addresses (ADR-0013).
+ * OAuth 2.1 operating state and addresses.
  *
  * <p>The switches and the three addresses live in one atomic {@link Snapshot}, so the admin page can change them at
  * runtime and every filter, controller and service sees one consistent view on its next read. The key directory and

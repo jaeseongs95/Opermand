@@ -58,6 +58,12 @@ public class McpSecurityConfiguration {
 
     public static final String ROLE_MCP = "ROLE_MCP";
     public static final long MAX_MCP_REQUEST_BYTES = 1_048_576L;
+    private static final String CACHE_CONTROL_NO_STORE = "no-store";
+    private static final String HEADER_CONTENT_TYPE_OPTIONS = "X-Content-Type-Options";
+    private static final String VALUE_NOSNIFF = "nosniff";
+    private static final String HEADER_SEC_FETCH_SITE = "Sec-Fetch-Site";
+    private static final String CONTENT_TYPE_JSON = "application/json";
+    private static final String OAUTH_ERROR_INVALID_TOKEN = "invalid_token";
 
     @Bean
     @Order(1)
@@ -124,10 +130,14 @@ public class McpSecurityConfiguration {
             || "/oauth/register".equals(path);
     }
 
+    private static void applySecurityHeaders(HttpServletResponse response) {
+        response.setHeader(HttpHeaders.CACHE_CONTROL, CACHE_CONTROL_NO_STORE);
+        response.setHeader(HEADER_CONTENT_TYPE_OPTIONS, VALUE_NOSNIFF);
+    }
+
     private static void sendBareNotFound(HttpServletResponse response) {
         response.setStatus(HttpServletResponse.SC_NOT_FOUND);
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        response.setHeader("X-Content-Type-Options", "nosniff");
+        applySecurityHeaders(response);
         response.setContentLength(0);
     }
 
@@ -136,42 +146,37 @@ public class McpSecurityConfiguration {
         if (wwwAuthenticate != null && !wwwAuthenticate.isBlank()) {
             response.setHeader(HttpHeaders.WWW_AUTHENTICATE, wwwAuthenticate);
         }
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        response.setHeader("X-Content-Type-Options", "nosniff");
+        applySecurityHeaders(response);
         response.setContentLength(0);
     }
 
     private static void sendInsufficientScope(HttpServletResponse response) {
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
         response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer error=\"insufficient_scope\", scope=\"mcp:tools\"");
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        response.setHeader("X-Content-Type-Options", "nosniff");
+        applySecurityHeaders(response);
         response.setContentLength(0);
     }
 
     private static void sendBareThrottled(HttpServletResponse response, long retryAfterSeconds) {
         response.setStatus(429);
         response.setHeader(HttpHeaders.RETRY_AFTER, Long.toString(Math.max(1L, retryAfterSeconds)));
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        response.setHeader("X-Content-Type-Options", "nosniff");
+        applySecurityHeaders(response);
         response.setContentLength(0);
     }
 
     private static void sendOriginRejected(HttpServletResponse response) throws IOException {
         response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-        response.setContentType("application/json");
+        response.setContentType(CONTENT_TYPE_JSON);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        response.setHeader("X-Content-Type-Options", "nosniff");
+        applySecurityHeaders(response);
         response.getWriter().write("{\"code\":\"ORIGIN_REJECTED\"}");
     }
 
     private static void sendPayloadTooLarge(HttpServletResponse response) throws IOException {
         response.setStatus(HttpStatus.CONTENT_TOO_LARGE.value());
-        response.setContentType("application/json");
+        response.setContentType(CONTENT_TYPE_JSON);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-        response.setHeader("X-Content-Type-Options", "nosniff");
+        applySecurityHeaders(response);
         response.getWriter().write("{\"code\":\"PAYLOAD_TOO_LARGE\"}");
     }
 
@@ -206,51 +211,58 @@ public class McpSecurityConfiguration {
         }
     }
 
-    private static boolean isAllowedHostAndOrigin(
-        HttpServletRequest request,
-        WebSecuritySettings settings,
-        OAuthServerSettings oauthSettings
-    ) {
-        String configuredOrigin = settings.adminOrigin();
+    private static boolean isAllowedOrigin(HttpServletRequest request, WebSecuritySettings settings) {
         String origin = request.getHeader(HttpHeaders.ORIGIN);
         if (origin != null) {
-            boolean matchesAdmin = configuredOrigin != null && !configuredOrigin.isEmpty() && configuredOrigin.equals(origin);
-            if (!matchesAdmin) {
-                return false;
-            }
+            String configuredOrigin = settings.adminOrigin();
+            return configuredOrigin != null && !configuredOrigin.isEmpty() && configuredOrigin.equals(origin);
         }
-        return isAllowedHost(request, settings, oauthSettings);
+        String secFetchSite = request.getHeader(HEADER_SEC_FETCH_SITE);
+        return secFetchSite == null || !"cross-site".equalsIgnoreCase(secFetchSite.trim());
     }
 
     private static String extractHostOnly(String rawHost) {
         String trimmed = rawHost.trim();
-        if (trimmed.isEmpty() || trimmed.indexOf('@') >= 0 || trimmed.indexOf('/') >= 0 || trimmed.indexOf('\\') >= 0) {
+        if (trimmed.isEmpty() || containsForbiddenHostChars(trimmed)) {
             return null;
         }
-        for (int i = 0; i < trimmed.length(); i++) {
-            if (Character.isWhitespace(trimmed.charAt(i))) {
-                return null;
-            }
-        }
         if (trimmed.startsWith("[")) {
-            int close = trimmed.indexOf(']');
-            if (close <= 1) {
-                return null;
-            }
-            String rest = trimmed.substring(close + 1);
-            if (!rest.isEmpty() && !isValidPortSuffix(rest)) {
-                return null;
-            }
-            return trimmed.substring(1, close).toLowerCase(Locale.ROOT);
+            return extractBracketedHost(trimmed);
         }
+        return extractUnbracketedHost(trimmed);
+    }
+
+    private static boolean containsForbiddenHostChars(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '@' || c == '/' || c == '\\' || Character.isWhitespace(c)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String extractBracketedHost(String trimmed) {
+        int close = trimmed.indexOf(']');
+        if (close <= 1) {
+            return null;
+        }
+        String rest = trimmed.substring(close + 1);
+        if (!rest.isEmpty() && !isValidPortSuffix(rest)) {
+            return null;
+        }
+        return trimmed.substring(1, close).toLowerCase(Locale.ROOT);
+    }
+
+    private static String extractUnbracketedHost(String trimmed) {
         int colon = trimmed.indexOf(':');
-        if (colon >= 0) {
-            if (trimmed.indexOf(':', colon + 1) >= 0 || !isValidPortSuffix(trimmed.substring(colon))) {
-                return null;
-            }
-            return trimmed.substring(0, colon).toLowerCase(Locale.ROOT);
+        if (colon < 0) {
+            return trimmed.toLowerCase(Locale.ROOT);
         }
-        return trimmed.toLowerCase(Locale.ROOT);
+        if (trimmed.indexOf(':', colon + 1) >= 0 || !isValidPortSuffix(trimmed.substring(colon))) {
+            return null;
+        }
+        return trimmed.substring(0, colon).toLowerCase(Locale.ROOT);
     }
 
     private static boolean isValidPortSuffix(String rest) {
@@ -298,8 +310,7 @@ public class McpSecurityConfiguration {
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-            response.setHeader("X-Content-Type-Options", "nosniff");
+            applySecurityHeaders(response);
             if (!isAllowedHost(request, settings, oauthSettings)) {
                 sendOriginRejected(response);
                 return;
@@ -357,85 +368,125 @@ public class McpSecurityConfiguration {
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
-            response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
-            response.setHeader("X-Content-Type-Options", "nosniff");
-            String presented = extractBearerToken(request);
-            // Static BRIDGE_MCP_TOKEN / BRIDGE_MCP_AGENT_TOKENS callers were accepted on any Host before the
-            // Host/Origin allowlist existed, and a reverse proxy usually forwards the public MCP name as Host. A
-            // browser never attaches a bearer token by itself, so the allowlist (a DNS-rebinding and cross-site
-            // guard) adds nothing for them. Requests from other hosts must therefore carry a static token; anything
-            // else (no token, OAuth access tokens, /health) stays behind the allowlist.
-            boolean hostAllowed = isAllowedHostAndOrigin(request, settings, oauthSettings);
-            if (!hostAllowed && presented == null) {
+            applySecurityHeaders(response);
+            if (!isAllowedOrigin(request, settings)) {
                 sendOriginRejected(response);
                 return;
             }
-            if (hostAllowed && "GET".equalsIgnoreCase(request.getMethod()) && "/health".equals(request.getServletPath())) {
+            boolean hostAllowed = isAllowedHost(request, settings, oauthSettings);
+            if (hostAllowed && isHealthGet(request)) {
                 filterChain.doFilter(request, response);
                 return;
             }
             boolean oauthActive = oauthSettings.mcpOAuthEnabled() && oauthAuthenticator != null;
-            if (presented == null && oauthActive) {
-                sendBareUnauthorized(response, discoveryChallenge(null, null));
+            String presented = extractBearerToken(request);
+            if (presented == null) {
+                rejectMissingBearer(response, hostAllowed, oauthActive);
                 return;
             }
-
-            SourceAddressKey throttleKey = SourceAddressKey.fromRequest(request, settings.trustProxy()).scoped("mcp");
-            long throttledSeconds = throttle.checkRetryAfterSeconds(throttleKey);
-            if (throttledSeconds > 0) {
-                long updatedDelay = throttle.recordFailure(throttleKey);
-                sendBareThrottled(response, Math.max(throttledSeconds, updatedDelay));
+            SourceAddressKey throttleKey = SourceAddressKey.fromRequest(request, settings.trustProxy())
+                .scoped(hostAllowed ? "mcp" : "mcp-unlisted-host");
+            if (rejectIfAlreadyThrottled(response, throttleKey)) {
                 return;
             }
-
-            Optional<OwnerId> caller = presented == null
-                ? Optional.empty()
-                : settings.authenticateMcpCaller(presented);
-            if (caller.isEmpty() && !hostAllowed) {
-                long delay = throttle.recordFailure(throttleKey);
-                if (delay > 0) {
-                    sendBareThrottled(response, delay);
-                } else {
-                    sendOriginRejected(response);
-                }
-                return;
-            }
-            if (caller.isEmpty() && presented != null && oauthActive) {
-                AuthResult oauthResult = oauthAuthenticator.authenticate(presented);
-                switch (oauthResult) {
-                    case AuthResult.Authenticated authenticated -> caller = Optional.of(authenticated.ownerId());
-                    case AuthResult.ExpiredValidSignature ignored -> {
-                        sendBareUnauthorized(response, discoveryChallenge("invalid_token", "The access token expired"));
-                        return;
-                    }
-                    case AuthResult.InsufficientScope ignored -> {
-                        sendInsufficientScope(response);
-                        return;
-                    }
-                    case AuthResult.Invalid ignored -> {
-                        long delay = throttle.recordFailure(throttleKey);
-                        if (delay > 0) {
-                            sendBareThrottled(response, delay);
-                        } else {
-                            sendBareUnauthorized(response, discoveryChallenge("invalid_token", null));
-                        }
-                        return;
-                    }
-                }
-            }
-
-            if (caller.isEmpty()) {
-                long delay = throttle.recordFailure(throttleKey);
-                if (delay > 0) {
-                    sendBareThrottled(response, delay);
-                } else {
-                    sendBareUnauthorized(response, null);
-                }
+            OwnerId caller = authenticatePresented(response, presented, hostAllowed, oauthActive, throttleKey);
+            if (caller == null) {
                 return;
             }
             throttle.recordSuccess(throttleKey);
+            proceedAuthenticated(request, response, filterChain, caller);
+        }
+
+        private static boolean isHealthGet(HttpServletRequest request) {
+            return "GET".equalsIgnoreCase(request.getMethod()) && "/health".equals(request.getServletPath());
+        }
+
+        private void rejectMissingBearer(HttpServletResponse response, boolean hostAllowed, boolean oauthActive) throws IOException {
+            if (!hostAllowed) {
+                sendOriginRejected(response);
+                return;
+            }
+            String challenge = oauthActive ? discoveryChallenge(null, null) : null;
+            sendBareUnauthorized(response, challenge);
+        }
+
+        private boolean rejectIfAlreadyThrottled(HttpServletResponse response, SourceAddressKey throttleKey) {
+            long throttledSeconds = throttle.checkRetryAfterSeconds(throttleKey);
+            if (throttledSeconds <= 0) {
+                return false;
+            }
+            long updatedDelay = throttle.recordFailure(throttleKey);
+            sendBareThrottled(response, Math.max(throttledSeconds, updatedDelay));
+            return true;
+        }
+
+        private OwnerId authenticatePresented(
+            HttpServletResponse response,
+            String presented,
+            boolean hostAllowed,
+            boolean oauthActive,
+            SourceAddressKey throttleKey
+        ) throws IOException {
+            Optional<OwnerId> staticCaller = settings.authenticateMcpCaller(presented);
+            if (staticCaller.isPresent()) {
+                return staticCaller.orElseThrow();
+            }
+            if (!hostAllowed) {
+                recordFailureOrOriginReject(response, throttleKey);
+                return null;
+            }
+            if (oauthActive) {
+                return authenticateOAuth(response, presented, throttleKey);
+            }
+            recordFailureOrUnauthorized(response, throttleKey, null);
+            return null;
+        }
+
+        private OwnerId authenticateOAuth(HttpServletResponse response, String presented, SourceAddressKey throttleKey) {
+            AuthResult oauthResult = oauthAuthenticator.authenticate(presented);
+            return switch (oauthResult) {
+                case AuthResult.Authenticated authenticated -> authenticated.ownerId();
+                case AuthResult.ExpiredValidSignature ignored -> {
+                    sendBareUnauthorized(response, discoveryChallenge(OAUTH_ERROR_INVALID_TOKEN, "The access token expired"));
+                    yield null;
+                }
+                case AuthResult.InsufficientScope ignored -> {
+                    sendInsufficientScope(response);
+                    yield null;
+                }
+                case AuthResult.Invalid ignored -> {
+                    recordFailureOrUnauthorized(response, throttleKey, discoveryChallenge(OAUTH_ERROR_INVALID_TOKEN, null));
+                    yield null;
+                }
+            };
+        }
+
+        private void recordFailureOrOriginReject(HttpServletResponse response, SourceAddressKey throttleKey) throws IOException {
+            long delay = throttle.recordFailure(throttleKey);
+            if (delay > 0) {
+                sendBareThrottled(response, delay);
+            } else {
+                sendOriginRejected(response);
+            }
+        }
+
+        private void recordFailureOrUnauthorized(HttpServletResponse response, SourceAddressKey throttleKey, String challenge) {
+            long delay = throttle.recordFailure(throttleKey);
+            if (delay > 0) {
+                sendBareThrottled(response, delay);
+            } else {
+                sendBareUnauthorized(response, challenge);
+            }
+        }
+
+        private static void proceedAuthenticated(
+            HttpServletRequest request,
+            HttpServletResponse response,
+            FilterChain filterChain,
+            OwnerId caller
+        ) throws ServletException, IOException {
             UsernamePasswordAuthenticationToken auth = UsernamePasswordAuthenticationToken.authenticated(
-                caller.orElseThrow(),
+                caller,
                 null,
                 List.of(new SimpleGrantedAuthority(ROLE_MCP))
             );

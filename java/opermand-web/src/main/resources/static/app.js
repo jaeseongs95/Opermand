@@ -172,6 +172,31 @@ function renderReconciliationBanner(rec) {
   }
 }
 
+const SAFE_POST_LOGIN_PATHS = new Set([
+  '/',
+  '/history',
+  '/devices',
+  '/oauth',
+  '/sessions',
+  '/reconciliation',
+  '/servers',
+  '/settings',
+  '/bridge',
+  '/updates',
+  '/preferences',
+]);
+
+function resolvePostLoginPath(pathname, rawSearch, hasPendingOAuthConsent) {
+  if (hasPendingOAuthConsent) {
+    return '/oauth';
+  }
+  if (!SAFE_POST_LOGIN_PATHS.has(pathname)) {
+    return '/';
+  }
+  const suffix = typeof rawSearch === 'string' && rawSearch.startsWith('?') ? rawSearch : '';
+  return `${pathname}${suffix}`;
+}
+
 function routeTitleFor(pathname, authed) {
   if (pathname === '/signed-out') return t('signedOutTitle');
   if (!authed || pathname === '/login') return t('signInTitle');
@@ -329,7 +354,8 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
   applyPreferences();
 
   const pathname = globalThis.location.pathname;
-  const search = new URLSearchParams(globalThis.location.search);
+  const rawSearch = globalThis.location.search || '';
+  const search = new URLSearchParams(rawSearch);
   const authed = Boolean(currentSession?.authenticated);
   highlightNav(pathname);
   const routeTitle = routeTitleFor(pathname, authed);
@@ -361,7 +387,7 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
         }
         updateChrome(refreshed);
         void refreshVersion(false);
-        navigate(refreshed?.hasPendingOAuthConsent ? '/oauth' : '/', { moveFocus: true });
+        navigate(resolvePostLoginPath(pathname, rawSearch, Boolean(refreshed?.hasPendingOAuthConsent)), { moveFocus: true });
       },
     });
     if (moveFocus) mainContent?.focus();

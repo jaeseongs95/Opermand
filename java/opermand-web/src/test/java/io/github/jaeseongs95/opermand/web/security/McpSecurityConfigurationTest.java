@@ -134,7 +134,7 @@ class McpSecurityConfigurationTest {
     }
 
     @Test
-    @DisplayName("accepts a valid static MCP token on any Host or Origin, as before the allowlist, and refuses wrong or missing tokens there")
+    @DisplayName("accepts a valid static MCP token on unlisted Host without disallowed Origin, while rejecting disallowed Origin even with valid static token")
     void staticTokenCallersKeepWorkingOnOtherHosts() throws Exception {
         Filter filter = mcpFilter(ADMIN_ORIGIN);
 
@@ -146,14 +146,26 @@ class McpSecurityConfigurationTest {
         filter.doFilter(proxied, new MockHttpServletResponse(), proxiedChain);
         assertThat(proxiedChain.getRequest()).isNotNull();
 
+        MockHttpServletRequest allowedOriginClient = new MockHttpServletRequest("POST", "/mcp");
+        allowedOriginClient.setServletPath("/mcp");
+        allowedOriginClient.addHeader(HttpHeaders.HOST, "mcp.public.test");
+        allowedOriginClient.addHeader(HttpHeaders.ORIGIN, ADMIN_ORIGIN);
+        allowedOriginClient.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockFilterChain allowedOriginChain = new MockFilterChain();
+        filter.doFilter(allowedOriginClient, new MockHttpServletResponse(), allowedOriginChain);
+        assertThat(allowedOriginChain.getRequest()).isNotNull();
+
         MockHttpServletRequest browserClient = new MockHttpServletRequest("POST", "/mcp");
         browserClient.setServletPath("/mcp");
         browserClient.addHeader(HttpHeaders.HOST, "mcp.public.test");
         browserClient.addHeader(HttpHeaders.ORIGIN, "https://inspector.example");
         browserClient.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockHttpServletResponse browserResp = new MockHttpServletResponse();
         MockFilterChain browserChain = new MockFilterChain();
-        filter.doFilter(browserClient, new MockHttpServletResponse(), browserChain);
-        assertThat(browserChain.getRequest()).isNotNull();
+        filter.doFilter(browserClient, browserResp, browserChain);
+        assertThat(browserChain.getRequest()).isNull();
+        assertThat(browserResp.getStatus()).isEqualTo(403);
+        assertThat(browserResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
 
         MockHttpServletRequest wrongToken = new MockHttpServletRequest("POST", "/mcp");
         wrongToken.setServletPath("/mcp");
@@ -172,6 +184,125 @@ class McpSecurityConfigurationTest {
         MockHttpServletResponse healthResp = new MockHttpServletResponse();
         filter.doFilter(health, healthResp, new MockFilterChain());
         assertThat(healthResp.getStatus()).isEqualTo(403);
+    }
+
+    @Test
+    @DisplayName("isolates unlisted-host auth failures from allowed-host MCP callers on the same source address")
+    void unlistedHostAuthFailuresDoNotLockOutAllowedHostCallers() throws Exception {
+        Filter filter = mcpFilter(ADMIN_ORIGIN);
+        boolean sawThrottleOnUnlisted = false;
+        for (int i = 0; i < 11; i++) {
+            MockHttpServletRequest rebindReq = new MockHttpServletRequest("POST", "/mcp");
+            rebindReq.setServletPath("/mcp");
+            rebindReq.setRemoteAddr("127.0.0.1");
+            rebindReq.addHeader(HttpHeaders.HOST, "rebind.evil.example:39124");
+            rebindReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer dummy-invalid-token-000");
+            MockHttpServletResponse rebindResp = new MockHttpServletResponse();
+            MockFilterChain rebindChain = new MockFilterChain();
+            filter.doFilter(rebindReq, rebindResp, rebindChain);
+            assertThat(rebindChain.getRequest()).isNull();
+            assertThat(rebindResp.getStatus()).isIn(403, 429);
+            if (rebindResp.getStatus() == 429) {
+                sawThrottleOnUnlisted = true;
+            }
+        }
+        assertThat(sawThrottleOnUnlisted).isTrue();
+
+        MockHttpServletRequest validLocal = new MockHttpServletRequest("POST", "/mcp");
+        validLocal.setServletPath("/mcp");
+        validLocal.setRemoteAddr("127.0.0.1");
+        validLocal.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        validLocal.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockHttpServletResponse validResp = new MockHttpServletResponse();
+        MockFilterChain validChain = new MockFilterChain();
+        filter.doFilter(validLocal, validResp, validChain);
+        assertThat(validResp.getStatus()).isEqualTo(200);
+        assertThat(validChain.getRequest()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("does not throttle unauthenticated or cross-site requests when OAuth is off so valid local callers stay reachable")
+    void unauthenticatedAndCrossSiteFloodsDoNotLockOutValidMcpCallers() throws Exception {
+        Filter filter = mcpFilter(ADMIN_ORIGIN);
+
+        for (int i = 0; i < 11; i++) {
+            MockHttpServletRequest crossSite = new MockHttpServletRequest("POST", "/mcp");
+            crossSite.setServletPath("/mcp");
+            crossSite.setRemoteAddr("127.0.0.1");
+            crossSite.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+            crossSite.addHeader("Sec-Fetch-Site", "cross-site");
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            filter.doFilter(crossSite, resp, new MockFilterChain());
+            assertThat(resp.getStatus()).isEqualTo(403);
+            assertThat(resp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        }
+
+        for (int i = 0; i < 11; i++) {
+            MockHttpServletRequest noAuth = new MockHttpServletRequest("POST", "/mcp");
+            noAuth.setServletPath("/mcp");
+            noAuth.setRemoteAddr("127.0.0.1");
+            noAuth.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            filter.doFilter(noAuth, resp, new MockFilterChain());
+            assertThat(resp.getStatus()).isEqualTo(401);
+        }
+
+        MockHttpServletRequest validLocal = new MockHttpServletRequest("POST", "/mcp");
+        validLocal.setServletPath("/mcp");
+        validLocal.setRemoteAddr("127.0.0.1");
+        validLocal.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        validLocal.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockHttpServletResponse validResp = new MockHttpServletResponse();
+        MockFilterChain validChain = new MockFilterChain();
+        filter.doFilter(validLocal, validResp, validChain);
+        assertThat(validResp.getStatus()).isEqualTo(200);
+        assertThat(validChain.getRequest()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("rejects disallowed Origin and cross-site Sec-Fetch-Site even with valid static MCP token without recording throttle failures")
+    void disallowedOriginOrCrossSiteFetchWithValidStaticTokenIsRejectedWithoutThrottling() throws Exception {
+        Filter filter = mcpFilter(ADMIN_ORIGIN);
+
+        for (int i = 0; i < 11; i++) {
+            MockHttpServletRequest badOrigin = new MockHttpServletRequest("POST", "/mcp");
+            badOrigin.setServletPath("/mcp");
+            badOrigin.setRemoteAddr("127.0.0.1");
+            badOrigin.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+            badOrigin.addHeader(HttpHeaders.ORIGIN, "https://evil.example");
+            badOrigin.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            MockFilterChain chain = new MockFilterChain();
+            filter.doFilter(badOrigin, resp, chain);
+            assertThat(chain.getRequest()).isNull();
+            assertThat(resp.getStatus()).isEqualTo(403);
+            assertThat(resp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        }
+
+        MockHttpServletRequest crossSiteWithToken = new MockHttpServletRequest("POST", "/mcp");
+        crossSiteWithToken.setServletPath("/mcp");
+        crossSiteWithToken.setRemoteAddr("127.0.0.1");
+        crossSiteWithToken.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        crossSiteWithToken.addHeader("Sec-Fetch-Site", "cross-site");
+        crossSiteWithToken.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockHttpServletResponse crossResp = new MockHttpServletResponse();
+        MockFilterChain crossChain = new MockFilterChain();
+        filter.doFilter(crossSiteWithToken, crossResp, crossChain);
+        assertThat(crossChain.getRequest()).isNull();
+        assertThat(crossResp.getStatus()).isEqualTo(403);
+        assertThat(crossResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+
+        MockHttpServletRequest sameOriginWithToken = new MockHttpServletRequest("POST", "/mcp");
+        sameOriginWithToken.setServletPath("/mcp");
+        sameOriginWithToken.setRemoteAddr("127.0.0.1");
+        sameOriginWithToken.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        sameOriginWithToken.addHeader("Sec-Fetch-Site", "same-origin");
+        sameOriginWithToken.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockHttpServletResponse okResp = new MockHttpServletResponse();
+        MockFilterChain okChain = new MockFilterChain();
+        filter.doFilter(sameOriginWithToken, okResp, okChain);
+        assertThat(okResp.getStatus()).isEqualTo(200);
+        assertThat(okChain.getRequest()).isNotNull();
     }
 
     @Test

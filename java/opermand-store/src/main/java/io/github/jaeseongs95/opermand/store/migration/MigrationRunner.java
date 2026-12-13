@@ -67,7 +67,7 @@ import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
 final class MigrationRunner {
     private static final Logger LOG = LoggerFactory.getLogger(MigrationRunner.class);
 
-    /** Historical SHA-256 digests accepted for expand scripts whose header comments were sanitized after v3.2.2. */
+    /** Historical SHA-256 digests accepted for expand scripts whose header comments were sanitized. */
     private static final Map<Long, Set<String>> LEGACY_COMPATIBLE_DIGESTS = Map.of(
         1L, Set.of("a8f56dc89a44bdaf2cffd565257a49d684a23c350d284306ad8b22279d942214"),
         6L, Set.of("f164e6a2fab470c282cde88a659e9a31abd40e34e53a27e4dd20f615326996dc"),
@@ -77,7 +77,8 @@ final class MigrationRunner {
         10L, Set.of("44109e009aaeca93b307c82a30998093e4d1f1b6d00473bcf56e4ea7c38ddfcd"),
         12L, Set.of("42178fa4fba4b12366b924ab166af60d24100c0a04554d878ed1f35efe682d6a"),
         13L, Set.of("d807d35fad473b0ab9a3233954b2e7e380b1c3e3ea8f275e715c849cf1f156e1"),
-        14L, Set.of("f7e1c731b73edf03e063411b213d4ce57a66b4a634838f13b25b7242ccf54d17")
+        14L, Set.of("f7e1c731b73edf03e063411b213d4ce57a66b4a634838f13b25b7242ccf54d17"),
+        21L, Set.of("48736c1dd206e5d72872ed1611449a289366078afbe1b6d835a128aac2cf9f60")
     );
 
     /** What a history row says. The column holds the constant's name; it has no CHECK (only the runner writes it) and the value is checked against this enum when it is read. */

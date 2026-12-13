@@ -87,7 +87,7 @@ public final class OAuthAdminService {
         Instant now = clock.instant();
         ClientRow row = new ClientRow(
             clientId, secretHash, normalizedName, normalizedUris,
-            OAuthRegistrationKind.MANUAL, authMethod, now, createdBy, null, null
+            OAuthRegistrationKind.MANUAL, authMethod, now, createdBy, null, null, null
         );
         tx.executeWithoutResult(status -> repository.insertClient(row));
         auditLog.append(new AuditEvent(

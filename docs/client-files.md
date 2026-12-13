@@ -1,4 +1,4 @@
-# PC File Transfer Client 3.3.0
+# PC File Transfer Client
 
 **English** | [한국어](client-files.ko.md) · [README](../README.md)
 

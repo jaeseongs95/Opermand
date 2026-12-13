@@ -48,7 +48,7 @@ public final class OAuthTokenService {
 
     private static final Logger LOG = LoggerFactory.getLogger(OAuthTokenService.class);
     private static final int MAX_REDIRECT_URIS = 10;
-    /** ADR-0014 3: self-declared DCR client names are short and free of control/format characters. */
+    /** Self-declared DCR client names are short and free of control/format characters. */
     static final int MAX_CLIENT_NAME_LENGTH = 64;
 
     private final OAuthServerSettings settings;
@@ -63,7 +63,7 @@ public final class OAuthTokenService {
     private final TransactionTemplate readOnlyTx;
     private final Clock clock;
     private final SecureRandom random;
-    /** Serializes count-then-insert of DCR clients (single Opermand process, embedded H2; ADR-0014 6a). */
+    /** Serializes count-then-insert of DCR clients within this Opermand process. */
     private final Object dcrCapacityLock = new Object();
 
     public OAuthTokenService(
@@ -106,7 +106,10 @@ public final class OAuthTokenService {
         ) implements DcrResult {
         }
 
-        record Rejected(OAuthProtocolError error) implements DcrResult {
+        record Rejected(OAuthProtocolError error, String errorDescription) implements DcrResult {
+            public Rejected(OAuthProtocolError error) {
+                this(error, null);
+            }
         }
     }
 
@@ -143,6 +146,12 @@ public final class OAuthTokenService {
     private record ValidatedExchangeContext(OAuthClientId clientId, LoadedSigningKey signingKey, String expectedResource) {
     }
 
+    private record RedirectUriCheck(List<String> cleanedUris, DcrResult.Rejected rejection) {
+    }
+
+    private record ClientNameCheck(String normalizedName, DcrResult.Rejected rejection) {
+    }
+
     // ---- Dynamic Client Registration (RFC 7591) ----
 
     public DcrResult registerDcrClient(String clientName, List<String> redirectUris, String tokenEndpointAuthMethod) {
@@ -156,25 +165,43 @@ public final class OAuthTokenService {
         if (!OAuthProtocolConstants.AUTH_METHOD_NONE.equals(authMethodWire)) {
             return new DcrResult.Rejected(OAuthProtocolError.INVALID_CLIENT_METADATA);
         }
-        List<String> cleanedUris = validateDcrRedirectUris(redirectUris, policy);
-        if (cleanedUris == null) {
-            return new DcrResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI);
+        RedirectUriCheck uriCheck = validateDcrRedirectUris(redirectUris, policy);
+        if (uriCheck.rejection() != null) {
+            return uriCheck.rejection();
         }
-        String normalizedName = isBlank(clientName) ? OAuthProtocolConstants.DEFAULT_DCR_CLIENT_NAME : clientName.trim();
-        if (normalizedName.length() > MAX_CLIENT_NAME_LENGTH || containsControlOrFormatChar(normalizedName)) {
-            return new DcrResult.Rejected(OAuthProtocolError.INVALID_CLIENT_METADATA);
+        ClientNameCheck nameCheck = validateDcrClientName(clientName);
+        if (nameCheck.rejection() != null) {
+            return nameCheck.rejection();
         }
 
         Instant now = clock.instant();
         DcrResult result;
         synchronized (dcrCapacityLock) {
-            result = tx.execute(status -> persistDcrClient(policy, normalizedName, cleanedUris, now));
+            result = tx.execute(status -> persistDcrClient(policy, nameCheck.normalizedName(), uriCheck.cleanedUris(), now));
         }
         if (result instanceof DcrResult.Registered reg) {
             appendAuditSafely(AuditAction.OAUTH_CLIENT_ADDED, reg.clientId(), AuditActorKind.SYSTEM,
                 "Dynamic Client Registration: " + reg.clientName());
         }
         return result;
+    }
+
+    private static ClientNameCheck validateDcrClientName(String clientName) {
+        if (clientName == null) {
+            return new ClientNameCheck(OAuthProtocolConstants.DEFAULT_DCR_CLIENT_NAME, null);
+        }
+        if (containsControlOrFormatChar(clientName)) {
+            return new ClientNameCheck(null, new DcrResult.Rejected(
+                OAuthProtocolError.INVALID_CLIENT_METADATA,
+                "client_name must not contain control or format characters"
+            ));
+        }
+        String trimmed = clientName.trim();
+        String normalizedName = trimmed.isEmpty() ? OAuthProtocolConstants.DEFAULT_DCR_CLIENT_NAME : trimmed;
+        if (normalizedName.length() > MAX_CLIENT_NAME_LENGTH) {
+            return new ClientNameCheck(null, new DcrResult.Rejected(OAuthProtocolError.INVALID_CLIENT_METADATA));
+        }
+        return new ClientNameCheck(normalizedName, null);
     }
 
     static boolean containsControlOrFormatChar(String value) {
@@ -185,22 +212,35 @@ public final class OAuthTokenService {
         });
     }
 
-    private List<String> validateDcrRedirectUris(List<String> redirectUris, OAuthRuntimePolicy policy) {
+    private RedirectUriCheck validateDcrRedirectUris(List<String> redirectUris, OAuthRuntimePolicy policy) {
         if (redirectUris == null || redirectUris.isEmpty() || redirectUris.size() > MAX_REDIRECT_URIS) {
-            return null;
+            return new RedirectUriCheck(null, new DcrResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI));
         }
         List<String> cleanedUris = redirectUris.stream().map(u -> u == null ? "" : u.trim()).distinct().toList();
         for (String uri : cleanedUris) {
             try {
                 uriPolicy.validateRedirectUriForRegistration(uri, OAuthRegistrationKind.DCR);
             } catch (IllegalArgumentException e) {
-                return null;
+                return new RedirectUriCheck(null, new DcrResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI));
             }
             if (!uriPolicy.isAllowedDcrRedirect(uri, policy)) {
-                return null;
+                LOG.warn("OAuth dynamic client registration refused: redirect_uri host '{}' is not on BRIDGE_OAUTH_DCR_REDIRECT_HOSTS",
+                    safeHostOf(uri));
+                return new RedirectUriCheck(null, new DcrResult.Rejected(
+                    OAuthProtocolError.INVALID_REDIRECT_URI,
+                    "redirect_uri host is not allowed; add it to BRIDGE_OAUTH_DCR_REDIRECT_HOSTS or use loopback"
+                ));
             }
         }
-        return cleanedUris;
+        return new RedirectUriCheck(cleanedUris, null);
+    }
+
+    private String safeHostOf(String redirectUri) {
+        try {
+            return uriPolicy.hostOf(redirectUri);
+        } catch (IllegalArgumentException e) {
+            return "<invalid>";
+        }
     }
 
     private DcrResult persistDcrClient(OAuthRuntimePolicy policy, String normalizedName, List<String> cleanedUris, Instant now) {
@@ -211,7 +251,7 @@ public final class OAuthTokenService {
         OAuthClientId clientId = new OAuthClientId(OAuthProtocolConstants.CLIENT_ID_PREFIX + OAuthTokens.randomOpaqueToken(random, 16));
         ClientRow row = new ClientRow(
             clientId, null, normalizedName, cleanedUris,
-            OAuthRegistrationKind.DCR, OAuthClientAuthMethod.NONE, now, OAuthProtocolConstants.ACTOR_DCR, null, null
+            OAuthRegistrationKind.DCR, OAuthClientAuthMethod.NONE, now, OAuthProtocolConstants.ACTOR_DCR, null, null, null
         );
         repository.insertClient(row);
         return new DcrResult.Registered(
@@ -277,6 +317,12 @@ public final class OAuthTokenService {
         if (!matchesAuthCodeBinding(authCode, req, ctx)) {
             return new CodeOutcome(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT), null);
         }
+        if (client.registrationKind() == OAuthRegistrationKind.DCR
+            && !uriPolicy.isAllowedDcrRedirect(authCode.redirectUri(), policy)) {
+            LOG.warn("OAuth token exchange refused for DCR client {}: redirect_uri host '{}' is no longer on BRIDGE_OAUTH_DCR_REDIRECT_HOSTS",
+                client.clientId().value(), safeHostOf(authCode.redirectUri()));
+            return new CodeOutcome(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT), null);
+        }
         OAuthFamilyId newFamilyId = OAuthFamilyId.random();
         if (repository.consumeAuthCode(authCode.id(), now, newFamilyId) != 1) {
             return new CodeOutcome(null, null);
@@ -311,6 +357,7 @@ public final class OAuthTokenService {
             newFamilyId, ctx.clientId(), authCode.ownerId(), authCode.resourceUri(),
             authCode.grantedScopes(), authCode.approvedBy(), now, null, familyExpiresAt, null, null, null
         ));
+        repository.markClientAuthorizedIfFirst(ctx.clientId(), now);
 
         String rawRefreshToken = null;
         if (scopes.contains(OAuthScope.OFFLINE_ACCESS)) {

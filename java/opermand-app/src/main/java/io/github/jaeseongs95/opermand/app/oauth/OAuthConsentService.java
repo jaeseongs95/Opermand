@@ -17,6 +17,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import io.github.jaeseongs95.opermand.app.audit.AuditAction;
+import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
+import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
+import io.github.jaeseongs95.opermand.app.audit.AuditLog;
+import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.AuthCodeRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
@@ -31,7 +36,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
  * Browser-bound OAuth 2.1 consent &amp; handoff service (Consent Fixation / Open Redirect defense).
  * Uses atomic CAS 1 to consume single-use handoff cookies and issue short-lived authorization codes.
  *
- * <p>ADR-0014 hardening: a decision must name the pending consent it was shown ({@code consentId}), so a handoff
+ * <p>Hardening invariants: a decision must name the pending consent it was shown ({@code consentId}), so a handoff
  * cookie swapped by a later unauthenticated {@code /oauth/authorize} cannot be approved from an already open consent
  * screen; dynamically registered clients may only redirect to loopback or to hosts on the owner's allowlist; and the
  * pending-handoff caps (global and per client) are checked and taken under one lock so concurrent requests cannot
@@ -50,17 +55,19 @@ public final class OAuthConsentService {
     private final OAuthServerSettings settings;
     private final OAuthServerSettings.RuntimePolicyHolder policyHolder;
     private final OAuthRepository repository;
+    private final AuditLog auditLog;
     private final OAuthUriPolicy uriPolicy;
     private final TransactionTemplate tx;
     private final TransactionTemplate readTx;
     private final Clock clock;
     private final SecureRandom random;
-    /** Serializes count-then-insert of pending handoffs (single Opermand process, embedded H2; ADR-0014 6b). */
+    /** Serializes count-then-insert of pending handoffs within this Opermand process. */
     private final Object handoffCapacityLock = new Object();
 
     public OAuthConsentService(
         OAuthServerRuntime runtime,
         OAuthRepository repository,
+        AuditLog auditLog,
         PlatformTransactionManager txManager
     ) {
         Objects.requireNonNull(runtime, "runtime");
@@ -70,6 +77,7 @@ public final class OAuthConsentService {
         this.clock = runtime.clock();
         this.random = runtime.random();
         this.repository = Objects.requireNonNull(repository, "repository");
+        this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
         this.tx = new TransactionTemplate(Objects.requireNonNull(txManager, "txManager"));
         TransactionTemplate ro = new TransactionTemplate(txManager);
         ro.setReadOnly(true);
@@ -111,8 +119,12 @@ public final class OAuthConsentService {
     }
 
     public sealed interface ConsentDecisionResult
-        permits ConsentDecisionResult.Redirect, ConsentDecisionResult.Rejected, ConsentDecisionResult.ConsentChanged {
+        permits ConsentDecisionResult.Redirect, ConsentDecisionResult.DeniedLocally, ConsentDecisionResult.Rejected, ConsentDecisionResult.ConsentChanged {
         record Redirect(String redirectUrl) implements ConsentDecisionResult {
+        }
+
+        /** The pending consent was denied and consumed without redirecting to a disallowed DCR host. */
+        record DeniedLocally() implements ConsentDecisionResult {
         }
 
         /** The browser's pending consent is no longer the one the owner was shown; nothing was consumed. */
@@ -225,6 +237,8 @@ public final class OAuthConsentService {
         }
         if (client.registrationKind() == OAuthRegistrationKind.DCR
             && !uriPolicy.isAllowedDcrRedirect(req.redirectUri(), policy)) {
+            LOG.warn("OAuth authorization refused for DCR client {}: redirect_uri host '{}' is not on BRIDGE_OAUTH_DCR_REDIRECT_HOSTS",
+                validated.clientId().value(), safeHostOf(req.redirectUri()));
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI,
                 "redirect_uri host is not allowed for dynamically registered clients");
         }
@@ -315,7 +329,7 @@ public final class OAuthConsentService {
     /**
      * Approves or denies the browser's pending consent. {@code expectedConsentId} is the {@link ConsentSummary#consentId()}
      * the owner was shown; when the cookie now points at another pending consent the decision is refused with
-     * {@link ConsentDecisionResult.ConsentChanged} and nothing is consumed (ADR-0014 5).
+     * {@link ConsentDecisionResult.ConsentChanged} and nothing is consumed.
      */
     public ConsentDecisionResult decideConsent(
         String rawHandoffCookie,
@@ -360,19 +374,38 @@ public final class OAuthConsentService {
         if (!row.id().value().equals(expectedConsentId)) {
             return new ConsentDecisionResult.ConsentChanged();
         }
+        boolean dcrRedirectAllowed = client.registrationKind() != OAuthRegistrationKind.DCR
+            || uriPolicy.isAllowedDcrRedirect(row.redirectUri(), policy);
         if (!approve) {
-            return denyHandoff(row, handoffHash, approvedBy, now);
+            return denyHandoff(row, client, handoffHash, approvedBy, dcrRedirectAllowed, now);
         }
-        if (client.registrationKind() == OAuthRegistrationKind.DCR && !uriPolicy.isAllowedDcrRedirect(row.redirectUri(), policy)) {
+        if (!dcrRedirectAllowed) {
+            LOG.warn("OAuth consent approval refused for DCR client {}: redirect_uri host '{}' is no longer on BRIDGE_OAUTH_DCR_REDIRECT_HOSTS",
+                client.clientId().value(), safeHostOf(row.redirectUri()));
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI,
                 "redirect_uri host is no longer allowed for dynamically registered clients");
         }
         return approveHandoff(row, client, handoffHash, requestedOwnerId, approvedBy, policy, now);
     }
 
-    private ConsentDecisionResult denyHandoff(AuthCodeRow row, String handoffHash, String approvedBy, Instant now) {
+    private ConsentDecisionResult denyHandoff(
+        AuthCodeRow row,
+        ClientRow client,
+        String handoffHash,
+        String approvedBy,
+        boolean dcrRedirectAllowed,
+        Instant now
+    ) {
         if (repository.consumeHandoffDenied(handoffHash, now, approvedBy) != 1) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_GRANT, MSG_HANDOFF_CONSUMED);
+        }
+        String note = "Owner " + approvedBy + " denied OAuth consent " + row.id().value()
+            + (dcrRedirectAllowed ? "" : " (redirect suppressed: host no longer allowed)");
+        appendConsentAudit(AuditAction.OAUTH_CONSENT_DENIED, client.clientId(), note);
+        if (!dcrRedirectAllowed) {
+            LOG.warn("OAuth consent denied locally for DCR client {}: redirect_uri host '{}' is no longer on BRIDGE_OAUTH_DCR_REDIRECT_HOSTS",
+                client.clientId().value(), safeHostOf(row.redirectUri()));
+            return new ConsentDecisionResult.DeniedLocally();
         }
         return new ConsentDecisionResult.Redirect(
             buildErrorRedirect(row.redirectUri(), OAuthProtocolConstants.ERROR_ACCESS_DENIED, row.clientState())
@@ -405,7 +438,24 @@ public final class OAuthConsentService {
         if (updated != 1) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_GRANT, MSG_HANDOFF_CONSUMED);
         }
+        repository.markClientAuthorizedIfFirst(client.clientId(), now);
+        String note = "Owner " + approvedBy + " approved OAuth consent " + row.id().value()
+            + " as " + validatedOwner.value();
+        appendConsentAudit(AuditAction.OAUTH_CONSENT_APPROVED, client.clientId(), note);
         return new ConsentDecisionResult.Redirect(buildCodeRedirect(row.redirectUri(), rawCode, row.clientState()));
+    }
+
+    private void appendConsentAudit(AuditAction action, OAuthClientId clientId, String note) {
+        String bounded = note.length() > AuditEvent.MAX_NOTE_CHARS ? note.substring(0, AuditEvent.MAX_NOTE_CHARS) : note;
+        auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(clientId.value()), AuditActorKind.OWNER, null, bounded));
+    }
+
+    private String safeHostOf(String redirectUri) {
+        try {
+            return uriPolicy.hostOf(redirectUri);
+        } catch (IllegalArgumentException e) {
+            return "<invalid>";
+        }
     }
 
     private static String suggestOwnerId(OAuthClientId clientId) {

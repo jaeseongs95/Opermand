@@ -314,6 +314,86 @@ class SchemaChecksTest {
         assertThatThrownBy(() -> inSavepoint("DELETE FROM operation")).as("an operation with rows below it cannot be deleted").isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @Test
+    @DisplayName("OAuth schema non-enum CHECK, UNIQUE, FK constraints and V22 first_authorized_at and consent audit actions are enforced")
+    void oauthNonEnumConstraintsAndV22ColumnsAreEnforced() {
+        String hex2 = "1".repeat(64);
+        String hex3 = "2".repeat(64);
+
+        // oauth_signing_key: uq_oauth_skey_one_active, ck_oauth_skey_id_len, ck_oauth_skey_pub_len, ck_oauth_skey_active_flag
+        assertThatThrownBy(() -> inSavepoint("INSERT INTO oauth_signing_key (key_id, public_key, key_state, active_flag, created_at)"
+            + " VALUES ('ok_schema_2', 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', 'ACTIVE', 1, " + STAMP + ")"))
+            .as("uq_oauth_skey_one_active").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("INSERT INTO oauth_signing_key (key_id, public_key, key_state, active_flag, created_at)"
+            + " VALUES ('k_1', 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', 'VERIFY_ONLY', NULL, " + STAMP + ")"))
+            .as("ck_oauth_skey_id_len").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE oauth_signing_key SET public_key = 'short_pub_key'"))
+            .as("ck_oauth_skey_pub_len").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE oauth_signing_key SET active_flag = NULL"))
+            .as("ck_oauth_skey_active_flag: ACTIVE requires active_flag = 1").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE oauth_signing_key SET active_flag = 2"))
+            .as("ck_oauth_skey_active_flag: ACTIVE forbids active_flag <> 1").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE oauth_signing_key SET key_state = 'VERIFY_ONLY'"))
+            .as("ck_oauth_skey_active_flag: non-ACTIVE requires active_flag IS NULL").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("INSERT INTO oauth_signing_key (key_id, public_key, key_state, active_flag, created_at)"
+            + " VALUES ('ok_schema_3', 'BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB', 'RETIRED', 2, " + STAMP + ")"))
+            .as("ck_oauth_skey_active_flag: RETIRED forbids non-null active_flag").isInstanceOf(DataIntegrityViolationException.class);
+
+        // oauth_client: ck_oauth_client_id_len, ck_oauth_client_name_len, ck_oauth_client_secret_req
+        assertThatThrownBy(() -> inSavepoint("INSERT INTO oauth_client (client_id, client_name, redirect_uris_json, reg_kind, auth_method, created_at, created_by)"
+            + " VALUES ('oc_short10', 'Short', '[\"https://client.example/cb\"]', 'MANUAL', 'NONE', " + STAMP + ", 'owner')"))
+            .as("ck_oauth_client_id_len").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE oauth_client SET client_name = ''"))
+            .as("ck_oauth_client_name_len").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE oauth_client SET secret_hash = '" + HEX + "'"))
+            .as("ck_oauth_client_secret_req: NONE forbids secret_hash").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE oauth_client SET auth_method = 'CLIENT_SECRET_POST'"))
+            .as("ck_oauth_client_secret_req: confidential method requires secret_hash").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE oauth_client SET auth_method = 'CLIENT_SECRET_BASIC', secret_hash = 'too_short_hash'"))
+            .as("ck_oauth_client_secret_req: confidential secret_hash must be 64 chars").isInstanceOf(DataIntegrityViolationException.class);
+
+        // oauth_auth_code: fk_oauth_acode_client, uq_oauth_acode_handoff, uq_oauth_acode_code, ck_oauth_acode_id_len, ck_oauth_acode_hoff_len, ck_oauth_acode_code_len
+        assertThatThrownBy(() -> inSavepoint("INSERT INTO oauth_auth_code (id, handoff_hash, client_id, redirect_uri, code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at)"
+            + " VALUES ('33333333-3333-4333-8333-333333333333', '" + hex2 + "', 'oc_missing_1', 'https://client.example/cb', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'https://mcp.example/mcp', 'mcp:tools', " + STAMP + ", " + STAMP + ")"))
+            .as("fk_oauth_acode_client").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("INSERT INTO oauth_auth_code (id, handoff_hash, client_id, redirect_uri, code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at)"
+            + " VALUES ('33333333-3333-4333-8333-333333333333', '" + HEX + "', 'oc_schema_1', 'https://client.example/cb', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'https://mcp.example/mcp', 'mcp:tools', " + STAMP + ", " + STAMP + ")"))
+            .as("uq_oauth_acode_handoff").isInstanceOf(DataIntegrityViolationException.class);
+        assertThat(jdbc.update("UPDATE oauth_auth_code SET code_hash = '" + hex2 + "' WHERE id = '22222222-2222-4222-8222-222222222222'")).isEqualTo(1);
+        assertThatThrownBy(() -> inSavepoint("INSERT INTO oauth_auth_code (id, handoff_hash, code_hash, client_id, redirect_uri, code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at)"
+            + " VALUES ('33333333-3333-4333-8333-333333333333', '" + hex3 + "', '" + hex2 + "', 'oc_schema_1', 'https://client.example/cb', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'https://mcp.example/mcp', 'mcp:tools', " + STAMP + ", " + STAMP + ")"))
+            .as("uq_oauth_acode_code").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("INSERT INTO oauth_auth_code (id, handoff_hash, client_id, redirect_uri, code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at)"
+            + " VALUES ('short-auth-code-id', '" + hex3 + "', 'oc_schema_1', 'https://client.example/cb', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'https://mcp.example/mcp', 'mcp:tools', " + STAMP + ", " + STAMP + ")"))
+            .as("ck_oauth_acode_id_len").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE oauth_auth_code SET handoff_hash = 'short_hoff'"))
+            .as("ck_oauth_acode_hoff_len").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("UPDATE oauth_auth_code SET code_hash = 'short_code'"))
+            .as("ck_oauth_acode_code_len").isInstanceOf(DataIntegrityViolationException.class);
+
+        // oauth_token_family: fk_oauth_tfam_client, ck_oauth_tfam_id_len
+        assertThatThrownBy(() -> inSavepoint("INSERT INTO oauth_token_family (family_id, client_id, owner_id, resource_uri, granted_scopes, approved_by, created_at, expires_at)"
+            + " VALUES ('44444444-4444-4444-8444-444444444444', 'oc_missing_1', 'oauth:schema', 'https://mcp.example/mcp', 'mcp:tools', 'owner', " + STAMP + ", " + STAMP + ")"))
+            .as("fk_oauth_tfam_client").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("INSERT INTO oauth_token_family (family_id, client_id, owner_id, resource_uri, granted_scopes, approved_by, created_at, expires_at)"
+            + " VALUES ('short-family-id', 'oc_schema_1', 'oauth:schema', 'https://mcp.example/mcp', 'mcp:tools', 'owner', " + STAMP + ", " + STAMP + ")"))
+            .as("ck_oauth_tfam_id_len").isInstanceOf(DataIntegrityViolationException.class);
+
+        // oauth_refresh_token: fk_oauth_rtok_family, ck_oauth_rtok_hash_len
+        assertThatThrownBy(() -> inSavepoint("INSERT INTO oauth_refresh_token (token_hash, family_id, issued_at)"
+            + " VALUES ('" + hex2 + "', '99999999-9999-4999-8999-999999999999', " + STAMP + ")"))
+            .as("fk_oauth_rtok_family").isInstanceOf(DataIntegrityViolationException.class);
+        assertThatThrownBy(() -> inSavepoint("INSERT INTO oauth_refresh_token (token_hash, family_id, issued_at)"
+            + " VALUES ('short_refresh_hash', '11111111-1111-4111-8111-111111111111', " + STAMP + ")"))
+            .as("ck_oauth_rtok_hash_len").isInstanceOf(DataIntegrityViolationException.class);
+
+        // V22: oauth_client.first_authorized_at and consent audit actions
+        assertThat(jdbc.queryForObject("SELECT first_authorized_at FROM oauth_client WHERE client_id = 'oc_schema_1'", Object.class)).isNull();
+        assertThat(jdbc.update("UPDATE oauth_client SET first_authorized_at = " + STAMP + " WHERE client_id = 'oc_schema_1'")).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT first_authorized_at FROM oauth_client WHERE client_id = 'oc_schema_1'", Object.class)).isNotNull();
+        acceptAll("audit_record", "action", List.of(AuditAction.OAUTH_CONSENT_APPROVED.name(), AuditAction.OAUTH_CONSENT_DENIED.name()));
+    }
+
     private void acceptAll(String table, String column, List<String> values) {
         for (String value : values) {
             // The row is read back after the change, so that the statement is a write that the CHECK has judged, not a statement that matched no row.

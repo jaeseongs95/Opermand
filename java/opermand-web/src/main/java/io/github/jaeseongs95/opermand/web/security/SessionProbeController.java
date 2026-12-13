@@ -114,13 +114,7 @@ public class SessionProbeController {
     public SessionProbeResponse probe(HttpServletRequest request, Authentication authentication) {
         AdminSessionFamily family = AdminPersistentSessionService.currentRecord(request).orElse(null);
         HttpSession session = request.getSession(false);
-        boolean validHttpSession = session != null
-            && sessionAdapter.isAuthenticatedSession(session)
-            && !sessionAdapter.isExpired(session);
-        boolean validSession = authentication != null
-            && authentication.isAuthenticated()
-            && (family != null || validHttpSession);
-        if (!validSession) {
+        if (!hasAuthenticatedSession(authentication, family, session)) {
             return new SessionProbeResponse(
                 settings.authMode().wire(),
                 false,
@@ -130,58 +124,86 @@ public class SessionProbeController {
                 null
             );
         }
-        String csrfTokenValue = AdminPersistentSessionService.currentCsrfToken(request).orElseGet(() -> {
-            CsrfToken csrf = (CsrfToken) request.getAttribute(CsrfToken.class.getName());
-            return csrf != null ? csrf.getToken() : null;
-        });
-        boolean stepUpFresh = family != null
-            ? sessionAdapter.isStepUpFresh(family.authTime(), settings.stepUpWindow())
-            : sessionAdapter.isStepUpFresh(session, settings.stepUpWindow());
-        long windowSeconds = settings.stepUpWindow().toSeconds();
-
-        AdminSessionPolicy policy = effectivePolicy();
-        long idleTimeoutSeconds = sessionAdapter.effectiveIdleTimeout().toSeconds();
-        long maxLifetimeSeconds;
-        String sessionCreatedAt;
-        String sessionExpiresAt;
-        String effectiveExpiresAt;
-        if (family != null) {
-            maxLifetimeSeconds = policy.ttlSeconds();
-            sessionCreatedAt = family.createdAt().toString();
-            effectiveExpiresAt = family.effectiveExpiresAt(policy.ttlMinutes()).toString();
-            sessionExpiresAt = effectiveExpiresAt;
-        } else {
-            maxLifetimeSeconds = sessionAdapter.effectiveMaxLifetime().toSeconds();
-            Instant created = sessionAdapter.createdAt(session);
-            Instant expires = sessionAdapter.expiresAt(session);
-            sessionCreatedAt = created != null ? created.toString() : null;
-            sessionExpiresAt = expires != null ? expires.toString() : null;
-            effectiveExpiresAt = sessionExpiresAt;
-        }
-        boolean dynamicMultiTarget = configuredTargets != null
-            ? configuredTargets.entries().size() > 1
-            : settings.multiTarget();
-        Boolean hasPendingOAuthConsent = (oauthConsentService != null
-            && oauthConsentService.hasPendingHandoff(OAuthHandoffCookie.read(request)))
-            ? Boolean.TRUE
-            : null;
+        SessionTiming timing = resolveSessionTiming(family, session);
         return new SessionProbeResponse(
             settings.authMode().wire(),
             true,
             settings.bridgeDisplayName(),
             settings.targetDisplayName(),
-            dynamicMultiTarget,
-            csrfTokenValue,
-            stepUpFresh,
-            windowSeconds,
-            idleTimeoutSeconds,
-            maxLifetimeSeconds,
-            sessionCreatedAt,
-            sessionExpiresAt,
-            policy.ttlMinutes(),
-            effectiveExpiresAt,
-            hasPendingOAuthConsent
+            isDynamicMultiTarget(),
+            resolveCsrfToken(request),
+            isStepUpFreshFor(family, session),
+            settings.stepUpWindow().toSeconds(),
+            sessionAdapter.effectiveIdleTimeout().toSeconds(),
+            timing.maxLifetimeSeconds(),
+            timing.createdAt(),
+            timing.expiresAt(),
+            timing.ttlMinutes(),
+            timing.effectiveExpiresAt(),
+            pendingOAuthConsentFlag(request)
         );
+    }
+
+    private boolean isValidHttpSession(HttpSession session) {
+        return session != null
+            && sessionAdapter.isAuthenticatedSession(session)
+            && !sessionAdapter.isExpired(session);
+    }
+
+    private boolean hasAuthenticatedSession(Authentication authentication, AdminSessionFamily family, HttpSession session) {
+        return authentication != null
+            && authentication.isAuthenticated()
+            && (family != null || isValidHttpSession(session));
+    }
+
+    private String resolveCsrfToken(HttpServletRequest request) {
+        return AdminPersistentSessionService.currentCsrfToken(request).orElseGet(() -> {
+            CsrfToken csrf = (CsrfToken) request.getAttribute(CsrfToken.class.getName());
+            return csrf != null ? csrf.getToken() : null;
+        });
+    }
+
+    private boolean isStepUpFreshFor(AdminSessionFamily family, HttpSession session) {
+        if (family != null) {
+            return sessionAdapter.isStepUpFresh(family.authTime(), settings.stepUpWindow());
+        }
+        return sessionAdapter.isStepUpFresh(session, settings.stepUpWindow());
+    }
+
+    private SessionTiming resolveSessionTiming(AdminSessionFamily family, HttpSession session) {
+        AdminSessionPolicy policy = effectivePolicy();
+        if (family != null) {
+            String effective = family.effectiveExpiresAt(policy.ttlMinutes()).toString();
+            return new SessionTiming(
+                policy.ttlSeconds(),
+                family.createdAt().toString(),
+                effective,
+                effective,
+                policy.ttlMinutes()
+            );
+        }
+        String created = formatInstantOrNull(sessionAdapter.createdAt(session));
+        String expires = formatInstantOrNull(sessionAdapter.expiresAt(session));
+        return new SessionTiming(
+            sessionAdapter.effectiveMaxLifetime().toSeconds(),
+            created,
+            expires,
+            expires,
+            policy.ttlMinutes()
+        );
+    }
+
+    private boolean isDynamicMultiTarget() {
+        return configuredTargets != null
+            ? configuredTargets.entries().size() > 1
+            : settings.multiTarget();
+    }
+
+    private Boolean pendingOAuthConsentFlag(HttpServletRequest request) {
+        if (oauthConsentService != null && oauthConsentService.hasPendingHandoff(OAuthHandoffCookie.read(request))) {
+            return Boolean.TRUE;
+        }
+        return null;
     }
 
     public ResponseEntity<Object> reauth(HttpServletRequest request, Authentication authentication) throws IOException {
@@ -196,67 +218,64 @@ public class SessionProbeController {
     ) throws IOException {
         AdminSessionFamily family = AdminPersistentSessionService.currentRecord(request).orElse(null);
         HttpSession session = request.getSession(false);
-        boolean validHttpSession = session != null
-            && sessionAdapter.isAuthenticatedSession(session)
-            && !sessionAdapter.isExpired(session);
-        boolean validSession = authentication != null
-            && authentication.isAuthenticated()
-            && (family != null || validHttpSession);
-        if (!validSession) {
+        boolean validHttpSession = isValidHttpSession(session);
+        if (!hasAuthenticatedSession(authentication, family, session)) {
             return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
         }
+        ResponseEntity<Object> formatError = validateJsonPostRequest(request);
+        if (formatError != null) {
+            return formatError;
+        }
+        if (settings.authMode() == AdminAuthMode.OIDC) {
+            return handleOidcReauth(request, authentication, family, session);
+        }
+        return handleTokenReauth(request, response, authentication, session, validHttpSession);
+    }
+
+    private static ResponseEntity<Object> validateJsonPostRequest(HttpServletRequest request) {
         if (hasQueryString(request)) {
             return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
         if (!isJsonContentType(request)) {
             return refusal(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
         }
-        if (settings.authMode() == AdminAuthMode.OIDC) {
-            boolean fresh = family != null
-                ? sessionAdapter.isStepUpFresh(family.authTime(), settings.stepUpWindow())
-                : sessionAdapter.isStepUpFresh(session, settings.stepUpWindow());
-            if (!fresh) {
-                return refusal(HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
-            }
-            return ResponseEntity.ok(probe(request, authentication));
-        }
+        return null;
+    }
 
+    private ResponseEntity<Object> handleOidcReauth(
+        HttpServletRequest request,
+        Authentication authentication,
+        AdminSessionFamily family,
+        HttpSession session
+    ) {
+        if (!isStepUpFreshFor(family, session)) {
+            return refusal(HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
+        }
+        return ResponseEntity.ok(probe(request, authentication));
+    }
+
+    private ResponseEntity<Object> handleTokenReauth(
+        HttpServletRequest request,
+        HttpServletResponse response,
+        Authentication authentication,
+        HttpSession session,
+        boolean validHttpSession
+    ) throws IOException {
         SourceAddressKey source = SourceAddressKey.fromRequest(request, settings.trustProxy());
         SourceAddressKey throttleKey = source.scoped(REAUTH_THROTTLE_SCOPE);
-        if (loginThrottle != null) {
-            long retryAfter = loginThrottle.checkRetryAfterSeconds(throttleKey);
-            if (retryAfter > 0) {
-                if (refusalRecorder != null) {
-                    refusalRecorder.recordTokenMismatch(source);
-                }
-                long updatedDelay = loginThrottle.recordFailure(throttleKey);
-                return throttledRefusal(Math.max(retryAfter, updatedDelay));
-            }
+        ResponseEntity<Object> throttled = checkReauthThrottle(source, throttleKey);
+        if (throttled != null) {
+            return throttled;
         }
-
         ParsedToken parsed = readPresentedToken(request);
         if (parsed instanceof ParsedToken.Error err) {
             return refusal(HttpStatus.BAD_REQUEST, err.code());
         }
         String presentedToken = ((ParsedToken.Found) parsed).token();
         if (!settings.matchesAdminToken(presentedToken)) {
-            if (refusalRecorder != null) {
-                refusalRecorder.recordTokenMismatch(source);
-            }
-            if (loginThrottle != null) {
-                long delay = loginThrottle.recordFailure(throttleKey);
-                if (delay > 0) {
-                    return throttledRefusal(delay);
-                }
-            }
-            return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+            return recordReauthMismatch(source, throttleKey);
         }
-        if (loginThrottle != null) {
-            loginThrottle.recordSuccess(throttleKey);
-        }
-        if (refusalRecorder != null) {
-            refusalRecorder.recordLoginSuccess(source);
-        }
+        recordReauthSuccess(source, throttleKey);
         if (!refreshPersistentStepUpOrInvalidate(request, response, session)) {
             return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
         }
@@ -264,6 +283,45 @@ public class SessionProbeController {
             sessionAdapter.refreshStepUp(session);
         }
         return ResponseEntity.ok(probe(request, authentication));
+    }
+
+    private ResponseEntity<Object> checkReauthThrottle(SourceAddressKey source, SourceAddressKey throttleKey) {
+        if (loginThrottle == null) {
+            return null;
+        }
+        long retryAfter = loginThrottle.checkRetryAfterSeconds(throttleKey);
+        if (retryAfter <= 0) {
+            return null;
+        }
+        recordTokenMismatch(source);
+        long updatedDelay = loginThrottle.recordFailure(throttleKey);
+        return throttledRefusal(Math.max(retryAfter, updatedDelay));
+    }
+
+    private ResponseEntity<Object> recordReauthMismatch(SourceAddressKey source, SourceAddressKey throttleKey) {
+        recordTokenMismatch(source);
+        if (loginThrottle != null) {
+            long delay = loginThrottle.recordFailure(throttleKey);
+            if (delay > 0) {
+                return throttledRefusal(delay);
+            }
+        }
+        return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+    }
+
+    private void recordReauthSuccess(SourceAddressKey source, SourceAddressKey throttleKey) {
+        if (loginThrottle != null) {
+            loginThrottle.recordSuccess(throttleKey);
+        }
+        if (refusalRecorder != null) {
+            refusalRecorder.recordLoginSuccess(source);
+        }
+    }
+
+    private void recordTokenMismatch(SourceAddressKey source) {
+        if (refusalRecorder != null) {
+            refusalRecorder.recordTokenMismatch(source);
+        }
     }
 
     private boolean refreshPersistentStepUpOrInvalidate(
@@ -678,6 +736,15 @@ public class SessionProbeController {
             }
         }
         return out.toByteArray();
+    }
+
+    private record SessionTiming(
+        long maxLifetimeSeconds,
+        String createdAt,
+        String expiresAt,
+        String effectiveExpiresAt,
+        int ttlMinutes
+    ) {
     }
 
     private sealed interface ParsedPolicyBody permits ParsedPolicyBody.Valid, ParsedPolicyBody.Error {

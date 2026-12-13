@@ -22,9 +22,10 @@ import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 
 /**
- * Admin API for the OAuth operating state, its addresses, and the emergency and capacity actions (ADR-0013, ADR-0014).
+ * Admin API for the OAuth operating state, its addresses, and the emergency and capacity actions.
  * Unlike the client, connection and key endpoints these work in every state, including OFF, because they are how
- * the owner turns OAuth on. Every change requires step-up re-authentication and leaves an audit event.
+ * the owner turns OAuth on. Every endpoint requires an interactive browser owner session, and every change
+ * requires step-up re-authentication and leaves an audit event.
  */
 @RestController
 public final class OAuthControlController {
@@ -53,14 +54,14 @@ public final class OAuthControlController {
 
     @GetMapping("/api/oauth/control")
     public ControlView getControl(HttpServletRequest request, Authentication authentication) {
-        helper.requirePrincipal(authentication);
+        helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         return toView(controlService.status());
     }
 
     @PutMapping("/api/oauth/control/mode")
     public ChangeView changeMode(HttpServletRequest request, Authentication authentication) {
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        AdminPrincipal.OwnerSession principal = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_MODE), Set.of());
@@ -74,7 +75,7 @@ public final class OAuthControlController {
 
     @PutMapping("/api/oauth/control/urls")
     public ChangeView updateUrls(HttpServletRequest request, Authentication authentication) {
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        AdminPrincipal.OwnerSession principal = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(
@@ -94,7 +95,7 @@ public final class OAuthControlController {
 
     @PostMapping("/api/oauth/control/revoke-all")
     public RevokeAllView revokeAll(HttpServletRequest request, Authentication authentication) {
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        AdminPrincipal.OwnerSession principal = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_REASON), Set.of());
@@ -112,7 +113,7 @@ public final class OAuthControlController {
 
     @PostMapping("/api/oauth/control/pending-consents/clear")
     public ClearPendingView clearPendingConsents(HttpServletRequest request, Authentication authentication) {
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        AdminPrincipal.OwnerSession principal = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         return new ClearPendingView(controlService.clearPendingConsents(principal.ownerIdentity()));
@@ -120,7 +121,7 @@ public final class OAuthControlController {
 
     @PostMapping("/api/oauth/control/dcr-clients/cleanup")
     public DcrCleanupView cleanupUnusedDcrClients(HttpServletRequest request, Authentication authentication) {
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        AdminPrincipal.OwnerSession principal = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         return new DcrCleanupView(controlService.cleanupUnusedDcrClients(principal.ownerIdentity()));

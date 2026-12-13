@@ -714,6 +714,41 @@ final class PortalRules {
                 .as("A-MCP-TOOL: only PublicToolDefinitions and UiToolDefinitions construct or build MCP tool specifications"));
     }
 
+    /**
+     * A-OAUTH-APP-ISOLATION: OAuth application services and ports are isolated inside {@code opermand-app}'s
+     * {@code app.oauth} package; no other package in {@code opermand-app} may depend on {@code app.oauth..}.
+     */
+    static List<ArchRule> oauthAppIsolation(ModuleTable table) {
+        String appPkg = table.packageOf("app") + "..";
+        String oauthPkg = table.packageOf("app") + ".oauth..";
+        return List.of(ArchRuleDefinition.noClasses()
+            .that().resideInAPackage(appPkg)
+            .and().resideOutsideOfPackage(oauthPkg)
+            .should().dependOnClassesThat().resideInAPackage(oauthPkg)
+            .allowEmptyShould(true)
+            .as("A-OAUTH-APP-ISOLATION: no class in opermand-app outside app.oauth depends on app.oauth"));
+    }
+
+    /**
+     * A-WEB-PORT-ISOLATION: MCP port adapters ({@code web.mcp..}) and Admin port adapters ({@code web.admin..})
+     * serve isolated servlet child contexts and must never depend on each other in either direction.
+     */
+    static List<ArchRule> webPortIsolation(ModuleTable table) {
+        String mcpPkg = table.packageOf("web") + ".mcp..";
+        String adminPkg = table.packageOf("web") + ".admin..";
+        return List.of(
+            ArchRuleDefinition.noClasses()
+                .that().resideInAPackage(mcpPkg)
+                .should().dependOnClassesThat().resideInAPackage(adminPkg)
+                .allowEmptyShould(true)
+                .as("A-WEB-PORT-ISOLATION: no class in web.mcp depends on web.admin"),
+            ArchRuleDefinition.noClasses()
+                .that().resideInAPackage(adminPkg)
+                .should().dependOnClassesThat().resideInAPackage(mcpPkg)
+                .allowEmptyShould(true)
+                .as("A-WEB-PORT-ISOLATION: no class in web.admin depends on web.mcp"));
+    }
+
     private static DescribedPredicate<JavaCall<?>> call(String description, Predicate<JavaCall<?>> predicate) {
         return DescribedPredicate.describe(description, predicate);
     }

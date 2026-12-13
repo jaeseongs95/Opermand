@@ -70,7 +70,7 @@ public final class OAuthKeyBootstrapService implements StartupStep {
     }
 
     /**
-     * Makes sure an active signing key is loaded before OAuth is switched on at runtime (ADR-0013 decision 3).
+     * Makes sure an active signing key is loaded before OAuth is switched on at runtime.
      * Does nothing when a key ring with an active key is already published; otherwise loads the keys on disk and
      * creates the first active key when none is registered.
      */

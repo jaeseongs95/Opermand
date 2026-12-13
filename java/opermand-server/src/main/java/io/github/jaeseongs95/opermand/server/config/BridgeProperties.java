@@ -12,6 +12,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.regex.Pattern;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -20,8 +21,9 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 import org.springframework.boot.context.properties.bind.Name;
 import org.springframework.validation.annotation.Validated;
 
-import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthUriPolicy;
+import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 
 /**
@@ -76,31 +78,31 @@ public record BridgeProperties(
 
     @ConstructorBinding
     public BridgeProperties {
-        mcp = mcp != null ? mcp : new Mcp(39124, null);
-        admin = admin != null ? admin : new Admin(39125, null, "", new Admin.Auth("token"), new Admin.Session());
-        viewer = viewer != null ? viewer : new Viewer(null);
-        operator = operator != null ? operator : new Operator(null);
-        step = step != null ? step : new Step(new Step.Up(new Step.Up.Window(900L)));
+        mcp = Objects.requireNonNullElseGet(mcp, () -> new Mcp(39124, null));
+        admin = Objects.requireNonNullElseGet(admin, () -> new Admin(39125, null, "", new Admin.Auth("token"), new Admin.Session()));
+        viewer = Objects.requireNonNullElseGet(viewer, () -> new Viewer(null));
+        operator = Objects.requireNonNullElseGet(operator, () -> new Operator(null));
+        step = Objects.requireNonNullElseGet(step, () -> new Step(new Step.Up(new Step.Up.Window(900L))));
         validateDistinctSecrets(mcp, admin, viewer, operator);
-        ui = ui != null ? ui : new Ui(false, new Ui.Tool("opermand_"), new Ui.Ticket(null));
-        host = host != null ? host : new Host(new Host.Key("strict"));
-        transfer = transfer != null ? transfer : new Transfer(new Transfer.Max(67_108_864L), new Transfer.Budget(536_870_912L));
-        request = request != null ? request : new Request(100);
-        queue = queue != null ? queue : new Queue(null);
-        max = max != null ? max : new Max(null);
-        config = config != null ? config : new Config(null);
-        data = data != null ? data : new Data(null);
-        upload = upload != null ? upload : new Upload(new Upload.Source(""));
-        oidc = oidc != null ? oidc : new Oidc("", new Oidc.Client("", null), new Oidc.Owner(""));
-        display = display != null ? display : new Display("");
-        target = target != null ? target : new TargetSection(new TargetSection.Display(""));
-        targets = targets != null ? targets : ConfiguredTargetList.EMPTY;
-        defaultTarget = defaultTarget != null ? defaultTarget : new DefaultTarget("");
-        secret = secret != null ? secret : new Secret(new Secret.Store(null));
-        test = test != null ? test : new TestSection(new TestSection.Server(new TestSection.Server.Secret("")));
-        vault = vault != null ? vault : new Vault("", "secret", new Vault.Token(""));
-        source = source != null ? source : new Source("");
-        oauth = oauth != null ? oauth : new OAuth();
+        ui = Objects.requireNonNullElseGet(ui, () -> new Ui(false, new Ui.Tool("opermand_"), new Ui.Ticket(null)));
+        host = Objects.requireNonNullElseGet(host, () -> new Host(new Host.Key("strict")));
+        transfer = Objects.requireNonNullElseGet(transfer, () -> new Transfer(new Transfer.Max(67_108_864L), new Transfer.Budget(536_870_912L)));
+        request = Objects.requireNonNullElseGet(request, () -> new Request(100));
+        queue = Objects.requireNonNullElseGet(queue, () -> new Queue(null));
+        max = Objects.requireNonNullElseGet(max, () -> new Max(null));
+        config = Objects.requireNonNullElseGet(config, () -> new Config(null));
+        data = Objects.requireNonNullElseGet(data, () -> new Data(null));
+        upload = Objects.requireNonNullElseGet(upload, () -> new Upload(new Upload.Source("")));
+        oidc = Objects.requireNonNullElseGet(oidc, () -> new Oidc("", new Oidc.Client("", null), new Oidc.Owner("")));
+        display = Objects.requireNonNullElseGet(display, () -> new Display(""));
+        target = Objects.requireNonNullElseGet(target, () -> new TargetSection(new TargetSection.Display("")));
+        targets = Objects.requireNonNullElse(targets, ConfiguredTargetList.EMPTY);
+        defaultTarget = Objects.requireNonNullElseGet(defaultTarget, () -> new DefaultTarget(""));
+        secret = Objects.requireNonNullElseGet(secret, () -> new Secret(new Secret.Store(null)));
+        test = Objects.requireNonNullElseGet(test, () -> new TestSection(new TestSection.Server(new TestSection.Server.Secret(""))));
+        vault = Objects.requireNonNullElseGet(vault, () -> new Vault("", "secret", new Vault.Token("")));
+        source = Objects.requireNonNullElseGet(source, () -> new Source(""));
+        oauth = Objects.requireNonNullElseGet(oauth, OAuth::new);
         validateOAuthConfiguration(oauth, admin);
     }
 
@@ -659,7 +661,7 @@ public record BridgeProperties(
             force = force != null ? force : new Force(false);
         }
 
-        /** {@code BRIDGE_OAUTH_FORCE_OFF}: terminal-only switch that starts OAuth OFF and blocks ON/PAUSED (ADR-0013 6). */
+        /** {@code BRIDGE_OAUTH_FORCE_OFF}: terminal-only switch that starts OAuth OFF and blocks ON/PAUSED. */
         public record Force(@DefaultValue("false") boolean off) {
         }
 
@@ -807,18 +809,12 @@ public record BridgeProperties(
             // BRIDGE_OAUTH_FORCE_OFF starts OAuth OFF whatever was stored, so stored switches are not checked.
             return;
         }
-        if (oauth.enabled()) {
-            if (oauth.publicUrl().url().isEmpty()) {
-                throw new IllegalArgumentException("BRIDGE_OAUTH_PUBLIC_URL is required when BRIDGE_OAUTH_ENABLED=true");
-            }
-            if (oauth.authorization().url().isEmpty()) {
-                throw new IllegalArgumentException("BRIDGE_OAUTH_AUTHORIZATION_URL is required when BRIDGE_OAUTH_ENABLED=true");
-            }
-        }
-        if (admin.oauth().enabled()) {
-            if (admin.oauth().mcp().resource().url().isEmpty()) {
-                throw new IllegalArgumentException("BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL is required when BRIDGE_ADMIN_OAUTH_ENABLED=true");
-            }
-        }
+        OAuthUriPolicy.validateConfiguredUrls(
+            oauth.publicUrl().url(),
+            oauth.authorization().url(),
+            admin.oauth().mcp().resource().url(),
+            oauth.enabled(),
+            admin.oauth().enabled()
+        );
     }
 }

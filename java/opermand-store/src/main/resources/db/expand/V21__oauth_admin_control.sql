@@ -1,4 +1,4 @@
--- OAuth operating-state management from the admin page (ADR-0013, ADR-0014): new audit actions.
+-- OAuth operating-state management from the admin page: new audit actions.
 -- ANSI SQL only; uses CASE ... WHEN (never IN(...)) per ProductScriptsTest and NoInListInChecksTest.
 
 ALTER TABLE audit_record DROP CONSTRAINT ck_audit_record_action;

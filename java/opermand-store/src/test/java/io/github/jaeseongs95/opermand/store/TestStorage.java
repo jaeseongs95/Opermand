@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
 import java.nio.file.FileStore;
 import java.nio.file.FileSystems;
 import java.nio.file.FileVisitResult;
@@ -26,6 +27,7 @@ import java.util.Deque;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -331,12 +333,47 @@ public final class TestStorage {
         throw new IllegalStateException("No readable non-empty file owned by another account was found near the top of any root of the file system");
     }
 
-    private static boolean onStoreOf(Path entry, FileStore store) {
-        try {
-            return Files.getFileStore(entry).equals(store);
-        } catch (IOException e) {
-            return false; // an entry whose file store cannot be read is not a candidate
+    private static final Set<String> EXCLUDED_STORE_TYPES = Set.of(
+        "proc", "sysfs", "devtmpfs", "devpts", "tmpfs", "cgroup", "cgroup2",
+        "debugfs", "tracefs", "securityfs", "pstore", "mqueue", "hugetlbfs",
+        "autofs", "fusectl", "configfs", "efivarfs", "bpf",
+        "nfs", "nfs4", "cifs", "smb3", "sshfs", "9p");
+    private static final Set<String> OVERLAY_STORE_TYPES = Set.of("overlay", "overlayfs");
+    private static final Set<String> EXCLUDED_ROOT_DIRS = Set.of("proc", "sys", "dev", "run", "mnt", "media");
+
+    private static boolean isOverlayStore(FileStore store) {
+        String type = store.type();
+        return type != null && OVERLAY_STORE_TYPES.contains(type.toLowerCase(Locale.ROOT));
+    }
+
+    static boolean isCandidateStore(FileStore entryStore, FileStore rootStore, boolean regularFile) {
+        String entryType = entryStore.type();
+        if (entryType != null && EXCLUDED_STORE_TYPES.contains(entryType.toLowerCase(Locale.ROOT))) {
+            return false;
         }
+        if (entryStore.equals(rootStore)) {
+            return true;
+        }
+        return regularFile && isOverlayStore(rootStore);
+    }
+
+    private static boolean onStoreOf(Path entry, FileStore rootStore) {
+        boolean regularFile = Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS);
+        try {
+            return isCandidateStore(Files.getFileStore(entry), rootStore, regularFile);
+        } catch (IOException e) {
+            // In Linux OverlayFS containers, unmodified lower-layer regular files report the backing filesystem's st_dev,
+            // which may not appear in the container's mount table and causes Files.getFileStore to throw IOException.
+            return regularFile && isOverlayStore(rootStore) && !(e instanceof AccessDeniedException);
+        }
+    }
+
+    private static boolean isExcludedRootDirectory(Path folder, Path root, Path entry) {
+        if (!folder.equals(root)) {
+            return false;
+        }
+        Path name = entry.getFileName();
+        return name != null && EXCLUDED_ROOT_DIRS.contains(name.toString());
     }
 
     private static Optional<Path> foreignFileNear(Path root, UserPrincipal me) {
@@ -356,8 +393,11 @@ public final class TestStorage {
                 continue; // a folder that the account may not list is not where the file is; the next folder is tried
             }
             for (Path entry : entries) {
+                if (isExcludedRootDirectory(folder, root, entry)) {
+                    continue;
+                }
                 if (!onStoreOf(entry, rootStore)) {
-                    continue; // a virtual file system (proc, sys, a mounted share) is not a place for a file that stands in for a key
+                    continue; // a virtual or network file system (proc, sys, tmpfs, a mounted share) is not a candidate
                 }
                 if (isForeignReadableFile(entry, me)) {
                     return Optional.of(entry);

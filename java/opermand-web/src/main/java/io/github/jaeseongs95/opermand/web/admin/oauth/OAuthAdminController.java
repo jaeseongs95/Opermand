@@ -116,7 +116,7 @@ public final class OAuthAdminController {
     @GetMapping("/api/oauth/consent/current")
     public ConsentCurrentView currentConsent(HttpServletRequest request, Authentication authentication) {
         requireAdminOAuthEnabled();
-        requireBrowserOwnerSession(authentication);
+        helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         String rawCookie = OAuthHandoffCookie.read(request);
         ConsentSummary summary = consentService.currentConsent(rawCookie).orElse(null);
@@ -145,7 +145,7 @@ public final class OAuthAdminController {
         Authentication authentication
     ) {
         requireAdminOAuthEnabled();
-        AdminPrincipal.OwnerSession ownerSession = requireBrowserOwnerSession(authentication);
+        AdminPrincipal.OwnerSession ownerSession = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_DECISION, FIELD_CONSENT_ID), Set.of(FIELD_OWNER_ID));
@@ -162,7 +162,7 @@ public final class OAuthAdminController {
         ConsentDecisionResult result = consentService.decideConsent(
             rawCookie, consentIdNode.asString(""), approve, ownerId, ownerSession.ownerIdentity());
         if (result instanceof ConsentDecisionResult.ConsentChanged) {
-            // ADR-0014 5: the browser's pending consent was replaced after the owner opened this screen; keep it.
+            // The browser's pending consent was replaced after the owner opened this screen; keep it.
             throw new AdminApiException(HttpStatus.CONFLICT, "OAUTH_CONSENT_CHANGED");
         }
         boolean secure = OAuthHandoffCookie.useSecureCookie(request, securitySettings);
@@ -173,6 +173,9 @@ public final class OAuthAdminController {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "OAUTH_" + rejected.error().name());
         }
         OAuthHandoffCookie.clear(response, secure);
+        if (result instanceof ConsentDecisionResult.DeniedLocally) {
+            return new ConsentDecisionView(null);
+        }
         ConsentDecisionResult.Redirect redirect = (ConsentDecisionResult.Redirect) result;
         return new ConsentDecisionView(redirect.redirectUrl());
     }
@@ -184,7 +187,7 @@ public final class OAuthAdminController {
     @GetMapping("/api/oauth/clients")
     public ClientsListView listClients(HttpServletRequest request, Authentication authentication) {
         requireAdminOAuthEnabled();
-        helper.requirePrincipal(authentication);
+        helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         List<ClientItemView> items = adminService.listClients().stream().map(OAuthAdminController::toClientView).toList();
         return new ClientsListView(items);
@@ -193,7 +196,7 @@ public final class OAuthAdminController {
     @PostMapping("/api/oauth/clients")
     public ResponseEntity<ClientCreatedView> createClient(HttpServletRequest request, Authentication authentication) {
         requireAdminOAuthEnabled();
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        AdminPrincipal.OwnerSession principal = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_CLIENT_NAME, FIELD_REDIRECT_URIS), Set.of(FIELD_AUTH_METHOD));
@@ -221,7 +224,7 @@ public final class OAuthAdminController {
         Authentication authentication
     ) {
         requireAdminOAuthEnabled();
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        AdminPrincipal.OwnerSession principal = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_CLIENT_NAME, FIELD_REDIRECT_URIS), Set.of());
@@ -244,7 +247,7 @@ public final class OAuthAdminController {
         Authentication authentication
     ) {
         requireAdminOAuthEnabled();
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        AdminPrincipal.OwnerSession principal = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         OAuthClientId clientId = parseClientId(rawClientId);
@@ -263,7 +266,7 @@ public final class OAuthAdminController {
     @GetMapping("/api/oauth/connections")
     public ConnectionsListView listConnections(HttpServletRequest request, Authentication authentication) {
         requireAdminOAuthEnabled();
-        helper.requirePrincipal(authentication);
+        helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         List<ConnectionItemView> items = adminService.listActiveConnections().stream()
             .map(OAuthAdminController::toConnectionView)
@@ -278,7 +281,7 @@ public final class OAuthAdminController {
         Authentication authentication
     ) {
         requireAdminOAuthEnabled();
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        AdminPrincipal.OwnerSession principal = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         OAuthFamilyId familyId = parseFamilyId(rawFamilyId);
@@ -297,7 +300,7 @@ public final class OAuthAdminController {
     @GetMapping("/api/oauth/keys")
     public KeysListView listKeys(HttpServletRequest request, Authentication authentication) {
         requireAdminOAuthEnabled();
-        helper.requirePrincipal(authentication);
+        helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         List<SigningKeyView> items = keyAdminService.listKeys().stream()
             .map(OAuthAdminController::toKeyView)
@@ -312,7 +315,7 @@ public final class OAuthAdminController {
         Authentication authentication
     ) {
         requireAdminOAuthEnabled();
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        AdminPrincipal.OwnerSession principal = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         OAuthKeyId keyId = parseKeyId(rawKeyId);
@@ -330,7 +333,7 @@ public final class OAuthAdminController {
         Authentication authentication
     ) {
         requireAdminOAuthEnabled();
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        AdminPrincipal.OwnerSession principal = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         OAuthKeyId keyId = parseKeyId(rawKeyId);
@@ -347,14 +350,14 @@ public final class OAuthAdminController {
 
     @GetMapping("/api/oauth/policy")
     public OAuthPolicyView getPolicy(HttpServletRequest request, Authentication authentication) {
-        helper.requirePrincipal(authentication);
+        helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         return toPolicyView(policyHolder.current(), false);
     }
 
     @PutMapping("/api/oauth/policy")
     public OAuthPolicyView updatePolicy(HttpServletRequest request, Authentication authentication) {
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
+        AdminPrincipal.OwnerSession principal = helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(), POLICY_FIELDS);
@@ -431,14 +434,6 @@ public final class OAuthAdminController {
         if (!oauthSettings.adminOAuthEnabled()) {
             throw new AdminApiException(HttpStatus.NOT_FOUND, "OAUTH_DISABLED");
         }
-    }
-
-    private AdminPrincipal.OwnerSession requireBrowserOwnerSession(Authentication authentication) {
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
-        if (principal instanceof AdminPrincipal.OwnerSession ownerSession) {
-            return ownerSession;
-        }
-        throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
     }
 
     private static boolean parseDecision(String decision) {
@@ -599,6 +594,7 @@ public final class OAuthAdminController {
     ) {
     }
 
+    @JsonInclude(JsonInclude.Include.NON_NULL)
     public record ConsentDecisionView(String redirectUrl) {
     }
 

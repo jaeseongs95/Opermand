@@ -45,6 +45,8 @@ class FakeElement {
   }
 
   get childElementCount() { return this.children.length; }
+  get lastElementChild() { return this.children.filter(c => c instanceof FakeElement).at(-1) ?? null; }
+  remove() { this.isConnected = false; }
   setAttribute(k, v) {
     this.attributes.set(k, String(v));
     if (k === 'id') this.id = String(v);
@@ -483,5 +485,325 @@ test('app routes directly to /oauth and post-login onAuthenticated redirects to 
     if (pendingConsent) {
       assert.ok(globalThis.document.title.includes('OAuth'), 'Route title for /oauth must include OAuth');
     }
+  }
+});
+
+test('token login preserves ?tab=keys query string on /oauth and redirects /login?error=1 cleanly to /', async () => {
+  const oauthControlStub = {
+    mode: 'ON', forceOff: false, publicUrl: 'https://mcp.example/mcp',
+    authorizationUrl: 'https://admin.example/oauth/authorize', adminMcpResourceUrl: 'https://mcp.example/mcp',
+    urlsEditable: false, keyDirectoryConfigured: true, persistenceAvailable: true,
+    capacity: { pendingConsents: 0, pendingConsentLimit: 256, pendingConsentPerClientLimit: 16, dcrClients: 0, dcrClientLimit: 100, dcrEnabled: true, activeConnections: 0 },
+  };
+  const oauthPolicyStub = {
+    mcpOAuthEnabled: true, adminOAuthEnabled: true,
+    publicUrl: 'https://mcp.example/mcp', authorizationUrl: 'https://admin.example/oauth/authorize',
+    adminMcpResourceUrl: 'https://mcp.example/mcp',
+    accessTokenTtlSeconds: 900, refreshTokenTtlSeconds: 604800, authCodeTtlSeconds: 60,
+    handoffTtlSeconds: 300, dcrEnabled: false, dcrMaxClients: 32, pruneRetentionSeconds: 604800,
+    dcrRedirectHosts: [], persistedToEnv: false, bounds: {},
+  };
+
+  for (const [startPath, startSearch, expectedPath, expectedSearch] of [
+    ['/oauth', '?tab=keys', '/oauth', '?tab=keys'],
+    ['/login', '?error=1', '/', ''],
+  ]) {
+    api.invalidateSessionState();
+    let authenticated = false;
+    globalThis.fetch = async (url, opts = {}) => {
+      if (url === '/api/session') {
+        return jsonResponse(authenticated
+          ? { mode: 'token', authenticated: true, csrfToken: 'tok-csrf-q', hasPendingOAuthConsent: false }
+          : { mode: 'token', authenticated: false, csrfToken: 'pre-login-csrf' });
+      }
+      if (url === '/api/source-offer') return jsonResponse({ url: 'https://github.com/jaeseongs95/Opermand' });
+      if ((url === '/login/token' || url === '/api/login') && opts.method === 'POST') {
+        authenticated = true;
+        return jsonResponse({ ok: true });
+      }
+      if (url === '/api/version') return jsonResponse({ currentVersion: '4.5.2', status: 'up_to_date' });
+      if (url === '/api/targets') return jsonResponse({ targets: [] });
+      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 0 });
+      if (url.startsWith('/api/pending')) return jsonResponse([]);
+      if (url === '/api/operations/reconciliation') return jsonResponse({ unknownCount: 0, budget: 32 });
+      if (url === '/api/oauth/control') return jsonResponse(oauthControlStub);
+      if (url === '/api/oauth/policy') return jsonResponse(oauthPolicyStub);
+      if (url === '/api/oauth/consent/current') return jsonResponse({ pending: false });
+      if (url === '/api/oauth/clients') return jsonResponse({ clients: [] });
+      if (url === '/api/oauth/connections') return jsonResponse({ connections: [] });
+      if (url === '/api/oauth/keys') return jsonResponse({ keys: [] });
+      return jsonResponse({}, 404);
+    };
+
+    globalThis.location.pathname = startPath;
+    globalThis.location.search = startSearch;
+    dispatchWin('pageshow', { persisted: true });
+    await flush(35);
+
+    const viewRoot = elementsById.get('view-root');
+    const tokenInput = viewRoot.queryAll(n => n.id === 'login-token-input')[0];
+    const loginForm = viewRoot.queryAll(n => n.tagName === 'FORM')[0];
+    assert.ok(tokenInput && loginForm);
+    tokenInput.value = 'valid-admin-token';
+    for (const fn of loginForm.listeners.get('submit') || []) {
+      await fn({ preventDefault: () => {} });
+    }
+    await flush(50);
+
+    assert.equal(globalThis.location.pathname, expectedPath);
+    assert.equal(globalThis.location.search, expectedSearch);
+    if (expectedPath === '/oauth') {
+      const keysPanel = viewRoot.queryAll(n => n.id === 'oauth-panel-keys')[0];
+      assert.ok(keysPanel, 'Expected keys tab panel rendered on /oauth?tab=keys');
+      assert.equal(keysPanel.hidden, false, 'Expected keys tab panel active after token login');
+    }
+  }
+});
+
+test('app chrome routes all SPA pages, updates badges/banners/language/theme, and handles nav clicks and popstate', async () => {
+  api.invalidateSessionState();
+  const storage = new Map([['opermand.lang', 'auto'], ['opermand.theme', 'dark']]);
+  const prevLocalStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: k => storage.get(k) ?? null,
+    setItem: (k, v) => storage.set(k, String(v)),
+    removeItem: k => storage.delete(k),
+  };
+
+  const navLinks = ['/', '/history', '/servers', '/devices', '/sessions', '/oauth', '/reconciliation', '/bridge', '/updates', '/preferences'].map(p => {
+    const a = new FakeElement('a');
+    a.setAttribute('data-nav-path', p);
+    return a;
+  });
+  const i18nNode = new FakeElement('span');
+  i18nNode.setAttribute('data-i18n', 'navWork');
+  const ariaNode = new FakeElement('button');
+  ariaNode.setAttribute('data-i18n-aria-label', 'signOut');
+  const prevQS = globalThis.document.querySelector;
+  const prevQSA = globalThis.document.querySelectorAll;
+  globalThis.document.querySelector = sel => {
+    if (sel.includes('/updates')) return navLinks.find(a => a.getAttribute('data-nav-path') === '/updates') ?? null;
+    if (sel.includes('data-nav-path="/"')) return navLinks.find(a => a.getAttribute('data-nav-path') === '/') ?? null;
+    return null;
+  };
+  globalThis.document.querySelectorAll = sel => {
+    if (sel.includes('data-nav-path')) return navLinks;
+    if (sel === '[data-i18n]') return [i18nNode];
+    if (sel === '[data-i18n-aria-label]') return [ariaNode];
+    return [];
+  };
+
+  let versionMode = 'available';
+  let recMode = 'saturated';
+  globalThis.fetch = async url => {
+    if (url === '/api/session') return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'route-csrf', bridgeDisplayName: 'Ops', targetDisplayName: 'Prod' });
+    if (url === '/api/source-offer') return jsonResponse({ url: 'https://github.com/jaeseongs95/Opermand' });
+    if (url.startsWith('/api/version')) {
+      if (versionMode === 'available') return jsonResponse({ currentVersion: '4.5.2', latestVersion: '4.5.3', updateAvailable: true, status: 'ok' });
+      if (versionMode === 'unavailable') return jsonResponse({ currentVersion: '4.5.2', status: 'unavailable' });
+      if (versionMode === 'error') return Promise.reject(new Error('version error'));
+      return jsonResponse({ currentVersion: '4.5.2', status: 'up_to_date' });
+    }
+    if (url === '/api/operations/reconciliation') {
+      if (recMode === 'saturated') return jsonResponse({ unknownCount: 32, budget: 32, saturated: true, operations: [] });
+      if (recMode === 'warn') return jsonResponse({ unknownCount: 27, budget: 32, saturated: false, operations: [] });
+      if (recMode === 'error') return Promise.reject(new Error('rec down'));
+      return jsonResponse({ unknownCount: 0, budget: 32, saturated: false, operations: [] });
+    }
+    if (url === '/api/targets') return jsonResponse({ targets: [] });
+    if (url === '/api/targets/manage') return jsonResponse({ revision: 1, profiles: [], targets: [] });
+    if (url === '/api/capacity') return jsonResponse({ globalMaxConcurrency: 4, globalQueueCapacity: 20, targets: [] });
+    if (url === '/api/command-policy') return jsonResponse({ revision: 1, rules: [] });
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 3 });
+    if (url.startsWith('/api/pending')) return jsonResponse([{ id: 'a'.repeat(48), kind: 'command', command: 'ls', target: 't1', status: 'pending', createdAt: '2026-12-01T00:00:00Z' }]);
+    if (url.startsWith('/api/history')) return jsonResponse({ items: [], total: 0 });
+    if (url === '/api/devices') return jsonResponse({ devices: [] });
+    if (url === '/api/session/policy') return jsonResponse({ ttlMinutes: 1440, minTtlMinutes: 60, maxTtlMinutes: 43200, defaultTtlMinutes: 1440, activeSessions: [] });
+    if (url === '/api/environment') return jsonResponse({ revision: 'rev1', entries: [] });
+    if (url === '/api/updates/status') return jsonResponse({ supported: false });
+    return jsonResponse({});
+  };
+
+  try {
+    // 1. Saturated reconciliation banner + updateAvailable badge + dark theme
+    globalThis.location.pathname = '/';
+    globalThis.location.search = '';
+    dispatchWin('pageshow', { persisted: true });
+    await flush(45);
+    assert.equal(htmlEl.dataset.theme, 'dark');
+    assert.equal(elementsById.get('nav-update-badge').hidden, false);
+    assert.equal(elementsById.get('reconciliation-banner').className, 'banner saturated');
+    assert.equal(elementsById.get('nav-unknown-badge').hidden, false);
+    assert.equal(elementsById.get('nav-pending-badge').hidden, false);
+
+    // 2. Navigate via delegated click to every route, exercising high-warning and error states
+    versionMode = 'unavailable';
+    recMode = 'warn';
+    for (const targetPath of ['/history', '/devices', '/sessions', '/reconciliation', '/servers', '/settings', '/bridge', '/updates', '/preferences']) {
+      const anchor = new FakeElement('a');
+      anchor.setAttribute('data-nav-path', targetPath);
+      const fakeTarget = { closest: () => anchor };
+      dispatchDoc('click', { button: 0, target: fakeTarget, preventDefault: () => {} });
+      await flush(30);
+      assert.equal(globalThis.location.pathname, targetPath);
+    }
+
+    // 3. Authenticated visit to /login redirects to /; rec error hides banner; version error shows fallback
+    versionMode = 'error';
+    recMode = 'error';
+    globalThis.location.pathname = '/login';
+    dispatchWin('popstate');
+    await flush(40);
+    assert.equal(globalThis.location.pathname, '/');
+    assert.equal(elementsById.get('reconciliation-banner').hidden, true);
+
+    // 4. Language select change & browser languagechange event
+    const topbarLang = elementsById.get('topbar-lang');
+    topbarLang.value = 'ko';
+    for (const fn of topbarLang.listeners.get('change') || []) {
+      await fn({});
+    }
+    await flush(30);
+    assert.equal(htmlEl.lang, 'ko');
+
+    storage.set('opermand.lang', 'auto');
+    dispatchWin('languagechange');
+    await flush(25);
+  } finally {
+    globalThis.localStorage = prevLocalStorage;
+    globalThis.document.querySelector = prevQS;
+    globalThis.document.querySelectorAll = prevQSA;
+  }
+});
+
+test('views.js covers login toggle/error/IME, signed-out navigation, preferences controls, devices edges, and reconciliation cancel/error', async () => {
+  const views = await import('../../main/resources/static/assets/views.js');
+  const storage = new Map([['opermand.lang', 'en'], ['opermand.theme', 'light']]);
+  const prevLocalStorage = globalThis.localStorage;
+  globalThis.localStorage = {
+    getItem: k => storage.get(k) ?? null,
+    setItem: (k, v) => storage.set(k, String(v)),
+    removeItem: k => storage.delete(k),
+  };
+
+  try {
+    // 1. Login view: hasError, toggle visibility, IME enter prevented, failed login alert
+    const loginRoot = new FakeElement('div');
+    globalThis.fetch = async url => {
+      if (url === '/login/token') return jsonResponse({ code: 'INVALID_TOKEN', detail: 'bad token' }, 401);
+      return jsonResponse({});
+    };
+    views.renderLoginView(loginRoot, { mode: 'token' }, { hasError: true, onAuthenticated: async () => {} });
+    assert.ok(loginRoot.queryAll(n => n.getAttribute('role') === 'alert').length >= 1, 'hasError renders alert');
+    const tokenInput = loginRoot.queryAll(n => n.id === 'login-token-input')[0];
+    const toggleBtn = loginRoot.queryAll(n => n.tagName === 'BUTTON' && n.type === 'button')[0];
+    assert.equal(tokenInput.type, 'password');
+    await toggleBtn.click();
+    assert.equal(tokenInput.type, 'text');
+    assert.equal(toggleBtn.getAttribute('aria-pressed'), 'true');
+    await toggleBtn.click();
+    assert.equal(tokenInput.type, 'password');
+
+    let imePrevented = false;
+    for (const fn of tokenInput.listeners.get('keydown') || []) {
+      fn({ key: 'Enter', isComposing: true, preventDefault: () => { imePrevented = true; } });
+    }
+    assert.equal(imePrevented, true);
+
+    tokenInput.value = 'wrong-token';
+    const form = loginRoot.queryAll(n => n.tagName === 'FORM')[0];
+    for (const fn of form.listeners.get('submit') || []) {
+      await fn({ preventDefault: () => {} });
+    }
+    await flush(20);
+    assert.ok(loginRoot.queryAll(n => n.getAttribute('role') === 'alert').length >= 2);
+
+    // 2. Signed-out view link navigates to /login
+    let navigatedTo = null;
+    const signedOutRoot = new FakeElement('div');
+    views.renderSignedOutView(signedOutRoot, p => { navigatedTo = p; });
+    const signInLink = signedOutRoot.queryAll(n => n.tagName === 'A')[0];
+    await signInLink.click();
+    assert.equal(navigatedTo, '/login');
+
+    // 3. Preferences view changes language and theme across light/dark/system
+    let prefChanges = 0;
+    const prefsRoot = new FakeElement('div');
+    await views.renderPreferencesView(prefsRoot, { onPreferenceChange: () => { prefChanges += 1; } });
+    const langSel = prefsRoot.queryAll(n => n.id === 'pref-lang')[0];
+    const themeSel = prefsRoot.queryAll(n => n.id === 'pref-theme')[0];
+    langSel.value = 'ko';
+    for (const fn of langSel.listeners.get('change') || []) fn({});
+    themeSel.value = 'dark';
+    for (const fn of themeSel.listeners.get('change') || []) fn({});
+    assert.equal(storage.get('opermand.theme'), 'dark');
+    assert.equal(prefChanges, 2);
+    // Re-render with dark + auto language to exercise those hint branches
+    storage.set('opermand.lang', 'auto');
+    await views.renderPreferencesView(prefsRoot, {});
+    storage.set('opermand.theme', 'system');
+    await views.renderPreferencesView(prefsRoot, {});
+    storage.set('opermand.lang', 'en');
+
+    // 4. Devices view: empty name validation, empty table, revoked row, and load error
+    const devRoot = new FakeElement('div');
+    let devPosts = 0;
+    globalThis.fetch = async (url, opts = {}) => {
+      if (url === '/api/devices' && (opts.method || 'GET') === 'POST') { devPosts += 1; return jsonResponse({}); }
+      if (url === '/api/devices') {
+        return jsonResponse({
+          devices: [{ id: 'dev-1', name: 'OldLaptop', createdAt: '2026-12-01T00:00:00Z', revokedAt: '2026-12-02T00:00:00Z' }],
+        });
+      }
+      return jsonResponse({});
+    };
+    await views.renderDevicesView(devRoot, {});
+    const devForm = devRoot.queryAll(n => n.tagName === 'FORM')[0];
+    const devInput = devRoot.queryAll(n => n.id === 'device-name-input')[0];
+    devInput.value = '   ';
+    for (const fn of devForm.listeners.get('submit') || []) await fn({ preventDefault: () => {} });
+    assert.equal(devPosts, 0, 'blank device name must not POST');
+    assert.ok(devRoot.queryAll(n => n.className.includes('status-pill')).length >= 1, 'revoked device pill rendered');
+
+    globalThis.fetch = async () => jsonResponse({ code: 'ERR', detail: 'device list failed' }, 500);
+    await views.renderDevicesView(devRoot, {});
+    assert.ok(devRoot.queryAll(n => n.getAttribute('role') === 'alert').length >= 1);
+
+    // 5. Reconciliation view: cancel restores row buttons, failed/never_ran error path, and load error
+    const recRoot = new FakeElement('div');
+    let ops = [{ id: 'e'.repeat(48), kind: 'command', target: 'beta', finishedAt: '2026-12-07T00:00:00Z' }];
+    let failReconcile = true;
+    globalThis.fetch = async (url, opts = {}) => {
+      if (url === '/api/operations/reconciliation') return jsonResponse({ unknownCount: ops.length, budget: 32, saturated: true, operations: ops });
+      if (url.endsWith('/reconcile') && opts.method === 'POST') {
+        if (failReconcile) return jsonResponse({ code: 'ERR', detail: 'reconcile failed' }, 500);
+        ops = [];
+        return jsonResponse({ ok: true });
+      }
+      return jsonResponse({});
+    };
+    await views.renderReconciliationView(recRoot, {});
+    const btnFailed = recRoot.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Mark failed')[0];
+    const btnNever = recRoot.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Mark never ran')[0];
+    await btnFailed.click();
+    assert.equal(btnFailed.disabled, true);
+    const cancelBtn = recRoot.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Cancel')[0];
+    await cancelBtn.click();
+    assert.equal(btnFailed.disabled, false, 'cancel must re-enable row buttons');
+
+    await btnNever.click();
+    const confirmBtn = recRoot.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Confirm')[0];
+    await confirmBtn.click();
+    await flush(20);
+    assert.ok(recRoot.queryAll(n => n.getAttribute('role') === 'alert').some(a => a.textContent.includes('reconcile failed')));
+
+    // Refresh button & load error
+    globalThis.fetch = async () => jsonResponse({ code: 'ERR', detail: 'rec load error' }, 500);
+    const refreshBtn = recRoot.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh')[0];
+    await refreshBtn.click();
+    await flush(20);
+    assert.ok(recRoot.queryAll(n => n.getAttribute('role') === 'alert').some(a => a.textContent.includes('rec load error')));
+  } finally {
+    globalThis.localStorage = prevLocalStorage;
   }
 });

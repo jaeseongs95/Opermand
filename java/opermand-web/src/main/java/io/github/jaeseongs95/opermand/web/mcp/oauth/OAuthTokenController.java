@@ -188,7 +188,7 @@ public final class OAuthTokenController {
                 ));
         }
         DcrResult.Rejected rejected = (DcrResult.Rejected) result;
-        return errorResponse(rejected.error());
+        return errorResponse(rejected.error(), rejected.errorDescription());
     }
 
     private static ResponseEntity<Object> rateLimitedResponse(long retryAfter) {
@@ -199,10 +199,14 @@ public final class OAuthTokenController {
     }
 
     private static ResponseEntity<Object> errorResponse(OAuthProtocolError error) {
+        return errorResponse(error, null);
+    }
+
+    private static ResponseEntity<Object> errorResponse(OAuthProtocolError error, String errorDescription) {
         return ResponseEntity.status(error.httpStatus())
             .cacheControl(CacheControl.noStore())
             .header(HttpHeaders.PRAGMA, HEADER_NO_CACHE)
-            .body(new OAuthErrorBody(error.wire()));
+            .body(new OAuthErrorBody(error.wire(), errorDescription));
     }
 
     private static String firstParam(MultiValueMap<String, String> form, String name) {

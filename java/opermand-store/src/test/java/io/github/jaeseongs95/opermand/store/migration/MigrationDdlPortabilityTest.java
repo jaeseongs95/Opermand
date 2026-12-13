@@ -28,10 +28,10 @@ class MigrationDdlPortabilityTest {
     private static final Pattern ANY_TIMESTAMP = Pattern.compile("(?i)\\bTIMESTAMP(?:\\s*\\(\\s*6\\s*\\))?");
 
     @Test
-    @DisplayName("V1..V19 scripts translate cleanly for all seven Database dialects without altering raw script digests")
+    @DisplayName("V1..V22 scripts translate cleanly for all seven Database dialects without altering raw script digests")
     void translatesAllExpandScriptsAcrossSevenDialects() {
         List<MigrationScript> scripts = MigrationScript.load(Phase.EXPAND.location());
-        assertThat(scripts).hasSize(21);
+        assertThat(scripts).hasSize(22);
 
         for (MigrationScript script : scripts) {
             String rawText = script.text("TEXT");
@@ -48,6 +48,9 @@ class MigrationDdlPortabilityTest {
                             .as("Oracle must not keep ADD COLUMN in " + script.file()).isFalse();
                         if (script.file().startsWith("V7__")) {
                             assertThat(translated).contains("ALTER TABLE operation_result ADD (exec_connected_at TIMESTAMP(6) NULL)");
+                        }
+                        if (script.file().startsWith("V22__")) {
+                            assertThat(translated).contains("ALTER TABLE oauth_client ADD (first_authorized_at TIMESTAMP(6) NULL)");
                         }
                         if (script.file().startsWith("V1__") || script.file().startsWith("V8__")) {
                             assertThat(translated).contains("\"SCOPE\"");
@@ -75,6 +78,9 @@ class MigrationDdlPortabilityTest {
                         if (script.file().startsWith("V7__")) {
                             assertThat(translated).contains("ALTER TABLE operation_result ADD exec_connected_at DATETIME2(6) NULL");
                         }
+                        if (script.file().startsWith("V22__")) {
+                            assertThat(translated).contains("ALTER TABLE oauth_client ADD first_authorized_at DATETIME2(6) NULL");
+                        }
                         if (script.file().startsWith("V1__") || script.file().startsWith("V8__")) {
                             assertThat(translated).contains("[scope]");
                         }
@@ -87,6 +93,9 @@ class MigrationDdlPortabilityTest {
                             .as(db + " must use DATETIME(6) instead of TIMESTAMP in " + script.file()).isFalse();
                         if (script.file().startsWith("V7__")) {
                             assertThat(translated).contains("ALTER TABLE operation_result ADD COLUMN exec_connected_at DATETIME(6) NULL");
+                        }
+                        if (script.file().startsWith("V22__")) {
+                            assertThat(translated).contains("ALTER TABLE oauth_client ADD COLUMN first_authorized_at DATETIME(6) NULL");
                         }
                         if (script.file().startsWith("V1__") || script.file().startsWith("V8__")) {
                             assertThat(translated).contains("`scope`");
@@ -150,7 +159,7 @@ class MigrationDdlPortabilityTest {
     void h2ExecutesTranslatedDdlAndUnquotedQueries() {
         DataSource db = freshDatabase();
         MigrationRunner runner = new MigrationRunner(CLOCK, db);
-        assertThat(runner.run(Phase.EXPAND)).isEqualTo(21);
+        assertThat(runner.run(Phase.EXPAND)).isEqualTo(22);
 
         JdbcTemplate jdbc = new JdbcTemplate(db);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM storage_budget WHERE scope = 'ARTIFACT'", Long.class)).isEqualTo(1L);

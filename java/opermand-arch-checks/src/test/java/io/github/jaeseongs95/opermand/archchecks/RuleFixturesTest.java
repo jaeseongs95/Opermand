@@ -39,7 +39,7 @@ class RuleFixturesTest {
     private static final ModuleTable PRODUCT_TABLE = ModuleTable.product();
     private static final Set<String> NEVER_FLAGGED = Set.of("Clean", "GoodApp", "PureDomain", "Counter", "GoodAdvice", "GoodController", "Answer", "Order", "GammaUser",
         "MinaAdapter", "PlainExec", "PosixPlatform", "GoodPort", "CancelToken", "ConvertsAuditFailure", "CleanStore", "GoodSampleMcpTool",
-        "DesktopRfbClientFixture", "StartupSequence");
+        "DesktopRfbClientFixture", "StartupSequence", "CleanOAuthPeer", "CleanAppService", "CleanAdminEndpoint", "CleanMcpEndpoint");
     /** The sub-packages {@code alpha} and {@code beta} of this package depend on each other on purpose; {@code gamma} only uses {@code alpha}. */
     private static final String CYCLE_FIXTURES = FIXTURES + ".cycle";
 
@@ -272,6 +272,22 @@ class RuleFixturesTest {
     }
 
     @Test
+    @DisplayName("A-OAUTH-APP-ISOLATION catches opermand-app dependencies on app.oauth outside app.oauth while sparing app.oauth peers and web adapters")
+    void a_oauthAppIsolation() {
+        assertFlagsAndSparesCleanClasses(PortalRules.oauthAppIsolation(S3_TABLE), "AppUsesOAuth");
+    }
+
+    @Test
+    @DisplayName("A-WEB-PORT-ISOLATION catches web.mcp <-> web.admin cross-dependencies in both directions while sparing isolated port adapters")
+    void a_webPortIsolation() {
+        List<ArchRule> rules = PortalRules.webPortIsolation(S3_TABLE);
+        assertThat(rules).hasSize(2);
+        assertThat(flagged(rules.get(0))).contains("McpUsesAdmin").doesNotContain("AdminUsesMcp", "CleanMcpEndpoint", "CleanAdminEndpoint");
+        assertThat(flagged(rules.get(1))).contains("AdminUsesMcp").doesNotContain("McpUsesAdmin", "CleanMcpEndpoint", "CleanAdminEndpoint");
+        assertFlagsAndSparesCleanClasses(rules, "McpUsesAdmin", "AdminUsesMcp");
+    }
+
+    @Test
     void cleanClassesAreNeverFlaggedByAnyRule() {
         List<ArchRule> all = new java.util.ArrayList<>();
         all.addAll(PortalRules.out());
@@ -310,6 +326,8 @@ class RuleFixturesTest {
         all.addAll(PortalRules.mcpTools(S3_TABLE));
         all.addAll(PortalRules.rfb(S3_TABLE));
         all.addAll(PortalRules.startupSequence(S3_TABLE));
+        all.addAll(PortalRules.oauthAppIsolation(S3_TABLE));
+        all.addAll(PortalRules.webPortIsolation(S3_TABLE));
         assertThat(flagged(all)).doesNotContainAnyElementsOf(NEVER_FLAGGED);
     }
 

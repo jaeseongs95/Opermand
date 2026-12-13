@@ -1,6 +1,8 @@
 package io.github.jaeseongs95.opermand.web.admin;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -9,6 +11,7 @@ import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.JsonNode;
 
 /**
  * Optional {@code GET /api/environment}, {@code POST /api/environment}, and {@code POST /api/environment/restart}
@@ -37,6 +40,9 @@ public class EnvironmentAdminController {
     public EnvironmentEditorPort.EnvironmentMutationView saveEnvironment(HttpServletRequest request, Authentication authentication) {
         helper.requireStepUp(request, authentication);
         String json = readValidatedJsonBody(request);
+        if (modifiesOAuthKey(json)) {
+            helper.requireBrowserOwnerSession(authentication);
+        }
         return editor.save(json);
     }
 
@@ -51,5 +57,20 @@ public class EnvironmentAdminController {
         helper.requireContentTypeAndEncoding(request, "application/json", true, "JSON_REQUIRED");
         byte[] raw = helper.readBoundedBytes(request, MAX_ENV_BODY_BYTES, "OPERATION_TOO_LARGE");
         return new String(raw, StandardCharsets.UTF_8);
+    }
+
+    private boolean modifiesOAuthKey(String rawJson) {
+        JsonNode root = helper.parseJsonObject(rawJson, "INVALID_JSON");
+        JsonNode changes = root.get("changes");
+        if (changes == null || !changes.isObject()) {
+            return false;
+        }
+        for (Map.Entry<String, JsonNode> entry : changes.properties()) {
+            String normalizedKey = entry.getKey().trim().toUpperCase(Locale.ROOT);
+            if (normalizedKey.startsWith("BRIDGE_OAUTH_") || normalizedKey.startsWith("BRIDGE_ADMIN_OAUTH_")) {
+                return true;
+            }
+        }
+        return false;
     }
 }

@@ -1,13 +1,29 @@
 pluginManagement {
-    // The one place that states the Spring Boot version (gradle.properties: springBootVersion); build.gradle.kts reads the same property for the BOM.
-    // gradle.properties values are extra properties of the settings object ('val x: T by settings' is deprecated since Gradle 9.6, removal in 10).
-    val springBootVersion = settings.extra["springBootVersion"] as String
+    // The one place that states the BOM versions (gradle/bom-versions.properties); build files read the same properties for BOM imports.
+    val bomVersions = java.util.Properties().apply {
+        settings.settingsDir.resolve("gradle/bom-versions.properties").bufferedReader(Charsets.UTF_8).use { load(it) }
+    }
+    val springBootVersion = requireNotNull(bomVersions.getProperty("springBootVersion")?.trim()?.takeIf { it.isNotEmpty() }) {
+        "Missing springBootVersion in gradle/bom-versions.properties"
+    }
     plugins {
         id("org.springframework.boot") version springBootVersion
     }
 }
 
+val bomVersions = java.util.Properties().apply {
+    settingsDir.resolve("gradle/bom-versions.properties").bufferedReader(Charsets.UTF_8).use { load(it) }
+}
+val bomSpringBootVersion = requireNotNull(bomVersions.getProperty("springBootVersion")?.trim()?.takeIf { it.isNotEmpty() }) {
+    "Missing springBootVersion in gradle/bom-versions.properties"
+}
+val bomSpringAiVersion = requireNotNull(bomVersions.getProperty("springAiVersion")?.trim()?.takeIf { it.isNotEmpty() }) {
+    "Missing springAiVersion in gradle/bom-versions.properties"
+}
+
 gradle.beforeProject {
+    project.extensions.extraProperties.set("springBootVersion", bomSpringBootVersion)
+    project.extensions.extraProperties.set("springAiVersion", bomSpringAiVersion)
     buildscript.configurations.configureEach {
         resolutionStrategy.eachDependency {
             if (requested.group == "org.apache.commons" && requested.name == "commons-lang3") {

@@ -322,19 +322,21 @@ class ServerConfigCoverageTest {
             }
         };
         StandardEnvironment mockEnv = new StandardEnvironment();
-        EnvironmentFileEditor built = cfg.environmentFileEditor(envProps, propsNoData, SettingsKeys.loadDefault(),
-            storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, jsonMapperProvider, mockEnv);
+        EnvironmentEditorConfiguration.EditorSupport support = cfg.environmentEditorSupport(
+            storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, jsonMapperProvider
+        );
+        EnvironmentFileEditor built = cfg.environmentFileEditor(envProps, propsNoData, SettingsKeys.loadDefault(), support, mockEnv);
         assertThat(built).isNotNull();
         EnvironmentFileEditor builtExplicitBackup = cfg.environmentFileEditor(
             new EnvironmentEditorProperties(true, tempDir.resolve("opermand.env"), tempDir.resolve("explicit-backups")),
-            propsNoData, SettingsKeys.loadDefault(), storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, jsonMapperProvider, mockEnv);
+            propsNoData, SettingsKeys.loadDefault(), support, mockEnv);
         assertThat(builtExplicitBackup).isNotNull();
         // Managed override mode resolves <dataDir>/opermand-overrides.env when explicit file is null
         StandardEnvironment dataDirEnv = new StandardEnvironment();
         dataDirEnv.getPropertySources().addFirst(new MapPropertySource("dataDirOnly", Map.of("BRIDGE_DATA_DIR", tempDir.toString())));
         EnvironmentFileEditor builtManaged = cfg.environmentFileEditor(
             new EnvironmentEditorProperties(null, null, null),
-            propsNoData, SettingsKeys.loadDefault(), storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, jsonMapperProvider, dataDirEnv);
+            propsNoData, SettingsKeys.loadDefault(), support, dataDirEnv);
         assertThat(builtManaged).isNotNull();
         assertThatThrownBy(() -> cfg.environmentAdminController(built, null))
             .isInstanceOf(NullPointerException.class);
@@ -348,14 +350,13 @@ class ServerConfigCoverageTest {
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         Clock fixedClock = Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC);
         EnvironmentFileEditor editor = new EnvironmentFileEditor(
-            envFile,
-            backupDir,
-            SettingsKeys.loadDefault(),
-            storages,
-            new StartupFailureGuard(tempDir),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
-            fixedClock,
-            new PortalMessages(PortalMessages.defaultMessageSource())
+            new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), storages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                new StartupFailureGuard(tempDir),
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                fixedClock,
+                new PortalMessages(PortalMessages.defaultMessageSource())
+            )
         );
 
         // parseEnv & formatEnv edge cases
@@ -425,16 +426,28 @@ class ServerConfigCoverageTest {
         Path dirEnv = tempDir.resolve("dir-as-env");
         Files.createDirectories(dirEnv);
         EnvironmentFileEditor dirEditor = new EnvironmentFileEditor(
-            dirEnv, backupDir, SettingsKeys.loadDefault(), storages, new StartupFailureGuard(tempDir),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()), fixedClock, new PortalMessages(PortalMessages.defaultMessageSource()));
+            new EnvironmentFileEditor.StorageLocations(dirEnv, backupDir, SettingsKeys.loadDefault(), storages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                new StartupFailureGuard(tempDir),
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                fixedClock,
+                new PortalMessages(PortalMessages.defaultMessageSource())
+            )
+        );
         assertThatThrownBy(dirEditor::get).isInstanceOf(UncheckedIOException.class);
 
         // Blocked backupDir (regular file) fails writeOwnerOnlyBackup
         Path blockedBackup = tempDir.resolve("blocked-backup-file");
         Files.writeString(blockedBackup, "not-a-dir", StandardCharsets.UTF_8);
         EnvironmentFileEditor blockedBackupEditor = new EnvironmentFileEditor(
-            tempDir.resolve("fresh.env"), blockedBackup, SettingsKeys.loadDefault(), storages, new StartupFailureGuard(tempDir),
-            reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()), fixedClock, new PortalMessages(PortalMessages.defaultMessageSource()));
+            new EnvironmentFileEditor.StorageLocations(tempDir.resolve("fresh.env"), blockedBackup, SettingsKeys.loadDefault(), storages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                new StartupFailureGuard(tempDir),
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                fixedClock,
+                new PortalMessages(PortalMessages.defaultMessageSource())
+            )
+        );
         String freshRev = blockedBackupEditor.get().revision();
         assertThatThrownBy(() -> blockedBackupEditor.save(
             "{\"expectedRevision\":\"" + freshRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_UI_ENABLED\":\"true\"}}"))
