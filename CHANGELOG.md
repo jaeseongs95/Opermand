@@ -8,6 +8,29 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.5.2] - 2026-12-13
+
+> Detailed EN/KO release notes for `v4.5.2` are available in [docs/releases/v4.5.2.md](docs/releases/v4.5.2.md) ([한국어](docs/releases/v4.5.2.ko.md)).
+
+### Upgrading & Breaking Changes
+- Startup automatically applies the `V22` expand migration across all supported databases to record first authorization timestamps on OAuth clients and OAuth consent audit actions.
+- All `/api/oauth/**` endpoints and OAuth environment-key updates through `/api/environment` now require an interactive owner browser session with step-up re-authentication (`403 FORBIDDEN` for static bearer tokens).
+- Enabling OAuth or saving OAuth addresses enforces consistent MCP resource URLs, origin separation between the MCP resource host and the Admin authorization host, and an `/oauth/authorize` authorization path.
+
+### Security
+- **MCP Origin & Throttle Isolation**: Enforced immediate `403 ORIGIN_REJECTED` responses for disallowed `Origin` or cross-site fetch metadata independently of bearer-token checks, excluded requests without a bearer token from throttling, and isolated unlisted-host throttle scopes.
+- **Browser-Session-Only OAuth Administration & Consent Audit (`V22`)**: Restricted every `/api/oauth/**` endpoint and OAuth key mutation on `/api/environment` to interactive owner browser sessions with step-up checks, and recorded consent approvals and denials atomically in the audit log.
+- **DCR & Emergency Revocation Hardening**: Enforced DCR redirect-host allowlist checks on consent denial (suppressing external redirects when disallowed) and authorization-code exchange, validated DCR client names before whitespace trimming, tightened host allowlist and revocation-reason Unicode validation, and updated **Disconnect all** to revoke pending consents, unconsumed authorization codes, and active token families atomically in forward causal order.
+- **Windows NTFS Metadata Preservation on Overwrite**: Replaced existing Windows target files during `overwrite=true` uploads using Win32 `ReplaceFile` with ancestor/target reparse-point checks and backup rollback so explicit NTFS DACLs, owner, mandatory integrity labels, and creation times are preserved.
+
+### Changed
+- **OAuth URL Cross-Validation & Diagnostics**: Unified three-way OAuth URL validation across startup and runtime updates and added warning logs and `error_description` details on DCR redirect-host rejection.
+- **Dependency Verification & CI Reliability**: Completed pinned `sha256` checksums in `java/gradle/verification-metadata.xml` alongside PGP signatures, decoupled BOM version properties from `java/gradle.properties` to preserve CI Gradle caches across version bumps, added bounded exponential retries across workflows, and updated `CONTRIBUTING(.ko).md`.
+
+### Fixed
+- **Active Dynamic Client Retention (`V22`)**: Preserved previously authorized active DCR clients during routine unused-client pruning.
+- **Admin Console OAuth UX & Container Test Compatibility**: Preserved `?tab=` query parameters across token login redirects, refined the disabled admin OAuth notice wording, cleaned up client-files documentation headings, and fixed Linux OverlayFS storage test compatibility.
+
 ## [4.5.1] - 2026-12-12
 
 > Detailed EN/KO release notes for `v4.5.1` are available in [docs/releases/v4.5.1.md](docs/releases/v4.5.1.md) ([한국어](docs/releases/v4.5.1.ko.md)).
@@ -483,7 +506,8 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.5.1...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.5.2...develop
+[4.5.2]: https://github.com/jaeseongs95/Opermand/compare/v4.5.1...v4.5.2
 [4.5.1]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...v4.5.1
 [4.5.0]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/jaeseongs95/Opermand/compare/v4.3.4...v4.4.0

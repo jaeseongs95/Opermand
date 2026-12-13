@@ -8,6 +8,29 @@
 
 ## [미발행]
 
+## [4.5.2] - 2026-12-13
+
+> `v4.5.2` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.5.2.ko.md](docs/releases/v4.5.2.ko.md)([English](docs/releases/v4.5.2.md))에서 확인할 수 있습니다.
+
+### 업그레이드 및 호환성 안내
+- 서버 기동 시 지원하는 모든 데이터베이스에 `V22` 확장 마이그레이션이 자동 적용되어 OAuth 클라이언트의 최초 승인 시각과 동의 감사 이벤트를 기록합니다.
+- `/api/oauth/**` 전체 엔드포인트와 `/api/environment`의 OAuth 설정 키 변경에 대화형 소유자 브라우저 세션과 재인증이 필수로 적용됩니다(정적 Bearer 토큰은 `403 FORBIDDEN`).
+- OAuth 활성화 및 주소 저장 시 MCP 리소스 주소 일치, MCP 리소스 호스트와 관리자 인가 호스트 간 오리진 분리, `/oauth/authorize` 경로 규칙을 일관되게 검증합니다.
+
+### 보안 강화
+- **MCP Origin 및 스로틀 격리**: 비허용 `Origin`·크로스 사이트 fetch 메타데이터 요청을 토큰 검증과 분리해 즉시 `403 ORIGIN_REJECTED`로 거부하고, Bearer 토큰이 없는 요청은 스로틀에서 제외하며 미등록 호스트 스로틀 범위를 격리했습니다.
+- **브라우저 세션 전용 OAuth 관리 및 동의 감사 기록 (`V22`)**: `/api/oauth/**` 전 엔드포인트와 `/api/environment`의 OAuth 키 변경을 재인증이 완료된 대화형 소유자 브라우저 세션으로 제한하고, 동의 승인·거부를 감사 로그에 원자적으로 기록합니다.
+- **DCR 및 긴급 일괄 무효화 강화**: 허용 해제 DCR 호스트의 거절 시 외부 리다이렉트를 차단하고 인가 코드 교환에서도 허용 호스트를 재검증하며, DCR 클라이언트 이름 제어·서식 문자 선행 검증과 호스트·사유 유니코드 검증을 강화하고 **전체 연결 끊기**가 대기 동의 → 미소비 인가 코드 → 활성 토큰 패밀리 순으로 원자적 일괄 무효화하도록 개선했습니다.
+- **Windows 덮어쓰기 NTFS 보안 메타데이터 보존**: Windows 대상 `overwrite=true` 업로드 시 리파스 포인트 검증과 백업 롤백을 포함한 Win32 `ReplaceFile` 교체를 적용해 명시적 NTFS DACL, 소유자, 무결성 레이블, 생성 시각을 보존합니다.
+
+### 변경사항
+- **OAuth 주소 교차 검증 및 진단 개선**: 기동 설정과 런타임 변경에 3종 URL 교차 검증을 통일하고 DCR 리다이렉트 호스트 거절 시 경고 로그와 `error_description`을 추가했습니다.
+- **의존성 검증 및 CI 안정화**: `java/gradle/verification-metadata.xml`의 모든 해석 산출물 `sha256` 체크섬을 완결하고 BOM 버전을 `java/gradle.properties`에서 분리해 버전 변경 시 CI 캐시 무효화를 방지했으며, 워크플로 지수 백오프 재시도와 `CONTRIBUTING(.ko).md` 갱신 절차를 반영했습니다.
+
+### 버그 수정
+- **활성 동적 클라이언트 보존 (`V22`)**: 최초 승인 시각 추적으로 정상 승인 이력이 있는 활성 DCR 클라이언트를 정리 대상에서 보존합니다.
+- **관리자 콘솔 OAuth UX 및 컨테이너 테스트 호환성**: 토큰 로그인 리다이렉트 시 `?tab=` 쿼리 파라미터를 보존하고, 관리자 OAuth 꺼짐 안내 문구와 클라이언트 문서 제목을 정리했으며 Linux OverlayFS 테스트 호환성을 개선했습니다.
+
 ## [4.5.1] - 2026-12-12
 
 > `v4.5.1` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.5.1.ko.md](docs/releases/v4.5.1.ko.md)([English](docs/releases/v4.5.1.md))에서 확인할 수 있습니다.
@@ -483,7 +506,8 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.5.1...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.5.2...develop
+[4.5.2]: https://github.com/jaeseongs95/Opermand/compare/v4.5.1...v4.5.2
 [4.5.1]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...v4.5.1
 [4.5.0]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...v4.5.0
 [4.4.0]: https://github.com/jaeseongs95/Opermand/compare/v4.3.4...v4.4.0

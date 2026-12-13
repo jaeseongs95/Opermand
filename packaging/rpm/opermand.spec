@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.5.1}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.5.2}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,11 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Sun Dec 13 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.2-1
+- Harden MCP origin validation and authentication throttling isolation, require interactive browser owner sessions with step-up re-authentication across all OAuth admin and policy operations, record consent approval and denial audit events, and add V22 schema tracking so authorized dynamic clients remain protected while emergency Disconnect all revokes pending consents, unconsumed authorization codes, and active token families together.
+- Preserve existing Windows NTFS security metadata (explicit DACLs, owner, mandatory integrity label, and creation timestamp) during file overwrite uploads via Win32 ReplaceFile fail-closed replacement.
+- Enforce three-way OAuth URL cross-invariants, refine dynamic client name/redirect validation and OAuth UI flows, strengthen architecture/route/hygiene checks, and complete Gradle dependency verification checksums and CI retry resilience.
+
 * Sat Dec 12 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.1-1
 - Group the OAuth Admin Console page into tabs (On/off & addresses, Token policy, Clients, Connections, Signing keys) with direct /oauth?tab= links, and point the OAuth and environment documentation at the new tab names.
 - Accept static MCP tokens on any MCP host name again, and keep the public MCP address allowed while OAuth is off.

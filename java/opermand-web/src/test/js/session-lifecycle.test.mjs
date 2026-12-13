@@ -599,7 +599,7 @@ test('app chrome routes all SPA pages, updates badges/banners/language/theme, an
     if (url === '/api/session') return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'route-csrf', bridgeDisplayName: 'Ops', targetDisplayName: 'Prod' });
     if (url === '/api/source-offer') return jsonResponse({ url: 'https://github.com/jaeseongs95/Opermand' });
     if (url.startsWith('/api/version')) {
-      if (versionMode === 'available') return jsonResponse({ currentVersion: '4.5.1', latestVersion: '4.5.2', updateAvailable: true, status: 'ok' });
+      if (versionMode === 'available') return jsonResponse({ currentVersion: '4.5.2', latestVersion: '4.5.3', updateAvailable: true, status: 'ok' });
       if (versionMode === 'unavailable') return jsonResponse({ currentVersion: '4.5.2', status: 'unavailable' });
       if (versionMode === 'error') return Promise.reject(new Error('version error'));
       return jsonResponse({ currentVersion: '4.5.2', status: 'up_to_date' });
