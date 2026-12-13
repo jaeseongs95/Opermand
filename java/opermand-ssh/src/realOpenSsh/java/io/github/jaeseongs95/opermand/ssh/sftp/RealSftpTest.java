@@ -9,17 +9,22 @@ import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
 import io.github.jaeseongs95.opermand.app.remote.FileAccess;
 import io.github.jaeseongs95.opermand.app.remote.PathPolicyBinding;
 import io.github.jaeseongs95.opermand.app.remote.PathPolicyDecision;
+import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
 import io.github.jaeseongs95.opermand.app.remote.ReplaceMethod;
 import io.github.jaeseongs95.opermand.app.remote.RemoteTarget;
 import io.github.jaeseongs95.opermand.app.remote.TransferLimits;
 import io.github.jaeseongs95.opermand.app.remote.UploadRequest;
 import io.github.jaeseongs95.opermand.app.remote.UploadResult;
+import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.ssh.platform.PythonSourceReceiver;
 import io.github.jaeseongs95.opermand.ssh.platform.RemoteScripts;
 import io.github.jaeseongs95.opermand.ssh.platform.WindowsCommandLineGrammar;
 import io.github.jaeseongs95.opermand.ssh.platform.WindowsCommandWrapper;
+import io.github.jaeseongs95.opermand.ssh.platform.WindowsMetadataPreservingReplacer;
+import io.github.jaeseongs95.opermand.ssh.platform.WindowsReparseProbe;
 import io.github.jaeseongs95.opermand.ssh.platform.WindowsTargetPlatform;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
@@ -42,6 +47,7 @@ import java.nio.file.attribute.UserPrincipal;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -81,12 +87,14 @@ class RealSftpTest {
         scheduler.initialize();
         SftpFailureClassifier classifier = new SftpFailureClassifier();
         RemotePathChecker checker = new RemotePathChecker((id, path) -> new PathPolicyDecision.NotApplicable(), classifier);
-        AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), Clock.systemUTC());
+        WindowsCommandWrapper windowsWrapper = new WindowsCommandWrapper(new RemoteScripts());
+        AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), Clock.systemUTC(),
+            List.of(new WindowsMetadataPreservingReplacer(windowsWrapper, server.executor())));
         SftpChannels channels = new SftpChannels();
         ElevationProbe probe = new ElevationProbe(server.executor(), id -> new TargetLookup.NotRegistered(id));
         transfer = new MinaRemoteFileTransfer(server.sessions(), channels, checker, new SftpUploader(checker, replacer, classifier, channels, new SpaceProbe()),
             new SftpDownloader(checker, classifier, channels), classifier, new SudoSftpChannels(channels, classifier), probe, scheduler, Clock.systemUTC(),
-            List.of(new io.github.jaeseongs95.opermand.ssh.platform.WindowsReparseProbe(new WindowsCommandWrapper(new RemoteScripts()), server.executor())));
+            List.of(new WindowsReparseProbe(windowsWrapper, server.executor())));
         target = new RemoteTarget(new TargetId("realserver"), TargetRevision.of("b".repeat(64)), new ProfileAlias("writer"), AccessMode.READ_WRITE);
         directoryName = "opermand-test-" + HexFormat.of().formatHex(new SecureRandom().generateSeed(6));
         server.exec(server.isWindows() ? "cmd /c mkdir \"%USERPROFILE%\\" + directoryName + "\"" : "mkdir -p \"$HOME/" + directoryName + "\"");
@@ -201,8 +209,97 @@ class RealSftpTest {
             byte[] content = "three".getBytes(StandardCharsets.UTF_8);
             UploadResult replaced = transfer.upload(upload(two, content, OverwriteMode.REPLACE), source(content), control());
             assertThat(replaced).isInstanceOf(UploadResult.Published.class);
-            assertThat(((UploadResult.Published) replaced).method()).isEqualTo(offered ? ReplaceMethod.POSIX_RENAME : ReplaceMethod.BACKUP_SWAP);
+            ReplaceMethod expectedMethod = server.isWindows()
+                ? ReplaceMethod.WINDOWS_REPLACE_FILE
+                : (offered ? ReplaceMethod.POSIX_RENAME : ReplaceMethod.BACKUP_SWAP);
+            assertThat(((UploadResult.Published) replaced).method()).isEqualTo(expectedMethod);
         }
+    }
+
+    @Test
+    @DisplayName("Overwrite preserves explicit protected NTFS DACL, owner, Low integrity label, and creation time on Windows, and POSIX mode 0640 on Linux")
+    void overwritePreservesWindowsExplicitDaclOwnerAndCreationTime() throws IOException {
+        RemotePath file = path("acl-preserve.txt");
+        byte[] original = "original-content".getBytes(StandardCharsets.UTF_8);
+        byte[] updated = "updated-replacement-payload".getBytes(StandardCharsets.UTF_8);
+        UploadResult created = transfer.upload(upload(file, original, OverwriteMode.FAIL_IF_EXISTS), source(original), control());
+        assertThat(created).isInstanceOf(UploadResult.Published.class);
+
+        if (server.isWindows()) {
+            String encodedPath = Base64.getEncoder().encodeToString(file.value().getBytes(StandardCharsets.UTF_8));
+            String setupScript = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';"
+                + "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encodedPath + "')).Replace('/','\\');"
+                + "$t=New-Object DateTime(2020,1,2,3,4,5,[DateTimeKind]::Utc);"
+                + "[IO.File]::SetCreationTimeUtc($p,$t);"
+                + "$acl=Get-Acl -LiteralPath $p;"
+                + "$acl.SetAccessRuleProtection($true,$false);"
+                + "foreach($r in @($acl.Access)){[void]$acl.RemoveAccessRule($r)};"
+                + "$u=[Security.Principal.WindowsIdentity]::GetCurrent().Name;"
+                + "$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($u,'FullControl','Allow')));"
+                + "Set-Acl -LiteralPath $p -AclObject $acl;"
+                + "& icacls.exe $p /setintegritylevel Low | Out-Null;"
+                + "if($LASTEXITCODE -ne 0){exit 11};exit 0";
+            RealServer.Result setup = runWindowsPowerShell(setupScript);
+            assertThat(setup.exitStatus()).as("ACL setup stdout [%s] stderr [%s]", setup.stdout(), setup.stderr()).isZero();
+
+            String inspectScript = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';"
+                + "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encodedPath + "')).Replace('/','\\');"
+                + "Write-Output ('SDDL=' + (Get-Acl -LiteralPath $p).Sddl);"
+                + "Write-Output ('CTIME=' + [IO.File]::GetCreationTimeUtc($p).ToString('o'));"
+                + "$ic=(& icacls.exe $p) -join ' | ';"
+                + "if($LASTEXITCODE -ne 0){exit 12};"
+                + "Write-Output ('ICACLS=' + $ic);exit 0";
+            RealServer.Result before = runWindowsPowerShell(inspectScript);
+            assertThat(before.exitStatus()).as("before inspect stdout [%s] stderr [%s]", before.stdout(), before.stderr()).isZero();
+            String sddlBefore = requiredLineValue(before.stdout(), "SDDL=");
+            String ctimeBefore = requiredLineValue(before.stdout(), "CTIME=");
+            String icaclsBefore = requiredLineValue(before.stdout(), "ICACLS=");
+            assertThat(sddlBefore).contains("D:P");
+            assertThat(icaclsBefore).contains("Mandatory Label\\Low Mandatory Level");
+
+            UploadResult replaced = transfer.upload(upload(file, updated, OverwriteMode.REPLACE), source(updated), control());
+            assertThat(replaced).as("Windows overwrite result (diagnostics: %s)", server.diagnostics()).isInstanceOf(UploadResult.Published.class);
+            assertThat(((UploadResult.Published) replaced).method()).isEqualTo(ReplaceMethod.WINDOWS_REPLACE_FILE);
+
+            java.io.ByteArrayOutputStream fetched = new java.io.ByteArrayOutputStream();
+            DownloadResult read = fetch(file, fetched);
+            assertThat(read).isEqualTo(new DownloadResult.Fetched(updated.length, digester.digest(updated)));
+            assertThat(fetched.toByteArray()).isEqualTo(updated);
+
+            RealServer.Result after = runWindowsPowerShell(inspectScript);
+            assertThat(after.exitStatus()).as("after inspect stdout [%s] stderr [%s]", after.stdout(), after.stderr()).isZero();
+            assertThat(requiredLineValue(after.stdout(), "SDDL=")).isEqualTo(sddlBefore);
+            assertThat(requiredLineValue(after.stdout(), "ICACLS=")).contains("Mandatory Label\\Low Mandatory Level");
+            assertThat(requiredLineValue(after.stdout(), "CTIME=")).isEqualTo(ctimeBefore);
+        } else {
+            RealServer.Result chmod = server.exec("chmod 0640 \"$HOME/" + directoryName + "/acl-preserve.txt\"");
+            assertThat(chmod.exitStatus()).as("chmod 0640 stderr [%s]", chmod.stderr()).isZero();
+            assertThat(server.exec("stat -c %a \"$HOME/" + directoryName + "/acl-preserve.txt\"").stdout().strip()).isEqualTo("640");
+
+            UploadResult replaced = transfer.upload(upload(file, updated, OverwriteMode.REPLACE), source(updated), control());
+            assertThat(replaced).isInstanceOf(UploadResult.Published.class);
+
+            java.io.ByteArrayOutputStream fetched = new java.io.ByteArrayOutputStream();
+            DownloadResult read = fetch(file, fetched);
+            assertThat(read).isEqualTo(new DownloadResult.Fetched(updated.length, digester.digest(updated)));
+            assertThat(fetched.toByteArray()).isEqualTo(updated);
+            assertThat(server.exec("stat -c %a \"$HOME/" + directoryName + "/acl-preserve.txt\"").stdout().strip()).isEqualTo("640");
+        }
+    }
+
+    private RealServer.Result runWindowsPowerShell(String script) throws IOException {
+        PreparedCommand prepared = new WindowsCommandWrapper(new RemoteScripts())
+            .prepare(new CommandText(script), new WorkingDirectory.Default());
+        return server.exec(prepared.commandLine(), prepared.stdin().bytes());
+    }
+
+    private static String requiredLineValue(String stdout, String prefix) {
+        return stdout.lines()
+            .map(String::trim)
+            .filter(line -> line.startsWith(prefix))
+            .map(line -> line.substring(prefix.length()))
+            .findFirst()
+            .orElseThrow(() -> new AssertionError("Missing line with prefix " + prefix + " in output: [" + stdout + "]"));
     }
 
     @Test

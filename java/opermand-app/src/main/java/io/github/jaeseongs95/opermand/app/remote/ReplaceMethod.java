@@ -7,5 +7,10 @@ public enum ReplaceMethod {
     /** The extension is not offered: the original was renamed to a backup, the new file renamed in, and the backup removed. */
     BACKUP_SWAP,
     /** The file did not exist or must not be replaced: a plain rename that fails when the target exists. */
-    NO_CLOBBER_RENAME
+    NO_CLOBBER_RENAME,
+    /**
+     * Win32 {@code ReplaceFile} atomically replaced the file while preserving NTFS owner, explicit DACL, integrity label,
+     * and creation timestamp, keeping a backup until read-back confirmation completes.
+     */
+    WINDOWS_REPLACE_FILE
 }

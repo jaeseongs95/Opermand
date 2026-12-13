@@ -176,7 +176,8 @@ public class SftpUploader {
         if (firedBeforeDisarm.isPresent()) {
             return stopped(lease, request, tempName, tempPath, firedBeforeDisarm.orElseThrow());
         }
-        return replacer.replace(new ReplaceJob(client, location, tempName, original, request.overwrite(), request.sizeBytes(), request.sha256()));
+        return replacer.replace(new ReplaceJob(client, location, tempName, original, request.overwrite(), request.sizeBytes(), request.sha256(),
+            request.target(), request.limits()));
     }
 
     // ---- the temporary file ----

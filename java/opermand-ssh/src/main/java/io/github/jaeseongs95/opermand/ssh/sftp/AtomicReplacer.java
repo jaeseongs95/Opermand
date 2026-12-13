@@ -13,6 +13,7 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.EnumSet;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Objects;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.client.extensions.openssh.OpenSSHFsyncExtension;
@@ -21,6 +22,7 @@ import org.apache.sshd.sftp.common.extensions.openssh.FsyncExtensionParser;
 import org.apache.sshd.sftp.common.extensions.openssh.PosixRenameExtensionParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 /**
@@ -32,7 +34,10 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>the target does not exist, or must not be replaced: a plain {@code rename}. A server refuses it when the target exists, so the step is atomic and a second
  *       writer to the same name loses ({@link ReplaceMethod#NO_CLOBBER_RENAME});</li>
- *   <li>the target exists and may be replaced, and the server offers {@code posix-rename@openssh.com}: that extension, which replaces in one atomic step
+ *   <li>the target exists and may be replaced, and a {@link MetadataPreservingReplacer} applies to the target path syntax (such as Windows Win32 {@code ReplaceFile}):
+ *       that replacer atomically swaps in the verified temporary file while preserving target-native metadata and keeping a backup until read-back confirmation
+ *       ({@link ReplaceMethod#WINDOWS_REPLACE_FILE});</li>
+ *   <li>otherwise, when the server offers {@code posix-rename@openssh.com}: that extension, which replaces in one atomic step
  *       ({@link ReplaceMethod#POSIX_RENAME});</li>
  *   <li>the extension is not offered: the target is renamed to a backup name, the new file renamed in, and the backup removed once the new file is confirmed. When the
  *       second rename or the confirmation fails, the backup is renamed back ({@link ReplaceMethod#BACKUP_SWAP}).</li>
@@ -68,6 +73,7 @@ public class AtomicReplacer {
     private final SftpFailureClassifier classifier;
     private final SecureRandom random;
     private final Clock clock;
+    private final List<MetadataPreservingReplacer> metadataReplacers;
 
     /**
      * @param checker looks at the target again before the replacement
@@ -76,10 +82,24 @@ public class AtomicReplacer {
      * @param clock the one source of time: when a replacement was confirmed
      */
     public AtomicReplacer(RemotePathChecker checker, SftpFailureClassifier classifier, SecureRandom random, Clock clock) {
+        this(checker, classifier, random, clock, List.of());
+    }
+
+    /**
+     * @param checker looks at the target again before the replacement
+     * @param classifier the meaning of an SFTP failure
+     * @param random the source of the unguessable names
+     * @param clock the one source of time: when a replacement was confirmed
+     * @param metadataReplacers platform-specific atomic replacers that preserve target-native security metadata
+     */
+    @Autowired
+    public AtomicReplacer(RemotePathChecker checker, SftpFailureClassifier classifier, SecureRandom random, Clock clock,
+                          List<MetadataPreservingReplacer> metadataReplacers) {
         this.checker = Objects.requireNonNull(checker, "checker");
         this.classifier = Objects.requireNonNull(classifier, "classifier");
         this.random = Objects.requireNonNull(random, "random");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.metadataReplacers = List.copyOf(Objects.requireNonNull(metadataReplacers, "metadataReplacers"));
     }
 
     /** The name of a new temporary file: {@code .opermand-<48 hex characters>.part}. */
@@ -106,7 +126,23 @@ public class AtomicReplacer {
         if (!replacing) {
             return noClobberRename(job);
         }
+        MetadataPreservingReplacer metadataReplacer = findMetadataReplacer(job);
+        if (metadataReplacer != null) {
+            return metadataPreservingReplace(job, metadataReplacer);
+        }
         return offers(job.client(), PosixRenameExtensionParser.NAME) ? posixRename(job) : backupSwap(job);
+    }
+
+    private MetadataPreservingReplacer findMetadataReplacer(ReplaceJob job) {
+        if (job.target() == null || job.limits() == null) {
+            return null;
+        }
+        for (MetadataPreservingReplacer candidate : metadataReplacers) {
+            if (candidate.applies(job.location().path())) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     /** Removes a file of the target's directory; a file that is not there counts as removed. */
@@ -124,7 +160,16 @@ public class AtomicReplacer {
         return client.getServerExtensions().containsKey(extension);
     }
 
-    // ---- the three ways of putting the file in place ----
+    // ---- the ways of putting the file in place ----
+
+    private UploadResult metadataPreservingReplace(ReplaceJob job, MetadataPreservingReplacer metadataReplacer) {
+        String backupName = BACKUP_PREFIX + randomHex();
+        return switch (metadataReplacer.replace(job.target(), job.location().path(), job.tempName(), backupName, job.limits())) {
+            case MetadataPreservingReplacer.Replaced replaced -> afterReplacement(job, replaced.method(), new Backup.Named(backupName));
+            case MetadataPreservingReplacer.Refused refused -> refuse(job, refused.code(), refused.diagnostic());
+            case MetadataPreservingReplacer.Unconfirmed unconfirmed -> new UploadResult.Unconfirmed(unconfirmed.cause(), CleanupState.INCOMPLETE);
+        };
+    }
 
     private UploadResult noClobberRename(ReplaceJob job) {
         try {
