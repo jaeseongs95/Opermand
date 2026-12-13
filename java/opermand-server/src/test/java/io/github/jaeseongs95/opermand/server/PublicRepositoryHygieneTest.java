@@ -23,13 +23,56 @@ import org.junit.jupiter.api.Test;
 class PublicRepositoryHygieneTest {
 
     private static final Pattern INTERNAL_PREFIX_TOKEN = Pattern.compile("\\bags[-_]", Pattern.CASE_INSENSITIVE);
-    private static final Pattern INTERNAL_PHASE_TOKEN = Pattern.compile("\\b(?:B8[a-z]|Wave\\s+\\d+|SSH_PORTAL)\\b");
+    private static final Pattern INTERNAL_PHASE_TOKEN = Pattern.compile("\\b(?:B8[a-z]|Wave\\s+\\d+)\\b");
+    private static final Pattern INTERNAL_LEDGER_OR_AUDIT_TOKEN = Pattern.compile(
+        "\\b(?:SSH_" + "PORTAL(?:-[A-Z]+-\\d+)?|ADR-\\d{4}|VER-\\d{4}|SEC-\\d{2,4}|[IST]-\\d{4})\\b"
+    );
+    private static final Pattern INTERNAL_SONAR_RULE_TOKEN = Pattern.compile("\\b(?:java|javascript|python|kotlin):S\\d{3,4}\\b");
+    private static final Pattern PRIVATE_ENVIRONMENT_TOKEN = Pattern.compile(
+        "(?:(?i)\\b(?:sonar|ledger(?:-[a-z0-9]+)?)\\.[a-z0-9-]+\\.dev\\b"
+            + "|\\b(?:test|prod)_server_" + "mcp\\b"
+            + "|(?i)\\bd:[/\\\\]+gemini\\b"
+            + "|(?i)\\b[a-z]:[/\\\\]+users[/\\\\]+(?!operator\\b|user\\b|x\\b|alice\\b|bob\\b|example\\b|admin\\b|your-?user\\b)[a-z0-9._-]{4,}\\b)"
+    );
     private static final Pattern ISO_DATE_PATTERN = Pattern.compile("\\b20\\d{2}-\\d{2}-\\d{2}\\b");
+    private static final List<String> ROOT_MARKDOWN_FILES = List.of(
+        "README.md",
+        "README.ko.md",
+        "CHANGELOG.md",
+        "CHANGELOG.ko.md",
+        "CONTRIBUTING.md",
+        "CONTRIBUTING.ko.md",
+        "SECURITY.md",
+        "SECURITY.ko.md"
+    );
 
     @Test
-    @DisplayName("tracked docs, java sources, packaging, and native files contain no internal project or wave markers")
+    @DisplayName("tracked root markdown, workflows, docs, java sources, packaging, and native files contain no internal identifiers or private environment markers")
     void repositoryContainsNoInternalIdentifiers() throws IOException {
         Path repoRoot = findRepoRoot();
+        for (String rootFile : ROOT_MARKDOWN_FILES) {
+            Path file = repoRoot.resolve(rootFile);
+            if (Files.isRegularFile(file)) {
+                assertNoInternalIdentifiers(repoRoot, file);
+            }
+        }
+
+        Path workflowsDir = repoRoot.resolve(".github").resolve("workflows");
+        if (Files.isDirectory(workflowsDir)) {
+            try (Stream<Path> walk = Files.walk(workflowsDir)) {
+                List<Path> workflowFiles = walk
+                    .filter(Files::isRegularFile)
+                    .filter(p -> {
+                        String name = p.getFileName().toString();
+                        return name.endsWith(".yml") || name.endsWith(".yaml");
+                    })
+                    .toList();
+                for (Path file : workflowFiles) {
+                    assertNoInternalIdentifiers(repoRoot, file);
+                }
+            }
+        }
+
         for (String relativeDir : List.of("java", "docs", "packaging", "native")) {
             Path root = repoRoot.resolve(relativeDir);
             if (!Files.isDirectory(root)) {
@@ -44,17 +87,30 @@ class PublicRepositoryHygieneTest {
                     .filter(PublicRepositoryHygieneTest::isTextFile)
                     .toList();
                 for (Path file : files) {
-                    String content = Files.readString(file, StandardCharsets.UTF_8);
-                    String rel = repoRoot.relativize(file).toString().replace('\\', '/');
-                    assertThat(INTERNAL_PREFIX_TOKEN.matcher(content).find())
-                        .as("internal ags prefix in %s", rel)
-                        .isFalse();
-                    assertThat(INTERNAL_PHASE_TOKEN.matcher(content).find())
-                        .as("internal audit/wave token in %s", rel)
-                        .isFalse();
+                    assertNoInternalIdentifiers(repoRoot, file);
                 }
             }
         }
+    }
+
+    private static void assertNoInternalIdentifiers(Path repoRoot, Path file) throws IOException {
+        String content = Files.readString(file, StandardCharsets.UTF_8);
+        String rel = repoRoot.relativize(file).toString().replace('\\', '/');
+        assertThat(INTERNAL_PREFIX_TOKEN.matcher(content).find())
+            .as("internal ags prefix in %s", rel)
+            .isFalse();
+        assertThat(INTERNAL_PHASE_TOKEN.matcher(content).find())
+            .as("internal phase/wave token in %s", rel)
+            .isFalse();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher(content).find())
+            .as("internal ledger/ADR/audit identifier in %s", rel)
+            .isFalse();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher(content).find())
+            .as("internal static-analysis rule identifier in %s", rel)
+            .isFalse();
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher(content).find())
+            .as("private hostname or local developer path in %s", rel)
+            .isFalse();
     }
 
     @Test
@@ -136,6 +192,35 @@ class PublicRepositoryHygieneTest {
         assertThat(INTERNAL_PREFIX_TOKEN.matcher("ags-1").find()).isTrue();
     }
 
+    @Test
+    @DisplayName("hygiene patterns catch internal ledger, ADR, Sonar rule, and private environment tokens while sparing benign text")
+    void internalIdentifierPatternsMatchExpectedTokensAndSpareBenignText() {
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "ADR" + "-0014").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "I" + "-0581").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "T" + "-0070").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "S" + "-0010").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "VER" + "-0042").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "SEC" + "-12").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("SSH_" + "PORTAL-" + "I" + "-0581").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("cases S-01 .. S-10 and SHA-256 and RFC-9728").find()).isFalse();
+
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "java" + ":S3776").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "javascript" + ":S1234").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "python" + ":S123").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "kotlin" + ":S6518").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("java:25").find()).isFalse();
+
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://" + "sonar.private.dev").find()).isTrue();
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://" + "ledger-mcp.private.dev").find()).isTrue();
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://" + "ledger-admin.private.dev").find()).isTrue();
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("server " + "test_server_" + "mcp").find()).isTrue();
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("server " + "prod_server_" + "mcp").find()).isTrue();
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("d:\\" + "gemini\\project").find()).isTrue();
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("C:\\Users\\" + "devhost\\work").find()).isTrue();
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("C:\\Users\\operator\\.ssh\\id_ed25519").find()).isFalse();
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://approve.example.test").find()).isFalse();
+    }
+
     private static void assertParityInDirectory(Path dir, Set<String> allowedStandalone) throws IOException {
         Set<String> englishStems = new TreeSet<>();
         Set<String> koreanStems = new TreeSet<>();
@@ -171,7 +256,11 @@ class PublicRepositoryHygieneTest {
             || name.endsWith(".spec")
             || name.endsWith(".service")
             || name.endsWith(".sql")
-            || name.endsWith(".json");
+            || name.endsWith(".json")
+            || name.endsWith(".yml")
+            || name.endsWith(".yaml")
+            || name.endsWith(".kts")
+            || name.endsWith(".properties");
     }
 
     private static Path findRepoRoot() {

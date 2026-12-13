@@ -309,6 +309,39 @@ class ArchitectureRulesTest {
     }
 
     @Test
+    @DisplayName("A-OAUTH-APP-ISOLATION: no class in opermand-app outside app.oauth depends on app.oauth")
+    void a_oauthAppIsolation() {
+        String oauthPkg = TABLE.packageOf("app") + ".oauth";
+        long oauthClassCount = product.stream()
+            .filter(c -> c.getPackageName().equals(oauthPkg) || c.getPackageName().startsWith(oauthPkg + "."))
+            .count();
+        assertThat(oauthClassCount)
+            .as("opermand-app oauth classes must be imported so A-OAUTH-APP-ISOLATION is non-vacuous")
+            .isPositive();
+        check(PortalRules.oauthAppIsolation(TABLE));
+    }
+
+    @Test
+    @DisplayName("A-WEB-PORT-ISOLATION: web.mcp and web.admin never depend on each other in either direction")
+    void a_webPortIsolation() {
+        String mcpPkg = TABLE.packageOf("web") + ".mcp";
+        String adminPkg = TABLE.packageOf("web") + ".admin";
+        long mcpClassCount = product.stream()
+            .filter(c -> c.getPackageName().equals(mcpPkg) || c.getPackageName().startsWith(mcpPkg + "."))
+            .count();
+        long adminClassCount = product.stream()
+            .filter(c -> c.getPackageName().equals(adminPkg) || c.getPackageName().startsWith(adminPkg + "."))
+            .count();
+        assertThat(mcpClassCount)
+            .as("web.mcp classes must be imported so A-WEB-PORT-ISOLATION is non-vacuous")
+            .isPositive();
+        assertThat(adminClassCount)
+            .as("web.admin classes must be imported so A-WEB-PORT-ISOLATION is non-vacuous")
+            .isPositive();
+        check(PortalRules.webPortIsolation(TABLE));
+    }
+
+    @Test
     @DisplayName("audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, MERGE, TRUNCATE, DROP, or ALTER against audit_record")
     void s4_as_02_auditRecordIsAppendOnly() throws IOException {
         List<String> violations = new ArrayList<>();

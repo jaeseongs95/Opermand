@@ -445,7 +445,7 @@ class ClientMainTest {
               "session_id": "agy-1",
               "hook_event_name": "PostToolUse",
               "tool_name": "call_mcp_tool",
-              "tool_input": {"ServerName": "prod_server_mcp", "ToolName": "ssh-approval-bridge_submit"},
+              "tool_input": {"ServerName": "primary_mcp", "ToolName": "ssh-approval-bridge_submit"},
               "tool_response": {
                 "content": [
                   {"type": "text", "text": "{\\"contractVersion\\":\\"3.0\\",\\"ok\\":true,\\"data\\":{\\"id\\":\\"%s\\",\\"operationKey\\":\\"%s\\",\\"targetId\\":\\"default\\",\\"state\\":\\"pending\\"},\\"error\\":null}"}
@@ -544,7 +544,7 @@ class ClientMainTest {
                 "id": "toolu_01",
                 "name": "call_mcp_tool",
                 "args": {
-                  "ServerName": "test_server_mcp",
+                  "ServerName": "staging_mcp",
                   "ToolName": "ssh-test_submit",
                   "Arguments": {
                     "kind": "command",
@@ -586,7 +586,7 @@ class ClientMainTest {
                     "id": "toolu_02",
                     "name": "call_mcp_tool",
                     "args": {
-                      "ServerName": "prod_server_mcp",
+                      "ServerName": "primary_mcp",
                       "ToolName": "ssh-approval-bridge_submit",
                       "Arguments": "{\\"operationKey\\":\\"%s\\",\\"target\\":\\"prod-a\\"}"
                     }
@@ -610,7 +610,7 @@ class ClientMainTest {
                   "hookEventName": "PostToolUse",
                   "toolCall": {
                     "id": "toolu_03",
-                    "name": "mcp:test_server_mcp:ssh-test_submit",
+                    "name": "mcp:staging_mcp:ssh-test_submit",
                     "args": {
                       "operationKey": "%s"
                     }
@@ -636,7 +636,7 @@ class ClientMainTest {
                   "toolCall": {
                     "id": "toolu_04",
                     "name": "call_mcp_tool",
-                    "args": {"ServerName": "test_server_mcp", "ToolName": "ssh-test_submit", "Arguments": {"operationKey": "ag-live-submit-err-0004"}}
+                    "args": {"ServerName": "staging_mcp", "ToolName": "ssh-test_submit", "Arguments": {"operationKey": "ag-live-submit-err-0004"}}
                   }
                 }
                 """.formatted(convId);
@@ -654,7 +654,7 @@ class ClientMainTest {
                   "toolCall": {
                     "id": "toolu_05",
                     "name": "call_mcp_tool",
-                    "args": {"ServerName": "test_server_mcp", "ToolName": "ssh-test_observe", "Arguments": {"operationKey": "ag-live-observe-ign-0005"}}
+                    "args": {"ServerName": "staging_mcp", "ToolName": "ssh-test_observe", "Arguments": {"operationKey": "ag-live-observe-ign-0005"}}
                   }
                 }
                 """.formatted(convId);
@@ -735,7 +735,7 @@ class ClientMainTest {
               "toolCall": {
                 "id": "toolu_06",
                 "name": "call_mcp_tool",
-                "args": {"ServerName": "test_server_mcp", "ToolName": "ssh-test_submit", "Arguments": {"operationKey": "ag-live-wake-prop-0006"}}
+                "args": {"ServerName": "staging_mcp", "ToolName": "ssh-test_submit", "Arguments": {"operationKey": "ag-live-wake-prop-0006"}}
               }
             }
             """.formatted(convId);
@@ -748,7 +748,7 @@ class ClientMainTest {
         assertThat(spawned.get(3)).contains("--wake-executable", wakeBin.toString());
 
         String shortKeyPost = """
-            {"conversationId":"%s","hookEventName":"PostToolUse","toolCall":{"name":"call_mcp_tool","args":{"ServerName":"test_server_mcp","ToolName":"ssh-test_submit","Arguments":{"operationKey":"too-short"}}}}
+            {"conversationId":"%s","hookEventName":"PostToolUse","toolCall":{"name":"call_mcp_tool","args":{"ServerName":"staging_mcp","ToolName":"ssh-test_submit","Arguments":{"operationKey":"too-short"}}}}
             """.formatted(convId);
         assertThat(invokeWithRunner(env,
             new ByteArrayInputStream(shortKeyPost.getBytes(StandardCharsets.UTF_8)),
@@ -792,7 +792,7 @@ class ClientMainTest {
                   "origin": "https://prod.example.test",
                   "tokenFile": "%s",
                   "cloudflared": "%s",
-                  "servers": ["prod_server_mcp"]
+                  "servers": ["primary_mcp"]
                 },
                 {
                   "name": "missing-tok",
@@ -876,7 +876,7 @@ class ClientMainTest {
         // Start a real in-process ResidentDaemon and test doctor + daemon-only ack + PostToolUse daemon watch registration
         io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig loadedCfg =
             io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig.load(watchCfg, JSON);
-        assertThat(loadedCfg.matchTool("call_mcp_tool", "prod_server_mcp", "submit"))
+        assertThat(loadedCfg.matchTool("call_mcp_tool", "primary_mcp", "submit"))
             .isPresent()
             .get()
             .extracting(io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig.Route::name)

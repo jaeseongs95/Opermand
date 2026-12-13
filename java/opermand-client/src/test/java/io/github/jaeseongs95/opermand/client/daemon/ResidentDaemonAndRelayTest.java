@@ -79,7 +79,7 @@ class ResidentDaemonAndRelayTest {
                   "name": "prod",
                   "origin": "https://admin.opermand.test",
                   "tokenFile": "%s",
-                  "servers": ["prod_server_mcp"],
+                  "servers": ["primary_mcp"],
                   "tools": ["ssh-approval-bridge_files", "ssh-approval-bridge_submit"]
                 }
               ]
@@ -160,7 +160,7 @@ class ResidentDaemonAndRelayTest {
                   "hook_event_name": "PostToolUse",
                   "tool_name": "call_mcp_tool",
                   "tool_input": {
-                    "ServerName": "prod_server_mcp",
+                    "ServerName": "primary_mcp",
                     "ToolName": "ssh-approval-bridge_files",
                     "Arguments": {
                       "action": "copy",

@@ -5,10 +5,14 @@ import static org.assertj.core.api.Assertions.assertThat;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
+import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -23,15 +27,19 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
 import io.github.jaeseongs95.opermand.domain.device.IssuedDeviceToken;
 import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
 import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
+import io.github.jaeseongs95.opermand.web.security.AdminSecurityConfiguration;
+import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 
 /**
- * {@code },,,,:
- * verifies the live Admin child context route table, exact 14-route device scope, absence of legacy
+ * Verifies the live Admin child context route table, exact device scope, OAuth 2.1 admin route
+ * registration and session/CSRF/Origin/step-up contracts, absence of legacy
  * {@code /api/session/start|logout}, 404 on unconfigured optional services ({@code /api/desktop/*}, {@code /api/environment*}),
  * and strictly read-only {@code GET} semantics against {@code contract/http/admin-routes.json}.
  */
@@ -40,6 +48,7 @@ class AdminRoutesContractTest {
     private static final String MCP_TOKEN = "mcp-routes-contract-token";
     private static final String ADMIN_TOKEN = "admin-routes-contract-token";
     private static final String ADMIN_ORIGIN = "https://admin.opermand.test";
+    private static final String BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36";
     private static final String HEX48 = "a".repeat(48);
     private static final String HEX32 = "b".repeat(32);
     private static final String UUID_V4 = "11111111-2222-4333-8444-555555555555";
@@ -64,6 +73,15 @@ class AdminRoutesContractTest {
         "PUT ^/api/artifacts/([a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})/chunks/(0|[1-9][0-9]*)$"
     );
 
+    private static final Set<String> EXPECTED_OAUTH_CONTROL_ROUTES = Set.of(
+        "GET ^/api/oauth/control$",
+        "PUT ^/api/oauth/control/mode$",
+        "PUT ^/api/oauth/control/urls$",
+        "POST ^/api/oauth/control/revoke-all$",
+        "POST ^/api/oauth/control/pending-consents/clear$",
+        "POST ^/api/oauth/control/dcr-clients/cleanup$"
+    );
+
     private static final String MINIMAL_PROFILES_TOML = """
         [[profiles]]
         name = "stub_rw"
@@ -75,36 +93,16 @@ class AdminRoutesContractTest {
         readOnly = false
         """;
 
-    private record Reply(int status, String body) {
+    private record Reply(int status, HttpHeaders headers, String body) {
     }
 
     @Test
-    @DisplayName("verifies admin route registration, 14-route device scope, absent optional routes, and read-only GETs")
+    @DisplayName("verifies admin route registration, device scope, OAuth session/step-up contracts, absent optional routes, and read-only GETs")
     void verifiesAdminRoutesContractAndDeviceScope(@TempDir Path root) throws Exception {
         Path baselineFile = Path.of("..", "opermand-web", "src", "test", "resources", "contract", "http", "admin-routes.json").normalize();
         assertThat(baselineFile).exists();
         JsonNode routes = MAPPER.readTree(Files.readString(baselineFile, StandardCharsets.UTF_8));
-
-        // baseline parity check: exact 14 owner-or-device routes, approve/deny owner-only, 2 download-capability routes
-        Set<String> baselineDeviceOpen = new TreeSet<>();
-        Set<String> baselineCapability = new TreeSet<>();
-        for (JsonNode route : routes) {
-            String key = route.path("method").asString() + " " + route.path("pathPattern").asString();
-            String auth30 = route.path("auth30").asString();
-            if ("owner-or-device".equals(auth30)) {
-                baselineDeviceOpen.add(key);
-            } else if ("download-capability".equals(auth30)) {
-                baselineCapability.add(key);
-            }
-            if ("^/api/([a-f0-9]{48})/(approve|deny)$".equals(route.path("pathPattern").asString())) {
-                assertThat(auth30).isEqualTo("owner");
-            }
-        }
-        assertThat(baselineDeviceOpen).containsExactlyInAnyOrderElementsOf(EXPECTED_OWNER_OR_DEVICE);
-        assertThat(baselineCapability).containsExactlyInAnyOrder(
-            "GET ^/downloads/([a-f0-9]{48})/([a-f0-9]{32})$",
-            "HEAD ^/downloads/([a-f0-9]{48})/([a-f0-9]{32})$"
-        );
+        verifyBaselineContract(routes);
 
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), MINIMAL_PROFILES_TOML, StandardCharsets.UTF_8);
@@ -124,7 +122,7 @@ class AdminRoutesContractTest {
                 registeredPaths.addAll(info.getPatternValues());
             }
 
-            // core U6 admin paths are registered in the live admin child context
+            // core admin and OAuth paths are registered in the live admin child context
             assertThat(registeredPaths).contains(
                 "/api/session",
                 "/api/targets",
@@ -164,7 +162,24 @@ class AdminRoutesContractTest {
                 "/api/maintenance/release",
                 "/api/maintenance/preservation/capture",
                 "/api/maintenance/preservation/compare",
-                "/api/automation-metrics"
+                "/api/automation-metrics",
+                "/oauth/authorize",
+                "/api/oauth/consent/current",
+                "/api/oauth/clients",
+                "/api/oauth/clients/{clientId}",
+                "/api/oauth/clients/{clientId}/revoke",
+                "/api/oauth/connections",
+                "/api/oauth/connections/{familyId}/revoke",
+                "/api/oauth/keys",
+                "/api/oauth/keys/{keyId}/retire",
+                "/api/oauth/keys/{keyId}/force-retire",
+                "/api/oauth/policy",
+                "/api/oauth/control",
+                "/api/oauth/control/mode",
+                "/api/oauth/control/urls",
+                "/api/oauth/control/revoke-all",
+                "/api/oauth/control/pending-consents/clear",
+                "/api/oauth/control/dcr-clients/cleanup"
             );
 
             // legacy 2.x session routes are absent
@@ -179,7 +194,7 @@ class AdminRoutesContractTest {
             String deviceAuth = "Bearer " + issued.token();
             String ownerAuth = "Bearer " + ADMIN_TOKEN;
 
-            // & live HTTP 404 verification
+            // live HTTP 404 verification for absent legacy and optional routes
             assertThat(send(adminHttp, "POST", "/api/session/start", ownerAuth, "{}").status()).isEqualTo(404);
             assertThat(send(adminHttp, "POST", "/api/session/logout", ownerAuth, "{}").status()).isEqualTo(404);
             assertThat(send(adminHttp, "POST", "/api/desktop/open", ownerAuth, "{}").status()).isEqualTo(404);
@@ -187,7 +202,7 @@ class AdminRoutesContractTest {
             assertThat(send(adminHttp, "POST", "/api/environment", ownerAuth, "{}").status()).isEqualTo(404);
             assertThat(send(adminHttp, "POST", "/api/environment/restart", ownerAuth, "{}").status()).isEqualTo(404);
 
-            // all 14 owner-or-device routes pass security with device token (status is NOT 401/403)
+            // all owner-or-device routes pass security with device token (status is NOT 401/403)
             String[][] deviceAllowedCalls = {
                 {"GET", "/api/targets", null},
                 {"POST", "/api/files/uploads", "{}"},
@@ -212,7 +227,7 @@ class AdminRoutesContractTest {
                     .isNotIn(401, 403);
             }
 
-            // Owner-only routes MUST reject device token with 403 FORBIDDEN
+            // Owner-only routes (including every /api/oauth/** route) MUST reject device token with 403 FORBIDDEN
             String[][] ownerOnlyCalls = {
                 {"GET", "/api/pending", null},
                 {"GET", "/api/requests", null},
@@ -231,7 +246,26 @@ class AdminRoutesContractTest {
                 {"POST", "/api/command-policy/review", "{}"},
                 {"GET", "/api/automation-metrics", null},
                 {"GET", "/api/targets/manage", null},
-                {"POST", "/api/targets/manage", "{}"}
+                {"POST", "/api/targets/manage", "{}"},
+                {"GET", "/api/oauth/consent/current", null},
+                {"POST", "/api/oauth/consent/current", "{\"decision\":\"deny\",\"consentId\":\"c-1\"}"},
+                {"GET", "/api/oauth/clients", null},
+                {"POST", "/api/oauth/clients", "{\"clientName\":\"c\",\"redirectUris\":[\"http://127.0.0.1/cb\"]}"},
+                {"PUT", "/api/oauth/clients/client-1", "{\"clientName\":\"c\",\"redirectUris\":[\"http://127.0.0.1/cb\"]}"},
+                {"POST", "/api/oauth/clients/client-1/revoke", "{}"},
+                {"GET", "/api/oauth/connections", null},
+                {"POST", "/api/oauth/connections/family-1/revoke", "{}"},
+                {"GET", "/api/oauth/keys", null},
+                {"POST", "/api/oauth/keys/key-1/retire", "{}"},
+                {"POST", "/api/oauth/keys/key-1/force-retire", "{}"},
+                {"GET", "/api/oauth/policy", null},
+                {"PUT", "/api/oauth/policy", "{}"},
+                {"GET", "/api/oauth/control", null},
+                {"PUT", "/api/oauth/control/mode", "{\"mode\":\"OFF\"}"},
+                {"PUT", "/api/oauth/control/urls", "{\"publicUrl\":\"\",\"authorizationUrl\":\"\",\"adminMcpResourceUrl\":\"\"}"},
+                {"POST", "/api/oauth/control/revoke-all", "{\"reason\":\"test\"}"},
+                {"POST", "/api/oauth/control/pending-consents/clear", "{}"},
+                {"POST", "/api/oauth/control/dcr-clients/cleanup", "{}"}
             };
             for (String[] call : ownerOnlyCalls) {
                 Reply r = send(adminHttp, call[0], call[1], deviceAuth, call[2]);
@@ -263,33 +297,298 @@ class AdminRoutesContractTest {
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class)).isEqualTo(auditBefore);
             assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class)).isEqualTo(opsBefore);
 
+            verifyOAuthBrowserSessionContract(portal, adminHttp, ownerAuth, jdbc);
+
             // Verify AdminRouteMatchers is wired in admin context
             assertThat(portal.admin().getBean(AdminRouteMatchers.class)).isNotNull();
         }
     }
 
+    private static void verifyBaselineContract(JsonNode routes) {
+        Set<String> baselineDeviceOpen = new TreeSet<>();
+        Set<String> baselineCapability = new TreeSet<>();
+        Set<String> baselineOAuthControl = new TreeSet<>();
+        int baselineOAuthAdminCount = 0;
+        for (JsonNode route : routes) {
+            String method = route.path("method").asString();
+            String pathPattern = route.path("pathPattern").asString();
+            String key = method + " " + pathPattern;
+            String auth = route.path("auth").asString();
+            String auth30 = route.path("auth30").asString();
+            String requestShape = route.path("requestShape").asString();
+            String responseShape = route.path("responseShape").asString();
+            if ("owner-or-device".equals(auth30)) {
+                baselineDeviceOpen.add(key);
+            } else if ("download-capability".equals(auth30)) {
+                baselineCapability.add(key);
+            }
+            if ("^/api/([a-f0-9]{48})/(approve|deny)$".equals(pathPattern)) {
+                assertThat(auth30).isEqualTo("owner");
+            }
+            if (pathPattern.startsWith("^/api/oauth/")) {
+                baselineOAuthAdminCount++;
+                assertOAuthBaselineRoute(key, method, auth, auth30, requestShape, responseShape);
+                if (pathPattern.startsWith("^/api/oauth/control")) {
+                    baselineOAuthControl.add(key);
+                }
+            }
+        }
+        assertThat(baselineDeviceOpen).containsExactlyInAnyOrderElementsOf(EXPECTED_OWNER_OR_DEVICE);
+        assertThat(baselineCapability).containsExactlyInAnyOrder(
+            "GET ^/downloads/([a-f0-9]{48})/([a-f0-9]{32})$",
+            "HEAD ^/downloads/([a-f0-9]{48})/([a-f0-9]{32})$"
+        );
+        assertThat(baselineOAuthControl).containsExactlyInAnyOrderElementsOf(EXPECTED_OAUTH_CONTROL_ROUTES);
+        assertThat(baselineOAuthAdminCount).isEqualTo(19);
+    }
+
+    private static void assertOAuthBaselineRoute(
+        String key,
+        String method,
+        String auth,
+        String auth30,
+        String requestShape,
+        String responseShape
+    ) {
+        assertThat(auth30).as("OAuth admin route %s must be owner-only", key).isEqualTo("owner");
+        assertThat(auth).as("OAuth admin route %s must document browser OwnerSession-only auth", key).contains("OwnerSession");
+        if (!"GET".equals(method)) {
+            assertThat(auth)
+                .as("Mutating OAuth route %s must document CSRF, Origin, and fresh step-up", key)
+                .contains("X-CSRF-TOKEN")
+                .contains("Origin == adminOrigin")
+                .contains("fresh step-up");
+        }
+        if ("GET ^/api/oauth/consent/current$".equals(key)) {
+            assertThat(responseShape).contains("consentId?");
+        } else if ("POST ^/api/oauth/consent/current$".equals(key)) {
+            assertThat(requestShape).contains("consentId");
+            assertThat(responseShape).contains("redirectUrl?").contains("409").contains("OAUTH_CONSENT_CHANGED");
+        } else if ("PUT ^/api/oauth/policy$".equals(key)) {
+            assertThat(requestShape).contains("dcrRedirectHosts?");
+            assertThat(responseShape).contains("dcrRedirectHosts");
+        }
+    }
+
+    private static void verifyOAuthBrowserSessionContract(
+        PortalServerApplication.RunningPortal portal,
+        RestClient adminHttp,
+        String ownerAuth,
+        JdbcTemplate jdbc
+    ) {
+        // Browser OwnerSession-only enforcement: stateless owner Bearer token must be rejected with 403 FORBIDDEN
+        String[][] browserSessionOnlyOAuthCalls = {
+            {"GET", "/api/oauth/policy", null},
+            {"PUT", "/api/oauth/policy", "{}"},
+            {"GET", "/api/oauth/control", null},
+            {"PUT", "/api/oauth/control/mode", "{\"mode\":\"OFF\"}"},
+            {"PUT", "/api/oauth/control/urls", "{\"publicUrl\":\"\",\"authorizationUrl\":\"\",\"adminMcpResourceUrl\":\"\"}"},
+            {"POST", "/api/oauth/control/revoke-all", "{\"reason\":\"test\"}"},
+            {"POST", "/api/oauth/control/pending-consents/clear", "{}"},
+            {"POST", "/api/oauth/control/dcr-clients/cleanup", "{}"}
+        };
+        for (String[] call : browserSessionOnlyOAuthCalls) {
+            Reply r = sendJson(adminHttp, call[0], call[1], ownerAuth, call[2]);
+            assertThat(r.status())
+                .as("Owner Bearer token on browser-session-only route %s %s must be 403", call[0], call[1])
+                .isEqualTo(403);
+            assertThat(MAPPER.readTree(r.body()).path("code").asString()).isEqualTo("FORBIDDEN");
+        }
+
+        // Interactive browser OwnerSession checks: read-only GETs, Origin + CSRF + step-up on /api/oauth/** mutations
+        Map<String, String> cookies = loginBrowserSession(adminHttp);
+        Reply sessionReply = sendBrowser(adminHttp, "GET", "/api/session", cookies, null, null, null);
+        assertThat(sessionReply.status()).isEqualTo(200);
+        JsonNode sessionJson = MAPPER.readTree(sessionReply.body());
+        assertThat(sessionJson.path("authenticated").asBoolean()).isTrue();
+        String csrfToken = sessionJson.path("csrfToken").asString();
+        assertThat(csrfToken).isNotBlank();
+
+        long auditBeforeOAuthGets = jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class);
+        long opsBeforeOAuthGets = jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class);
+        assertThat(sendBrowser(adminHttp, "GET", "/api/oauth/control", cookies, null, null, null).status()).isEqualTo(200);
+        assertThat(sendBrowser(adminHttp, "GET", "/api/oauth/policy", cookies, null, null, null).status()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class)).isEqualTo(auditBeforeOAuthGets);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class)).isEqualTo(opsBeforeOAuthGets);
+
+        String[][] mutatingOAuthCalls = {
+            {"POST", "/api/oauth/consent/current", "{\"decision\":\"deny\",\"consentId\":\"c-1\"}"},
+            {"POST", "/api/oauth/clients", "{\"clientName\":\"c\",\"redirectUris\":[\"http://127.0.0.1/cb\"]}"},
+            {"PUT", "/api/oauth/clients/client-1", "{\"clientName\":\"c\",\"redirectUris\":[\"http://127.0.0.1/cb\"]}"},
+            {"POST", "/api/oauth/clients/client-1/revoke", "{}"},
+            {"POST", "/api/oauth/connections/family-1/revoke", "{}"},
+            {"POST", "/api/oauth/keys/key-1/retire", "{}"},
+            {"POST", "/api/oauth/keys/key-1/force-retire", "{}"},
+            {"PUT", "/api/oauth/policy", "{}"},
+            {"PUT", "/api/oauth/control/mode", "{\"mode\":\"OFF\"}"},
+            {"PUT", "/api/oauth/control/urls", "{\"publicUrl\":\"\",\"authorizationUrl\":\"\",\"adminMcpResourceUrl\":\"\"}"},
+            {"POST", "/api/oauth/control/revoke-all", "{\"reason\":\"test\"}"},
+            {"POST", "/api/oauth/control/pending-consents/clear", "{}"},
+            {"POST", "/api/oauth/control/dcr-clients/cleanup", "{}"}
+        };
+        for (String[] call : mutatingOAuthCalls) {
+            Reply missingOrigin = sendBrowser(adminHttp, call[0], call[1], cookies, null, csrfToken, call[2]);
+            assertThat(missingOrigin.status())
+                .as("Mutating OAuth route %s %s without Origin must be 403", call[0], call[1])
+                .isEqualTo(403);
+            assertThat(MAPPER.readTree(missingOrigin.body()).path("code").asString()).isEqualTo("ORIGIN_REJECTED");
+
+            Reply missingCsrf = sendBrowser(adminHttp, call[0], call[1], cookies, ADMIN_ORIGIN, null, call[2]);
+            assertThat(missingCsrf.status())
+                .as("Mutating OAuth route %s %s without CSRF token must be 403", call[0], call[1])
+                .isEqualTo(403);
+            assertThat(MAPPER.readTree(missingCsrf.body()).path("code").asString()).isEqualTo("CSRF_REJECTED");
+        }
+
+        // Stale step-up re-authentication must reject always-enabled mutating OAuth routes with 403 OWNER_REAUTH_REQUIRED
+        AdminSessionStore sessionStore = portal.admin().getBean(AdminSessionStore.class);
+        Instant now = portal.parent().getBean(Clock.class).instant();
+        List<AdminSessionFamily> liveFamilies = sessionStore.findLiveFamilies(now);
+        assertThat(liveFamilies).isNotEmpty();
+        for (AdminSessionFamily family : liveFamilies) {
+            sessionStore.updateAuthTime(family.familyId(), Instant.EPOCH, now);
+        }
+        String[][] stepUpOAuthCalls = {
+            {"PUT", "/api/oauth/policy", "{}"},
+            {"PUT", "/api/oauth/control/mode", "{\"mode\":\"OFF\"}"},
+            {"PUT", "/api/oauth/control/urls", "{\"publicUrl\":\"\",\"authorizationUrl\":\"\",\"adminMcpResourceUrl\":\"\"}"},
+            {"POST", "/api/oauth/control/revoke-all", "{\"reason\":\"test\"}"},
+            {"POST", "/api/oauth/control/pending-consents/clear", "{}"},
+            {"POST", "/api/oauth/control/dcr-clients/cleanup", "{}"}
+        };
+        for (String[] call : stepUpOAuthCalls) {
+            Reply staleStepUp = sendBrowser(adminHttp, call[0], call[1], cookies, ADMIN_ORIGIN, csrfToken, call[2]);
+            assertThat(staleStepUp.status())
+                .as("Mutating OAuth route %s %s with stale step-up must be 403", call[0], call[1])
+                .isEqualTo(403);
+            assertThat(MAPPER.readTree(staleStepUp.body()).path("code").asString()).isEqualTo("OWNER_REAUTH_REQUIRED");
+        }
+    }
+
     private static Reply send(RestClient client, String method, String path, String authorization, String body) {
+        return sendWithMediaType(client, method, path, authorization, MediaType.APPLICATION_OCTET_STREAM, body);
+    }
+
+    private static Reply sendJson(RestClient client, String method, String path, String authorization, String body) {
+        return sendWithMediaType(client, method, path, authorization, MediaType.APPLICATION_JSON, body);
+    }
+
+    private static Reply sendWithMediaType(
+        RestClient client,
+        String method,
+        String path,
+        String authorization,
+        MediaType putContentType,
+        String body
+    ) {
         if ("GET".equals(method)) {
             var req = client.get().uri(path);
             if (authorization != null) {
                 req = req.header(HttpHeaders.AUTHORIZATION, authorization);
             }
-            return req.exchange((r, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            return req.exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         }
         if ("PUT".equals(method)) {
-            var req = client.put().uri(path).contentType(MediaType.APPLICATION_OCTET_STREAM);
+            var req = client.put().uri(path).contentType(putContentType);
             if (authorization != null) {
                 req = req.header(HttpHeaders.AUTHORIZATION, authorization);
             }
             return req.body(body != null ? body.getBytes(StandardCharsets.UTF_8) : new byte[0])
-                .exchange((r, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+                .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
         }
         var req = client.post().uri(path).contentType(MediaType.APPLICATION_JSON);
         if (authorization != null) {
             req = req.header(HttpHeaders.AUTHORIZATION, authorization);
         }
         return req.body(body != null ? body : "{}")
-            .exchange((r, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+    }
+
+    private static Map<String, String> loginBrowserSession(RestClient client) {
+        Reply login = client.post().uri("/login/token")
+            .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+            .header(HttpHeaders.ORIGIN, ADMIN_ORIGIN)
+            .header(HttpHeaders.USER_AGENT, BROWSER_USER_AGENT)
+            .body("token=" + ADMIN_TOKEN)
+            .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+        assertThat(login.status()).isEqualTo(302);
+        Map<String, String> cookies = new LinkedHashMap<>();
+        absorbCookies(cookies, login.headers());
+        assertThat(cookies).containsKey(BrowserSessionAdapter.COOKIE_NAME);
+        return cookies;
+    }
+
+    private static Reply sendBrowser(
+        RestClient client,
+        String method,
+        String path,
+        Map<String, String> cookies,
+        String origin,
+        String csrfToken,
+        String body
+    ) {
+        String cookieHeader = cookies.entrySet().stream()
+            .map(e -> e.getKey() + "=" + e.getValue())
+            .collect(Collectors.joining("; "));
+        Reply reply;
+        if ("GET".equals(method)) {
+            var req = client.get().uri(path)
+                .header(HttpHeaders.USER_AGENT, BROWSER_USER_AGENT)
+                .header(HttpHeaders.COOKIE, cookieHeader);
+            if (origin != null) {
+                req = req.header(HttpHeaders.ORIGIN, origin);
+            }
+            reply = req.exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+        } else if ("PUT".equals(method)) {
+            var req = client.put().uri(path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.USER_AGENT, BROWSER_USER_AGENT)
+                .header(HttpHeaders.COOKIE, cookieHeader);
+            if (origin != null) {
+                req = req.header(HttpHeaders.ORIGIN, origin);
+            }
+            if (csrfToken != null) {
+                req = req.header(AdminSecurityConfiguration.CSRF_HEADER_NAME, csrfToken);
+            }
+            reply = req.body(body != null ? body : "{}")
+                .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+        } else {
+            var req = client.post().uri(path)
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.USER_AGENT, BROWSER_USER_AGENT)
+                .header(HttpHeaders.COOKIE, cookieHeader);
+            if (origin != null) {
+                req = req.header(HttpHeaders.ORIGIN, origin);
+            }
+            if (csrfToken != null) {
+                req = req.header(AdminSecurityConfiguration.CSRF_HEADER_NAME, csrfToken);
+            }
+            reply = req.body(body != null ? body : "{}")
+                .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+        }
+        absorbCookies(cookies, reply.headers());
+        return reply;
+    }
+
+    private static void absorbCookies(Map<String, String> cookies, HttpHeaders headers) {
+        List<String> setCookies = headers.get(HttpHeaders.SET_COOKIE);
+        if (setCookies == null) {
+            return;
+        }
+        for (String header : setCookies) {
+            int semi = header.indexOf(';');
+            String pair = semi > 0 ? header.substring(0, semi) : header;
+            int eq = pair.indexOf('=');
+            if (eq > 0) {
+                String name = pair.substring(0, eq).trim();
+                String value = pair.substring(eq + 1).trim();
+                if (value.isEmpty() || header.contains("Max-Age=0")) {
+                    cookies.remove(name);
+                } else {
+                    cookies.put(name, value);
+                }
+            }
+        }
     }
 
     private static Map<String, Object> baseProps(Path dataDir, Path profiles) {
