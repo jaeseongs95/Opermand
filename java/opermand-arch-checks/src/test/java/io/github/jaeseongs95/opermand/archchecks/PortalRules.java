@@ -40,6 +40,11 @@ final class PortalRules {
         "io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner"
     );
 
+    /** Classes that may use JDK FFM ({@code java.lang.foreign..}) or native library bindings (Windows Credential Manager key lookup). */
+    static final Set<String> NATIVE_ALLOWED = Set.of(
+        "io.github.jaeseongs95.opermand.server.keychain.WindowsCredReadKeychain"
+    );
+
     /** Static-only classes that may exist: a constant holder or a pure value calculation, each with its reason. Empty: nothing in the skeleton qualifies yet. */
     static final Set<String> UTILITY_ALLOWED = Set.of(
         "io.github.jaeseongs95.opermand.app.oauth.OAuthTokens",
@@ -166,6 +171,26 @@ final class PortalRules {
         return List.of(ArchRuleDefinition.noClasses().that(notIn(allowedClasses))
             .should().callCodeUnitWhere(call("starts an operating system process", PortalRules::startsProcess))
             .as("A-PROCESS: only the listed classes use ProcessBuilder or Runtime.exec (Principles 1.4, 2.2 category 6)"));
+    }
+
+    /** A-NATIVE: JDK FFM ({@code java.lang.foreign..}), JNA, {@code System/Runtime.load*}, and {@code native} methods are restricted to allowlisted classes. */
+    static List<ArchRule> nativeAccess(Set<String> allowedClasses) {
+        return List.of(
+            ArchRuleDefinition.noClasses().that(notIn(allowedClasses))
+                .should().dependOnClassesThat().resideInAnyPackage("java.lang.foreign..", "com.sun.jna..")
+                .as("A-NATIVE: only the listed classes use java.lang.foreign or com.sun.jna"),
+            ArchRuleDefinition.noClasses().that(notIn(allowedClasses))
+                .should().callCodeUnitWhere(call("loads a native library", c -> {
+                    String owner = c.getTargetOwner().getName();
+                    String name = c.getTarget().getName();
+                    return ("java.lang.System".equals(owner) || "java.lang.Runtime".equals(owner))
+                        && ("load".equals(name) || "loadLibrary".equals(name));
+                }))
+                .as("A-NATIVE: only the listed classes call System.load/loadLibrary or Runtime.load/loadLibrary"),
+            ArchRuleDefinition.noMethods().that().areDeclaredInClassesThat(notIn(allowedClasses))
+                .should().haveModifier(JavaModifier.NATIVE)
+                .as("A-NATIVE: only the listed classes declare native methods")
+        );
     }
 
     private static boolean startsProcess(JavaCall<?> call) {

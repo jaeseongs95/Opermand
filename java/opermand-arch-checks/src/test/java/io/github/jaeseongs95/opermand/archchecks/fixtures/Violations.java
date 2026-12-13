@@ -268,3 +268,13 @@ final class SetsAccessible {
         field.setAccessible(true);
     }
 }
+
+final class UsesFfm {
+    Object run() {
+        return java.lang.foreign.Arena.ofConfined();
+    }
+}
+
+final class DeclaresNativeMethod {
+    native void callNative();
+}

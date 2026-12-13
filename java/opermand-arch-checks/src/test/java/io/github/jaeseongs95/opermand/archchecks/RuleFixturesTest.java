@@ -340,10 +340,10 @@ class RuleFixturesTest {
         assertThat(PRODUCT_TABLE.mayUse().get("web")).doesNotContain("store", "ssh", "desktop");
         // Build files: a project dependency in the wrong direction, Lombok, add-opens and enable-preview are found; the allowed direction is not.
         Path wrong = directory.resolve("wrong.gradle.kts");
-        Files.writeString(wrong, "dependencies { api(project(\":opermand-app\")) ; compileOnly(\"org.projectlombok:lombok\") }\ntasks { jvmArgs(\"--add-opens=a/b=ALL-UNNAMED\", \"--enable-preview\") }\n");
+        Files.writeString(wrong, "val os = System.getProperty(\"os.name\")\ndependencies { api(project(\":opermand-app\")) ; compileOnly(\"org.projectlombok:lombok\") }\ntasks { jvmArgs(\"--add-opens=a/b=ALL-UNNAMED\", \"--enable-preview\") }\n");
         SourceRules sources = new SourceRules(PRODUCT_TABLE);
         assertThat(sources.scanBuildFile(wrong, "domain")).extracting(SourceRules.Violation::rule)
-            .containsExactlyInAnyOrder("A-DIR", "A-LOMBOK", "A-REFLECT", "A-REFLECT");
+            .containsExactlyInAnyOrder("A-OS", "A-DIR", "A-LOMBOK", "A-REFLECT", "A-REFLECT");
         Path right = directory.resolve("right.gradle.kts");
         Files.writeString(right, "dependencies { api(project(\":opermand-domain\")) }\n");
         assertThat(sources.scanBuildFile(right, "app")).isEmpty();
@@ -356,8 +356,51 @@ class RuleFixturesTest {
         Files.writeString(source.resolve("Target.java"), "package p;\nclass Target { enum TargetOs { LINUX } TargetOs os; String n() { return os.name(); } }\n");
         Files.writeString(source.resolve("Swallow.java"), "package p;\nclass Swallow { void f() { try { Thread.yield(); } catch (RuntimeException e) { } } }\n");
         Files.writeString(source.resolve("SwallowComment.java"), "package p;\nclass SwallowComment { void f() { try { Thread.yield(); } catch (RuntimeException e) { // ignored\n } } }\n");
+        Path testSource = directory.resolve("opermand-x/src/test/java/p");
+        Files.createDirectories(testSource);
+        Files.writeString(testSource.resolve("TestOsSniff.java"), "package p;\nclass TestOsSniff { String a = \"os.arch\"; }\n");
+        Files.writeString(testSource.resolve("TestEnabledOnOs.java"), "package p;\n@EnabledOnOs(OS.WINDOWS)\nclass TestEnabledOnOs { }\n");
+        Files.writeString(testSource.resolve("TestCleanFsUtils.java"), "package p;\nimport org.springframework.util.FileSystemUtils;\nclass TestCleanFsUtils { }\n");
         assertThat(sources.scanSources(directory.resolve("opermand-x"))).extracting(SourceRules.Violation::rule)
-            .containsExactlyInAnyOrder("A-OS", "A-LOMBOK", "A-SWALLOWED-CATCH", "A-SWALLOWED-CATCH");
+            .containsExactlyInAnyOrder("A-OS", "A-OS", "A-OS", "A-LOMBOK", "A-SWALLOWED-CATCH", "A-SWALLOWED-CATCH");
+    }
+
+    @Test
+    void a_native_flagsUnlistedFfmNativeLoadAndNativeMethodsWhileSparingAllowlist(@TempDir Path tempDir) throws IOException {
+        assertFlagsAndSparesCleanClasses(PortalRules.nativeAccess(Set.of()), "UsesFfm", "DeclaresNativeMethod");
+        String allowedFfm = "io.github.jaeseongs95.opermand.archchecks.fixtures.UsesFfm";
+        assertThat(flagged(PortalRules.nativeAccess(Set.of(allowedFfm))))
+            .contains("DeclaresNativeMethod")
+            .doesNotContain("UsesFfm");
+
+        // Synthesize bytecode calling System.loadLibrary(String) via standard JDK ClassFile API (avoids JEP 472 restricted compiler warning in test sources)
+        String syntheticClassName = "io.github.jaeseongs95.opermand.archchecks.fixtures.SyntheticNativeLoader";
+        byte[] bytes = java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(syntheticClassName),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_FINAL)
+                .withMethodBody(
+                    "run",
+                    java.lang.constant.MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_void),
+                    java.lang.classfile.ClassFile.ACC_STATIC,
+                    code -> code
+                        .ldc("fake_native")
+                        .invokestatic(
+                            java.lang.constant.ClassDesc.of("java.lang.System"),
+                            "loadLibrary",
+                            java.lang.constant.MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_void, java.lang.constant.ConstantDescs.CD_String)
+                        )
+                        .return_()
+                )
+        );
+        Path classFile = tempDir.resolve("SyntheticNativeLoader.class");
+        Files.write(classFile, bytes);
+        var syntheticClasses = new com.tngtech.archunit.core.importer.ClassFileImporter().importPath(classFile);
+        boolean flaggedUnlisted = PortalRules.nativeAccess(Set.of()).stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(syntheticClasses).hasViolation());
+        assertThat(flaggedUnlisted).isTrue();
+        boolean flaggedAllowlisted = PortalRules.nativeAccess(Set.of(syntheticClassName)).stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(syntheticClasses).hasViolation());
+        assertThat(flaggedAllowlisted).isFalse();
     }
 
     private void assertFlags(List<ArchRule> rules, String... expected) {
