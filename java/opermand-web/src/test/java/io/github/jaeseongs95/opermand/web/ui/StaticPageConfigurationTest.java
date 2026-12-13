@@ -38,7 +38,6 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
-import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog;
@@ -300,7 +299,13 @@ class StaticPageConfigurationTest {
         assertThat(updatesJs).contains("/api/version").contains("/api/version/update");
         assertThat(sessionsJs).contains("/api/session/policy").contains("/api/session/revoke").contains("/api/session/revoke-all");
         assertThat(oauthJs).contains("/api/oauth/policy").contains("/api/oauth/control").contains("/api/oauth/clients");
-        assertThat(stylesCss).contains(".banner.saturated").contains(".alert.warn");
+        assertThat(stylesCss)
+            .contains(".banner.saturated")
+            .contains(".alert.warn")
+            .contains(".field-label")
+            .contains(".data-table")
+            .contains(".kv-list")
+            .contains(".cell-action-multi");
 
         CardResource card = new CardResource();
         assertThat(card.uri()).matches("^ui://opermand/card-[a-f0-9]{64}\\.html$");

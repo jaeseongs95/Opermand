@@ -10,6 +10,7 @@ import java.net.http.HttpResponse;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -344,7 +345,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 return null;
             }
             return parseCodeSourceSpec(source.getLocation().toString());
-        } catch (RuntimeException ex) {
+        } catch (SecurityException ex) {
             LOG.debug("Could not resolve running JAR location from CodeSource: {}", ex.getMessage());
             return null;
         }
@@ -377,7 +378,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 return pathIfJar(direct);
             }
             return null;
-        } catch (RuntimeException ex) {
+        } catch (IllegalArgumentException | FileSystemNotFoundException | SecurityException ex) {
             return null;
         }
     }
