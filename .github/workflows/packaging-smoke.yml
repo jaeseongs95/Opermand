@@ -38,7 +38,9 @@ jobs:
         with:
           node-version-file: '.nvmrc'
       - name: Run release tooling and workflow hardening tests
-        run: node --test packaging/release/*.test.mjs
+        run: |
+          node --check packaging/release/assemble-release-notes.mjs
+          node --test packaging/release/*.test.mjs
 
   deb-smoke:
     name: Debian package build & lifecycle smoke

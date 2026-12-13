@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: 'Publish GitHub Release for java/gradle.properties version from main (or existing v* tag); leave unchecked for dry-run verify & build'
+        description: 'Publish GitHub Release for java/gradle.properties version from main; leave unchecked for dry-run verify & build'
         required: false
         type: boolean
         default: false
@@ -32,6 +32,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -42,10 +43,13 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           GITHUB_REF_FULL: ${{ github.ref }}
           GITHUB_REF_NAME: ${{ github.ref_name }}
+          GITHUB_SHA_FULL: ${{ github.sha }}
           GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           INPUT_PUBLISH: ${{ inputs.publish_release }}
         run: |
           set -euo pipefail
+          node --check packaging/release/assemble-release-notes.mjs
           node --test packaging/release/*.test.mjs
 
           PROJECT_VERSION=$(sed -n 's/^version=//p' java/gradle.properties | head -n 1 | tr -d '\r')
@@ -55,29 +59,36 @@ jobs:
           fi
           EXPECTED_TAG="v$PROJECT_VERSION"
 
-          SHOULD_PUBLISH="false"
-          RELEASE_TAG="$EXPECTED_TAG"
-          case "$GITHUB_REF_FULL" in
-            refs/tags/v*)
-              if [ "$GITHUB_REF_NAME" != "$EXPECTED_TAG" ]; then
-                echo "Tag $GITHUB_REF_NAME does not match java/gradle.properties version $PROJECT_VERSION" >&2
-                exit 1
+          IS_ON_MAIN="false"
+          if [ "$EVENT_NAME" = "push" ]; then
+            if git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null; then
+              if git merge-base --is-ancestor "$GITHUB_SHA_FULL" refs/remotes/origin/main; then
+                IS_ON_MAIN="true"
               fi
-              SHOULD_PUBLISH="true"
-              RELEASE_TAG="$GITHUB_REF_NAME"
-              ;;
-            *)
-              if [ "$EVENT_NAME" = "workflow_dispatch" ] && [ "$INPUT_PUBLISH" = "true" ]; then
-                if [ "$GITHUB_REF_FULL" != "refs/heads/main" ]; then
-                  echo "Publishing a release via workflow_dispatch is allowed only on refs/heads/main or a v* tag (got: $GITHUB_REF_FULL)" >&2
-                  exit 1
-                fi
-                SHOULD_PUBLISH="true"
+            else
+              COMPARE_STATUS=$(gh api "repos/${GH_REPO}/compare/main...${GITHUB_SHA_FULL}" --jq '.status' 2>/dev/null || echo "")
+              if [ "$COMPARE_STATUS" = "identical" ] || [ "$COMPARE_STATUS" = "behind" ]; then
+                IS_ON_MAIN="true"
               fi
-              ;;
-          esac
+            fi
+          fi
 
-          if [ "$SHOULD_PUBLISH" = "true" ] || { [ -f "docs/releases/${RELEASE_TAG}.md" ] && [ -f "docs/releases/${RELEASE_TAG}.ko.md" ]; }; then
+          INPUT_PUBLISH_NORM="false"
+          if [ "$INPUT_PUBLISH" = "true" ]; then
+            INPUT_PUBLISH_NORM="true"
+          fi
+
+          GATE_OUT=$(node packaging/release/assemble-release-notes.mjs --check-gate \
+            --event "$EVENT_NAME" \
+            --ref "$GITHUB_REF_FULL" \
+            --ref-name "$GITHUB_REF_NAME" \
+            --expected-tag "$EXPECTED_TAG" \
+            --input-publish "$INPUT_PUBLISH_NORM" \
+            --is-on-main "$IS_ON_MAIN")
+          SHOULD_PUBLISH=$(printf '%s\n' "$GATE_OUT" | sed -n 's/^should_publish=//p')
+          RELEASE_TAG=$(printf '%s\n' "$GATE_OUT" | sed -n 's/^release_tag=//p')
+
+          if [ "$SHOULD_PUBLISH" = "true" ] || [ -f "docs/releases/${RELEASE_TAG}.md" ] || [ -f "docs/releases/${RELEASE_TAG}.ko.md" ]; then
             CHECK_OUT="${RUNNER_TEMP}/release-notes-verify.md"
             node packaging/release/assemble-release-notes.mjs --tag "$RELEASE_TAG" --repo "$GH_REPO" --out "$CHECK_OUT"
             rm -f "$CHECK_OUT"
