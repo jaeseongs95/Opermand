@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Hardened Linux installation script for Opermand 3.x.
+# Hardened Linux installation script for Opermand.
 # Creates the unprivileged system account, private storage directories (0700),
 # private environment file (0600), and systemd unit, verifying the JAR checksum
 # when provided.

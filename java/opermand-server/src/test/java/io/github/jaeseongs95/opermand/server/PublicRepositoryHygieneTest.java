@@ -23,16 +23,25 @@ import org.junit.jupiter.api.Test;
 class PublicRepositoryHygieneTest {
 
     private static final Pattern INTERNAL_PREFIX_TOKEN = Pattern.compile("\\bags[-_]", Pattern.CASE_INSENSITIVE);
-    private static final Pattern INTERNAL_PHASE_TOKEN = Pattern.compile("\\b(?:B8[a-z]|Wave\\s+\\d+)\\b");
-    private static final Pattern INTERNAL_LEDGER_OR_AUDIT_TOKEN = Pattern.compile(
-        "\\b(?:SSH_" + "PORTAL(?:-[A-Z]+-\\d+)?|ADR-\\d{4}|VER-\\d{4}|SEC-\\d{2,4}|[IST]-\\d{4})\\b"
+    private static final Pattern INTERNAL_PHASE_TOKEN = Pattern.compile(
+        "(?i:(?:^|[^a-z0-9])b8[a-z](?:_[a-z0-9]+)?(?=$|[^a-z0-9]))"
+            + "|(?i:(?:^|[^a-z0-9])wave\\s*\\d+(?=$|[^a-z0-9]))"
+            + "|(?<=[a-z])Wave\\d+(?=$|[^a-z0-9]|[A-Z])"
+            + "|\\bR(?:[89]|1\\d)\\b"
     );
-    private static final Pattern INTERNAL_SONAR_RULE_TOKEN = Pattern.compile("\\b(?:java|javascript|python|kotlin):S\\d{3,4}\\b");
+    private static final Pattern INTERNAL_LEDGER_OR_AUDIT_TOKEN = Pattern.compile(
+        "\\b(?:SSH_" + "PORTAL(?:-[A-Z]+-\\d+)?|ADR-\\d{4}|VER-\\d{4}|[ISTCD]-\\d{4})\\b"
+            + "|(?i:(?:^|[^a-z0-9])sec-?\\d{2,4}(?=$|[^a-z0-9]))"
+    );
+    private static final Pattern INTERNAL_SONAR_RULE_TOKEN = Pattern.compile(
+        "\\b(?:java|javascript|typescript|python|kotlin|xml|docker|sh|c|cpp|Web):S\\d{3,4}\\b"
+    );
     private static final Pattern PRIVATE_ENVIRONMENT_TOKEN = Pattern.compile(
-        "(?:(?i)\\b(?:sonar|ledger(?:-[a-z0-9]+)?)\\.[a-z0-9-]+\\.dev\\b"
+        "\\b(?:sonar|ledger(?:-[a-z0-9]+)?)\\.[a-z0-9-]+\\.dev\\b"
             + "|\\b(?:test|prod)_server_" + "mcp\\b"
-            + "|(?i)\\bd:[/\\\\]+gemini\\b"
-            + "|(?i)\\b[a-z]:[/\\\\]+users[/\\\\]+(?!operator\\b|user\\b|x\\b|alice\\b|bob\\b|example\\b|admin\\b|your-?user\\b)[a-z0-9._-]{4,}\\b)"
+            + "|\\bd:[/\\\\]+gemini\\b"
+            + "|\\b[a-z]:[/\\\\]+users[/\\\\]+(?!operator\\b|user\\b|x\\b|alice\\b|bob\\b|example\\b|admin\\b|your-?user\\b)[a-z0-9._-]{4,}\\b",
+        Pattern.CASE_INSENSITIVE
     );
     private static final Pattern ISO_DATE_PATTERN = Pattern.compile("\\b20\\d{2}-\\d{2}-\\d{2}\\b");
     private static final List<String> ROOT_MARKDOWN_FILES = List.of(
@@ -43,7 +52,19 @@ class PublicRepositoryHygieneTest {
         "CONTRIBUTING.md",
         "CONTRIBUTING.ko.md",
         "SECURITY.md",
-        "SECURITY.ko.md"
+        "SECURITY.ko.md",
+        "GOVERNANCE.md",
+        "GOVERNANCE.ko.md",
+        "ADDITIONAL-TERMS.en.md",
+        "ADDITIONAL-TERMS.ko.md"
+    );
+    private static final Set<String> EXTENSIONLESS_TEXT_FILES = Set.of(
+        "Dockerfile",
+        "control",
+        "postinst",
+        "prerm",
+        "postrm",
+        "gradlew"
     );
 
     @Test
@@ -73,7 +94,7 @@ class PublicRepositoryHygieneTest {
             }
         }
 
-        for (String relativeDir : List.of("java", "docs", "packaging", "native")) {
+        for (String relativeDir : List.of("java", "docs", "packaging", "native", "docker")) {
             Path root = repoRoot.resolve(relativeDir);
             if (!Files.isDirectory(root)) {
                 continue;
@@ -139,49 +160,22 @@ class PublicRepositoryHygieneTest {
             assertThat(readme).as("%s stale /health example", readmeName).doesNotContain("{\"status\":\"ok\"}");
         }
 
-        for (String relNote : List.of(
-            "docs/releases/v3.4.0.md",
-            "docs/releases/v3.4.0.ko.md",
-            "docs/releases/v3.4.1.md",
-            "docs/releases/v3.4.1.ko.md",
-            "docs/releases/v3.4.2.md",
-            "docs/releases/v3.4.2.ko.md",
-            "docs/releases/v3.4.3.md",
-            "docs/releases/v3.4.3.ko.md",
-            "docs/releases/v3.5.0.md",
-            "docs/releases/v3.5.0.ko.md",
-            "docs/releases/v4.0.0.md",
-            "docs/releases/v4.0.0.ko.md",
-            "docs/releases/v4.0.1.md",
-            "docs/releases/v4.0.1.ko.md",
-            "docs/releases/v4.1.0.md",
-            "docs/releases/v4.1.0.ko.md",
-            "docs/releases/v4.2.0.md",
-            "docs/releases/v4.2.0.ko.md",
-            "docs/releases/v4.2.1.md",
-            "docs/releases/v4.2.1.ko.md",
-            "docs/releases/v4.2.2.md",
-            "docs/releases/v4.2.2.ko.md",
-            "docs/releases/v4.3.0.md",
-            "docs/releases/v4.3.0.ko.md",
-            "docs/releases/v4.3.1.md",
-            "docs/releases/v4.3.1.ko.md",
-            "docs/releases/v4.3.2.md",
-            "docs/releases/v4.3.2.ko.md",
-            "docs/releases/v4.3.3.md",
-            "docs/releases/v4.3.3.ko.md",
-            "docs/releases/v4.3.4.md",
-            "docs/releases/v4.3.4.ko.md",
-            "docs/releases/v4.4.0.md",
-            "docs/releases/v4.4.0.ko.md",
-            "docs/releases/v4.5.0.md",
-            "docs/releases/v4.5.0.ko.md",
-            "docs/releases/v4.5.1.md",
-            "docs/releases/v4.5.1.ko.md",
-            "docs/releases/v4.5.2.md",
-            "docs/releases/v4.5.2.ko.md"
-        )) {
-            String text = Files.readString(repoRoot.resolve(relNote), StandardCharsets.UTF_8);
+        Path releasesDir = repoRoot.resolve("docs").resolve("releases");
+        List<Path> releaseNotes;
+        try (Stream<Path> list = Files.list(releasesDir)) {
+            releaseNotes = list
+                .filter(Files::isRegularFile)
+                .filter(p -> {
+                    String name = p.getFileName().toString();
+                    return name.startsWith("v") && name.endsWith(".md");
+                })
+                .sorted()
+                .toList();
+        }
+        assertThat(releaseNotes).as("release notes under docs/releases").isNotEmpty();
+        for (Path relNotePath : releaseNotes) {
+            String relNote = repoRoot.relativize(relNotePath).toString().replace('\\', '/');
+            String text = Files.readString(relNotePath, StandardCharsets.UTF_8);
             assertThat(ISO_DATE_PATTERN.matcher(text).find()).as("%s ISO date", relNote).isTrue();
             assertThat(text).as("%s invalid schema range", relNote).doesNotContain("V30").doesNotContain("V31");
         }
@@ -197,20 +191,45 @@ class PublicRepositoryHygieneTest {
     @Test
     @DisplayName("hygiene patterns catch internal ledger, ADR, Sonar rule, and private environment tokens while sparing benign text")
     void internalIdentifierPatternsMatchExpectedTokensAndSpareBenignText() {
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("round " + "R" + "8 review").find()).isTrue();
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("round " + "R" + "15 gate").find()).isTrue();
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("phase " + "Wave" + "2 fix").find()).isTrue();
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("binds" + "Wave" + "2SecurityKeys").find()).isTrue();
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("mem:" + "b8" + "d_cov_1").find()).isTrue();
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("local vars r8 and r12 and R2D2 and 0xb8a1").find()).isFalse();
+
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "ADR" + "-0014").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "I" + "-0581").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "T" + "-0070").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "S" + "-0010").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "C" + "-0012").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "D" + "-0005").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "VER" + "-0042").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "SEC" + "-12").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "sec" + "01-op").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("prefix_" + "sec" + "01_off").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("SSH_" + "PORTAL-" + "I" + "-0581").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("cases S-01 .. S-10 and SHA-256 and RFC-9728").find()).isFalse();
 
         assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "java" + ":S3776").find()).isTrue();
         assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "javascript" + ":S1234").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "typescript" + ":S1234").find()).isTrue();
         assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "python" + ":S123").find()).isTrue();
         assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "kotlin" + ":S6518").find()).isTrue();
-        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("java:25").find()).isFalse();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "xml" + ":S1234").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "docker" + ":S6504").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "sh" + ":S7679").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "c" + ":S123").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "cpp" + ":S123").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "Web" + ":S1234").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("java:25 and docker:1").find()).isFalse();
+
+        assertThat(isTextFile(Path.of("docker/Dockerfile.java"))).isTrue();
+        assertThat(isTextFile(Path.of("native/freerdp-input/Dockerfile"))).isTrue();
+        assertThat(isTextFile(Path.of("packaging/debian/control"))).isTrue();
+        assertThat(isTextFile(Path.of("packaging/debian/postinst"))).isTrue();
+        assertThat(isTextFile(Path.of("java/gradle/verification-metadata.xml"))).isTrue();
+        assertThat(isTextFile(Path.of("java/gradle/wrapper/gradle-wrapper.jar"))).isFalse();
 
         assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://" + "sonar.private.dev").find()).isTrue();
         assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://" + "ledger-mcp.private.dev").find()).isTrue();
@@ -244,6 +263,9 @@ class PublicRepositoryHygieneTest {
 
     private static boolean isTextFile(Path file) {
         String name = file.getFileName().toString();
+        if (EXTENSIONLESS_TEXT_FILES.contains(name) || name.startsWith("Dockerfile.")) {
+            return true;
+        }
         return name.endsWith(".java")
             || name.endsWith(".md")
             || name.endsWith(".js")
@@ -259,6 +281,16 @@ class PublicRepositoryHygieneTest {
             || name.endsWith(".service")
             || name.endsWith(".sql")
             || name.endsWith(".json")
+            || name.endsWith(".xml")
+            || name.endsWith(".toml")
+            || name.endsWith(".html")
+            || name.endsWith(".css")
+            || name.endsWith(".txt")
+            || name.endsWith(".tsv")
+            || name.endsWith(".conf")
+            || name.endsWith(".env")
+            || name.endsWith(".example")
+            || name.endsWith(".gradle")
             || name.endsWith(".yml")
             || name.endsWith(".yaml")
             || name.endsWith(".kts")

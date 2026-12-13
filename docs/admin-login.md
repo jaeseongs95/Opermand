@@ -2,7 +2,7 @@
 
 **English** | [한국어](admin-login.ko.md) · [README](../README.md)
 
-Token authentication (`BRIDGE_ADMIN_AUTH_MODE=token`) remains the default. Optional `oidc` mode (`BRIDGE_ADMIN_AUTH_MODE=oidc`) verifies a signed OIDC ID token and binds the administrator browser session to a single verified owner subject (`sub`). Opermand 3.0.0 supports **token** and **OIDC** administrator authentication only; legacy `access` mode, `/api/session/start`, and approval passkeys are removed.
+Token authentication (`BRIDGE_ADMIN_AUTH_MODE=token`) remains the default. Optional `oidc` mode (`BRIDGE_ADMIN_AUTH_MODE=oidc`) verifies a signed OIDC ID token and binds the administrator browser session to a single verified owner subject (`sub`). Opermand supports **token** and **OIDC** administrator authentication only; legacy `access` mode, `/api/session/start`, and approval passkeys were removed in 3.0.0.
 
 ## Authentication modes
 

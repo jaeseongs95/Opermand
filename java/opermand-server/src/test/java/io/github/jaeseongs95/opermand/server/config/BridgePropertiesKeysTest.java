@@ -50,7 +50,7 @@ class BridgePropertiesKeysTest {
 
     @Test
     @DisplayName("binds viewer/operator tokens, step-up window seconds, and per-agent MCP tokens cleanly")
-    void bindsWave2SecurityKeysAndRejectsInvalidValues() {
+    void bindsRbacAndAgentTokenKeysAndRejectsInvalidValues() {
         BridgeProperties props = bind(Map.of(
             "BRIDGE_MCP_TOKEN", "mcp-primary-secret-token-1",
             "BRIDGE_ADMIN_TOKEN", "admin-owner-secret-token-1",
