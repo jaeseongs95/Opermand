@@ -30,12 +30,12 @@ import io.github.jaeseongs95.opermand.app.remote.RemoteForwarder;
 import io.github.jaeseongs95.opermand.app.remote.TransferFailureCause;
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureClassifier;
-import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureException;
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFrame;
 import io.github.jaeseongs95.opermand.desktop.model.RfbClientPort;
 import io.github.jaeseongs95.opermand.desktop.preflight.X11PreflightCheck;
 import io.github.jaeseongs95.opermand.desktop.session.DesktopRuntimeSettings;
 import io.github.jaeseongs95.opermand.desktop.session.DesktopSessionCoordinator;
+import io.github.jaeseongs95.opermand.desktop.session.DesktopSessionState;
 import io.github.jaeseongs95.opermand.desktop.tunnel.OwnedForwardRegistry;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopActions;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopReadiness;
@@ -122,7 +122,8 @@ class DesktopAdminHandlerTest {
         DesktopActionOutcome opened = handler.handle("open", jsonMapper.readTree(openJson), "admin:1");
         assertThat(opened.action()).isEqualTo("open");
         assertThat(opened.epoch()).isEqualTo(1L);
-        assertThat(opened.state()).isEqualTo("open");
+        assertThat(opened.state()).isEqualTo(DesktopSessionState.OPEN);
+        assertThat(opened.state().wire()).isEqualTo("open");
 
         String sessionJson = "{\"sessionId\":\"" + opened.sessionId() + "\",\"epoch\":1}";
         DesktopActionOutcome status = handler.handle("status", jsonMapper.readTree(sessionJson), "admin:1");
@@ -185,7 +186,8 @@ class DesktopAdminHandlerTest {
         assertThat(jsonMapper.readTree(auth.detail()).get("sequence").asLong()).isEqualTo(3L);
 
         DesktopActionOutcome closed = handler.handle("close", jsonMapper.readTree(sessionJson), "admin:1");
-        assertThat(closed.state()).isEqualTo("closed");
+        assertThat(closed.state()).isEqualTo(DesktopSessionState.CLOSED);
+        assertThat(closed.state().wire()).isEqualTo("closed");
         JsonNode closeDetail = jsonMapper.readTree(closed.detail());
         assertThat(closeDetail.get("teardownStatus").asString()).isEqualTo("clean");
         assertThat(closeDetail.get("closedForwards").asInt()).isEqualTo(1);

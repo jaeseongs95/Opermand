@@ -30,7 +30,7 @@ public class DesktopWebBridgeConfiguration {
                 out.action(),
                 out.sessionId(),
                 out.epoch(),
-                out.state(),
+                out.state().wire(),
                 out.targetId(),
                 out.targetRevision(),
                 out.expiresAt(),

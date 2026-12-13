@@ -7,6 +7,8 @@ import java.util.Objects;
  */
 public record InputReceipt(String sessionId, long sequence, String requestKey, String state) {
 
+    public static final String SENT = "sent";
+
     public InputReceipt {
         Objects.requireNonNull(sessionId, "sessionId");
         Objects.requireNonNull(requestKey, "requestKey");

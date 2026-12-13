@@ -76,8 +76,10 @@ final class DesktopLeaseSynchronizer {
     void closeQuietly(String sessionId, long epoch) {
         try {
             leaseService.close(sessionId, epoch);
+        } catch (RequestRefusedException ex) {
+            LOG.debug("Lease close during cleanup for session {} refused ({}): {}", sessionId, ex.code(), ex.getMessage());
         } catch (RuntimeException ex) {
-            LOG.debug("Lease close during cleanup for session {} yielded {}", sessionId, ex.getMessage());
+            LOG.warn("Unexpected failure persisting lease close for session {} (epoch={})", sessionId, epoch, ex);
         }
     }
 
@@ -85,7 +87,7 @@ final class DesktopLeaseSynchronizer {
         try {
             leaseService.expireIfOpen(sessionId);
         } catch (RuntimeException ex) {
-            LOG.debug("Lease expire during cleanup for session {} yielded {}", sessionId, ex.getMessage());
+            LOG.warn("Unexpected failure persisting lease expiration for session {}", sessionId, ex);
         }
     }
 
@@ -149,7 +151,7 @@ final class DesktopLeaseSynchronizer {
             new DesktopSessionSnapshot(
                 closed.sessionId(),
                 closed.epoch(),
-                "closed",
+                DesktopSessionState.CLOSED,
                 closed.targetId().value(),
                 closed.targetRevision().hex(),
                 closed.expiresAt().toEpochMilli(),

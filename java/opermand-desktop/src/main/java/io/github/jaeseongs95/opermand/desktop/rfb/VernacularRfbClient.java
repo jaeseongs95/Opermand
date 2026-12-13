@@ -545,7 +545,8 @@ final class VernacularRfbClient implements RfbClientPort {
     }
 
     private DesktopFailure mapVncException(VncException ex, boolean duringStartup) {
-        if (ex.getCause() instanceof GuardedRfbSocket.RfbGuardException guarded) {
+        Throwable cause = ex.getCause();
+        if (cause instanceof GuardedRfbSocket.RfbGuardException guarded) {
             return guarded.failure();
         }
         if (ex instanceof UnsupportedProtocolVersionException) {
@@ -565,10 +566,6 @@ final class VernacularRfbClient implements RfbClientPort {
         }
         if (ex instanceof InvalidMessageException) {
             return classifier.classify(DesktopErrorCode.DESKTOP_INVALID_FRAME, false, ExecutionAttempt.UNKNOWN, "");
-        }
-        Throwable cause = ex.getCause();
-        if (cause instanceof GuardedRfbSocket.RfbGuardException guarded) {
-            return guarded.failure();
         }
         if (cause instanceof SocketTimeoutException) {
             return duringStartup ? classifier.startTimeout() : classifier.operationTimeout();

@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.desktop.session;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
@@ -25,9 +24,14 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseBackend;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseRecord;
@@ -35,7 +39,6 @@ import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseService;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseState;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseStore;
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
-import io.github.jaeseongs95.opermand.app.remote.CancelToken;
 import io.github.jaeseongs95.opermand.app.remote.ForwardHandle;
 import io.github.jaeseongs95.opermand.app.remote.ForwardOpenResult;
 import io.github.jaeseongs95.opermand.app.remote.RemoteForwarder;
@@ -129,7 +132,7 @@ class DesktopSessionCoordinatorTest {
 
         RequestKey openKey = new RequestKey("op-open-000000000001");
         DesktopSessionSnapshot opened = coordinator.open(OWNER_1, rfbTarget.target().id(), rfbTarget.revision(), openKey);
-        assertThat(opened.state()).isEqualTo("open");
+        assertThat(opened.state()).isEqualTo(DesktopSessionState.OPEN);
         assertThat(opened.epoch()).isEqualTo(1L);
         assertThat(coordinator.activeSessionCount()).isEqualTo(1);
 
@@ -265,7 +268,7 @@ class DesktopSessionCoordinatorTest {
         );
         DesktopSessionSnapshot snap = xvncCoordinator.open(OWNER_1, xvncTarget.target().id(), xvncTarget.revision(),
             new RequestKey("op-xvnc-ok-000000001"));
-        assertThat(snap.state()).isEqualTo("open");
+        assertThat(snap.state()).isEqualTo(DesktopSessionState.OPEN);
         assertThat(forwardCalls.get()).isEqualTo(1);
         assertThat(xvncCoordinator.close(OWNER_1, snap.sessionId(), 1L).teardown().isClean()).isTrue();
     }
@@ -323,7 +326,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(coordinator.activeSessionCount()).isEqualTo(1);
 
         // OWNER_2 session remains live and unaffected
-        assertThat(coordinator.status(OWNER_2, s2.sessionId(), 1L).state()).isEqualTo("open");
+        assertThat(coordinator.status(OWNER_2, s2.sessionId(), 1L).state()).isEqualTo(DesktopSessionState.OPEN);
         List<TeardownReceipt> shutdownReceipts = coordinator.closeAll();
         assertThat(shutdownReceipts).anyMatch(r -> r.status() == TeardownStatus.CLEAN);
         assertThat(coordinator.activeSessionCount()).isZero();
@@ -660,7 +663,7 @@ class DesktopSessionCoordinatorTest {
         );
 
         DesktopSessionSnapshot opened = coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-race-open-000001"));
-        assertThat(opened.state()).isEqualTo("open");
+        assertThat(opened.state()).isEqualTo(DesktopSessionState.OPEN);
         clock.advance(Duration.ofSeconds(110));
 
         var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
@@ -691,7 +694,7 @@ class DesktopSessionCoordinatorTest {
             assertThat(reapFuture.get(5, java.util.concurrent.TimeUnit.SECONDS)).isZero();
             assertThat(extended.idleExpiresAt()).isGreaterThan(opened.idleExpiresAt());
             assertThat(coordinator.activeSessionCount()).isEqualTo(1);
-            assertThat(coordinator.status(OWNER_1, opened.sessionId(), opened.epoch()).state()).isEqualTo("open");
+            assertThat(coordinator.status(OWNER_1, opened.sessionId(), opened.epoch()).state()).isEqualTo(DesktopSessionState.OPEN);
         } finally {
             allowStatusToExtend.countDown();
             exec.shutdownNow();
@@ -743,7 +746,7 @@ class DesktopSessionCoordinatorTest {
         }
         // Absolute expiresAt overrides extended idleExpiresAt in reapExpiredSessions
         DesktopSessionSnapshot s3 = coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-race-open-000004"));
-        assertThat(s3.state()).isEqualTo("open");
+        assertThat(s3.state()).isEqualTo(DesktopSessionState.OPEN);
         clock.advance(Duration.ofMinutes(16));
         assertThat(coordinator.reapExpiredSessions()).isEqualTo(1);
     }
@@ -1182,7 +1185,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(coordinator.activeSessionCount()).isEqualTo(1);
         assertThat(forwardReleases.get()).isZero();
         assertThat(rfbClient.closed).isFalse();
-        assertThat(coordinator.status(OWNER_1, opened.sessionId(), opened.epoch()).state()).isEqualTo("open");
+        assertThat(coordinator.status(OWNER_1, opened.sessionId(), opened.epoch()).state()).isEqualTo(DesktopSessionState.OPEN);
 
         // After live eviction (fresh coordinator sharing only the persistent lease store) while lease is still OPEN:
         DesktopSessionCoordinator restartedCoordinator = new DesktopSessionCoordinator(
@@ -1680,7 +1683,7 @@ class DesktopSessionCoordinatorTest {
         );
 
         DesktopSessionSnapshot first = coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-1-0000000001"));
-        assertThat(first.state()).isEqualTo("open");
+        assertThat(first.state()).isEqualTo(DesktopSessionState.OPEN);
         assertThatThrownBy(() -> coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-2-0000000001")))
             .isInstanceOf(DesktopFailureException.class);
 
@@ -1696,7 +1699,7 @@ class DesktopSessionCoordinatorTest {
             .reapExpiredSessions();
         assertThat(coord.reapExpiredSessions()).isZero();
         DesktopSessionSnapshot third = coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-4-0000000001"));
-        assertThat(third.state()).isEqualTo("open");
+        assertThat(third.state()).isEqualTo(DesktopSessionState.OPEN);
         assertThat(leaseStore.findBySessionId(first.sessionId()))
             .isPresent()
             .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED));
@@ -1975,7 +1978,7 @@ class DesktopSessionCoordinatorTest {
 
         // 5. expirePersistentLeaseQuietly swallows runtime exceptions from store.expireIfOpen
         DesktopSessionSnapshot s6 = coordinator.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-exp-quiet-0000001"));
-        assertThat(s6.state()).isEqualTo("open");
+        assertThat(s6.state()).isEqualTo(DesktopSessionState.OPEN);
         clock.advance(Duration.ofMinutes(3));
         failExpireStore.set(true);
         assertThat(coordinator.reapExpiredSessions()).isEqualTo(1);
@@ -2685,7 +2688,7 @@ class DesktopSessionCoordinatorTest {
                 OWNER_2, xvncTarget.target().id(), xvncTarget.revision(), new RequestKey("op-xvnc-async-000002")
             );
             assertThat(second.sessionId()).isNotEqualTo(first.sessionId());
-            assertThat(second.state()).isEqualTo("open");
+            assertThat(second.state()).isEqualTo(DesktopSessionState.OPEN);
             assertThat(leaseStore.findBySessionId(first.sessionId()))
                 .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED));
             assertThat(releaseFinished.getCount()).isEqualTo(1L);
@@ -2814,7 +2817,7 @@ class DesktopSessionCoordinatorTest {
                 awaitLatch(inOpenTransport);
                 DesktopLeaseRecord inserted = backingCloseStore.findByOperationKey(closeKey).orElseThrow();
                 CloseResult closeResult = closeCoord.close(OWNER_1, inserted.sessionId(), inserted.epoch());
-                assertThat(closeResult.session().state()).isEqualTo("closed");
+                assertThat(closeResult.session().state()).isEqualTo(DesktopSessionState.CLOSED);
 
                 DesktopFailureException openEx = openResult.get(5, TimeUnit.SECONDS);
                 assertThat(openEx).isNotNull();
@@ -2969,6 +2972,90 @@ class DesktopSessionCoordinatorTest {
                 .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED));
         } finally {
             directExpCoord.closeAll();
+        }
+    }
+
+    @Test
+    @DisplayName("DesktopLeaseSynchronizer logs expected RequestRefusedException at DEBUG and unexpected store RuntimeException at WARN with stack")
+    void leaseSynchronizerLogsExpectedRefusalAtDebugAndUnexpectedErrorsAtWarnWithException(@TempDir Path tmpDir) {
+        MutableClock clock = new MutableClock(T0);
+        DesktopLeaseStore failingStore = new DesktopLeaseStore() {
+            private final InMemoryLeaseStore delegate = new InMemoryLeaseStore();
+
+            @Override
+            public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
+                return delegate.findByOperationKey(operationKey);
+            }
+
+            @Override
+            public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) {
+                if ("boom-session".equals(sessionId)) {
+                    throw new IllegalStateException("database connection lost");
+                }
+                return delegate.findBySessionId(sessionId);
+            }
+
+            @Override
+            public void insert(DesktopLeaseRecord record) {
+                delegate.insert(record);
+            }
+
+            @Override
+            public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
+                return delegate.closeIfOpen(sessionId, expectedVersion, closedAt);
+            }
+
+            @Override
+            public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
+                return delegate.expireIfOpen(sessionId, expectedVersion, expiredAt);
+            }
+
+            @Override
+            public int expireAllOpen(Instant expiredAt) {
+                return delegate.expireAllOpen(expiredAt);
+            }
+
+            @Override
+            public List<DesktopLeaseRecord> listOpen() {
+                return delegate.listOpen();
+            }
+
+            @Override
+            public long countOpen() {
+                return delegate.countOpen();
+            }
+        };
+        DesktopLeaseSynchronizer sync = new DesktopLeaseSynchronizer(
+            new DesktopLeaseService(failingStore, digester, clock),
+            classifier,
+            clock,
+            testSettings(tmpDir)
+        );
+        Logger syncLogger = (Logger) LoggerFactory.getLogger(DesktopLeaseSynchronizer.class);
+        Level previousLevel = syncLogger.getLevel();
+        syncLogger.setLevel(Level.DEBUG);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        syncLogger.addAppender(appender);
+        try {
+            // Expected RequestRefusedException (absent lease -> DESKTOP_NOT_FOUND) logs at DEBUG, not WARN
+            sync.closeQuietly("missing-session", 1L);
+            assertThat(appender.list).noneMatch(e -> e.getLevel() == Level.WARN);
+            assertThat(appender.list).anyMatch(e -> e.getLevel() == Level.DEBUG && e.getFormattedMessage().contains("DESKTOP_NOT_FOUND"));
+
+            // Unexpected store RuntimeException logs at WARN with the full throwable attached
+            sync.closeQuietly("boom-session", 1L);
+            sync.expireQuietly("boom-session");
+            List<ILoggingEvent> warns = appender.list.stream().filter(e -> e.getLevel() == Level.WARN).toList();
+            assertThat(warns).hasSize(2);
+            assertThat(warns.get(0).getThrowableProxy()).isNotNull();
+            assertThat(warns.get(0).getThrowableProxy().getMessage()).isEqualTo("database connection lost");
+            assertThat(warns.get(1).getThrowableProxy()).isNotNull();
+            assertThat(warns.get(1).getThrowableProxy().getMessage()).isEqualTo("database connection lost");
+        } finally {
+            syncLogger.detachAppender(appender);
+            syncLogger.setLevel(previousLevel);
+            appender.stop();
         }
     }
 

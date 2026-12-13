@@ -117,7 +117,7 @@ final class DesktopInputDispatcher {
         }
         session.inputSequence = sequence;
         session.lastInputRequestKey = requestKey;
-        InputReceipt receipt = new InputReceipt(session.sessionId, sequence, requestKey, "sent");
+        InputReceipt receipt = new InputReceipt(session.sessionId, sequence, requestKey, InputReceipt.SENT);
         session.lastInputDigest = requestDigest;
         session.lastInputReceipt = privateInput ? null : receipt;
         return receipt;

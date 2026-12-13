@@ -202,8 +202,27 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         PreparedCommand command = new PreparedCommand(teardownCmd, StdinBytes.none(), CommandKind.COMMAND);
         CancelSource teardownCancel = new CancelSource();
         ExecutionControl control = new ExecutionControl(teardownCancel, () -> { });
+        BoundedCapture capture = new BoundedCapture();
         try {
-            remoteExecutor.run(new RemoteExecution(remoteTarget, command, limits, ExecReply.AWAITED), new BoundedCapture(), control);
+            ExecutionReport report = remoteExecutor.run(
+                new RemoteExecution(remoteTarget, command, limits, ExecReply.AWAITED),
+                capture,
+                control
+            );
+            ExecutionOutcome outcome = report.outcome();
+            if (outcome.reason() != ExecutionReason.EXIT
+                || !(outcome.exit() instanceof ExitStatus.Exited exited)
+                || exited.code() != 0) {
+                LOG.warn(
+                    "Remote Xvnc teardown for target {} (display={}, pid={}) did not exit cleanly: reason={}, exit={}, stderr={}",
+                    target.id().value(),
+                    endpoint.displayNumber(),
+                    endpoint.pid(),
+                    outcome.reason(),
+                    outcome.exit(),
+                    classifier.sanitizeDetail(capture.stderrText())
+                );
+            }
         } catch (RuntimeException ex) {
             LOG.warn("Remote Xvnc teardown for target {} failed: {}", target.id().value(), ex.getMessage(), ex);
         }
@@ -377,7 +396,7 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         );
     }
 
-    private static String buildTeardownCommand(long pid, int display, String safeAuthDir) {
+    static String buildTeardownCommand(long pid, int display, String safeAuthDir) {
         StringBuilder script = new StringBuilder();
         if (pid > 0 && display >= 10 && display <= 99) {
             script.append("if [ -r \"/proc/").append(pid).append("/cmdline\" ] && ")
@@ -391,7 +410,11 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         if (!safeAuthDir.isEmpty()) {
             script.append("rm -rf -- '").append(safeAuthDir).append("'; ");
         }
-        return "sh -c '" + script + "exit 0'";
+        return "sh -c " + posixSingleQuote(script + "exit 0");
+    }
+
+    private static String posixSingleQuote(String value) {
+        return "'" + value.replace("'", "'\\''") + "'";
     }
 
     private static final class BoundedCapture implements OutputSink {
