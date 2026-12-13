@@ -243,3 +243,101 @@ test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-r
   assert.equal(ruleSelectAfterRemove.children.length, 1);
   assert.ok(ruleSelectAfterRemove.children[0].textContent.includes('alpha'));
 });
+
+test('renderCommandPolicyPanel covers visual edits, rule switching, cancel remove, valid JSON apply, invalid draft/review/submit guards', async () => {
+  toastRegion.replaceChildren();
+  // Malformed sessionStorage import draft is ignored gracefully
+  globalThis.sessionStorage.setItem(COMMAND_IMPORT_DRAFT_KEY, '{not-json');
+
+  const jsonRes = (obj, status = 200) => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: { get: k => (k.toLowerCase() === 'content-type' ? 'application/json' : null) },
+    async json() { return obj; },
+    async text() { return JSON.stringify(obj); },
+  });
+
+  globalThis.fetch = async (url) => {
+    if (url === '/api/command-policy/review') return jsonRes({ detail: 'Revision mismatch' }, 409);
+    return jsonRes({}, 404);
+  };
+
+  // Non-array policySnapshot.policy.targets defaults to empty array
+  const emptyRoot = new FakeElement('div');
+  renderCommandPolicyPanel(emptyRoot, {
+    targets: [{ id: 'alpha', platform: 'linux' }],
+    policySnapshot: { revision: 0, policy: { targets: null } },
+  });
+  assert.ok(emptyRoot.queryAll(n => n.tagName === 'BUTTON' && n.textContent.includes('alpha')).length === 1);
+
+  // Submitting before reviewing shows error alert
+  const emptyForm = emptyRoot.queryAll(n => n.tagName === 'FORM')[0];
+  await emptyForm.dispatch('submit');
+  assert.equal(emptyRoot.queryAll(n => n.getAttribute('role') === 'alert').length, 1);
+
+  // Two-rule editing, switching, cancel remove, visual control commits, JSON apply, review error
+  const root = new FakeElement('div');
+  renderCommandPolicyPanel(root, {
+    targets: [{ id: 'alpha', platform: 'linux' }, { id: 'beta', platform: 'windows' }],
+    policySnapshot: {
+      revision: 3,
+      policy: {
+        targets: [
+          { targetId: 'alpha', os: 'linux', commands: ['ls'], deniedCommands: ['rm'] },
+          { targetId: 'beta', os: 'windows', commands: ['whoami.exe'], deniedCommands: [] },
+        ],
+      },
+    },
+  });
+
+  // Switch rule select to beta (index 1)
+  const ruleSelect = root.queryAll(n => n.tagName === 'SELECT')[0];
+  ruleSelect.value = '1';
+  await ruleSelect.dispatch('change');
+  assert.equal(root.queryAll(n => n.tagName === 'SELECT')[0].value, '1');
+
+  // Edit visual controls (os, checkboxes, allowArea, denyArea) -> updates JSON textarea
+  const selects = root.queryAll(n => n.tagName === 'SELECT');
+  selects[1].value = 'linux';
+  await selects[1].dispatch('change');
+  const checkboxes = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'checkbox');
+  checkboxes[0].checked = true;
+  await checkboxes[0].dispatch('change');
+  const textareas = root.queryAll(n => n.tagName === 'TEXTAREA');
+  textareas[0].value = 'uptime\nid';
+  await textareas[0].dispatch('input');
+  const jsonArea = textareas.at(-1);
+  assert.ok(jsonArea.value.includes('"uptime"'));
+  assert.ok(jsonArea.value.includes('"automaticUploads": true'));
+
+  // Cancel remove returns to Remove button without deleting rule
+  const removeBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Remove target rule')[0];
+  await removeBtn.click();
+  const cancelRemoveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Cancel')[0];
+  assert.ok(cancelRemoveBtn);
+  await cancelRemoveBtn.click();
+  assert.equal(root.queryAll(n => n.tagName === 'SELECT')[0].children.length, 2);
+
+  // Additional invalid schema shapes (non-object rule, non-string targetId, non-string deniedCommands item)
+  const applyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Apply JSON to editor')[0];
+  for (const bad of [
+    '{"targets":[null]}',
+    '{"targets":[{"targetId":42}]}',
+    '{"targets":[{"targetId":"alpha","deniedCommands":[99]}]}',
+  ]) {
+    jsonArea.value = bad;
+    await applyBtn.click();
+    assert.ok(root.queryAll(n => n.getAttribute('role') === 'alert').length === 1);
+  }
+
+  // Valid JSON apply updates draftDoc and visual form
+  jsonArea.value = JSON.stringify({ targets: [{ targetId: 'alpha', os: 'linux', commands: ['date'], deniedCommands: [] }] });
+  await applyBtn.click();
+  assert.equal(root.queryAll(n => n.tagName === 'SELECT')[0].children.length, 1);
+
+  // Review endpoint error displays alert in feedbackSlot
+  const reviewBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === '1. Preview impact')[0];
+  await reviewBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(root.queryAll(n => n.textContent.includes('Revision mismatch')).length > 0);
+});

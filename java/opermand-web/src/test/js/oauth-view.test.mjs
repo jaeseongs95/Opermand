@@ -22,6 +22,8 @@ class FakeElement {
     this.className = '';
     this.type = '';
     this.id = '';
+    this.focused = false;
+    this.focusCount = 0;
     this.scrollCalls = [];
   }
 
@@ -48,7 +50,13 @@ class FakeElement {
       await fn({ preventDefault: () => {}, ...ev });
     }
   }
-  focus() {}
+  focus() {
+    this.focused = true;
+    this.focusCount += 1;
+    if (globalThis.document) {
+      globalThis.document.activeElement = this;
+    }
+  }
   scrollIntoView(opts) { this.scrollCalls.push(opts ?? {}); }
   remove() { this.isConnected = false; }
   append(...nodes) { this.children.push(...nodes); }
@@ -116,6 +124,7 @@ class FakeElement {
 const toastRegion = new FakeElement('div');
 globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
 globalThis.document = {
+  activeElement: null,
   createElement: tag => new FakeElement(tag),
   createTextNode: text => ({ textContent: String(text) }),
   getElementById: id => (id === 'toast-region' ? toastRegion : null),
@@ -268,6 +277,7 @@ test('renderOAuthView mutually locks approve/deny buttons during consent submiss
     if (url === '/api/oauth/consent/current' && method === 'GET') {
       return jsonResponse({
         pending: true,
+        consentId: 'consent-lock-1',
         clientId: 'oc_dcr_1',
         clientName: 'DCR Test Client',
         registrationKind: 'DCR',
@@ -411,6 +421,7 @@ test('renderOAuthView step-up reauth automatically retries consent POST without 
     if (url === '/api/oauth/consent/current' && method === 'GET') {
       return jsonResponse({
         pending: true,
+        consentId: 'consent-stepup-1',
         clientId: 'oc_stepup_1',
         clientName: 'StepUp Client',
         registrationKind: 'MANUAL',
@@ -547,7 +558,7 @@ test('renderOAuthView places consent card before status card when pending, and s
       if (url === '/api/oauth/policy') return jsonResponse(basePolicy(true));
       if (url === '/api/oauth/consent/current') {
         return jsonResponse(pending ? {
-          pending: true, clientId: 'oc_order_1', clientName: 'Order Client',
+          pending: true, consentId: 'consent-order-1', clientId: 'oc_order_1', clientName: 'Order Client',
           redirectUri: 'http://127.0.0.1:4321/cb', redirectHost: '127.0.0.1',
           registrationKind: 'DCR', scopes: ['mcp:tools'],
           suggestedOwnerId: 'oauth:order-client', expiresAt: '2026-12-10T01:00:00Z',
@@ -597,6 +608,8 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
   const calls = [];
   let persistedFlag = true;
   let consentPending = true;
+  let assignedUrl = null;
+  globalThis.location = { assign: url => { assignedUrl = url; } };
 
   globalThis.fetch = async (url, opts = {}) => {
     const method = opts.method || 'GET';
@@ -616,6 +629,7 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
       if (!consentPending) return jsonResponse({ pending: false });
       return jsonResponse({
         pending: true,
+        consentId: 'consent-deny-local-1',
         clientId: 'oc_deny_1',
         clientName: 'Manual No-Redirect',
         registrationKind: 'MANUAL',
@@ -629,7 +643,7 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
     }
     if (url === '/api/oauth/consent/current' && method === 'POST') {
       const body = JSON.parse(opts.body);
-      assert.deepEqual(body, { decision: 'deny' });
+      assert.deepEqual(body, { decision: 'deny', consentId: 'consent-deny-local-1' });
       consentPending = false;
       return jsonResponse({});
     }
@@ -684,6 +698,7 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
   const denyBtn = consentCard.queryAll(n => n.tagName === 'BUTTON')[1];
   await denyBtn.click();
   await flush();
+  assert.equal(assignedUrl, null, 'local deny without redirectUrl must not call location.assign');
   assert.equal(root.querySelector('section[data-oauth-section="consent"]'), null, 'consent card must disappear after reload');
 
   // 2. Policy form validation: accessTokenTtl > refreshTokenTtl must be rejected client-side without PUT
@@ -950,21 +965,40 @@ test('renderOAuthView opens the tab named by initialTab and ignores unknown name
   }
 });
 
-test('renderOAuthView moves between OAuth tabs with arrow, Home and End keys', async () => {
+test('renderOAuthView moves between OAuth tabs with arrow, Home and End keys and focuses the selected tab', async () => {
   const prevFetch = globalThis.fetch;
   globalThis.fetch = tabFetch();
+  globalThis.document.activeElement = null;
   try {
     const root = document.createElement('div');
     await renderOAuthView(root, { registerCleanup: () => {}, isStale: () => false });
     let { tabs } = tabState(root);
+    assert.equal(tabs[0].focusCount, 0, 'initial render does not steal focus');
+
     await tabs[0].dispatch('keydown', { key: 'ArrowLeft' });
     assert.deepEqual(tabState(root).selected, ['oauth-tab-keys']);
+    assert.equal(globalThis.document.activeElement, tabs[4], 'ArrowLeft must move focus to wrapped last tab');
+    assert.equal(tabs[4].focusCount, 1);
+
     await tabs[4].dispatch('keydown', { key: 'ArrowRight' });
     assert.deepEqual(tabState(root).selected, ['oauth-tab-control']);
+    assert.equal(globalThis.document.activeElement, tabs[0], 'ArrowRight must move focus to wrapped first tab');
+    assert.equal(tabs[0].focusCount, 1);
+
     await tabs[0].dispatch('keydown', { key: 'End' });
     assert.deepEqual(tabState(root).selected, ['oauth-tab-keys']);
+    assert.equal(globalThis.document.activeElement, tabs[4], 'End must focus last tab');
+    assert.equal(tabs[4].focusCount, 2);
+
     await tabs[4].dispatch('keydown', { key: 'Home' });
     assert.deepEqual(tabState(root).selected, ['oauth-tab-control']);
+    assert.equal(globalThis.document.activeElement, tabs[0], 'Home must focus first tab');
+    assert.equal(tabs[0].focusCount, 2);
+
+    // Unrelated keydown must leave selection and focus unchanged
+    await tabs[0].dispatch('keydown', { key: 'Enter' });
+    assert.deepEqual(tabState(root).selected, ['oauth-tab-control']);
+    assert.equal(tabs[0].focusCount, 2);
   } finally {
     globalThis.fetch = prevFetch;
   }
@@ -1002,7 +1036,100 @@ test('renderOAuthView shows only control and policy tabs, with the notice above 
     const state = tabState(root);
     assert.deepEqual(state.keys, ['control', 'policy']);
     assert.deepEqual(state.visiblePanels, ['oauth-panel-control'], 'falls back when the asked tab is not shown');
+    assert.match(contentSlot.children[0].allText(), /below/i, 'disabled notice must accurately refer to the control tab below');
   } finally {
     globalThis.fetch = prevFetch;
   }
+});
+
+test('renderOAuthView covers capacity cleanup actions, control notices, unmapped control errors, and memory-only saves', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('oauth-csrf-cap');
+  const calls = [];
+  let controlState = {
+    ...baseControl('MIXED'),
+    urlsEditable: true,
+    persistenceAvailable: false,
+    keyDirectoryConfigured: false,
+    capacity: {
+      pendingConsents: 4,
+      pendingConsentLimit: 256,
+      pendingConsentPerClientLimit: 16,
+      dcrClients: 2,
+      dcrClientLimit: 100,
+      dcrEnabled: true,
+      activeConnections: 1,
+    },
+  };
+  let failPendingClear = false;
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (method !== 'GET') calls.push(`${method} ${url}`);
+    if (url === '/api/oauth/control' && method === 'GET') return jsonResponse(controlState);
+    if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
+    if (url === '/api/oauth/consent/current' && method === 'GET') return jsonResponse({ pending: false });
+    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
+    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
+    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    if (url === '/api/oauth/control/pending-consents/clear' && method === 'POST') {
+      if (failPendingClear) return jsonResponse({ code: 'INTERNAL_ERROR', message: 'unexpected backend error' }, 500);
+      controlState = { ...controlState, capacity: { ...controlState.capacity, pendingConsents: 0 } };
+      return jsonResponse({ clearedConsents: 4 });
+    }
+    if (url === '/api/oauth/control/dcr-clients/cleanup' && method === 'POST') {
+      controlState = { ...controlState, capacity: { ...controlState.capacity, dcrClients: 0 } };
+      return jsonResponse({ revokedClients: 2 });
+    }
+    if (url === '/api/oauth/control/urls' && method === 'PUT') {
+      return jsonResponse({ control: controlState, changed: true, persistedToEnv: false });
+    }
+    if (url === '/api/oauth/control/mode' && method === 'PUT') {
+      controlState = { ...controlState, mode: 'OFF' };
+      return jsonResponse({ control: controlState, changed: true, persistedToEnv: false });
+    }
+    throw new Error(`Unexpected fetch: ${method} ${url}`);
+  };
+
+  const root = new FakeElement('div');
+  await renderOAuthView(root, {});
+  const card = () => root.querySelector('section[data-oauth-section="control"]');
+  const text = card().allText();
+  assert.match(text, /Mixed/i);
+  assert.match(text, /environment editor is off/i);
+  assert.match(text, /BRIDGE_OAUTH_KEY_DIRECTORY/);
+
+  // Clear pending consents (unmapped error path rethrows raw message)
+  failPendingClear = true;
+  const clearBtnErr = card().queryAll(n => n.getAttribute('data-oauth-control-action') === 'clear-pending')[0];
+  await clearBtnErr.click();
+  await flush();
+  assert.match(root.children[0].allText(), /unexpected backend error/);
+
+  // Clear pending consents succeeds
+  failPendingClear = false;
+  const clearBtn = card().queryAll(n => n.getAttribute('data-oauth-control-action') === 'clear-pending')[0];
+  await clearBtn.click();
+  await flush();
+  assert.ok(calls.includes('POST /api/oauth/control/pending-consents/clear'));
+  assert.match(toastRegion.allText(), /Cleared 4 pending consents/);
+
+  // Cleanup unused DCR clients succeeds
+  const cleanupBtn = card().queryAll(n => n.getAttribute('data-oauth-control-action') === 'cleanup-dcr')[0];
+  await cleanupBtn.click();
+  await flush();
+  assert.ok(calls.includes('POST /api/oauth/control/dcr-clients/cleanup'));
+  assert.match(toastRegion.allText(), /Removed 2 unused clients/);
+
+  // Save URLs & switch mode with persistedToEnv=false (memory-only toast branches)
+  const urlForm = card().querySelector('form[data-oauth-control="urls"]');
+  await urlForm.dispatch('submit');
+  await flush();
+  assert.ok(calls.includes('PUT /api/oauth/control/urls'));
+  assert.match(toastRegion.allText(), /next restart/i);
+
+  const offBtn = card().queryAll(n => n.getAttribute('data-oauth-control-action') === 'mode-OFF')[0];
+  await offBtn.click();
+  await flush();
+  assert.ok(calls.includes('PUT /api/oauth/control/mode'));
 });

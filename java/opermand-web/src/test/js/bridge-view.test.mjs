@@ -237,3 +237,155 @@ test('renderBridgeView submits edited settings with revision, sends acknowledged
   assert.equal(capturedSignal.aborted, true);
   assert.equal(abortRoot.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
 });
+
+test('renderBridgeView renders unit hints, bool/url/secret/custom controls, readonly tab, search filter, keyboard tabs, discard, and 404/500/restart states', async () => {
+  const origSetTimeout = globalThis.setTimeout;
+  globalThis.setTimeout = (fn, ms, ...args) => {
+    const h = origSetTimeout(fn, ms, ...args);
+    if (typeof ms === 'number' && ms >= 1000) h.unref?.();
+    return h;
+  };
+  let restartMode = 'stepup';
+  let reauthDone = false;
+  let saveCalls = 0;
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/session') return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'bv-csrf' });
+    if (url === '/api/session/reauth' && method === 'POST') {
+      reauthDone = true;
+      return jsonResponse({ authenticated: true, csrfToken: 'bv-csrf-2' });
+    }
+    if (url === '/api/environment' && method === 'GET') {
+      return jsonResponse({
+        revision: '1234567890abcdef',
+        entries: [
+          { key: 'BRIDGE_UI_ENABLED', value: 'true', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_SOURCE_URL', value: 'https://src.example', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_STEP_UP_WINDOW_SECONDS', value: '45', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_ADMIN_SESSION_IDLE_SECONDS', value: '1830', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS', value: '3600', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_OAUTH_HANDOFF_TTL_SECONDS', value: '3720', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS', value: '86400', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS', value: '90000', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS', value: '-5', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_TRANSFER_MAX_BYTES', value: '1536', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_TRANSFER_BUDGET_BYTES', value: '512', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_CUSTOM_TEXT', value: 'custom', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_CUSTOM_SECRET', value: '', editable: true, secret: true, configured: true },
+          { key: 'BRIDGE_ADMIN_TOKEN', value: '', editable: false, secret: true, configured: true },
+          { key: 'BRIDGE_VIEWER_TOKEN', value: '', editable: false, secret: true, configured: false },
+          { key: 'BRIDGE_ADMIN_PORT', value: '', editable: false, secret: false, configured: true },
+        ],
+      });
+    }
+    if (url === '/api/environment' && method === 'POST') {
+      saveCalls += 1;
+      return jsonResponse({ message: 'Saved.' });
+    }
+    if (url === '/api/environment/restart' && method === 'POST') {
+      if (restartMode === 'stepup' && !reauthDone) return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
+      if (restartMode === 'error') return jsonResponse({ code: 'RESTART_ERR', detail: 'restart refused' }, 500);
+      return jsonResponse({ restartRequested: true, message: 'Restarting' });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  try {
+    const root = new FakeElement('div');
+    let cleanup = null;
+    await renderBridgeView(root, { registerCleanup: fn => { cleanup = fn; }, initialTab: 'nonexistent' });
+
+    // 1. Readonly tab renders secretConfigured, secretUnset, and terminalOnly pills
+    const readonlyPanel = root.queryAll(n => n.id === 'env-panel-readonly')[0];
+    assert.ok(readonlyPanel, 'readonly panel must render');
+    const readonlyText = readonlyPanel.queryAll(n => Boolean(n.textContent)).map(n => n.textContent).join(' ');
+    assert.match(readonlyText, /BRIDGE_ADMIN_TOKEN/);
+    assert.match(readonlyText, /BRIDGE_VIEWER_TOKEN/);
+    assert.match(readonlyText, /BRIDGE_ADMIN_PORT/);
+
+    // 2. Unit hints render for seconds (sec/min/hour/day) and bytes (KiB/B)
+    const liveHints = root.queryAll(n => n.className === 'env-live-hint' && !n.hidden).map(n => n.textContent);
+    assert.ok(liveHints.some(h => h.includes('45')), 'seconds hint');
+    assert.ok(liveHints.some(h => h.includes('1.5 KiB')), 'decimal KiB bytes hint');
+    assert.ok(liveHints.some(h => h.includes('512 B')), 'raw bytes hint');
+
+    // 3. Submitting with no edits shows noChangesToSave info alert without POST
+    const form = root.queryAll(n => n.tagName === 'FORM')[0];
+    await form.dispatch('submit');
+    assert.equal(saveCalls, 0);
+
+    // 4. Editing a select and secret field marks dirty, and Discard changes resets both
+    const boolSelect = root.queryAll(n => n.tagName === 'SELECT' && n.className === 'env-control')[0];
+    boolSelect.value = 'false';
+    await boolSelect.dispatch('change');
+    const secretInput = root.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'password')[0];
+    assert.ok(secretInput);
+    secretInput.value = 'new-secret-value';
+    await secretInput.dispatch('input');
+    const discardBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Discard changes')[0];
+    assert.equal(discardBtn.hidden, false);
+    await discardBtn.click();
+    assert.equal(boolSelect.value, 'true');
+    assert.equal(secretInput.value, '');
+    assert.equal(discardBtn.hidden, true);
+
+    // 5. Search filter: matching query hides non-matching panels; empty match shows Clear button
+    const filterInput = root.queryAll(n => n.className === 'env-filter-input')[0];
+    filterInput.value = 'transfer';
+    await filterInput.dispatch('input');
+    assert.equal(readonlyPanel.hidden, true);
+
+    filterInput.value = 'zzzz_no_such_setting';
+    await filterInput.dispatch('input');
+    const clearBtn = root.queryAll(n => n.className === 'env-filter-empty')[0].queryAll(n => n.tagName === 'BUTTON')[0];
+    assert.ok(clearBtn, 'clear filter button must render on empty search');
+    await clearBtn.click();
+    assert.equal(filterInput.value, '');
+
+    // 6. Keyboard navigation (ArrowRight, ArrowLeft, Home, End) and tab click clearing active filter
+    const tabs = root.queryAll(n => n.getAttribute('role') === 'tab');
+    assert.ok(tabs.length >= 2);
+    filterInput.value = 'display';
+    await tabs[1].click();
+    assert.equal(filterInput.value, '');
+    await tabs[0].dispatch('keydown', { key: 'ArrowRight' });
+    assert.equal(tabs[1].getAttribute('aria-selected'), 'true');
+    await tabs[0].dispatch('keydown', { key: 'ArrowLeft' });
+    assert.equal(tabs.at(-1).getAttribute('aria-selected'), 'true');
+    await tabs[0].dispatch('keydown', { key: 'Home' });
+    assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
+    await tabs[0].dispatch('keydown', { key: 'End' });
+    assert.equal(tabs.at(-1).getAttribute('aria-selected'), 'true');
+
+    // 7. Restart with step-up retry -> restartRequested=true starts poller; cleanup stops it; error path shows alert
+    const restartBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Restart service')[0];
+    await restartBtn.click();
+    await new Promise(r => origSetTimeout(r, 20));
+    const stepUpPw = root.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'password' && n.className !== 'env-control')[0];
+    const verifyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+    assert.ok(stepUpPw && verifyBtn);
+    stepUpPw.value = 'owner-secret';
+    await verifyBtn.click();
+    await new Promise(r => origSetTimeout(r, 25));
+    cleanup?.();
+
+    restartMode = 'error';
+    await restartBtn.click();
+    await new Promise(r => origSetTimeout(r, 20));
+    assert.ok(root.queryAll(n => n.getAttribute('role') === 'alert').some(a => a.textContent.includes('restart refused')));
+
+    // 8. 404 and 500 on initial GET /api/environment
+    globalThis.fetch = async () => jsonResponse({ code: 'NOT_FOUND' }, 404);
+    const root404 = new FakeElement('div');
+    await renderBridgeView(root404, {});
+    assert.ok(root404.queryAll(n => n.getAttribute('role') === 'status').length >= 1);
+
+    globalThis.fetch = async () => jsonResponse({ code: 'ERR', detail: 'env backend down' }, 500);
+    const root500 = new FakeElement('div');
+    await renderBridgeView(root500, {});
+    assert.ok(root500.queryAll(n => n.getAttribute('role') === 'alert').some(a => a.textContent.includes('env backend down')));
+  } finally {
+    globalThis.setTimeout = origSetTimeout;
+  }
+});

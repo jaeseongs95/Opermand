@@ -742,3 +742,105 @@ test('work view aborts prior in-flight load on superseded target change and abor
   assert.equal(leaveSignal.aborted, true);
   cleanupFn?.();
 });
+
+test('work view handles inspectSource success/error, refresh, unknown metric, generic errors, and 401 probe fallback', async () => {
+  toastRegion.replaceChildren();
+  const docListeners = new Map();
+  globalThis.document.addEventListener = (t, fn) => {
+    const set = docListeners.get(t) ?? new Set();
+    set.add(fn);
+    docListeners.set(t, set);
+  };
+  globalThis.document.removeEventListener = (t, fn) => {
+    docListeners.get(t)?.delete(fn);
+  };
+
+  const opSrc = 'a'.repeat(48);
+  const opFile = 'b'.repeat(48);
+  let failSource = false;
+  let failLoad = false;
+  let denyErrorMode = 'conflict';
+  let pendingItems = [
+    { id: opSrc, targetId: 'alpha', kind: 'source', state: 'pending', remotePath: '/tmp/job.py', createdAt: '2026-12-02T00:00:00Z' },
+    { id: opFile, targetId: 'beta', kind: 'download', state: 'pending', fileName: 'dump.tar', createdAt: '2026-12-02T00:00:00Z' },
+  ];
+  const countsSeen = [];
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/session') return jsonResponse({ detail: 'session probe failed' }, 500);
+    if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha', displayName: 'Alpha' }, { id: 'beta' }] });
+    if (url.startsWith('/api/automation-metrics')) {
+      if (failLoad) return jsonResponse({ detail: 'metrics unreachable' }, 503);
+      return jsonResponse({ pending: pendingItems.length, queued: 1, running: 2, completed: 3, failed: 1, denied: 1, unknown: 2 });
+    }
+    if (url.startsWith('/api/pending')) {
+      if (failLoad) return jsonResponse({ detail: 'pending unreachable' }, 503);
+      return jsonResponse(pendingItems);
+    }
+    if (url === `/api/${opSrc}/source`) {
+      if (failSource) return jsonResponse({ detail: 'source missing' }, 404);
+      return jsonResponse({ launcher: 'python3', sourceBytes: 42, sourceSha256: 'abc123', source: 'print("hello")' });
+    }
+    if (url === `/api/${opFile}/deny` && method === 'POST') {
+      if (denyErrorMode === 'conflict') return jsonResponse({ code: 'CONFLICT', detail: 'Already settled' }, 409);
+      return jsonResponse({ code: 'UNAUTHENTICATED', detail: 'Expired' }, 401);
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  let cleanup;
+  await renderWorkView(root, {
+    session: { mode: 'token', authenticated: true },
+    onPendingCountChange: n => countsSeen.push(n),
+    registerCleanup: fn => { cleanup = fn; },
+  });
+
+  assert.equal(countsSeen.at(-1), 2);
+  // Unknown metric box rendered when unknown > 0
+  assert.equal(root.queryAll(n => n.className.includes('metric-box')).length, 7);
+
+  // Inspect source opens inspector panel with code block
+  const inspectBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Inspect source')[0];
+  assert.ok(inspectBtn);
+  await inspectBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(root.queryAll(n => n.tagName === 'PRE' && n.textContent === 'print("hello")').length === 1);
+
+  // Inspect source error shows alert and toast
+  failSource = true;
+  toastRegion.replaceChildren();
+  await inspectBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(root.queryAll(n => n.textContent.includes('source missing')).length > 0);
+  assert.ok(toastRegion.children.some(n => n.className.includes('error')));
+  failSource = false;
+
+  // Generic 409 error on deny renders error feedback inline
+  const denyBtns = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Deny');
+  await denyBtns[1].click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(root.queryAll(n => n.textContent.includes('Already settled')).length > 0);
+
+  // 401 without payload.authenticated falls back to probeSession (which fails -> default unauthenticated login link)
+  denyErrorMode = 'unauth';
+  await denyBtns[1].click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(root.queryAll(n => n.tagName === 'A' && n.href === '/login').length >= 1);
+
+  // Refresh button reloads and handles load error cleanly
+  const refreshBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh')[0];
+  failLoad = true;
+  await refreshBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(root.queryAll(n => n.textContent.includes('unreachable')).length > 0);
+
+  // Empty pending list renders empty state and reports 0
+  failLoad = false;
+  pendingItems = [];
+  await refreshBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(countsSeen.at(-1), 0);
+  cleanup?.();
+});

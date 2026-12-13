@@ -5,24 +5,69 @@ class FakeElement {
   constructor(tag) {
     this.tagName = tag.toUpperCase();
     this.children = [];
+    this.parentNode = null;
     this.attributes = new Map();
     this.dataset = {};
     this.disabled = false;
     this.isConnected = true;
     this.listeners = new Map();
     this.textContent = '';
+    this.className = '';
+    this.value = '';
+    this.focused = false;
+    this.focusCount = 0;
+    this.selected = false;
+    this.scrolled = 0;
   }
+
+  get childElementCount() { return this.children.filter(c => c instanceof FakeElement).length; }
+  get firstElementChild() { return this.children.find(c => c instanceof FakeElement) ?? null; }
 
   setAttribute(k, v) { this.attributes.set(k, String(v)); }
   getAttribute(k) { return this.attributes.get(k) ?? null; }
   removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) { this.listeners.set(type, fn); }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  focus() {}
+  addEventListener(type, fn) {
+    const list = this.listeners.get(type) ?? [];
+    list.push(fn);
+    this.listeners.set(type, list);
+  }
+  removeEventListener(type, fn) {
+    const list = this.listeners.get(type);
+    if (!list) return;
+    this.listeners.set(type, list.filter(item => item !== fn));
+  }
+  append(...nodes) {
+    for (const node of nodes) {
+      if (node instanceof FakeElement) node.parentNode = this;
+      this.children.push(node);
+    }
+  }
+  replaceChildren(...nodes) {
+    for (const old of this.children) {
+      if (old instanceof FakeElement) old.parentNode = null;
+    }
+    this.children = [];
+    this.append(...nodes);
+  }
+  remove() {
+    if (this.parentNode) {
+      this.parentNode.children = this.parentNode.children.filter(c => c !== this);
+      this.parentNode = null;
+    }
+  }
+  focus() {
+    this.focused = true;
+    this.focusCount += 1;
+  }
+  select() { this.selected = true; }
+  scrollIntoView() { this.scrolled += 1; }
   async dispatch(type, ev = {}) {
-    const fn = this.listeners.get(type);
-    if (fn) await fn({ preventDefault: () => {}, ...ev });
+    const list = [...(this.listeners.get(type) ?? [])];
+    const event = { prevented: false, preventDefault() { this.prevented = true; }, ...ev };
+    for (const fn of list) {
+      await fn(event);
+    }
+    return event;
   }
   queryAll(pred) {
     const out = [];
@@ -36,16 +81,60 @@ class FakeElement {
   }
 }
 
+const docListeners = new Map();
+let toastRegion = new FakeElement('div');
+let execCommandImpl = () => true;
+const docBody = new FakeElement('body');
+
 globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
 globalThis.document = {
+  body: docBody,
   createElement: tag => new FakeElement(tag),
   createTextNode: text => ({ textContent: String(text) }),
-  getElementById: () => null,
-  addEventListener: () => {},
-  removeEventListener: () => {},
+  getElementById: id => (id === 'toast-region' ? toastRegion : null),
+  addEventListener: (type, fn) => {
+    const list = docListeners.get(type) ?? [];
+    list.push(fn);
+    docListeners.set(type, list);
+  },
+  removeEventListener: (type, fn) => {
+    const list = docListeners.get(type);
+    if (list) docListeners.set(type, list.filter(item => item !== fn));
+  },
+  execCommand: cmd => execCommandImpl(cmd),
 };
 
-const { mountStepUpPrompt, createReadinessPoller, runLocked } = await import('../../main/resources/static/assets/dom.js');
+async function dispatchDocument(type, ev = {}) {
+  const list = [...(docListeners.get(type) ?? [])];
+  const event = { prevented: false, preventDefault() { this.prevented = true; }, ...ev };
+  for (const fn of list) {
+    await fn(event);
+  }
+  return event;
+}
+
+const {
+  attachImeSafeEnter,
+  clearToasts,
+  createEmptyState,
+  createLoadingState,
+  createReadinessPoller,
+  el,
+  makeCopyButton,
+  makePageHeader,
+  makeReloadButton,
+  makeStatusPill,
+  metricBox,
+  mountInspectorPanel,
+  mountLiveStepUp,
+  mountStepUpPrompt,
+  renderInlineActionAlert,
+  renderSessionRecoveryAlert,
+  runLocked,
+  showErrorFeedback,
+  showToast,
+  statusClassForState,
+} = await import('../../main/resources/static/assets/dom.js');
 const { apiRequest } = await import('../../main/resources/static/assets/api.js');
 
 test('runLocked unlocks button by default and preserves disabled state when syncDisabled is provided', async () => {
@@ -137,4 +226,442 @@ test('createReadinessPoller invokes verifyReady and emits failed state cleanly, 
   assert.equal(seenSignal, controller.signal);
   controller.abort();
   await assert.rejects(() => apiRequest('/api/targets', { signal: controller.signal }), err => err.name === 'AbortError');
+});
+
+test('el, attachImeSafeEnter, showToast, and clearToasts handle DOM attributes, IME composition, and toast limits', async () => {
+  const node = el('button', { className: 'primary', disabled: true, hidden: false, title: 'Go', 'data-x': null }, 'Hello', null);
+  assert.equal(node.className, 'primary');
+  assert.equal(node.getAttribute('disabled'), '');
+  assert.equal(node.getAttribute('hidden'), null);
+  assert.equal(node.getAttribute('title'), 'Go');
+  assert.equal(node.children.length, 1);
+
+  attachImeSafeEnter(null, () => { throw new Error('should not run'); });
+  const input = new FakeElement('input');
+  let enterCount = 0;
+  attachImeSafeEnter(input, () => { enterCount += 1; });
+
+  const nonEnter = await input.dispatch('keydown', { key: 'a' });
+  assert.equal(nonEnter.prevented, false);
+  assert.equal(enterCount, 0);
+
+  const composing = await input.dispatch('keydown', { key: 'Enter', isComposing: true });
+  assert.equal(composing.prevented, true);
+  assert.equal(enterCount, 0);
+
+  const ime229 = await input.dispatch('keydown', { key: 'Enter', keyCode: 229 });
+  assert.equal(ime229.prevented, true);
+  assert.equal(enterCount, 0);
+
+  const realEnter = await input.dispatch('keydown', { key: 'Enter' });
+  assert.equal(realEnter.prevented, true);
+  assert.equal(enterCount, 1);
+
+  clearToasts();
+  showToast('', 'info');
+  assert.equal(toastRegion.childElementCount, 0);
+  for (let i = 1; i <= 5; i++) {
+    showToast(`msg-${i}`, i === 5 ? 'error' : 'info', 25);
+  }
+  assert.equal(toastRegion.childElementCount, 4);
+  assert.equal(toastRegion.firstElementChild.textContent, 'msg-2');
+  assert.equal(toastRegion.children.at(-1).getAttribute('role'), 'alert');
+  await new Promise(r => setTimeout(r, 40));
+  assert.equal(toastRegion.childElementCount, 0);
+
+  showToast('sticky', 'info', 50);
+  assert.equal(toastRegion.childElementCount, 1);
+  clearToasts();
+  assert.equal(toastRegion.childElementCount, 0);
+});
+
+test('status helpers, metricBox, page header, loading state, and empty state format variants accurately', () => {
+  assert.equal(statusClassForState('completed'), 'ok');
+  assert.equal(statusClassForState('active'), 'ok');
+  assert.equal(statusClassForState('pending'), 'warn');
+  assert.equal(statusClassForState('running'), 'info');
+  assert.equal(statusClassForState('cancelling'), 'info');
+  assert.equal(statusClassForState('revoked'), 'danger');
+  assert.equal(statusClassForState('custom'), '');
+
+  const okPill = makeStatusPill('running');
+  assert.equal(okPill.className, 'pill status-pill info');
+  assert.equal(okPill.textContent, 'running');
+  const plainPill = makeStatusPill('custom', 'Custom');
+  assert.equal(plainPill.className, 'pill status-pill');
+  assert.equal(plainPill.textContent, 'Custom');
+
+  assert.equal(metricBox('Pending', 3, 'warn').className, 'metric-box is-warn');
+  assert.equal(metricBox('Pending', 0, 'warn').className, 'metric-box');
+  assert.equal(metricBox('Unknown', null).queryAll(n => n.tagName === 'STRONG')[0].textContent, '0');
+
+  const h2Header = makePageHeader({ title: 'Sub', subtitle: 'Details', headingTag: 'h2' });
+  assert.equal(h2Header.queryAll(n => n.tagName === 'H2')[0].textContent, 'Sub');
+  assert.equal(h2Header.queryAll(n => n.tagName === 'P')[0].textContent, 'Details');
+  const h1Header = makePageHeader({ title: 'Main' });
+  assert.equal(h1Header.queryAll(n => n.tagName === 'H1')[0].textContent, 'Main');
+
+  const loader = createLoadingState();
+  assert.equal(loader.getAttribute('role'), 'status');
+  const empty = createEmptyState({ title: 'Nothing', description: 'Add one', actionEl: el('button', { textContent: 'Add' }) });
+  assert.equal(empty.queryAll(n => n.tagName === 'STRONG')[0].textContent, 'Nothing');
+  assert.equal(empty.queryAll(n => n.tagName === 'BUTTON')[0].textContent, 'Add');
+  assert.equal(createEmptyState().children.length, 0);
+});
+
+test('makeCopyButton supports Clipboard API, textarea fallback, failure toast, and empty text guard', async () => {
+  const prevNavigatorDesc = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  const prevSetTimeout = globalThis.setTimeout;
+  const scheduled = [];
+  globalThis.setTimeout = (fn, ms) => {
+    const id = scheduled.length + 1;
+    scheduled.push({ id, fn, ms });
+    return id;
+  };
+  try {
+    clearToasts();
+    let copiedTexts = [];
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { clipboard: { writeText: async txt => { copiedTexts.push(txt); } } },
+    });
+
+    const emptyBtn = makeCopyButton(() => '', 'btn custom');
+    assert.equal(emptyBtn.className, 'btn custom');
+    await emptyBtn.dispatch('click');
+    assert.equal(copiedTexts.length, 0);
+
+    const btn = makeCopyButton('token-123', { label: 'Copy ID', ariaLabel: 'Copy identifier' });
+    assert.equal(btn.getAttribute('aria-label'), 'Copy identifier');
+    await btn.dispatch('click');
+    await btn.dispatch('click');
+    assert.deepEqual(copiedTexts, ['token-123', 'token-123']);
+    assert.equal(btn.textContent, 'Copied!');
+    const resetTask = scheduled.find(item => item.ms === 1500);
+    assert.ok(resetTask);
+    resetTask.fn();
+    assert.equal(btn.textContent, 'Copy ID');
+
+    // Clipboard API throws -> fallback textarea execCommand('copy') succeeds
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: { clipboard: { writeText: async () => { throw new Error('blocked'); } } },
+    });
+    let execCalled = false;
+    execCommandImpl = cmd => { execCalled = cmd === 'copy'; return true; };
+    const fallbackBtn = makeCopyButton(() => 'fallback-val');
+    await fallbackBtn.dispatch('click');
+    assert.equal(execCalled, true);
+    assert.equal(fallbackBtn.textContent, 'Copied!');
+    assert.equal(docBody.children.length, 0);
+
+    // Fallback execCommand throws -> error toast
+    execCommandImpl = () => { throw new Error('unsupported'); };
+    clearToasts();
+    const failBtn = makeCopyButton('fail-val');
+    await failBtn.dispatch('click');
+    assert.equal(toastRegion.children.at(-1).className, 'toast error');
+  } finally {
+    globalThis.setTimeout = prevSetTimeout;
+    execCommandImpl = () => true;
+    if (prevNavigatorDesc) {
+      Object.defineProperty(globalThis, 'navigator', prevNavigatorDesc);
+    } else {
+      delete globalThis.navigator;
+    }
+    clearToasts();
+  }
+});
+
+test('mountInspectorPanel manages focus, Escape dismissal, close button, and disposer cleanup', async () => {
+  const noop = mountInspectorPanel(null, { title: 'Ignored' });
+  assert.equal(typeof noop, 'function');
+  noop();
+
+  const slot = new FakeElement('div');
+  const trigger = new FakeElement('button');
+  let closedCount = 0;
+  mountInspectorPanel(slot, {
+    title: 'Inspect Target',
+    subtitle: 'prod-1',
+    actions: [el('button', { textContent: 'Refresh' }), null],
+    body: [el('p', { textContent: 'Details' })],
+    triggerEl: trigger,
+    onClose: () => { closedCount += 1; },
+  });
+
+  const heading = slot.queryAll(n => n.tagName === 'H3')[0];
+  assert.equal(heading.focused, true);
+  assert.equal(slot.childElementCount, 1);
+
+  const nonEsc = await dispatchDocument('keydown', { key: 'Enter' });
+  assert.equal(nonEsc.prevented, false);
+  assert.equal(closedCount, 0);
+
+  const esc = await dispatchDocument('keydown', { key: 'Escape' });
+  assert.equal(esc.prevented, true);
+  assert.equal(closedCount, 1);
+  assert.equal(slot.childElementCount, 0);
+  assert.equal(trigger.focused, true);
+
+  // Close via button and via returned disposer (no focus restore)
+  const trigger2 = new FakeElement('button');
+  const dispose = mountInspectorPanel(slot, { title: 'Second', triggerEl: trigger2 });
+  dispose();
+  assert.equal(slot.childElementCount, 0);
+  assert.equal(trigger2.focused, false);
+
+  const trigger3 = new FakeElement('button');
+  mountInspectorPanel(slot, { title: 'Third', triggerEl: trigger3 });
+  const closeBtn = slot.queryAll(n => n.tagName === 'BUTTON')[0];
+  await closeBtn.dispatch('click');
+  await closeBtn.dispatch('click'); // duplicate click is ignored
+  assert.equal(slot.childElementCount, 0);
+  assert.equal(trigger3.focusCount, 1);
+});
+
+test('makeReloadButton, renderSessionRecoveryAlert, and showErrorFeedback cover recovery paths', async () => {
+  const prevLocation = globalThis.location;
+  let reloadCalls = 0;
+  globalThis.location = { reload: () => { reloadCalls += 1; } };
+  try {
+    const reloadBtn = makeReloadButton('ko');
+    await reloadBtn.dispatch('click');
+    assert.equal(reloadCalls, 1);
+
+    const slot = new FakeElement('div');
+    let updated = null;
+    renderSessionRecoveryAlert(slot, {
+      refreshed: { authenticated: true, mode: 'token' },
+      onSessionUpdated: s => { updated = s; },
+      lang: 'en',
+    });
+    assert.equal(updated.authenticated, true);
+    assert.equal(slot.queryAll(n => n.tagName === 'BUTTON').length, 1);
+
+    renderSessionRecoveryAlert(slot, {
+      refreshed: { authenticated: false, mode: 'oidc' },
+    });
+    const oidcLink = slot.queryAll(n => n.tagName === 'A')[0];
+    assert.equal(oidcLink.getAttribute('href'), '/oauth2/authorization/oidc');
+
+    renderSessionRecoveryAlert(slot, { refreshed: null, fallbackMode: 'token' });
+    const tokenLink = slot.queryAll(n => n.tagName === 'A')[0];
+    assert.equal(tokenLink.getAttribute('href'), '/login');
+
+    renderInlineActionAlert(null, 'ignored', null);
+    showErrorFeedback(null, 'ignored');
+    showErrorFeedback(slot, '');
+    assert.ok(slot.queryAll(n => n.textContent.includes('Unexpected error')).length > 0);
+  } finally {
+    globalThis.location = prevLocation;
+    clearToasts();
+  }
+});
+
+test('mountStepUpPrompt and mountLiveStepUp handle OIDC, cancel, reload, expiry, invalid token, and locked buttons', async () => {
+  mountStepUpPrompt(null, {});
+  await mountLiveStepUp(null, {});
+
+  // OIDC mode + cancel button
+  const oidcSlot = new FakeElement('div');
+  let oidcCloseReason = null;
+  mountStepUpPrompt(oidcSlot, { authMode: 'oidc', onClose: r => { oidcCloseReason = r; } });
+  const oidcLink = oidcSlot.queryAll(n => n.tagName === 'A')[0];
+  assert.equal(oidcLink.getAttribute('href'), '/oauth2/authorization/oidc?stepUp=1');
+  const oidcCancel = oidcSlot.queryAll(n => n.tagName === 'BUTTON')[0];
+  await oidcCancel.dispatch('click');
+  assert.equal(oidcCloseReason, 'cancelled');
+  assert.equal(oidcSlot.childElementCount, 0);
+
+  // Token mode: invalid password focuses input and restores lockButtons
+  const errSlot = new FakeElement('div');
+  const lockedPeer = new FakeElement('button');
+  mountStepUpPrompt(errSlot, {
+    authMode: 'token',
+    reauth: async () => { throw new Error('Wrong token'); },
+    retryFn: async () => {},
+    lockButtons: [lockedPeer],
+    onClose: () => {},
+  });
+  const errInput = errSlot.queryAll(n => n.tagName === 'INPUT')[0];
+  const errVerify = errSlot.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+  errInput.value = 'bad';
+  await errVerify.dispatch('click');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(errInput.focused, true);
+  assert.equal(lockedPeer.disabled, false);
+  assert.ok(errSlot.queryAll(n => n.textContent.includes('Wrong token')).length > 0);
+
+  // SESSION_RELOAD_REQUIRED from reauth (with and without onReloadRequired)
+  const reloadSlot = new FakeElement('div');
+  let reloadErrSeen = null;
+  mountStepUpPrompt(reloadSlot, {
+    reauth: async () => { throw Object.assign(new Error('Reload'), { code: 'SESSION_RELOAD_REQUIRED' }); },
+    retryFn: async () => {},
+    onReloadRequired: e => { reloadErrSeen = e; },
+  });
+  await reloadSlot.queryAll(n => n.tagName === 'BUTTON')[0].dispatch('click');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(reloadErrSeen.code, 'SESSION_RELOAD_REQUIRED');
+
+  const reloadDefaultSlot = new FakeElement('div');
+  mountStepUpPrompt(reloadDefaultSlot, {
+    reauth: async () => { throw Object.assign(new Error('Reload'), { code: 'SESSION_RELOAD_REQUIRED' }); },
+    retryFn: async () => {},
+  });
+  await reloadDefaultSlot.queryAll(n => n.tagName === 'BUTTON')[0].dispatch('click');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(reloadDefaultSlot.queryAll(n => n.tagName === 'BUTTON').length, 1);
+
+  // 401 -> checkSession returns expired session (default recovery + callback)
+  const expSlot = new FakeElement('div');
+  let expiredPayload = null;
+  mountStepUpPrompt(expSlot, {
+    reauth: async () => { throw Object.assign(new Error('401'), { status: 401 }); },
+    retryFn: async () => {},
+    checkSession: async () => ({ authenticated: false, mode: 'token' }),
+    onSessionExpired: s => { expiredPayload = s; },
+  });
+  await expSlot.queryAll(n => n.tagName === 'BUTTON')[0].dispatch('click');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(expiredPayload.authenticated, false);
+
+  // 401 -> checkSession throws SESSION_RELOAD_REQUIRED
+  const probeReloadSlot = new FakeElement('div');
+  mountStepUpPrompt(probeReloadSlot, {
+    reauth: async () => { throw Object.assign(new Error('401'), { code: 'UNAUTHENTICATED' }); },
+    retryFn: async () => {},
+    checkSession: async () => { throw Object.assign(new Error('Reload'), { code: 'SESSION_RELOAD_REQUIRED' }); },
+  });
+  await probeReloadSlot.queryAll(n => n.tagName === 'BUTTON')[0].dispatch('click');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(probeReloadSlot.queryAll(n => n.tagName === 'BUTTON').length, 1);
+
+  // 401 with payload.authenticated === false and no onSessionExpired renders recovery link
+  const inlineExpSlot = new FakeElement('div');
+  mountStepUpPrompt(inlineExpSlot, {
+    reauth: async () => { throw Object.assign(new Error('401'), { status: 401, payload: { authenticated: false, mode: 'token' } }); },
+    retryFn: async () => {},
+  });
+  await inlineExpSlot.queryAll(n => n.tagName === 'BUTTON')[0].dispatch('click');
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(inlineExpSlot.queryAll(n => n.tagName === 'A')[0].getAttribute('href'), '/login');
+
+  // mountLiveStepUp: probeSession SESSION_RELOAD_REQUIRED, expired session, and active token session
+  const liveSlot = new FakeElement('div');
+  let liveReason = null;
+  await mountLiveStepUp(liveSlot, {
+    probeSession: async () => { throw Object.assign(new Error('Reload'), { code: 'SESSION_RELOAD_REQUIRED' }); },
+    reauth: async () => {},
+    retryFn: async () => {},
+    onClose: r => { liveReason = r; },
+  });
+  assert.equal(liveReason, 'reload');
+
+  await mountLiveStepUp(liveSlot, {
+    probeSession: async () => ({ authenticated: false, mode: 'oidc' }),
+    reauth: async () => {},
+    retryFn: async () => {},
+    onClose: r => { liveReason = r; },
+  });
+  assert.equal(liveReason, 'expired');
+  assert.equal(liveSlot.queryAll(n => n.tagName === 'A')[0].getAttribute('href'), '/oauth2/authorization/oidc');
+
+  await mountLiveStepUp(liveSlot, {
+    probeSession: async () => ({ authenticated: true, mode: 'token' }),
+    reauth: async () => {},
+    retryFn: async () => {},
+  });
+  assert.equal(liveSlot.queryAll(n => n.tagName === 'INPUT').length, 1);
+  clearToasts();
+});
+
+test('createReadinessPoller handles pending->online, timeout+retry, poll errors, default failure alert, and detached root', async () => {
+  const waitUntil = async (predicate, timeoutMs = 2000) => {
+    const deadline = Date.now() + timeoutMs;
+    while (!predicate() && Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 10));
+    }
+  };
+  const feedbackSlot = new FakeElement('div');
+  const root = new FakeElement('div');
+  let probeCount = 0;
+  let onlineCount = 0;
+  let pollErrCount = 0;
+
+  // Pending -> poll error -> online
+  const poller = createReadinessPoller({
+    root,
+    feedbackSlot,
+    probeSession: async () => {
+      probeCount += 1;
+      if (probeCount === 2) throw new Error('transient network error');
+      return { authenticated: true };
+    },
+    onOnline: async () => { onlineCount += 1; },
+    intervalMs: 5,
+    maxAttempts: 5,
+  });
+  poller.start({
+    verifyReady: async () => (probeCount < 3 ? { state: 'pending', timeoutMessage: 'Custom timeout' } : { state: 'ready' }),
+    onPollError: () => { pollErrCount += 1; },
+  });
+  await waitUntil(() => onlineCount === 1);
+  poller.stop();
+  assert.equal(onlineCount, 1);
+  assert.equal(pollErrCount, 1);
+
+  // Timeout shows custom message and Retry button restarts polling
+  let timeoutProbe = 0;
+  const timeoutPoller = createReadinessPoller({
+    root,
+    feedbackSlot,
+    probeSession: async () => {
+      timeoutProbe += 1;
+      return { authenticated: true };
+    },
+    onOnline: async () => { onlineCount += 1; },
+    intervalMs: 5,
+    maxAttempts: 1,
+  });
+  timeoutPoller.start({
+    verifyReady: async () => ({ state: 'pending', timeoutMessage: 'Still restarting' }),
+  });
+  await waitUntil(() => feedbackSlot.queryAll(n => n.textContent.includes('Still restarting')).length > 0);
+  assert.ok(feedbackSlot.queryAll(n => n.textContent.includes('Still restarting')).length > 0);
+  const retryBtn = feedbackSlot.queryAll(n => n.tagName === 'BUTTON')[0];
+  assert.ok(retryBtn);
+  await retryBtn.dispatch('click');
+  await waitUntil(() => timeoutProbe >= 2);
+  timeoutPoller.stop();
+  assert.ok(timeoutProbe >= 2);
+
+  // Failed without onError renders error alert; detached root stops immediately
+  const failPoller = createReadinessPoller({
+    root,
+    feedbackSlot,
+    probeSession: async () => ({ authenticated: true }),
+    intervalMs: 5,
+    maxAttempts: 2,
+  });
+  failPoller.start({ verifyReady: async () => ({ state: 'failed' }) });
+  await waitUntil(() => feedbackSlot.queryAll(n => n.className.includes('alert error')).length > 0);
+  failPoller.stop();
+  assert.ok(feedbackSlot.queryAll(n => n.className.includes('alert error')).length > 0);
+
+  root.isConnected = false;
+  let detachedProbes = 0;
+  const detachedPoller = createReadinessPoller({
+    root,
+    feedbackSlot,
+    probeSession: async () => { detachedProbes += 1; return { authenticated: true }; },
+    intervalMs: 5,
+    maxAttempts: 3,
+  });
+  detachedPoller.start();
+  await new Promise(r => setTimeout(r, 30));
+  detachedPoller.stop();
+  assert.equal(detachedProbes, 0);
+  clearToasts();
 });
