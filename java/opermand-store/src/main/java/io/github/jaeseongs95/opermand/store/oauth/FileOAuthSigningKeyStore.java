@@ -332,7 +332,7 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
         return HexFormat.of().formatHex(bytes);
     }
 
-    private static void deleteQuietly(Path file) {
+    static void deleteQuietly(Path file) {
         try {
             Files.deleteIfExists(file);
         } catch (IOException ex) {

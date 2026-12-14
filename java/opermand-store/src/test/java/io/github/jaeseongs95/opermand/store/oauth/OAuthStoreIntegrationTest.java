@@ -721,4 +721,23 @@ class OAuthStoreIntegrationTest {
             Files.deleteIfExists(junctionDir);
         }
     }
+
+    @Test
+    void fileSigningKeyStoreRefusesDuplicateKeyIdAndDeleteQuietlyHandlesNonEmptyDir(@TempDir Path tempDir) throws Exception {
+        PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        FileOAuthSigningKeyStore store = new FileOAuthSigningKeyStore(privateStorages);
+        Path keyDir = tempDir.resolve("dup-keys");
+        store.ensureSafeDirectory(keyDir);
+        OAuthKeyId keyId = new OAuthKeyId("ok_dup_key_0001");
+        store.generateAndSaveKey(keyDir, keyId);
+
+        assertThatThrownBy(() -> store.generateAndSaveKey(keyDir, keyId))
+            .isInstanceOf(java.io.UncheckedIOException.class)
+            .hasCauseInstanceOf(java.nio.file.FileAlreadyExistsException.class);
+
+        Path nonEmptyDir = Files.createDirectories(tempDir.resolve("non-empty-tmp"));
+        Files.writeString(nonEmptyDir.resolve("child"), "keep", StandardCharsets.UTF_8);
+        FileOAuthSigningKeyStore.deleteQuietly(nonEmptyDir);
+        assertThat(Files.isDirectory(nonEmptyDir)).isTrue();
+    }
 }

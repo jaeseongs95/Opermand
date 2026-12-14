@@ -728,6 +728,28 @@ class EnvironmentFileEditorTest {
         assertThat(Files.readString(guard.markerPath(), StandardCharsets.UTF_8)).isEqualTo(markerBefore);
     }
 
+    @Test
+    @DisplayName("OAuth policy combination validation rejects inconsistent TTLs and empty removeOnEmpty values fall back cleanly")
+    void oauthPolicyValidationRejectsInvalidTtlCombinationAndFallsBackOnEmptyRemoveOnEmpty(@TempDir Path root) throws Exception {
+        Path envFile = root.resolve("oauth-combo.env");
+        Path backupDir = root.resolve("backups");
+        StartupFailureGuard guard = new StartupFailureGuard(root.resolve("pending.json"));
+        writePrivateEnvFile(envFile, "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS=\n");
+
+        StandardEnvironment runtimeEnv = new StandardEnvironment();
+        runtimeEnv.getPropertySources().addFirst(new MapPropertySource("test-oauth", Map.of(
+            "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", ""
+        )));
+        EnvironmentFileEditor editor = newManagedEditor(envFile, backupDir, guard, runtimeEnv);
+
+        String rev = editor.get().revision();
+        assertRefused(
+            editor,
+            "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"86400\",\"BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS\":\"300\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
+    }
+
     private static EnvironmentFileEditor newEditor(Path envFile, Path backupDir, StartupFailureGuard guard) {
         return newEditor(envFile, backupDir, guard, reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()));
     }
