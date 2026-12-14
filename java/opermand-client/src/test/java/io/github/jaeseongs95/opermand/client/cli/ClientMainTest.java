@@ -1164,10 +1164,10 @@ class ClientMainTest {
         Files.writeString(outsideBin.resolve("java.exe"), "bin", StandardCharsets.UTF_8);
         Files.writeString(outsideBin.resolve("javaw.exe"), "bin", StandardCharsets.UTF_8);
 
-        Path juncBin = tempDir.resolve("junc-bin");
-        Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", juncBin.toString(), outsideBin.toString())
-            .redirectErrorStream(true).start();
-        assertThat(proc.waitFor()).isZero();
+        Path juncBin = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createNtfsJunction(
+            tempDir.resolve("junc-bin"),
+            outsideBin
+        );
         try {
             assertThat(ClientCommand.selectBackgroundJavaBinary(juncBin.resolve("java.exe"))).isNull();
             assertThat(ClientCommand.selectBackgroundJavaBinary(juncBin.resolve("javaw.exe"))).isNull();

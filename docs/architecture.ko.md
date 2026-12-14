@@ -10,7 +10,7 @@
 | --- | --- | --- |
 | `opermand-domain` | 작업·승인 상태 전이, 스케줄링 불변식, 명령·경로 규칙, 다이제스트 및 강한 값 타입 | 파일시스템·HTTP·DB·호스트 SDK 직접 접근 금지. |
 | `opermand-app` | 작업·파일 스테이징/전송·대상·용량·데스크톱 lease·감사 유스케이스 | 도메인 규칙과 주입된 포트 조율, HTTP/MCP 프레임워크 의존 없음. |
-| `opermand-desktop` | 데스크톱 세션 lease, Xvnc/FreeRDP 어댑터, 경계 강화 RFB 디코딩(`io.xpipe:vernacular`), 네이티브 입력 프레이밍 | domain/app 포트 및 SSH 포워딩 채널만 사용. |
+| `opermand-desktop` | 데스크톱 세션 lease, 원격 Linux `Xvnc` 엔드포인트 조율 및 경계 강화 순수 Java RFB 3.8 클라이언트(`io.xpipe:vernacular`) | domain/app 포트 및 SSH 포워딩 채널만 사용. |
 | `opermand-ssh` | 엄격 호스트 키 검증, 연결 풀링, 명령 실행, SFTP 전송, Windows PowerShell 도우미 | SSH 전송 라이브러리를 포트 뒤로 격리. |
 | `opermand-store` | Spring Data JDBC 저장소, 기본 내장 H2(또는 PostgreSQL 등 사용자 제공 JDBC 드라이버), 내장 ANSI SQL 스키마 마이그레이션 러너(`db/expand`), 암호화 비밀 보관소 및 아티팩트 저장소 | 소유자 전용 권한(`PosixPrivateStorage` / `AclPrivateStorage`), 파라미터 바인딩, 트랜잭션 경계 강제. |
 | `opermand-migrate` | 독립형 2.x SQLite → 3.0+ 마이그레이션 CLI(`opermand-migrate.jar`, `sqlite-jdbc`를 포함하는 유일한 모듈) 및 설정 계약 검증 | 런타임 요청 처리와 분리되며 `opermand-store`와 `opermand-domain`만 의존. |
@@ -43,7 +43,7 @@ PC 파일은 독립 배포 클라이언트 `opermand-client.jar`가 소유자 �
 
 ## 실제 OS 데스크톱
 
-전송 경로는 관리자 UI 또는 MCP → `opermand-desktop` → RFB 어댑터(fail-closed 보안·프레임 경계가 적용된 `io.xpipe:vernacular`) → SSH `direct-tcpip` 루프백 포워딩입니다. Linux `xvnc`는 격리된 X11 세션을 사용하며, Windows `rdp`는 전용 FreeRDP 번들(`native/freerdp-input/`)의 `AGNI` 제어 채널(클립보드 비사용, `nativeSend` ACK 범위)을 사용합니다.
+운영 원격 데스크톱 전송 경로는 관리자 UI 또는 MCP → `opermand-desktop` → 순수 Java RFB 3.8 클라이언트(fail-closed 보안·프레임 경계가 적용된 `io.xpipe:vernacular`) → SSH `direct-tcpip` 루프백 포워딩입니다. 운영 세션은 순수 Java RFB 3.8 클라이언트만 사용하여 기존 루프백 RFB 세션 또는 격리된 원격 Linux `Xvnc` 세션에 연결합니다. [`native/freerdp-input/`](../native/freerdp-input/README.ko.md)의 격리 FreeRDP `AGNI` 제어 채널 소스는 3.0 이후 보류된 Windows RDP 후속 작업을 위한 선택적 참조 빌더로만 유지되며 기본 JAR·Debian·RPM·Windows 배포판에는 포함되지 않습니다([외부 프로그램](external-programs.ko.md), [실제 GUI 데스크톱](desktop.ko.md)).
 
 ## 관리자 화면, 인증 및 다국어
 

@@ -45,7 +45,11 @@ final class PortalRules {
         "io.github.jaeseongs95.opermand.server.keychain.WindowsCredReadKeychain"
     );
 
-    /** Static-only classes that may exist: a constant holder or a pure value calculation, each with its reason. Empty: nothing in the skeleton qualifies yet. */
+    /**
+     * Static-only classes that may exist: a constant holder or a pure value calculation, each with its reason.
+     * Allowlisted entries: {@code OAuthTokens} (stateless token hashing, constant-time comparison, and PKCE S256 verification)
+     * and {@code OAuthOwnerIdFormat} (OAuth owner ID prefix constant and pure format validation/parsing).
+     */
     static final Set<String> UTILITY_ALLOWED = Set.of(
         "io.github.jaeseongs95.opermand.app.oauth.OAuthTokens",
         "io.github.jaeseongs95.opermand.domain.oauth.OAuthOwnerIdFormat"
@@ -471,7 +475,7 @@ final class PortalRules {
 
     /**
      * The same rule with an allow list. Only a constant holder or a pure value calculation (no state, no collaborator, a result that depends on its arguments alone)
-     * may be listed, each with its reason next to the class name; the list is empty today.
+     * may be listed, each with its reason documented on {@link #UTILITY_ALLOWED} (which lists {@code OAuthTokens} and {@code OAuthOwnerIdFormat}).
      */
     static List<ArchRule> util(Set<String> allowedClasses) {
         ArchCondition<JavaClass> notStaticOnly = new ArchCondition<>("not have only static methods") {

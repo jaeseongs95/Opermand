@@ -11,7 +11,6 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -247,16 +246,14 @@ class RuntimeEnvOverrideLoaderTest {
 
     @Test
     @Tag("windows-only")
-    @DisplayName("RuntimeEnvOverrideLoader rejects unprivileged Windows NTFS junctions (mklink /J) on ancestor directories")
+    @DisplayName("RuntimeEnvOverrideLoader rejects unprivileged Windows NTFS junctions on ancestor directories")
     void rejectsWindowsNtfsJunctionAncestor(@TempDir Path root) throws Exception {
         Path realDir = Files.createDirectories(root.resolve("real-data"));
         writeOwnerOnlyOverride(realDir, "BRIDGE_DISPLAY_NAME=InsideJunction\n");
-        Path junction = root.resolve("junction-data");
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realDir.toString())
-            .redirectErrorStream(true)
-            .start();
-        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).isZero();
+        Path junction = io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createNtfsJunction(
+            root.resolve("junction-data"),
+            realDir
+        );
 
         RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
         StandardEnvironment env = new StandardEnvironment();

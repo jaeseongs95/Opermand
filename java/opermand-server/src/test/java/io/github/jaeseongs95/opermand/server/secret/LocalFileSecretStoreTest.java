@@ -17,7 +17,6 @@ import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -239,18 +238,16 @@ class LocalFileSecretStoreTest {
 
     @Test
     @Tag("windows-only")
-    @DisplayName("rejects unprivileged Windows NTFS junctions (mklink /J) without leaking secret target contents")
+    @DisplayName("rejects unprivileged Windows NTFS junctions without leaking secret target contents")
     void rejectsWindowsJunctionWithoutLeaking(@TempDir Path dir) throws Exception {
         Path realSecrets = createPrivateDir(dir);
         Path secretFile = realSecrets.resolve("api-token");
         writePrivateSecret(secretFile, "valid-win-secret");
 
-        Path junctionDir = dir.resolve("junction-secrets");
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), realSecrets.toString())
-            .redirectErrorStream(true)
-            .start();
-        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).isZero();
+        Path junctionDir = io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createNtfsJunction(
+            dir.resolve("junction-secrets"),
+            realSecrets
+        );
 
         LocalFileSecretStore junctionStore = new LocalFileSecretStore(junctionDir);
         assertThatThrownBy(() -> junctionStore.resolve(SecretReference.parse("secret://file/api-token")))

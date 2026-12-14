@@ -10,7 +10,7 @@ This document describes the modular Java 25 architecture, public MCP contract, s
 | --- | --- | --- |
 | `opermand-domain` | Operation/approval state transitions, scheduling invariants, command/path rules, digests, and strong value types | Zero direct filesystem, HTTP, database, or host SDK access. |
 | `opermand-app` | Application use cases across operations, file staging/transfers, targets, capacity, desktop leases, audit, and storage ports | Orchestrates domain policies and injected ports; zero HTTP/MCP framework dependencies. |
-| `opermand-desktop` | Desktop session leases, Xvnc/FreeRDP adapters, bounded RFB decoding (`io.xpipe:vernacular`), and native input framing | Depends on domain/app ports and SSH channel forwarding only. |
+| `opermand-desktop` | Desktop session leases, remote Linux `Xvnc` endpoint coordination, and bounded pure-Java RFB 3.8 client (`io.xpipe:vernacular`) | Depends on domain/app ports and SSH channel forwarding only. |
 | `opermand-ssh` | Strict SSH host key verification, connection pooling, command execution, SFTP transfer, and Windows PowerShell helpers | Isolates SSH transport libraries behind application ports. |
 | `opermand-store` | Spring Data JDBC repositories, embedded H2 default (or user-supplied JDBC driver such as PostgreSQL), built-in ANSI SQL schema migration runner (`db/expand`), private encrypted secret vault, and artifact storage | Owner-only permissions (`PosixPrivateStorage` / `AclPrivateStorage`), parameterized queries, and transaction boundaries. |
 | `opermand-migrate` | Standalone 2.x SQLite → 3.0+ migration CLI (`opermand-migrate.jar`, the only module bundling `sqlite-jdbc`) and settings contract migration checks | Separated from live request serving; depends only on `opermand-store` and `opermand-domain`. |
@@ -43,7 +43,7 @@ For PC files, the standalone `opermand-client.jar` streams chunks directly over 
 
 ## Real OS Desktops
 
-The path is Admin UI or MCP → `opermand-desktop` → RFB adapter (`io.xpipe:vernacular` with fail-closed security/dimension bounds) → SSH `direct-tcpip` loopback forward. Linux `xvnc` uses isolated per-lease X11 sessions, and Windows `rdp` uses the private bundled FreeRDP (`native/freerdp-input/`) `AGNI` control channel (`nativeSend` ACK scope without clipboard redirection).
+The operational remote desktop path is Admin UI or MCP → `opermand-desktop` → pure-Java RFB 3.8 client (`io.xpipe:vernacular` with fail-closed security/dimension bounds) → SSH `direct-tcpip` loopback forward. Operational sessions use pure-Java RFB 3.8 only, connecting to existing loopback RFB sessions or isolated per-lease remote Linux `Xvnc` sessions. The isolated FreeRDP `AGNI` control-channel source under [`native/freerdp-input/`](../native/freerdp-input/README.md) is kept solely as an optional, deferred reference builder for post-3.0 Windows RDP work and is excluded from default JAR, Debian, RPM, and Windows distributions; see [External Programs](external-programs.md) and [Real GUI Desktop](desktop.md).
 
 ## Administrator UI, Authentication & Localization
 

@@ -191,8 +191,8 @@ public class SftpDownloader {
 
     /**
      * The one place where a download is judged to have lost its connection: the session is discarded, and the exception that showed the loss is logged with its stack and kind,
-     * because the result ({@code Failed(TRANSPORT_LOST)}) carries no cause and the next loss of unknown origin could not be diagnosed otherwise (
-     * to). The message names no remote path, which the result never repeats either, and no local path or credential value.
+     * because the result ({@code Failed(TRANSPORT_LOST)}) carries no cause and a loss of unknown origin could not be diagnosed otherwise.
+     * The message names no remote path, which the result never repeats either, and no local path or credential value.
      */
     private DownloadResult connectionLost(SessionLease lease, IOException cause) {
         LOG.warn("A download was judged a lost connection (TRANSPORT_LOST); the target was only read and the session is discarded", cause);

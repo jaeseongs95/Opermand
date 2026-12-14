@@ -51,8 +51,7 @@ import org.springframework.stereotype.Component;
  *       {@code RolledBack} where a replacement was undone and the original is confirmed back, {@code Unconfirmed} otherwise, and {@code NotDispatched} when nothing was
  *       written;</li>
  *   <li>a download only reads: it is {@code Fetched}, {@code Refused} with the code the server's answer gives (permission denied is {@code PERMISSION_DENIED} and
- * nothing else), {@code TooLarge}, or {@code Failed} (a lost connection is {@code Failed(TRANSPORT_LOST)}, never an unknown outcome:
- * ); </li>
+ * nothing else), {@code TooLarge}, or {@code Failed} (a lost connection is {@code Failed(TRANSPORT_LOST)}, never an unknown outcome);</li>
  *   <li>permission bits: a target that cannot set them ({@code PermissionSupport.Unsupported}, a Windows target) is answered without calling SFTP.</li>
  * </ul>
  * An elevated request ({@link FileAccess.Elevated}) is served by the {@link ElevationPlan} it carries, and in both cases by the same adapter code as a plain one: a POSIX

@@ -72,13 +72,18 @@ public final class TestAclAndLinkFixtures {
                 || FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
                 throw e;
             }
-            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-                .redirectErrorStream(true)
-                .start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
-            return link;
+            return createNtfsJunction(link, target);
         }
+    }
+
+    /** Creates an unprivileged Windows NTFS junction through the single isolated fixture boundary. */
+    public static Path createNtfsJunction(Path link, Path target) throws IOException, InterruptedException {
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+            .redirectErrorStream(true)
+            .start();
+        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
+        assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
+        return link;
     }
 }

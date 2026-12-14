@@ -26,7 +26,7 @@ const PUBLIC_HYGIENE_CHECKS = [
     },
     {
         name: 'internal review round or camelCase phase identifier',
-        pattern: new RegExp('(?:(?<=[a-z])' + 'Wav' + 'e\\d+(?=$|[^a-z0-9]|[A-Z])|\\b' + 'R' + '(?:[89]|1\\d)\\b)')
+        pattern: new RegExp('(?:(?<=[a-z])' + 'Wav' + 'e\\d+(?=$|[^a-z0-9]|[A-Z])|\\b' + 'R' + '(?:[1-9]|1\\d)\\b)')
     },
     {
         name: 'internal ledger identifier',
@@ -38,8 +38,22 @@ const PUBLIC_HYGIENE_CHECKS = [
         )
     },
     {
-        name: 'internal security audit identifier',
+        name: 'internal security tracking identifier',
         pattern: new RegExp('(?:^|[^a-z0-9])' + 'se' + 'c-?\\d{2,4}(?=$|[^a-z0-9])', 'i')
+    },
+    {
+        name: 'internal review or verification marker',
+        pattern: new RegExp(
+            '(?:\\b' + 're-' + 'aud' + 'it\\b'
+            + '|\\b' + 'aud' + 'it\\s+round\\s+R?\\d+\\b'
+            + '|\\bround\\s+R\\d+\\b'
+            + '|\\b' + 'aud' + 'it\\s+condition\\s+\\d+\\b'
+            + '|\\b' + 'aud' + 'it\\s+F\\d+\\b'
+            + '|\\b' + 're' + 'wo' + 'rk\\s+R\\d+\\b'
+            + '|\\b' + 'TC-' + 'R\\d+-F\\d+\\b'
+            + '|\\(\\s*' + 're' + 'wo' + 'rk\\s*\\))',
+            'i'
+        )
     },
     {
         name: 'internal static-analysis rule identifier',

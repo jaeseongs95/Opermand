@@ -1833,10 +1833,10 @@ class ResidentDaemonAndRelayTest {
         Path outsideSecret = dir.resolve("outside-secret");
         Files.createDirectories(outsideSecret);
         Files.writeString(outsideSecret.resolve("route.tok"), "JUNCTION-BYPASS-SECRET\n", StandardCharsets.UTF_8);
-        Path juncDir = dir.resolve("junc-secret");
-        Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", juncDir.toString(), outsideSecret.toString())
-            .redirectErrorStream(true).start();
-        assertThat(proc.waitFor()).isZero();
+        Path juncDir = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createNtfsJunction(
+            dir.resolve("junc-secret"),
+            outsideSecret
+        );
         try {
             assertRouteTokenRejectedThroughLink(dir.resolve("win-junc-state"), juncDir.resolve("route.tok"));
         } finally {

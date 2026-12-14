@@ -159,12 +159,10 @@ class CompletionInboxTest {
         assertThat(java.nio.file.Files.getFileStore(tempDir).supportsFileAttributeView("acl")).isTrue();
         assertThat(java.nio.file.FileSystems.getDefault().supportedFileAttributeViews()).doesNotContain("posix");
         Path realTarget = java.nio.file.Files.createDirectories(tempDir.resolve("real-target"));
-        Path junction = tempDir.resolve("inbox-junction");
-        Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realTarget.toString())
-            .redirectErrorStream(true)
-            .start();
-        int code = proc.waitFor();
-        assertThat(code).as("NTFS junction creation with mklink /J must succeed cleanly without EPERM bypass").isZero();
+        Path junction = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createNtfsJunction(
+            tempDir.resolve("inbox-junction"),
+            realTarget
+        );
 
         Path throughJunction = junction.resolve("sub").resolve("inbox.jsonl");
         assertThatThrownBy(() -> CompletionInbox.validateSafePath(throughJunction))

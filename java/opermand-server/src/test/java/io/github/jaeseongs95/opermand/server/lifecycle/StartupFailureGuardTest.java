@@ -6,7 +6,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DisplayName;
@@ -82,17 +81,15 @@ class StartupFailureGuardTest {
 
     @Test
     @Tag("windows-only")
-    @DisplayName("rejects unprivileged Windows NTFS junctions (mklink /J) on pending marker target or backup ancestors")
+    @DisplayName("rejects unprivileged Windows NTFS junctions on pending marker target or backup ancestors")
     void rejectsWindowsJunctionInMarkerPaths(@TempDir Path dir) throws Exception {
         Path realDir = Files.createDirectories(dir.resolve("real"));
         Path target = Files.writeString(realDir.resolve("opermand.env"), "A=1", StandardCharsets.UTF_8);
         Path backup = Files.writeString(realDir.resolve("opermand.env.bak"), "A=0", StandardCharsets.UTF_8);
-        Path junction = dir.resolve("junction-dir");
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realDir.toString())
-            .redirectErrorStream(true)
-            .start();
-        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).isZero();
+        Path junction = io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createNtfsJunction(
+            dir.resolve("junction-dir"),
+            realDir
+        );
 
         StartupFailureGuard guard = new StartupFailureGuard(dir.resolve("data"));
         assertThatThrownBy(() -> guard.writePending(junction.resolve("opermand.env"), backup))

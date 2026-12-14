@@ -206,9 +206,26 @@ test('rejects public security hygiene leaks in release notes and spares benign p
         'Fixture ' + 'b8' + 'd_cov',
         'Criteria ' + 'C' + '-0001 verified',
         'Deliverable ' + 'D' + '-0012',
-        'Verified in ' + 'R' + '12 audit',
+        'Verified in ' + 'R' + '1 review',
+        'Verified in ' + 'R' + '3 review',
+        'Verified in ' + 'R' + '12 review',
+        'Verified in ' + 'R' + '19 review',
         'Completed in ' + 'Wav' + 'e 2',
         'Renamed binds' + 'Wav' + 'e2Keys',
+        'Note: ' + 're-' + 'aud' + 'it C2, ' + 'R' + '3',
+        'Note: ' + 're-' + 'aud' + 'it C2',
+        'Note: ' + 'RE-' + 'AUD' + 'IT review',
+        'Note: ' + 'aud' + 'it round 13 finding',
+        'Note: ' + 'aud' + 'it round ' + 'R' + '20 finding',
+        'Note: round ' + 'R' + '20 marker',
+        'Note: ' + 'aud' + 'it condition 2 note',
+        'Note: ' + 'aud' + 'it F' + '2 finding',
+        'Note: ' + 're' + 'wo' + 'rk ' + 'R' + '1 patch',
+        'Note: ' + 're' + 'wo' + 'rk ' + 'R' + '20 patch',
+        'Note: ' + 'TC-' + 'R' + '3-F6 regression',
+        'Note: ' + 'TC-' + 'R' + '20-F6 regression',
+        'Note: (' + 're' + 'wo' + 'rk) follow-up',
+        'Note: ( ' + 'RE' + 'WO' + 'RK ) follow-up',
         'Fixed ' + 'java:' + 'S3776 complexity',
         'Fixed ' + 'xml:' + 'S1234',
         'Private host https://' + 'sona' + 'r.private.dev',
@@ -232,10 +249,16 @@ test('rejects public security hygiene leaks in release notes and spares benign p
         });
     }
 
-    assert.doesNotThrow(() => assertPublicReleaseHygiene(
+    for (const benign of [
         'Opermand v4.5.2 supports RFC-9728, SHA-256, Java 25, and C:\\Users\\operator\\.ssh\\id_ed25519.\n',
-        'benign'
-    ));
+        'Spring Data R2DBC driver, RFC 6143 RFB 3.8, F12 shortcut key, and reworking configuration defaults.\n',
+        'Local variables r8, r12, R2D2, 0xb8a1, cases S-01 .. S-10, and C0/C1 control ranges.\n'
+    ]) {
+        assert.doesNotThrow(
+            () => assertPublicReleaseHygiene(benign, 'benign'),
+            `unexpected hygiene violation for benign text: ${benign}`
+        );
+    }
 });
 
 test('refuses symlink and Windows NTFS junction escapes including existing subdirectories and non-regular output targets', () => {
@@ -280,7 +303,7 @@ test('refuses symlink and Windows NTFS junction escapes including existing subdi
         );
         assert.equal(fs.existsSync(path.join(outsideExistingSub, 'escaped.md')), false);
 
-        // Existing output target is a directory/junction -> must fail before openSync (kills M6)
+        // Existing output target is a directory or junction: refuse before openSync to prevent writing through non-regular targets
         const existingDirOut = path.join(dir, 'existing-dir-target');
         fs.mkdirSync(existingDirOut);
         assert.throws(
@@ -334,7 +357,7 @@ test('CLI writes BOM-free UTF-8 LF release notes file and rejects option-like va
         assert.ok(text.includes('# Opermand v3.9.0\n'));
         assert.ok(text.includes('# Opermand v3.9.0 (한국어)\n'));
 
-        // Must reject option-like values on --tag, --out, and --root (kills M5)
+        // Reject option-like values on --tag, --out, and --root so leading hyphens cannot inject CLI flags
         for (const badArgs of [
             [SCRIPT_PATH, '--tag', '--evil', '--repo', 'jaeseongs95/Opermand', '--out', outPath, '--root', dir],
             [SCRIPT_PATH, '--tag', 'v3.9.0', '--repo', 'jaeseongs95/Opermand', '--out', '-evil.md', '--root', dir],

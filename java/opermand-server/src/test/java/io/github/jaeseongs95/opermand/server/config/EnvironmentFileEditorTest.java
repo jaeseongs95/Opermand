@@ -23,7 +23,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
@@ -614,16 +613,14 @@ class EnvironmentFileEditorTest {
 
     @Test
     @Tag("windows-only")
-    @DisplayName("rejects unprivileged Windows NTFS junctions (mklink /J) on ancestor directories")
+    @DisplayName("rejects unprivileged Windows NTFS junctions on ancestor directories")
     void rejectsWindowsJunctionAncestor(@TempDir Path root) throws Exception {
         Path realDir = Files.createDirectories(root.resolve("real-env-dir"));
         writePrivateEnvFile(realDir.resolve("opermand.env"), "BRIDGE_DISPLAY_NAME=Real\n");
-        Path junction = root.resolve("junction-env-dir");
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realDir.toString())
-            .redirectErrorStream(true)
-            .start();
-        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).isZero();
+        Path junction = io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createNtfsJunction(
+            root.resolve("junction-env-dir"),
+            realDir
+        );
 
         EnvironmentFileEditor editor = newEditor(junction.resolve("opermand.env"), root.resolve("backups-junc"), new StartupFailureGuard(root.resolve("data-junc")));
         assertThatThrownBy(editor::get).isInstanceOf(UncheckedIOException.class);

@@ -8,7 +8,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -107,19 +106,17 @@ class SecretEnvFileLoaderTest {
 
     @Test
     @Tag("windows-only")
-    @DisplayName("Rejects unprivileged Windows NTFS junctions (mklink /J) on ancestor directory")
+    @DisplayName("Rejects unprivileged Windows NTFS junctions on ancestor directory")
     void rejectsWindowsJunctionAncestor(@TempDir Path dir) throws Exception {
         Path realDir = Files.createDirectories(dir.resolve("real-secret-dir"));
         PrivateFileVault.defaultVault().createNewOwnerOnly(
             realDir.resolve("opermand.env"),
             "BRIDGE_ADMIN_TOKEN=hidden\n".getBytes(StandardCharsets.UTF_8)
         );
-        Path junction = dir.resolve("junction-secret-dir");
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realDir.toString())
-            .redirectErrorStream(true)
-            .start();
-        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).isZero();
+        Path junction = io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createNtfsJunction(
+            dir.resolve("junction-secret-dir"),
+            realDir
+        );
 
         StandardEnvironment env = new StandardEnvironment();
         assertThatThrownBy(() -> loader.loadInto(env, junction.resolve("opermand.env")))

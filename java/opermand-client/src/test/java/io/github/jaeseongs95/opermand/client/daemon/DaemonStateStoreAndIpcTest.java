@@ -641,10 +641,10 @@ class DaemonStateStoreAndIpcTest {
             realDir.resolve("daemon.endpoint"),
             "{\"transport\":\"loopback\",\"host\":\"127.0.0.1\",\"port\":1,\"nonce\":\"abc\"}\n"
         );
-        Path juncDir = dir.resolve("junc-ipc-state");
-        Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", juncDir.toString(), realDir.toString())
-            .redirectErrorStream(true).start();
-        assertThat(proc.waitFor()).isZero();
+        Path juncDir = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createNtfsJunction(
+            dir.resolve("junc-ipc-state"),
+            realDir
+        );
         try {
             DaemonIpcClient client = new DaemonIpcClient(juncDir, json, fs);
             assertThat(client.send("status", Map.of())).isEmpty();

@@ -271,13 +271,10 @@ class PackagingDeliverablesTest {
         assertThat(astResult.exitCode()).as("PowerShell AST check output: %s", astResult.output()).isZero();
 
         Path junctionTarget = Files.createDirectory(tempDir.resolve("target"));
-        Path danglingJunction = tempDir.resolve("dangling-junction");
-        Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", danglingJunction.toString(), junctionTarget.toString())
-            .redirectErrorStream(true)
-            .start();
-        String mklinkOut = new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(mklink.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(mklink.exitValue()).as("mklink output: %s", mklinkOut).isZero();
+        Path danglingJunction = TestAclAndLinkFixtures.createNtfsJunction(
+            tempDir.resolve("dangling-junction"),
+            junctionTarget
+        );
         Files.delete(junctionTarget);
 
         String dummyJar = Files.writeString(tempDir.resolve("app.jar"), "stub", StandardCharsets.UTF_8).toString();
@@ -348,10 +345,7 @@ class PackagingDeliverablesTest {
         Path purgeRoot = Files.createDirectory(tempDir.resolve("purge-root"));
         Path realPurgeTarget = Files.createDirectory(tempDir.resolve("keep-me-intact"));
         Path sentinelFile = Files.writeString(realPurgeTarget.resolve("keep.txt"), "safe", StandardCharsets.UTF_8);
-        Process nestedJunc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", purgeRoot.resolve("nested-junc").toString(), realPurgeTarget.toString())
-            .redirectErrorStream(true).start();
-        assertThat(nestedJunc.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(nestedJunc.exitValue()).isZero();
+        TestAclAndLinkFixtures.createNtfsJunction(purgeRoot.resolve("nested-junc"), realPurgeTarget);
 
         CommandResult uninstallNestedJunction = runPowershell("& '%s' -PrunsrvPath '%s' -PurgeData -DataRoot '%s'"
             .formatted(psLiteral(uninstallScript.toString()), psLiteral(dummyPrunsrv), psLiteral(purgeRoot.toString())));
