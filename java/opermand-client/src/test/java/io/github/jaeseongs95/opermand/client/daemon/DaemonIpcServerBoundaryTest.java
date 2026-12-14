@@ -264,6 +264,28 @@ class DaemonIpcServerBoundaryTest {
         )).isInstanceOf(IOException.class);
     }
 
+    @Test
+    @DisplayName("DaemonIpcClient refuses blank unix paths, directories at socket path, and out-of-range loopback ports")
+    void ipcClientRejectsMalformedUnixAndLoopbackEndpoints(@TempDir Path dir) throws IOException {
+        Path stateDir = dir.resolve("ipc-bad-ep");
+        fs.ensureOwnerDirectory(stateDir);
+        Path ep = stateDir.resolve("daemon.endpoint");
+        DaemonIpcClient client = new DaemonIpcClient(stateDir, json, fs);
+
+        fs.writeAtomicFsync(ep, "{\"schemaVersion\":1,\"transport\":\"unix\",\"path\":\"   \",\"nonce\":\"abc\"}\n");
+        assertThat(client.send("status", Map.of())).isEmpty();
+
+        Path dirAsSock = Files.createDirectories(stateDir.resolve("dir.sock"));
+        fs.writeAtomicFsync(ep, "{\"schemaVersion\":1,\"transport\":\"unix\",\"path\":" + json.writeValueAsString(dirAsSock.toString()) + ",\"nonce\":\"abc\"}\n");
+        assertThat(client.send("status", Map.of())).isEmpty();
+
+        fs.writeAtomicFsync(ep, "{\"schemaVersion\":1,\"transport\":\"loopback\",\"port\":0,\"nonce\":\"abc\"}\n");
+        assertThat(client.send("status", Map.of())).isEmpty();
+
+        fs.writeAtomicFsync(ep, "{\"schemaVersion\":1,\"transport\":\"loopback\",\"port\":70000,\"nonce\":\"abc\"}\n");
+        assertThat(client.send("status", Map.of())).isEmpty();
+    }
+
     private static SocketChannel openConnected(boolean isUnix, SocketAddress addr) throws IOException {
         SocketChannel sc = isUnix ? SocketChannel.open(StandardProtocolFamily.UNIX) : SocketChannel.open();
         sc.connect(addr);

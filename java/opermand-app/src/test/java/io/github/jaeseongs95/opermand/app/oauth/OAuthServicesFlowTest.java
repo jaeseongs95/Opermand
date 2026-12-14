@@ -237,6 +237,30 @@ class OAuthServicesFlowTest {
             "refresh_token", null, null, null, grant2.refreshToken(), PUBLIC_URL, clientId, null, OAuthClientAuthMethod.NONE
         ))).isInstanceOf(TokenExchangeResult.Rejected.class);
         assertThat(adminService.listActiveConnections()).isEmpty();
+
+        // DCR boundary checks: null client_name uses default name; control chars or null redirect_uri are rejected
+        OAuthTokenService.DcrResult nullNameReg = tokenService.registerDcrClient(
+            null,
+            List.of("http://127.0.0.1:41234/cb"),
+            OAuthProtocolConstants.AUTH_METHOD_NONE
+        );
+        assertThat(nullNameReg).isInstanceOf(OAuthTokenService.DcrResult.Registered.class);
+        assertThat(((OAuthTokenService.DcrResult.Registered) nullNameReg).clientName())
+            .isEqualTo(OAuthProtocolConstants.DEFAULT_DCR_CLIENT_NAME);
+
+        assertThat(tokenService.registerDcrClient(
+            "Ctrl Redirect Client",
+            List.of("http://127.0.0.1:41234/cb\u0007"),
+            OAuthProtocolConstants.AUTH_METHOD_NONE
+        )).isInstanceOf(OAuthTokenService.DcrResult.Rejected.class);
+
+        java.util.List<String> urisWithNull = new java.util.ArrayList<>();
+        urisWithNull.add(null);
+        assertThat(tokenService.registerDcrClient(
+            "Null Redirect Client",
+            urisWithNull,
+            OAuthProtocolConstants.AUTH_METHOD_NONE
+        )).isInstanceOf(OAuthTokenService.DcrResult.Rejected.class);
     }
 
     @Test

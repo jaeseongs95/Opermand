@@ -605,19 +605,30 @@ public final class DaemonStateStore implements Closeable {
         synchronized (monitor) {
             closed = true;
             monitor.notifyAll();
-            IOException first = null;
-            if (walChannel != null) {
-                try {
-                    walChannel.close();
-                } catch (IOException ex) {
-                    first = ex;
+            FileChannel wal = walChannel;
+            walChannel = null;
+            FileLock lock = daemonLock;
+            Closeable lockRelease = lock == null ? null : () -> {
+                if (lock.isValid()) {
+                    lock.release();
                 }
-                walChannel = null;
-            }
+            };
+            closeHandles(wal, lockRelease, lockChannel);
+        }
+    }
+
+    static void closeHandles(Closeable walChannel, Closeable lockRelease, Closeable lockChannel) throws IOException {
+        IOException first = null;
+        if (walChannel != null) {
             try {
-                if (daemonLock != null && daemonLock.isValid()) {
-                    daemonLock.release();
-                }
+                walChannel.close();
+            } catch (IOException ex) {
+                first = ex;
+            }
+        }
+        if (lockRelease != null) {
+            try {
+                lockRelease.close();
             } catch (IOException ex) {
                 if (first == null) {
                     first = ex;
@@ -625,10 +636,10 @@ public final class DaemonStateStore implements Closeable {
                     first.addSuppressed(ex);
                 }
             }
+        }
+        if (lockChannel != null) {
             try {
-                if (lockChannel != null) {
-                    lockChannel.close();
-                }
+                lockChannel.close();
             } catch (IOException ex) {
                 if (first == null) {
                     first = ex;
@@ -636,9 +647,9 @@ public final class DaemonStateStore implements Closeable {
                     first.addSuppressed(ex);
                 }
             }
-            if (first != null) {
-                throw first;
-            }
+        }
+        if (first != null) {
+            throw first;
         }
     }
 

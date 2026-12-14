@@ -344,6 +344,38 @@ class DaemonStateStoreBoundaryTest {
         }
     }
 
+    @Test
+    @DisplayName("DaemonStateStore.closeHandles preserves primary IOException and attaches secondary close failures via addSuppressed")
+    void closeHandlesAttachesAllSuppressedFailures() throws IOException {
+        IOException walErr = new IOException("wal-close");
+        IOException lockRelErr = new IOException("lock-release");
+        IOException lockChErr = new IOException("lock-close");
+
+        assertThatThrownBy(() -> DaemonStateStore.closeHandles(
+            () -> { throw walErr; },
+            () -> { throw lockRelErr; },
+            () -> { throw lockChErr; }
+        ))
+            .isSameAs(walErr)
+            .satisfies(ex -> assertThat(ex.getSuppressed()).containsExactly(lockRelErr, lockChErr));
+
+        assertThatThrownBy(() -> DaemonStateStore.closeHandles(
+            null,
+            () -> { throw lockRelErr; },
+            () -> { throw lockChErr; }
+        ))
+            .isSameAs(lockRelErr)
+            .satisfies(ex -> assertThat(ex.getSuppressed()).containsExactly(lockChErr));
+
+        assertThatThrownBy(() -> DaemonStateStore.closeHandles(
+            null,
+            null,
+            () -> { throw lockChErr; }
+        )).isSameAs(lockChErr);
+
+        DaemonStateStore.closeHandles(null, null, null);
+    }
+
     private static final class FaultInjectingFileChannel extends FileChannel {
         private final FileChannel delegate;
         private final boolean failWrite;
