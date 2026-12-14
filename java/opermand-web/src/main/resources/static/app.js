@@ -1,4 +1,4 @@
-import { apiRequest, getSessionSeq, probeSession, signOut } from './assets/api.js';
+import { API_ERROR_CODE, apiRequest, getSessionSeq, probeSession, signOut } from './assets/api.js';
 import { ADMIN_AUTH_MODE, clearToasts, createLoadingState, el, makeReloadButton, runLocked, showToast } from './assets/dom.js';
 import {
   detectBrowserLang,
@@ -641,7 +641,7 @@ async function bootstrap() {
       targetDisplayName: currentSession?.targetDisplayName,
       sourceUrl: currentSession?.sourceUrl,
     });
-    if (err?.code === 'SESSION_RELOAD_REQUIRED' || !knownMode) {
+    if (err?.code === API_ERROR_CODE.SESSION_RELOAD_REQUIRED || !knownMode) {
       document.body.classList.add('is-unauthenticated');
       renderReloadRequiredView(viewRoot);
       return;

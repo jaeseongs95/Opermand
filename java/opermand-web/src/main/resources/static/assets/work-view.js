@@ -1,4 +1,4 @@
-import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import { API_ERROR_CODE, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
   ADMIN_AUTH_MODE,
   alertBox,
@@ -172,16 +172,16 @@ export async function renderWorkView(
 
   async function handleDecisionError(err, opId, shortId, decisionAction, cardFeedbackSlot, lockButtons = null) {
     const targetSlot = cardFeedbackSlot || statusSlot;
-    if (err.code === 'OWNER_REAUTH_REQUIRED') {
+    if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
       await showStepUpPrompt(opId, shortId, decisionAction, targetSlot, lockButtons);
       return;
     }
-    if (err.code === 'SESSION_RELOAD_REQUIRED') {
+    if (err.code === API_ERROR_CODE.SESSION_RELOAD_REQUIRED) {
       activePrompts.delete(opId);
       renderInlineActionAlert(targetSlot, t('sessionReloadHint'), makeReloadButton());
       return;
     }
-    if (err.code === 'UNAUTHENTICATED' || err.status === 401) {
+    if (err.code === API_ERROR_CODE.UNAUTHENTICATED || err.status === 401) {
       activePrompts.delete(opId);
       const refreshed = err.payload && typeof err.payload.authenticated === 'boolean'
         ? err.payload
@@ -194,7 +194,7 @@ export async function renderWorkView(
       });
       return;
     }
-    if (err.code === 'CSRF_REJECTED') {
+    if (err.code === API_ERROR_CODE.CSRF_REJECTED) {
       activePrompts.delete(opId);
       renderInlineActionAlert(targetSlot, t('csrfRefusedHint'), makeReloadButton());
       return;

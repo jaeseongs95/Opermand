@@ -1,4 +1,4 @@
-import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import { API_ERROR_CODE, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
   alertBox,
   createLoadingState,
@@ -186,7 +186,7 @@ export async function renderUpdatesView(
               }
             } catch (err) {
               if (isStale()) return;
-              if (err.code === 'OWNER_REAUTH_REQUIRED') {
+              if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performUpdate, [updateBtn, cancelBtn]);
               } else if (err.code === 'RESTART_BUSY') {
                 showErrorFeedback(feedbackSlot, t('versionUpdateBusy'));

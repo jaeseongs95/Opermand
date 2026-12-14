@@ -1,4 +1,4 @@
-import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import { API_ERROR_CODE, TARGET_OS, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import { renderCommandPolicyPanel } from './command-policy.js';
 import { renderManagedTargetsPanel } from './targets-manage.js';
@@ -223,7 +223,7 @@ export async function renderServersView(
         ),
         el('p', {
           className: 'muted small-meta',
-          textContent: `${tgt.platform || 'linux'}${tgt.revision ? ` · ${t('targetRevisionLabel', { rev: tgt.revision.slice(0, 12) })}` : ''}`,
+          textContent: `${tgt.platform || TARGET_OS.LINUX}${tgt.revision ? ` · ${t('targetRevisionLabel', { rev: tgt.revision.slice(0, 12) })}` : ''}`,
         }),
         caps ? el('small', { className: 'muted', textContent: caps }) : null
       ));
@@ -646,7 +646,11 @@ export async function renderServersView(
         }
         let parsedDetail = null;
         if (res.detail && res.detail.startsWith('{')) {
-          try { parsedDetail = JSON.parse(res.detail); } catch { /* ignore */ }
+          try {
+            parsedDetail = JSON.parse(res.detail);
+          } catch {
+            parsedDetail = null;
+          }
         }
         updateFrameView(res, parsedDetail, action);
         if ((action === 'input' || action === 'authenticate') && payload?.sequence != null && lastFrame) {
@@ -669,7 +673,7 @@ export async function renderServersView(
           );
           return false;
         }
-        if (err.code === 'OWNER_REAUTH_REQUIRED') {
+        if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
           desktopInFlight = false;
           syncSessionButtons();
           await mountLiveStepUp(dStatus, {

@@ -1,5 +1,35 @@
 import { getLang } from './i18n.js';
 
+export const API_ERROR_CODE = Object.freeze({
+  OWNER_REAUTH_REQUIRED: 'OWNER_REAUTH_REQUIRED',
+  SESSION_RELOAD_REQUIRED: 'SESSION_RELOAD_REQUIRED',
+  CSRF_REJECTED: 'CSRF_REJECTED',
+  UNAUTHENTICATED: 'UNAUTHENTICATED',
+});
+
+export const TARGET_OS = Object.freeze({
+  LINUX: 'linux',
+  WINDOWS: 'windows',
+});
+
+export const PROFILE_MODE = Object.freeze({
+  DIRECT: 'direct',
+  EXISTING: 'existing',
+});
+
+export const AUTH_METHOD = Object.freeze({
+  KEY: 'key',
+  PASSWORD: 'password',
+  AGENT: 'agent',
+  KEYCHAIN: 'keychain',
+});
+
+export const SECRET_UPDATE_ACTION = Object.freeze({
+  KEEP: 'keep',
+  REPLACE: 'replace',
+  CLEAR: 'clear',
+});
+
 const state = {
   csrfToken: null,
   sessionSeq: 0,
@@ -83,7 +113,7 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
 
   if (!response.ok) {
     const code = parsed?.code || parsed?.title || `HTTP_${response.status}`;
-    if (isMutation && !_retriedCsrf && !signal?.aborted && response.status === 403 && code === 'CSRF_REJECTED') {
+    if (isMutation && !_retriedCsrf && !signal?.aborted && response.status === 403 && code === API_ERROR_CODE.CSRF_REJECTED) {
       const refreshed = await probeSession({ force: true }).catch(() => null);
       if (signal?.aborted) {
         const abortErr = new Error('The operation was aborted.');
@@ -95,9 +125,9 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
         return apiRequest(path, { method: upperMethod, body, headers: retryHeaders, signal, _retriedCsrf: true });
       }
       if (refreshed && refreshed.authenticated === false) {
-        const unauthErr = new Error('UNAUTHENTICATED');
+        const unauthErr = new Error(API_ERROR_CODE.UNAUTHENTICATED);
         unauthErr.status = 401;
-        unauthErr.code = 'UNAUTHENTICATED';
+        unauthErr.code = API_ERROR_CODE.UNAUTHENTICATED;
         unauthErr.payload = refreshed;
         throw unauthErr;
       }
@@ -111,9 +141,9 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
   }
 
   if (typeof path === 'string' && path.startsWith('/api/') && contentType.toLowerCase().includes('text/html')) {
-    const reloadErr = new Error('SESSION_RELOAD_REQUIRED');
+    const reloadErr = new Error(API_ERROR_CODE.SESSION_RELOAD_REQUIRED);
     reloadErr.status = 401;
-    reloadErr.code = 'SESSION_RELOAD_REQUIRED';
+    reloadErr.code = API_ERROR_CODE.SESSION_RELOAD_REQUIRED;
     throw reloadErr;
   }
 

@@ -1,4 +1,4 @@
-import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import { API_ERROR_CODE, TARGET_OS, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY, createCommandLineImport } from './command-line-import.js';
 import { alertBox, el, mountLiveStepUp, runLocked, showToast } from './dom.js';
 import { t } from './i18n.js';
@@ -20,7 +20,7 @@ function consumeImportDraft() {
       return parsed;
     }
   } catch {
-    // Ignore storage errors cleanly.
+    return null;
   }
   return null;
 }
@@ -72,11 +72,11 @@ export function renderCommandPolicyPanel(
     jsonArea.value = JSON.stringify(draftDoc, null, 2);
   }
 
-  function createEmptyRule(targetId, platform = 'linux') {
+  function createEmptyRule(targetId, platform = TARGET_OS.LINUX) {
     return {
       targetId,
       profile: 'default',
-      os: platform || 'linux',
+      os: platform || TARGET_OS.LINUX,
       commands: [],
       deniedCommands: [],
       automaticUploads: false,
@@ -93,7 +93,7 @@ export function renderCommandPolicyPanel(
     let idx = rules.findIndex(r => r.targetId === targetId);
     if (idx < 0) {
       const metaTarget = targets.find(tgt => tgt.id === targetId);
-      rules.push(createEmptyRule(targetId, metaTarget?.platform || 'linux'));
+      rules.push(createEmptyRule(targetId, metaTarget?.platform || TARGET_OS.LINUX));
       idx = rules.length - 1;
       syncJsonFromDraft();
       invalidateReview();
@@ -113,7 +113,7 @@ export function renderCommandPolicyPanel(
 
     const rules = draftDoc.targets;
     const ruleSelect = el('select', { 'aria-label': t('policyTargetRuleLabel') },
-      ...rules.map((r, i) => el('option', { value: String(i), textContent: `${r.targetId} (${r.os || 'linux'})` }))
+      ...rules.map((r, i) => el('option', { value: String(i), textContent: `${r.targetId} (${r.os || TARGET_OS.LINUX})` }))
     );
     if (selectedIdx >= rules.length) {
       selectedIdx = rules.length - 1;
@@ -135,7 +135,7 @@ export function renderCommandPolicyPanel(
       className: 'btn secondary small',
       textContent: t('addTargetRule', { target: tgt.id }),
       onClick: () => {
-        rules.push(createEmptyRule(tgt.id, tgt.platform || 'linux'));
+        rules.push(createEmptyRule(tgt.id, tgt.platform || TARGET_OS.LINUX));
         selectedIdx = rules.length - 1;
         confirmingRemoveIdx = -1;
         invalidateReview();
@@ -154,10 +154,10 @@ export function renderCommandPolicyPanel(
 
     const rule = rules[selectedIdx];
     const osSelect = el('select', {},
-      el('option', { value: 'linux', textContent: 'linux' }),
-      el('option', { value: 'windows', textContent: 'windows' })
+      el('option', { value: TARGET_OS.LINUX, textContent: TARGET_OS.LINUX }),
+      el('option', { value: TARGET_OS.WINDOWS, textContent: TARGET_OS.WINDOWS })
     );
-    osSelect.value = rule.os || 'linux';
+    osSelect.value = rule.os || TARGET_OS.LINUX;
 
     const sourceSelect = el('select', {},
       el('option', { value: 'none', textContent: 'none' }),
@@ -199,7 +199,7 @@ export function renderCommandPolicyPanel(
       deniedInput: denyArea,
       onChange: commitRuleEdits,
       onError: msg => feedbackSlot.replaceChildren(alertBox('error', msg)),
-      getPlatform: () => osSelect.value || 'linux',
+      getPlatform: () => osSelect.value || TARGET_OS.LINUX,
     });
 
     for (const control of [osSelect, sourceSelect, autoUploads, autoDownloads, autoSudo, testServer]) {
@@ -385,7 +385,7 @@ export function renderCommandPolicyPanel(
       showToast(msg, 'success');
     } catch (err) {
       if (isStale()) return;
-      if (err.code === 'OWNER_REAUTH_REQUIRED') {
+      if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
         await mountLiveStepUp(feedbackSlot, {
           session,
           onSessionUpdated,

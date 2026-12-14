@@ -1,4 +1,4 @@
-import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken, submitTokenLogin } from './api.js';
+import { API_ERROR_CODE, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken, submitTokenLogin } from './api.js';
 import {
   ADMIN_AUTH_MODE,
   alertBox,
@@ -172,7 +172,7 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
       await loadDevices();
     } catch (err) {
       if (isStale()) return;
-      if (err.code === 'OWNER_REAUTH_REQUIRED') {
+      if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
         await mountLiveStepUp(feedbackSlot, {
           session,
           onSessionUpdated,
@@ -268,7 +268,7 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
                 await loadDevices();
               } catch (err) {
                 if (isStale()) return;
-                if (err.code === 'OWNER_REAUTH_REQUIRED') {
+                if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                   await mountLiveStepUp(feedbackSlot, {
                     session,
                     onSessionUpdated,

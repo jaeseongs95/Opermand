@@ -177,8 +177,8 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
               targetId: full.targetId,
               command: full.command,
             }));
-          } catch {
-            // Ignore storage failure
+          } catch (err) {
+            console.debug?.('Failed to persist command import draft to sessionStorage', err);
           }
           navigate?.('/servers');
         },
@@ -458,8 +458,9 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
         textContent: tgt.displayName ? `${tgt.displayName} (${tgt.id})` : tgt.id,
       }))
     );
-  } catch {
-    // Targets list optional if unavailable
+  } catch (err) {
+    if (isAbortError(err) || isStale()) return;
+    console.debug?.('Targets list unavailable for history filter', err);
   }
   if (!isStale()) {
     await loadAll();

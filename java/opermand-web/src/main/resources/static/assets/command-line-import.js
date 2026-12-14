@@ -1,3 +1,4 @@
+import { TARGET_OS } from './api.js';
 import { formatNumber, t } from './i18n.js';
 
 export const COMMAND_MAX_BYTES = 32 * 1024;
@@ -26,20 +27,20 @@ export function commandLineNames(source, nesting = 0) {
   const names = new Set();
   let i = 0;
   let usesSudo = false;
-  let complete = true;
-  const fail = () => {
-    complete = false;
-    throw new Error('Unknown command structure');
+  let incomplete = false;
+  const markIncomplete = () => {
+    incomplete = true;
+    return null;
   };
 
   function handleInvocation(words, depth) {
-    if (!words.length || nesting + depth > 16) fail();
+    if (!words.length || nesting + depth > 16) return markIncomplete();
     const head = words[0];
     if (head.text.split('/').at(-1) === 'sudo') {
       usesSudo = true;
     }
     if (head.dynamic || !/^[A-Za-z0-9_][A-Za-z0-9_.+-]*$/.test(head.text) || POSIX_RESERVED.has(head.text)) {
-      fail();
+      return markIncomplete();
     }
     names.add(head.text);
 
@@ -47,46 +48,46 @@ export function commandLineNames(source, nesting = 0) {
       usesSudo = true;
       let n = 1;
       while (words[n]?.text.startsWith('-')) {
-        if (words[n].dynamic) fail();
+        if (words[n].dynamic) return markIncomplete();
         const flag = words[n++].text;
         if (flag === '--') break;
         if (SUDO_BOOLEAN_FLAGS.has(flag) || /^--(?:user|group|host|prompt|preserve-env)=/.test(flag)) continue;
         if (SUDO_ARG_FLAGS.has(flag)) {
-          if (!words[n] || words[n].dynamic) fail();
+          if (!words[n] || words[n].dynamic) return markIncomplete();
           n++;
           continue;
         }
-        if (SUDO_TERM_FLAGS.has(flag) && n === words.length) return;
-        fail();
+        if (SUDO_TERM_FLAGS.has(flag) && n === words.length) return true;
+        return markIncomplete();
       }
-      if (n === words.length) fail();
-      handleInvocation(words.slice(n), depth + 1);
-      return;
+      if (n === words.length) return markIncomplete();
+      return handleInvocation(words.slice(n), depth + 1);
     }
 
     if (SHELL_WRAPPERS.has(head.text)) {
       let codeIdx = -1;
       for (let n = 1; n < words.length && /^[+-]/.test(words[n].text); n++) {
         const flag = words[n];
-        if (flag.dynamic) fail();
+        if (flag.dynamic) return markIncomplete();
         if (flag.text === '--') break;
         if (['--noprofile', '--norc', '--posix', '--restricted'].includes(flag.text)) continue;
         if (!SHELL_SHORT_FLAG.test(flag.text)
           || (flag.text.startsWith('+') && flag.text.includes('c'))) {
-          fail();
+          return markIncomplete();
         }
         if (flag.text.includes('c')) {
           codeIdx = n + 1;
           break;
         }
       }
-      if (codeIdx < 0) return;
-      if (!words[codeIdx] || words[codeIdx].dynamic || depth >= 16) fail();
+      if (codeIdx < 0) return true;
+      if (!words[codeIdx] || words[codeIdx].dynamic || depth >= 16) return markIncomplete();
       const inner = commandLineNames(words[codeIdx].text, nesting + depth + 1);
       for (const name of inner.names) names.add(name);
       usesSudo = usesSudo || inner.usesSudo;
-      if (!inner.complete) fail();
+      if (!inner.complete) return markIncomplete();
     }
+    return true;
   }
 
   function readWord(depth) {
@@ -110,7 +111,7 @@ export function commandLineNames(source, nesting = 0) {
       }
       if (c === '\\' && quote !== "'") {
         i++;
-        if (i === source.length) fail();
+        if (i === source.length) return markIncomplete();
         if (quote === '"' && !['$', '`', '"', '\\'].includes(source[i])) text += '\\';
         text += source[i++];
         continue;
@@ -119,27 +120,27 @@ export function commandLineNames(source, nesting = 0) {
         dynamic = true;
         if (source[i + 1] === '(' && source[i + 2] !== '(') {
           i += 2;
-          readLine(depth + 1, true);
+          if (!readLine(depth + 1, true)) return null;
           text += '<substitution>';
           continue;
         }
-        if (source[i + 1] === '{' || source[i + 1] === '(') fail();
+        if (source[i + 1] === '{' || source[i + 1] === '(') return markIncomplete();
         SHELL_VAR_AT.lastIndex = i;
         const variable = SHELL_VAR_AT.exec(source);
-        if (!variable) fail();
+        if (!variable) return markIncomplete();
         text += variable[0];
         i += variable[0].length;
         continue;
       }
       if (c === '`' && quote !== "'") {
         const end = source.indexOf('`', i + 1);
-        if (end < 0) fail();
+        if (end < 0) return markIncomplete();
         const program = source.slice(i + 1, end);
-        if (program.includes('\\')) fail();
+        if (program.includes('\\')) return markIncomplete();
         const inner = commandLineNames(program, nesting + depth + 1);
         for (const name of inner.names) names.add(name);
         usesSudo = usesSudo || inner.usesSudo;
-        if (!inner.complete) fail();
+        if (!inner.complete) return markIncomplete();
         dynamic = true;
         text += '<substitution>';
         i = end + 1;
@@ -149,18 +150,19 @@ export function commandLineNames(source, nesting = 0) {
       text += c;
       i++;
     }
-    if (!started || quote) fail();
+    if (!started || quote) return markIncomplete();
     return { text, dynamic };
   }
 
   function readLine(depth, nested = false) {
-    if (depth > 16) fail();
+    if (depth > 16) return markIncomplete();
     let words = [];
     let needCommand = true;
     const flush = () => {
-      handleInvocation(words, depth);
+      const ok = handleInvocation(words, depth);
       words = [];
       needCommand = false;
+      return ok;
     };
     while (i < source.length) {
       if (/[ \t]/.test(source[i])) {
@@ -172,13 +174,13 @@ export function commandLineNames(source, nesting = 0) {
         break;
       }
       if (source[i] === ')') {
-        if (!nested) fail();
-        if (words.length) flush();
-        if (needCommand) fail();
+        if (!nested) return markIncomplete();
+        if (words.length && !flush()) return null;
+        if (needCommand) return markIncomplete();
         i++;
-        return;
+        return true;
       }
-      if (source[i] === '(') fail();
+      if (source[i] === '(') return markIncomplete();
       FD_REDIRECT_AT.lastIndex = i;
       const descriptor = FD_REDIRECT_AT.exec(source);
       if (descriptor) {
@@ -186,8 +188,7 @@ export function commandLineNames(source, nesting = 0) {
         continue;
       }
       if (/[;&|]/.test(source[i])) {
-        if (!words.length) fail();
-        flush();
+        if (!words.length || !flush()) return markIncomplete();
         const operator = source[i++];
         const doubled = source[i] === operator && operator !== ';';
         if (doubled) i++;
@@ -197,31 +198,31 @@ export function commandLineNames(source, nesting = 0) {
       if (/[<>]/.test(source[i])) {
         const operator = source[i++];
         if (source[i] === operator) {
-          if (operator === '<') fail();
+          if (operator === '<') return markIncomplete();
           i++;
         }
-        if (source[i] === '(' || source[i] === '&') fail();
+        if (source[i] === '(' || source[i] === '&') return markIncomplete();
         while (/[ \t]/.test(source[i] ?? '') && i < source.length) i++;
-        readWord(depth);
+        if (!readWord(depth)) return null;
         continue;
       }
-      words.push(readWord(depth));
+      const word = readWord(depth);
+      if (!word) return null;
+      words.push(word);
       needCommand = true;
     }
-    if (nested) fail();
-    if (words.length) flush();
-    if (needCommand) fail();
+    if (nested) return markIncomplete();
+    if (words.length && !flush()) return null;
+    if (needCommand) return markIncomplete();
+    return true;
   }
 
-  try {
-    if (!utf8WithinLimit(source, COMMAND_MAX_BYTES) || !source.length || nesting > 16 || /[\r\n\0]/.test(source)) {
-      fail();
-    }
+  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES) || !source.length || nesting > 16 || /[\r\n\0]/.test(source)) {
+    markIncomplete();
+  } else {
     readLine(0);
-  } catch {
-    complete = false;
   }
-  return { names: [...names], complete: complete && names.size > 0, usesSudo };
+  return { names: [...names], complete: !incomplete && names.size > 0, usesSudo };
 }
 
 const WIN_MODULE_COMMAND = /^[a-z0-9_][a-z0-9_.-]*\\[a-z][a-z0-9]*-[a-z][a-z0-9]*$/i;
@@ -256,8 +257,10 @@ export function windowsPolicyName(value) {
 export function windowsCommandLineNames(source) {
   const names = new Set();
   let i = 0;
-  const fail = () => {
-    throw new Error('Unsupported PowerShell command structure');
+  let incomplete = false;
+  const markIncomplete = () => {
+    incomplete = true;
+    return null;
   };
   const skipWs = () => {
     while (source[i] === ' ' || source[i] === '\t') i++;
@@ -278,64 +281,68 @@ export function windowsCommandLineNames(source) {
           closed = true;
           break;
         }
-        if (quote === '"' && /[$`]/.test(ch)) fail();
+        if (quote === '"' && /[$`]/.test(ch)) return markIncomplete();
         text += ch;
       }
-      if (!closed || (i < source.length && !/[ \t;|]/.test(source[i]))) fail();
+      if (!closed || (i < source.length && !/[ \t;|]/.test(source[i]))) return markIncomplete();
     } else {
       while (i < source.length && !/[ \t;|]/.test(source[i])) {
         const ch = source[i++];
-        if (/['"`$@(){}\[\],&<>#~]/.test(ch)) fail();
+        if (/['"`$@(){}\[\],&<>#~]/.test(ch)) return markIncomplete();
         text += ch;
       }
-      if (!text || text === '--%') fail();
+      if (!text || text === '--%') return markIncomplete();
     }
     return { text, quoted: Boolean(quote) };
   }
 
-  try {
-    if (!utf8WithinLimit(source, COMMAND_MAX_BYTES) || !source.trim() || CURVED_QUOTE.test(source) || /[\u0000-\u001f\u007f-\u009f]/.test(source)) {
-      fail();
-    }
-    while (i < source.length) {
-      skipWs();
-      let callOperator = false;
-      if (source[i] === '&') {
-        callOperator = true;
-        i++;
-        skipWs();
-      }
-      const head = readWord();
-      const name = windowsPolicyName(head.text);
-      if (!name || (head.quoted && !callOperator)) fail();
-      names.add(name);
-      skipWs();
-      while (i < source.length && source[i] !== ';' && source[i] !== '|') {
-        readWord();
-        skipWs();
-      }
-      if (i === source.length) break;
-      const sep = source[i++];
-      skipWs();
-      if (i === source.length) {
-        if (sep === '|') fail();
-        break;
-      }
-      if (source[i] === ';' || source[i] === '|') fail();
-    }
-    return { names: [...names], complete: names.size > 0, usesSudo: false };
-  } catch {
+  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES) || !source.trim() || CURVED_QUOTE.test(source) || /[\u0000-\u001f\u007f-\u009f]/.test(source)) {
     return { names: [...names], complete: false, usesSudo: false };
   }
+  while (i < source.length) {
+    skipWs();
+    let callOperator = false;
+    if (source[i] === '&') {
+      callOperator = true;
+      i++;
+      skipWs();
+    }
+    const head = readWord();
+    if (!head) break;
+    const name = windowsPolicyName(head.text);
+    if (!name || (head.quoted && !callOperator)) {
+      markIncomplete();
+      break;
+    }
+    names.add(name);
+    skipWs();
+    while (i < source.length && source[i] !== ';' && source[i] !== '|') {
+      if (!readWord()) break;
+      skipWs();
+    }
+    if (incomplete) break;
+    if (i === source.length) break;
+    const sep = source[i++];
+    skipWs();
+    if (i === source.length) {
+      if (sep === '|') markIncomplete();
+      break;
+    }
+    if (source[i] === ';' || source[i] === '|') {
+      markIncomplete();
+      break;
+    }
+  }
+  return { names: [...names], complete: !incomplete && names.size > 0, usesSudo: false };
 }
 
-export function parseCommandImport(source, platform = 'linux') {
+export function parseCommandImport(source, platform = TARGET_OS.LINUX) {
   const fail = reason => ({ complete: false, names: [], usesSudo: false, reason });
   if (typeof source !== 'string' || !source.trim()) return fail('empty');
   if (!utf8WithinLimit(source, COMMAND_MAX_BYTES)) return fail('length');
-  const result = platform === 'windows' ? windowsCommandLineNames(source) : commandLineNames(source);
+  const result = platform === TARGET_OS.WINDOWS ? windowsCommandLineNames(source) : commandLineNames(source);
   if (!result.complete) return fail('unsupported');
-  if (platform !== 'windows' && result.names.some(name => name.length > 80)) return fail('name_length');
+  if (platform !== TARGET_OS.WINDOWS && result.names.some(name => name.length > 80)) return fail('name_length');
   return { complete: true, names: result.names, usesSudo: result.usesSudo };
 }
 
@@ -344,14 +351,14 @@ function splitNonEmptyLines(value) {
 }
 
 /** Browser-local command-line importer bound to a target rule's allow/deny textareas. */
-export function createCommandLineImport({ document = globalThis.document, commandsInput, deniedInput, onChange, onError, getPlatform = () => 'linux' }) {
+export function createCommandLineImport({ document = globalThis.document, commandsInput, deniedInput, onChange, onError, getPlatform = () => TARGET_OS.LINUX }) {
   const mk = (tag, text = '', cls = '') => {
     const node = document.createElement(tag);
     node.textContent = text;
     if (cls) node.className = cls;
     return node;
   };
-  const keyOf = name => (getPlatform() === 'windows' ? (windowsPolicyName(name) ?? name.toLowerCase()) : name);
+  const keyOf = name => (getPlatform() === TARGET_OS.WINDOWS ? (windowsPolicyName(name) ?? name.toLowerCase()) : name);
   const includesName = (list, name) => list.some(item => keyOf(item) === keyOf(name));
 
   const panel = mk('details', '', 'policy-details command-import');

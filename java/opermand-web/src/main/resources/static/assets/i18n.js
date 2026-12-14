@@ -1345,7 +1345,7 @@ export function getLangPreference(storage = globalThis.localStorage) {
       return stored;
     }
   } catch {
-    // Ignore storage access errors in restricted browser contexts.
+    return 'auto';
   }
   return 'auto';
 }
@@ -1357,8 +1357,8 @@ export function setLangPreference(pref, storage = globalThis.localStorage) {
     } else {
       storage?.removeItem?.(LANG_STORAGE_KEY);
     }
-  } catch {
-    // Ignore storage access errors in restricted browser contexts.
+  } catch (err) {
+    console.debug?.('Unable to persist language preference', err);
   }
 }
 

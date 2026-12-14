@@ -1,4 +1,19 @@
+import {
+  API_ERROR_CODE,
+  AUTH_METHOD,
+  PROFILE_MODE,
+  SECRET_UPDATE_ACTION,
+  TARGET_OS,
+} from './api.js';
 import { t } from './i18n.js';
+
+export {
+  API_ERROR_CODE,
+  AUTH_METHOD,
+  PROFILE_MODE,
+  SECRET_UPDATE_ACTION,
+  TARGET_OS,
+};
 
 export const ADMIN_AUTH_MODE = Object.freeze({
   TOKEN: 'token',
@@ -178,8 +193,8 @@ async function copyTextWithFallback(text) {
     try {
       await globalThis.navigator.clipboard.writeText(text);
       return true;
-    } catch {
-      // Fallback below when Clipboard API fails in restricted contexts.
+    } catch (err) {
+      console.debug?.('Clipboard API write failed; falling back to execCommand', err);
     }
   }
   const ta = el('textarea', {
@@ -422,7 +437,7 @@ export function mountStepUpPrompt(feedbackSlot, {
           reauthOk = true;
         } catch (reauthErr) {
           if (isStale()) return;
-          if (reauthErr?.code === 'SESSION_RELOAD_REQUIRED') {
+          if (reauthErr?.code === API_ERROR_CODE.SESSION_RELOAD_REQUIRED) {
             closeOnce('reload');
             if (typeof onReloadRequired === 'function') {
               onReloadRequired(reauthErr);
@@ -431,7 +446,7 @@ export function mountStepUpPrompt(feedbackSlot, {
             }
             return;
           }
-          if (reauthErr?.status === 401 || reauthErr?.code === 'UNAUTHENTICATED') {
+          if (reauthErr?.status === 401 || reauthErr?.code === API_ERROR_CODE.UNAUTHENTICATED) {
             let expiredSession = reauthErr?.payload && reauthErr.payload.authenticated === false
               ? reauthErr.payload
               : null;
@@ -441,7 +456,7 @@ export function mountStepUpPrompt(feedbackSlot, {
                 live = await checkSession();
               } catch (probeErr) {
                 if (isStale()) return;
-                if (probeErr?.code === 'SESSION_RELOAD_REQUIRED') {
+                if (probeErr?.code === API_ERROR_CODE.SESSION_RELOAD_REQUIRED) {
                   closeOnce('reload');
                   if (typeof onReloadRequired === 'function') {
                     onReloadRequired(probeErr);
@@ -526,7 +541,7 @@ export async function mountLiveStepUp(feedbackSlot, {
       liveSession = await probeSession({ force: true });
     } catch (probeErr) {
       if (isStale()) return;
-      if (probeErr?.code === 'SESSION_RELOAD_REQUIRED') {
+      if (probeErr?.code === API_ERROR_CODE.SESSION_RELOAD_REQUIRED) {
         onClose?.('reload');
         renderInlineActionAlert(feedbackSlot, tr('sessionReloadHint'), makeReloadButton(lang));
         return;

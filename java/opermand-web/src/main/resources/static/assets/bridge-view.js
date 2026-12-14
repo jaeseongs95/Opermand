@@ -1,4 +1,4 @@
-import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import { API_ERROR_CODE, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
   HOST_KEY_MODE,
   alertBox,
@@ -551,7 +551,7 @@ export async function renderBridgeView(
           }
         } catch (err) {
           if (isStale()) return;
-          if (err.code === 'OWNER_REAUTH_REQUIRED') {
+          if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
             await showStepUpPrompt(performRestart, [restartBtn, saveBtn]);
           } else {
             showErrorFeedback(feedbackSlot, err.message);
@@ -583,7 +583,7 @@ export async function renderBridgeView(
           await loadEnv();
         } catch (err) {
           if (isStale()) return;
-          if (err.code === 'OWNER_REAUTH_REQUIRED') {
+          if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
             await showStepUpPrompt(() => performSave(changes), [saveBtn, restartBtn]);
           } else {
             showErrorFeedback(feedbackSlot, err.message);

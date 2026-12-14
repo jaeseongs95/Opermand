@@ -1,4 +1,4 @@
-import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import { API_ERROR_CODE, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
   alertBox,
   createEmptyState,
@@ -54,7 +54,7 @@ async function runWithStepUp(ctx, btn, action, extraLockButtons = []) {
     try {
       await action();
     } catch (err) {
-      if (err?.status === 403 && err?.code === 'OWNER_REAUTH_REQUIRED') {
+      if (err?.status === 403 && err?.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
         await showStepUpPrompt(ctx, executeAction, lockSet);
         return;
       }

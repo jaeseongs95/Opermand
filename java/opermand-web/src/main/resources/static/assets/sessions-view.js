@@ -1,4 +1,4 @@
-import { apiRequest, isAbortError, probeSession, reauthWithToken, setCsrfToken } from './api.js';
+import { API_ERROR_CODE, apiRequest, isAbortError, probeSession, reauthWithToken, setCsrfToken } from './api.js';
 import {
   ADMIN_AUTH_MODE,
   alertBox,
@@ -135,7 +135,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
       feedbackSlot.replaceChildren(alertBox('success', t('sessionRevokeAllSuccess', {}, activeLang)));
     } catch (err) {
       if (isStale()) return;
-      if (err.code === 'OWNER_REAUTH_REQUIRED') {
+      if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
         await showStepUpForSession(executeRevokeAll);
       } else {
         reportSessionError(err.message);
@@ -320,7 +320,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
               showToast(revokedMsg, 'success');
             } catch (err) {
               if (isStale()) return;
-              if (err.code === 'OWNER_REAUTH_REQUIRED') {
+              if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpForSession(performRevokeRow);
               } else {
                 reportSessionError(err.message);
@@ -403,7 +403,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
       if (freshSession) onSessionUpdated?.(freshSession);
     } catch (err) {
       if (isStale()) return;
-      if (err.code === 'OWNER_REAUTH_REQUIRED') {
+      if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
         await showStepUpForSession(savePolicy);
       } else {
         reportSessionError(err.message);

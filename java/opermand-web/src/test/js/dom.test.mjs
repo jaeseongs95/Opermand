@@ -115,7 +115,12 @@ async function dispatchDocument(type, ev = {}) {
 
 const {
   ADMIN_AUTH_MODE,
+  API_ERROR_CODE,
+  AUTH_METHOD,
   HOST_KEY_MODE,
+  PROFILE_MODE,
+  SECRET_UPDATE_ACTION,
+  TARGET_OS,
   attachImeSafeEnter,
   clearToasts,
   createEmptyState,
@@ -679,5 +684,51 @@ test('ADMIN_AUTH_MODE and HOST_KEY_MODE are frozen enums with exact wire values'
   assert.deepEqual(HOST_KEY_MODE, { STRICT: 'strict', TOFU: 'tofu' });
   assert.throws(() => {
     HOST_KEY_MODE.STRICT = 'other';
+  }, TypeError);
+});
+
+test('backend-contract enums are frozen with exact wire values', () => {
+  assert.equal(Object.isFrozen(API_ERROR_CODE), true);
+  assert.deepEqual(API_ERROR_CODE, {
+    OWNER_REAUTH_REQUIRED: 'OWNER_REAUTH_REQUIRED',
+    SESSION_RELOAD_REQUIRED: 'SESSION_RELOAD_REQUIRED',
+    CSRF_REJECTED: 'CSRF_REJECTED',
+    UNAUTHENTICATED: 'UNAUTHENTICATED',
+  });
+  assert.throws(() => {
+    API_ERROR_CODE.UNAUTHENTICATED = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(TARGET_OS), true);
+  assert.deepEqual(TARGET_OS, { LINUX: 'linux', WINDOWS: 'windows' });
+  assert.throws(() => {
+    TARGET_OS.LINUX = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(PROFILE_MODE), true);
+  assert.deepEqual(PROFILE_MODE, { DIRECT: 'direct', EXISTING: 'existing' });
+  assert.throws(() => {
+    PROFILE_MODE.DIRECT = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(AUTH_METHOD), true);
+  assert.deepEqual(AUTH_METHOD, {
+    KEY: 'key',
+    PASSWORD: 'password',
+    AGENT: 'agent',
+    KEYCHAIN: 'keychain',
+  });
+  assert.throws(() => {
+    AUTH_METHOD.KEY = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(SECRET_UPDATE_ACTION), true);
+  assert.deepEqual(SECRET_UPDATE_ACTION, {
+    KEEP: 'keep',
+    REPLACE: 'replace',
+    CLEAR: 'clear',
+  });
+  assert.throws(() => {
+    SECRET_UPDATE_ACTION.KEEP = 'other';
   }, TypeError);
 });
