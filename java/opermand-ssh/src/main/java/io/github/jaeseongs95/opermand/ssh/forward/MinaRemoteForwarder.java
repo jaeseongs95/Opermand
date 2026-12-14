@@ -145,10 +145,14 @@ public final class MinaRemoteForwarder implements RemoteForwarder {
             };
         } catch (RuntimeException | Error e) {
             // The guard's refusal, or a failure of the adapter itself: nothing stays open, and the exception goes on.
-            if (channel == null) {
-                lease.close();
-            } else {
-                channel.close(true);
+            try {
+                if (channel == null) {
+                    lease.close();
+                } else {
+                    channel.close(true);
+                }
+            } catch (RuntimeException closeEx) {
+                e.addSuppressed(closeEx);
             }
             throw e;
         } finally {

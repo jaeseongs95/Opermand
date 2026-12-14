@@ -244,7 +244,7 @@ public final class OAuthPruneService {
                     removed += one;
                 }
             } catch (DataIntegrityViolationException concurrentRef) {
-                LOG.debug("Skipped pruning DCR client {} due to concurrent reference", clientId);
+                LOG.debug("Skipped pruning DCR client {} due to concurrent reference", clientId, concurrentRef);
             }
         }
         return removed;

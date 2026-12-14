@@ -687,6 +687,84 @@ class VernacularRfbClientTest {
     }
 
     @Test
+    @DisplayName("Preserves primary connect exception and attaches runtime cleanup failures as suppressed exceptions")
+    void preservesPrimaryConnectExceptionWhenCleanupThrowsRuntimeException() {
+        // 1. VernacularRfbClient.connect() IOException path: socket.close() throws RuntimeException during cleanup
+        Socket ioPrimaryRuntimeCleanupSocket = new Socket() {
+            @Override
+            public InputStream getInputStream() {
+                return new ByteArrayInputStream(new byte[0]);
+            }
+
+            @Override
+            public OutputStream getOutputStream() {
+                return new ByteArrayOutputStream();
+            }
+
+            @Override
+            public synchronized void setSoTimeout(int timeout) throws SocketException {
+                throw new SocketException("primary setSoTimeout io failure");
+            }
+
+            @Override
+            public boolean isClosed() {
+                return false;
+            }
+
+            @Override
+            public synchronized void close() {
+                throw new IllegalStateException("cleanup close runtime failure");
+            }
+        };
+        VernacularRfbClientFactory ioFailFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> ioPrimaryRuntimeCleanupSocket);
+        assertThatThrownBy(() -> ioFailFactory.open("127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                DesktopFailureException dfe = (DesktopFailureException) ex;
+                assertThat(dfe.errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
+                assertThat(dfe.getCause()).isInstanceOf(SocketException.class).hasMessage("primary setSoTimeout io failure");
+                assertThat(dfe.getSuppressed()).hasSize(1);
+                assertThat(dfe.getSuppressed()[0]).isInstanceOf(IllegalStateException.class).hasMessage("cleanup close runtime failure");
+            });
+
+        // 2. VernacularRfbClientFactory.open() RuntimeException path: connect() throws RuntimeException and client.close() throws RuntimeException
+        Socket runtimePrimaryRuntimeCleanupSocket = new Socket() {
+            @Override
+            public InputStream getInputStream() {
+                return new ByteArrayInputStream(new byte[0]);
+            }
+
+            @Override
+            public OutputStream getOutputStream() {
+                return new ByteArrayOutputStream();
+            }
+
+            @Override
+            public synchronized void setSoTimeout(int timeout) {
+                throw new IllegalStateException("primary runtime connect failure");
+            }
+
+            @Override
+            public boolean isClosed() {
+                return false;
+            }
+
+            @Override
+            public synchronized void close() {
+                throw new IllegalArgumentException("factory cleanup close failure");
+            }
+        };
+        VernacularRfbClientFactory runtimeFailFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> runtimePrimaryRuntimeCleanupSocket);
+        assertThatThrownBy(() -> runtimeFailFactory.open("127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource()))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("primary runtime connect failure")
+            .satisfies(ex -> {
+                assertThat(ex.getSuppressed()).hasSize(1);
+                assertThat(ex.getSuppressed()[0]).isInstanceOf(IllegalArgumentException.class).hasMessage("factory cleanup close failure");
+            });
+    }
+
+    @Test
     @DisplayName("Maps RFB SecurityTypeFailed, post-init write IOException/SocketTimeoutException, and disconnect releaseHeldInputs")
     void mapsSecurityTypeFailedAndRuntimeWriteErrorsAndDisconnectRelease() throws Exception {
         // 1. RFB 3.8 count=0 with bounded reason -> HandshakingFailedException -> DESKTOP_TRANSPORT_FAILED

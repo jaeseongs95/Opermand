@@ -257,7 +257,7 @@ public class OutputFiles {
     }
 
     private RequestRefusedException unsafe(Path file, UnsafeStorageException cause) {
-        LOG.warn("The storage {} cannot be used: {}", file.getFileName(), cause.getMessage());
+        LOG.warn("The storage {} cannot be used: {}", file.getFileName(), cause.getMessage(), cause);
         return new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED, cause);
     }
 

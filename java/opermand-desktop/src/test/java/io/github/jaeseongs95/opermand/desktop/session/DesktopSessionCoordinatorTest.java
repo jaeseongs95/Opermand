@@ -3038,10 +3038,12 @@ class DesktopSessionCoordinatorTest {
         appender.start();
         syncLogger.addAppender(appender);
         try {
-            // Expected RequestRefusedException (absent lease -> DESKTOP_NOT_FOUND) logs at DEBUG, not WARN
+            // Expected RequestRefusedException (absent lease -> DESKTOP_NOT_FOUND) logs at DEBUG with full throwable, not WARN
             sync.closeQuietly("missing-session", 1L);
             assertThat(appender.list).noneMatch(e -> e.getLevel() == Level.WARN);
-            assertThat(appender.list).anyMatch(e -> e.getLevel() == Level.DEBUG && e.getFormattedMessage().contains("DESKTOP_NOT_FOUND"));
+            assertThat(appender.list).anyMatch(e -> e.getLevel() == Level.DEBUG
+                && e.getFormattedMessage().contains("DESKTOP_NOT_FOUND")
+                && e.getThrowableProxy() != null);
 
             // Unexpected store RuntimeException logs at WARN with the full throwable attached
             sync.closeQuietly("boom-session", 1L);

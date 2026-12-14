@@ -171,7 +171,7 @@ public final class SafeFilesystem {
         }
         try (FileChannel channel = FileChannel.open(safe, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             if (channel.size() > maxBytes) {
-                throw new IllegalArgumentException("File exceeds maximum allowed size of " + maxBytes + " bytes: " + safe);
+                throw new FileTooLargeException(safe, maxBytes);
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ByteBuffer buffer = ByteBuffer.allocate(Math.min(8192, maxBytes));
@@ -184,7 +184,7 @@ public final class SafeFilesystem {
                 }
                 total += read;
                 if (total > maxBytes) {
-                    throw new IllegalArgumentException("File exceeds maximum allowed size of " + maxBytes + " bytes: " + safe);
+                    throw new FileTooLargeException(safe, maxBytes);
                 }
                 out.write(buffer.array(), 0, read);
             }
@@ -349,6 +349,16 @@ public final class SafeFilesystem {
             return attrs.isRegularFile() && !attrs.isSymbolicLink() && !attrs.isOther();
         } catch (IOException ex) {
             return false;
+        }
+    }
+
+    /** Thrown when a bounded file read exceeds the configured maximum byte limit. */
+    public static final class FileTooLargeException extends IllegalArgumentException {
+
+        private static final long serialVersionUID = 1L;
+
+        public FileTooLargeException(Path path, int maxBytes) {
+            super("File exceeds maximum allowed size of " + maxBytes + " bytes: " + path);
         }
     }
 }

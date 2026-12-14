@@ -810,7 +810,8 @@ class WatchRouteConfigTest {
         Files.writeString(oversized, "{\"routes\":[{\"origin\":\"https://a.example.test\",\"pad\":\"" + "z".repeat(131_200) + "\"}]}", StandardCharsets.UTF_8);
         assertThatThrownBy(() -> WatchRouteConfig.load(oversized, JSON))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("maximum size");
+            .hasMessageContaining("maximum size")
+            .hasCauseInstanceOf(io.github.jaeseongs95.opermand.client.fs.SafeFilesystem.FileTooLargeException.class);
     }
 
     private static StandardEnvironment isolatedEnv(Map<String, Object> props) {

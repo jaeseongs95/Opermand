@@ -156,7 +156,10 @@ class WindowsReparseProbeTest {
                     ps.getOutputStream().close();
                     assertThat(ps.waitFor(20, TimeUnit.SECONDS)).isTrue();
                     return new ExecutionReport(ExecutionOutcome.exited(ps.exitValue(), List.of()), ExecutionTimeline.empty());
-                } catch (IOException | InterruptedException e) {
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new AssertionError("Interrupted executing local WindowsReparseProbe script", e);
+                } catch (IOException e) {
                     throw new AssertionError("Failed executing local WindowsReparseProbe script", e);
                 }
             };

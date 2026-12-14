@@ -185,6 +185,7 @@ class SafeFilesystemTest {
 
         assertThat(fs.readBoundedUtf8File(small, 16)).isEqualTo("0123456789abcdef");
         assertThatThrownBy(() -> fs.readBoundedUtf8File(small, 15))
+            .isInstanceOf(SafeFilesystem.FileTooLargeException.class)
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("maximum allowed size");
 

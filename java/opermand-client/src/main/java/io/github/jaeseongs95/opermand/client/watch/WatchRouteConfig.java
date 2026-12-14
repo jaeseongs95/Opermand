@@ -113,11 +113,8 @@ public final class WatchRouteConfig {
     private static String readBoundedConfig(Path safe) {
         try {
             return SAFE_FS.readBoundedUtf8File(safe, MAX_CONFIG_BYTES);
-        } catch (IllegalArgumentException ex) {
-            if (Objects.toString(ex.getMessage(), "").contains("maximum allowed size")) {
-                throw new IllegalArgumentException("Watch config exceeds maximum size: " + safe, ex);
-            }
-            throw ex;
+        } catch (SafeFilesystem.FileTooLargeException ex) {
+            throw new IllegalArgumentException("Watch config exceeds maximum size: " + safe, ex);
         }
     }
 

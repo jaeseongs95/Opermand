@@ -360,7 +360,7 @@ class OperationStorage {
             return attachments.readUtf8(meta, role);
         } catch (AttachmentUnreadableException e) {
             if (maskUnreadable) {
-                LOG.warn("History read masked unreadable attachment {} ({}): {}", id.value(), role, e.reason());
+                LOG.warn("History read masked unreadable attachment {} ({}): {}", id.value(), role, e.reason(), e);
                 return maskedFallback;
             }
             throw e;

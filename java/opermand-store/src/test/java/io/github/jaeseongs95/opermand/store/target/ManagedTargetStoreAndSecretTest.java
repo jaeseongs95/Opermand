@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.CopyOption;
+import java.nio.file.DirectoryNotEmptyException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -18,6 +19,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+
+import javax.crypto.SecretKey;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
@@ -35,6 +38,7 @@ import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.app.target.ManagedProfileRecord;
 import io.github.jaeseongs95.opermand.app.target.ManagedTargetRecord;
 import io.github.jaeseongs95.opermand.app.target.ManagedTargetSnapshot;
@@ -540,6 +544,118 @@ class ManagedTargetStoreAndSecretTest {
         assertThat(overwrittenId).isEqualTo(occupiedId);
         assertThat(overwriteStore.resolve(overwrittenId, alias, TargetSecretKind.PASSWORD))
             .isEqualTo(new TargetSecretStore.SecretResolution.Found(SecretValue.of("fresh-pass")));
+    }
+
+    @Test
+    @DisplayName("FileTargetSecretStore.resolve propagates unexpected RuntimeExceptions while failing closed on expected storage and keyring errors")
+    void resolvePropagatesUnexpectedRuntimeExceptionsWhileFailingClosedOnStorageFailures(@TempDir Path dir) {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        SecureRandom random = new SecureRandom();
+        Clock fixedClock = Clock.fixed(NOW, ZoneOffset.UTC);
+        AttachmentKeyring keyring = new AttachmentKeyring(roots, storages, random, fixedClock, null);
+        FileTargetSecretStore normalStore = new FileTargetSecretStore(roots, keyring, storages, random);
+        ProfileAlias alias = new ProfileAlias("prod_rw");
+
+        String secretId = normalStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("top-secret"));
+
+        // Unexpected programming bugs must propagate instead of being masked as Missing
+        AttachmentKeyring npeKeyring = new AttachmentKeyring(roots, storages, random, fixedClock, null) {
+            @Override
+            public synchronized Optional<SecretKey> findKey(String keyId) {
+                throw new NullPointerException("unexpected keyring bug");
+            }
+        };
+        FileTargetSecretStore npeStore = new FileTargetSecretStore(roots, npeKeyring, storages, random);
+        assertThatThrownBy(() -> npeStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(NullPointerException.class)
+            .hasMessage("unexpected keyring bug");
+
+        AttachmentKeyring iaeKeyring = new AttachmentKeyring(roots, storages, random, fixedClock, null) {
+            @Override
+            public synchronized Optional<SecretKey> findKey(String keyId) {
+                throw new IllegalArgumentException("unexpected argument bug");
+            }
+        };
+        FileTargetSecretStore iaeStore = new FileTargetSecretStore(roots, iaeKeyring, storages, random);
+        assertThatThrownBy(() -> iaeStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("unexpected argument bug");
+
+        // Expected storage and keyring failures continue to fail closed as Missing
+        for (RuntimeException expectedStorageFailure : List.of(
+            new UncheckedIOException(new IOException("simulated disk read error")),
+            new UnsafeStorageException(roots.keyring().toString(), UnsafeStorageException.Reason.ACCESS_CONTROL, "permissions widened"),
+            new IllegalStateException("Malformed attachment keyring entry")
+        )) {
+            AttachmentKeyring failingKeyring = new AttachmentKeyring(roots, storages, random, fixedClock, null) {
+                @Override
+                public synchronized Optional<SecretKey> findKey(String keyId) {
+                    throw expectedStorageFailure;
+                }
+            };
+            FileTargetSecretStore failingStore = new FileTargetSecretStore(roots, failingKeyring, storages, random);
+            assertThat(failingStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
+                .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+        }
+    }
+
+    @Test
+    @DisplayName("FileTargetSecretStore constructor proactively rejects UNC, device, and reserved Windows device paths")
+    void constructorRejectsUncAndDeviceSecretRootsProactively(@TempDir Path dir) {
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        SecureRandom random = new SecureRandom();
+        StorageRoots validRoots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        AttachmentKeyring keyring = new AttachmentKeyring(validRoots, storages, random, Clock.fixed(NOW, ZoneOffset.UTC), null);
+
+        for (Path unsafeArtifacts : List.of(
+            Path.of("\\\\127.0.0.1\\share\\opermand"),
+            Path.of("\\\\.\\pipe\\opermand"),
+            Path.of("\\\\?\\UNC\\127.0.0.1\\share\\opermand"),
+            dir.resolve("CON"),
+            dir.resolve("nul.txt")
+        )) {
+            StorageRoots unsafeRoots = new StorageRoots(unsafeArtifacts, dir.resolve("outputs"));
+            assertThatThrownBy(() -> new FileTargetSecretStore(unsafeRoots, keyring, storages, random))
+                .as("root=%s", unsafeArtifacts)
+                .isInstanceOfSatisfying(UnsafeStorageException.class,
+                    ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.UNSAFE_PATH));
+        }
+    }
+
+    @Test
+    @DisplayName("FileTargetSecretStore attaches temp cleanup IOException as suppressed when writeEnvelope fails")
+    void writeEnvelopeAttachesSuppressedExceptionWhenTempCleanupFails(@TempDir Path dir) throws IOException {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        SecureRandom random = new SecureRandom();
+        AttachmentKeyring keyring = new AttachmentKeyring(roots, storages, random, Clock.fixed(NOW, ZoneOffset.UTC), null);
+        ProfileAlias alias = new ProfileAlias("prod_rw");
+        List<Path> blockedDirs = new ArrayList<>();
+
+        FileTargetSecretStore failingCleanupStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, dst, opts) -> {
+            Files.delete(src);
+            Files.createDirectory(src);
+            Files.writeString(src.resolve("blocker"), "keep");
+            blockedDirs.add(src);
+            throw new IOException("simulated move failure");
+        });
+
+        try {
+            assertThatThrownBy(() -> failingCleanupStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("secret-val")))
+                .isInstanceOf(UncheckedIOException.class)
+                .hasCauseInstanceOf(IOException.class)
+                .satisfies(thrown -> {
+                    assertThat(thrown.getCause().getMessage()).isEqualTo("simulated move failure");
+                    assertThat(thrown.getSuppressed()).hasSize(1);
+                    assertThat(thrown.getSuppressed()[0]).isInstanceOf(DirectoryNotEmptyException.class);
+                });
+        } finally {
+            for (Path blocked : blockedDirs) {
+                Files.deleteIfExists(blocked.resolve("blocker"));
+                Files.deleteIfExists(blocked);
+            }
+        }
     }
 
     @Test

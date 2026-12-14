@@ -2,6 +2,10 @@ package io.github.jaeseongs95.opermand.ssh.exec;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import io.github.jaeseongs95.opermand.app.output.StreamKind;
 import io.github.jaeseongs95.opermand.app.remote.SinkResult;
 import io.github.jaeseongs95.opermand.domain.operation.CaptureState;
@@ -15,11 +19,15 @@ import io.github.jaeseongs95.opermand.domain.operation.Truncation;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.slf4j.LoggerFactory;
 
 /**
  * The pump of one output stream and what the outcome says of a stream that was not read to its end: an {@code IOException} of the read used to
@@ -121,5 +129,55 @@ class OutputPumpTest {
         assertThat(partial.texts()).contains("The output was not read to its end.");
         assertThat(partial.capture()).isEqualTo(CaptureState.OK);
         assertThat(partial.cleanup()).isEqualTo(CleanupState.COMPLETE);
+    }
+
+    @Test
+    @DisplayName("a sink that throws a runtime exception or returns Failed marks sinkFailed, drains remaining bytes, and logs WARN with stream kind and cause")
+    void sinkRuntimeFailureAndReturnedFailureAreLoggedWithCause() {
+        Logger logger = (Logger) LoggerFactory.getLogger(OutputPump.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            // 1. Sink throws RuntimeException on the first chunk; subsequent chunks are drained without re-invoking sink
+            AtomicInteger runtimeCalls = new AtomicInteger();
+            byte[] stdoutBytes = "first-chunk-second-chunk".getBytes(StandardCharsets.UTF_8);
+            OutputPump throwingPump = new OutputPump(StreamKind.STDOUT, new ByteArrayInputStream(stdoutBytes), frame -> {
+                runtimeCalls.incrementAndGet();
+                throw new IllegalStateException("sink storage failure");
+            }, 1_000_000);
+            throwingPump.start(Runnable::run);
+
+            assertThat(throwingPump.done()).isCompleted();
+            assertThat(throwingPump.sinkFailed()).isTrue();
+            assertThat(throwingPump.readFailed()).isFalse();
+            assertThat(runtimeCalls.get()).isEqualTo(1);
+            assertThat(throwingPump.capture()).isEqualTo(new StreamCapture.Captured(stdoutBytes.length, 0, 0, Truncation.COMPLETE));
+
+            // 2. Sink returns SinkResult.Failed(cause)
+            byte[] stderrBytes = "err-payload".getBytes(StandardCharsets.UTF_8);
+            OutputPump failedResultPump = new OutputPump(StreamKind.STDERR, new ByteArrayInputStream(stderrBytes),
+                frame -> new SinkResult.Failed(new IOException("sink disk full")), 1_000_000);
+            failedResultPump.start(Runnable::run);
+
+            assertThat(failedResultPump.done()).isCompleted();
+            assertThat(failedResultPump.sinkFailed()).isTrue();
+            assertThat(failedResultPump.readFailed()).isFalse();
+            assertThat(failedResultPump.capture()).isEqualTo(new StreamCapture.Captured(stderrBytes.length, 0, 0, Truncation.COMPLETE));
+
+            List<ILoggingEvent> warns = appender.list.stream().filter(e -> e.getLevel() == Level.WARN).toList();
+            assertThat(warns).hasSize(2);
+            assertThat(warns.get(0).getFormattedMessage()).contains("STDOUT");
+            assertThat(warns.get(0).getThrowableProxy()).isNotNull();
+            assertThat(warns.get(0).getThrowableProxy().getClassName()).isEqualTo(IllegalStateException.class.getName());
+            assertThat(warns.get(0).getThrowableProxy().getMessage()).isEqualTo("sink storage failure");
+            assertThat(warns.get(1).getFormattedMessage()).contains("STDERR");
+            assertThat(warns.get(1).getThrowableProxy()).isNotNull();
+            assertThat(warns.get(1).getThrowableProxy().getClassName()).isEqualTo(IOException.class.getName());
+            assertThat(warns.get(1).getThrowableProxy().getMessage()).isEqualTo("sink disk full");
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
     }
 }

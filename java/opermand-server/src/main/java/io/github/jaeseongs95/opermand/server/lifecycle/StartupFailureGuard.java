@@ -68,7 +68,7 @@ public class StartupFailureGuard {
             PrivateFileVault.requireNoLinkOrReparseInChain(markerPath);
             return Files.isRegularFile(markerPath, LinkOption.NOFOLLOW_LINKS);
         } catch (IOException | UnsafeStorageException ex) {
-            LOG.warn("Refusing unsafe pending marker path '{}': {}", markerPath, ex.getMessage());
+            LOG.warn("Refusing unsafe pending marker path '{}'", markerPath, ex);
             return false;
         }
     }
@@ -136,15 +136,15 @@ public class StartupFailureGuard {
                     if (fileName.endsWith(".jar")) {
                         PortalReleaseUpdater.pruneOldBackups(state.target().getParent(), fileName, 2, state.backup());
                     }
-                } catch (IOException | RuntimeException ex) {
-                    LOG.debug("Skipping JAR backup pruning while clearing pending marker '{}': {}", markerPath, ex.getMessage());
+                } catch (IOException | IllegalArgumentException | UnsafeStorageException | UncheckedIOException ex) {
+                    LOG.debug("Skipping JAR backup pruning while clearing pending marker '{}'", markerPath, ex);
                 }
             }
             if (Files.deleteIfExists(markerPath)) {
                 LOG.info("Cleared pending environment-change marker '{}' after healthy startup", markerPath);
             }
         } catch (IOException | UnsafeStorageException ex) {
-            LOG.warn("Could not delete pending environment-change marker '{}': {}", markerPath, ex.getMessage());
+            LOG.warn("Could not delete pending environment-change marker '{}'", markerPath, ex);
         }
     }
 
@@ -224,6 +224,7 @@ public class StartupFailureGuard {
         }
         Path tmp = normalizedDest.resolveSibling(normalizedDest.getFileName() + ".rollback.tmp-" + randomHex16());
         boolean moved = false;
+        Throwable primaryFailure = null;
         try {
             try (FileChannel in = FileChannel.open(source, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
                  FileChannel out = privateStorages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
@@ -256,12 +257,18 @@ public class StartupFailureGuard {
             atomicMove(tmp, normalizedDest);
             moved = true;
             privateStorages.requireOwnerOnlyFile(normalizedDest);
+        } catch (IOException | RuntimeException | Error ex) {
+            primaryFailure = ex;
+            throw ex;
         } finally {
             if (!moved) {
                 try {
                     Files.deleteIfExists(tmp);
                 } catch (IOException cleanupEx) {
-                    LOG.debug("Best-effort rollback temp cleanup failed for '{}': {}", tmp.getFileName(), cleanupEx.getMessage());
+                    if (primaryFailure != null) {
+                        primaryFailure.addSuppressed(cleanupEx);
+                    }
+                    LOG.debug("Best-effort rollback temp cleanup failed for '{}'", tmp.getFileName(), cleanupEx);
                 }
             }
         }

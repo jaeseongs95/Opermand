@@ -797,7 +797,7 @@ public final class ClientCommand {
             for (int i = 0; i + 1 < processArgs.length; i++) {
                 if ("-jar".equals(processArgs[i]) && processArgs[i + 1] != null && !processArgs[i + 1].isBlank()) {
                     Path candidate = Path.of(processArgs[i + 1]).toAbsolutePath().normalize();
-                    if (Files.isRegularFile(candidate)) {
+                    if (Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
                         return CompletionInbox.validateSafePath(candidate);
                     }
                 }
@@ -806,7 +806,7 @@ public final class ClientCommand {
         String classpath = environment.getProperty("java.class.path");
         if (classpath != null && !classpath.isBlank() && classpath.trim().toLowerCase(Locale.ROOT).endsWith(".jar")) {
             Path candidate = Path.of(classpath.trim()).toAbsolutePath().normalize();
-            if (Files.isRegularFile(candidate)) {
+            if (Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
                 return CompletionInbox.validateSafePath(candidate);
             }
         }

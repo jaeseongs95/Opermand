@@ -211,7 +211,10 @@ class WindowsMetadataPreservingReplacerTest {
                 String output = new String(ps.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
                 assertThat(ps.waitFor(20, TimeUnit.SECONDS)).as("PowerShell replace script output: %s", output).isTrue();
                 return new ExecutionReport(ExecutionOutcome.exited(ps.exitValue(), List.of()), ExecutionTimeline.empty());
-            } catch (IOException | InterruptedException e) {
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("Interrupted executing local WindowsMetadataPreservingReplacer script", e);
+            } catch (IOException e) {
                 throw new AssertionError("Failed executing local WindowsMetadataPreservingReplacer script", e);
             }
         };

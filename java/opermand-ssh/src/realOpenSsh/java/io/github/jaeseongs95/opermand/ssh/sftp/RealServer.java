@@ -71,7 +71,11 @@ public final class RealServer implements AutoCloseable {
             session.auth().verify(LIMIT);
             return new RealServer(client, session, "windows".equals(required("platform")));
         } catch (IOException | RuntimeException e) {
-            client.stop();
+            try {
+                client.stop();
+            } catch (RuntimeException stopFailure) {
+                e.addSuppressed(stopFailure);
+            }
             throw e;
         }
     }

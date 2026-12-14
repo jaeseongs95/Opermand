@@ -403,13 +403,13 @@ public final class HookLauncher {
                 lock.release();
             }
         } catch (IOException ex) {
-            LOG.debug("Ignoring watcher lock release failure during shutdown: {}", ex.getMessage());
+            LOG.debug("Ignoring watcher lock release failure during shutdown", ex);
         } finally {
             if (channel != null) {
                 try {
                     channel.close();
                 } catch (IOException ex) {
-                    LOG.debug("Ignoring watcher lock channel close failure during shutdown: {}", ex.getMessage());
+                    LOG.debug("Ignoring watcher lock channel close failure during shutdown", ex);
                 }
             }
         }

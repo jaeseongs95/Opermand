@@ -1,8 +1,11 @@
 package io.github.jaeseongs95.opermand.desktop.runtime;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Matcher;
@@ -335,23 +338,35 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
             for (int i = 0; i < chars.length; i++) {
                 chars[i] = VNC_PASSWORD_ALPHABET.charAt(secureRandom.nextInt(VNC_PASSWORD_ALPHABET.length()));
             }
-            return SecretValue.of(java.nio.CharBuffer.wrap(chars));
+            return SecretValue.of(CharBuffer.wrap(chars));
         } finally {
-            java.util.Arrays.fill(chars, '\0');
+            Arrays.fill(chars, '\0');
         }
     }
 
     private static byte[] buildPasswordStdin(SecretValue vncPassword) {
         char[] raw = vncPassword.reveal();
+        byte[] bufferBacking = null;
+        byte[] pwBytes = null;
         try {
-            byte[] pwBytes = new String(raw).getBytes(StandardCharsets.UTF_8);
+            ByteBuffer encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(raw));
+            if (encoded.hasArray()) {
+                bufferBacking = encoded.array();
+            }
+            pwBytes = new byte[encoded.remaining()];
+            encoded.get(pwBytes);
             byte[] payload = new byte[pwBytes.length + 1];
             System.arraycopy(pwBytes, 0, payload, 0, pwBytes.length);
             payload[pwBytes.length] = '\n';
-            java.util.Arrays.fill(pwBytes, (byte) 0);
             return payload;
         } finally {
-            java.util.Arrays.fill(raw, '\0');
+            Arrays.fill(raw, '\0');
+            if (bufferBacking != null) {
+                Arrays.fill(bufferBacking, (byte) 0);
+            }
+            if (pwBytes != null) {
+                Arrays.fill(pwBytes, (byte) 0);
+            }
         }
     }
 

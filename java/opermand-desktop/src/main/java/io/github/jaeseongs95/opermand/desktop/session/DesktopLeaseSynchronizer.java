@@ -77,7 +77,7 @@ final class DesktopLeaseSynchronizer {
         try {
             leaseService.close(sessionId, epoch);
         } catch (RequestRefusedException ex) {
-            LOG.debug("Lease close during cleanup for session {} refused ({}): {}", sessionId, ex.code(), ex.getMessage());
+            LOG.debug("Lease close during cleanup for session {} refused ({})", sessionId, ex.code(), ex);
         } catch (RuntimeException ex) {
             LOG.warn("Unexpected failure persisting lease close for session {} (epoch={})", sessionId, epoch, ex);
         }

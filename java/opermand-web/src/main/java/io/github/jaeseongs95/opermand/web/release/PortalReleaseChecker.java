@@ -129,6 +129,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
             Thread.currentThread().interrupt();
             return unavailable(clock.instant());
         } catch (ExecutionException | TimeoutException ex) {
+            LOG.warn("Waiting for in-flight release check against {} failed", releaseApiUrl, ex);
             return unavailable(clock.instant());
         }
     }
@@ -173,7 +174,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
                 now.toEpochMilli()
             );
         } catch (RestClientException | JacksonException | IOException | IllegalArgumentException ex) {
-            LOG.warn("Release check against {} failed: {}", releaseApiUrl, ex.getMessage());
+            LOG.warn("Release check against {} failed", releaseApiUrl, ex);
             return unavailable(now);
         }
     }
