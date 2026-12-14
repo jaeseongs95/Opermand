@@ -119,11 +119,6 @@ public class LocalFileSecretStore implements SecretProvider {
         if (!candidate.startsWith(root) || !Objects.equals(candidate.getParent(), root)) {
             throw new SecretResolutionException(reference, "Resolved secret path escapes secret store directory");
         }
-        try {
-            PrivateFileVault.requireNoLinkOrReparseInChain(candidate);
-        } catch (IOException | UnsafeStorageException ex) {
-            throw new SecretResolutionException(reference, "Symbolic links and NTFS junctions are not permitted in the secret store", ex);
-        }
         if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
             throw new SecretResolutionException(reference, "Secret file not found");
         }

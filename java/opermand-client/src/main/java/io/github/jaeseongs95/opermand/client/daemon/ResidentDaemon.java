@@ -671,14 +671,17 @@ public final class ResidentDaemon implements Closeable {
     }
 
     private boolean isExpired(DaemonStateStore.WatchEntry w) {
-        String expiresAt = w.expiresAt();
+        return isExpired(w.expiresAt(), clock.instant(), w.watchId());
+    }
+
+    static boolean isExpired(String expiresAt, Instant now, String watchId) {
         if (expiresAt == null || expiresAt.isBlank()) {
             return false;
         }
         try {
-            return !Instant.parse(expiresAt).isAfter(clock.instant());
+            return !Instant.parse(expiresAt).isAfter(now);
         } catch (DateTimeParseException ex) {
-            LOG.warn("Ignoring unparseable watch expiry '{}' for watch {}", expiresAt, w.watchId(), ex);
+            LOG.warn("Ignoring unparseable watch expiry '{}' for watch {}", expiresAt, watchId, ex);
             return false;
         }
     }

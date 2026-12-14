@@ -65,13 +65,19 @@ public final class ProcessCommandRunner implements CommandRunner {
     );
 
     private final TaskExecutor streamExecutor;
+    private final long timeoutMillis;
 
     public ProcessCommandRunner() {
-        this(defaultStreamExecutor());
+        this(defaultStreamExecutor(), TIMEOUT_SECONDS * 1_000L);
     }
 
     public ProcessCommandRunner(TaskExecutor streamExecutor) {
+        this(streamExecutor, TIMEOUT_SECONDS * 1_000L);
+    }
+
+    ProcessCommandRunner(TaskExecutor streamExecutor, long timeoutMillis) {
         this.streamExecutor = Objects.requireNonNull(streamExecutor, "streamExecutor");
+        this.timeoutMillis = timeoutMillis;
     }
 
     @Override
@@ -103,11 +109,11 @@ public final class ProcessCommandRunner implements CommandRunner {
                 streamExecutor
             );
 
-            boolean finished = process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            boolean finished = process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS);
             if (!finished) {
                 process.destroyForcibly();
                 process.waitFor(2, TimeUnit.SECONDS);
-                throw new CommandTimeoutException("Command timed out after " + TIMEOUT_SECONDS + "s: " + command.getFirst());
+                throw new CommandTimeoutException("Command timed out after " + timeoutMillis + "ms: " + command.getFirst());
             }
             String stdout = awaitStream(stdoutFuture, "stdout");
             String stderr = awaitStream(stderrFuture, "stderr");

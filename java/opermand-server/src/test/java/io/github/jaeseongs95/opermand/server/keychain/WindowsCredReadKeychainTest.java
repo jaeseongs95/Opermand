@@ -176,6 +176,9 @@ class WindowsCredReadKeychainTest {
     void resolvesNullWhenGetLastErrorAbsent() {
         StructLayout linuxLayout = MemoryLayout.structLayout(ValueLayout.JAVA_INT.withName("errno"));
         assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(linuxLayout)).isNull();
+        assertThat(WindowsCredReadKeychain.tryCreate(linuxLayout, () -> {
+            throw new AssertionError("must not invoke lookup when GetLastError is absent");
+        })).isNull();
 
         StructLayout winLayout = MemoryLayout.structLayout(ValueLayout.JAVA_INT.withName("GetLastError"));
         assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(winLayout)).isNotNull();

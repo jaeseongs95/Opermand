@@ -525,6 +525,13 @@ class ResidentDaemonBoundaryTest {
             () -> { },
             () -> { throw storeFailure; }
         )).isSameAs(storeFailure);
+
+        Instant now = Instant.parse("2026-12-06T08:00:00Z");
+        assertThat(ResidentDaemon.isExpired(null, now, "w-null")).isFalse();
+        assertThat(ResidentDaemon.isExpired("   ", now, "w-blank")).isFalse();
+        assertThat(ResidentDaemon.isExpired("not-a-timestamp", now, "w-bad")).isFalse();
+        assertThat(ResidentDaemon.isExpired("2026-12-06T07:59:59Z", now, "w-past")).isTrue();
+        assertThat(ResidentDaemon.isExpired("2026-12-06T08:00:01Z", now, "w-future")).isFalse();
     }
 
     private static StandardEnvironment envOf(Map<String, Object> props) {

@@ -143,4 +143,22 @@ class ProcessCommandRunnerTest {
         assertThat(timeoutEx).isInstanceOf(IllegalStateException.class);
         assertThat(timeoutEx.getCause()).isInstanceOf(IOException.class);
     }
+
+    @Test
+    @DisplayName("run throws CommandTimeoutException and destroys the child process when execution exceeds the timeout")
+    void runThrowsCommandTimeoutExceptionOnHangingChild() {
+        String javaExe = ProcessHandle.current().info().command().orElseThrow();
+        String classpath = System.getProperty("java.class.path");
+        ProcessCommandRunner shortRunner = new ProcessCommandRunner(r -> Thread.ofVirtual().start(r), 100L);
+
+        assertThatThrownBy(() -> shortRunner.run(List.of(javaExe, "-cp", classpath, HangingChild.class.getName())))
+            .isInstanceOf(CommandTimeoutException.class)
+            .hasMessageContaining("Command timed out after 100ms");
+    }
+
+    public static final class HangingChild {
+        public static void main(String[] args) throws InterruptedException {
+            new java.util.concurrent.CountDownLatch(1).await();
+        }
+    }
 }

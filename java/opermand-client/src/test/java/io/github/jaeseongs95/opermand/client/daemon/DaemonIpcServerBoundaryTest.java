@@ -240,6 +240,30 @@ class DaemonIpcServerBoundaryTest {
         DaemonIpcServer.closeQuietly(null);
     }
 
+    @Test
+    @DisplayName("closeAll attaches secondary delete failures via addSuppressed when server channel and socket paths fail together")
+    void closeAllPreservesAllSuppressedFailures(@TempDir Path dir) throws IOException {
+        Path nonEmptyEndpointDir = Files.createDirectories(dir.resolve("ep-dir"));
+        Files.writeString(nonEmptyEndpointDir.resolve("keep"), "x");
+        Path nonEmptySockDir = Files.createDirectories(dir.resolve("sock-dir"));
+        Files.writeString(nonEmptySockDir.resolve("keep"), "y");
+        IOException channelFailure = new IOException("channel-close-failed");
+
+        assertThatThrownBy(() -> DaemonIpcServer.closeAll(
+            () -> { throw channelFailure; },
+            nonEmptyEndpointDir,
+            nonEmptySockDir
+        ))
+            .isSameAs(channelFailure)
+            .satisfies(ex -> assertThat(ex.getSuppressed()).hasSize(2));
+
+        assertThatThrownBy(() -> DaemonIpcServer.closeAll(
+            () -> { },
+            dir.resolve("missing-ep"),
+            nonEmptySockDir
+        )).isInstanceOf(IOException.class);
+    }
+
     private static SocketChannel openConnected(boolean isUnix, SocketAddress addr) throws IOException {
         SocketChannel sc = isUnix ? SocketChannel.open(StandardProtocolFamily.UNIX) : SocketChannel.open();
         sc.connect(addr);

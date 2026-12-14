@@ -372,9 +372,13 @@ public final class DaemonIpcServer implements Closeable {
     public void close() throws IOException {
         running.set(false);
         shutdownLatch.countDown();
+        closeAll(serverChannel, endpointFile, unixSocketPath);
+    }
+
+    static void closeAll(Closeable channel, Path endpointFile, Path unixSocketPath) throws IOException {
         IOException first = null;
         try {
-            serverChannel.close();
+            channel.close();
         } catch (IOException ex) {
             first = ex;
         }

@@ -128,6 +128,12 @@ class PrivateFileVaultTest {
         assertThat(vault.storages()).isSameAs(rules);
         assertThat(PrivateFileVault.defaultVault().storages()).isNotNull();
 
+        IOException aclCause = new IOException("acl denied");
+        UnsafeStorageException typedWithCause = new UnsafeStorageException("/tmp/p", UnsafeStorageException.Reason.ACCESS_CONTROL, "denied", aclCause);
+        assertThat(typedWithCause.path()).isEqualTo("/tmp/p");
+        assertThat(typedWithCause.reasonKind()).isEqualTo(UnsafeStorageException.Reason.ACCESS_CONTROL);
+        assertThat(typedWithCause.getCause()).isSameAs(aclCause);
+
         Path nestedFile = dir.resolve("nested").resolve("secret.bin");
         byte[] payload = "bounded-payload".getBytes(StandardCharsets.UTF_8);
         Path created = vault.createNewOwnerOnly(nestedFile, payload);
