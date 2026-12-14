@@ -576,6 +576,15 @@ class ClientCommandBoundaryTest {
             "--inbox", inboxFile.toString(), "--host", "claude-code").exitCode()).isZero();
         assertThat(spawned).isEmpty();
 
+        StandardEnvironment missingJarEnv = envOf(Map.of(
+            "BRIDGE_ORIGIN", "https://portal.example.test",
+            "OPERMAND_DEVICE_TOKEN", "dev-tok",
+            "java.class.path", dir.resolve("missing-client.jar").toString()
+        ));
+        assertThat(runWith(missingJarEnv, streamOf(nullToolPending), noopObserver(), spy,
+            "--inbox", inboxFile.toString(), "--host", "claude-code").exitCode()).isZero();
+        assertThat(spawned).isEmpty();
+
         // Route with tokenFile + cloudflared propagates both flags to detached watcher.
         String fileRouteHook = """
             {"session_id":"s-route","hook_event_name":"PostToolUse","tool_name":"call_mcp_tool",

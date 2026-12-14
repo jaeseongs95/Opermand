@@ -773,6 +773,18 @@ class AdminControllersCoverageTest {
         assertThat(verifiedDownloadLookupCalls.get())
             .as("Missing, expired, and overflow download tickets must be rejected before any store/DB lookup")
             .isEqualTo(lookupsBeforePrecheck);
+        String syntacticallyValidTicket = ticketSigner.signDownloadTicket(
+            "a".repeat(48), "0".repeat(64), "a".repeat(32), defTarget.target().id().value(), defTarget.revision().hex(), NOW.plusSeconds(300)
+        );
+        assertThatThrownBy(() -> downloadController.downloadHead("not-a-valid-op-id", "a".repeat(32), syntacticallyValidTicket))
+            .isInstanceOf(io.github.jaeseongs95.opermand.web.presentation.AdminApiException.class)
+            .hasCauseInstanceOf(IllegalArgumentException.class)
+            .satisfies(ex -> {
+                io.github.jaeseongs95.opermand.web.presentation.AdminApiException apiEx =
+                    (io.github.jaeseongs95.opermand.web.presentation.AdminApiException) ex;
+                assertThat(apiEx.status()).isEqualTo(HttpStatus.FORBIDDEN);
+                assertThat(apiEx.code()).isEqualTo("FORBIDDEN");
+            });
         returnUnassignedDownload.set(false);
 
         throwCloseVerified.set(true);

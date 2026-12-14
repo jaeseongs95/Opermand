@@ -767,6 +767,14 @@ class EnvironmentFileEditorTest {
         assertThat(holder.current().accessTokenTtl()).isEqualTo(java.time.Duration.ofSeconds(900));
         assertThat(holder.current().refreshTokenTtl()).isEqualTo(java.time.Duration.ofSeconds(7200));
         assertThat(holder.current().dcrRedirectHosts()).isEmpty();
+
+        // Runtime policy save rejects access TTL exceeding effective refresh TTL from base runtime env
+        String rev3 = fallbackEditor.get().revision();
+        assertRefused(
+            fallbackEditor,
+            "{\"expectedRevision\":\"" + rev3 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"14400\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
     }
 
     private static EnvironmentFileEditor newEditor(Path envFile, Path backupDir, StartupFailureGuard guard) {
