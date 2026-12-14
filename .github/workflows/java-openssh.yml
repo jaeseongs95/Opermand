@@ -32,6 +32,10 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 30
+    env:
+      NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+      NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+      NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
     steps:
       # Official pinned action commits (actions/checkout, actions/setup-java, and actions/upload-artifact).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -51,6 +55,9 @@ jobs:
             java/gradle/bom-versions.properties
             java/gradle/verification-metadata.xml
             java/gradle/wrapper/gradle-wrapper.properties
+      - name: Configure Gradle Nexus mirror
+        shell: bash
+        run: bash .github/scripts/configure-nexus-gradle-mirror.sh
       - name: Warm up Gradle dependencies
         shell: bash
         working-directory: java
@@ -141,6 +148,10 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 40
+    env:
+      NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+      NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+      NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -156,6 +167,9 @@ jobs:
             java/gradle/bom-versions.properties
             java/gradle/verification-metadata.xml
             java/gradle/wrapper/gradle-wrapper.properties
+      - name: Configure Gradle Nexus mirror
+        shell: bash
+        run: bash .github/scripts/configure-nexus-gradle-mirror.sh
       - name: Warm up Gradle dependencies
         shell: bash
         working-directory: java
