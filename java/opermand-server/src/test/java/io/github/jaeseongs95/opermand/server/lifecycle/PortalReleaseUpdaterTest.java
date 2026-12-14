@@ -1162,6 +1162,30 @@ class PortalReleaseUpdaterTest {
             .satisfies(ex -> assertThat(ex.getSuppressed())
                 .hasSize(1)
                 .allSatisfy(suppressed -> assertThat(suppressed).isInstanceOf(IOException.class)));
+
+        // 6. pruneOldBackups sorts non-numeric suffixes last (pruned first) and refuses symlink/NTFS junction jarDir
+        Path pruneDir = Files.createDirectories(root.resolve("prune-boundaries"));
+        Path newer = Files.writeString(pruneDir.resolve("opermand-server.jar.bak.2000"), "new");
+        Path older = Files.writeString(pruneDir.resolve("opermand-server.jar.bak.1000"), "old");
+        Path nonNumeric = Files.writeString(pruneDir.resolve("opermand-server.jar.bak.manual"), "manual");
+        PortalReleaseUpdater.pruneOldBackups(pruneDir, "opermand-server.jar", 1);
+        assertThat(Files.exists(newer)).isTrue();
+        assertThat(Files.exists(older)).isFalse();
+        assertThat(Files.exists(nonNumeric)).isFalse();
+
+        Path externalBackupDir = Files.createDirectories(root.resolve("external-backups"));
+        Path external1 = Files.writeString(externalBackupDir.resolve("opermand-server.jar.bak.100"), "e1");
+        Path external2 = Files.writeString(externalBackupDir.resolve("opermand-server.jar.bak.200"), "e2");
+        Path linkedBackupDir = io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createDirectoryLink(
+            root.resolve("linked-backups"), externalBackupDir
+        );
+        try {
+            PortalReleaseUpdater.pruneOldBackups(linkedBackupDir, "opermand-server.jar", 1);
+            assertThat(Files.exists(external1)).isTrue();
+            assertThat(Files.exists(external2)).isTrue();
+        } finally {
+            Files.deleteIfExists(linkedBackupDir);
+        }
     }
 
     @FunctionalInterface

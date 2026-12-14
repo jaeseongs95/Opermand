@@ -748,6 +748,28 @@ class EnvironmentFileEditorTest {
             "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"86400\",\"BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS\":\"300\"}}",
             "INVALID_OPERATION_INPUT"
         );
+
+        // Empty removeOnEmpty=false key (BRIDGE_OAUTH_DCR_REDIRECT_HOSTS) overrides base env with empty list,
+        // while empty removeOnEmpty=true key (BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS) falls back to base runtime env.
+        writePrivateEnvFile(envFile, "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS=\nBRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS=\n");
+        StandardEnvironment populatedRuntime = new StandardEnvironment();
+        populatedRuntime.getPropertySources().addFirst(new MapPropertySource("test-oauth-nonempty", Map.of(
+            "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", "claude.ai",
+            "BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", "7200"
+        )));
+        EnvironmentFileEditor fallbackEditor = newManagedEditor(envFile, backupDir, guard, populatedRuntime);
+        var holder = new io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings.RuntimePolicyHolder(
+            io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy.defaults()
+        );
+        fallbackEditor.setOAuthPolicyHolder(holder);
+        String rev2 = fallbackEditor.get().revision();
+        var saved = fallbackEditor.save(
+            "{\"expectedRevision\":\"" + rev2 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"900\"}}"
+        );
+        assertThat(saved.saved()).isTrue();
+        assertThat(holder.current().accessTokenTtl()).isEqualTo(java.time.Duration.ofSeconds(900));
+        assertThat(holder.current().refreshTokenTtl()).isEqualTo(java.time.Duration.ofSeconds(7200));
+        assertThat(holder.current().dcrRedirectHosts()).isEmpty();
     }
 
     private static EnvironmentFileEditor newEditor(Path envFile, Path backupDir, StartupFailureGuard guard) {

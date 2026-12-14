@@ -289,6 +289,47 @@ class DaemonIpcServerBoundaryTest {
         assertThat(client.send("status", Map.of())).isEmpty();
     }
 
+    @Test
+    @DisplayName("DaemonIpcServer drops malformed JSON frames cleanly and awaitAcceptBackoff honors shutdown, timeout, and interrupt")
+    void malformedJsonFrameAndAcceptBackoffBoundaries(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("ipc-malformed-json");
+        fs.ensureOwnerDirectory(stateDir);
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-json-");
+        exec.setVirtualThreads(true);
+        try (DaemonIpcServer server = new DaemonIpcServer(stateDir, json, fs, exec, req -> Map.of("ok", true, "pong", true))) {
+            JsonNode ep = json.readTree(Files.readString(server.endpointFile(), StandardCharsets.UTF_8));
+            boolean isUnix = "unix".equals(ep.path("transport").asString(""));
+            SocketAddress addr = isUnix
+                ? UnixDomainSocketAddress.of(Path.of(ep.path("path").asString("")))
+                : new InetSocketAddress(InetAddress.getLoopbackAddress(), ep.path("port").asInt());
+
+            try (SocketChannel bad = openConnected(isUnix, addr)) {
+                DaemonIpcServer.writeFrame(bad, "{malformed-json".getBytes(StandardCharsets.UTF_8), 2_000L);
+                assertThatThrownBy(() -> DaemonIpcServer.readFrame(bad, 2_000L))
+                    .isInstanceOf(IOException.class);
+            }
+
+            DaemonIpcClient client = new DaemonIpcClient(stateDir, json, fs);
+            var reply = client.send("ping", Map.of());
+            assertThat(reply).isPresent();
+            assertThat(reply.get().path("pong").asBoolean(false)).isTrue();
+        }
+
+        // awaitAcceptBackoff: signaled latch returns false, unsignaled latch times out and returns true, interrupt returns false and preserves flag.
+        CountDownLatch signaled = new CountDownLatch(1);
+        signaled.countDown();
+        assertThat(DaemonIpcServer.awaitAcceptBackoff(signaled, 50L)).isFalse();
+        assertThat(DaemonIpcServer.awaitAcceptBackoff(new CountDownLatch(1), 1L)).isTrue();
+
+        Thread.currentThread().interrupt();
+        try {
+            assertThat(DaemonIpcServer.awaitAcceptBackoff(new CountDownLatch(1), 50L)).isFalse();
+            assertThat(Thread.interrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
     private static SocketChannel openConnected(boolean isUnix, SocketAddress addr) throws IOException {
         SocketChannel sc = isUnix ? SocketChannel.open(StandardProtocolFamily.UNIX) : SocketChannel.open();
         sc.connect(addr);

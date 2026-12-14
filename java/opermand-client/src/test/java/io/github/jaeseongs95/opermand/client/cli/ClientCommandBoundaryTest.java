@@ -651,6 +651,14 @@ class ClientCommandBoundaryTest {
             assertThat(res2.exitCode()).isEqualTo(2);
             assertThat(res2.err()).contains("d".repeat(48));
 
+            // 2b. Invalid UTF-8 cursor file -> strict UTF-8 read failure treated as 0 and notice still delivered (exit 2).
+            Files.write(cursorFile, new byte[] {(byte) 0xFF, (byte) 0xFE});
+            CliResult res2b = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+                "--host", "claude-code", "--session", "s-cur", "--wait", "--wait-timeout-ms", "0",
+                "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString());
+            assertThat(res2b.exitCode()).isEqualTo(2);
+            assertThat(res2b.err()).contains("d".repeat(48));
+
             // 3. Cursor file occupied by directory -> writeWaitCursor emits WAIT_CURSOR_WRITE_FAILED without aborting exit 2.
             Files.deleteIfExists(cursorFile);
             Files.createDirectory(cursorFile);
