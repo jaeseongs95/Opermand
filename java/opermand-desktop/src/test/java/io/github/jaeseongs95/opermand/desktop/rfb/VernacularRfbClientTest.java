@@ -33,6 +33,8 @@ import javax.imageio.ImageIO;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
@@ -49,6 +51,7 @@ import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 
 class VernacularRfbClientTest {
 
+    private static final Logger LOG = LoggerFactory.getLogger(VernacularRfbClientTest.class);
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
     private final VernacularRfbClientFactory factory = new VernacularRfbClientFactory(classifier);
 
@@ -512,7 +515,8 @@ class VernacularRfbClientTest {
                     in.readFully(new byte[12]);
                     out.writeInt(1); // NONE
                     out.flush();
-                } catch (IOException ignored) {
+                } catch (IOException ex) {
+                    LOG.debug("Stub RFB 3.3 server socket ended during negative handshake test", ex);
                 }
             });
             assertThatThrownBy(() -> factory.open("127.0.0.1", srv.getLocalPort(), authRequired, new CancelSource()))
@@ -533,7 +537,8 @@ class VernacularRfbClientTest {
                     out.writeByte(1); // count = 1
                     out.writeByte(1); // NONE only
                     out.flush();
-                } catch (IOException ignored) {
+                } catch (IOException ex) {
+                    LOG.debug("Stub RFB 3.8 server socket ended during NONE-only handshake test", ex);
                 }
             });
             assertThatThrownBy(() -> factory.open("127.0.0.1", srv.getLocalPort(), authRequired, new CancelSource()))
@@ -554,7 +559,8 @@ class VernacularRfbClientTest {
                     out.writeByte(0); // security failed
                     out.writeInt(10_000_000); // oversized reason length
                     out.flush();
-                } catch (IOException ignored) {
+                } catch (IOException ex) {
+                    LOG.debug("Stub RFB 3.8 server socket ended during oversized reason test", ex);
                 }
             });
             assertThatThrownBy(() -> factory.open("127.0.0.1", srv.getLocalPort(), authRequired, new CancelSource()))
@@ -585,7 +591,8 @@ class VernacularRfbClientTest {
                     out.write(new byte[16]); // PixelFormat
                     out.writeInt(10_000_000); // huge nameLength
                     out.flush();
-                } catch (IOException ignored) {
+                } catch (IOException ex) {
+                    LOG.debug("Stub RFB 3.8 server socket ended during oversized desktop name test", ex);
                 }
             });
             assertThatThrownBy(() -> factory.open("127.0.0.1", srv.getLocalPort(), allowNone, new CancelSource()))
@@ -698,7 +705,8 @@ class VernacularRfbClientTest {
                     out.flush();
                     s.setSoTimeout(2000);
                     in.read();
-                } catch (IOException ignored) {
+                } catch (IOException ex) {
+                    LOG.debug("Stub RFB 3.8 server socket ended during bounded reason handshake test", ex);
                 }
             });
             assertThatThrownBy(() -> factory.open("127.0.0.1", srv.getLocalPort(), RfbSessionOptions.defaults(true), new CancelSource()))
@@ -1142,8 +1150,8 @@ class VernacularRfbClientTest {
                     Socket socket = listener.accept();
                     clientSocket = socket;
                     serve(socket);
-                } catch (IOException ignored) {
-                    // Server stopped or client disconnected.
+                } catch (IOException ex) {
+                    LOG.debug("Scripted RFB test server stopped or client disconnected", ex);
                 } finally {
                     closedLatch.countDown();
                 }
@@ -1410,8 +1418,8 @@ class VernacularRfbClientTest {
                     Socket socket = listener.accept();
                     clientSocket = socket;
                     serve(socket);
-                } catch (IOException ignored) {
-                    // Server stopped or client disconnected.
+                } catch (IOException ex) {
+                    LOG.debug("Scripted RFB test server stopped or client disconnected", ex);
                 } finally {
                     closedLatch.countDown();
                 }

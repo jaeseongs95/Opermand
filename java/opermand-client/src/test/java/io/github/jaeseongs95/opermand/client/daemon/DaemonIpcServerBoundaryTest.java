@@ -28,6 +28,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
@@ -36,6 +38,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 class DaemonIpcServerBoundaryTest {
 
+    private static final Logger LOG = LoggerFactory.getLogger(DaemonIpcServerBoundaryTest.class);
     private static final AtomicInteger SHORT_DIR_SEQ = new AtomicInteger();
 
     private final JsonMapper json = JsonMapper.builder().build();
@@ -296,8 +299,8 @@ class DaemonIpcServerBoundaryTest {
         for (SocketChannel sc : channels) {
             try {
                 sc.close();
-            } catch (IOException ignored) {
-                // best-effort test cleanup
+            } catch (IOException ex) {
+                LOG.debug("Ignoring test socket close failure during cleanup", ex);
             }
         }
     }
@@ -323,12 +326,12 @@ class DaemonIpcServerBoundaryTest {
             walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> {
                 try {
                     Files.deleteIfExists(p);
-                } catch (IOException ignored) {
-                    // best-effort cleanup
+                } catch (IOException ex) {
+                    LOG.debug("Ignoring test temp entry delete failure for {}", p, ex);
                 }
             });
-        } catch (IOException ignored) {
-            // best-effort cleanup
+        } catch (IOException ex) {
+            LOG.debug("Ignoring test temp directory walk failure for {}", root, ex);
         }
     }
 }

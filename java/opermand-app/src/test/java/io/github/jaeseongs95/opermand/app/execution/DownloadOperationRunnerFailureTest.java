@@ -100,10 +100,10 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
- * What a download answers when something goes wrong that is not a result of the SFTP adapter (rework R1 and
- * audit F4): a download only reads, so a failure of the portal's own store or code is a read-only failure and never an unknown outcome with a reconciliation, wherever it
- * happens on the way from the dispatcher to the adapter. The runner is the one place that sorts the exceptions. The registry and the payload store are JDK proxies that
- * record their calls, the target source and the remote transfer are plain classes (there is no mocking library in this project).
+ * What a download answers when something goes wrong that is not a result of the SFTP adapter: a download only reads, so a failure of the portal's own store or code is a
+ * read-only failure and never an unknown outcome with a reconciliation, wherever it happens on the way from the dispatcher to the adapter. The runner is the one place that
+ * sorts the exceptions. The registry and the payload store are JDK proxies that record their calls, the target source and the remote transfer are plain classes (there is no
+ * mocking library in this project).
  */
 class DownloadOperationRunnerFailureTest {
 

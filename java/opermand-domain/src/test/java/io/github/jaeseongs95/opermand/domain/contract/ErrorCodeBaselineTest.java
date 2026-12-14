@@ -44,7 +44,7 @@ class ErrorCodeBaselineTest {
         "UNSAFE_LEGACY_ARCHIVE", "LEGACY_ARCHIVE_MISMATCH", "LEGACY_CHANGED_DURING_IMPORT", "INVALID_LEGACY_IMPORT_BASELINE", "LEGACY_MIGRATION_RECORD_MISSING",
         "INVALID_LEGACY_BATCH");
 
-    /** The wire codes inside the desktop module (server to the xfreerdp input helper); they are not in the public envelope. */
+    /** Internal wire codes inside the desktop module (pure-Java RFB 3.8 transport and deferred optional native input boundary); they are not in the public envelope. */
     private static final Set<String> DESKTOP_WIRE = Set.of("WIRE_LIMIT", "TRANSPORT_CLOSED", "TRANSPORT_FAILED", "ACK_TIMEOUT", "INVALID_FRAME", "CAPABILITY_MISMATCH",
         "INPUT_BUSY", "INVALID_ACK", "PARTIAL_OR_UNKNOWN");
 

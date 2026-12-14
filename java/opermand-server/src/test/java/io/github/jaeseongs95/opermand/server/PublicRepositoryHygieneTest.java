@@ -27,7 +27,7 @@ class PublicRepositoryHygieneTest {
         "(?i:(?:^|[^a-z0-9])b8[a-z](?:_[a-z0-9]+)?(?=$|[^a-z0-9]))"
             + "|(?i:(?:^|[^a-z0-9])wave\\s*\\d+(?=$|[^a-z0-9]))"
             + "|(?<=[a-z])Wave\\d+(?=$|[^a-z0-9]|[A-Z])"
-            + "|\\bR(?:[89]|1\\d)\\b"
+            + "|\\bR(?:[1-9]|1\\d)\\b"
     );
     private static final Pattern INTERNAL_LEDGER_OR_AUDIT_TOKEN = Pattern.compile(
         "\\b(?:SSH_" + "PORTAL(?:-[A-Z]+-\\d+)?|ADR-\\d{4}|VER-\\d{4}|[ISTCD]-\\d{4})\\b"
@@ -36,6 +36,10 @@ class PublicRepositoryHygieneTest {
             + "|(?i:\\baudit\\s+round\\s+R?\\d+\\b)"
             + "|(?i:\\bround\\s+R\\d+\\b)"
             + "|(?i:\\baudit\\s+condition\\s+\\d+\\b)"
+            + "|(?i:\\baudit\\s+F\\d+\\b)"
+            + "|(?i:\\bre" + "work\\s+R\\d+\\b)"
+            + "|(?i:\\bTC-" + "R\\d+-F\\d+\\b)"
+            + "|(?i:\\(\\s*re" + "work\\s*\\))"
     );
     private static final Pattern INTERNAL_SONAR_RULE_TOKEN = Pattern.compile(
         "\\b(?:java|javascript|typescript|python|kotlin|xml|docker|sh|c|cpp|Web):S\\d{3,4}\\b"
@@ -195,11 +199,15 @@ class PublicRepositoryHygieneTest {
     @Test
     @DisplayName("hygiene patterns catch internal ledger, ADR, Sonar rule, and private environment tokens while sparing benign text")
     void internalIdentifierPatternsMatchExpectedTokensAndSpareBenignText() {
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("round " + "R" + "1 review").find()).isTrue();
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("round " + "R" + "3 review").find()).isTrue();
         assertThat(INTERNAL_PHASE_TOKEN.matcher("round " + "R" + "8 review").find()).isTrue();
         assertThat(INTERNAL_PHASE_TOKEN.matcher("round " + "R" + "15 gate").find()).isTrue();
         assertThat(INTERNAL_PHASE_TOKEN.matcher("phase " + "Wave" + "2 fix").find()).isTrue();
         assertThat(INTERNAL_PHASE_TOKEN.matcher("binds" + "Wave" + "2SecurityKeys").find()).isTrue();
         assertThat(INTERNAL_PHASE_TOKEN.matcher("mem:" + "b8" + "d_cov_1").find()).isTrue();
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("(" + "re" + "work " + "R" + "1 and " + "audit" + " F" + "4)").find()).isTrue();
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("TC-" + "R" + "3-F" + "6: stale").find()).isTrue();
         assertThat(INTERNAL_PHASE_TOKEN.matcher("local vars r8 and r12 and R2D2 and 0xb8a1").find()).isFalse();
 
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "ADR" + "-0014").find()).isTrue();
@@ -213,7 +221,7 @@ class PublicRepositoryHygieneTest {
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("ref " + "sec" + "01-op").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("prefix_" + "sec" + "01_off").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("SSH_" + "PORTAL-" + "I" + "-0581").find()).isTrue();
-        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// (" + "re-" + "audit C2, R3): elevated channel").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// (" + "re-" + "audit C2, " + "R" + "3): elevated channel").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// (" + "re-" + "audit condition 1): sftp init").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// (" + "re-" + "audit C1): early stop").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// " + "RE-" + "AUDIT review").find()).isTrue();
@@ -221,6 +229,10 @@ class PublicRepositoryHygieneTest {
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// audit " + "round 13 finding").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// round " + "R" + "3 marker").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("// audit " + "condition 2 note").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("(" + "audit" + " F" + "2 and F" + "4)").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("(" + "re" + "work " + "R" + "1 and " + "audit" + " F" + "4)").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("TC-" + "R" + "3-F" + "6: stale").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("(" + "re" + "work): test").find()).isTrue();
         assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("cases S-01 .. S-10, C0/C1 control ranges, SHA-256 and RFC-9728").find()).isFalse();
 
         assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("suppress " + "java" + ":S3776").find()).isTrue();

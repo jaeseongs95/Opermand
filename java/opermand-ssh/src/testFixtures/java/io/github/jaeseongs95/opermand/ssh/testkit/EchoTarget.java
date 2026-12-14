@@ -8,6 +8,8 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 
 /**
@@ -17,6 +19,7 @@ import org.springframework.core.task.SimpleAsyncTaskExecutor;
  */
 public final class EchoTarget implements AutoCloseable {
 
+    private static final Logger LOG = LoggerFactory.getLogger(EchoTarget.class);
     private static final byte[] LOOPBACK = {127, 0, 0, 1};
 
     private final ServerSocket listener;
@@ -80,8 +83,8 @@ public final class EchoTarget implements AutoCloseable {
                 out.write(buffer, 0, read);
                 out.flush();
             }
-        } catch (IOException e) {
-            // The peer went away or the target was closed: the connection ends either way, and the end is recorded below.
+        } catch (IOException ex) {
+            LOG.debug("EchoTarget connection on port {} ended on I/O error", socket.getPort(), ex);
         } finally {
             open.remove(socket);
             ended.add(socket.getPort());

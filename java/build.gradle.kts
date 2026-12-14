@@ -95,13 +95,6 @@ val excludedFsTags: Set<String> = run {
         } catch (_: SecurityException) {
             false
         }
-        if (supportsLinks) {
-            try {
-                java.nio.file.Files.deleteIfExists(link)
-            } catch (_: java.io.IOException) {
-                // Best-effort cleanup; outer finally removes probeDir recursively.
-            }
-        }
         if (supportsAcl) {
             val aclDir = java.nio.file.Files.createDirectory(probeDir.resolve("acl"))
             val view = java.nio.file.Files.getFileAttributeView(aclDir, java.nio.file.attribute.AclFileAttributeView::class.java)

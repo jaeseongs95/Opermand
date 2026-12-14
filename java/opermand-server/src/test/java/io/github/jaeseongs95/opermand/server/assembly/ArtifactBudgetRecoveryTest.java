@@ -349,7 +349,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("(rework): a row that cannot be deleted for good charges nothing, so a new transfer is accepted; every reap tries it again, counts it as failed and logs the cause")
+    @DisplayName("a row that cannot be deleted for good charges nothing, so a new transfer is accepted; every reap tries it again, counts it as failed and logs the cause")
     void aRowThatCannotBeDeletedDoesNotEatTheBudget() {
         ArtifactId stuck = aRowThatAFailedDiscardLeftDeleting();
         for (int i = 0; i < 10; i++) {
@@ -368,7 +368,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("(rework): a CONSUMING row whose bytes cannot be deleted charges nothing, like a DELETING one: a new transfer is accepted while every reap fails on it, and the reap finishes it as soon as the file can be deleted")
+    @DisplayName("a CONSUMING row whose bytes cannot be deleted charges nothing, like a DELETING one: a new transfer is accepted while every reap fails on it, and the reap finishes it as soon as the file can be deleted")
     void aConsumptionThatCannotBeFinishedDoesNotEatTheBudget() {
         ArtifactId stuck = expiredArtifact(new byte[9_000]);
         registry.beginConsume(stuck, ConsumeReason.REMOVED);
@@ -389,7 +389,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("(rework): a reap finishes a use that began and did not finish, for the reason it recorded: the bytes go, the row is a one byte tombstone; an expired row is released in the same run")
+    @DisplayName("a reap finishes a use that began and did not finish, for the reason it recorded: the bytes go, the row is a one byte tombstone; an expired row is released in the same run")
     void aReapFinishesAnOpenConsumption() {
         ArtifactId open = expiredArtifact(new byte[300]);
         ArtifactId old = expiredArtifact(new byte[200]);
@@ -405,7 +405,7 @@ class ArtifactBudgetRecoveryTest {
     }
 
     @Test
-    @DisplayName("(rework): a sink of a download takes no byte before the size was announced and none beyond it; after the announcement it takes the bytes; a refused size fails the sink and says why")
+    @DisplayName("a sink of a download takes no byte before the size was announced and none beyond it; after the announcement it takes the bytes; a refused size fails the sink and says why")
     void aDownloadSinkNeedsTheSizeFirst() {
         ArtifactSpec spec = new ArtifactSpec(ArtifactDirection.DOWNLOAD, new FileName("d.bin"), 0L, new ArtifactOrigin.Transfer(), new ArtifactDestination.Unassigned(), OverwriteMode.REPLACE,
             Elevation.NONE, UploadProtocol.UNSPECIFIED, ArtifactRetention.RELEASABLE, Duration.ofMinutes(10));

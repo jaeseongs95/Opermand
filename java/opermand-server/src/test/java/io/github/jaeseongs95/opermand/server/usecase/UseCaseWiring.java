@@ -15,6 +15,8 @@ import java.util.Set;
 
 import javax.sql.DataSource;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.boot.test.context.TestConfiguration;
@@ -72,6 +74,8 @@ import io.github.jaeseongs95.opermand.store.output.OutputConfiguration;
     pattern = "io\\.github\\.jaeseongs95\\.opermand\\.store\\.(audit|capacity)\\..*|io\\.github\\.jaeseongs95\\.opermand\\.store\\.StoreConfiguration"))
 @EnableJdbcRepositories(basePackages = "io.github.jaeseongs95.opermand.store")
 class UseCaseWiring {
+
+    private static final Logger LOG = LoggerFactory.getLogger(UseCaseWiring.class);
 
     @Bean
     ConcurrencyLimits concurrencyLimits() {
@@ -268,11 +272,11 @@ class UseCaseWiring {
 
     private static void markAborted(Connection connection, boolean[] aborted) {
         try {
-            if (!connection.getAutoCommit()) {
+            if (!connection.isClosed() && !connection.getAutoCommit()) {
                 aborted[0] = true;
             }
-        } catch (SQLException ignored) {
-            // Connection already closed.
+        } catch (SQLException ex) {
+            LOG.debug("Could not inspect JDBC connection state after SQL failure", ex);
         }
     }
 

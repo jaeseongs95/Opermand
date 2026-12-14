@@ -46,6 +46,8 @@ import org.apache.sshd.sftp.SftpModuleProperties;
 import org.apache.sshd.sftp.common.extensions.openssh.PosixRenameExtensionParser;
 import org.apache.sshd.sftp.server.AbstractSftpSubsystemHelper;
 import org.apache.sshd.sftp.server.SftpSubsystemFactory;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 
 /**
@@ -63,6 +65,8 @@ public final class EmbeddedSshServer implements AutoCloseable {
 
     /** The address the server listens on. */
     public static final String HOST = "127.0.0.1";
+
+    private static final Logger LOG = LoggerFactory.getLogger(EmbeddedSshServer.class);
 
     private static final Duration DROP_LIMIT = Duration.ofSeconds(10);
     /** How long a held channel open waits for its release before it fails, so a test that forgot to release it does not hang the server for ever. */
@@ -362,10 +366,13 @@ public final class EmbeddedSshServer implements AutoCloseable {
     }
 
     private void allowChannels(Session session, boolean allow) {
+        if (!session.isAuthenticated()) {
+            return;
+        }
         try {
             session.getService(ConnectionService.class).setAllowMoreSessions(allow);
-        } catch (RuntimeException e) {
-            // The session has not logged in yet (it has no connection service); the listener applies the switch when it does.
+        } catch (IllegalStateException e) {
+            LOG.debug("Session {} has no active ConnectionService while updating allowMoreSessions={}", session, allow, e);
         }
     }
 

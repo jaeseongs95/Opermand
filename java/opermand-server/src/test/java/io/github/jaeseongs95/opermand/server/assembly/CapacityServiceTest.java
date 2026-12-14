@@ -141,7 +141,7 @@ class CapacityServiceTest {
     }
 
     @Test
-    @DisplayName("TC-R3-F6: a stale version on an uninitialized database is refused without persisting default row v1")
+    @DisplayName("a stale version on an uninitialized database is refused without persisting default row v1")
     void staleVersionOnUninitializedDbDoesNotPersistDefaults() {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM runtime_capacity", Integer.class)).isZero();
         CapacityState proposed = new CapacityState(99L, new Capacity(2), new Capacity(2), List.of());
