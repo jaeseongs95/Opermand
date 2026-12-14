@@ -27,7 +27,6 @@ public final class LegacyDirectory {
     static final String COMMANDS = "command-automation.sqlite";
     static final String AGENT_CLI = "agent-cli.sqlite";
     private static final Pattern ARTIFACT_FILE = Pattern.compile("[a-f0-9]{48}\\.(json|part)");
-    private static final int BUFFER_BYTES = 64 * 1024;
 
     private final Path root;
 

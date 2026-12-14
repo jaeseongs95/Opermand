@@ -58,6 +58,7 @@ public record OAuthRuntimePolicy(
     public static final int MAX_DCR_REDIRECT_HOSTS = 32;
     public static final int MAX_DCR_REDIRECT_HOST_LENGTH = 253;
     private static final int MAX_DNS_LABEL_LENGTH = 63;
+    private static final Pattern HOST_LIST_DELIMITER = Pattern.compile("[,\\s]+");
     private static final Pattern DNS_LABEL = Pattern.compile("[a-z0-9-]+");
     private static final String INVALID_HOST_MESSAGE =
         "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entry must be an exact host name without scheme, port, path or wildcard: ";
@@ -123,7 +124,7 @@ public record OAuthRuntimePolicy(
             return List.of();
         }
         List<String> out = new ArrayList<>();
-        for (String part : raw.split("[,\\s]+")) {
+        for (String part : HOST_LIST_DELIMITER.split(raw)) {
             if (!part.isBlank()) {
                 out.add(part);
             }

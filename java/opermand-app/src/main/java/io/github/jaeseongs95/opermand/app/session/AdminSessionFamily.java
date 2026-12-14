@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.app.session;
 import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import java.time.Instant;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 /**
  * Persistent administrator browser session family holding client fingerprint, strict absolute expiration,
@@ -24,6 +25,8 @@ public record AdminSessionFamily(
     String revocationReason
 ) {
 
+    private static final Pattern SHA256_HEX = Pattern.compile("[a-f0-9]{64}");
+
     public AdminSessionFamily {
         if (familyId == null || familyId.isBlank() || familyId.length() > 36) {
             throw new IllegalArgumentException("familyId must be 1..36 chars");
@@ -34,14 +37,14 @@ public record AdminSessionFamily(
                 "authMode must be '" + AdminAuthMode.TOKEN.wire() + "' or '" + AdminAuthMode.OIDC.wire() + "'"
             );
         }
-        if (configFingerprint == null || !configFingerprint.matches("^[a-f0-9]{64}$")) {
+        if (configFingerprint == null || !SHA256_HEX.matcher(configFingerprint).matches()) {
             throw new IllegalArgumentException("configFingerprint must be 64 lowercase hex chars");
         }
-        if (csrfToken == null || !csrfToken.matches("^[a-f0-9]{64}$")) {
+        if (csrfToken == null || !SHA256_HEX.matcher(csrfToken).matches()) {
             throw new IllegalArgumentException("csrfToken must be 64 lowercase hex chars");
         }
         Objects.requireNonNull(clientFamily, "clientFamily");
-        if (clientHash == null || !clientHash.matches("^[a-f0-9]{64}$")) {
+        if (clientHash == null || !SHA256_HEX.matcher(clientHash).matches()) {
             throw new IllegalArgumentException("clientHash must be 64 lowercase hex chars");
         }
         Objects.requireNonNull(createdAt, "createdAt");

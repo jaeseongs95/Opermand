@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.app.session;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.regex.Pattern;
 
 /**
  * One single-use opaque session token record storing only the SHA-256 hash and optional rotation timestamp.
@@ -14,8 +15,10 @@ public record AdminSessionToken(
     Instant rotatedAt
 ) {
 
+    private static final Pattern SHA256_HEX = Pattern.compile("[a-f0-9]{64}");
+
     public AdminSessionToken {
-        if (tokenHash == null || !tokenHash.matches("^[a-f0-9]{64}$")) {
+        if (tokenHash == null || !SHA256_HEX.matcher(tokenHash).matches()) {
             throw new IllegalArgumentException("tokenHash must be 64 lowercase hex chars");
         }
         if (familyId == null || familyId.isBlank() || familyId.length() > 36) {

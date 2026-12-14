@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -54,6 +55,7 @@ public class AttachmentKeyring {
     private static final int KEY_BYTES = 32;
     private static final int KEY_ID_RANDOM_BYTES = 8;
     private static final int MAX_KEYRING_BYTES = 1024 * 1024;
+    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     private final Path keyFile;
     private final PrivateStorages storages;
@@ -205,7 +207,7 @@ public class AttachmentKeyring {
             if (line.startsWith("#")) {
                 continue;
             }
-            String[] parts = line.split("\\s+");
+            String[] parts = WHITESPACE.split(line);
             if (parts.length != 4) {
                 throw new IllegalStateException("Malformed attachment keyring entry in " + keyFile);
             }

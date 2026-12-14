@@ -10,6 +10,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -51,6 +52,7 @@ public final class OAuthConsentService {
     private static final Logger LOG = LoggerFactory.getLogger(OAuthConsentService.class);
     private static final int MAX_STATE_LENGTH = 1000;
     private static final String MSG_HANDOFF_CONSUMED = "Consent handoff already consumed";
+    private static final Pattern INVALID_OWNER_ID_CHARS = Pattern.compile("[^a-z0-9._-]");
 
     private final OAuthServerSettings settings;
     private final OAuthServerSettings.RuntimePolicyHolder policyHolder;
@@ -453,9 +455,11 @@ public final class OAuthConsentService {
     }
 
     private static String suggestOwnerId(OAuthClientId clientId) {
-        String suffix = clientId.value().replaceFirst("^" + OAuthProtocolConstants.CLIENT_ID_PREFIX, "")
-            .toLowerCase(Locale.ROOT)
-            .replaceAll("[^a-z0-9._-]", "-");
+        String raw = clientId.value();
+        String stripped = raw.startsWith(OAuthProtocolConstants.CLIENT_ID_PREFIX)
+            ? raw.substring(OAuthProtocolConstants.CLIENT_ID_PREFIX.length())
+            : raw;
+        String suffix = INVALID_OWNER_ID_CHARS.matcher(stripped.toLowerCase(Locale.ROOT)).replaceAll("-");
         if (suffix.isEmpty() || !Character.isLetterOrDigit(suffix.charAt(0))) {
             suffix = "c" + suffix;
         }
