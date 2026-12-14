@@ -12,12 +12,15 @@ import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
@@ -207,6 +210,68 @@ class FileArtifactPayloadStoreEdgeTest {
             });
     }
 
+    @Test
+    @DisplayName("Passes LinkOption.NOFOLLOW_LINKS on every FileChannel open for existing artifacts across append, length, open, truncate, and lock probing")
+    void passesNoFollowLinksOnEveryExistingArtifactOpen(@TempDir Path dir) throws Exception {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        AttachmentKeyring ring = keyringIn(dir);
+        ChunkedAeadCodec codec = new ChunkedAeadCodec(ring, new SecureRandom());
+
+        List<Set<OpenOption>> storageOpens = new ArrayList<>();
+        List<Set<OpenOption>> channelOpens = new ArrayList<>();
+        Path artifactFile = roots.artifacts().resolve(ID.value());
+
+        RecordingPrivateStorages recordingStorages = new RecordingPrivateStorages(artifactFile, storageOpens);
+        FileArtifactPayloadStore.ChannelOpener recordingOpener = (file, options) -> {
+            channelOpens.add(Set.of(options));
+            return FileChannel.open(file, options);
+        };
+        FileArtifactPayloadStore store = new FileArtifactPayloadStore(roots, recordingStorages, codec, recordingOpener);
+
+        // Initial creation uses CREATE_NEW
+        store.append(ID, 0L, new byte[] {1, 2, 3, 4});
+        storageOpens.clear();
+        channelOpens.clear();
+
+        // 1. Subsequent append to an existing artifact must pass NOFOLLOW_LINKS via PrivateStorages.open
+        store.append(ID, 4L, new byte[] {5, 6});
+        assertThat(storageOpens).hasSize(1);
+        assertThat(storageOpens.get(0)).contains(LinkOption.NOFOLLOW_LINKS);
+
+        // 2. length() must pass NOFOLLOW_LINKS
+        assertThat(store.length(ID)).isEqualTo(6L);
+        assertThat(channelOpens).hasSize(1);
+        assertThat(channelOpens.get(0)).contains(LinkOption.NOFOLLOW_LINKS);
+
+        // 3. open() must pass NOFOLLOW_LINKS
+        try (var read = store.open(ID)) {
+            assertThat(read.size()).isEqualTo(6L);
+        }
+        assertThat(channelOpens).hasSize(2);
+        assertThat(channelOpens.get(1)).contains(LinkOption.NOFOLLOW_LINKS);
+
+        // 4. truncate() must pass NOFOLLOW_LINKS
+        store.truncate(ID, 3L);
+        assertThat(channelOpens).hasSize(3);
+        assertThat(channelOpens.get(2)).contains(LinkOption.NOFOLLOW_LINKS);
+
+        // 5. readFailure -> isDataRegionLocked() probe must also pass NOFOLLOW_LINKS
+        List<Set<OpenOption>> probeOpens = new ArrayList<>();
+        FileArtifactPayloadStore.ChannelOpener probeOpener = (file, options) -> {
+            probeOpens.add(Set.of(options));
+            return FileChannel.open(file, options);
+        };
+        FileArtifactPayloadStore failingStore = new FileArtifactPayloadStore(
+            roots,
+            TestStorage.rules(),
+            throwingReadCodec(ring, new IOException("simulated read failure")),
+            probeOpener
+        );
+        assertRefused(() -> failingStore.length(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+        assertThat(probeOpens).hasSize(2);
+        assertThat(probeOpens).allSatisfy(opts -> assertThat(opts).contains(LinkOption.NOFOLLOW_LINKS));
+    }
+
     private void assertRefusedUnsafeLink(ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOfSatisfying(RequestRefusedException.class, e -> {
             assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
@@ -287,6 +352,41 @@ class FileArtifactPayloadStoreEdgeTest {
                 @Override public FileLock lock(long position, long size, boolean shared) throws IOException { return inner.lock(position, size, shared); }
                 @Override protected void implCloseChannel() throws IOException { inner.close(); }
             };
+        }
+    }
+
+    private static final class RecordingPrivateStorages extends PrivateStorages {
+        private final PrivateStorages delegate = TestStorage.rules();
+        private final Path targetFile;
+        private final List<Set<OpenOption>> recordedOptions;
+
+        RecordingPrivateStorages(Path targetFile, List<Set<OpenOption>> recordedOptions) {
+            super(List.of());
+            this.targetFile = targetFile.toAbsolutePath().normalize();
+            this.recordedOptions = recordedOptions;
+        }
+
+        @Override
+        public void createFolder(Path folder) throws IOException {
+            delegate.createFolder(folder);
+        }
+
+        @Override
+        public void requireFolder(Path folder) {
+            delegate.requireFolder(folder);
+        }
+
+        @Override
+        public void requireRegularFile(Path file) {
+            delegate.requireRegularFile(file);
+        }
+
+        @Override
+        public FileChannel open(Path file, Set<? extends OpenOption> options) throws IOException {
+            if (file.toAbsolutePath().normalize().equals(targetFile)) {
+                recordedOptions.add(Set.copyOf(options));
+            }
+            return delegate.open(file, options);
         }
     }
 }

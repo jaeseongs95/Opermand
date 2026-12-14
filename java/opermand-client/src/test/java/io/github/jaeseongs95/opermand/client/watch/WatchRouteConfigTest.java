@@ -781,6 +781,38 @@ class WatchRouteConfigTest {
             .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("fallback");
     }
 
+    @Test
+    @DisplayName("load rejects directory, symlink/junction, and oversized watch configs via bounded NOFOLLOW_LINKS reads")
+    void loadRejectsDirectoryJunctionAndOversizedConfig(@TempDir Path tempDir) throws Exception {
+        // 1. Directory at config path is rejected as non-regular file
+        Path dirAsConfig = Files.createDirectories(tempDir.resolve("config-dir"));
+        assertThatThrownBy(() -> WatchRouteConfig.load(dirAsConfig, JSON))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Expected regular file");
+
+        // 2. Directory symlink / NTFS junction in config path chain is rejected without following links
+        Path realTargetDir = Files.createDirectories(tempDir.resolve("real-watch-dir"));
+        Files.writeString(realTargetDir.resolve("watch.json"), "{\"routes\":[]}", StandardCharsets.UTF_8);
+        Path linkedDir = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(
+            tempDir.resolve("junction-watch-dir"),
+            realTargetDir
+        );
+        try {
+            assertThatThrownBy(() -> WatchRouteConfig.load(linkedDir.resolve("watch.json"), JSON))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Symbolic link");
+        } finally {
+            Files.deleteIfExists(linkedDir);
+        }
+
+        // 3. Oversized file (> 131,072 bytes) is rejected on the opened bounded channel
+        Path oversized = tempDir.resolve("oversized-watch.json");
+        Files.writeString(oversized, "{\"routes\":[{\"origin\":\"https://a.example.test\",\"pad\":\"" + "z".repeat(131_200) + "\"}]}", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> WatchRouteConfig.load(oversized, JSON))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("maximum size");
+    }
+
     private static StandardEnvironment isolatedEnv(Map<String, Object> props) {
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);

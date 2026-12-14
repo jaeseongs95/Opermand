@@ -28,6 +28,7 @@ public final class DaemonIpcClient {
 
     static final long DEFAULT_READ_TIMEOUT_BUFFER_MS = 5_000L;
     private static final long MAX_IPC_WAIT_HINT_MS = 60_000L;
+    private static final int MAX_ENDPOINT_FILE_BYTES = 16_384;
 
     private final Path stateDir;
     private final JsonMapper jsonMapper;
@@ -61,7 +62,7 @@ public final class DaemonIpcClient {
             if (!fs.isSafeRegularFile(endpointFile)) {
                 return Optional.empty();
             }
-            JsonNode endpoint = jsonMapper.readTree(Files.readString(endpointFile, StandardCharsets.UTF_8));
+            JsonNode endpoint = jsonMapper.readTree(fs.readBoundedUtf8File(endpointFile, MAX_ENDPOINT_FILE_BYTES));
             if (endpoint == null || !endpoint.isObject()) {
                 return Optional.empty();
             }

@@ -534,7 +534,7 @@ public final class PrivateFileVault {
 
     private static void defaultDirectorySync(Path directory) throws IOException {
         if (Files.getFileStore(directory).supportsFileAttributeView("posix")) {
-            try (FileChannel folder = FileChannel.open(directory, StandardOpenOption.READ)) {
+            try (FileChannel folder = FileChannel.open(directory, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
                 folder.force(true);
             }
         }

@@ -1,9 +1,13 @@
 package io.github.jaeseongs95.opermand.client.inbox;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -135,7 +139,7 @@ public final class CompletionInbox {
         synchronized (jvmLock) {
             fs.rejectSymlinkChain(lockFile);
             fs.rejectReparsePoint(lockFile, false);
-            try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
                  FileLock lock = channel.lock()) {
                 if (!lock.isValid()) {
                     throw new IOException("Acquired invalid file lock for " + lockFile);
@@ -207,10 +211,18 @@ public final class CompletionInbox {
         if (!Files.isRegularFile(inboxFile, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalStateException("Inbox path is not a regular file: " + inboxFile);
         }
-        try {
-            List<String> lines = Files.readAllLines(inboxFile, StandardCharsets.UTF_8);
+        try (InputStream in = Files.newInputStream(inboxFile, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+             BufferedReader reader = new BufferedReader(
+                 new InputStreamReader(
+                     in,
+                     StandardCharsets.UTF_8.newDecoder()
+                         .onMalformedInput(CodingErrorAction.REPORT)
+                         .onUnmappableCharacter(CodingErrorAction.REPORT)
+                 )
+             )) {
             List<CompletionNotice> notices = new ArrayList<>();
-            for (String line : lines) {
+            String line;
+            while ((line = reader.readLine()) != null) {
                 if (line.isBlank()) {
                     continue;
                 }

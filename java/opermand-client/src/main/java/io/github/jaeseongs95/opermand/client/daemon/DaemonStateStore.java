@@ -9,6 +9,7 @@ import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Clock;
@@ -49,6 +50,7 @@ public final class DaemonStateStore implements Closeable {
     private static final Logger LOG = LoggerFactory.getLogger(DaemonStateStore.class);
     private static final int COMPACT_AFTER_WAL_RECORDS = 200;
     private static final int MAX_WAL_RECORD_BYTES = 262_144;
+    private static final int MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
     private static final long ACKED_RETENTION_SECONDS = 7L * 24L * 3600L;
     private static final long DEFAULT_WATCH_TTL_SECONDS = 24L * 3600L;
 
@@ -124,7 +126,7 @@ public final class DaemonStateStore implements Closeable {
         FileChannel ch = null;
         FileLock lock = null;
         try {
-            ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             fs.applyOwnerFilePermissions(lockFile);
             try {
                 lock = ch.tryLock();
@@ -666,7 +668,7 @@ public final class DaemonStateStore implements Closeable {
         }
         Path walPath = stateDir.resolve("state." + generation + ".wal");
         fs.rejectReparsePoint(walPath, false);
-        this.walChannel = FileChannel.open(walPath, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+        this.walChannel = FileChannel.open(walPath, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
         fs.applyOwnerFilePermissions(walPath);
         replayAndTruncateTornWal(this.walChannel);
     }
@@ -687,8 +689,8 @@ public final class DaemonStateStore implements Closeable {
         return maxGen;
     }
 
-    private void loadSnapshot(Path snapPath) throws IOException {
-        String raw = Files.readString(snapPath, StandardCharsets.UTF_8);
+    private void loadSnapshot(Path snapPath) {
+        String raw = fs.readBoundedUtf8File(snapPath, MAX_SNAPSHOT_BYTES);
         if (raw.isBlank()) {
             return;
         }
@@ -841,7 +843,7 @@ public final class DaemonStateStore implements Closeable {
             }
             Path nextWal = stateDir.resolve("state." + nextGen + ".wal");
             fs.rejectReparsePoint(nextWal, false);
-            walChannel = FileChannel.open(nextWal, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+            walChannel = FileChannel.open(nextWal, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             fs.applyOwnerFilePermissions(nextWal);
             generation = nextGen;
             walRecordsSinceSnapshot = 0;

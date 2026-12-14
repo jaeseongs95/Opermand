@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -187,7 +188,11 @@ public final class SafeFilesystem {
                 }
                 out.write(buffer.array(), 0, read);
             }
-            return out.toString(StandardCharsets.UTF_8);
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(out.toByteArray()))
+                .toString();
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed reading bounded file: " + safe, ex);
         }
@@ -299,7 +304,7 @@ public final class SafeFilesystem {
             Path temp = Files.createTempFile(parent, normalized.getFileName().toString() + ".", ".tmp");
             try {
                 applyOwnerFilePermissions(temp);
-                try (FileChannel ch = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                try (FileChannel ch = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS)) {
                     ByteBuffer buf = ByteBuffer.wrap(bytes);
                     while (buf.hasRemaining()) {
                         ch.write(buf);

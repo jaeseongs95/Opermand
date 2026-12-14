@@ -1,8 +1,5 @@
 package io.github.jaeseongs95.opermand.client.watch;
 
-import java.io.IOException;
-import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -17,6 +14,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 
 /**
@@ -28,6 +26,7 @@ public final class WatchRouteConfig {
 
     private static final int MAX_CONFIG_BYTES = 131_072;
     private static final Pattern SAFE_ENV_NAME = Pattern.compile("^[A-Z][A-Z0-9_]{1,63}$");
+    private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
 
     private final List<Route> routes;
     private final String defaultCloudflared;
@@ -56,16 +55,12 @@ public final class WatchRouteConfig {
     public static WatchRouteConfig load(Path configPath, JsonMapper jsonMapper) {
         Objects.requireNonNull(configPath, "configPath");
         Objects.requireNonNull(jsonMapper, "jsonMapper");
-        Path safe = CompletionInbox.validateSafePath(configPath);
-        if (!Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS)) {
+        Path safe = SAFE_FS.validateSafePath(configPath);
+        if (Files.notExists(safe, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalArgumentException("Watch config file not found: " + safe);
         }
+        String raw = readBoundedConfig(safe);
         try {
-            long size = Files.size(safe);
-            if (size > MAX_CONFIG_BYTES) {
-                throw new IllegalArgumentException("Watch config exceeds maximum size: " + safe);
-            }
-            String raw = Files.readString(safe, StandardCharsets.UTF_8);
             JsonNode root = jsonMapper.readTree(raw);
             if (root == null || !root.isObject() || !root.path("routes").isArray()) {
                 throw new IllegalArgumentException("Watch config must be a JSON object with a 'routes' array");
@@ -112,8 +107,17 @@ public final class WatchRouteConfig {
             return new WatchRouteConfig(parsed, topCloudflared);
         } catch (JacksonException ex) {
             throw new IllegalArgumentException("Invalid JSON in watch config " + safe + ": " + ex.getMessage(), ex);
-        } catch (IOException ex) {
-            throw new UncheckedIOException("Failed reading watch config: " + safe, ex);
+        }
+    }
+
+    private static String readBoundedConfig(Path safe) {
+        try {
+            return SAFE_FS.readBoundedUtf8File(safe, MAX_CONFIG_BYTES);
+        } catch (IllegalArgumentException ex) {
+            if (Objects.toString(ex.getMessage(), "").contains("maximum allowed size")) {
+                throw new IllegalArgumentException("Watch config exceeds maximum size: " + safe, ex);
+            }
+            throw ex;
         }
     }
 

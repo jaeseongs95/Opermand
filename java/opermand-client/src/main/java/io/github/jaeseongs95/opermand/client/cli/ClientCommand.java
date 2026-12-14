@@ -83,6 +83,7 @@ public final class ClientCommand {
     private static final long DAEMON_STOP_WAIT_TIMEOUT_MS = 5_000L;
     private static final long DAEMON_STOP_POLL_INTERVAL_MS = 25L;
     private static final int MAX_STDIN_BYTES = 262_144;
+    private static final int MAX_CURSOR_FILE_BYTES = 128;
     /**
      * Explicit environment allowlist preserved when spawning Opermand's own resident daemon or watcher JVM,
      * keeping headless device tokens and Cloudflare Access Service Token credentials intact while continuing
@@ -434,7 +435,7 @@ public final class ClientCommand {
             Path waitersDir = fs.ensureOwnerDirectory(workDir.resolve("waiters"));
             Path lockFile = CompletionInbox.validateSafePath(waitersDir.resolve("wait-" + hash + ".lock"));
             fs.rejectReparsePoint(lockFile, false);
-            ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             fs.applyOwnerFilePermissions(lockFile);
             FileLock lock = ch.tryLock();
             if (lock == null) {
@@ -1145,7 +1146,7 @@ public final class ClientCommand {
             fs.rejectReparsePoint(normalizedDir, true);
             Path lockFile = normalizedDir.resolve("daemon.lock");
             fs.rejectReparsePoint(lockFile, false);
-            try (FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.WRITE)) {
+            try (FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
                 FileLock lock = ch.tryLock();
                 if (lock == null) {
                     return false;
@@ -1320,9 +1321,9 @@ public final class ClientCommand {
             if (!Files.isRegularFile(cursorFile, LinkOption.NOFOLLOW_LINKS)) {
                 return 0L;
             }
-            long parsedVal = parsePidOrNegative(Files.readString(cursorFile, StandardCharsets.UTF_8).trim());
+            long parsedVal = parsePidOrNegative(SHARED_SAFE_FS.readBoundedUtf8File(cursorFile, MAX_CURSOR_FILE_BYTES).trim());
             return Math.max(0L, parsedVal);
-        } catch (IOException | UncheckedIOException | IllegalArgumentException ex) {
+        } catch (UncheckedIOException | IllegalArgumentException ex) {
             LOG.debug("Unable to read wait cursor for host '{}' session '{}'", host, sessionId, ex);
             return 0L;
         }

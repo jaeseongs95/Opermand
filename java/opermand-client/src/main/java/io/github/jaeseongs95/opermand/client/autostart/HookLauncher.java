@@ -41,6 +41,8 @@ import java.util.function.LongUnaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
+
 /**
  * Ensures a background fallback watcher process is running without duplicating live instances
  * and without suffering OS PID-reuse lockouts or concurrent check-spawn-write TOCTOU races.
@@ -57,6 +59,8 @@ import org.slf4j.LoggerFactory;
 public final class HookLauncher {
 
     private static final Logger LOG = LoggerFactory.getLogger(HookLauncher.class);
+    private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
+    private static final int MAX_PID_FILE_BYTES = 4_096;
     private static final ConcurrentHashMap<Path, ReentrantLock> IN_PROCESS_LOCKS = new ConcurrentHashMap<>();
     private static final int ATOMIC_MOVE_MAX_ATTEMPTS = 5;
     private static final long ATOMIC_MOVE_RETRY_BASE_MS = 25L;
@@ -127,7 +131,7 @@ public final class HookLauncher {
             Files.createDirectories(parent);
             applyOwnerPermissions(parent, true);
             rejectLinkOrDirectory(normalized);
-            channel = FileChannel.open(normalized, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            channel = FileChannel.open(normalized, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             applyOwnerPermissions(normalized, false);
             lock = channel.tryLock();
             if (lock == null) {
@@ -181,7 +185,7 @@ public final class HookLauncher {
             applyOwnerPermissions(parent, true);
             rejectLinkOrDirectory(aliveLock);
             rejectLinkOrDirectory(spawnLock);
-            try (FileChannel spawnChannel = FileChannel.open(spawnLock, StandardOpenOption.CREATE, StandardOpenOption.WRITE)) {
+            try (FileChannel spawnChannel = FileChannel.open(spawnLock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
                 FileLock spawnFileLock = spawnChannel.lock();
                 try {
                     applyOwnerPermissions(spawnLock, false);
@@ -225,7 +229,7 @@ public final class HookLauncher {
         if (Files.notExists(aliveLock, LinkOption.NOFOLLOW_LINKS)) {
             return false;
         }
-        try (FileChannel ch = FileChannel.open(aliveLock, StandardOpenOption.WRITE)) {
+        try (FileChannel ch = FileChannel.open(aliveLock, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
             FileLock probe = ch.tryLock();
             if (probe == null) {
                 return true;
@@ -244,7 +248,7 @@ public final class HookLauncher {
         Path temp = Files.createTempFile(parent, safePidFile.getFileName().toString() + ".", ".tmp");
         try {
             applyOwnerPermissions(temp, false);
-            try (FileChannel ch = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+            try (FileChannel ch = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS)) {
                 ByteBuffer buf = ByteBuffer.wrap(bytes);
                 while (buf.hasRemaining()) {
                     ch.write(buf);
@@ -348,11 +352,11 @@ public final class HookLauncher {
         acl.setAcl(List.of(builder.build()));
     }
 
-    private static ResidentRecord readResidentRecord(Path pidFile) throws IOException {
+    private static ResidentRecord readResidentRecord(Path pidFile) {
         if (!Files.isRegularFile(pidFile, LinkOption.NOFOLLOW_LINKS)) {
             return null;
         }
-        return ResidentRecord.parse(Files.readString(pidFile, StandardCharsets.UTF_8).trim());
+        return ResidentRecord.parse(SAFE_FS.readBoundedUtf8File(pidFile, MAX_PID_FILE_BYTES).trim());
     }
 
     static boolean isVerifiedProcessAlive(ResidentRecord record, AutostartConfig config) {
