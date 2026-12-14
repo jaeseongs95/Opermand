@@ -229,14 +229,7 @@ class HookLauncherTest {
         // Symlink / NTFS junction ancestor for PID file is rejected fail-closed on both POSIX and Windows
         Path outside = tempDir.resolve("outside-pid-dir");
         Files.createDirectories(outside);
-        Path linkDir = tempDir.resolve("pid-link");
-        if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")) {
-            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkDir.toString(), outside.toString())
-                .redirectErrorStream(true).start();
-            assertThat(proc.waitFor()).isZero();
-        } else {
-            Files.createSymbolicLink(linkDir, outside);
-        }
+        Path linkDir = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(tempDir.resolve("pid-link"), outside);
         try {
             assertThatThrownBy(() -> launcher.ensureResident(config, linkDir.resolve("resident.pid")))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -455,16 +448,9 @@ class HookLauncherTest {
         Path pidFile = realDir.resolve("watcher.pid");
         Path aliveLock = HookLauncher.aliveLockPath(pidFile);
         Path spawnLock = realDir.resolve("watcher.pid.spawn.lock");
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
 
         // 1. Plant symlink/junction at <pidFile>.alive while pidFile parent is a clean regular directory
-        if (isWindows) {
-            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", aliveLock.toString(), decoyDir.toString())
-                .redirectErrorStream(true).start();
-            assertThat(proc.waitFor()).isZero();
-        } else {
-            Files.createSymbolicLink(aliveLock, decoyDir);
-        }
+        io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(aliveLock, decoyDir);
         try {
             assertThatThrownBy(() -> launcher.ensureResident(config, pidFile))
                 .isInstanceOf(IllegalArgumentException.class)
@@ -475,13 +461,7 @@ class HookLauncherTest {
         }
 
         // 2. Plant symlink/junction at <pidFile>.spawn.lock
-        if (isWindows) {
-            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", spawnLock.toString(), decoyDir.toString())
-                .redirectErrorStream(true).start();
-            assertThat(proc.waitFor()).isZero();
-        } else {
-            Files.createSymbolicLink(spawnLock, decoyDir);
-        }
+        io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(spawnLock, decoyDir);
         try {
             assertThatThrownBy(() -> launcher.ensureResident(config, pidFile))
                 .isInstanceOf(IllegalArgumentException.class)

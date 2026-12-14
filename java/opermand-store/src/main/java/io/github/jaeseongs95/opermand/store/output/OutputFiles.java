@@ -12,8 +12,6 @@ import java.nio.file.StandardOpenOption;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.LockSupport;
 import java.util.function.LongConsumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -259,7 +257,7 @@ public class OutputFiles {
     }
 
     private RequestRefusedException unsafe(Path file, UnsafeStorageException cause) {
-        LOG.warn("The storage {} cannot be used: {}", file.getFileName(), cause.getMessage());
+        LOG.warn("The storage {} cannot be used: {}", file.getFileName(), cause.getMessage(), cause);
         return new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED, cause);
     }
 

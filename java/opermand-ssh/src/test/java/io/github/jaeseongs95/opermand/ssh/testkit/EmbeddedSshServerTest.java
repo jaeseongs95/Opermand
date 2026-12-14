@@ -301,7 +301,10 @@ class EmbeddedSshServerTest {
             return true;
         } catch (IOException e) {
             return false;
-        } catch (InterruptedException | java.util.concurrent.BrokenBarrierException e) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        } catch (java.util.concurrent.BrokenBarrierException e) {
             throw new IllegalStateException(e);
         }
     }
@@ -317,6 +320,9 @@ class EmbeddedSshServerTest {
         assertThat(waiter.isDone()).isTrue();
         assertThat(waiter.get()).isEqualTo(List.of("one", "two"));
         assertThat(log.whenAtLeast(1).isDone()).as("already satisfied").isTrue();
-        assertThatThrownBy(() -> log.await(3, Duration.ofMillis(50))).isInstanceOf(TimeoutException.class).hasMessageContaining("saw 2");
+        assertThatThrownBy(() -> log.await(3, Duration.ofMillis(50)))
+            .isInstanceOf(TimeoutException.class)
+            .hasMessageContaining("saw 2")
+            .hasCauseInstanceOf(TimeoutException.class);
     }
 }

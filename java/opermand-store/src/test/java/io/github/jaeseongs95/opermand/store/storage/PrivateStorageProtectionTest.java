@@ -3,13 +3,10 @@ package io.github.jaeseongs95.opermand.store.storage;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
-import java.util.Locale;
-import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -131,16 +128,6 @@ class PrivateStorageProtectionTest {
     }
 
     private static Path createDirectoryLink(Path link, Path target) throws Exception {
-        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
-            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-                .redirectErrorStream(true)
-                .start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
-        } else {
-            Files.createSymbolicLink(link, target);
-        }
-        return link;
+        return io.github.jaeseongs95.opermand.store.TestStorage.createDirectoryLink(link, target);
     }
 }

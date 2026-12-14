@@ -1,5 +1,14 @@
-import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
+  API_ERROR_CODE,
+  DECISION_ACTION,
+  apiRequest,
+  createLinkedAbortController,
+  isAbortError,
+  probeSession,
+  reauthWithToken,
+} from './api.js';
+import {
+  ADMIN_AUTH_MODE,
   alertBox,
   createEmptyState,
   createLoadingState,
@@ -171,29 +180,29 @@ export async function renderWorkView(
 
   async function handleDecisionError(err, opId, shortId, decisionAction, cardFeedbackSlot, lockButtons = null) {
     const targetSlot = cardFeedbackSlot || statusSlot;
-    if (err.code === 'OWNER_REAUTH_REQUIRED') {
+    if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
       await showStepUpPrompt(opId, shortId, decisionAction, targetSlot, lockButtons);
       return;
     }
-    if (err.code === 'SESSION_RELOAD_REQUIRED') {
+    if (err.code === API_ERROR_CODE.SESSION_RELOAD_REQUIRED) {
       activePrompts.delete(opId);
       renderInlineActionAlert(targetSlot, t('sessionReloadHint'), makeReloadButton());
       return;
     }
-    if (err.code === 'UNAUTHENTICATED' || err.status === 401) {
+    if (err.code === API_ERROR_CODE.UNAUTHENTICATED || err.status === 401) {
       activePrompts.delete(opId);
       const refreshed = err.payload && typeof err.payload.authenticated === 'boolean'
         ? err.payload
-        : await probeSession({ force: true }).catch(() => ({ mode: session?.mode || 'token', authenticated: false }));
+        : await probeSession({ force: true }).catch(() => ({ mode: session?.mode || ADMIN_AUTH_MODE.TOKEN, authenticated: false }));
       if (isStale()) return;
       renderSessionRecoveryAlert(targetSlot, {
         refreshed,
-        fallbackMode: session?.mode || 'token',
+        fallbackMode: session?.mode || ADMIN_AUTH_MODE.TOKEN,
         onSessionUpdated,
       });
       return;
     }
-    if (err.code === 'CSRF_REJECTED') {
+    if (err.code === API_ERROR_CODE.CSRF_REJECTED) {
       activePrompts.delete(opId);
       renderInlineActionAlert(targetSlot, t('csrfRefusedHint'), makeReloadButton());
       return;
@@ -242,13 +251,13 @@ export async function renderWorkView(
         cardFeedbackSlot.replaceChildren();
         activePrompts.delete(op.id);
         try {
-          await apiRequest(`/api/${op.id}/approve`, { method: 'POST' });
+          await apiRequest(`/api/${op.id}/${DECISION_ACTION.APPROVE}`, { method: 'POST' });
           if (isStale()) return;
           showToast(t('approveSuccess', { id: shortId }), 'success');
           await load();
         } catch (err) {
           if (!isStale()) {
-            await handleDecisionError(err, op.id, shortId, 'approve', cardFeedbackSlot, [approveBtn, denyBtn]);
+            await handleDecisionError(err, op.id, shortId, DECISION_ACTION.APPROVE, cardFeedbackSlot, [approveBtn, denyBtn]);
           }
         }
       }));
@@ -257,13 +266,13 @@ export async function renderWorkView(
         cardFeedbackSlot.replaceChildren();
         activePrompts.delete(op.id);
         try {
-          await apiRequest(`/api/${op.id}/deny`, { method: 'POST' });
+          await apiRequest(`/api/${op.id}/${DECISION_ACTION.DENY}`, { method: 'POST' });
           if (isStale()) return;
           showToast(t('denySuccess', { id: shortId }), 'warn');
           await load();
         } catch (err) {
           if (!isStale()) {
-            await handleDecisionError(err, op.id, shortId, 'deny', cardFeedbackSlot, [approveBtn, denyBtn]);
+            await handleDecisionError(err, op.id, shortId, DECISION_ACTION.DENY, cardFeedbackSlot, [approveBtn, denyBtn]);
           }
         }
       }));
@@ -298,9 +307,9 @@ export async function renderWorkView(
     pendingSlot.replaceChildren(list);
   }
 
-  async function showStepUpPrompt(opId, shortId, action = 'approve', feedbackSlot = statusSlot, lockButtons = null) {
+  async function showStepUpPrompt(opId, shortId, action = DECISION_ACTION.APPROVE, feedbackSlot = statusSlot, lockButtons = null) {
     activePrompts.add(opId);
-    const decisionAction = action === 'deny' ? 'deny' : 'approve';
+    const decisionAction = action === DECISION_ACTION.DENY ? DECISION_ACTION.DENY : DECISION_ACTION.APPROVE;
     await mountLiveStepUp(feedbackSlot, {
       session,
       onSessionUpdated,
@@ -311,8 +320,8 @@ export async function renderWorkView(
         if (isStale()) return;
         activePrompts.delete(opId);
         showToast(
-          t(decisionAction === 'deny' ? 'denySuccess' : 'approveSuccess', { id: shortId }),
-          decisionAction === 'deny' ? 'warn' : 'success'
+          t(decisionAction === DECISION_ACTION.DENY ? 'denySuccess' : 'approveSuccess', { id: shortId }),
+          decisionAction === DECISION_ACTION.DENY ? 'warn' : 'success'
         );
         statusSlot.replaceChildren(alertBox('success', t('stepUpVerified')));
         await load();

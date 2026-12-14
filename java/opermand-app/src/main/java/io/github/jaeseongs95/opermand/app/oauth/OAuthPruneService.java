@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.app.oauth;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
@@ -17,6 +18,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.SigningKeyRow;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 
@@ -155,8 +157,8 @@ public final class OAuthPruneService {
         for (OAuthKeyId retiredKeyId : outcome.retiredKeyIds()) {
             try {
                 keyStore.deleteKeyFileIfExists(keyDir, retiredKeyId);
-            } catch (RuntimeException e) {
-                LOG.warn("Failed to delete retired OAuth signing key file {}: {}", retiredKeyId.value(), e.getMessage());
+            } catch (UncheckedIOException | UnsafeStorageException e) {
+                LOG.warn("Failed to delete retired OAuth signing key file {}", retiredKeyId.value(), e);
             }
         }
     }
@@ -242,7 +244,7 @@ public final class OAuthPruneService {
                     removed += one;
                 }
             } catch (DataIntegrityViolationException concurrentRef) {
-                LOG.debug("Skipped pruning DCR client {} due to concurrent reference", clientId);
+                LOG.debug("Skipped pruning DCR client {} due to concurrent reference", clientId, concurrentRef);
             }
         }
         return removed;

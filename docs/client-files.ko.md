@@ -51,7 +51,7 @@ java -jar opermand-client.jar ack --host codex --session EXACT_SESSION_ID --rece
 
 Java 25 런타임(JRE/JDK 25)이 필요합니다. 기존 owner/agent 인증 토큰을 사용하며 로그인이나 설치를 자동 실행하지 않습니다.
 
-관리자 HTTPS origin의 인증(`token` 또는 `oidc` 소유자/디바이스 토큰)과 일치하는 유효한 인증 수단을 사용해야 합니다. `--origin`은 관리자 사이트의 origin이며, 디바이스 토큰은 `--token-file`, `--token-stdin`, `OPERMAND_DEVICE_TOKEN`, 또는 `BRIDGE_DEVICE_TOKEN`으로 전달합니다(CLI 인자로 직접 토큰을 넘기는 것은 거부됩니다).
+관리자 HTTPS origin의 인증(`token` 또는 `oidc` 소유자/디바이스 토큰)과 일치하는 유효한 인증 수단을 사용해야 합니다. `--origin`은 관리자 사이트의 origin이며, 디바이스 토큰은 `--token-file`, `--token-stdin`, `OPERMAND_DEVICE_TOKEN`, 또는 `BRIDGE_DEVICE_TOKEN`으로 전달합니다(CLI 인자로 직접 토큰을 넘기는 것은 거부됩니다). 소유자가 발급한 활성 디바이스 토큰은 자기 자신의 작업뿐 아니라 소유자, 정적 MCP(`mcp:*`), OAuth 2.1 MCP(`oauth:*`) 작업에 대해 192비트 ID 또는 정확한 `operationKey`로 메타데이터 전용 완료 상태(`observe=1`, `/api/operations/by-key`, `POST /api/operations/watch`)를 관찰할 수 있으며, 명령 원문이 포함된 전체 조회(`GET /api/{id}`)와 다른 장치의 작업은 계속 격리됩니다.
 
 ```powershell
 $clientJar = 'C:/tools/opermand-client.jar'

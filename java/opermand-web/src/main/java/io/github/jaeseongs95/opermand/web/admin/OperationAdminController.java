@@ -47,11 +47,13 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import io.github.jaeseongs95.opermand.domain.oauth.OAuthOwnerIdFormat;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
+import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.presentation.AdminOperationView;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
@@ -156,11 +158,11 @@ public class OperationAdminController {
         Authentication authentication
     ) {
         helper.requireNoQueryString(request, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         JsonNode root = helper.readJsonObject(
             request,
             MAX_WATCH_BATCH_BYTES,
-            "OPERATION_TOO_LARGE",
+            OperationErrorCode.OPERATION_TOO_LARGE.name(),
             OperationErrorCode.INVALID_OPERATION_OBSERVER.name()
         );
         helper.requireExactOrAllowedKeys(
@@ -234,11 +236,15 @@ public class OperationAdminController {
                         if (cause instanceof PortalException portalEx) {
                             deferred.setErrorResult(portalEx);
                         } else {
-                            deferred.setErrorResult(new AdminApiException(HttpStatus.CONFLICT, "OPERATION_OBSERVATION_FAILED"));
+                            deferred.setErrorResult(new AdminApiException(
+                                HttpStatus.CONFLICT,
+                                AdminApiErrorCode.OPERATION_OBSERVATION_FAILED.wireCode(),
+                                cause
+                            ));
                         }
                         return;
                     }
-                    helper.reverifyPrincipal(request, authentication, "OWNER_REAUTH_REQUIRED");
+                    helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
                     BatchEvaluation after = evaluateWatchBatch(normalized, authentication);
                     boolean timedOut = waitResult instanceof WaitResult.TimedOut && !after.anyChanged();
                     deferred.setResult(noStoreWatchResponse(after.results(), timedOut));
@@ -344,8 +350,9 @@ public class OperationAdminController {
     /**
      * Metadata-only completion observation ({@code observe=1}, {@code /api/operations/by-key},
      * {@code POST /api/operations/watch}) permits an active owner-issued device token to watch its own
-     * operations as well as owner/MCP-submitted operations by 192-bit ID or exact {@code operationKey},
-     * while keeping other devices' operations strictly isolated.
+     * operations as well as owner, static MCP ({@code mcp:*}), and OAuth 2.1 MCP ({@code oauth:*})
+     * operations by 192-bit ID or exact {@code operationKey}, while keeping full operation payloads
+     * ({@code GET /api/{id}}) and other devices' operations strictly isolated.
      */
     private void requireDeviceObservable(Operation operation, Authentication authentication) {
         if (!isDeviceObservable(operation, authentication)) {
@@ -359,7 +366,9 @@ public class OperationAdminController {
             return true;
         }
         String opOwner = operation.owner().value();
-        return "owner".equals(opOwner) || opOwner.startsWith("mcp:");
+        return "owner".equals(opOwner)
+            || opOwner.startsWith("mcp:")
+            || opOwner.startsWith(OAuthOwnerIdFormat.PREFIX);
     }
 
     private DeferredResult<Envelope<OperationData>> observeAndReverifyAsync(
@@ -380,13 +389,17 @@ public class OperationAdminController {
                 if (cause instanceof PortalException portalEx) {
                     deferred.setErrorResult(portalEx);
                 } else {
-                    deferred.setErrorResult(new AdminApiException(HttpStatus.CONFLICT, "OPERATION_OBSERVATION_FAILED"));
+                    deferred.setErrorResult(new AdminApiException(
+                        HttpStatus.CONFLICT,
+                        AdminApiErrorCode.OPERATION_OBSERVATION_FAILED.wireCode(),
+                        cause
+                    ));
                 }
                 return;
             }
             try {
                 if (waitMs > 0) {
-                    helper.reverifyPrincipal(request, authentication, "OWNER_REAUTH_REQUIRED");
+                    helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
                 }
                 deferred.setResult(Envelope.success(presenter.presentOperation(obs.operation(), obs.waitTimedOut(), null)));
             } catch (RuntimeException ex) {
@@ -506,7 +519,7 @@ public class OperationAdminController {
                 results.add(new WatchItemResult(
                     op.id().value(),
                     op.requestKey().value(),
-                    "TARGET_REVISION_CONFLICT",
+                    RequestErrorCode.TARGET_REVISION_CONFLICT.name(),
                     op.version(),
                     null
                 ));

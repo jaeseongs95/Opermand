@@ -2,9 +2,7 @@
   "schemaVersion": "1.0.0",
   "kind": "engineering-run-receipt",
   "argv": [
-    "sh",
-    "-c",
-    "./protocol-test; result=$?; exit \"$result\""
+    "./protocol-test"
   ],
   "snapshot": {
     "schemaVersion": "1.0.0",
@@ -32,19 +30,19 @@
     "digest": "sha256:808212ec5eb9ff2085abe70af9f9da489c66261737002348f3722cf82a38c5c1"
   },
   "afterDigest": "sha256:808212ec5eb9ff2085abe70af9f9da489c66261737002348f3722cf82a38c5c1",
-  "startedAt": "2026-12-08T14:43:24.093Z",
-  "finishedAt": "2026-12-08T14:43:24.101Z",
+  "startedAt": "2026-12-13T22:41:00.469Z",
+  "finishedAt": "2026-12-13T22:41:00.622Z",
   "status": "FAIL",
-  "exitCode": 134,
+  "exitCode": -6,
   "signal": null,
   "stdout": "",
-  "stderr": "protocol-test: native/freerdp-input/test_agni.c:146: setup: Assertion `r32(hello + 8) == 88' failed.\nAborted\n",
+  "stderr": "protocol-test: native/freerdp-input/test_agni.c:146: setup: Assertion `r32(hello + 8) == 88' failed.\n",
   "stdoutDigest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-  "stderrDigest": "sha256:df314c5e1804b5bacbd17dd0b9c1179930e49083fd9e293cd860306db8ac2436",
+  "stderrDigest": "sha256:35385bc3a0d55ff70722e0e7aeee38ed0a345f870684a1d044658b24617d90ae",
   "timeoutMs": 30000,
-  "executable": "sh",
+  "executable": "./protocol-test",
   "nodeVersion": "native-C11-GCC13",
   "platform": "linux",
   "environmentNote": "TEST Ubuntu24.04 pinned Docker, ASan+UBSan, CPU1 RAM2GiB",
-  "digest": "sha256:5d60fa84f3672097eabaa9c381b42ffc4d976a13d5b36e87fe5a68702ee50e10"
+  "digest": "sha256:1b19412f9b4bf9f7220a71d61a53f5e8f526e29bb5f7eac0b9f2374cd3d628a5"
 }

@@ -9,6 +9,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -16,9 +17,14 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.LoggerFactory;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -47,6 +53,7 @@ import io.github.jaeseongs95.opermand.desktop.preflight.X11PreflightCheck;
 import io.github.jaeseongs95.opermand.desktop.session.DesktopRuntimeSettings;
 import io.github.jaeseongs95.opermand.desktop.session.DesktopSessionCoordinator;
 import io.github.jaeseongs95.opermand.desktop.session.DesktopSessionSnapshot;
+import io.github.jaeseongs95.opermand.desktop.session.DesktopSessionState;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopActions;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopReadiness;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
@@ -357,7 +364,7 @@ class RemoteManagedXvncEndpointResolverTest {
                 DesktopSessionSnapshot opened = coordinator.open(
                     "owner", xvncResolved.target().id(), xvncResolved.revision(), new RequestKey("op-xvnc-wired-000001")
                 );
-                assertThat(opened.state()).isEqualTo("open");
+                assertThat(opened.state()).isEqualTo(DesktopSessionState.OPEN);
                 assertThat(forwardedPort.get()).isEqualTo(5921);
                 coordinator.closeAll();
             });
@@ -578,6 +585,186 @@ class RemoteManagedXvncEndpointResolverTest {
             settings
         );
         failingTeardownResolver.releaseEndpoint(currentTarget.target(), currentTarget.revision(), fullEndpoint);
+    }
+
+    @Test
+    @DisplayName("buildTeardownCommand emits valid POSIX single-quoted sh -c invocation without nested unescaped single quotes")
+    void buildTeardownCommandEmitsValidPosixShSyntax() {
+        // Full teardown (PID + display + authDir)
+        String fullCmd = RemoteManagedXvncEndpointResolver.buildTeardownCommand(43210L, 22, "/tmp/.opermand-vnc-abc123");
+        List<String> fullWords = parsePosixShCommandWords(fullCmd);
+        assertThat(fullWords).hasSize(3);
+        assertThat(fullWords.get(0)).isEqualTo("sh");
+        assertThat(fullWords.get(1)).isEqualTo("-c");
+        String innerFull = fullWords.get(2);
+        assertThat(innerFull)
+            .contains("if [ -r \"/proc/43210/cmdline\" ] && tr '\\0' ' ' < \"/proc/43210/cmdline\" | grep -qE 'Xvnc[[:space:]]+:22([[:space:]]|$)'; then ")
+            .contains("kill -TERM 43210 2>/dev/null || true;")
+            .contains("rm -f \"/tmp/.X22-lock\" \"/tmp/.X11-unix/X22\";")
+            .contains("rm -rf -- '/tmp/.opermand-vnc-abc123';")
+            .endsWith("exit 0");
+        assertBalancedQuotes(innerFull);
+
+        // Process-only teardown (no authDir)
+        String procOnlyCmd = RemoteManagedXvncEndpointResolver.buildTeardownCommand(12345L, 10, "");
+        List<String> procWords = parsePosixShCommandWords(procOnlyCmd);
+        assertThat(procWords).hasSize(3);
+        assertThat(procWords.get(2))
+            .contains("grep -qE 'Xvnc[[:space:]]+:10([[:space:]]|$)'")
+            .doesNotContain("rm -rf --");
+        assertBalancedQuotes(procWords.get(2));
+
+        // AuthDir-only teardown (no process)
+        String authOnlyCmd = RemoteManagedXvncEndpointResolver.buildTeardownCommand(-1L, -1, "/var/tmp/.opermand-vnc-dir_1");
+        List<String> authWords = parsePosixShCommandWords(authOnlyCmd);
+        assertThat(authWords).hasSize(3);
+        assertThat(authWords.get(2))
+            .isEqualTo("rm -rf -- '/var/tmp/.opermand-vnc-dir_1'; exit 0");
+        assertBalancedQuotes(authWords.get(2));
+
+        // Verify the POSIX lexer catches unescaped nested single quotes exposing '(' outside quotes (the regression condition)
+        String brokenNestedQuoteCmd = "sh -c 'grep -qE 'Xvnc[[:space:]]+:22([[:space:]]|$)'; exit 0'";
+        assertThatThrownBy(() -> parsePosixShCommandWords(brokenNestedQuoteCmd))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Unquoted shell metacharacter '('");
+    }
+
+    @Test
+    @DisplayName("releaseEndpoint logs WARN on non-zero exit, signaled exit, or non-EXIT teardown outcome and stays quiet on exit 0")
+    void releaseEndpointLogsWarningOnNonZeroOrFailedTeardownOutcome(@TempDir Path tmpDir) {
+        ResolvedTarget currentTarget = resolvedTarget("linux-xvnc", new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
+        DesktopRuntimeSettings settings = testSettings(tmpDir);
+        DesktopSessionCoordinator.ManagedXvncEndpoint endpoint = new DesktopSessionCoordinator.ManagedXvncEndpoint(
+            5922, 22, 43210L, io.github.jaeseongs95.opermand.app.remote.SecretValue.of("abc12345"), "/tmp/.opermand-vnc-warn01"
+        );
+
+        Logger resolverLogger = (Logger) LoggerFactory.getLogger(RemoteManagedXvncEndpointResolver.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        resolverLogger.addAppender(appender);
+        try {
+            // Exit 0 -> no WARN
+            RemoteManagedXvncEndpointResolver okResolver = new RemoteManagedXvncEndpointResolver(
+                (req, sink, ctrl) -> exitReport(0), id -> new TargetLookup.Found(currentTarget), classifier, settings
+            );
+            okResolver.releaseEndpoint(currentTarget.target(), currentTarget.revision(), endpoint);
+            assertThat(appender.list).noneMatch(e -> e.getLevel() == Level.WARN);
+
+            // Non-zero exit with stderr -> logs WARN with target, display, exit, and stderr
+            RemoteManagedXvncEndpointResolver exitFailResolver = new RemoteManagedXvncEndpointResolver(
+                (req, sink, ctrl) -> {
+                    sink.accept(new StreamFrame(StreamKind.STDERR, "permission denied removing lock\n".getBytes(StandardCharsets.UTF_8)));
+                    return exitReport(2);
+                },
+                id -> new TargetLookup.Found(currentTarget),
+                classifier,
+                settings
+            );
+            exitFailResolver.releaseEndpoint(currentTarget.target(), currentTarget.revision(), endpoint);
+
+            // Non-EXIT outcome (DEADLINE) -> logs WARN
+            RemoteManagedXvncEndpointResolver deadlineResolver = new RemoteManagedXvncEndpointResolver(
+                (req, sink, ctrl) -> new ExecutionReport(ExecutionOutcome.notDispatched(ExecutionReason.DEADLINE, List.of()), timeline()),
+                id -> new TargetLookup.Found(currentTarget),
+                classifier,
+                settings
+            );
+            deadlineResolver.releaseEndpoint(currentTarget.target(), currentTarget.revision(), endpoint);
+
+            // Signaled exit -> logs WARN
+            RemoteManagedXvncEndpointResolver signaledResolver = new RemoteManagedXvncEndpointResolver(
+                (req, sink, ctrl) -> new ExecutionReport(customExitOutcome(new ExitStatus.Signaled("TERM")), timeline()),
+                id -> new TargetLookup.Found(currentTarget),
+                classifier,
+                settings
+            );
+            signaledResolver.releaseEndpoint(currentTarget.target(), currentTarget.revision(), endpoint);
+
+            List<ILoggingEvent> warns = appender.list.stream().filter(e -> e.getLevel() == Level.WARN).toList();
+            assertThat(warns).hasSize(3);
+            assertThat(warns.get(0).getFormattedMessage())
+                .contains("linux-xvnc")
+                .contains("display=22")
+                .contains("pid=43210")
+                .contains("permission denied removing lock");
+            assertThat(warns.get(1).getFormattedMessage()).contains("DEADLINE");
+            assertThat(warns.get(2).getFormattedMessage()).contains("TERM");
+        } finally {
+            resolverLogger.detachAppender(appender);
+            appender.stop();
+        }
+    }
+
+    /**
+     * Strict POSIX shell word tokenizer for verifying {@code sh -c <arg>} quoting structure:
+     * enforces balanced single quotes, allows {@code \'} escapes outside quotes (as in {@code '\''}),
+     * and rejects any unquoted shell operator or grouping token ({@code (}, {@code )}, {@code ;}, {@code |}, {@code &}).
+     */
+    private static List<String> parsePosixShCommandWords(String command) {
+        List<String> words = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean inWord = false;
+        boolean inSingle = false;
+        for (int i = 0; i < command.length(); i++) {
+            char c = command.charAt(i);
+            if (inSingle) {
+                if (c == '\'') {
+                    inSingle = false;
+                } else {
+                    current.append(c);
+                }
+                continue;
+            }
+            if (c == ' ' || c == '\t') {
+                if (inWord) {
+                    words.add(current.toString());
+                    current.setLength(0);
+                    inWord = false;
+                }
+                continue;
+            }
+            inWord = true;
+            if (c == '\'') {
+                inSingle = true;
+            } else if (c == '\\') {
+                if (i + 1 >= command.length()) {
+                    throw new IllegalArgumentException("Trailing backslash in command");
+                }
+                current.append(command.charAt(++i));
+            } else if ("();|&<>`\"$".indexOf(c) >= 0) {
+                throw new IllegalArgumentException("Unquoted shell metacharacter '" + c + "' at index " + i);
+            } else {
+                current.append(c);
+            }
+        }
+        if (inSingle) {
+            throw new IllegalArgumentException("Unterminated single quote");
+        }
+        if (inWord) {
+            words.add(current.toString());
+        }
+        return words;
+    }
+
+    private static void assertBalancedQuotes(String script) {
+        char quote = 0;
+        for (int i = 0; i < script.length(); i++) {
+            char c = script.charAt(i);
+            if (quote == '\'') {
+                if (c == '\'') {
+                    quote = 0;
+                }
+            } else if (quote == '"') {
+                if (c == '\\' && i + 1 < script.length()) {
+                    i++;
+                } else if (c == '"') {
+                    quote = 0;
+                }
+            } else if (c == '\'' || c == '"') {
+                quote = c;
+            }
+        }
+        assertThat(quote).as("quotes must be balanced in inner script: %s", script).isEqualTo((char) 0);
     }
 
     private static ExecutionReport exitReport(int exitCode) {

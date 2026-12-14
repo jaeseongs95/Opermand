@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.web.security;
 
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
+
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -37,6 +39,8 @@ import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
+import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
+import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 
 /**
  * {@code GET /api/session} ({@code auth30: session-probe}), {@code POST /api/session/reauth}
@@ -220,7 +224,7 @@ public class SessionProbeController {
         HttpSession session = request.getSession(false);
         boolean validHttpSession = isValidHttpSession(session);
         if (!hasAuthenticatedSession(authentication, family, session)) {
-            return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+            return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
         }
         ResponseEntity<Object> formatError = validateJsonPostRequest(request);
         if (formatError != null) {
@@ -234,10 +238,10 @@ public class SessionProbeController {
 
     private static ResponseEntity<Object> validateJsonPostRequest(HttpServletRequest request) {
         if (hasQueryString(request)) {
-            return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            return refusal(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         if (!isJsonContentType(request)) {
-            return refusal(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+            return refusal(HttpStatus.UNSUPPORTED_MEDIA_TYPE, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         return null;
     }
@@ -249,7 +253,7 @@ public class SessionProbeController {
         HttpSession session
     ) {
         if (!isStepUpFreshFor(family, session)) {
-            return refusal(HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
+            return refusal(HttpStatus.FORBIDDEN, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         }
         return ResponseEntity.ok(probe(request, authentication));
     }
@@ -277,7 +281,7 @@ public class SessionProbeController {
         }
         recordReauthSuccess(source, throttleKey);
         if (!refreshPersistentStepUpOrInvalidate(request, response, session)) {
-            return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+            return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
         }
         if (validHttpSession) {
             sessionAdapter.refreshStepUp(session);
@@ -306,7 +310,7 @@ public class SessionProbeController {
                 return throttledRefusal(delay);
             }
         }
-        return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
     }
 
     private void recordReauthSuccess(SourceAddressKey source, SourceAddressKey throttleKey) {
@@ -344,10 +348,10 @@ public class SessionProbeController {
     @GetMapping("/api/session/policy")
     public ResponseEntity<Object> getPolicy(HttpServletRequest request, Authentication authentication) {
         if (!isOwnerSessionValid(request, authentication)) {
-            return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+            return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
         }
         if (hasQueryString(request)) {
-            return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            return refusal(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         return ResponseEntity.ok(buildPolicyResponse(request));
     }
@@ -358,19 +362,19 @@ public class SessionProbeController {
         Authentication authentication
     ) throws IOException {
         if (!isOwnerSessionValid(request, authentication)) {
-            return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+            return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
         }
         if (hasQueryString(request)) {
-            return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            return refusal(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         if (!isJsonContentType(request)) {
-            return refusal(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+            return refusal(HttpStatus.UNSUPPORTED_MEDIA_TYPE, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         if (!isStepUpFresh(request)) {
-            return refusal(HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
+            return refusal(HttpStatus.FORBIDDEN, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         }
         if (persistentSessionService == null) {
-            return refusal(HttpStatus.SERVICE_UNAVAILABLE, "SESSION_STORE_UNAVAILABLE");
+            return refusal(HttpStatus.SERVICE_UNAVAILABLE, AdminApiErrorCode.SESSION_STORE_UNAVAILABLE.wireCode());
         }
         ParsedPolicyBody parsed = readPolicyBody(request);
         if (parsed instanceof ParsedPolicyBody.Error err) {
@@ -380,7 +384,7 @@ public class SessionProbeController {
         try {
             AdminSessionPolicy.validateTtlMinutes(ttlMinutes);
         } catch (IllegalArgumentException ex) {
-            return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            return refusal(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         persistentSessionService.updatePolicy(ttlMinutes, actorIdentity(authentication));
         return ResponseEntity.ok(buildPolicyResponse(request));
@@ -393,16 +397,16 @@ public class SessionProbeController {
         Authentication authentication
     ) throws IOException {
         if (!isOwnerSessionValid(request, authentication)) {
-            return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+            return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
         }
         if (hasQueryString(request)) {
-            return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            return refusal(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         if (!isJsonContentType(request)) {
-            return refusal(HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+            return refusal(HttpStatus.UNSUPPORTED_MEDIA_TYPE, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         if (persistentSessionService == null) {
-            return refusal(HttpStatus.SERVICE_UNAVAILABLE, "SESSION_STORE_UNAVAILABLE");
+            return refusal(HttpStatus.SERVICE_UNAVAILABLE, AdminApiErrorCode.SESSION_STORE_UNAVAILABLE.wireCode());
         }
         ParsedRevokeBody parsed = readRevokeBody(request);
         if (parsed instanceof ParsedRevokeBody.Error err) {
@@ -436,13 +440,13 @@ public class SessionProbeController {
         Authentication authentication
     ) {
         if (!isOwnerSessionValid(request, authentication)) {
-            return refusal(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+            return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
         }
         if (hasQueryString(request)) {
-            return refusal(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            return refusal(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         if (persistentSessionService == null || response == null) {
-            return refusal(HttpStatus.SERVICE_UNAVAILABLE, "SESSION_STORE_UNAVAILABLE");
+            return refusal(HttpStatus.SERVICE_UNAVAILABLE, AdminApiErrorCode.SESSION_STORE_UNAVAILABLE.wireCode());
         }
         int revokedCount = persistentSessionService.revokeAll(request, response, actorIdentity(authentication));
         return ResponseEntity.ok(new SessionRevokeAllResponse(revokedCount, true));
@@ -581,37 +585,37 @@ public class SessionProbeController {
     private static ParsedPolicyBody readPolicyBody(HttpServletRequest request) throws IOException {
         byte[] bytes = readBoundedBody(request);
         if (bytes == null) {
-            return new ParsedPolicyBody.Error(HttpStatus.CONTENT_TOO_LARGE, "INVALID_OPERATION_INPUT");
+            return new ParsedPolicyBody.Error(HttpStatus.CONTENT_TOO_LARGE, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         if (bytes.length == 0) {
-            return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+            return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode());
         }
         String body = new String(bytes, StandardCharsets.UTF_8);
         Long ttlMinutes = null;
         try (JsonParser parser = JSON.createParser(ObjectReadContext.empty(), body)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
-                return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+                return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode());
             }
             JsonToken keyTok;
             while ((keyTok = parser.nextToken()) != JsonToken.END_OBJECT) {
                 if (keyTok != JsonToken.PROPERTY_NAME) {
-                    return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+                    return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode());
                 }
                 String field = parser.currentName();
                 JsonToken valTok = parser.nextToken();
                 if (!"ttlMinutes".equals(field) || valTok != JsonToken.VALUE_NUMBER_INT || ttlMinutes != null) {
-                    return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                    return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
                 }
                 ttlMinutes = parser.getLongValue();
             }
             if (parser.nextToken() != null) {
-                return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+                return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode());
             }
         } catch (JacksonException ex) {
-            return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+            return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode());
         }
         if (ttlMinutes == null || ttlMinutes < Integer.MIN_VALUE || ttlMinutes > Integer.MAX_VALUE) {
-            return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         return new ParsedPolicyBody.Valid(ttlMinutes.intValue());
     }
@@ -619,43 +623,43 @@ public class SessionProbeController {
     private static ParsedRevokeBody readRevokeBody(HttpServletRequest request) throws IOException {
         byte[] bytes = readBoundedBody(request);
         if (bytes == null) {
-            return new ParsedRevokeBody.Error(HttpStatus.CONTENT_TOO_LARGE, "INVALID_OPERATION_INPUT");
+            return new ParsedRevokeBody.Error(HttpStatus.CONTENT_TOO_LARGE, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         if (bytes.length == 0) {
-            return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+            return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode());
         }
         String body = new String(bytes, StandardCharsets.UTF_8);
         String familyId = null;
         try (JsonParser parser = JSON.createParser(ObjectReadContext.empty(), body)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
-                return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+                return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode());
             }
             JsonToken keyTok;
             while ((keyTok = parser.nextToken()) != JsonToken.END_OBJECT) {
                 if (keyTok != JsonToken.PROPERTY_NAME) {
-                    return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+                    return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode());
                 }
                 String field = parser.currentName();
                 JsonToken valTok = parser.nextToken();
                 if (!"familyId".equals(field) || valTok != JsonToken.VALUE_STRING || familyId != null) {
-                    return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+                    return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
                 }
                 familyId = parser.getString();
             }
             if (parser.nextToken() != null) {
-                return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+                return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode());
             }
         } catch (JacksonException ex) {
-            return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+            return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode());
         }
         if (familyId == null || familyId.isBlank()) {
-            return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         try {
             UUID parsedUuid = UUID.fromString(familyId.trim());
             return new ParsedRevokeBody.Valid(parsedUuid.toString());
         } catch (IllegalArgumentException ex) {
-            return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            return new ParsedRevokeBody.Error(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
     }
 
@@ -672,10 +676,11 @@ public class SessionProbeController {
     }
 
     private static ResponseEntity<Object> throttledRefusal(long retryAfterSeconds) {
+        String code = WebLayerErrorCode.LOGIN_THROTTLED.name();
         ProblemDetail problem = ProblemDetail.forStatus(HttpStatus.TOO_MANY_REQUESTS);
-        problem.setType(URI.create("urn:opermand:error:LOGIN_THROTTLED"));
-        problem.setTitle("LOGIN_THROTTLED");
-        problem.setProperty("code", "LOGIN_THROTTLED");
+        problem.setType(URI.create("urn:opermand:error:" + code));
+        problem.setTitle(code);
+        problem.setProperty("code", code);
         problem.setProperty("retryable", Boolean.TRUE);
         problem.setProperty("executionAttempted", Boolean.FALSE);
         problem.setProperty("retryAfterSeconds", retryAfterSeconds);
@@ -688,7 +693,7 @@ public class SessionProbeController {
     private static ParsedToken readPresentedToken(HttpServletRequest request) throws IOException {
         byte[] bytes = readBoundedBody(request);
         if (bytes == null) {
-            return new ParsedToken.Error("INVALID_OPERATION_INPUT");
+            return new ParsedToken.Error(RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         if (bytes.length == 0) {
             return new ParsedToken.Found(null);
@@ -696,30 +701,30 @@ public class SessionProbeController {
         String body = new String(bytes, StandardCharsets.UTF_8);
         try (JsonParser parser = JSON.createParser(ObjectReadContext.empty(), body)) {
             if (parser.nextToken() != JsonToken.START_OBJECT) {
-                return new ParsedToken.Error("INVALID_JSON");
+                return new ParsedToken.Error(AdminApiErrorCode.INVALID_JSON.wireCode());
             }
             String tokenValue = null;
             while (parser.nextToken() != JsonToken.END_OBJECT) {
                 if (parser.currentToken() != JsonToken.PROPERTY_NAME) {
-                    return new ParsedToken.Error("INVALID_JSON");
+                    return new ParsedToken.Error(AdminApiErrorCode.INVALID_JSON.wireCode());
                 }
                 String field = parser.currentName();
                 JsonToken token = parser.nextToken();
                 if ("token".equals(field)) {
                     if (token != JsonToken.VALUE_STRING) {
-                        return new ParsedToken.Error("INVALID_OPERATION_INPUT");
+                        return new ParsedToken.Error(RequestErrorCode.INVALID_OPERATION_INPUT.name());
                     }
                     tokenValue = parser.getString();
                 } else {
-                    return new ParsedToken.Error("INVALID_OPERATION_INPUT");
+                    return new ParsedToken.Error(RequestErrorCode.INVALID_OPERATION_INPUT.name());
                 }
             }
             if (parser.nextToken() != null) {
-                return new ParsedToken.Error("INVALID_JSON");
+                return new ParsedToken.Error(AdminApiErrorCode.INVALID_JSON.wireCode());
             }
             return new ParsedToken.Found(tokenValue);
         } catch (JacksonException ex) {
-            return new ParsedToken.Error("INVALID_JSON");
+            return new ParsedToken.Error(AdminApiErrorCode.INVALID_JSON.wireCode());
         }
     }
 

@@ -1,8 +1,11 @@
 package io.github.jaeseongs95.opermand.desktop.runtime;
 
 import java.io.ByteArrayOutputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.SecureRandom;
+import java.util.Arrays;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.regex.Matcher;
@@ -202,8 +205,27 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         PreparedCommand command = new PreparedCommand(teardownCmd, StdinBytes.none(), CommandKind.COMMAND);
         CancelSource teardownCancel = new CancelSource();
         ExecutionControl control = new ExecutionControl(teardownCancel, () -> { });
+        BoundedCapture capture = new BoundedCapture();
         try {
-            remoteExecutor.run(new RemoteExecution(remoteTarget, command, limits, ExecReply.AWAITED), new BoundedCapture(), control);
+            ExecutionReport report = remoteExecutor.run(
+                new RemoteExecution(remoteTarget, command, limits, ExecReply.AWAITED),
+                capture,
+                control
+            );
+            ExecutionOutcome outcome = report.outcome();
+            if (outcome.reason() != ExecutionReason.EXIT
+                || !(outcome.exit() instanceof ExitStatus.Exited exited)
+                || exited.code() != 0) {
+                LOG.warn(
+                    "Remote Xvnc teardown for target {} (display={}, pid={}) did not exit cleanly: reason={}, exit={}, stderr={}",
+                    target.id().value(),
+                    endpoint.displayNumber(),
+                    endpoint.pid(),
+                    outcome.reason(),
+                    outcome.exit(),
+                    classifier.sanitizeDetail(capture.stderrText())
+                );
+            }
         } catch (RuntimeException ex) {
             LOG.warn("Remote Xvnc teardown for target {} failed: {}", target.id().value(), ex.getMessage(), ex);
         }
@@ -316,23 +338,24 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
             for (int i = 0; i < chars.length; i++) {
                 chars[i] = VNC_PASSWORD_ALPHABET.charAt(secureRandom.nextInt(VNC_PASSWORD_ALPHABET.length()));
             }
-            return SecretValue.of(java.nio.CharBuffer.wrap(chars));
+            return SecretValue.of(CharBuffer.wrap(chars));
         } finally {
-            java.util.Arrays.fill(chars, '\0');
+            Arrays.fill(chars, '\0');
         }
     }
 
     private static byte[] buildPasswordStdin(SecretValue vncPassword) {
         char[] raw = vncPassword.reveal();
+        ByteBuffer encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(raw));
         try {
-            byte[] pwBytes = new String(raw).getBytes(StandardCharsets.UTF_8);
-            byte[] payload = new byte[pwBytes.length + 1];
-            System.arraycopy(pwBytes, 0, payload, 0, pwBytes.length);
-            payload[pwBytes.length] = '\n';
-            java.util.Arrays.fill(pwBytes, (byte) 0);
+            int len = encoded.remaining();
+            byte[] payload = new byte[len + 1];
+            encoded.get(payload, 0, len);
+            payload[len] = '\n';
             return payload;
         } finally {
-            java.util.Arrays.fill(raw, '\0');
+            Arrays.fill(raw, '\0');
+            Arrays.fill(encoded.array(), (byte) 0);
         }
     }
 
@@ -377,7 +400,7 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         );
     }
 
-    private static String buildTeardownCommand(long pid, int display, String safeAuthDir) {
+    static String buildTeardownCommand(long pid, int display, String safeAuthDir) {
         StringBuilder script = new StringBuilder();
         if (pid > 0 && display >= 10 && display <= 99) {
             script.append("if [ -r \"/proc/").append(pid).append("/cmdline\" ] && ")
@@ -391,7 +414,11 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         if (!safeAuthDir.isEmpty()) {
             script.append("rm -rf -- '").append(safeAuthDir).append("'; ");
         }
-        return "sh -c '" + script + "exit 0'";
+        return "sh -c " + posixSingleQuote(script + "exit 0");
+    }
+
+    private static String posixSingleQuote(String value) {
+        return "'" + value.replace("'", "'\\''") + "'";
     }
 
     private static final class BoundedCapture implements OutputSink {

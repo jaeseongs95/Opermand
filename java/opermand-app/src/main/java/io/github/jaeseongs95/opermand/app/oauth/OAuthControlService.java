@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.app.oauth;
 
+import java.io.UncheckedIOException;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
@@ -7,8 +8,10 @@ import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
@@ -16,6 +19,7 @@ import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 
 /**
@@ -55,7 +59,11 @@ public final class OAuthControlService {
         private final Refusal refusal;
 
         public ControlRefusedException(Refusal refusal, String message) {
-            super(message);
+            this(refusal, message, null);
+        }
+
+        public ControlRefusedException(Refusal refusal, String message, Throwable cause) {
+            super(message, cause);
             this.refusal = Objects.requireNonNull(refusal, "refusal");
         }
 
@@ -195,7 +203,7 @@ public final class OAuthControlService {
                     next.publicUrl(), next.authorizationUrl(), next.adminMcpResourceUrl()
                 );
             } catch (IllegalArgumentException e) {
-                throw new ControlRefusedException(Refusal.INVALID_URL, e.getMessage());
+                throw new ControlRefusedException(Refusal.INVALID_URL, e.getMessage(), e);
             }
             if (next.equals(current)) {
                 return new ChangeResult(status(), false, false);
@@ -254,7 +262,7 @@ public final class OAuthControlService {
                 next.publicUrl(), next.authorizationUrl(), next.adminMcpResourceUrl(), true, true
             );
         } catch (IllegalArgumentException e) {
-            throw new ControlRefusedException(Refusal.INVALID_URL, e.getMessage());
+            throw new ControlRefusedException(Refusal.INVALID_URL, e.getMessage(), e);
         }
     }
 
@@ -264,9 +272,9 @@ public final class OAuthControlService {
         }
         try {
             keyBootstrap.ensureKeyRing();
-        } catch (RuntimeException e) {
-            LOG.warn("OAuth signing key ring could not be prepared: {}", e.getMessage());
-            throw new ControlRefusedException(Refusal.KEY_RING_UNAVAILABLE, "The OAuth signing key ring could not be prepared");
+        } catch (UncheckedIOException | UnsafeStorageException | IllegalStateException | DataAccessException | TransactionException e) {
+            LOG.warn("OAuth signing key ring could not be prepared", e);
+            throw new ControlRefusedException(Refusal.KEY_RING_UNAVAILABLE, "The OAuth signing key ring could not be prepared", e);
         }
     }
 
@@ -277,19 +285,19 @@ public final class OAuthControlService {
         try {
             persistence.persistControl(next);
             return true;
-        } catch (RuntimeException e) {
-            LOG.warn("OAuth operating state could not be saved to the env file: {}", e.getMessage());
-            throw new ControlRefusedException(Refusal.PERSIST_FAILED, "The OAuth settings could not be saved");
+        } catch (UncheckedIOException | UnsafeStorageException | IllegalStateException | IllegalArgumentException e) {
+            LOG.warn("OAuth operating state could not be saved to the env file", e);
+            throw new ControlRefusedException(Refusal.PERSIST_FAILED, "The OAuth settings could not be saved", e);
         }
     }
 
     static String requireValidReason(String raw) {
+        if (raw != null && OAuthTokenService.containsControlOrFormatChar(raw)) {
+            throw new ControlRefusedException(Refusal.INVALID_REASON, "The reason must not contain control characters");
+        }
         String reason = raw == null ? "" : raw.strip();
         if (reason.isEmpty() || reason.length() > MAX_REASON_LENGTH) {
             throw new ControlRefusedException(Refusal.INVALID_REASON, "A reason of 1.." + MAX_REASON_LENGTH + " characters is required");
-        }
-        if (OAuthTokenService.containsControlOrFormatChar(reason)) {
-            throw new ControlRefusedException(Refusal.INVALID_REASON, "The reason must not contain control characters");
         }
         return reason;
     }
@@ -299,7 +307,6 @@ public final class OAuthControlService {
     }
 
     private void appendAudit(AuditAction action, String subjectId, String note) {
-        String bounded = note.length() > AuditEvent.MAX_NOTE_CHARS ? note.substring(0, AuditEvent.MAX_NOTE_CHARS) : note;
-        auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(subjectId), AuditActorKind.OWNER, null, bounded));
+        auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(subjectId), AuditActorKind.OWNER, null, AuditEvent.truncateNote(note)));
     }
 }

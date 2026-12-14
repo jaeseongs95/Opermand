@@ -30,7 +30,7 @@ class GuardedSftpClient extends DefaultSftpClient {
     record Opening(ClientChannel channel, OpenFuture future) {
     }
 
-    private static final ThreadLocal<Opening> CURRENT = new ThreadLocal<>();
+    static final ThreadLocal<Opening> CURRENT = new ThreadLocal<>();
     /** What the caller of this thread wants done with the channel and open future of every client opened on this thread. */
     private static final ThreadLocal<Consumer<Opening>> WHEN_OPENING = new ThreadLocal<>();
 
@@ -53,8 +53,7 @@ class GuardedSftpClient extends DefaultSftpClient {
     /**
      * Runs the work with a hook that is handed the channel and open future of every client channel the work opens on this thread, as soon as the open request is written and
      * before the constructor waits for the answer or runs the SFTP version handshake. A transfer uses it to cancel the open (or close the already-opened channel during
-     * {@code init()}) when the owner cancels or the time limit passes, so that neither wait runs its whole {@code SFTP_CHANNEL_OPEN_TIMEOUT} after the stop (
-     * ).
+     * {@code init()}) when the owner cancels or the time limit passes, so that neither wait runs its whole {@code SFTP_CHANNEL_OPEN_TIMEOUT} after the stop.
      *
      * @param hook what to do with the opening channel and future
      * @param work opens the clients
@@ -102,7 +101,11 @@ class GuardedSftpClient extends DefaultSftpClient {
         } catch (IOException | RuntimeException e) {
             Opening opening = CURRENT.get();
             if (opening != null) {
-                giveUp(opening);
+                try {
+                    giveUp(opening);
+                } catch (RuntimeException cleanupEx) {
+                    e.addSuppressed(cleanupEx);
+                }
             }
             throw e;
         } finally {

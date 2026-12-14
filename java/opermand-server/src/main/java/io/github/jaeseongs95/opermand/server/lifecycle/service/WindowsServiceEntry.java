@@ -138,7 +138,7 @@ public class WindowsServiceEntry {
                 try {
                     Runtime.getRuntime().removeShutdownHook(shutdownHook);
                 } catch (IllegalStateException shutdownInProgress) {
-                    LOG.debug("Skipping shutdown hook removal while JVM shutdown is active: {}", shutdownInProgress.getMessage());
+                    LOG.debug("Skipping shutdown hook removal while JVM shutdown is active", shutdownInProgress);
                 }
             }
         }

@@ -36,7 +36,6 @@ import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
-import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 

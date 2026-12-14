@@ -1,4 +1,17 @@
-import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import {
+  API_ERROR_CODE,
+  AUTH_METHOD,
+  OPERATION_STATE,
+  PROFILE_MODE,
+  SECRET_UPDATE_ACTION,
+  TARGET_OS,
+  UI_STATUS_STATE,
+  apiRequest,
+  createLinkedAbortController,
+  isAbortError,
+  probeSession,
+  reauthWithToken,
+} from './api.js';
 import {
   alertBox,
   attachImeSafeEnter,
@@ -34,16 +47,16 @@ function parseOptionalPositiveInt(val) {
 }
 
 export function validateTargetFormInput(values, { isEdit = false } = {}) {
-  const mode = values.profileMode === 'existing' ? 'existing' : 'direct';
-  const os = values.os === 'windows' ? 'windows' : 'linux';
+  const mode = values.profileMode === PROFILE_MODE.EXISTING ? PROFILE_MODE.EXISTING : PROFILE_MODE.DIRECT;
+  const os = values.os === TARGET_OS.WINDOWS ? TARGET_OS.WINDOWS : TARGET_OS.LINUX;
   if (!isEdit) {
     const id = (values.targetId || '').trim();
-    const pat = mode === 'direct' ? TARGET_ID_DIRECT_RE : TARGET_ID_FULL_RE;
+    const pat = mode === PROFILE_MODE.DIRECT ? TARGET_ID_DIRECT_RE : TARGET_ID_FULL_RE;
     if (!pat.test(id)) {
-      return { ok: false, key: mode === 'direct' ? 'targetErrIdDirect' : 'targetErrIdFull' };
+      return { ok: false, key: mode === PROFILE_MODE.DIRECT ? 'targetErrIdDirect' : 'targetErrIdFull' };
     }
   }
-  if (mode === 'direct') {
+  if (mode === PROFILE_MODE.DIRECT) {
     const host = (values.host || '').trim();
     const user = (values.user || '').trim();
     const port = Number(values.port ?? 22);
@@ -60,10 +73,10 @@ export function validateTargetFormInput(values, { isEdit = false } = {}) {
     if (!SHA256_PIN_RE.test(pin)) {
       return { ok: false, key: 'targetErrHostKeyPin' };
     }
-    if (os === 'windows' && optionalTrimmed(values.workdir)) {
+    if (os === TARGET_OS.WINDOWS && optionalTrimmed(values.workdir)) {
       return { ok: false, key: 'targetErrWindowsWorkdir' };
     }
-    if (os === 'windows' && Boolean(values.tty)) {
+    if (os === TARGET_OS.WINDOWS && Boolean(values.tty)) {
       return { ok: false, key: 'targetErrWindowsTty' };
     }
   } else {
@@ -85,8 +98,8 @@ export function validateTargetFormInput(values, { isEdit = false } = {}) {
 }
 
 export function buildAttachPayload(values, expectedVersion) {
-  const mode = values.profileMode === 'existing' ? 'existing' : 'direct';
-  const os = values.os === 'windows' ? 'windows' : 'linux';
+  const mode = values.profileMode === PROFILE_MODE.EXISTING ? PROFILE_MODE.EXISTING : PROFILE_MODE.DIRECT;
+  const os = values.os === TARGET_OS.WINDOWS ? TARGET_OS.WINDOWS : TARGET_OS.LINUX;
   const payload = {
     expectedVersion,
     targetId: (values.targetId || '').trim(),
@@ -94,26 +107,26 @@ export function buildAttachPayload(values, expectedVersion) {
     os,
     enabled: Boolean(values.enabled ?? true),
     profileMode: mode,
-    allowedRoot: os === 'linux' ? optionalTrimmed(values.allowedRoot) : null,
-    posixPython: os === 'linux' ? optionalTrimmed(values.posixPython) : null,
-    windowsWorkdir: os === 'windows' ? optionalTrimmed(values.windowsWorkdir) : null,
-    windowsPython: os === 'windows' ? optionalTrimmed(values.windowsPython) : null,
+    allowedRoot: os === TARGET_OS.LINUX ? optionalTrimmed(values.allowedRoot) : null,
+    posixPython: os === TARGET_OS.LINUX ? optionalTrimmed(values.posixPython) : null,
+    windowsWorkdir: os === TARGET_OS.WINDOWS ? optionalTrimmed(values.windowsWorkdir) : null,
+    windowsPython: os === TARGET_OS.WINDOWS ? optionalTrimmed(values.windowsPython) : null,
     queueCapacity: parseOptionalPositiveInt(values.queueCapacity),
     maxConcurrency: parseOptionalPositiveInt(values.maxConcurrency),
   };
-  if (mode === 'direct') {
+  if (mode === PROFILE_MODE.DIRECT) {
     Object.assign(payload, {
       host: (values.host || '').trim(),
       port: Number(values.port ?? 22),
       user: (values.user || '').trim(),
       trustedHostKey: (values.trustedHostKey || '').trim(),
       via: optionalTrimmed(values.via),
-      auth: values.auth || 'key',
+      auth: values.auth || AUTH_METHOD.KEY,
       keyRef: optionalTrimmed(values.keyRef),
-      workdir: os === 'linux' ? optionalTrimmed(values.workdir) : null,
+      workdir: os === TARGET_OS.LINUX ? optionalTrimmed(values.workdir) : null,
       cert: Boolean(values.cert),
       keychainEntry: optionalTrimmed(values.keychainEntry),
-      tty: os === 'linux' ? Boolean(values.tty) : false,
+      tty: os === TARGET_OS.LINUX ? Boolean(values.tty) : false,
       privateKey: values.privateKey ? values.privateKey : null,
       password: values.password ? values.password : null,
       passphrase: values.passphrase ? values.passphrase : null,
@@ -128,43 +141,43 @@ export function buildAttachPayload(values, expectedVersion) {
 }
 
 export function buildUpdatePayload(values, expectedVersion) {
-  const mode = values.profileMode === 'existing' ? 'existing' : 'direct';
-  const os = values.os === 'windows' ? 'windows' : 'linux';
+  const mode = values.profileMode === PROFILE_MODE.EXISTING ? PROFILE_MODE.EXISTING : PROFILE_MODE.DIRECT;
+  const os = values.os === TARGET_OS.WINDOWS ? TARGET_OS.WINDOWS : TARGET_OS.LINUX;
   const payload = {
     expectedVersion,
     displayName: optionalTrimmed(values.displayName),
     os,
     enabled: Boolean(values.enabled ?? true),
     profileMode: mode,
-    allowedRoot: os === 'linux' ? optionalTrimmed(values.allowedRoot) : null,
-    posixPython: os === 'linux' ? optionalTrimmed(values.posixPython) : null,
-    windowsWorkdir: os === 'windows' ? optionalTrimmed(values.windowsWorkdir) : null,
-    windowsPython: os === 'windows' ? optionalTrimmed(values.windowsPython) : null,
+    allowedRoot: os === TARGET_OS.LINUX ? optionalTrimmed(values.allowedRoot) : null,
+    posixPython: os === TARGET_OS.LINUX ? optionalTrimmed(values.posixPython) : null,
+    windowsWorkdir: os === TARGET_OS.WINDOWS ? optionalTrimmed(values.windowsWorkdir) : null,
+    windowsPython: os === TARGET_OS.WINDOWS ? optionalTrimmed(values.windowsPython) : null,
     queueCapacity: parseOptionalPositiveInt(values.queueCapacity),
     maxConcurrency: parseOptionalPositiveInt(values.maxConcurrency),
   };
-  if (mode === 'direct') {
-    const pkAction = values.privateKeyAction || 'keep';
-    const pwAction = values.passwordAction || 'keep';
-    const phAction = values.passphraseAction || 'keep';
+  if (mode === PROFILE_MODE.DIRECT) {
+    const pkAction = values.privateKeyAction || SECRET_UPDATE_ACTION.KEEP;
+    const pwAction = values.passwordAction || SECRET_UPDATE_ACTION.KEEP;
+    const phAction = values.passphraseAction || SECRET_UPDATE_ACTION.KEEP;
     Object.assign(payload, {
       host: (values.host || '').trim(),
       port: Number(values.port ?? 22),
       user: (values.user || '').trim(),
       trustedHostKey: (values.trustedHostKey || '').trim(),
       via: optionalTrimmed(values.via),
-      auth: values.auth || 'key',
+      auth: values.auth || AUTH_METHOD.KEY,
       keyRef: optionalTrimmed(values.keyRef),
-      workdir: os === 'linux' ? optionalTrimmed(values.workdir) : null,
+      workdir: os === TARGET_OS.LINUX ? optionalTrimmed(values.workdir) : null,
       cert: Boolean(values.cert),
       keychainEntry: optionalTrimmed(values.keychainEntry),
-      tty: os === 'linux' ? Boolean(values.tty) : false,
+      tty: os === TARGET_OS.LINUX ? Boolean(values.tty) : false,
       privateKeyAction: pkAction,
-      privateKey: pkAction === 'replace' ? (values.privateKey || '') : null,
+      privateKey: pkAction === SECRET_UPDATE_ACTION.REPLACE ? (values.privateKey || '') : null,
       passwordAction: pwAction,
-      password: pwAction === 'replace' ? (values.password || '') : null,
+      password: pwAction === SECRET_UPDATE_ACTION.REPLACE ? (values.password || '') : null,
       passphraseAction: phAction,
-      passphrase: phAction === 'replace' ? (values.passphrase || '') : null,
+      passphrase: phAction === SECRET_UPDATE_ACTION.REPLACE ? (values.passphrase || '') : null,
     });
   } else {
     Object.assign(payload, {
@@ -179,9 +192,9 @@ export function buildTogglePayload(targetView, expectedVersion) {
   return buildUpdatePayload({
     ...targetView,
     enabled: !targetView.enabled,
-    privateKeyAction: 'keep',
-    passwordAction: 'keep',
-    passphraseAction: 'keep',
+    privateKeyAction: SECRET_UPDATE_ACTION.KEEP,
+    passwordAction: SECRET_UPDATE_ACTION.KEEP,
+    passphraseAction: SECRET_UPDATE_ACTION.KEEP,
   }, expectedVersion);
 }
 
@@ -242,8 +255,8 @@ export async function renderManagedTargetsPanel(
       placeholder: 'Production Web 01',
     });
     const osSelect = el('select', { id: 'tm-os' },
-      el('option', { value: 'linux', textContent: 'Linux', selected: (editingTarget?.os || 'linux') === 'linux' }),
-      el('option', { value: 'windows', textContent: 'Windows', selected: editingTarget?.os === 'windows' })
+      el('option', { value: TARGET_OS.LINUX, textContent: 'Linux', selected: (editingTarget?.os || TARGET_OS.LINUX) === TARGET_OS.LINUX }),
+      el('option', { value: TARGET_OS.WINDOWS, textContent: 'Windows', selected: editingTarget?.os === TARGET_OS.WINDOWS })
     );
     const enabledCheck = el('input', {
       id: 'tm-enabled',
@@ -251,10 +264,10 @@ export async function renderManagedTargetsPanel(
       checked: editingTarget ? Boolean(editingTarget.enabled) : true,
     });
 
-    const initialMode = editingTarget?.profileMode || 'direct';
+    const initialMode = editingTarget?.profileMode || PROFILE_MODE.DIRECT;
     const modeSelect = el('select', { id: 'tm-mode' },
-      el('option', { value: 'direct', textContent: t('targetModeDirect'), selected: initialMode === 'direct' }),
-      el('option', { value: 'existing', textContent: t('targetModeExisting'), selected: initialMode === 'existing' })
+      el('option', { value: PROFILE_MODE.DIRECT, textContent: t('targetModeDirect'), selected: initialMode === PROFILE_MODE.DIRECT }),
+      el('option', { value: PROFILE_MODE.EXISTING, textContent: t('targetModeExisting'), selected: initialMode === PROFILE_MODE.EXISTING })
     );
 
     // Direct SSH inputs
@@ -268,10 +281,10 @@ export async function renderManagedTargetsPanel(
       placeholder: 'SHA256:...',
     });
     const authSelect = el('select', { id: 'tm-auth' },
-      el('option', { value: 'key', textContent: t('targetAuthKey'), selected: (editingTarget?.auth || 'key') === 'key' }),
-      el('option', { value: 'password', textContent: t('targetAuthPassword'), selected: editingTarget?.auth === 'password' }),
-      el('option', { value: 'agent', textContent: t('targetAuthAgent'), selected: editingTarget?.auth === 'agent' }),
-      el('option', { value: 'keychain', textContent: t('targetAuthKeychain'), selected: editingTarget?.auth === 'keychain' })
+      el('option', { value: AUTH_METHOD.KEY, textContent: t('targetAuthKey'), selected: (editingTarget?.auth || AUTH_METHOD.KEY) === AUTH_METHOD.KEY }),
+      el('option', { value: AUTH_METHOD.PASSWORD, textContent: t('targetAuthPassword'), selected: editingTarget?.auth === AUTH_METHOD.PASSWORD }),
+      el('option', { value: AUTH_METHOD.AGENT, textContent: t('targetAuthAgent'), selected: editingTarget?.auth === AUTH_METHOD.AGENT }),
+      el('option', { value: AUTH_METHOD.KEYCHAIN, textContent: t('targetAuthKeychain'), selected: editingTarget?.auth === AUTH_METHOD.KEYCHAIN })
     );
 
     const viaOptions = [el('option', { value: '', textContent: t('targetViaNone') })];
@@ -292,20 +305,20 @@ export async function renderManagedTargetsPanel(
     const ttyCheck = el('input', { id: 'tm-tty', type: 'checkbox', checked: Boolean(editingTarget?.tty) });
 
     function makeSecretControl({ id, labelText, hasStored, multiline = false, placeholder = '' }) {
-      let currentAction = isEdit ? 'keep' : 'replace';
+      let currentAction = isEdit ? SECRET_UPDATE_ACTION.KEEP : SECRET_UPDATE_ACTION.REPLACE;
       const select = el('select', { id: `${id}-action`, 'aria-label': `${labelText} (${t('targetSecretActionLabel')})` },
-        el('option', { value: 'keep', textContent: hasStored ? t('targetSecretKeep') : t('targetSecretUnchanged'), selected: true }),
-        el('option', { value: 'replace', textContent: t('targetSecretReplace') }),
-        hasStored ? el('option', { value: 'clear', textContent: t('targetSecretClear') }) : null
+        el('option', { value: SECRET_UPDATE_ACTION.KEEP, textContent: hasStored ? t('targetSecretKeep') : t('targetSecretUnchanged'), selected: true }),
+        el('option', { value: SECRET_UPDATE_ACTION.REPLACE, textContent: t('targetSecretReplace') }),
+        hasStored ? el('option', { value: SECRET_UPDATE_ACTION.CLEAR, textContent: t('targetSecretClear') }) : null
       );
       const input = multiline
         ? el('textarea', { id, rows: 4, placeholder, className: 'mono' })
         : el('input', { id, type: 'password', placeholder, autocomplete: 'new-password' });
 
       function syncVisibility() {
-        currentAction = isEdit ? select.value : (input.value ? 'replace' : 'keep');
+        currentAction = isEdit ? select.value : (input.value ? SECRET_UPDATE_ACTION.REPLACE : SECRET_UPDATE_ACTION.KEEP);
         if (isEdit) {
-          input.hidden = select.value !== 'replace';
+          input.hidden = select.value !== SECRET_UPDATE_ACTION.REPLACE;
         }
       }
       select.addEventListener('change', syncVisibility);
@@ -324,7 +337,7 @@ export async function renderManagedTargetsPanel(
         wrapper,
         read: () => {
           if (!isEdit) {
-            return { action: input.value ? 'replace' : 'keep', value: input.value };
+            return { action: input.value ? SECRET_UPDATE_ACTION.REPLACE : SECRET_UPDATE_ACTION.KEEP, value: input.value };
           }
           return { action: select.value, value: input.value };
         },
@@ -435,15 +448,15 @@ export async function renderManagedTargetsPanel(
       const mode = modeSelect.value;
       const os = osSelect.value;
       const auth = authSelect.value;
-      directBox.hidden = mode !== 'direct';
-      existingBox.hidden = mode !== 'existing';
-      linuxAdvancedBox.hidden = os !== 'linux';
-      linuxDirectWorkdirField.hidden = mode !== 'direct' || os !== 'linux';
-      linuxDirectTtyField.hidden = mode !== 'direct' || os !== 'linux';
-      windowsAdvancedBox.hidden = os !== 'windows';
-      keyGroup.hidden = auth !== 'key' && auth !== 'agent';
-      pwGroup.hidden = auth !== 'password' && auth !== 'agent';
-      kcGroup.hidden = auth !== 'keychain';
+      directBox.hidden = mode !== PROFILE_MODE.DIRECT;
+      existingBox.hidden = mode !== PROFILE_MODE.EXISTING;
+      linuxAdvancedBox.hidden = os !== TARGET_OS.LINUX;
+      linuxDirectWorkdirField.hidden = mode !== PROFILE_MODE.DIRECT || os !== TARGET_OS.LINUX;
+      linuxDirectTtyField.hidden = mode !== PROFILE_MODE.DIRECT || os !== TARGET_OS.LINUX;
+      windowsAdvancedBox.hidden = os !== TARGET_OS.WINDOWS;
+      keyGroup.hidden = auth !== AUTH_METHOD.KEY && auth !== AUTH_METHOD.AGENT;
+      pwGroup.hidden = auth !== AUTH_METHOD.PASSWORD && auth !== AUTH_METHOD.AGENT;
+      kcGroup.hidden = auth !== AUTH_METHOD.KEYCHAIN;
     }
 
     modeSelect.addEventListener('change', syncFormSections);
@@ -525,7 +538,7 @@ export async function renderManagedTargetsPanel(
         await onTargetsChanged();
       } catch (err) {
         if (isStale()) return;
-        if (err.code === 'OWNER_REAUTH_REQUIRED') {
+        if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
           await showStepUpPrompt(submitForm, [saveBtn]);
         } else {
           showErrorFeedback(formErrorSlot, err.message);
@@ -666,7 +679,7 @@ export async function renderManagedTargetsPanel(
               await onTargetsChanged();
             } catch (err) {
               if (isStale()) return;
-              if (err.code === 'OWNER_REAUTH_REQUIRED') {
+              if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performDetach, [confirmDetachBtn]);
               } else {
                 showErrorFeedback(feedbackSlot, err.message);
@@ -704,7 +717,7 @@ export async function renderManagedTargetsPanel(
               renderCards();
             } catch (err) {
               if (isStale()) return;
-              if (err.code === 'OWNER_REAUTH_REQUIRED') {
+              if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performTest, [testBtn]);
               } else {
                 showErrorFeedback(feedbackSlot, err.message);
@@ -736,7 +749,7 @@ export async function renderManagedTargetsPanel(
               await onTargetsChanged();
             } catch (err) {
               if (isStale()) return;
-              if (err.code === 'OWNER_REAUTH_REQUIRED') {
+              if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performToggle, [toggleBtn]);
               } else {
                 showErrorFeedback(feedbackSlot, err.message);
@@ -772,7 +785,10 @@ export async function renderManagedTargetsPanel(
             el('code', { textContent: tgt.id })
           ),
           el('div', { className: 'actions inline-controls' },
-            makeStatusPill(tgt.enabled ? 'active' : 'cancelled', tgt.enabled ? t('targetEnabledBadge') : t('targetDisabledBadge')),
+            makeStatusPill(
+              tgt.enabled ? UI_STATUS_STATE.ACTIVE : OPERATION_STATE.CANCELLED,
+              tgt.enabled ? t('targetEnabledBadge') : t('targetDisabledBadge')
+            ),
             el('span', { className: 'pill', textContent: tgt.origin === 'bootstrap' ? t('targetOriginBootstrap') : t('targetOriginManaged') }),
             el('span', { className: 'pill', textContent: tgt.os })
           )

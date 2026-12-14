@@ -211,7 +211,10 @@ class WindowsMetadataPreservingReplacerTest {
                 String output = new String(ps.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
                 assertThat(ps.waitFor(20, TimeUnit.SECONDS)).as("PowerShell replace script output: %s", output).isTrue();
                 return new ExecutionReport(ExecutionOutcome.exited(ps.exitValue(), List.of()), ExecutionTimeline.empty());
-            } catch (IOException | InterruptedException e) {
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("Interrupted executing local WindowsMetadataPreservingReplacer script", e);
+            } catch (IOException e) {
                 throw new AssertionError("Failed executing local WindowsMetadataPreservingReplacer script", e);
             }
         };
@@ -239,15 +242,18 @@ class WindowsMetadataPreservingReplacerTest {
             + "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encodedTarget + "'));"
             + "Write-Output ('SDDL=' + (Get-Acl -LiteralPath $p).Sddl);"
             + "Write-Output ('CTIME=' + [IO.File]::GetCreationTimeUtc($p).ToString('o'));"
-            + "$ic=(& icacls.exe $p) -join ' | ';"
+            + "$save=$p + '.sddl.tmp';"
+            + "try{& icacls.exe $p /save $save | Out-Null;"
             + "if($LASTEXITCODE -ne 0){exit 12};"
-            + "Write-Output ('ICACLS=' + $ic);exit 0";
+            + "$saved=([IO.File]::ReadAllText($save,[Text.Encoding]::Unicode) -replace \"`r?`n\",' | ');"
+            + "Write-Output ('ICACLS_SDDL=' + $saved)}finally{if([IO.File]::Exists($save)){[IO.File]::Delete($save)}};"
+            + "exit 0";
         String beforeOut = runLocalPowerShell(inspectScript);
         String sddlBefore = requiredLineValue(beforeOut, "SDDL=");
         String ctimeBefore = requiredLineValue(beforeOut, "CTIME=");
-        String icaclsBefore = requiredLineValue(beforeOut, "ICACLS=");
+        String icaclsSddlBefore = requiredLineValue(beforeOut, "ICACLS_SDDL=");
         assertThat(sddlBefore).contains("D:P");
-        assertThat(icaclsBefore).contains("Mandatory Label\\Low Mandatory Level");
+        assertThat(icaclsSddlBefore).contains("(ML;;NW;;;LW)");
 
         Path stagedFile = Files.writeString(realDir.resolve(TEMP_NAME), "replaced-bytes", StandardCharsets.UTF_8);
         MetadataPreservingReplacer.Outcome replaced = realReplacer.replace(
@@ -261,7 +267,7 @@ class WindowsMetadataPreservingReplacerTest {
 
         String afterOut = runLocalPowerShell(inspectScript);
         assertThat(requiredLineValue(afterOut, "SDDL=")).isEqualTo(sddlBefore);
-        assertThat(requiredLineValue(afterOut, "ICACLS=")).contains("Mandatory Label\\Low Mandatory Level");
+        assertThat(requiredLineValue(afterOut, "ICACLS_SDDL=")).contains("(ML;;NW;;;LW)");
         assertThat(requiredLineValue(afterOut, "CTIME=")).isEqualTo(ctimeBefore);
 
         // 2. NTFS junction ancestor is refused with UNSAFE_PATH (exit 3)
@@ -305,6 +311,11 @@ class WindowsMetadataPreservingReplacerTest {
         MetadataPreservingReplacer.Outcome missingOutcome = realReplacer.replace(
             TARGET, new WindowsRemotePath(realDir.resolve("missing.txt").toString()), tmp3, ".opermand-bak-eeeeeeeeeeeeeeee", TransferLimits.defaults());
         assertThat(missingOutcome).isEqualTo(new MetadataPreservingReplacer.Refused(TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
+
+        // 5. Defensive PowerShell syntax/ADS/traversal guards must map to UNSAFE_PATH (exit 3), not FILE_CHANGED (exit 4)
+        MetadataPreservingReplacer.Outcome badTempPattern = realReplacer.replace(
+            TARGET, new WindowsRemotePath(targetFile.toString()), "not-opermand-temp.txt", ".opermand-bak-ffffffffffffffff", TransferLimits.defaults());
+        assertThat(badTempPattern).isEqualTo(new MetadataPreservingReplacer.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None()));
     }
 
     private static MetadataPreservingReplacer.Outcome replaceWith(ExecutionOutcome outcome) {

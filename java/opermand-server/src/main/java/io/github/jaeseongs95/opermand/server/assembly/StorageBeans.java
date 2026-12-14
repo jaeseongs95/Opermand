@@ -35,9 +35,14 @@ public class StorageBeans {
 
     @Bean
     public AttachmentKeyLocation attachmentKeyLocation(StorageRoots roots, PortalStorageProperties properties) {
-        Path chosen = properties.keyFile() != null ? properties.keyFile()
-            : settings.keyFile() != null ? settings.keyFile()
-            : roots.keyring().resolve(AttachmentKeyring.DEFAULT_FILE_NAME);
+        Path chosen;
+        if (properties.keyFile() != null) {
+            chosen = properties.keyFile();
+        } else if (settings.keyFile() != null) {
+            chosen = settings.keyFile();
+        } else {
+            chosen = roots.keyring().resolve(AttachmentKeyring.DEFAULT_FILE_NAME);
+        }
         return new AttachmentKeyLocation(chosen);
     }
 

@@ -252,7 +252,7 @@ class ElevatedTransferTest {
         assertThat(root.resolve("x.bin")).doesNotExist();
     }
 
-    // (re-audit C2, R3): what the opening of the elevated channel came to ----
+    // Elevated channel opening outcomes ----
 
     private TransferBed start(TransferBed.Sudo sudo, SftpChannels channels, Consumer<SshServer> serverFault) throws IOException {
         bed = TransferBed.start(root, sudo, channels, ScriptedExecutor.everythingSucceeds(), serverFault);
@@ -326,7 +326,7 @@ class ElevatedTransferTest {
         assertThat(sink.bytes()).isEqualTo(CONTENT);
     }
 
-    // (re-audit condition 1): the SFTP initialization of the program that sudo -n started ----
+    // SFTP initialization of the server program started under sudo -n ----
 
     /** How long the client waits for the version answer of a program that never gives it: short, so the tests that wait for it are short. */
     private static final Duration SHORT_WAIT = Duration.ofMillis(300);

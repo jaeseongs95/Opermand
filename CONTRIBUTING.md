@@ -30,6 +30,14 @@ cd java
 ./gradlew --no-daemon :opermand-server:uiPlaywrightTest
 ```
 
+Non-Java packaging and native tooling outside the `java/` SonarQube project root (`packaging/release/*.mjs`, `packaging/windows/*.ps1`, `native/freerdp-input/*.py`) is verified by dedicated syntax, unit, and smoke checks in local development and CI (`Packaging & Install Smoke` and `Release` workflows):
+
+```bash
+node --check packaging/release/assemble-release-notes.mjs
+node --test packaging/release/*.test.mjs
+python3 native/freerdp-input/test_bundle.py -v
+```
+
 ## Dependency Verification Metadata
 
 `java/gradle/verification-metadata.xml` verifies PGP signatures (`<verify-signatures>true</verify-signatures>`) and also pins a `sha256` checksum for every artifact the build resolves: the build plugin classpath and every module's compile, runtime, and test dependencies. Gradle checks signature files again on online builds; when one of those requests fails (for example HTTP 429 from Maven Central), the pinned checksum lets the build verify the artifact instead of failing verification.

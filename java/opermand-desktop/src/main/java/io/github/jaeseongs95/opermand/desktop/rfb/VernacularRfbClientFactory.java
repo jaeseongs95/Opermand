@@ -85,7 +85,11 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
         try {
             client.connect(socket);
         } catch (RuntimeException ex) {
-            client.close();
+            try {
+                client.close();
+            } catch (RuntimeException closeEx) {
+                ex.addSuppressed(closeEx);
+            }
             throw ex;
         }
         if (cancel.requested()) {

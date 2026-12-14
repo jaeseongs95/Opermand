@@ -419,7 +419,8 @@ public class JdbcOAuthRepository implements OAuthRepository {
         return jdbc.update(
             "UPDATE oauth_auth_code SET handed_off_at = :now, code_hash = :codeHash, owner_id = :ownerId, "
                 + "approved_by = :approvedBy, expires_at = :codeExp "
-                + "WHERE handoff_hash = :hash AND handed_off_at IS NULL AND handoff_expires_at > :now",
+                + "WHERE handoff_hash = :hash AND handed_off_at IS NULL AND handoff_expires_at > :now "
+                + "AND EXISTS (SELECT 1 FROM oauth_client c WHERE c.client_id = oauth_auth_code.client_id AND c.revoked_at IS NULL)",
             new MapSqlParameterSource()
                 .addValue("hash", handoffHash)
                 .addValue("now", timestamps.write(now))
@@ -446,8 +447,20 @@ public class JdbcOAuthRepository implements OAuthRepository {
     public int denyAllPendingHandoffs(Instant now, String deniedBy) {
         return jdbc.update(
             "UPDATE oauth_auth_code SET handed_off_at = :now, approved_by = :deniedBy "
-                + "WHERE handed_off_at IS NULL AND handoff_expires_at > :now",
+                + "WHERE handed_off_at IS NULL AND handoff_expires_at >= :now",
             new MapSqlParameterSource()
+                .addValue("now", timestamps.write(now))
+                .addValue("deniedBy", deniedBy)
+        );
+    }
+
+    @Override
+    public int denyPendingHandoffsByClient(OAuthClientId clientId, Instant now, String deniedBy) {
+        return jdbc.update(
+            "UPDATE oauth_auth_code SET handed_off_at = :now, approved_by = :deniedBy "
+                + "WHERE client_id = :clientId AND handed_off_at IS NULL AND handoff_expires_at >= :now",
+            new MapSqlParameterSource()
+                .addValue("clientId", clientId.value())
                 .addValue("now", timestamps.write(now))
                 .addValue("deniedBy", deniedBy)
         );
@@ -463,10 +476,22 @@ public class JdbcOAuthRepository implements OAuthRepository {
     }
 
     @Override
+    public int invalidateUnconsumedAuthCodesByClient(OAuthClientId clientId, Instant now) {
+        return jdbc.update(
+            "UPDATE oauth_auth_code SET consumed_at = :now "
+                + "WHERE client_id = :clientId AND code_hash IS NOT NULL AND consumed_at IS NULL",
+            new MapSqlParameterSource()
+                .addValue("clientId", clientId.value())
+                .addValue("now", timestamps.write(now))
+        );
+    }
+
+    @Override
     public int consumeAuthCode(OAuthAuthCodeId id, Instant now, OAuthFamilyId familyId) {
         return jdbc.update(
             "UPDATE oauth_auth_code SET consumed_at = :now, family_id = :familyId "
-                + "WHERE id = :id AND consumed_at IS NULL AND expires_at > :now",
+                + "WHERE id = :id AND consumed_at IS NULL AND expires_at > :now "
+                + "AND EXISTS (SELECT 1 FROM oauth_client c WHERE c.client_id = oauth_auth_code.client_id AND c.revoked_at IS NULL)",
             new MapSqlParameterSource()
                 .addValue("id", id.value())
                 .addValue("now", timestamps.write(now))
@@ -515,8 +540,9 @@ public class JdbcOAuthRepository implements OAuthRepository {
     @Override
     public boolean isTokenFamilyActive(OAuthFamilyId familyId, Instant now) {
         Long count = jdbc.queryForObject(
-            "SELECT COUNT(*) FROM oauth_token_family "
-                + "WHERE family_id = :familyId AND revoked_at IS NULL AND expires_at > :now",
+            "SELECT COUNT(*) FROM oauth_token_family f "
+                + "JOIN oauth_client c ON c.client_id = f.client_id "
+                + "WHERE f.family_id = :familyId AND f.revoked_at IS NULL AND f.expires_at > :now AND c.revoked_at IS NULL",
             new MapSqlParameterSource()
                 .addValue("familyId", familyId.value())
                 .addValue("now", timestamps.write(now)),
@@ -528,10 +554,12 @@ public class JdbcOAuthRepository implements OAuthRepository {
     @Override
     public List<TokenFamilyRow> listActiveTokenFamilies(Instant now) {
         return jdbc.query(
-            "SELECT family_id, client_id, owner_id, resource_uri, granted_scopes, approved_by, "
-                + "created_at, refreshed_at, expires_at, revoked_at, revoked_by, revocation_reason "
-                + "FROM oauth_token_family WHERE revoked_at IS NULL AND expires_at > :now "
-                + "ORDER BY created_at DESC, family_id ASC",
+            "SELECT f.family_id, f.client_id, f.owner_id, f.resource_uri, f.granted_scopes, f.approved_by, "
+                + "f.created_at, f.refreshed_at, f.expires_at, f.revoked_at, f.revoked_by, f.revocation_reason "
+                + "FROM oauth_token_family f "
+                + "JOIN oauth_client c ON c.client_id = f.client_id "
+                + "WHERE f.revoked_at IS NULL AND f.expires_at > :now AND c.revoked_at IS NULL "
+                + "ORDER BY f.created_at DESC, f.family_id ASC",
             new MapSqlParameterSource("now", timestamps.write(now)),
             this::mapTokenFamily
         );
@@ -541,7 +569,8 @@ public class JdbcOAuthRepository implements OAuthRepository {
     public int updateTokenFamilyRefreshed(OAuthFamilyId familyId, Instant refreshedAt, Instant newExpiresAt) {
         return jdbc.update(
             "UPDATE oauth_token_family SET refreshed_at = :refreshedAt, expires_at = :newExpiresAt "
-                + "WHERE family_id = :familyId AND revoked_at IS NULL",
+                + "WHERE family_id = :familyId AND revoked_at IS NULL "
+                + "AND EXISTS (SELECT 1 FROM oauth_client c WHERE c.client_id = oauth_token_family.client_id AND c.revoked_at IS NULL)",
             new MapSqlParameterSource()
                 .addValue("familyId", familyId.value())
                 .addValue("refreshedAt", timestamps.write(refreshedAt))
@@ -616,7 +645,8 @@ public class JdbcOAuthRepository implements OAuthRepository {
             "UPDATE oauth_refresh_token SET rotated_at = :now "
                 + "WHERE token_hash = :hash AND rotated_at IS NULL "
                 + "AND EXISTS (SELECT 1 FROM oauth_token_family f "
-                + "WHERE f.family_id = oauth_refresh_token.family_id AND f.revoked_at IS NULL AND f.expires_at > :now)",
+                + "JOIN oauth_client c ON c.client_id = f.client_id "
+                + "WHERE f.family_id = oauth_refresh_token.family_id AND f.revoked_at IS NULL AND f.expires_at > :now AND c.revoked_at IS NULL)",
             new MapSqlParameterSource()
                 .addValue("hash", tokenHash)
                 .addValue("now", timestamps.write(now))

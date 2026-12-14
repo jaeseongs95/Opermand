@@ -13,6 +13,8 @@ import java.util.Set;
 
 import javax.sql.DataSource;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.annotation.Configuration;
@@ -25,6 +27,7 @@ import org.springframework.context.annotation.Configuration;
 @Configuration(proxyBeanMethods = false)
 public class PgAbortedTransactionDataSource implements BeanPostProcessor {
 
+    private static final Logger LOG = LoggerFactory.getLogger(PgAbortedTransactionDataSource.class);
     private static final String ABORTED_SQL_STATE = "25P02";
     private static final Set<String> STATEMENT_CREATORS = Set.of("createStatement", "prepareStatement", "prepareCall");
     private static final Set<String> STATEMENT_EXECUTORS = Set.of("execute", "executeQuery", "executeUpdate", "executeBatch", "executeLargeUpdate", "executeLargeBatch");
@@ -133,11 +136,11 @@ public class PgAbortedTransactionDataSource implements BeanPostProcessor {
 
         private void markAbortedIfInTransaction() {
             try {
-                if (!delegate.getAutoCommit()) {
+                if (!delegate.isClosed() && !delegate.getAutoCommit()) {
                     aborted = true;
                 }
-            } catch (SQLException ignored) {
-                // Connection already closed or broken; nothing further to track.
+            } catch (SQLException e) {
+                LOG.debug("Unable to inspect transaction state after SQL failure; connection may already be closed", e);
             }
         }
 

@@ -15,8 +15,6 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
-import java.util.Locale;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
@@ -428,17 +426,7 @@ class FileOutputPayloadStoreTest {
     }
 
     private static Path createDirectoryLink(Path link, Path target) throws Exception {
-        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
-            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-                .redirectErrorStream(true)
-                .start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
-        } else {
-            Files.createSymbolicLink(link, target);
-        }
-        return link;
+        return io.github.jaeseongs95.opermand.store.TestStorage.createDirectoryLink(link, target);
     }
 
     private record RuntimeExceptionOrIo(IOException io, UnsupportedOperationException unsupported) {

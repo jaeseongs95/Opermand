@@ -161,7 +161,7 @@ public final class TestFiles {
         try (in) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException e) {
-            return "";
+            throw new java.io.UncheckedIOException("Failed to read Windows SID translation process stream", e);
         }
     }
 
@@ -194,7 +194,7 @@ public final class TestFiles {
             if (Files.isDirectory(path)) {
                 entry.setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT);
             }
-            acl.add(0, entry.build());
+            acl.addFirst(entry.build());
             view.setAcl(acl);
         }
     }

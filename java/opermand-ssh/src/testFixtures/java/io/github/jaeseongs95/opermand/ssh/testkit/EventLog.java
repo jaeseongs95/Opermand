@@ -71,7 +71,9 @@ public final class EventLog<T> {
         } catch (ExecutionException e) {
             throw new IllegalStateException("an event log future never fails, but it did", e);
         } catch (TimeoutException e) {
-            throw new TimeoutException("expected at least " + count + " events within " + limit + ", saw " + size() + ": " + snapshot());
+            TimeoutException timeout = new TimeoutException("expected at least " + count + " events within " + limit + ", saw " + size() + ": " + snapshot());
+            timeout.initCause(e);
+            throw timeout;
         }
     }
 }

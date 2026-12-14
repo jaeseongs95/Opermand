@@ -58,6 +58,14 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
     private static final String TMP_PLACEHOLDER = "@@TMP@@";
     private static final String BAK_PLACEHOLDER = "@@BAK@@";
 
+    /**
+     * PowerShell 5.1 replacement script delivered via stdin.
+     *
+     * <p>The {@code SetAccessControl} call granting {@code TakeOwnership} on the staged file is intentionally
+     * best-effort because non-elevated Windows tokens lack {@code SeRestorePrivilege}/{@code TakeOwnership} rights;
+     * the immediately following {@code [IO.File]::Replace} enforces fail-closed exit codes if replacement cannot
+     * preserve NTFS metadata or complete atomically.
+     */
     private static final String SCRIPT = ("""
         $ErrorActionPreference='Stop';
         $dst=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@@DST@@')).Replace('/','\\');
@@ -92,13 +100,14 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
         catch [UnauthorizedAccessException]{exit %d}
         catch{exit %d};
         if($bakExists){if($ba -band [IO.FileAttributes]::ReparsePoint){exit %d};exit %d};
-        try{$fi=New-Object IO.FileInfo($src);$sc=$fi.GetAccessControl([Security.AccessControl.AccessControlSections]::Access);$sc.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,[Security.AccessControl.FileSystemRights]::TakeOwnership,[Security.AccessControl.AccessControlType]::Allow)));$fi.SetAccessControl($sc)}catch{};
+        # Best-effort TakeOwnership grant for non-elevated tokens lacking SeRestorePrivilege; File.Replace below fails closed.
+        try{$fi=New-Object IO.FileInfo($src);$sc=$fi.GetAccessControl([Security.AccessControl.AccessControlSections]::Access);$sc.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,[Security.AccessControl.FileSystemRights]::TakeOwnership,[Security.AccessControl.AccessControlType]::Allow)));$fi.SetAccessControl($sc)}catch{$null=$_};
         try{[IO.File]::Replace($src,$dst,$bak,$false);exit 0}
         catch [UnauthorizedAccessException]{$bp=$true;try{[void][IO.File]::GetAttributes($bak)}catch [IO.FileNotFoundException]{$bp=$false}catch{$bp=$true};if($bp){exit %d};exit %d}
         catch{$bp=$true;try{[void][IO.File]::GetAttributes($bak)}catch [IO.FileNotFoundException]{$bp=$false}catch{$bp=$true};if($bp){exit %d};exit %d}
         """).formatted(
-            EXIT_FILE_CHANGED,
-            EXIT_FILE_CHANGED, EXIT_FILE_CHANGED, EXIT_PERMISSION_DENIED, EXIT_STAGING_UNAVAILABLE,
+            EXIT_UNSAFE_PATH,
+            EXIT_UNSAFE_PATH, EXIT_FILE_CHANGED, EXIT_PERMISSION_DENIED, EXIT_STAGING_UNAVAILABLE,
             EXIT_UNSAFE_PATH, EXIT_UNSAFE_PATH, EXIT_UNSAFE_PATH,
             EXIT_FILE_CHANGED, EXIT_PERMISSION_DENIED, EXIT_STAGING_UNAVAILABLE, EXIT_UNSAFE_PATH,
             EXIT_FILE_CHANGED, EXIT_PERMISSION_DENIED, EXIT_STAGING_UNAVAILABLE, EXIT_UNSAFE_PATH, EXIT_FILE_CHANGED,

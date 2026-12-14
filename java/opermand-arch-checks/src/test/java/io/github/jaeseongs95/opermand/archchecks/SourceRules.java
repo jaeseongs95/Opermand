@@ -27,6 +27,19 @@ final class SourceRules {
 
     private static final Pattern PROJECT_DEPENDENCY = Pattern.compile("project\\(\":opermand-([a-z-]+)\"\\)");
     private static final Pattern LOMBOK_PATTERN = Pattern.compile("\\blombok\\b");
+    private static final Pattern OS_SNIFFING_PATTERN = Pattern.compile(
+        "\"os\\.(?:name|arch|version)\""
+            + "|\\bSystemUtils\\b"
+            + "|\\bIS_OS_[A-Z0-9_]+\\b"
+            + "|@(?:EnabledOnOs|DisabledOnOs)\\b"
+            + "|\\bOS\\.(?:WINDOWS|LINUX|MAC)\\b"
+    );
+    private static final List<String> TEST_SOURCE_ROOTS = List.of(
+        "src/test/java",
+        "src/testFixtures/java",
+        "src/uiPlaywright/java",
+        "src/realOpenSsh/java"
+    );
     private static final Pattern SWALLOWED_CATCH = Pattern.compile(
         "\\bcatch\\s*+\\([^)]*+\\)\\s*+\\{\\s*+(?:(?://[^\\r\\n]*+|/\\*[^*]*+(?:\\*(?!/)[^*]*+)*+\\*/)\\s*+)*+\\}"
     );
@@ -38,31 +51,40 @@ final class SourceRules {
         this.table = table;
     }
 
-    /** A-OS (Principles 1.1) and A-LOMBOK (8.2) in the Java sources of one module: {@code <module>/src/main/java}. */
+    /** A-OS (Principles 1.1) across main and test Java sources, plus A-LOMBOK (8.2) and A-SWALLOWED-CATCH in {@code src/main/java}. */
     List<Violation> scanSources(Path moduleDirectory) {
-        Path sources = moduleDirectory.resolve("src/main/java");
-        if (!Files.isDirectory(sources)) {
-            return List.of();
-        }
         List<Violation> violations = new ArrayList<>();
+        Path mainSources = moduleDirectory.resolve("src/main/java");
+        if (Files.isDirectory(mainSources)) {
+            scanJavaTree(mainSources, true, violations);
+        }
+        for (String testRoot : TEST_SOURCE_ROOTS) {
+            Path testSources = moduleDirectory.resolve(testRoot);
+            if (Files.isDirectory(testSources)) {
+                scanJavaTree(testSources, false, violations);
+            }
+        }
+        return violations;
+    }
+
+    private static void scanJavaTree(Path sources, boolean mainTree, List<Violation> violations) {
         try (Stream<Path> files = Files.walk(sources)) {
             for (Path file : files.filter(f -> f.toString().endsWith(".java")).toList()) {
                 String text = Files.readString(file);
                 // The system property key is a string literal. A value named "os" whose enum name() is read (os.name()) is no operating system judgement.
-                if (text.contains("\"os.name\"")) {
-                    violations.add(new Violation("A-OS", file, "refers to os.name (Principles 1.1: no operating system judgement)"));
+                if (OS_SNIFFING_PATTERN.matcher(text).find()) {
+                    violations.add(new Violation("A-OS", file, "uses OS name/platform sniffing instead of capability detection (Principles 1.1)"));
                 }
-                if (LOMBOK_PATTERN.matcher(text).find()) {
+                if (mainTree && LOMBOK_PATTERN.matcher(text).find()) {
                     violations.add(new Violation("A-LOMBOK", file, "refers to lombok (Principles 8.2)"));
                 }
-                if (SWALLOWED_CATCH.matcher(text).find()) {
+                if (mainTree && SWALLOWED_CATCH.matcher(text).find()) {
                     violations.add(new Violation("A-SWALLOWED-CATCH", file, "has an empty catch block (Principles 6)"));
                 }
             }
         } catch (IOException e) {
             throw new UncheckedIOException("cannot read the sources under " + sources, e);
         }
-        return violations;
     }
 
     /**
@@ -77,6 +99,9 @@ final class SourceRules {
             throw new UncheckedIOException("cannot read " + buildFile, e);
         }
         List<Violation> violations = new ArrayList<>();
+        if (OS_SNIFFING_PATTERN.matcher(text).find()) {
+            violations.add(new Violation("A-OS", buildFile, "uses OS name/platform sniffing instead of capability detection (Principles 1.1)"));
+        }
         if (text.toLowerCase(Locale.ROOT).contains("lombok")) {
             violations.add(new Violation("A-LOMBOK", buildFile, "mentions lombok (Principles 8.2)"));
         }

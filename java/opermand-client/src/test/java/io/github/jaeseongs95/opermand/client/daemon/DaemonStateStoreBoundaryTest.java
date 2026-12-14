@@ -240,11 +240,19 @@ class DaemonStateStoreBoundaryTest {
                   "requestId": "%s", "operationKey": null, "target": "srv-1",
                   "outcome": "COMPLETED", "exitCode": 0, "terminal": true,
                   "createdAt": "2026-12-06T07:00:00Z", "wakeState": "DISPATCHING",
-                  "wakeLeaseUntil": "2026-12-06T09:00:00Z", "wakeAttempts": 4, "wakeReason": null, "ackedAt": null
+                  "wakeLeaseUntil": "2026-12-06T09:00:00Z", "wakeAttempts": 4, "wakeReason": null, "ackedAt": ""
+                },
+                {
+                  "seq": 4, "receipt": "44444444-4444-4444-8444-444444444444", "claim": "c4",
+                  "routeName": "prod", "host": "claude-code", "sessionId": "%s",
+                  "requestId": "%s", "operationKey": null, "target": "srv-1",
+                  "outcome": "COMPLETED", "exitCode": 0, "terminal": true,
+                  "createdAt": "2026-12-06T07:00:00Z", "wakeState": "DISPATCHING",
+                  "wakeLeaseUntil": "not-an-instant", "wakeAttempts": 1, "wakeReason": null, "ackedAt": null
                 }
               ]
             }
-            """.formatted(SESSION_A, OP_ID_A, SESSION_A, OP_ID_A, SESSION_A, OP_ID_B, SESSION_A, "c".repeat(48)));
+            """.formatted(SESSION_A, OP_ID_A, SESSION_A, OP_ID_A, SESSION_A, OP_ID_B, SESSION_A, "c".repeat(48), SESSION_A, "d".repeat(48)));
         try (DaemonStateStore store = DaemonStateStore.tryOpen(corruptRetentionDir, json, fixedClock, fs).orElseThrow()) {
             // Blank wakeLeaseUntil is treated as expired and reclaimed immediately.
             assertThat(store.claimNextWake("antigravity", 5_000L, 0L))
@@ -252,6 +260,13 @@ class DaemonStateStoreBoundaryTest {
                 .get()
                 .extracting(DaemonStateStore.NoticeEntry::receipt)
                 .isEqualTo("22222222-2222-4222-8222-222222222222");
+
+            // Malformed wakeLeaseUntil is treated as expired and reclaimed cleanly without crashing.
+            assertThat(store.claimNextWake("claude-code", 5_000L, 0L))
+                .isPresent()
+                .get()
+                .extracting(DaemonStateStore.NoticeEntry::receipt)
+                .isEqualTo("44444444-4444-4444-8444-444444444444");
 
             // Exhausted codex notice (wakeAttempts=4) is never claimed even with short waitMs.
             assertThat(store.claimNextWake("codex", 5_000L, 30L)).isEmpty();
@@ -327,6 +342,38 @@ class DaemonStateStoreBoundaryTest {
         while (buf.hasRemaining()) {
             ch.write(buf);
         }
+    }
+
+    @Test
+    @DisplayName("DaemonStateStore.closeHandles preserves primary IOException and attaches secondary close failures via addSuppressed")
+    void closeHandlesAttachesAllSuppressedFailures() throws IOException {
+        IOException walErr = new IOException("wal-close");
+        IOException lockRelErr = new IOException("lock-release");
+        IOException lockChErr = new IOException("lock-close");
+
+        assertThatThrownBy(() -> DaemonStateStore.closeHandles(
+            () -> { throw walErr; },
+            () -> { throw lockRelErr; },
+            () -> { throw lockChErr; }
+        ))
+            .isSameAs(walErr)
+            .satisfies(ex -> assertThat(ex.getSuppressed()).containsExactly(lockRelErr, lockChErr));
+
+        assertThatThrownBy(() -> DaemonStateStore.closeHandles(
+            null,
+            () -> { throw lockRelErr; },
+            () -> { throw lockChErr; }
+        ))
+            .isSameAs(lockRelErr)
+            .satisfies(ex -> assertThat(ex.getSuppressed()).containsExactly(lockChErr));
+
+        assertThatThrownBy(() -> DaemonStateStore.closeHandles(
+            null,
+            null,
+            () -> { throw lockChErr; }
+        )).isSameAs(lockChErr);
+
+        DaemonStateStore.closeHandles(null, null, null);
     }
 
     private static final class FaultInjectingFileChannel extends FileChannel {

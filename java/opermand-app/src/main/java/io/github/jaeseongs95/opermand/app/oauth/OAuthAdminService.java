@@ -64,6 +64,9 @@ public final class OAuthAdminService {
     public record RegisteredClient(ClientRow client, String oneTimeClientSecret) {
     }
 
+    private record RevokeClientCounts(int families, int codes, int pendingConsents) {
+    }
+
     public List<ClientRow> listClients() {
         List<ClientRow> rows = readTx.execute(status -> repository.listClients());
         return rows == null ? List.of() : rows;
@@ -95,7 +98,7 @@ public final class OAuthAdminService {
             new AuditSubject.OAuthSubject(clientId.value()),
             AuditActorKind.OWNER,
             null,
-            "Registered manual OAuth client " + normalizedName + " (" + authMethod.wire() + ")"
+            AuditEvent.truncateNote("Registered manual OAuth client " + normalizedName + " (" + authMethod.wire() + ")")
         ));
         return new RegisteredClient(row, oneTimeSecret);
     }
@@ -116,7 +119,7 @@ public final class OAuthAdminService {
             new AuditSubject.OAuthSubject(clientId.value()),
             AuditActorKind.OWNER,
             null,
-            "Updated manual OAuth client " + normalizedName + " by " + updatedBy
+            AuditEvent.truncateNote("Updated manual OAuth client " + normalizedName + " by " + updatedBy)
         ));
         return updated;
     }
@@ -124,22 +127,28 @@ public final class OAuthAdminService {
     public int revokeClient(OAuthClientId clientId, String revokedBy) {
         Objects.requireNonNull(clientId, "clientId");
         Instant now = clock.instant();
-        Integer revokedFamilies = tx.execute(status -> {
+        RevokeClientCounts counts = tx.execute(status -> {
+            // Revoke the client row first, then sweep pending handoffs -> unconsumed auth codes -> token families
+            // in forward causal order so concurrent consent approvals or token exchanges cannot advance past revocation.
             int changed = repository.revokeClient(clientId, now, revokedBy);
             if (changed != 1) {
                 throw new IllegalArgumentException("Active OAuth client not found: " + clientId.value());
             }
-            return repository.revokeTokenFamiliesByClient(clientId, now, revokedBy, OAuthRevocationReason.CLIENT_REVOKED);
+            int pending = repository.denyPendingHandoffsByClient(clientId, now, revokedBy);
+            int codes = repository.invalidateUnconsumedAuthCodesByClient(clientId, now);
+            int families = repository.revokeTokenFamiliesByClient(clientId, now, revokedBy, OAuthRevocationReason.CLIENT_REVOKED);
+            return new RevokeClientCounts(families, codes, pending);
         });
-        int familyCount = revokedFamilies == null ? 0 : revokedFamilies;
+        RevokeClientCounts resolved = counts == null ? new RevokeClientCounts(0, 0, 0) : counts;
         auditLog.append(new AuditEvent(
             AuditAction.OAUTH_CLIENT_REVOKED,
             new AuditSubject.OAuthSubject(clientId.value()),
             AuditActorKind.OWNER,
             null,
-            "Revoked OAuth client and cascaded " + familyCount + " active token families"
+            AuditEvent.truncateNote("Revoked OAuth client and cascaded " + resolved.families() + " active token families (invalidated "
+                + resolved.codes() + " authorization codes, cleared " + resolved.pendingConsents() + " pending consents)")
         ));
-        return familyCount;
+        return resolved.families();
     }
 
     public List<TokenFamilyRow> listActiveConnections() {
@@ -166,36 +175,65 @@ public final class OAuthAdminService {
 
     public boolean updateRuntimePolicy(OAuthRuntimePolicy next, String updatedBy) {
         Objects.requireNonNull(next, "next");
-        boolean persistedToEnv = policyPersistence != null && policyPersistence.persistPolicy(next);
-        policyHolder.update(next);
-        auditLog.append(new AuditEvent(
+        AuditEvent auditEvent = new AuditEvent(
             AuditAction.OAUTH_POLICY_UPDATED,
             new AuditSubject.OAuthSubject(OAuthProtocolConstants.SUBJECT_POLICY),
             AuditActorKind.OWNER,
             null,
-            "Updated OAuth runtime policy by " + updatedBy
-                + " (accessTtl=" + next.accessTokenTtl().toSeconds()
-                + "s, refreshTtl=" + next.refreshTokenTtl().toSeconds()
-                + "s, authCodeTtl=" + next.authCodeTtl().toSeconds()
-                + "s, handoffTtl=" + next.handoffTtl().toSeconds()
-                + "s, dcrEnabled=" + next.dcrEnabled()
-                + ", dcrMaxClients=" + next.dcrMaxClients()
-                + ", pruneRetention=" + next.pruneRetention().toSeconds() + "s"
-                + ", dcrRedirectHosts=[" + next.dcrRedirectHostsCsv() + "])"
-        ));
+            buildPolicyUpdateAuditNote(next, updatedBy)
+        );
+        boolean persistedToEnv = policyPersistence != null && policyPersistence.persistPolicy(next);
+        policyHolder.update(next);
+        auditLog.append(auditEvent);
         return persistedToEnv;
     }
 
+    private static String buildPolicyUpdateAuditNote(OAuthRuntimePolicy next, String updatedBy) {
+        String header = "Updated OAuth runtime policy by " + updatedBy
+            + " (accessTtl=" + next.accessTokenTtl().toSeconds()
+            + "s, refreshTtl=" + next.refreshTokenTtl().toSeconds()
+            + "s, authCodeTtl=" + next.authCodeTtl().toSeconds()
+            + "s, handoffTtl=" + next.handoffTtl().toSeconds()
+            + "s, dcrEnabled=" + next.dcrEnabled()
+            + ", dcrMaxClients=" + next.dcrMaxClients()
+            + ", pruneRetention=" + next.pruneRetention().toSeconds()
+            + "s, dcrRedirectHostsCount=" + next.dcrRedirectHosts().size()
+            + ", dcrRedirectHosts=[";
+        String hostsCsv = next.dcrRedirectHostsCsv();
+        String full = header + hostsCsv + "])";
+        if (full.length() <= AuditEvent.MAX_NOTE_CHARS) {
+            return full;
+        }
+        String suffix = "...])";
+        int availableForHosts = AuditEvent.MAX_NOTE_CHARS - header.length() - suffix.length();
+        if (availableForHosts <= 0) {
+            return AuditEvent.truncateNote(header + "])");
+        }
+        return header + AuditEvent.truncateNote(hostsCsv, availableForHosts) + suffix;
+    }
+
     private String validateClientName(String raw) {
-        if (raw == null || raw.isBlank() || raw.trim().length() > 200) {
+        if (raw == null) {
             throw new IllegalArgumentException("client_name must be 1..200 characters");
         }
-        return raw.trim();
+        if (OAuthTokenService.containsControlOrFormatChar(raw)) {
+            throw new IllegalArgumentException("client_name must not contain control or format characters");
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || trimmed.length() > 200) {
+            throw new IllegalArgumentException("client_name must be 1..200 characters");
+        }
+        return trimmed;
     }
 
     private List<String> validateRedirectUris(List<String> uris, OAuthRegistrationKind kind) {
         if (uris == null || uris.isEmpty() || uris.size() > 10) {
             throw new IllegalArgumentException("Between 1 and 10 redirect_uris are required");
+        }
+        for (String raw : uris) {
+            if (raw != null && OAuthTokenService.containsControlOrFormatChar(raw)) {
+                throw new IllegalArgumentException("redirect_uri must not contain control or format characters");
+            }
         }
         List<String> cleaned = uris.stream().map(u -> u == null ? "" : u.trim()).distinct().toList();
         for (String uri : cleaned) {

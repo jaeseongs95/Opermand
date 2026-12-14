@@ -19,7 +19,7 @@ class ObserveResultTest {
         return new DesktopSessionSnapshot(
             sessionId,
             1L,
-            "open",
+            DesktopSessionState.OPEN,
             "linux-rfb",
             "a".repeat(64),
             T0.plusSeconds(900).toEpochMilli(),

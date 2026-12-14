@@ -41,9 +41,7 @@
       "sensitivity": "mutation",
       "sensitivityReason": "Swap native BE writer byte order in isolated source; same HELLO/frame assertions must fail",
       "argv": [
-        "sh",
-        "-c",
-        "./protocol-test; result=$?; exit \"$result\""
+        "./protocol-test"
       ]
     }
   ],

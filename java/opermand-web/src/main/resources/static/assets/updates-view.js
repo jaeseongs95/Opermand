@@ -1,4 +1,13 @@
-import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import {
+  API_ERROR_CODE,
+  OPERATION_STATE,
+  RELEASE_CHECK_STATUS,
+  apiRequest,
+  createLinkedAbortController,
+  isAbortError,
+  probeSession,
+  reauthWithToken,
+} from './api.js';
 import {
   alertBox,
   createLoadingState,
@@ -113,14 +122,14 @@ export async function renderUpdatesView(
 
       const summary = v.updateAvailable && v.latestVersion
         ? t('versionAvailable', { current: v.currentVersion, latest: v.latestVersion })
-        : v.status === 'unavailable'
+        : v.status === RELEASE_CHECK_STATUS.UNAVAILABLE
           ? t('versionUnavailableCheck', { current: v.currentVersion })
           : t('versionUpToDate', { current: v.currentVersion });
       const statusPill = v.updateAvailable
-        ? makeStatusPill('pending', summary)
-        : v.status === 'unavailable'
+        ? makeStatusPill(OPERATION_STATE.PENDING, summary)
+        : v.status === RELEASE_CHECK_STATUS.UNAVAILABLE
           ? el('span', { className: 'pill', textContent: summary })
-          : makeStatusPill('completed', summary);
+          : makeStatusPill(OPERATION_STATE.COMPLETED, summary);
 
       let updateControls = null;
       let updateHint = null;
@@ -169,12 +178,12 @@ export async function renderUpdatesView(
                     const actualVersion = ver?.currentVersion || v.currentVersion || '';
                     if (sawDowntime && actualVersion) {
                       return {
-                        state: 'failed',
+                        state: OPERATION_STATE.FAILED,
                         message: t('versionUpdateRollback', { expected: targetVersion, actual: actualVersion }),
                       };
                     }
                     return {
-                      state: 'pending',
+                      state: OPERATION_STATE.PENDING,
                       timeoutMessage: actualVersion
                         ? t('versionUpdateRollback', { expected: targetVersion, actual: actualVersion })
                         : null,
@@ -186,7 +195,7 @@ export async function renderUpdatesView(
               }
             } catch (err) {
               if (isStale()) return;
-              if (err.code === 'OWNER_REAUTH_REQUIRED') {
+              if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performUpdate, [updateBtn, cancelBtn]);
               } else if (err.code === 'RESTART_BUSY') {
                 showErrorFeedback(feedbackSlot, t('versionUpdateBusy'));
@@ -219,7 +228,7 @@ export async function renderUpdatesView(
       }
 
       const currentLabel = v.currentVersion ? `v${v.currentVersion}` : '—';
-      const latestLabel = v.latestVersion ? `v${v.latestVersion}` : (v.status === 'unavailable' ? '—' : currentLabel);
+      const latestLabel = v.latestVersion ? `v${v.latestVersion}` : (v.status === RELEASE_CHECK_STATUS.UNAVAILABLE ? '—' : currentLabel);
 
       statusCardSlot.replaceChildren(
         el('section', { className: 'card updates-status-card' },

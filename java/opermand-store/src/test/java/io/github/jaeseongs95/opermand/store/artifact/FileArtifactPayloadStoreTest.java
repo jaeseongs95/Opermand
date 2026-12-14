@@ -559,16 +559,7 @@ class FileArtifactPayloadStoreTest {
         ArtifactId externalId = ids.next();
         Files.writeString(externalOrphans.resolve(externalId.value()), "outside-orphan-payload", StandardCharsets.UTF_8);
 
-        Path orphansLink = dir.resolve("artifacts").resolve("orphans");
-        if (System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win")) {
-            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", orphansLink.toAbsolutePath().toString(), externalOrphans.toAbsolutePath().toString())
-                .redirectErrorStream(true)
-                .start();
-            assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(p.exitValue()).isZero();
-        } else {
-            Files.createSymbolicLink(orphansLink, externalOrphans);
-        }
+        Path orphansLink = TestStorage.createDirectoryLink(dir.resolve("artifacts").resolve("orphans"), externalOrphans);
         try {
             assertRefused(store::held, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         } finally {

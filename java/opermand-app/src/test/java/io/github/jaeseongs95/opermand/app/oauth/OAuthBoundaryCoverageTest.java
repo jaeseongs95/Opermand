@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.app.oauth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
@@ -28,6 +30,7 @@ import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
 
+import io.github.jaeseongs95.opermand.app.audit.AuditFailedException;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.AuthCodeRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow;
@@ -377,8 +380,11 @@ class OAuthBoundaryCoverageTest {
         String iss = "https://mcp.example";
         String aud = "https://mcp.example/mcp";
 
-        // Malformed JWT inputs
-        for (String bad : java.util.Arrays.asList(null, "   ", "x".repeat(8200), "only.two", ".b.c", "a..c", "a.b.", "%%%bad%%%.%%%bad%%%.%%%bad%%%")) {
+        // Malformed JWT inputs including base64url("null") JSON null header/payload segments
+        for (String bad : java.util.Arrays.asList(
+            null, "   ", "x".repeat(8200), "only.two", ".b.c", "a..c", "a.b.", "%%%bad%%%.%%%bad%%%.%%%bad%%%",
+            "bnVsbA.bnVsbA.AAAA", "bnVsbA.e30.AAAA", "e30.bnVsbA.AAAA"
+        )) {
             var res = codec.verify(bad, ring, iss, aud, T0, true);
             assertThat(res).isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("malformed_jwt"));
         }
@@ -499,7 +505,7 @@ class OAuthBoundaryCoverageTest {
         );
         OAuthServerRuntime runtime = new OAuthServerRuntime(enabledSettings, policyHolder, keyRingHolder, uriPolicy, FIXED_CLOCK, new SecureRandom());
         OAuthServicesFlowTestRepo fullRepo = new OAuthServicesFlowTestRepo();
-        AuditLog throwingAudit = event -> { throw new RuntimeException("audit sink down"); };
+        AuditLog throwingAudit = event -> { throw new AuditFailedException("audit sink down"); };
         OAuthTokenService tokenSvc = new OAuthTokenService(runtime, fullRepo, codec, throwingAudit, noopTxManager());
         OAuthConsentService consentSvc = new OAuthConsentService(runtime, fullRepo, e -> {}, noopTxManager());
 
@@ -642,7 +648,7 @@ class OAuthBoundaryCoverageTest {
             }
             @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId id) {
                 diskKeys.remove(id.value());
-                throw new RuntimeException("simulated delete warning");
+                throw new UncheckedIOException(new IOException("simulated delete warning"));
             }
         };
 
@@ -1246,6 +1252,8 @@ class OAuthBoundaryCoverageTest {
 
         assertThat(stubRepo.markClientAuthorizedIfFirst(longCid, T0)).isZero();
         assertThat(stubRepo.invalidateAllUnconsumedAuthCodes(T0)).isZero();
+        assertThat(stubRepo.denyPendingHandoffsByClient(longCid, T0, "owner")).isZero();
+        assertThat(stubRepo.invalidateUnconsumedAuthCodesByClient(longCid, T0)).isZero();
     }
 
     private static class StubOAuthRepo implements OAuthRepository {

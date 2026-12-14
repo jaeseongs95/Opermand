@@ -84,7 +84,7 @@ import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthAuthorizeController;
 import io.github.jaeseongs95.opermand.web.mcp.oauth.OAuthMetadataController;
 import io.github.jaeseongs95.opermand.web.mcp.oauth.OAuthTokenController;
 import io.github.jaeseongs95.opermand.web.presentation.AdminExceptionHandler;
-import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
@@ -445,11 +445,17 @@ class OAuthControllersMockMvcTest {
             .andExpect(status().isUnauthorized())
             .andExpect(jsonPath("$.error").value("invalid_client"));
 
-        // 10. Authenticated revoke returns 200
+        // 10. Authenticated revoke returns 200 (including malformed JSON-null JWT token per RFC 7009)
         mockMvc.perform(post("/oauth/revoke")
                 .header(HttpHeaders.AUTHORIZATION, basicAuth)
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .param("token", refreshToken))
+            .andExpect(status().isOk());
+
+        mockMvc.perform(post("/oauth/revoke")
+                .header(HttpHeaders.AUTHORIZATION, basicAuth)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("token", "bnVsbA.bnVsbA.AAAA"))
             .andExpect(status().isOk());
 
         // 10b. Malformed DCR bodies & malformed Basic auth on /oauth/revoke
@@ -1471,8 +1477,32 @@ class OAuthControllersMockMvcTest {
         @Override public int denyAllPendingHandoffs(Instant now, String deniedBy) {
             int count = 0;
             for (AuthCodeRow r : List.copyOf(authCodes.values())) {
-                if (r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)) {
-                    count += consumeHandoffDenied(r.handoffHash(), now, deniedBy);
+                if (r.handedOffAt() == null && !r.handoffExpiresAt().isBefore(now)) {
+                    authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), null, r.clientId(), null, deniedBy, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, null, now, null));
+                    count++;
+                }
+            }
+            return count;
+        }
+        @Override public int denyPendingHandoffsByClient(OAuthClientId clientId, Instant now, String deniedBy) {
+            int count = 0;
+            for (AuthCodeRow r : List.copyOf(authCodes.values())) {
+                if (clientId.equals(r.clientId()) && r.handedOffAt() == null && !r.handoffExpiresAt().isBefore(now)) {
+                    authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), null, r.clientId(), null, deniedBy, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, null, now, null));
+                    count++;
+                }
+            }
+            return count;
+        }
+        @Override public int invalidateUnconsumedAuthCodesByClient(OAuthClientId clientId, Instant now) {
+            int count = 0;
+            for (AuthCodeRow r : List.copyOf(authCodes.values())) {
+                if (clientId.equals(r.clientId()) && r.codeHash() != null && r.consumedAt() == null) {
+                    authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), r.codeHash(), r.clientId(),
+                        r.ownerId(), r.approvedBy(), r.redirectUri(), r.clientState(), r.codeChallenge(),
+                        r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(),
+                        r.handedOffAt(), r.expiresAt(), now, r.familyId()));
+                    count++;
                 }
             }
             return count;

@@ -18,6 +18,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthOwnerIdFormat;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
+import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -184,9 +185,12 @@ public final class OAuthAccessTokenCodec {
         try {
             Map<String, Object> header = jsonMapper.readValue(B64_URL_DEC.decode(parts[0]), MAP_TYPE);
             Map<String, Object> payload = jsonMapper.readValue(B64_URL_DEC.decode(parts[1]), MAP_TYPE);
+            if (header == null || payload == null) {
+                return null;
+            }
             byte[] sigBytes = B64_URL_DEC.decode(parts[2]);
             return new DecodedJwt(header, payload, parts[0] + "." + parts[1], sigBytes);
-        } catch (RuntimeException e) {
+        } catch (JacksonException | IllegalArgumentException e) {
             return null;
         }
     }

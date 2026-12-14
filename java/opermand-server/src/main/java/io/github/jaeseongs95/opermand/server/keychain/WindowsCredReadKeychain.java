@@ -18,6 +18,10 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Objects;
+import java.util.function.Supplier;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import io.github.jaeseongs95.opermand.app.remote.KeychainCredentialProvider;
 import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
@@ -31,6 +35,7 @@ import io.github.jaeseongs95.opermand.app.remote.SecretValue;
  */
 public final class WindowsCredReadKeychain implements KeychainCredentialProvider {
 
+    private static final Logger LOG = LoggerFactory.getLogger(WindowsCredReadKeychain.class);
     private static final int CRED_TYPE_GENERIC = 1;
     private static final int ERROR_NOT_FOUND = 1168;
     private static final int MAX_CREDENTIAL_BLOB_BYTES = 128 * 1024;
@@ -78,11 +83,15 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
 
     /** Attempts to bind {@code Advapi32.dll} via FFM; returns {@code null} when running on a non-Windows host. */
     public static WindowsCredReadKeychain tryCreate() {
-        if (resolveGetLastErrorHandle(CAPTURED_STATE_LAYOUT) == null) {
+        return tryCreate(CAPTURED_STATE_LAYOUT, () -> libraryLookup("Advapi32", Arena.global()));
+    }
+
+    static WindowsCredReadKeychain tryCreate(StructLayout capturedStateLayout, Supplier<SymbolLookup> lookupSupplier) {
+        if (resolveGetLastErrorHandle(capturedStateLayout) == null) {
             return null;
         }
         try {
-            SymbolLookup advapi32 = libraryLookup("Advapi32", Arena.global());
+            SymbolLookup advapi32 = lookupSupplier.get();
             MemorySegment readAddr = advapi32.find("CredReadW").orElse(null);
             MemorySegment freeAddr = advapi32.find("CredFree").orElse(null);
             if (readAddr == null || freeAddr == null) {
@@ -107,7 +116,9 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
                 FunctionDescriptor.ofVoid(ValueLayout.ADDRESS)
             );
             return new WindowsCredReadKeychain(credReadW, credFree);
-        } catch (Throwable ignored) {
+        } catch (UnsatisfiedLinkError | IllegalArgumentException | UnsupportedOperationException
+                 | IllegalCallerException | IllegalStateException ex) {
+            LOG.debug("Windows Credential Manager FFM binding unavailable", ex);
             return null;
         }
     }
@@ -169,6 +180,17 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
     }
 
     private KeychainLookupResult readTarget(String targetName) {
+        try {
+            return readTargetWithArena(targetName);
+        } catch (Error err) {
+            throw err;
+        } catch (Throwable t) {
+            LOG.warn("Windows Credential Manager lookup failed ({})", t.getClass().getSimpleName(), t);
+            return new KeychainLookupResult.Unavailable("Windows Credential Manager lookup failed: " + t.getClass().getSimpleName());
+        }
+    }
+
+    private KeychainLookupResult readTargetWithArena(String targetName) throws Throwable {
         try (Arena arena = Arena.ofConfined()) {
             MemorySegment targetWide = allocateWideString(arena, targetName);
             MemorySegment outCredPtr = arena.allocate(ValueLayout.ADDRESS);
@@ -215,8 +237,6 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
             } finally {
                 credFree.invokeExact(credRawPtr);
             }
-        } catch (Throwable t) {
-            return new KeychainLookupResult.Unavailable("Windows Credential Manager lookup failed: " + t.getClass().getSimpleName());
         }
     }
 

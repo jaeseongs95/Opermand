@@ -250,7 +250,7 @@ final class DesktopEndpointLifecycle {
         try {
             executor.execute(() -> releaseEndpointSync(target, targetRevision, endpoint, sessionId));
         } catch (TaskRejectedException ex) {
-            LOG.warn("Async managed Xvnc teardown queue rejected session {}: {}", sessionId, ex.getMessage());
+            LOG.warn("Async managed Xvnc teardown queue rejected session {}", sessionId, ex);
         }
     }
 

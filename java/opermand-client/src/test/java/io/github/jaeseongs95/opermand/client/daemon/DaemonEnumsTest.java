@@ -6,6 +6,8 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import io.github.jaeseongs95.opermand.client.watch.BatchWatchItemStatus;
+import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.WakeOutcome;
 
 class DaemonEnumsTest {
@@ -136,5 +138,49 @@ class DaemonEnumsTest {
         assertThatThrownBy(() -> DaemonIpcCommand.requireWireValue(null))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessage("Unknown IPC command: null");
+    }
+
+    @Test
+    @DisplayName("DaemonIpcTransport, DaemonWalOp, and BatchWatchItemStatus round-trip wire values and reject unknown inputs")
+    void closedSetEnumsRoundTripAndRejectUnknownValues() {
+        assertThat(DaemonIpcTransport.values()).containsExactly(
+            DaemonIpcTransport.UNIX,
+            DaemonIpcTransport.LOOPBACK
+        );
+        for (DaemonIpcTransport transport : DaemonIpcTransport.values()) {
+            assertThat(DaemonIpcTransport.fromWireValue(transport.wireValue())).contains(transport);
+        }
+        assertThat(DaemonIpcTransport.fromWireValue(null)).isEmpty();
+        assertThat(DaemonIpcTransport.fromWireValue("")).isEmpty();
+        assertThat(DaemonIpcTransport.fromWireValue("tcp")).isEmpty();
+
+        assertThat(DaemonWalOp.values()).containsExactly(
+            DaemonWalOp.UPSERT_WATCH,
+            DaemonWalOp.UPSERT_NOTICE
+        );
+        for (DaemonWalOp op : DaemonWalOp.values()) {
+            assertThat(DaemonWalOp.fromWireValue(op.wireValue())).contains(op);
+        }
+        assertThat(DaemonWalOp.fromWireValue(null)).isEmpty();
+        assertThat(DaemonWalOp.fromWireValue("")).isEmpty();
+        assertThat(DaemonWalOp.fromWireValue("DELETE_ALL")).isEmpty();
+
+        assertThat(BatchWatchItemStatus.values()).containsExactly(
+            BatchWatchItemStatus.CHANGED,
+            BatchWatchItemStatus.UNCHANGED,
+            BatchWatchItemStatus.UNKNOWN
+        );
+        for (BatchWatchItemStatus status : BatchWatchItemStatus.values()) {
+            assertThat(BatchWatchItemStatus.fromWireValue(status.wireValue())).contains(status);
+            assertThat(BatchWatchItemStatus.fromWireValueOrUnknown(status.wireValue())).isEqualTo(status);
+        }
+        assertThat(BatchWatchItemStatus.fromWireValue(null)).isEmpty();
+        assertThat(BatchWatchItemStatus.fromWireValue("")).isEmpty();
+        assertThat(BatchWatchItemStatus.fromWireValue("NOT_FOUND")).isEmpty();
+        assertThat(BatchWatchItemStatus.fromWireValueOrUnknown(null)).isEqualTo(BatchWatchItemStatus.UNKNOWN);
+        assertThat(BatchWatchItemStatus.fromWireValueOrUnknown("NOT_FOUND")).isEqualTo(BatchWatchItemStatus.UNKNOWN);
+
+        var defaulted = new OperationObserver.BatchWatchItemResult("a".repeat(48), null, null, 1L, null);
+        assertThat(defaulted.status()).isEqualTo(BatchWatchItemStatus.UNKNOWN);
     }
 }

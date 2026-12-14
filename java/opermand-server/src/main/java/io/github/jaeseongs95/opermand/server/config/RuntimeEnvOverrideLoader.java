@@ -105,6 +105,8 @@ public class RuntimeEnvOverrideLoader implements EnvironmentPostProcessor, Order
                 LOG.warn("Ignoring non-editable key '{}' in runtime override file '{}'", entry.getKey(), overrideFile.getFileName());
             } else if (EnvironmentFileEditor.containsDisallowedPlaceholder(entry.getValue())) {
                 LOG.warn("Ignoring runtime override key '{}' containing disallowed placeholder syntax", entry.getKey());
+            } else if (EnvironmentFileEditor.SCALAR_OVERRIDE_KEYS.contains(entry.getKey()) && entry.getValue().trim().isEmpty()) {
+                LOG.warn("Ignoring empty value for scalar key '{}' in runtime override file '{}'", entry.getKey(), overrideFile.getFileName());
             } else {
                 filtered.put(entry.getKey(), entry.getValue());
             }

@@ -30,6 +30,14 @@ cd java
 ./gradlew --no-daemon :opermand-server:uiPlaywrightTest
 ```
 
+`java/` SonarQube 프로젝트 루트 외부에 있는 비-Java 패키징·네이티브 도구(`packaging/release/*.mjs`, `packaging/windows/*.ps1`, `native/freerdp-input/*.py`)는 로컬 및 CI(`Packaging & Install Smoke`, `Release` 워크플로)의 전용 구문·단위·스모크 검사로 검증합니다.
+
+```bash
+node --check packaging/release/assemble-release-notes.mjs
+node --test packaging/release/*.test.mjs
+python3 native/freerdp-input/test_bundle.py -v
+```
+
 ## 의존성 검증 메타데이터
 
 `java/gradle/verification-metadata.xml`은 PGP 서명(`<verify-signatures>true</verify-signatures>`)을 검증하고, 빌드가 내려받는 모든 산출물(빌드 플러그인 클래스패스와 각 모듈의 컴파일·런타임·테스트 의존성)에 `sha256` 체크섬도 함께 고정합니다. Gradle은 온라인 빌드에서 서명 파일을 다시 확인하는데, 그 요청이 하나라도 실패하면(예: Maven Central의 HTTP 429) 고정된 체크섬으로 산출물을 검증해 검증 실패로 빌드가 멈추지 않게 합니다.

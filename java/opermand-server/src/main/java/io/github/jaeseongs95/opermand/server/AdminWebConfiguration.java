@@ -65,7 +65,7 @@ import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort;
 import io.github.jaeseongs95.opermand.web.presentation.AdminExceptionHandler;
 import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
 import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
-import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService;
 import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
@@ -232,7 +232,7 @@ public class AdminWebConfiguration {
     static final class OidcModeCondition implements Condition {
         @Override
         public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
-            String mode = context.getEnvironment().getProperty("bridge.admin.auth.mode", "token");
+            String mode = context.getEnvironment().getProperty("bridge.admin.auth.mode", AdminAuthMode.WIRE_TOKEN);
             return AdminAuthMode.parse(mode) == AdminAuthMode.OIDC;
         }
     }

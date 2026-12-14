@@ -9,14 +9,11 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.AclEntry;
 import java.nio.file.attribute.AclFileAttributeView;
-import java.nio.file.attribute.PosixFileAttributeView;
 import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.PosixFilePermissions;
 import java.security.MessageDigest;
 import java.time.Clock;
 import java.time.Instant;
@@ -26,7 +23,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
@@ -55,7 +51,7 @@ import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
 /**
- *,,,: tests {@link EnvironmentFileEditor}
+ * Tests {@link EnvironmentFileEditor}
  * and {@link EnvironmentEditorConfiguration}.
  */
 class EnvironmentFileEditorTest {
@@ -335,16 +331,7 @@ class EnvironmentFileEditorTest {
 
         Path wideEnv = root.resolve("wide.env");
         writePrivateEnvFile(wideEnv, "BRIDGE_DISPLAY_NAME=Wide\n");
-        PosixFileAttributeView posix = Files.getFileAttributeView(wideEnv, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-        if (posix != null) {
-            posix.setPermissions(PosixFilePermissions.fromString("rw-r--r--"));
-        } else {
-            Process icacls = new ProcessBuilder("icacls.exe", wideEnv.toAbsolutePath().toString(), "/grant", "*S-1-1-0:R")
-                .redirectErrorStream(true)
-                .start();
-            assertThat(icacls.waitFor(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(icacls.exitValue()).isZero();
-        }
+        io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.widenFileReadPermission(wideEnv);
         EnvironmentFileEditor wideEditor = newEditor(wideEnv, root.resolve("backups"), new StartupFailureGuard(root.resolve("data-wide")));
         assertThatThrownBy(wideEditor::get).isInstanceOf(UncheckedIOException.class);
     }
@@ -626,16 +613,14 @@ class EnvironmentFileEditorTest {
 
     @Test
     @Tag("windows-only")
-    @DisplayName("rejects unprivileged Windows NTFS junctions (mklink /J) on ancestor directories")
+    @DisplayName("rejects unprivileged Windows NTFS junctions on ancestor directories")
     void rejectsWindowsJunctionAncestor(@TempDir Path root) throws Exception {
         Path realDir = Files.createDirectories(root.resolve("real-env-dir"));
         writePrivateEnvFile(realDir.resolve("opermand.env"), "BRIDGE_DISPLAY_NAME=Real\n");
-        Path junction = root.resolve("junction-env-dir");
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realDir.toString())
-            .redirectErrorStream(true)
-            .start();
-        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).isZero();
+        Path junction = io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createNtfsJunction(
+            root.resolve("junction-env-dir"),
+            realDir
+        );
 
         EnvironmentFileEditor editor = newEditor(junction.resolve("opermand.env"), root.resolve("backups-junc"), new StartupFailureGuard(root.resolve("data-junc")));
         assertThatThrownBy(editor::get).isInstanceOf(UncheckedIOException.class);
@@ -738,6 +723,58 @@ class EnvironmentFileEditorTest {
         )).isInstanceOf(UncheckedIOException.class);
         assertThat(guard.hasPending()).isTrue();
         assertThat(Files.readString(guard.markerPath(), StandardCharsets.UTF_8)).isEqualTo(markerBefore);
+    }
+
+    @Test
+    @DisplayName("OAuth policy combination validation rejects inconsistent TTLs and empty removeOnEmpty values fall back cleanly")
+    void oauthPolicyValidationRejectsInvalidTtlCombinationAndFallsBackOnEmptyRemoveOnEmpty(@TempDir Path root) throws Exception {
+        Path envFile = root.resolve("oauth-combo.env");
+        Path backupDir = root.resolve("backups");
+        StartupFailureGuard guard = new StartupFailureGuard(root.resolve("pending.json"));
+        writePrivateEnvFile(envFile, "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS=\n");
+
+        StandardEnvironment runtimeEnv = new StandardEnvironment();
+        runtimeEnv.getPropertySources().addFirst(new MapPropertySource("test-oauth", Map.of(
+            "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", ""
+        )));
+        EnvironmentFileEditor editor = newManagedEditor(envFile, backupDir, guard, runtimeEnv);
+
+        String rev = editor.get().revision();
+        assertRefused(
+            editor,
+            "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"86400\",\"BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS\":\"300\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
+
+        // Empty removeOnEmpty=false key (BRIDGE_OAUTH_DCR_REDIRECT_HOSTS) overrides base env with empty list,
+        // while empty removeOnEmpty=true key (BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS) falls back to base runtime env.
+        writePrivateEnvFile(envFile, "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS=\nBRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS=\n");
+        StandardEnvironment populatedRuntime = new StandardEnvironment();
+        populatedRuntime.getPropertySources().addFirst(new MapPropertySource("test-oauth-nonempty", Map.of(
+            "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", "claude.ai",
+            "BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", "7200"
+        )));
+        EnvironmentFileEditor fallbackEditor = newManagedEditor(envFile, backupDir, guard, populatedRuntime);
+        var holder = new io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings.RuntimePolicyHolder(
+            io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy.defaults()
+        );
+        fallbackEditor.setOAuthPolicyHolder(holder);
+        String rev2 = fallbackEditor.get().revision();
+        var saved = fallbackEditor.save(
+            "{\"expectedRevision\":\"" + rev2 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"900\"}}"
+        );
+        assertThat(saved.saved()).isTrue();
+        assertThat(holder.current().accessTokenTtl()).isEqualTo(java.time.Duration.ofSeconds(900));
+        assertThat(holder.current().refreshTokenTtl()).isEqualTo(java.time.Duration.ofSeconds(7200));
+        assertThat(holder.current().dcrRedirectHosts()).isEmpty();
+
+        // Runtime policy save rejects access TTL exceeding effective refresh TTL from base runtime env
+        String rev3 = fallbackEditor.get().revision();
+        assertRefused(
+            fallbackEditor,
+            "{\"expectedRevision\":\"" + rev3 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"14400\"}}",
+            "INVALID_OPERATION_INPUT"
+        );
     }
 
     private static EnvironmentFileEditor newEditor(Path envFile, Path backupDir, StartupFailureGuard guard) {

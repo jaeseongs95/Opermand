@@ -1,7 +1,6 @@
 package io.github.jaeseongs95.opermand.client.autostart;
 
 import java.io.ByteArrayOutputStream;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -17,6 +16,8 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
 
@@ -26,6 +27,7 @@ import org.springframework.core.task.TaskExecutor;
  */
 public final class ProcessCommandRunner implements CommandRunner {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ProcessCommandRunner.class);
     private static final long TIMEOUT_SECONDS = 15L;
     private static final int MAX_CAPTURE_BYTES = 1_048_576;
 
@@ -63,13 +65,19 @@ public final class ProcessCommandRunner implements CommandRunner {
     );
 
     private final TaskExecutor streamExecutor;
+    private final long timeoutMillis;
 
     public ProcessCommandRunner() {
-        this(defaultStreamExecutor());
+        this(defaultStreamExecutor(), TIMEOUT_SECONDS * 1_000L);
     }
 
     public ProcessCommandRunner(TaskExecutor streamExecutor) {
+        this(streamExecutor, TIMEOUT_SECONDS * 1_000L);
+    }
+
+    ProcessCommandRunner(TaskExecutor streamExecutor, long timeoutMillis) {
         this.streamExecutor = Objects.requireNonNull(streamExecutor, "streamExecutor");
+        this.timeoutMillis = timeoutMillis;
     }
 
     @Override
@@ -101,14 +109,14 @@ public final class ProcessCommandRunner implements CommandRunner {
                 streamExecutor
             );
 
-            boolean finished = process.waitFor(TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            boolean finished = process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS);
             if (!finished) {
                 process.destroyForcibly();
                 process.waitFor(2, TimeUnit.SECONDS);
-                throw new IllegalStateException("Command timed out after " + TIMEOUT_SECONDS + "s: " + command.getFirst());
+                throw new CommandTimeoutException("Command timed out after " + timeoutMillis + "ms: " + command.getFirst());
             }
-            String stdout = awaitStream(stdoutFuture);
-            String stderr = awaitStream(stderrFuture);
+            String stdout = awaitStream(stdoutFuture, "stdout");
+            String stderr = awaitStream(stderrFuture, "stderr");
             return new CommandResult(process.exitValue(), stdout, stderr);
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed running command: " + command.getFirst(), ex);
@@ -135,7 +143,9 @@ public final class ProcessCommandRunner implements CommandRunner {
             ProcessBuilder pb = new ProcessBuilder(command);
             scrubEnvironment(pb.environment(), preserveEnvKeys);
             pb.directory(workingDirectory.toFile());
-            pb.redirectInput(ProcessBuilder.Redirect.from(nullDevice()));
+            pb.redirectInput(ProcessBuilder.Redirect.from(
+                Objects.requireNonNull(ProcessBuilder.Redirect.DISCARD.file(), "ProcessBuilder.Redirect.DISCARD.file()")
+            ));
             pb.redirectOutput(ProcessBuilder.Redirect.DISCARD);
             pb.redirectError(ProcessBuilder.Redirect.DISCARD);
             return pb.start().pid();
@@ -155,9 +165,9 @@ public final class ProcessCommandRunner implements CommandRunner {
         });
     }
 
-    private static String readBoundedUtf8(InputStream in) {
+    static String readBoundedUtf8(InputStream in) {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
         try (InputStream stream = in) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buf = new byte[4096];
             int total = 0;
             int read;
@@ -170,18 +180,33 @@ public final class ProcessCommandRunner implements CommandRunner {
             }
             return out.toString(StandardCharsets.UTF_8);
         } catch (IOException ex) {
-            return "";
+            LOG.warn("Failed reading child process output stream after {} bytes", out.size(), ex);
+            throw new UncheckedIOException("Failed reading child process output stream", ex);
         }
     }
 
-    private static String awaitStream(CompletableFuture<String> future) {
+    static String awaitStream(CompletableFuture<String> future, String streamName) {
+        return awaitStream(future, streamName, 2_000L);
+    }
+
+    static String awaitStream(CompletableFuture<String> future, String streamName, long timeoutMs) {
         try {
-            return future.get(2, TimeUnit.SECONDS);
+            return future.get(timeoutMs, TimeUnit.MILLISECONDS);
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
-            return "";
-        } catch (ExecutionException | TimeoutException ex) {
-            return "";
+            LOG.warn("Interrupted waiting for child process {} stream", streamName, ex);
+            throw new IllegalStateException("Interrupted waiting for child process " + streamName + " stream", ex);
+        } catch (ExecutionException ex) {
+            Throwable cause = ex.getCause() != null ? ex.getCause() : ex;
+            LOG.warn("Child process {} stream reader failed", streamName, cause);
+            if (cause instanceof UncheckedIOException uio) {
+                throw uio;
+            }
+            throw new IllegalStateException("Failed capturing child process " + streamName + " stream", cause);
+        } catch (TimeoutException ex) {
+            future.cancel(true);
+            LOG.warn("Timed out waiting for child process {} stream to close", streamName, ex);
+            throw new CommandTimeoutException("Timed out waiting for child process " + streamName + " stream to close", ex);
         }
     }
 
@@ -189,9 +214,5 @@ public final class ProcessCommandRunner implements CommandRunner {
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("opermand-proc-");
         exec.setVirtualThreads(true);
         return exec;
-    }
-
-    private static File nullDevice() {
-        return new File("/dev/null").exists() ? new File("/dev/null") : new File("NUL");
     }
 }

@@ -124,8 +124,9 @@ final class OutputPump {
         } catch (RuntimeException e) {
             result = new SinkResult.Failed(e);
         }
-        if (result instanceof SinkResult.Failed) {
+        if (result instanceof SinkResult.Failed failed) {
             sinkFailed.set(true);
+            LOG.warn("The output sink failed while consuming the {} stream; remaining bytes are drained without retention", kind, failed.cause());
         } else {
             retained.addAndGet(size);
         }

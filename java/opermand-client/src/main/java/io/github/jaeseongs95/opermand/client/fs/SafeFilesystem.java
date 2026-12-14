@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -39,7 +40,7 @@ public final class SafeFilesystem {
     public static final int MAX_TOKEN_FILE_BYTES = 65_536;
     private static final int ATOMIC_MOVE_MAX_ATTEMPTS = 5;
     private static final long ATOMIC_MOVE_RETRY_BASE_MS = 25L;
-    private static final Pattern RESERVED_WINDOWS_NAME = Pattern.compile("^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?$");
+    private static final Pattern RESERVED_WINDOWS_NAME = Pattern.compile("^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])[ ]*(?:\\..*)?$");
     private static final Pattern DRIVE_RELATIVE_PATH = Pattern.compile("^[A-Za-z]:(?![\\\\/]).*");
     private static final Pattern FORBIDDEN_SCRIPT_EXT = Pattern.compile(
         ".*\\.(?:cmd|bat|ps1|vbs|js|wsf|hta|com|scr)$",
@@ -76,9 +77,6 @@ public final class SafeFilesystem {
             String segment = path.getName(i).toString();
             if ("..".equals(segment) || (".".equals(segment) && raw.contains(".."))) {
                 throw new IllegalArgumentException("Relative parent traversal is forbidden in path: " + raw);
-            }
-            if (RESERVED_WINDOWS_NAME.matcher(segment).matches()) {
-                throw new IllegalArgumentException("Reserved Windows device name is forbidden in path: " + segment);
             }
         }
         Path normalized = path.toAbsolutePath().normalize();
@@ -137,6 +135,25 @@ public final class SafeFilesystem {
         if (DRIVE_RELATIVE_PATH.matcher(raw).matches()) {
             throw new IllegalArgumentException("Windows drive-relative paths are forbidden: " + raw);
         }
+        rejectReservedWindowsSegments(raw);
+    }
+
+    private static void rejectReservedWindowsSegments(String raw) {
+        int start = 0;
+        int len = raw.length();
+        while (start < len) {
+            int sep = start;
+            while (sep < len && raw.charAt(sep) != '\\' && raw.charAt(sep) != '/') {
+                sep++;
+            }
+            if (sep > start) {
+                String segment = raw.substring(start, sep);
+                if (RESERVED_WINDOWS_NAME.matcher(segment).matches()) {
+                    throw new IllegalArgumentException("Reserved Windows device name is forbidden in path: " + segment);
+                }
+            }
+            start = sep + 1;
+        }
     }
 
     /**
@@ -154,7 +171,7 @@ public final class SafeFilesystem {
         }
         try (FileChannel channel = FileChannel.open(safe, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             if (channel.size() > maxBytes) {
-                throw new IllegalArgumentException("File exceeds maximum allowed size of " + maxBytes + " bytes: " + safe);
+                throw new FileTooLargeException(safe, maxBytes);
             }
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ByteBuffer buffer = ByteBuffer.allocate(Math.min(8192, maxBytes));
@@ -167,11 +184,15 @@ public final class SafeFilesystem {
                 }
                 total += read;
                 if (total > maxBytes) {
-                    throw new IllegalArgumentException("File exceeds maximum allowed size of " + maxBytes + " bytes: " + safe);
+                    throw new FileTooLargeException(safe, maxBytes);
                 }
                 out.write(buffer.array(), 0, read);
             }
-            return out.toString(StandardCharsets.UTF_8);
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(out.toByteArray()))
+                .toString();
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed reading bounded file: " + safe, ex);
         }
@@ -283,7 +304,7 @@ public final class SafeFilesystem {
             Path temp = Files.createTempFile(parent, normalized.getFileName().toString() + ".", ".tmp");
             try {
                 applyOwnerFilePermissions(temp);
-                try (FileChannel ch = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                try (FileChannel ch = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS)) {
                     ByteBuffer buf = ByteBuffer.wrap(bytes);
                     while (buf.hasRemaining()) {
                         ch.write(buf);
@@ -328,6 +349,16 @@ public final class SafeFilesystem {
             return attrs.isRegularFile() && !attrs.isSymbolicLink() && !attrs.isOther();
         } catch (IOException ex) {
             return false;
+        }
+    }
+
+    /** Thrown when a bounded file read exceeds the configured maximum byte limit. */
+    public static final class FileTooLargeException extends IllegalArgumentException {
+
+        private static final long serialVersionUID = 1L;
+
+        public FileTooLargeException(Path path, int maxBytes) {
+            super("File exceeds maximum allowed size of " + maxBytes + " bytes: " + path);
         }
     }
 }

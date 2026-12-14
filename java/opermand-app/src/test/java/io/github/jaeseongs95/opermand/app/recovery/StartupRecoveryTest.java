@@ -13,7 +13,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
-import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -42,7 +41,6 @@ import io.github.jaeseongs95.opermand.domain.operation.Deadline;
 import io.github.jaeseongs95.opermand.domain.operation.DecisionReason;
 import io.github.jaeseongs95.opermand.domain.operation.NewOperation;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
-import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.StartAuthority;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;

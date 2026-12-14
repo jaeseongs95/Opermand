@@ -9,8 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
-import java.util.Locale;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -91,11 +89,43 @@ class OptionsParserAndCommandTest {
             .hasMessageContaining("at least 1");
         assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--unknown-budget=abc"}))
             .isInstanceOf(UsageException.class)
-            .hasMessageContaining("at least 1");
+            .hasMessageContaining("at least 1")
+            .hasCauseInstanceOf(NumberFormatException.class);
+        assertThat(new UsageException("io compare failed", new java.io.IOException("boom")).getCause())
+            .isInstanceOf(java.io.IOException.class);
 
         Path semiTarget = tempDir.resolve("bad;INIT=RUNSCRIPT");
         assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + semiTarget}))
             .isInstanceOf(IllegalArgumentException.class);
+
+        // UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device names must be rejected before OS I/O
+        for (String unsafePath : java.util.List.of(
+            "\\\\127.0.0.1\\nonexistent-share\\data",
+            "//127.0.0.1/nonexistent-share/data",
+            "\\/127.0.0.1/nonexistent-share/data",
+            "/\\127.0.0.1/nonexistent-share/data",
+            "\\\\.\\pipe\\opermand",
+            "C:relative\\path",
+            "NUL",
+            "CON "
+        )) {
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + unsafePath, "--target=" + dst}))
+                .as("--source=%s", unsafePath)
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("local path");
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + unsafePath}))
+                .as("--target=%s", unsafePath)
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("local path");
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--env-file=" + unsafePath, "--env-out=" + envOut}))
+                .as("--env-file=%s", unsafePath)
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("local path");
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--env-file=" + envIn, "--env-out=" + unsafePath}))
+                .as("--env-out=%s", unsafePath)
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("local path");
+        }
     }
 
     @Test
@@ -127,6 +157,18 @@ class OptionsParserAndCommandTest {
         assertThat(exit2).isEqualTo(1);
         assertThat(Files.exists(envOut)).isFalse();
         assertThat(buf2.toString(StandardCharsets.UTF_8)).contains("not written");
+
+        // Two distinct existing files pass sameFile check, whereas same existing file via unnormalized alias fails
+        Path existingOut = tempDir.resolve("existing-out.env");
+        Files.writeString(existingOut, "BRIDGE_MCP_PORT=39124\n", StandardCharsets.UTF_8);
+        MigrateOptions distinctExisting = new OptionsParser().parse(new String[] {
+            "--source=" + srcWithOps,
+            "--target=" + tempDir.resolve("t-distinct"),
+            "--env-file=" + envIn,
+            "--env-out=" + existingOut
+        });
+        assertThat(distinctExisting.envFile()).isEqualTo(envIn.toAbsolutePath());
+        assertThat(distinctExisting.envOut()).isEqualTo(existingOut.toAbsolutePath());
     }
 
     @Test
@@ -149,16 +191,6 @@ class OptionsParserAndCommandTest {
     }
 
     private static Path createDirectoryLink(Path link, Path target) throws Exception {
-        if (System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win")) {
-            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-                .redirectErrorStream(true)
-                .start();
-            String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-            assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
-        } else {
-            Files.createSymbolicLink(link, target);
-        }
-        return link;
+        return io.github.jaeseongs95.opermand.migrate.TestMigrateFsLinks.createDirectoryLink(link, target);
     }
 }

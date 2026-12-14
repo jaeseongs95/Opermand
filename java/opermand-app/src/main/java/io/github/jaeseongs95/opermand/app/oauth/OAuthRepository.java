@@ -94,8 +94,18 @@ public interface OAuthRepository {
     /** Consumes every live pending consent as denied ("clear pending consents"). */
     int denyAllPendingHandoffs(Instant now, String deniedBy);
 
+    /** Consumes every live pending consent for one client as denied (e.g. when revoking the client). */
+    default int denyPendingHandoffsByClient(OAuthClientId clientId, Instant now, String deniedBy) {
+        return 0;
+    }
+
     /** Marks every unconsumed issued authorization code as consumed so it cannot be exchanged for tokens. */
     default int invalidateAllUnconsumedAuthCodes(Instant now) {
+        return 0;
+    }
+
+    /** Marks every unconsumed issued authorization code for one client as consumed so it cannot be exchanged for tokens. */
+    default int invalidateUnconsumedAuthCodesByClient(OAuthClientId clientId, Instant now) {
         return 0;
     }
 

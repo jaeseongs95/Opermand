@@ -41,8 +41,7 @@ final class OutcomeReader {
     /** The outcome of a result that has an execution; {@code legacyState} gives the reason when the execution does not say it. */
     ExecutionOutcome read(JsonObject result, String legacyState) {
         JsonObject execution = result.object("execution");
-        ExecutionReason reason = execution.has("reason") ? parse(ExecutionReason.class, execution.string("reason"), "execution.reason")
-            : "cancelled".equals(legacyState) ? ExecutionReason.CANCEL : ExecutionReason.EXIT;
+        ExecutionReason reason = reasonOf(execution, legacyState);
         RemoteState remote = execution.has("remoteState") ? parse(RemoteState.class, execution.string("remoteState"), "execution.remoteState") : RemoteState.UNKNOWN;
         ExitStatus exit = exitOf(execution);
         SignalDelivery delivery = execution.has("signalDelivery") ? parse(SignalDelivery.class, execution.string("signalDelivery"), "execution.signalDelivery")
@@ -50,8 +49,7 @@ final class OutcomeReader {
         CleanupState cleanup = Boolean.TRUE.equals(execution.bool("cleanupComplete")) ? CleanupState.COMPLETE : CleanupState.INCOMPLETE;
         Reconciliation reconciliation = Boolean.TRUE.equals(execution.bool("requiresReconciliation")) ? Reconciliation.REQUIRED : Reconciliation.NOT_REQUIRED;
         OutputState output = execution.has("outputState") ? parse(OutputState.class, execution.string("outputState"), "execution.outputState") : OutputState.NOT_REPORTED;
-        Boolean captureFailed = execution.bool("captureFailed");
-        CaptureState capture = captureFailed == null ? CaptureState.NOT_REPORTED : captureFailed ? CaptureState.FAILED : CaptureState.OK;
+        CaptureState capture = captureOf(execution.bool("captureFailed"));
         Long timeout = execution.integer("timeoutMs");
         TimeoutMs limit = timeout != null && timeout >= 1 ? new TimeoutMs.After(timeout) : new TimeoutMs.None();
         ResultFlag flag = Boolean.TRUE.equals(result.bool("failed")) ? ResultFlag.FAILED : ResultFlag.OK;
@@ -86,6 +84,20 @@ final class OutcomeReader {
         DispatchReason reason = parse(DispatchReason.class, decision.string("dispatchFailureReason"), "decision.dispatchFailureReason");
         DispatchStage stage = parse(DispatchStage.class, decision.string("dispatchFailureStage"), "decision.dispatchFailureStage");
         return stage.accepts(reason) ? DispatchFailure.refused(reason, stage) : new DispatchFailure.Unclassified();
+    }
+
+    private ExecutionReason reasonOf(JsonObject execution, String legacyState) {
+        if (execution.has("reason")) {
+            return parse(ExecutionReason.class, execution.string("reason"), "execution.reason");
+        }
+        return "cancelled".equals(legacyState) ? ExecutionReason.CANCEL : ExecutionReason.EXIT;
+    }
+
+    private static CaptureState captureOf(Boolean captureFailed) {
+        if (captureFailed == null) {
+            return CaptureState.NOT_REPORTED;
+        }
+        return captureFailed ? CaptureState.FAILED : CaptureState.OK;
     }
 
     private ExitStatus exitOf(JsonObject execution) {
@@ -131,7 +143,7 @@ final class OutcomeReader {
         try {
             return Enum.valueOf(type, text.toUpperCase(Locale.ROOT));
         } catch (IllegalArgumentException e) {
-            throw new RowRejectedException(field + " is \"" + text + "\", which 3.0 does not know");
+            throw new RowRejectedException(field + " is \"" + text + "\", which 3.0 does not know", e);
         }
     }
 }

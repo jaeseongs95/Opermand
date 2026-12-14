@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.web.security;
 
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -374,6 +376,27 @@ class OAuthWebSecurityTest {
         }
         assertThat(lastStatus).isEqualTo(429);
         assertThat(lastRes.getHeader("Retry-After")).isNotBlank();
+
+        // 6. Malformed JSON-null JWT header/payload -> 401 invalid_token (never 500) and recorded by LoginThrottle up to 429
+        int nullJwtStatus = 0;
+        MockHttpServletResponse nullJwtRes = null;
+        for (int attempt = 0; attempt < 10; attempt++) {
+            MockHttpServletRequest nullJwtReq = new MockHttpServletRequest("POST", "/mcp");
+            nullJwtReq.setServletPath("/mcp");
+            nullJwtReq.setRemoteAddr("198.51.100.88");
+            nullJwtReq.addHeader("Host", "mcp.example");
+            nullJwtReq.addHeader("Authorization", "Bearer bnVsbA.bnVsbA.AAAA");
+            nullJwtRes = new MockHttpServletResponse();
+            runChain(chain, nullJwtReq, nullJwtRes);
+            nullJwtStatus = nullJwtRes.getStatus();
+            if (nullJwtStatus == 429) {
+                break;
+            }
+            assertThat(nullJwtStatus).isEqualTo(401);
+            assertThat(nullJwtRes.getHeader("WWW-Authenticate")).contains("error=\"invalid_token\"");
+        }
+        assertThat(nullJwtStatus).isEqualTo(429);
+        assertThat(nullJwtRes.getHeader("Retry-After")).isNotBlank();
     }
 
     @Test

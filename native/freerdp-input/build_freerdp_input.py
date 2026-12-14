@@ -55,8 +55,13 @@ def main():
     ap.add_argument('--output', required=True)
     ap.add_argument('--archive', help='Optional exact pinned archive (still hash checked)')
     args = ap.parse_args()
-    if platform.system() != 'Linux':
-        ap.error('Build and protocol tests require the approved Linux TEST/Cloud environment')
+    required_tools = ('cmake', 'ninja', 'cc', 'ldd', 'readelf', 'dpkg-query')
+    missing_tools = [tool for tool in required_tools if shutil.which(tool) is None]
+    if missing_tools:
+        ap.error(
+            'Build and protocol tests require the approved Linux ELF build toolchain '
+            f'(missing: {", ".join(missing_tools)})'
+        )
     out = pathlib.Path(args.output).resolve()
     out.mkdir(parents=True, exist_ok=False)
     overlay = pathlib.Path(__file__).resolve().parent

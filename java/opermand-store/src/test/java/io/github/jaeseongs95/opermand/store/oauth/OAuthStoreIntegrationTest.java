@@ -3,9 +3,12 @@ package io.github.jaeseongs95.opermand.store.oauth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.KeyPairGenerator;
@@ -14,7 +17,9 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
@@ -28,6 +33,7 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.TokenFamilyRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthTokens;
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
+import io.github.jaeseongs95.opermand.app.storage.PrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthAuthCodeId;
@@ -62,48 +68,41 @@ class OAuthStoreIntegrationTest {
         assertThat(generated.keyId()).isEqualTo(keyId);
         assertThat(generated.rawPublicKeyBase64Url()).isNotBlank();
 
-        // Duplicate key generation for the same keyId must fail closed instead of overwriting
+        // Duplicate key generation for the same keyId must fail closed instead of overwriting or leaving temp files
+        String originalContent = Files.readString(keyDir.resolve(keyId.value() + ".ed25519"), StandardCharsets.UTF_8);
         assertThatThrownBy(() -> store.generateAndSaveKey(keyDir, keyId))
             .isInstanceOf(java.io.UncheckedIOException.class);
+        assertThat(Files.readString(keyDir.resolve(keyId.value() + ".ed25519"), StandardCharsets.UTF_8)).isEqualTo(originalContent);
+        try (var list = Files.list(keyDir)) {
+            assertThat(list.map(p -> p.getFileName().toString()).toList()).containsExactly(keyId.value() + ".ed25519");
+        }
 
         Map<String, LoadedSigningKey> loaded = store.loadAllKeys(keyDir);
         assertThat(loaded).containsKey(keyId.value());
         assertThat(loaded.get(keyId.value()).rawPublicKeyBase64Url()).isEqualTo(generated.rawPublicKeyBase64Url());
 
-        // Symlinked key file (or NTFS junction on unprivileged Windows) must be refused on load
-        Path targetFile = Files.writeString(tempDir.resolve("outside.ed25519"), "dummy");
-        Path linkFile = keyDir.resolve("ok_symlink_key.ed25519");
-        boolean fileSymlinkCreated = false;
-        try {
-            Files.createSymbolicLink(linkFile, targetFile);
-            fileSymlinkCreated = true;
-        } catch (java.nio.file.FileSystemException | UnsupportedOperationException ignoredOnUnprivilegedWindows) {
-            // Unprivileged Windows without Developer Mode blocks file symlinks; verify NTFS junction rejection below instead.
+        // Valid 2-line Ed25519 key padded to exact 16,384-byte limit loads cleanly; 16,385 bytes must fail on size bound
+        Path boundaryDir = tempDir.resolve("size-boundary-keys");
+        store.ensureSafeDirectory(boundaryDir);
+        String validTwoLines = originalContent.trim() + "\n";
+        int exactPad = 16_384 - validTwoLines.getBytes(StandardCharsets.UTF_8).length;
+        Path exactLimitKey = boundaryDir.resolve("ok_exact_limit.ed25519");
+        try (var ch = privateStorages.open(exactLimitKey, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ch.write(ByteBuffer.wrap((" ".repeat(exactPad) + validTwoLines).getBytes(StandardCharsets.UTF_8)));
         }
-        if (fileSymlinkCreated) {
-            try {
-                assertThatThrownBy(() -> store.loadAllKeys(keyDir))
-                    .isInstanceOf(UnsafeStorageException.class);
-            } finally {
-                Files.deleteIfExists(linkFile);
-            }
-        } else {
-            Path junctionTarget = Files.createDirectory(tempDir.resolve("junction-target"));
-            Path junctionDir = tempDir.resolve("oauth-junction-keys");
-            Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), junctionTarget.toString())
-                .redirectErrorStream(true)
-                .start();
-            String mklinkOut = new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            assertThat(mklink.waitFor()).as("mklink /J output: %s", mklinkOut).isZero();
-            try {
-                assertThatThrownBy(() -> store.loadAllKeys(junctionDir))
-                    .isInstanceOf(UnsafeStorageException.class);
-            } finally {
-                Files.deleteIfExists(junctionDir);
-            }
-        }
+        assertThat(store.loadAllKeys(boundaryDir)).containsOnlyKeys("ok_exact_limit");
+        Files.deleteIfExists(exactLimitKey);
 
-        // Corrupted key file formats (empty, oversized >4096B, missing newline, 3 lines, CRLF blank lines, invalid Base64, non-Ed25519 PKCS#8) must be refused
+        Path overLimitKey = boundaryDir.resolve("ok_over_limit.ed25519");
+        try (var ch = privateStorages.open(overLimitKey, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ch.write(ByteBuffer.wrap((" ".repeat(exactPad + 1) + validTwoLines).getBytes(StandardCharsets.UTF_8)));
+        }
+        assertThatThrownBy(() -> store.loadAllKeys(boundaryDir))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("size");
+        Files.deleteIfExists(overLimitKey);
+
+        // Corrupted key file formats (empty, missing newline, 3 lines, CRLF blank lines, invalid Base64, non-Ed25519 PKCS#8) must be refused
         var rsaPair = KeyPairGenerator.getInstance("RSA").generateKeyPair();
         String rsaLines = Base64.getEncoder().encodeToString(rsaPair.getPrivate().getEncoded()) + "\r\n"
             + Base64.getEncoder().encodeToString(rsaPair.getPublic().getEncoded()) + "\r\n";
@@ -111,7 +110,6 @@ class OAuthStoreIntegrationTest {
         Path badKey = keyDir.resolve("ok_bad_fmt.ed25519");
         for (String badContent : List.of(
             "",
-            "x".repeat(5000),
             "singlelineonly",
             "line1\nline2\nline3",
             " \t\r\nline2",
@@ -127,6 +125,38 @@ class OAuthStoreIntegrationTest {
             assertThatThrownBy(() -> store.loadAllKeys(keyDir)).isInstanceOf(UnsafeStorageException.class);
         }
         Files.deleteIfExists(badKey);
+
+        // Failure during post-write verification must not leave orphan .ed25519 or temp files behind
+        Path orphanDir = tempDir.resolve("orphan-check-keys");
+        store.ensureSafeDirectory(orphanDir);
+        AtomicBoolean failOnFileCheck = new AtomicBoolean(true);
+        java.nio.file.FileStore orphanFileStore = Files.getFileStore(orphanDir);
+        PrivateStorage delegate = List.of(new PosixPrivateStorage(), new AclPrivateStorage()).stream()
+            .filter(s -> s.supports(orphanFileStore))
+            .findFirst()
+            .orElseThrow();
+        PrivateStorages failingStorages = new PrivateStorages(List.of(new PrivateStorage() {
+            @Override public boolean supports(java.nio.file.FileStore fs) { return delegate.supports(fs); }
+            @Override public void createFolder(Path dir) throws IOException { delegate.createFolder(dir); }
+            @Override public FileChannel open(Path file, Set<? extends OpenOption> options) throws IOException {
+                return delegate.open(file, options);
+            }
+            @Override public void verifyOwnerOnly(Path file) throws IOException {
+                if (failOnFileCheck.get()) {
+                    throw new UnsafeStorageException(file.toString(), "simulated permission check failure");
+                }
+                delegate.verifyOwnerOnly(file);
+            }
+            @Override public void verifyOwnerOnlyDirectory(Path dir) throws IOException {
+                delegate.verifyOwnerOnlyDirectory(dir);
+            }
+        }));
+        FileOAuthSigningKeyStore failingStore = new FileOAuthSigningKeyStore(failingStorages);
+        assertThatThrownBy(() -> failingStore.generateAndSaveKey(orphanDir, new OAuthKeyId("ok_orphan_1")))
+            .isInstanceOf(UnsafeStorageException.class);
+        try (var list = Files.list(orphanDir)) {
+            assertThat(list.toList()).isEmpty();
+        }
 
         // Raw Ed25519 X.509 SPKI extractor boundary checks (null, wrong length, wrong ASN.1 header)
         assertThatThrownBy(() -> FileOAuthSigningKeyStore.extractRawEd25519PublicKeyBase64Url(null))
@@ -406,6 +436,12 @@ class OAuthStoreIntegrationTest {
             .as("a denied consent is not use, an issued code is")
             .containsExactly(dcrDenied.value());
 
+        // Exact-millisecond boundary (handoff_expires_at == now) is also denied, while strictly expired rows stay excluded
+        String exactBoundaryHash = OAuthTokens.sha256Hex("control-exact-boundary");
+        repository.insertHandoff(handoff(exactBoundaryHash, dcrDenied, t0.minusSeconds(60), t0));
+        assertThat(repository.denyAllPendingHandoffs(t0, "owner")).isEqualTo(1);
+        assertThat(repository.findAuthCodeByHandoffHash(exactBoundaryHash).orElseThrow().handedOffAt()).isEqualTo(t0);
+
         OAuthFamilyId live1 = OAuthFamilyId.random();
         OAuthFamilyId live2 = OAuthFamilyId.random();
         OAuthFamilyId already = OAuthFamilyId.random();
@@ -420,6 +456,63 @@ class OAuthStoreIntegrationTest {
         assertThat(repository.listActiveTokenFamilies(t1)).isEmpty();
         assertThat(repository.findTokenFamily(live1).orElseThrow().revocationReason()).isEqualTo(OAuthRevocationReason.OWNER_REVOKED);
         assertThat(repository.findTokenFamily(already).orElseThrow().revocationReason()).isEqualTo(OAuthRevocationReason.CLIENT_REVOKED);
+    }
+
+    @Test
+    void perClientRevocationSweepsHandoffsAndAuthCodesAndDbQueriesRejectRevokedClients() {
+        Instant t0 = Instant.parse("2026-12-12T11:00:00Z");
+        Instant t1 = t0.plusSeconds(60);
+        Instant t2 = t0.plusSeconds(3600);
+        OAuthClientId targetClient = new OAuthClientId("oc_client_rev_target");
+        OAuthClientId siblingClient = new OAuthClientId("oc_client_rev_sibling");
+        for (OAuthClientId id : List.of(targetClient, siblingClient)) {
+            repository.insertClient(new ClientRow(
+                id, null, "Client " + id.value(), List.of("http://127.0.0.1/cb"), OAuthRegistrationKind.MANUAL,
+                OAuthClientAuthMethod.NONE, t0, "owner", null, null, null
+            ));
+        }
+        String targetPendingHash = OAuthTokens.sha256Hex("target-pending");
+        String targetBoundaryHash = OAuthTokens.sha256Hex("target-boundary");
+        String targetIssuedHandoff = OAuthTokens.sha256Hex("target-issued-handoff");
+        String targetCodeHash = OAuthTokens.sha256Hex("target-code");
+        String siblingPendingHash = OAuthTokens.sha256Hex("sibling-pending");
+        String siblingIssuedHandoff = OAuthTokens.sha256Hex("sibling-issued-handoff");
+        String siblingCodeHash = OAuthTokens.sha256Hex("sibling-code");
+
+        AuthCodeRow targetPending = handoff(targetPendingHash, targetClient, t0, t1);
+        AuthCodeRow targetBoundary = handoff(targetBoundaryHash, targetClient, t0.minusSeconds(60), t0);
+        AuthCodeRow targetIssued = handoff(targetIssuedHandoff, targetClient, t0, t1);
+        AuthCodeRow siblingPending = handoff(siblingPendingHash, siblingClient, t0, t1);
+        AuthCodeRow siblingIssued = handoff(siblingIssuedHandoff, siblingClient, t0, t1);
+        repository.insertHandoff(targetPending);
+        repository.insertHandoff(targetBoundary);
+        repository.insertHandoff(targetIssued);
+        repository.insertHandoff(siblingPending);
+        repository.insertHandoff(siblingIssued);
+        assertThat(repository.consumeHandoffAndIssueCode(targetIssuedHandoff, t0, targetCodeHash, "oauth:u1", "owner", t1)).isEqualTo(1);
+        assertThat(repository.consumeHandoffAndIssueCode(siblingIssuedHandoff, t0, siblingCodeHash, "oauth:u1", "owner", t1)).isEqualTo(1);
+
+        assertThat(repository.denyPendingHandoffsByClient(targetClient, t0, "owner")).isEqualTo(2);
+        assertThat(repository.invalidateUnconsumedAuthCodesByClient(targetClient, t0)).isEqualTo(1);
+        assertThat(repository.existsUnconsumedHandoff(siblingPendingHash, t0)).isTrue();
+        assertThat(repository.findAuthCodeByCodeHash(siblingCodeHash).orElseThrow().consumedAt()).isNull();
+
+        // Even if a family or handoff/code existed before revocation, revoking the client disables all DB-layer operations for that client
+        OAuthFamilyId siblingFamily = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(
+            siblingFamily, siblingClient, "oauth:u1", "https://mcp.example/mcp", "mcp:tools offline_access",
+            "owner", t0, null, t2, null, null, null
+        ));
+        String siblingRtHash = OAuthTokens.sha256Hex("sibling-rt");
+        repository.insertRefreshToken(new RefreshTokenRow(siblingRtHash, siblingFamily, t0, null));
+        assertThat(repository.isTokenFamilyActive(siblingFamily, t0)).isTrue();
+        assertThat(repository.revokeClient(siblingClient, t0, "owner")).isEqualTo(1);
+        assertThat(repository.consumeHandoffAndIssueCode(siblingPendingHash, t0, OAuthTokens.sha256Hex("blocked-code"), "oauth:u1", "owner", t1)).isZero();
+        assertThat(repository.consumeAuthCode(siblingIssued.id(), t0, OAuthFamilyId.random())).isZero();
+        assertThat(repository.isTokenFamilyActive(siblingFamily, t0)).isFalse();
+        assertThat(repository.listActiveTokenFamilies(t0)).extracting(TokenFamilyRow::familyId).doesNotContain(siblingFamily);
+        assertThat(repository.updateTokenFamilyRefreshed(siblingFamily, t0, t2)).isZero();
+        assertThat(repository.rotateRefreshTokenIfActive(siblingRtHash, t0)).isZero();
     }
 
     private static AuthCodeRow handoff(String handoffHash, OAuthClientId clientId, Instant issuedAt, Instant expiresAt) {
@@ -443,7 +536,11 @@ class OAuthStoreIntegrationTest {
             "\\/evil.example/share/keys",
             "/\\evil.example/share/keys",
             "\\\\?\\C:\\keys",
-            "\\\\.\\NUL"
+            "\\\\.\\NUL",
+            "NUL",
+            "CON ",
+            "AUX.txt",
+            "C:relative-oauth-keys"
         )) {
             Path syntheticUncPath = (Path) java.lang.reflect.Proxy.newProxyInstance(
                 Path.class.getClassLoader(),
@@ -452,15 +549,28 @@ class OAuthStoreIntegrationTest {
                     if ("toString".equals(method.getName())) {
                         return forbiddenRaw;
                     }
-                    return method.invoke(tempDir, args);
+                    if ("getRoot".equals(method.getName())) {
+                        return null;
+                    }
+                    throw new AssertionError("Forbidden path reached Path." + method.getName() + "() without pre-I/O lexical rejection: " + forbiddenRaw);
                 }
             );
             assertThatThrownBy(() -> store.ensureSafeDirectory(syntheticUncPath))
-                .as("ensureSafeDirectory must refuse %s", forbiddenRaw)
-                .isInstanceOf(UnsafeStorageException.class);
+                .as("ensureSafeDirectory must refuse %s before OS I/O", forbiddenRaw)
+                .isInstanceOf(UnsafeStorageException.class)
+                .hasMessageContaining("UNC network share");
+            assertThatThrownBy(() -> store.loadAllKeys(syntheticUncPath))
+                .as("loadAllKeys must refuse %s before OS I/O", forbiddenRaw)
+                .isInstanceOf(UnsafeStorageException.class)
+                .hasMessageContaining("UNC network share");
+            assertThatThrownBy(() -> store.generateAndSaveKey(syntheticUncPath, keyId))
+                .as("generateAndSaveKey must refuse %s before OS I/O", forbiddenRaw)
+                .isInstanceOf(UnsafeStorageException.class)
+                .hasMessageContaining("UNC network share");
             assertThatThrownBy(() -> store.deleteKeyFileIfExists(syntheticUncPath, keyId))
-                .as("deleteKeyFileIfExists must refuse %s", forbiddenRaw)
-                .isInstanceOf(UnsafeStorageException.class);
+                .as("deleteKeyFileIfExists must refuse %s before OS I/O", forbiddenRaw)
+                .isInstanceOf(UnsafeStorageException.class)
+                .hasMessageContaining("UNC network share");
         }
 
         // File formatting edge cases: non-.key ignored, CRLF + leading/trailing whitespace accepted, 0-byte / 3-line / blank line0 rejected
@@ -494,34 +604,140 @@ class OAuthStoreIntegrationTest {
         assertThatThrownBy(() -> store.loadAllKeys(threeLineDir))
             .isInstanceOf(UnsafeStorageException.class);
 
-        // Symlinked directory and symlinked .key file rejected when OS permits creating symlinks
+        // Existing target .ed25519 refuses overwrite and leaves existing key intact with zero stray temp files
+        Path existingDir = tempDir.resolve("existing-target-key");
+        var originalKey = store.generateAndSaveKey(existingDir, new OAuthKeyId("ok_dup_1"));
+        assertThatThrownBy(() -> store.generateAndSaveKey(existingDir, new OAuthKeyId("ok_dup_1")))
+            .isInstanceOf(java.io.UncheckedIOException.class)
+            .hasCauseInstanceOf(java.nio.file.FileAlreadyExistsException.class);
+        try (var list = Files.list(existingDir)) {
+            assertThat(list.map(p -> p.getFileName().toString()).toList()).containsExactly("ok_dup_1.ed25519");
+        }
+        assertThat(store.loadAllKeys(existingDir).get("ok_dup_1").rawPublicKeyBase64Url())
+            .isEqualTo(originalKey.rawPublicKeyBase64Url());
+
+        // Post-move verifyOwnerOnly failure removes moved target .ed25519 so zero orphan files remain
+        Path postMoveFailDir = tempDir.resolve("post-move-fail-keys");
+        var postMoveFailingStorages = new PrivateStorages(List.of(new io.github.jaeseongs95.opermand.app.storage.PrivateStorage() {
+            private final PrivateStorages delegate = privateStorages;
+            @Override public boolean supports(java.nio.file.FileStore fileStore) { return true; }
+            @Override public void createFolder(Path dir) throws java.io.IOException { delegate.createFolder(dir); }
+            @Override public java.nio.channels.FileChannel open(Path file, Set<? extends java.nio.file.OpenOption> opts) throws java.io.IOException {
+                return delegate.open(file, opts);
+            }
+            @Override public void verifyOwnerOnly(Path file) throws java.io.IOException {
+                if (file.getFileName().toString().endsWith(".ed25519")) {
+                    throw new UnsafeStorageException(file.toString(), "simulated post-move ACL verification failure");
+                }
+                delegate.requireOwnerOnlyFile(file);
+            }
+            @Override public void verifyOwnerOnlyDirectory(Path dir) throws java.io.IOException {
+                delegate.requireOwnerOnlyDirectory(dir);
+            }
+        }));
+        FileOAuthSigningKeyStore postMoveFailStore = new FileOAuthSigningKeyStore(postMoveFailingStorages);
+        assertThatThrownBy(() -> postMoveFailStore.generateAndSaveKey(postMoveFailDir, new OAuthKeyId("ok_post_fail_1")))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("post-move");
+        try (var list = Files.list(postMoveFailDir)) {
+            assertThat(list.toList()).isEmpty();
+        }
+
+        // PrivateFileVault.isUncOrDevicePath(Path) lexical boundary checks
+        assertThat(io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.isUncOrDevicePath(Path.of("\\\\server\\share\\file.env"))).isTrue();
+        assertThat(io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.isUncOrDevicePath(tempDir.resolve("CON.txt"))).isTrue();
+        assertThat(io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.isUncOrDevicePath(tempDir.resolve("safe-key.ed25519"))).isFalse();
+    }
+
+    @Test
+    @Tag("fs-links")
+    void fileSigningKeyStoreRejectsSymlinkedDirectoriesAndKeyFiles(@TempDir Path tempDir) throws Exception {
+        PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        FileOAuthSigningKeyStore store = new FileOAuthSigningKeyStore(privateStorages);
+        OAuthKeyId keyId = new OAuthKeyId("ok_sym_check_1");
+
         Path realTargetDir = tempDir.resolve("real-target");
         store.ensureSafeDirectory(realTargetDir);
-        Path symlinkDir = tempDir.resolve("symlink-keys");
-        boolean symlinkSupported = false;
-        try {
-            Files.createSymbolicLink(symlinkDir, realTargetDir);
-            symlinkSupported = true;
-        } catch (java.nio.file.FileSystemException | UnsupportedOperationException ignored) {
-            // Unprivileged Windows without Developer Mode denies symlink creation with EPERM
-        }
-        if (symlinkSupported) {
-            assertThatThrownBy(() -> store.ensureSafeDirectory(symlinkDir))
-                .isInstanceOf(UnsafeStorageException.class)
-                .hasMessageContaining("link");
-            assertThatThrownBy(() -> store.deleteKeyFileIfExists(symlinkDir, keyId))
-                .isInstanceOf(UnsafeStorageException.class)
-                .hasMessageContaining("link");
+        store.generateAndSaveKey(realTargetDir, keyId);
+        Path validFile = realTargetDir.resolve(keyId.value() + ".ed25519");
 
-            Path linkFileDir = tempDir.resolve("link-file-dir");
-            store.ensureSafeDirectory(linkFileDir);
-            Files.createSymbolicLink(linkFileDir.resolve("ok_linked.ed25519"), validFile);
-            assertThatThrownBy(() -> store.loadAllKeys(linkFileDir))
-                .isInstanceOf(UnsafeStorageException.class)
-                .hasMessageContaining("link");
-            assertThatThrownBy(() -> store.deleteKeyFileIfExists(linkFileDir, new OAuthKeyId("ok_linked")))
-                .isInstanceOf(UnsafeStorageException.class)
-                .hasMessageContaining("link");
+        Path symlinkDir = tempDir.resolve("symlink-keys");
+        Files.createSymbolicLink(symlinkDir, realTargetDir);
+        assertThatThrownBy(() -> store.ensureSafeDirectory(symlinkDir))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("link");
+        assertThatThrownBy(() -> store.loadAllKeys(symlinkDir))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("link");
+        assertThatThrownBy(() -> store.generateAndSaveKey(symlinkDir, new OAuthKeyId("ok_sym_new")))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("link");
+        assertThatThrownBy(() -> store.deleteKeyFileIfExists(symlinkDir, keyId))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("link");
+
+        Path linkFileDir = tempDir.resolve("link-file-dir");
+        store.ensureSafeDirectory(linkFileDir);
+        Files.createSymbolicLink(linkFileDir.resolve("ok_linked.ed25519"), validFile);
+        assertThatThrownBy(() -> store.loadAllKeys(linkFileDir))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("link");
+        assertThatThrownBy(() -> store.deleteKeyFileIfExists(linkFileDir, new OAuthKeyId("ok_linked")))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("link");
+    }
+
+    @Test
+    @Tag("windows-only")
+    void fileSigningKeyStoreRejectsWindowsNtfsJunctionsAcrossAllEntryPoints(@TempDir Path tempDir) throws Exception {
+        PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        FileOAuthSigningKeyStore store = new FileOAuthSigningKeyStore(privateStorages);
+        OAuthKeyId keyId = new OAuthKeyId("ok_junc_check_1");
+
+        Path junctionTarget = tempDir.resolve("junction-target");
+        store.ensureSafeDirectory(junctionTarget);
+        store.generateAndSaveKey(junctionTarget, keyId);
+        Path nestedSub = Files.createDirectory(junctionTarget.resolve("nested"));
+
+        Path junctionDir = tempDir.resolve("oauth-junction-keys");
+        Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), junctionTarget.toString())
+            .redirectErrorStream(true)
+            .start();
+        String mklinkOut = new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
+        assertThat(mklink.waitFor()).as("mklink /J output: %s", mklinkOut).isZero();
+        try {
+            assertThat(Files.isDirectory(nestedSub)).isTrue();
+            for (Path candidate : List.of(junctionDir, junctionDir.resolve("nested"))) {
+                assertThatThrownBy(() -> store.ensureSafeDirectory(candidate))
+                    .isInstanceOf(UnsafeStorageException.class);
+                assertThatThrownBy(() -> store.loadAllKeys(candidate))
+                    .isInstanceOf(UnsafeStorageException.class);
+                assertThatThrownBy(() -> store.generateAndSaveKey(candidate, new OAuthKeyId("ok_junc_new")))
+                    .isInstanceOf(UnsafeStorageException.class);
+                assertThatThrownBy(() -> store.deleteKeyFileIfExists(candidate, keyId))
+                    .isInstanceOf(UnsafeStorageException.class);
+            }
+        } finally {
+            Files.deleteIfExists(junctionDir);
         }
+    }
+
+    @Test
+    void fileSigningKeyStoreRefusesDuplicateKeyIdAndDeleteQuietlyHandlesNonEmptyDir(@TempDir Path tempDir) throws Exception {
+        PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        FileOAuthSigningKeyStore store = new FileOAuthSigningKeyStore(privateStorages);
+        Path keyDir = tempDir.resolve("dup-keys");
+        store.ensureSafeDirectory(keyDir);
+        OAuthKeyId keyId = new OAuthKeyId("ok_dup_key_0001");
+        store.generateAndSaveKey(keyDir, keyId);
+
+        assertThatThrownBy(() -> store.generateAndSaveKey(keyDir, keyId))
+            .isInstanceOf(java.io.UncheckedIOException.class)
+            .hasCauseInstanceOf(java.nio.file.FileAlreadyExistsException.class);
+
+        Path nonEmptyDir = Files.createDirectories(tempDir.resolve("non-empty-tmp"));
+        Files.writeString(nonEmptyDir.resolve("child"), "keep", StandardCharsets.UTF_8);
+        FileOAuthSigningKeyStore.deleteQuietly(nonEmptyDir);
+        assertThat(Files.isDirectory(nonEmptyDir)).isTrue();
     }
 }

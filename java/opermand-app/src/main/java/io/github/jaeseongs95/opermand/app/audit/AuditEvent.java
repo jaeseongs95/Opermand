@@ -41,4 +41,25 @@ public record AuditEvent(AuditAction action, AuditSubject subject, AuditActorKin
         }
         throw new IllegalStateException("AuditEvent " + action + " has subject kind " + subject.kind() + ", not OPERATION");
     }
+
+    /** Bounds {@code note} to {@link #MAX_NOTE_CHARS} UTF-16 code units without splitting a surrogate pair. */
+    public static String truncateNote(String note) {
+        return truncateNote(note, MAX_NOTE_CHARS);
+    }
+
+    /** Bounds {@code note} to {@code maxChars} UTF-16 code units without splitting a surrogate pair. */
+    public static String truncateNote(String note, int maxChars) {
+        Objects.requireNonNull(note, "note");
+        if (maxChars < 0) {
+            throw new IllegalArgumentException("maxChars must not be negative");
+        }
+        if (note.length() <= maxChars) {
+            return note;
+        }
+        int end = maxChars;
+        if (end > 0 && Character.isHighSurrogate(note.charAt(end - 1))) {
+            end--;
+        }
+        return note.substring(0, end);
+    }
 }

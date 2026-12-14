@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Opermand 3.0.0 Java 25 production container image
+# Opermand Java 25 production container image
 FROM eclipse-temurin:25-jdk-jammy@sha256:43d6f1775a0660b561c1c42edfdf8538a89672a040961acb3730c3ccc53c53de AS build
 WORKDIR /src
 COPY java /src/java

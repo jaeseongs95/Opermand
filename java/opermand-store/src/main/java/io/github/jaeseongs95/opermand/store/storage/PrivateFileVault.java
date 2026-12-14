@@ -152,10 +152,24 @@ public final class PrivateFileVault {
         return RESERVED_WINDOWS_DEVICES.contains(trimmed);
     }
 
+    /** Returns {@code true} when {@code path} or its root represents an unsafe UNC, Win32 device, drive-relative, or reserved device path. */
+    public static boolean isUncOrDevicePath(Path path) {
+        Objects.requireNonNull(path, "path");
+        if (isUncOrDevicePath(path.toString())) {
+            return true;
+        }
+        Path root = path.getRoot();
+        return root != null && isUncOrDevicePath(root.toString());
+    }
+
     /** Rejects UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device raw path strings before {@link Path#of} or OS I/O. */
     public static void requireLocalPath(String rawPath) {
         if (isUncOrDevicePath(rawPath)) {
-            throw new UnsafeStorageException(rawPath.trim(), "UNC network share, Win32 device, drive-relative, or reserved device path is not permitted");
+            throw new UnsafeStorageException(
+                rawPath.trim(),
+                UnsafeStorageException.Reason.UNSAFE_PATH,
+                "UNC network share, Win32 device, drive-relative, or reserved device path is not permitted"
+            );
         }
     }
 
@@ -182,7 +196,7 @@ public final class PrivateFileVault {
                 break;
             }
             if (attrs.isSymbolicLink() || attrs.isOther()) {
-                throw new UnsafeStorageException(cursor.toString(), "symbolic link or NTFS junction is not permitted");
+                throw new UnsafeStorageException(cursor.toString(), UnsafeStorageException.Reason.LINK_OR_REPARSE, "symbolic link or NTFS junction is not permitted");
             }
         }
     }
@@ -200,7 +214,7 @@ public final class PrivateFileVault {
         requireNoLinkOrReparseInChain(path);
         BasicFileAttributes attrs = Files.readAttributes(Objects.requireNonNull(path, "path"), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (attrs.isSymbolicLink() || attrs.isOther()) {
-            throw new UnsafeStorageException(path.toString(), "symbolic link or NTFS junction is not permitted");
+            throw new UnsafeStorageException(path.toString(), UnsafeStorageException.Reason.LINK_OR_REPARSE, "symbolic link or NTFS junction is not permitted");
         }
         return attrs;
     }
@@ -213,7 +227,7 @@ public final class PrivateFileVault {
         }
         BasicFileAttributes attrs = requireNotLinkOrReparse(directory);
         if (!attrs.isDirectory()) {
-            throw new UnsafeStorageException(directory.toString(), "not a directory");
+            throw new UnsafeStorageException(directory.toString(), UnsafeStorageException.Reason.NOT_DIRECTORY, "not a directory");
         }
     }
 
@@ -221,21 +235,21 @@ public final class PrivateFileVault {
     public void requireRegularNonLink(Path file) throws IOException {
         requireNoLinkOrReparseInChain(file);
         if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
-            throw new UnsafeStorageException(file.toString(), "not a regular file");
+            throw new UnsafeStorageException(file.toString(), UnsafeStorageException.Reason.NOT_REGULAR_FILE, "not a regular file");
         }
         BasicFileAttributes attrs = requireNotLinkOrReparse(file);
         if (!attrs.isRegularFile()) {
-            throw new UnsafeStorageException(file.toString(), "not a regular file");
+            throw new UnsafeStorageException(file.toString(), UnsafeStorageException.Reason.NOT_REGULAR_FILE, "not a regular file");
         }
     }
 
     /** Reads a regular non-link file up to {@code maxBytes} bytes without following symlinks or NTFS junctions. */
     public byte[] readBoundedRegularFile(Path file, int maxBytes) throws IOException {
         requireRegularNonLink(file);
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             long size = channel.size();
             if (size > maxBytes) {
-                throw new IOException("File exceeds maximum allowed size (" + size + " > " + maxBytes + "): " + file.getFileName());
+                throw new BoundedFileTooLargeException(size, maxBytes, String.valueOf(file.getFileName()));
             }
             int len = (int) size;
             byte[] out = new byte[len];
@@ -289,10 +303,10 @@ public final class PrivateFileVault {
                 attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             }
             if (attrs.isSymbolicLink() || attrs.isOther()) {
-                throw new UnsafeStorageException(cursor.toString(), "symbolic link or NTFS junction is not permitted");
+                throw new UnsafeStorageException(cursor.toString(), UnsafeStorageException.Reason.LINK_OR_REPARSE, "symbolic link or NTFS junction is not permitted");
             }
             if (!attrs.isDirectory()) {
-                throw new UnsafeStorageException(cursor.toString(), "not a directory");
+                throw new UnsafeStorageException(cursor.toString(), UnsafeStorageException.Reason.NOT_DIRECTORY, "not a directory");
             }
         }
         storages.requireFolder(normalized);
@@ -305,7 +319,7 @@ public final class PrivateFileVault {
         try {
             requireRegularNonLink(file);
         } catch (IOException e) {
-            throw new UnsafeStorageException(file.toString(), "not a regular file", e);
+            throw new UnsafeStorageException(file.toString(), UnsafeStorageException.Reason.NOT_REGULAR_FILE, "not a regular file", e);
         }
     }
 
@@ -520,7 +534,7 @@ public final class PrivateFileVault {
 
     private static void defaultDirectorySync(Path directory) throws IOException {
         if (Files.getFileStore(directory).supportsFileAttributeView("posix")) {
-            try (FileChannel folder = FileChannel.open(directory, StandardOpenOption.READ)) {
+            try (FileChannel folder = FileChannel.open(directory, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
                 folder.force(true);
             }
         }

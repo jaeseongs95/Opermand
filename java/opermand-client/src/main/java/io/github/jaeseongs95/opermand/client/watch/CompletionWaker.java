@@ -1,14 +1,16 @@
 package io.github.jaeseongs95.opermand.client.watch;
 
+import java.net.SocketTimeoutException;
+import java.net.http.HttpTimeoutException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
 import org.springframework.core.env.Environment;
@@ -16,6 +18,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
+import io.github.jaeseongs95.opermand.client.autostart.CommandTimeoutException;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 
 /**
@@ -230,11 +233,22 @@ public final class CompletionWaker {
     }
 
     private static WakeResult classifyRuntimeFailure(RuntimeException ex, String prefix) {
-        String msg = ex.getMessage();
-        if (msg != null && msg.toLowerCase(Locale.ROOT).contains("timed out")) {
+        if (hasTimeoutCause(ex)) {
             return WakeResult.unknown(prefix + "_TIMEOUT");
         }
         return WakeResult.unknown(prefix + "_EXEC_FAILED");
+    }
+
+    private static boolean hasTimeoutCause(Throwable ex) {
+        for (Throwable cursor = ex; cursor != null; cursor = cursor.getCause()) {
+            if (cursor instanceof CommandTimeoutException
+                || cursor instanceof HttpTimeoutException
+                || cursor instanceof SocketTimeoutException
+                || cursor instanceof TimeoutException) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String trimToNull(String value) {

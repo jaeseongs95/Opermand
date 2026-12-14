@@ -507,6 +507,7 @@ test('token login preserves ?tab=keys query string on /oauth and redirects /logi
   for (const [startPath, startSearch, expectedPath, expectedSearch] of [
     ['/oauth', '?tab=keys', '/oauth', '?tab=keys'],
     ['/login', '?error=1', '/', ''],
+    ['/unknown', '?tab=x', '/', ''],
   ]) {
     api.invalidateSessionState();
     let authenticated = false;
@@ -805,5 +806,50 @@ test('views.js covers login toggle/error/IME, signed-out navigation, preferences
     assert.ok(recRoot.queryAll(n => n.getAttribute('role') === 'alert').some(a => a.textContent.includes('rec load error')));
   } finally {
     globalThis.localStorage = prevLocalStorage;
+  }
+});
+
+test('visibilitychange session refresh probe logs a warning instead of silently swallowing errors', async () => {
+  api.invalidateSessionState();
+  const prevWarn = console.warn;
+  const origDateNow = Date.now;
+  const warnings = [];
+  console.warn = (...args) => warnings.push(args);
+  let now = 2_000_000;
+  Date.now = () => now;
+  try {
+    let failProbe = false;
+    globalThis.fetch = async url => {
+      if (url === '/api/session') {
+        if (failProbe) throw new Error('transient visibility probe failure');
+        return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'vis-csrf' });
+      }
+      if (url === '/api/source-offer') return jsonResponse({ url: 'https://github.com/jaeseongs95/Opermand' });
+      if (url === '/api/version') return jsonResponse({ currentVersion: '4.5.2', status: 'up_to_date' });
+      if (url === '/api/targets') return jsonResponse({ targets: [] });
+      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 0 });
+      if (url.startsWith('/api/pending')) return jsonResponse([]);
+      if (url === '/api/operations/reconciliation') return jsonResponse({ unknownCount: 0, budget: 32 });
+      return jsonResponse({});
+    };
+
+    globalThis.location.pathname = '/';
+    dispatchWin('pageshow', { persisted: true });
+    await flush(30);
+
+    globalThis.document.hidden = true;
+    dispatchDoc('visibilitychange');
+    now += 60_000;
+    failProbe = true;
+    globalThis.document.hidden = false;
+    dispatchDoc('visibilitychange');
+    await flush(30);
+
+    assert.equal(warnings.length, 1);
+    assert.match(String(warnings[0][0]), /Session refresh probe failed/);
+  } finally {
+    console.warn = prevWarn;
+    Date.now = origDateNow;
+    globalThis.document.hidden = false;
   }
 });

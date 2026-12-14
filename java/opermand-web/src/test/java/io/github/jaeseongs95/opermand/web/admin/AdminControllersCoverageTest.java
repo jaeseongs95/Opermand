@@ -256,7 +256,7 @@ import io.github.jaeseongs95.opermand.web.presentation.AdminExceptionHandler;
 import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
-import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
@@ -773,6 +773,18 @@ class AdminControllersCoverageTest {
         assertThat(verifiedDownloadLookupCalls.get())
             .as("Missing, expired, and overflow download tickets must be rejected before any store/DB lookup")
             .isEqualTo(lookupsBeforePrecheck);
+        String syntacticallyValidTicket = ticketSigner.signDownloadTicket(
+            "a".repeat(48), "0".repeat(64), "a".repeat(32), defTarget.target().id().value(), defTarget.revision().hex(), NOW.plusSeconds(300)
+        );
+        assertThatThrownBy(() -> downloadController.downloadHead("not-a-valid-op-id", "a".repeat(32), syntacticallyValidTicket))
+            .isInstanceOf(io.github.jaeseongs95.opermand.web.presentation.AdminApiException.class)
+            .hasCauseInstanceOf(IllegalArgumentException.class)
+            .satisfies(ex -> {
+                io.github.jaeseongs95.opermand.web.presentation.AdminApiException apiEx =
+                    (io.github.jaeseongs95.opermand.web.presentation.AdminApiException) ex;
+                assertThat(apiEx.status()).isEqualTo(HttpStatus.FORBIDDEN);
+                assertThat(apiEx.code()).isEqualTo("FORBIDDEN");
+            });
         returnUnassignedDownload.set(false);
 
         throwCloseVerified.set(true);
@@ -1362,6 +1374,19 @@ class AdminControllersCoverageTest {
         performAsync(mvc, get("/api/" + mcpScopedOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
         performAsync(mvc, get("/api/operations/by-key?operationKey=op_mcp_agent_0000001").principal(devAuth)).andExpect(status().isOk());
         mvc.perform(get("/api/" + mcpScopedOp.id().value()).principal(devAuth)).andExpect(status().isNotFound());
+        // Device can observe OAuth 2.1 MCP operation metadata via observe=1/by-key/watch, but CANNOT read full AdminOperationView
+        Operation oauthScopedOp = Operation.restore(new OperationSnapshot(
+            new OperationId("c".repeat(48)), new RequestKey("op_oauth_agent_00001"), new OwnerId("oauth:remote-agent"),
+            defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
+            new CommandInput(new CommandText("echo oauth"), new Utf8Text(""), new Utf8Text("")), SHA, NOW,
+            new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW, ApprovalMode.OWNER,
+            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
+            RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
+        ));
+        journal.put(oauthScopedOp);
+        performAsync(mvc, get("/api/" + oauthScopedOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
+        performAsync(mvc, get("/api/operations/by-key?operationKey=op_oauth_agent_00001").principal(devAuth)).andExpect(status().isOk());
+        mvc.perform(get("/api/" + oauthScopedOp.id().value()).principal(devAuth)).andExpect(status().isNotFound());
         // Device CANNOT observe another device's operation
         var otherDev = deviceService.issue("other-cli", "owner");
         Operation otherDevOp = Operation.restore(new OperationSnapshot(
@@ -1389,10 +1414,11 @@ class AdminControllersCoverageTest {
         performAsync(mvc, get("/api/" + devOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
         mvc.perform(get("/api/" + devOp.id().value()).principal(devAuth)).andExpect(status().isOk());
 
-        // POST /api/operations/watch: capability-scoped batch watch (owner/MCP visible, other-device isolated as NOT_FOUND, no-store)
+        // POST /api/operations/watch: capability-scoped batch watch (owner/MCP/OAuth visible, other-device isolated as NOT_FOUND, no-store)
         String watchBody = "{\"items\":["
             + "{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":0},"
             + "{\"operationKey\":\"op_mcp_agent_0000001\",\"afterVersion\":0},"
+            + "{\"operationKey\":\"op_oauth_agent_00001\",\"afterVersion\":0},"
             + "{\"id\":\"" + otherDevOp.id().value() + "\",\"afterVersion\":0},"
             + "{\"id\":\"" + "f".repeat(48) + "\",\"afterVersion\":0}"
             + "],\"waitMs\":0}";
@@ -1402,11 +1428,12 @@ class AdminControllersCoverageTest {
             .andExpect(header().string("Cache-Control", org.hamcrest.Matchers.containsString("no-store")))
             .andExpect(jsonPath("$.ok").value(true))
             .andExpect(jsonPath("$.data.timedOut").value(false))
-            .andExpect(jsonPath("$.data.items.length()").value(4))
+            .andExpect(jsonPath("$.data.items.length()").value(5))
             .andExpect(jsonPath("$.data.items[0].status").value("CHANGED"))
             .andExpect(jsonPath("$.data.items[1].status").value("CHANGED"))
-            .andExpect(jsonPath("$.data.items[2].status").value("NOT_FOUND"))
-            .andExpect(jsonPath("$.data.items[3].status").value("NOT_FOUND"));
+            .andExpect(jsonPath("$.data.items[2].status").value("CHANGED"))
+            .andExpect(jsonPath("$.data.items[3].status").value("NOT_FOUND"))
+            .andExpect(jsonPath("$.data.items[4].status").value("NOT_FOUND"));
         // Invalid watch batches rejected with 400
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
             .content("{\"items\":[],\"waitMs\":0}")).andExpect(status().isBadRequest());

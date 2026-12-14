@@ -2,6 +2,8 @@
 
 **English** | [한국어](README.ko.md)
 
+> **Status:** Optional isolated native reference/builder kept for deferred post-3.0 Windows RDP adoption. It is not bundled in standard JAR, Debian, RPM, or Windows Opermand releases; active production remote desktop sessions use the pure Java RFB 3.8 transport in `opermand-desktop`.
+
 Only the X11 client of FreeRDP 3.32.2 upstream `97eff6ddfbbfaa8e42a126d362686bd001ff8bdc` is patched. Public FreeRDP/WinPR ABIs and the RDP wire format remain unchanged. Standard X11 behavior is preserved; only `/opermand-input-fd:<n>` mode blocks X11 key, pointer, and focus synchronization while keeping rendering and `MappingNotify` active. Clipboard redirection and auto-reconnection are disabled.
 
 `agni.c` runs strictly on the RDP main loop without spawning an input thread or local listener. The inherited `AF_UNIX` `SOCK_STREAM` descriptor is configured nonblocking with `FD_CLOEXEC`, payloads are fully validated before execution, and batches dispatch at most 32 native calls per turn. Per-frame/ACK deadline is 5 seconds and batch dispatch deadline is 10 seconds. In managed mode the main loop polls the control channel at least every 10 ms. On EOF or cancellation, pending unsent input is discarded and only owned held keys/buttons are released best-effort without logging out the OS session.

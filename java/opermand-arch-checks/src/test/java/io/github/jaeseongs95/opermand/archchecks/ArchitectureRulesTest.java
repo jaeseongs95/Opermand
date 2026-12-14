@@ -214,6 +214,12 @@ class ArchitectureRulesTest {
     void a_os_noOperatingSystemJudgement() {
         check(PortalRules.os());
         assertThat(sourceViolations("A-OS")).isEmpty();
+        assertThat(buildFileViolations("A-OS")).isEmpty();
+    }
+
+    @Test
+    void a_native_onlyAllowlistedClassesUseNativeOrFfm() {
+        check(PortalRules.nativeAccess(PortalRules.NATIVE_ALLOWED));
     }
 
     @Test

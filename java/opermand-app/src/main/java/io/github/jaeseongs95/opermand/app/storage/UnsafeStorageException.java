@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.app.storage;
 
 import java.io.Serial;
+import java.util.Objects;
 
 /**
  * A folder or a file that holds artifact bytes, output bytes, audit lines or private SSH files cannot be used for that: what is at the path is not a regular file or not a
@@ -13,20 +14,46 @@ public final class UnsafeStorageException extends RuntimeException {
     @Serial
     private static final long serialVersionUID = 1L;
 
+    /** Structured classification of why a storage path was rejected. */
+    public enum Reason {
+        OTHER,
+        UNSAFE_PATH,
+        LINK_OR_REPARSE,
+        NOT_REGULAR_FILE,
+        NOT_DIRECTORY,
+        ACCESS_CONTROL
+    }
+
     private final String path;
+    private final Reason reasonKind;
 
     public UnsafeStorageException(String path, String reason) {
-        super("The storage " + path + " cannot be used: " + reason);
-        this.path = path;
+        this(path, Reason.OTHER, reason);
     }
 
     public UnsafeStorageException(String path, String reason, Throwable cause) {
+        this(path, Reason.OTHER, reason, cause);
+    }
+
+    public UnsafeStorageException(String path, Reason reasonKind, String reason) {
+        super("The storage " + path + " cannot be used: " + reason);
+        this.path = path;
+        this.reasonKind = Objects.requireNonNull(reasonKind, "reasonKind");
+    }
+
+    public UnsafeStorageException(String path, Reason reasonKind, String reason, Throwable cause) {
         super("The storage " + path + " cannot be used: " + reason, cause);
         this.path = path;
+        this.reasonKind = Objects.requireNonNull(reasonKind, "reasonKind");
     }
 
     /** The path as text. */
     public String path() {
         return path;
+    }
+
+    /** Structured reason classification for callers that branch on why the storage path was refused. */
+    public Reason reasonKind() {
+        return reasonKind;
     }
 }

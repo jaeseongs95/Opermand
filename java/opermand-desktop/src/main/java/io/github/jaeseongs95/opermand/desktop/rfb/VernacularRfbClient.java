@@ -137,11 +137,16 @@ final class VernacularRfbClient implements RfbClientPort {
                 this::onFramebufferUpdateStart
             );
         } catch (IOException ex) {
-            closeQuietSocket(connectedSocket);
-            throw new DesktopFailureException(
+            DesktopFailureException failure = new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, ""),
                 ex
             );
+            try {
+                closeQuietSocket(connectedSocket);
+            } catch (RuntimeException closeEx) {
+                failure.addSuppressed(closeEx);
+            }
+            throw failure;
         }
         this.socket = guardedSocket;
         VernacularConfig config = new VernacularConfig();
@@ -174,40 +179,23 @@ final class VernacularRfbClient implements RfbClientPort {
             vncClient.start(guardedSocket);
             DesktopFailure failure = currentFatalFailure();
             if (failure != null) {
-                close();
-                throw new DesktopFailureException(failure);
+                throw failAndClose(failure, null);
             }
             if (!vncClient.isRunning()) {
-                close();
-                throw new DesktopFailureException(
-                    classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, "")
-                );
+                throw failAndClose(classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, ""), null);
             }
             VncSession session = vncClient.getSession();
             if (session != null) {
                 long pixels = (long) session.getFramebufferWidth() * session.getFramebufferHeight();
                 if (pixels <= 0 || pixels > options.maxPixels()) {
-                    close();
-                    throw new DesktopFailureException(
-                        classifier.classify(DesktopErrorCode.DESKTOP_FRAME_LIMIT, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-                    );
+                    throw failAndClose(classifier.classify(DesktopErrorCode.DESKTOP_FRAME_LIMIT, false, ExecutionAttempt.NOT_ATTEMPTED, ""), null);
                 }
             }
             guardedSocket.setSoTimeout(0);
         } catch (DesktopFailureException ex) {
             throw ex;
         } catch (IOException ex) {
-            close();
-            if (ex instanceof GuardedRfbSocket.RfbGuardException guarded) {
-                throw new DesktopFailureException(guarded.failure(), guarded);
-            }
-            if (ex instanceof SocketTimeoutException) {
-                throw new DesktopFailureException(classifier.startTimeout(), ex);
-            }
-            throw new DesktopFailureException(
-                classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, ""),
-                ex
-            );
+            throw failAndClose(classifyConnectFailure(ex), ex);
         }
     }
 
@@ -291,33 +279,68 @@ final class VernacularRfbClient implements RfbClientPort {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
-        VernacularClient activeClient = this.client;
-        if (activeClient != null) {
-            try {
-                releaseInternalBeforeStop(activeClient);
-            } finally {
-                activeClient.stop();
+        RuntimeException failure = null;
+        try {
+            VernacularClient activeClient = this.client;
+            if (activeClient != null) {
+                try {
+                    releaseInternalBeforeStop(activeClient);
+                } finally {
+                    activeClient.stop();
+                }
+            }
+        } catch (RuntimeException ex) {
+            failure = ex;
+        } finally {
+            Socket activeSocket = this.socket;
+            if (activeSocket != null && !activeSocket.isClosed()) {
+                try {
+                    activeSocket.close();
+                } catch (IOException ex) {
+                    LOG.debug("Ignoring non-fatal socket close error after RFB stop", ex);
+                } catch (RuntimeException ex) {
+                    if (failure != null) {
+                        failure.addSuppressed(ex);
+                    } else {
+                        failure = ex;
+                    }
+                }
+            }
+            synchronized (lock) {
+                updateInProgress = false;
+                if (pendingObserveFuture != null && !pendingObserveFuture.isDone()) {
+                    pendingObserveFuture.completeExceptionally(
+                        new DesktopFailureException(
+                            classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, false, ExecutionAttempt.UNKNOWN, "")
+                        )
+                    );
+                    pendingObserveFuture = null;
+                }
             }
         }
-        Socket activeSocket = this.socket;
-        if (activeSocket != null && !activeSocket.isClosed()) {
-            try {
-                activeSocket.close();
-            } catch (IOException ex) {
-                LOG.debug("Ignoring non-fatal socket close error after RFB stop", ex);
-            }
+        if (failure != null) {
+            throw failure;
         }
-        synchronized (lock) {
-            updateInProgress = false;
-            if (pendingObserveFuture != null && !pendingObserveFuture.isDone()) {
-                pendingObserveFuture.completeExceptionally(
-                    new DesktopFailureException(
-                        classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, false, ExecutionAttempt.UNKNOWN, "")
-                    )
-                );
-                pendingObserveFuture = null;
-            }
+    }
+
+    DesktopFailure classifyConnectFailure(IOException ex) {
+        if (ex instanceof GuardedRfbSocket.RfbGuardException guarded) {
+            return guarded.failure();
         }
+        if (ex instanceof SocketTimeoutException) {
+            return classifier.startTimeout();
+        }
+        return classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, "");
+    }
+
+    private DesktopFailureException failAndClose(DesktopFailure failure, Throwable cause) {
+        DesktopFailureException primary = cause == null ? new DesktopFailureException(failure) : new DesktopFailureException(failure, cause);
+        try {
+            close();
+        } catch (RuntimeException closeEx) {
+            primary.addSuppressed(closeEx);
+        }
+        return primary;
     }
 
     private void releaseInternalBeforeStop(VernacularClient activeClient) {
@@ -545,7 +568,8 @@ final class VernacularRfbClient implements RfbClientPort {
     }
 
     private DesktopFailure mapVncException(VncException ex, boolean duringStartup) {
-        if (ex.getCause() instanceof GuardedRfbSocket.RfbGuardException guarded) {
+        Throwable cause = ex.getCause();
+        if (cause instanceof GuardedRfbSocket.RfbGuardException guarded) {
             return guarded.failure();
         }
         if (ex instanceof UnsupportedProtocolVersionException) {
@@ -565,10 +589,6 @@ final class VernacularRfbClient implements RfbClientPort {
         }
         if (ex instanceof InvalidMessageException) {
             return classifier.classify(DesktopErrorCode.DESKTOP_INVALID_FRAME, false, ExecutionAttempt.UNKNOWN, "");
-        }
-        Throwable cause = ex.getCause();
-        if (cause instanceof GuardedRfbSocket.RfbGuardException guarded) {
-            return guarded.failure();
         }
         if (cause instanceof SocketTimeoutException) {
             return duringStartup ? classifier.startTimeout() : classifier.operationTimeout();

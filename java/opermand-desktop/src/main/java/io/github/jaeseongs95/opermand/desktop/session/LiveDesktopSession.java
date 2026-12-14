@@ -92,7 +92,7 @@ final class LiveDesktopSession {
         return new DesktopSessionSnapshot(
             sessionId,
             epoch,
-            closed ? "closed" : "open",
+            closed ? DesktopSessionState.CLOSED : DesktopSessionState.OPEN,
             targetId.value(),
             targetRevision.hex(),
             expiresAt.toEpochMilli(),
@@ -108,7 +108,7 @@ final class LiveDesktopSession {
         return new DesktopSessionSnapshot(
             sessionId,
             epoch,
-            "closed",
+            DesktopSessionState.CLOSED,
             targetId.value(),
             targetRevision.hex(),
             expiresAt.toEpochMilli(),

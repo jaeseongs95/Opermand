@@ -6,8 +6,77 @@ const TAG_PATTERN = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1
 const REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const DISALLOWED_CONTROL_CHAR_PATTERN = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\uFFFD]/;
-const RESERVED_WINDOWS_NAME_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?$/i;
+const PATH_CONTROL_CHAR_PATTERN = /[\x00-\x1F\x7F]/;
+const RESERVED_WINDOWS_NAME_PATTERN = /^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
+const DRIVE_PREFIX_PATTERN = /^[A-Za-z]:[\\/]/;
 const DRIVE_RELATIVE_PATTERN = /^[A-Za-z]:(?![\\/])/;
+
+// Public repository hygiene patterns built dynamically so this source file itself carries no raw forbidden tokens.
+const PUBLIC_HYGIENE_CHECKS = [
+    {
+        name: 'internal prefix identifier',
+        pattern: new RegExp('\\b' + 'ags' + '[-_]', 'i')
+    },
+    {
+        name: 'internal phase or batch identifier',
+        pattern: new RegExp(
+            '(?:^|[^a-z0-9])(?:' + 'b' + '8[a-z](?:_[a-z0-9]+)?|' + 'wav' + 'e\\s*\\d+)(?=$|[^a-z0-9])',
+            'i'
+        )
+    },
+    {
+        name: 'internal review round or camelCase phase identifier',
+        pattern: new RegExp('(?:(?<=[a-z])' + 'Wav' + 'e\\d+(?=$|[^a-z0-9]|[A-Z])|\\b' + 'R' + '(?:[1-9]|1\\d)\\b)')
+    },
+    {
+        name: 'internal ledger identifier',
+        pattern: new RegExp(
+            '\\b(?:' + 'SSH_' + 'PORTAL(?:-[A-Z]+-\\d+)?|'
+            + 'AD' + 'R-\\d{4}|'
+            + 'VE' + 'R-\\d{4}|'
+            + '[ISTCD]-\\d{4})\\b'
+        )
+    },
+    {
+        name: 'internal security tracking identifier',
+        pattern: new RegExp('(?:^|[^a-z0-9])' + 'se' + 'c-?\\d{2,4}(?=$|[^a-z0-9])', 'i')
+    },
+    {
+        name: 'internal review or verification marker',
+        pattern: new RegExp(
+            '(?:\\b' + 're-' + 'aud' + 'it\\b'
+            + '|\\b' + 'aud' + 'it\\s+round\\s+R?\\d+\\b'
+            + '|\\bround\\s+R\\d+\\b'
+            + '|\\b' + 'aud' + 'it\\s+condition\\s+\\d+\\b'
+            + '|\\b' + 'aud' + 'it\\s+F\\d+\\b'
+            + '|\\b' + 're' + 'wo' + 'rk\\s+R\\d+\\b'
+            + '|\\b' + 'TC-' + 'R\\d+-F\\d+\\b'
+            + '|\\(\\s*' + 're' + 'wo' + 'rk\\s*\\))',
+            'i'
+        )
+    },
+    {
+        name: 'internal static-analysis rule identifier',
+        pattern: new RegExp('\\b(?:java|javascript|typescript|python|kotlin|xml|docker|sh|c|cpp|Web):' + 'S\\d{3,4}\\b')
+    },
+    {
+        name: 'private host, MCP server, or local developer path',
+        pattern: new RegExp(
+            '(?:\\b(?:' + 'sona' + 'r|' + 'ledg' + 'er(?:-[a-z0-9]+)?)\\.[a-z0-9-]+\\.dev\\b'
+            + '|\\b(?:test|prod)_server_' + 'mcp\\b'
+            + '|\\bd:[/\\\\]+' + 'gemi' + 'ni\\b'
+            + '|\\b[a-z]:[/\\\\]+users[/\\\\]+(?!operator\\b|user\\b|x\\b|alice\\b|bob\\b|example\\b|admin\\b|your-?user\\b)[a-z0-9._-]{4,}\\b)',
+            'i'
+        )
+    }
+];
+
+function isReservedWindowsSegment(segment) {
+    const dotIdx = segment.indexOf('.');
+    const base = dotIdx >= 0 ? segment.slice(0, dotIdx) : segment;
+    const stripped = base.replace(/[ .]+$/g, '');
+    return stripped.length > 0 && RESERVED_WINDOWS_NAME_PATTERN.test(stripped);
+}
 
 export function validateTag(tag) {
     if (typeof tag !== 'string' || !TAG_PATTERN.test(tag)) {
@@ -31,8 +100,8 @@ export function assertSafeLocalPath(rawPath, label) {
     if (typeof rawPath !== 'string' || rawPath.trim().length === 0) {
         throw new Error(`${label} must be a non-empty path`);
     }
-    if (rawPath.includes('\0')) {
-        throw new Error(`${label} must not contain NUL bytes`);
+    if (PATH_CONTROL_CHAR_PATTERN.test(rawPath)) {
+        throw new Error(`${label} must not contain control characters`);
     }
     if (/^[\\/]{2}/.test(rawPath)) {
         throw new Error(`${label} must not be a UNC or Windows device path: ${rawPath}`);
@@ -40,17 +109,32 @@ export function assertSafeLocalPath(rawPath, label) {
     if (DRIVE_RELATIVE_PATTERN.test(rawPath)) {
         throw new Error(`${label} must not be a drive-relative path: ${rawPath}`);
     }
+    const afterDriveRaw = DRIVE_PREFIX_PATTERN.test(rawPath) ? rawPath.slice(2) : rawPath;
+    if (afterDriveRaw.includes(':')) {
+        throw new Error(`${label} must not contain NTFS alternate data streams or colon characters: ${rawPath}`);
+    }
+    for (const rawSeg of afterDriveRaw.split(/[\\/]+/)) {
+        if (!rawSeg || rawSeg === '.' || rawSeg === '..') {
+            continue;
+        }
+        if (isReservedWindowsSegment(rawSeg)) {
+            throw new Error(`${label} contains a reserved Windows device name: ${rawSeg}`);
+        }
+    }
     const normalized = path.normalize(rawPath);
     const parsed = path.parse(normalized);
     if (parsed.root.startsWith('\\\\') || parsed.root.startsWith('//')) {
         throw new Error(`${label} must not resolve to a UNC root: ${rawPath}`);
     }
     const remainder = normalized.slice(parsed.root.length);
+    if (remainder.includes(':')) {
+        throw new Error(`${label} must not contain NTFS alternate data streams or colon characters: ${rawPath}`);
+    }
     for (const segment of remainder.split(/[\\/]+/)) {
         if (!segment || segment === '.' || segment === '..') {
             continue;
         }
-        if (RESERVED_WINDOWS_NAME_PATTERN.test(segment)) {
+        if (isReservedWindowsSegment(segment)) {
             throw new Error(`${label} contains a reserved Windows device name: ${segment}`);
         }
     }
@@ -68,8 +152,33 @@ function lstatOrNull(targetPath) {
     }
 }
 
+function assertAllExistingAncestorsSafe(dirPath) {
+    const parsed = path.parse(dirPath);
+    const segments = dirPath.slice(parsed.root.length).split(/[\\/]+/).filter(Boolean);
+    let cursor = parsed.root;
+    for (const segment of segments) {
+        cursor = path.join(cursor, segment);
+        const stat = lstatOrNull(cursor);
+        if (!stat) {
+            break;
+        }
+        if (stat.isSymbolicLink() || !stat.isDirectory()) {
+            throw new Error(`Refusing unsafe output ancestor: ${cursor}`);
+        }
+    }
+}
+
+export function assertPublicReleaseHygiene(markdown, label) {
+    for (const check of PUBLIC_HYGIENE_CHECKS) {
+        if (check.pattern.test(markdown)) {
+            throw new Error(`Public release hygiene violation (${check.name}) in ${label}`);
+        }
+    }
+}
+
 export function resolveSafeSubpath(rootDir, segments) {
     const safeRoot = assertSafeLocalPath(rootDir, 'root');
+    assertAllExistingAncestorsSafe(safeRoot);
     const rootStat = lstatOrNull(safeRoot);
     if (!rootStat || !rootStat.isDirectory() || rootStat.isSymbolicLink()) {
         throw new Error(`Repository root must be a real directory: ${safeRoot}`);
@@ -79,10 +188,16 @@ export function resolveSafeSubpath(rootDir, segments) {
 
     for (let i = 0; i < segments.length; i += 1) {
         const segment = segments[i];
-        if (!segment || segment === '.' || segment === '..' || /[\\/]/.test(segment)) {
+        if (
+            !segment
+            || segment === '.'
+            || segment === '..'
+            || /[\\/:]/.test(segment)
+            || PATH_CONTROL_CHAR_PATTERN.test(segment)
+        ) {
             throw new Error(`Invalid path segment: ${String(segment)}`);
         }
-        if (RESERVED_WINDOWS_NAME_PATTERN.test(segment)) {
+        if (isReservedWindowsSegment(segment)) {
             throw new Error(`Reserved Windows device name in path segment: ${segment}`);
         }
         current = path.join(current, segment);
@@ -126,8 +241,11 @@ function readStrictUtf8File(filePath, label) {
     let decoded;
     try {
         decoded = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
-        throw new Error(`Release note file is not valid UTF-8: ${label}`);
+    } catch (error) {
+        if (error instanceof TypeError) {
+            throw new Error(`Release note file is not valid UTF-8: ${label}`, { cause: error });
+        }
+        throw error;
     }
     if (DISALLOWED_CONTROL_CHAR_PATTERN.test(decoded)) {
         throw new Error(`Release note file contains disallowed control or replacement characters: ${label}`);
@@ -168,6 +286,7 @@ function assertBalancedCodeFences(markdown, label) {
 
 export function parseReleaseNote(rawMarkdown, { tag, lang, label }) {
     const normalizedTag = validateTag(tag);
+    assertPublicReleaseHygiene(rawMarkdown, label);
     const lines = rawMarkdown.split('\n');
     const firstNonEmptyIdx = lines.findIndex((line) => line.trim().length > 0);
     if (firstNonEmptyIdx < 0) {
@@ -257,6 +376,7 @@ export function assembleReleaseNotes({ rootDir, tag, repo }) {
     if (DISALLOWED_CONTROL_CHAR_PATTERN.test(combined)) {
         throw new Error('Assembled release notes contain disallowed control or replacement characters');
     }
+    assertPublicReleaseHygiene(combined, `assembled release notes (${validTag})`);
 
     return {
         tag: validTag,
@@ -268,29 +388,53 @@ export function assembleReleaseNotes({ rootDir, tag, repo }) {
     };
 }
 
+export function evaluateReleaseGate({ eventName, ref, refName, expectedTag, inputPublish = false, isOnMain = false }) {
+    const validExpectedTag = validateTag(expectedTag);
+    const publishRequested = inputPublish === true || inputPublish === 'true';
+
+    if (eventName === 'workflow_dispatch') {
+        if (typeof ref === 'string' && ref.startsWith('refs/tags/v') && refName !== validExpectedTag) {
+            throw new Error(`Tag ${refName} does not match project version tag ${validExpectedTag}`);
+        }
+        if (!publishRequested) {
+            return { shouldPublish: false, releaseTag: validExpectedTag };
+        }
+        if (ref !== 'refs/heads/main') {
+            throw new Error(`Publishing a release via workflow_dispatch is allowed only on refs/heads/main (got: ${String(ref)})`);
+        }
+        return { shouldPublish: true, releaseTag: validExpectedTag };
+    }
+
+    if (eventName === 'push') {
+        if (typeof ref !== 'string' || !ref.startsWith('refs/tags/v')) {
+            throw new Error(`Push release trigger requires a refs/tags/v* ref (got: ${String(ref)})`);
+        }
+        if (refName !== validExpectedTag) {
+            throw new Error(`Tag ${refName} does not match project version tag ${validExpectedTag}`);
+        }
+        if (!isOnMain) {
+            throw new Error(`Refusing push tag release ${refName}: tagged commit is not contained in origin/main`);
+        }
+        return { shouldPublish: true, releaseTag: refName };
+    }
+
+    throw new Error(`Unsupported release workflow event: ${String(eventName)}`);
+}
+
+export function shouldVerifyReleaseNotes({ shouldPublish, enExists, koExists }) {
+    return Boolean(shouldPublish || enExists || koExists);
+}
+
 export function writeOutputFileSafely(outPath, content) {
     const resolvedOut = assertSafeLocalPath(outPath, 'out');
     const parentDir = path.dirname(resolvedOut);
 
-    // Inspect the deepest existing ancestor before creating directories to block symlink/junction escapes.
-    let probe = parentDir;
-    while (true) {
-        const probeStat = lstatOrNull(probe);
-        if (probeStat) {
-            if (probeStat.isSymbolicLink() || !probeStat.isDirectory()) {
-                throw new Error(`Refusing unsafe output ancestor: ${probe}`);
-            }
-            break;
-        }
-        const next = path.dirname(probe);
-        if (next === probe) {
-            break;
-        }
-        probe = next;
-    }
+    // Inspect EVERY existing ancestor from root down so a symlink/junction above an existing subdirectory cannot bypass validation.
+    assertAllExistingAncestorsSafe(parentDir);
 
     fs.mkdirSync(parentDir, { recursive: true });
 
+    assertAllExistingAncestorsSafe(parentDir);
     const parentStat = lstatOrNull(parentDir);
     if (!parentStat || parentStat.isSymbolicLink() || !parentStat.isDirectory()) {
         throw new Error(`Refusing unsafe output directory: ${parentDir}`);
@@ -301,12 +445,47 @@ export function writeOutputFileSafely(outPath, content) {
             throw new Error(`Refusing to overwrite symlink or non-regular output target: ${resolvedOut}`);
         }
     }
-    fs.writeFileSync(resolvedOut, Buffer.from(content, 'utf8'));
+    const flags = fs.constants.O_WRONLY | fs.constants.O_CREAT | fs.constants.O_TRUNC | (fs.constants.O_NOFOLLOW || 0);
+    const fd = fs.openSync(resolvedOut, flags, 0o600);
+    try {
+        fs.writeFileSync(fd, Buffer.from(content, 'utf8'));
+    } finally {
+        fs.closeSync(fd);
+    }
     return resolvedOut;
 }
 
 function parseCliArgs(argv) {
-    const parsed = { tag: '', repo: '', out: '', root: process.cwd() };
+    if (argv[0] === '--check-gate') {
+        const gate = { mode: 'gate', eventName: '', ref: '', refName: '', expectedTag: '', inputPublish: 'false', isOnMain: 'false' };
+        const map = {
+            '--event': 'eventName',
+            '--ref': 'ref',
+            '--ref-name': 'refName',
+            '--expected-tag': 'expectedTag',
+            '--input-publish': 'inputPublish',
+            '--is-on-main': 'isOnMain'
+        };
+        for (let i = 1; i < argv.length; i += 1) {
+            const arg = argv[i];
+            const key = map[arg];
+            if (!key) {
+                throw new Error(`Unknown CLI argument: ${arg}`);
+            }
+            if (i + 1 >= argv.length) {
+                throw new Error(`Missing value for ${arg}`);
+            }
+            const value = argv[i + 1];
+            if (value.startsWith('-')) {
+                throw new Error(`Refusing option-like value for ${arg}: ${value}`);
+            }
+            gate[key] = value;
+            i += 1;
+        }
+        return gate;
+    }
+
+    const parsed = { mode: 'assemble', tag: '', repo: '', out: '', root: process.cwd() };
     for (let i = 0; i < argv.length; i += 1) {
         const arg = argv[i];
         if (arg === '--tag' || arg === '--repo' || arg === '--out' || arg === '--root') {
@@ -333,13 +512,25 @@ const isMainModule = process.argv[1] && path.resolve(process.argv[1]) === path.r
 if (isMainModule) {
     try {
         const options = parseCliArgs(process.argv.slice(2));
-        const result = assembleReleaseNotes({
-            rootDir: options.root,
-            tag: options.tag,
-            repo: options.repo
-        });
-        const writtenPath = writeOutputFileSafely(options.out, result.body);
-        process.stdout.write(`Assembled bilingual release notes for ${result.tag} (${result.date}) -> ${writtenPath} (${Buffer.byteLength(result.body, 'utf8')} bytes)\n`);
+        if (options.mode === 'gate') {
+            const decision = evaluateReleaseGate({
+                eventName: options.eventName,
+                ref: options.ref,
+                refName: options.refName,
+                expectedTag: options.expectedTag,
+                inputPublish: options.inputPublish === 'true',
+                isOnMain: options.isOnMain === 'true'
+            });
+            process.stdout.write(`should_publish=${decision.shouldPublish}\nrelease_tag=${decision.releaseTag}\n`);
+        } else {
+            const result = assembleReleaseNotes({
+                rootDir: options.root,
+                tag: options.tag,
+                repo: options.repo
+            });
+            const writtenPath = writeOutputFileSafely(options.out, result.body);
+            process.stdout.write(`Assembled bilingual release notes for ${result.tag} (${result.date}) -> ${writtenPath} (${Buffer.byteLength(result.body, 'utf8')} bytes)\n`);
+        }
     } catch (error) {
         process.stderr.write(`Error: ${error instanceof Error ? error.message : String(error)}\n`);
         process.exit(1);

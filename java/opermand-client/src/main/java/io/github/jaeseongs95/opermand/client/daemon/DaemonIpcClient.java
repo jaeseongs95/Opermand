@@ -28,6 +28,7 @@ public final class DaemonIpcClient {
 
     static final long DEFAULT_READ_TIMEOUT_BUFFER_MS = 5_000L;
     private static final long MAX_IPC_WAIT_HINT_MS = 60_000L;
+    private static final int MAX_ENDPOINT_FILE_BYTES = 16_384;
 
     private final Path stateDir;
     private final JsonMapper jsonMapper;
@@ -61,7 +62,7 @@ public final class DaemonIpcClient {
             if (!fs.isSafeRegularFile(endpointFile)) {
                 return Optional.empty();
             }
-            JsonNode endpoint = jsonMapper.readTree(Files.readString(endpointFile, StandardCharsets.UTF_8));
+            JsonNode endpoint = jsonMapper.readTree(fs.readBoundedUtf8File(endpointFile, MAX_ENDPOINT_FILE_BYTES));
             if (endpoint == null || !endpoint.isObject()) {
                 return Optional.empty();
             }
@@ -106,32 +107,35 @@ public final class DaemonIpcClient {
     }
 
     private SocketChannel openSocket(String transport, JsonNode endpoint) throws IOException {
-        if ("unix".equals(transport)) {
-            String pathStr = endpoint.path("path").asString("");
-            if (pathStr.isBlank()) {
-                throw new IOException("Missing unix socket path in daemon.endpoint");
+        DaemonIpcTransport resolved = DaemonIpcTransport.fromWireValue(transport)
+            .orElseThrow(() -> new IOException("Unsupported daemon IPC transport: " + transport));
+        return switch (resolved) {
+            case UNIX -> {
+                String pathStr = endpoint.path("path").asString("");
+                if (pathStr.isBlank()) {
+                    throw new IOException("Missing unix socket path in daemon.endpoint");
+                }
+                Path sockPath = Path.of(pathStr).toAbsolutePath().normalize();
+                if (!Objects.equals(sockPath.getParent(), stateDir)) {
+                    throw new IOException("Unix socket path escapes daemon state directory: " + sockPath);
+                }
+                fs.rejectSymlinkChain(stateDir);
+                if (Files.isSymbolicLink(sockPath) || Files.isDirectory(sockPath, LinkOption.NOFOLLOW_LINKS)) {
+                    throw new IOException("Refusing symlink or directory at unix socket path: " + sockPath);
+                }
+                SocketChannel ch = SocketChannel.open(StandardProtocolFamily.UNIX);
+                ch.connect(UnixDomainSocketAddress.of(sockPath));
+                yield ch;
             }
-            Path sockPath = Path.of(pathStr).toAbsolutePath().normalize();
-            if (!Objects.equals(sockPath.getParent(), stateDir)) {
-                throw new IOException("Unix socket path escapes daemon state directory: " + sockPath);
+            case LOOPBACK -> {
+                int port = endpoint.path("port").asInt(0);
+                if (port <= 0 || port > 65535) {
+                    throw new IOException("Invalid loopback port in daemon.endpoint: " + port);
+                }
+                SocketChannel ch = SocketChannel.open();
+                ch.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port));
+                yield ch;
             }
-            fs.rejectSymlinkChain(stateDir);
-            if (Files.isSymbolicLink(sockPath) || Files.isDirectory(sockPath, LinkOption.NOFOLLOW_LINKS)) {
-                throw new IOException("Refusing symlink or directory at unix socket path: " + sockPath);
-            }
-            SocketChannel ch = SocketChannel.open(StandardProtocolFamily.UNIX);
-            ch.connect(UnixDomainSocketAddress.of(sockPath));
-            return ch;
-        }
-        if ("loopback".equals(transport)) {
-            int port = endpoint.path("port").asInt(0);
-            if (port <= 0 || port > 65535) {
-                throw new IOException("Invalid loopback port in daemon.endpoint: " + port);
-            }
-            SocketChannel ch = SocketChannel.open();
-            ch.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port));
-            return ch;
-        }
-        throw new IOException("Unsupported daemon IPC transport: " + transport);
+        };
     }
 }

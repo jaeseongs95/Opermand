@@ -44,10 +44,13 @@ public interface OperationObserver {
     record BatchWatchItemResult(
         String id,
         String operationKey,
-        String status,
+        BatchWatchItemStatus status,
         Long version,
         ObservedOperation operation
     ) {
+        public BatchWatchItemResult {
+            status = status == null ? BatchWatchItemStatus.UNKNOWN : status;
+        }
     }
 
     record BatchWatchResult(boolean batchSupported, List<BatchWatchItemResult> items, boolean timedOut) {

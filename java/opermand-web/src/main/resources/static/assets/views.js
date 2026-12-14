@@ -1,5 +1,16 @@
-import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken, submitTokenLogin } from './api.js';
 import {
+  API_ERROR_CODE,
+  RECONCILIATION_OUTCOME,
+  UI_STATUS_STATE,
+  apiRequest,
+  createLinkedAbortController,
+  isAbortError,
+  probeSession,
+  reauthWithToken,
+  submitTokenLogin,
+} from './api.js';
+import {
+  ADMIN_AUTH_MODE,
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
@@ -14,6 +25,8 @@ import {
   showToast,
 } from './dom.js';
 import {
+  UI_LOCALE,
+  UI_THEME,
   detectBrowserLang,
   formatOpKind,
   formatOpState,
@@ -36,7 +49,7 @@ export function renderLoginView(root, session, { hasError, onAuthenticated }) {
   if (hasError) {
     card.append(alertBox('error', t('loginRefused')));
   }
-  if (session?.mode === 'oidc') {
+  if (session?.mode === ADMIN_AUTH_MODE.OIDC) {
     card.append(
       el('p', { className: 'muted', textContent: t('oidcModeHint') }),
       el('a', { className: 'btn', href: '/oauth2/authorization/oidc', id: 'oidc-login-link', textContent: t('oidcBtn') })
@@ -171,7 +184,7 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
       await loadDevices();
     } catch (err) {
       if (isStale()) return;
-      if (err.code === 'OWNER_REAUTH_REQUIRED') {
+      if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
         await mountLiveStepUp(feedbackSlot, {
           session,
           onSessionUpdated,
@@ -267,7 +280,7 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
                 await loadDevices();
               } catch (err) {
                 if (isStale()) return;
-                if (err.code === 'OWNER_REAUTH_REQUIRED') {
+                if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                   await mountLiveStepUp(feedbackSlot, {
                     session,
                     onSessionUpdated,
@@ -288,8 +301,8 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
             el('td', { 'data-label': t('colId') }, el('code', { textContent: dev.id })),
             el('td', { 'data-label': t('colCreated'), textContent: formatTime(dev.createdAt) }),
             el('td', { 'data-label': t('colStatus') }, dev.revokedAt
-              ? makeStatusPill('revoked', t('deviceRevokedStatus', { time: formatTime(dev.revokedAt) }))
-              : makeStatusPill('active', t('deviceActiveStatus'))),
+              ? makeStatusPill(UI_STATUS_STATE.REVOKED, t('deviceRevokedStatus', { time: formatTime(dev.revokedAt) }))
+              : makeStatusPill(UI_STATUS_STATE.ACTIVE, t('deviceActiveStatus'))),
             el('td', { 'data-label': t('colAction'), className: 'cell-action' }, dev.revokedAt ? el('span', { className: 'muted', textContent: '—' }) : revokeBtn)
           );
         }))
@@ -363,7 +376,7 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
     for (const b of rowButtons) b.disabled = true;
     const confirmBtn = el('button', {
       type: 'button',
-      className: outcome === 'failed' ? 'btn danger small' : 'btn small',
+      className: outcome === RECONCILIATION_OUTCOME.FAILED ? 'btn danger small' : 'btn small',
       textContent: t('reconcileConfirmAction'),
     });
     const cancelBtn = el('button', {
@@ -442,9 +455,9 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
             'aria-label': `${t('reconcileNeverRan')} (${shortId})`,
           });
           const rowButtons = [btnCompleted, btnFailed, btnNever];
-          btnCompleted.addEventListener('click', () => promptReconcileConfirm(op.id, 'completed', rowButtons, btnCompleted, confirmSlot));
-          btnFailed.addEventListener('click', () => promptReconcileConfirm(op.id, 'failed', rowButtons, btnFailed, confirmSlot));
-          btnNever.addEventListener('click', () => promptReconcileConfirm(op.id, 'never_ran', rowButtons, btnNever, confirmSlot));
+          btnCompleted.addEventListener('click', () => promptReconcileConfirm(op.id, RECONCILIATION_OUTCOME.COMPLETED, rowButtons, btnCompleted, confirmSlot));
+          btnFailed.addEventListener('click', () => promptReconcileConfirm(op.id, RECONCILIATION_OUTCOME.FAILED, rowButtons, btnFailed, confirmSlot));
+          btnNever.addEventListener('click', () => promptReconcileConfirm(op.id, RECONCILIATION_OUTCOME.NEVER_RAN, rowButtons, btnNever, confirmSlot));
           return el('tr', {},
             el('td', { 'data-label': t('colOperationId') }, el('code', { title: op.id, textContent: op.id })),
             el('td', { 'data-label': t('colKind'), textContent: formatOpKind(op.kind) }),
@@ -488,39 +501,39 @@ export async function renderUpdatesView(root, options = {}) {
 export async function renderPreferencesView(root, { onPreferenceChange } = {}) {
   const activeLang = getLang();
   const pref = getLangPreference();
-  const detectedName = detectBrowserLang() === 'ko' ? t('langNameKo', {}, activeLang) : t('langNameEn', {}, activeLang);
-  const currentName = activeLang === 'ko' ? t('langNameKo', {}, activeLang) : t('langNameEn', {}, activeLang);
+  const detectedName = detectBrowserLang() === UI_LOCALE.KO ? t('langNameKo', {}, activeLang) : t('langNameEn', {}, activeLang);
+  const currentName = activeLang === UI_LOCALE.KO ? t('langNameKo', {}, activeLang) : t('langNameEn', {}, activeLang);
 
   const langSelect = el('select', { id: 'pref-lang' },
-    el('option', { value: 'auto', textContent: t('langAuto', { detected: detectedName }, activeLang) }),
-    el('option', { value: 'ko', textContent: t('langKo', {}, activeLang) }),
-    el('option', { value: 'en', textContent: t('langEn', {}, activeLang) })
+    el('option', { value: UI_LOCALE.AUTO, textContent: t('langAuto', { detected: detectedName }, activeLang) }),
+    el('option', { value: UI_LOCALE.KO, textContent: t('langKo', {}, activeLang) }),
+    el('option', { value: UI_LOCALE.EN, textContent: t('langEn', {}, activeLang) })
   );
   langSelect.value = pref;
 
   const langHint = el('p', {
     className: 'muted small-meta',
-    textContent: pref === 'auto'
+    textContent: pref === UI_LOCALE.AUTO
       ? t('prefsLangAutoHint', { detected: detectedName }, activeLang)
       : t('prefsLangManualHint', { current: currentName }, activeLang),
   });
 
-  const currentTheme = localStorage.getItem('opermand.theme') || 'system';
+  const currentTheme = localStorage.getItem('opermand.theme') || UI_THEME.SYSTEM;
   const themeSelect = el('select', { id: 'pref-theme' },
-    el('option', { value: 'system', textContent: t('themeSystem', {}, activeLang) }),
-    el('option', { value: 'light', textContent: t('themeLight', {}, activeLang) }),
-    el('option', { value: 'dark', textContent: t('themeDark', {}, activeLang) })
+    el('option', { value: UI_THEME.SYSTEM, textContent: t('themeSystem', {}, activeLang) }),
+    el('option', { value: UI_THEME.LIGHT, textContent: t('themeLight', {}, activeLang) }),
+    el('option', { value: UI_THEME.DARK, textContent: t('themeDark', {}, activeLang) })
   );
   themeSelect.value = currentTheme;
 
-  const currentThemeName = currentTheme === 'light'
+  const currentThemeName = currentTheme === UI_THEME.LIGHT
     ? t('themeLight', {}, activeLang)
-    : currentTheme === 'dark'
+    : currentTheme === UI_THEME.DARK
       ? t('themeDark', {}, activeLang)
       : t('themeSystem', {}, activeLang);
   const themeHint = el('p', {
     className: 'muted small-meta',
-    textContent: currentTheme === 'system'
+    textContent: currentTheme === UI_THEME.SYSTEM
       ? t('prefsThemeSystemHint', {}, activeLang)
       : t('prefsThemeManualHint', { current: currentThemeName }, activeLang),
   });

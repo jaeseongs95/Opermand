@@ -36,6 +36,7 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
 import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
+import io.github.jaeseongs95.opermand.app.audit.AuditFailedException;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthAdminService.RegisteredClient;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService.AuthorizeRequest;
@@ -106,7 +107,7 @@ class OAuthServicesFlowTest {
         failAudit = new AtomicBoolean(false);
         AuditLog auditLog = event -> {
             if (failAudit.get()) {
-                throw new RuntimeException("audit store offline");
+                throw new AuditFailedException("audit store offline");
             }
             auditEvents.add(event);
         };
@@ -236,6 +237,30 @@ class OAuthServicesFlowTest {
             "refresh_token", null, null, null, grant2.refreshToken(), PUBLIC_URL, clientId, null, OAuthClientAuthMethod.NONE
         ))).isInstanceOf(TokenExchangeResult.Rejected.class);
         assertThat(adminService.listActiveConnections()).isEmpty();
+
+        // DCR boundary checks: null client_name uses default name; control chars or null redirect_uri are rejected
+        OAuthTokenService.DcrResult nullNameReg = tokenService.registerDcrClient(
+            null,
+            List.of("http://127.0.0.1:41234/cb"),
+            OAuthProtocolConstants.AUTH_METHOD_NONE
+        );
+        assertThat(nullNameReg).isInstanceOf(OAuthTokenService.DcrResult.Registered.class);
+        assertThat(((OAuthTokenService.DcrResult.Registered) nullNameReg).clientName())
+            .isEqualTo(OAuthProtocolConstants.DEFAULT_DCR_CLIENT_NAME);
+
+        assertThat(tokenService.registerDcrClient(
+            "Ctrl Redirect Client",
+            List.of("http://127.0.0.1:41234/cb\u0007"),
+            OAuthProtocolConstants.AUTH_METHOD_NONE
+        )).isInstanceOf(OAuthTokenService.DcrResult.Rejected.class);
+
+        java.util.List<String> urisWithNull = new java.util.ArrayList<>();
+        urisWithNull.add(null);
+        assertThat(tokenService.registerDcrClient(
+            "Null Redirect Client",
+            urisWithNull,
+            OAuthProtocolConstants.AUTH_METHOD_NONE
+        )).isInstanceOf(OAuthTokenService.DcrResult.Rejected.class);
     }
 
     @Test
@@ -263,6 +288,16 @@ class OAuthServicesFlowTest {
         assertThat(keyStore.keys).doesNotContainKey(secondKeyId.value());
         assertThat(keyRingHolder.current().activeKey()).isPresent();
         failAudit.set(false);
+
+        // Long actor (>512 chars) truncates audit note cleanly instead of failing AuditEvent construction
+        OAuthKeyId thirdKeyId = keyRingHolder.current().activeKey().orElseThrow().keyId();
+        String longActor = "owner-" + "x".repeat(600);
+        int auditsBefore = auditEvents.size();
+        keyAdminService.retireKey(thirdKeyId, longActor);
+        assertThat(auditEvents).hasSize(auditsBefore + 1);
+        AuditEvent lastKeyAudit = auditEvents.getLast();
+        assertThat(lastKeyAudit.action()).isEqualTo(AuditAction.OAUTH_KEY_RETIRED);
+        assertThat(lastKeyAudit.note().length()).isLessThanOrEqualTo(AuditEvent.MAX_NOTE_CHARS);
 
         // Runtime policy update delegates to persistence + holder + audit
         OAuthRuntimePolicy updatedPolicy = new OAuthRuntimePolicy(
@@ -775,7 +810,10 @@ class OAuthServicesFlowTest {
         assertThat(saved.get().mcpOAuthEnabled()).isFalse();
 
         assertThatThrownBy(() -> control.updateUrls("http://evil.example/mcp", AUTH_URL, PUBLIC_URL, "owner"))
-            .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL));
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> {
+                assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL);
+                assertThat(e.getCause()).isInstanceOf(IllegalArgumentException.class);
+            });
         assertThat(control.updateUrls(PUBLIC_URL, AUTH_URL, PUBLIC_URL, "owner").changed()).isFalse();
         ChangeResult moved = control.updateUrls("https://mcp2.example/mcp", AUTH_URL, "https://mcp2.example/mcp", "owner");
         assertThat(moved.changed()).isTrue();
@@ -784,7 +822,10 @@ class OAuthServicesFlowTest {
 
         control.updateUrls("", AUTH_URL, "https://mcp2.example/mcp", "owner");
         assertThatThrownBy(() -> control.changeMode(OAuthOperatingMode.ON, "owner"))
-            .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL));
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> {
+                assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL);
+                assertThat(e.getCause()).isInstanceOf(IllegalArgumentException.class);
+            });
         assertThat(settings.mode()).as("a refused switch changes nothing").isEqualTo(OAuthOperatingMode.OFF);
         control.updateUrls("https://mcp2.example/mcp", AUTH_URL, "https://mcp2.example/mcp", "owner");
 
@@ -792,7 +833,10 @@ class OAuthServicesFlowTest {
             throw new IllegalStateException("disk full");
         });
         assertThatThrownBy(() -> failing.changeMode(OAuthOperatingMode.ON, "owner"))
-            .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.PERSIST_FAILED));
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> {
+                assertThat(e.refusal()).isEqualTo(Refusal.PERSIST_FAILED);
+                assertThat(e.getCause()).isInstanceOf(IllegalStateException.class).hasMessage("disk full");
+            });
         assertThat(settings.mode()).isEqualTo(OAuthOperatingMode.OFF);
 
         OAuthControlService memoryOnly = controlService(runtime, bootstrapService, null);
@@ -830,6 +874,30 @@ class OAuthServicesFlowTest {
         assertThatThrownBy(() -> noKeyControl.changeMode(OAuthOperatingMode.ON, "owner"))
             .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.KEY_RING_UNAVAILABLE));
         assertThat(noKeyDir.mode()).isEqualTo(OAuthOperatingMode.OFF);
+
+        // Key-ring bootstrap failure preserves underlying cause on ControlRefusedException
+        OAuthServerSettings brokenKeySettings = new OAuthServerSettings(
+            new OAuthServerSettings.Snapshot(false, false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL), keyDir, false);
+        OAuthServerSettings.KeyRingHolder ring3 = new OAuthServerSettings.KeyRingHolder();
+        OAuthServerRuntime brokenKeyRuntime = new OAuthServerRuntime(brokenKeySettings, policyHolder, ring3, new OAuthUriPolicy(), clock, new SecureRandom());
+        OAuthSigningKeyStore brokenKeyStore = new OAuthSigningKeyStore() {
+            @Override public void ensureSafeDirectory(Path directory) {}
+            @Override public Map<String, LoadedSigningKey> loadAllKeys(Path directory) {
+                throw new IllegalStateException("corrupted key directory");
+            }
+            @Override public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId keyId) {
+                throw new IllegalStateException("unreachable");
+            }
+            @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId keyId) {}
+        };
+        OAuthKeyBootstrapService brokenBootstrap = new OAuthKeyBootstrapService(brokenKeySettings, brokenKeyStore, freshRepo, ring3, txManager, clock, new SecureRandom());
+        OAuthControlService brokenKeyControl = new OAuthControlService(brokenKeyRuntime, freshRepo, brokenBootstrap,
+            new OAuthPruneService(freshRepo, brokenKeySettings, brokenKeyStore, brokenBootstrap, txManager, clock), singleProvider(null), auditEvents::add, txManager);
+        assertThatThrownBy(() -> brokenKeyControl.changeMode(OAuthOperatingMode.ON, "owner"))
+            .isInstanceOfSatisfying(ControlRefusedException.class, e -> {
+                assertThat(e.refusal()).isEqualTo(Refusal.KEY_RING_UNAVAILABLE);
+                assertThat(e.getCause()).isInstanceOf(IllegalStateException.class).hasMessage("corrupted key directory");
+            });
     }
 
     @Test
@@ -1086,11 +1154,251 @@ class OAuthServicesFlowTest {
                 .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL));
         }
 
-        // Supplementary-plane Unicode Tag Cf characters (surrogate pairs in UTF-16) must be rejected in revoke reasons
-        for (String tagReason : List.of("\uDB40\uDC20", "leak\uDB40\uDC01tag")) {
+        // Supplementary-plane Unicode Tag Cf characters (surrogate pairs in UTF-16) and leading/trailing control chars must be rejected in revoke reasons
+        for (String tagReason : List.of("\uDB40\uDC20", "leak\uDB40\uDC01tag", "\u0007bell", "trailing\u001B", "\nleading", "trailing\t")) {
             assertThatThrownBy(() -> control.revokeAllConnections(tagReason, "owner"))
                 .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.INVALID_REASON));
         }
+    }
+
+    @Test
+    void manualClientsRejectControlAndFormatCharsInNamesAndRedirectUrisAndAllowSpaces() {
+        for (String badName : List.of(
+            "Manual\u0007Bell",
+            "\u0000LeadingNull",
+            "Esc\u001BSequence",
+            "Line\nBreak",
+            "Tab\tName",
+            "BiDi\u202EName",
+            "Tag\uDB40\uDC20Name",
+            "Sep\u2028Line",
+            "Para\u2029Sep"
+        )) {
+            assertThatThrownBy(() -> adminService.registerManualClient(
+                badName, List.of("https://client.example/cb"), OAuthClientAuthMethod.NONE, "owner"
+            )).isInstanceOf(IllegalArgumentException.class)
+              .hasMessageContaining("control or format");
+        }
+        assertThatThrownBy(() -> adminService.registerManualClient(
+            "Valid Client", List.of("https://client.example/cb\u0007"), OAuthClientAuthMethod.NONE, "owner"
+        )).isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("control or format");
+
+        var created = adminService.registerManualClient(
+            "  Trimmed Manual Client  ", List.of("  https://client.example/cb  "), OAuthClientAuthMethod.NONE, "owner"
+        );
+        assertThat(created.client().clientName()).isEqualTo("Trimmed Manual Client");
+        assertThat(created.client().redirectUris()).containsExactly("https://client.example/cb");
+
+        assertThatThrownBy(() -> adminService.updateManualClient(
+            created.client().clientId(), "Updated\u0007Bell", List.of("https://client.example/cb"), "owner"
+        )).isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("control or format");
+
+        // OAuthRuntimePolicy must reject control/format chars in direct host lists and host lookups before trim()
+        OAuthRuntimePolicy basePolicy = OAuthRuntimePolicy.defaults();
+        for (String badHost : List.of("app.example\u0000", "\u0007app.example", "app.example\u001B", "\u202Eapp.example")) {
+            assertThatThrownBy(() -> basePolicy.withDcrRedirectHosts(List.of(badHost)))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        OAuthRuntimePolicy allowlisted = basePolicy.withDcrRedirectHosts(List.of("app.example.com"));
+        assertThat(allowlisted.allowsDcrRedirectHost("app.example.com")).isTrue();
+        assertThat(allowlisted.allowsDcrRedirectHost("\u0000app.example.com")).isFalse();
+        assertThat(allowlisted.allowsDcrRedirectHost("app.example.com\u0007")).isFalse();
+    }
+
+    @Test
+    void updateRuntimePolicyHandlesMaximumHostListWithinAuditLimitAndSurrogateSafeTruncation() {
+        List<String> thirtyTwoLongHosts = new ArrayList<>();
+        for (int i = 0; i < OAuthRuntimePolicy.MAX_DCR_REDIRECT_HOSTS; i++) {
+            String label = String.format("host-%02d-%s", i, "a".repeat(50));
+            thirtyTwoLongHosts.add(label + "." + "b".repeat(50) + "." + "c".repeat(50) + ".example.com");
+        }
+        OAuthRuntimePolicy hugePolicy = OAuthRuntimePolicy.defaults().withDcrRedirectHosts(thirtyTwoLongHosts);
+        assertThat(hugePolicy.dcrRedirectHostsCsv().length()).isGreaterThan(AuditEvent.MAX_NOTE_CHARS * 4);
+
+        AtomicBoolean persisted = new AtomicBoolean(false);
+        OAuthAdminService persistingAdmin = new OAuthAdminService(
+            runtime, repo, singleProvider(p -> { persisted.set(true); return true; }), auditEvents::add, txManager
+        );
+        auditEvents.clear();
+        assertThat(persistingAdmin.updateRuntimePolicy(hugePolicy, "owner")).isTrue();
+        assertThat(persisted.get()).isTrue();
+        assertThat(policyHolder.current().dcrRedirectHosts()).hasSize(OAuthRuntimePolicy.MAX_DCR_REDIRECT_HOSTS);
+        assertThat(auditEvents).singleElement().satisfies(ev -> {
+            assertThat(ev.action()).isEqualTo(AuditAction.OAUTH_POLICY_UPDATED);
+            assertThat(ev.note().length()).isLessThanOrEqualTo(AuditEvent.MAX_NOTE_CHARS);
+            assertThat(ev.note()).contains("dcrRedirectHostsCount=32");
+            assertThat(ev.note()).endsWith("...])");
+        });
+
+        // Surrogate pair straddling MAX_NOTE_CHARS (index 511 = high surrogate, 512 = low surrogate) must not split
+        String surrogateBoundary = "a".repeat(AuditEvent.MAX_NOTE_CHARS - 1) + "\uD83D\uDE80tail";
+        String truncated = AuditEvent.truncateNote(surrogateBoundary);
+        assertThat(truncated.length()).isEqualTo(AuditEvent.MAX_NOTE_CHARS - 1);
+        assertThat(Character.isHighSurrogate(truncated.charAt(truncated.length() - 1))).isFalse();
+        assertThat(AuditEvent.truncateNote("short")).isEqualTo("short");
+        assertThatThrownBy(() -> AuditEvent.truncateNote("x", -1)).isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void revokeClientAtomicallyInvalidatesPendingHandoffsAndUnconsumedAuthCodes() throws Exception {
+        var client = adminService.registerManualClient(
+            "Revocable Client", List.of("https://client.example/cb"), OAuthClientAuthMethod.NONE, "owner"
+        ).client();
+        String verifier = "v".repeat(48);
+        String challenge = pkceChallenge(verifier);
+
+        // 1. One pending handoff waiting for consent
+        var pending = (OAuthConsentService.HandoffResult.Created) consentService.createHandoff(
+            new OAuthConsentService.AuthorizeRequest(
+                client.clientId().value(), "https://client.example/cb", "code", challenge, "S256",
+                "https://mcp.example/mcp", "mcp:tools", "st-pending"
+            )
+        );
+        String pendingConsentId = consentService.currentConsent(pending.rawHandoffToken()).orElseThrow().consentId();
+
+        // 2. One approved handoff with an unconsumed authorization code
+        var approved = (OAuthConsentService.HandoffResult.Created) consentService.createHandoff(
+            new OAuthConsentService.AuthorizeRequest(
+                client.clientId().value(), "https://client.example/cb", "code", challenge, "S256",
+                "https://mcp.example/mcp", "mcp:tools offline_access", "st-approved"
+            )
+        );
+        String approvedConsentId = consentService.currentConsent(approved.rawHandoffToken()).orElseThrow().consentId();
+        var redirect = (OAuthConsentService.ConsentDecisionResult.Redirect) consentService.decideConsent(
+            approved.rawHandoffToken(), approvedConsentId, true, "oauth:u1", "owner"
+        );
+        String issuedCode = extractQueryParam(redirect.redirectUrl(), "code");
+
+        // Revoking the client must deny the pending handoff, invalidate the unconsumed auth code, and block both paths
+        assertThat(adminService.revokeClient(client.clientId(), "owner")).isZero();
+        assertThat(consentService.hasPendingHandoff(pending.rawHandoffToken())).isFalse();
+        assertThat(consentService.decideConsent(pending.rawHandoffToken(), pendingConsentId, true, "oauth:u1", "owner"))
+            .isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
+
+        AuthCodeRow issuedRow = repo.findAuthCodeByCodeHash(OAuthTokens.sha256Hex(issuedCode)).orElseThrow();
+        assertThat(issuedRow.consumedAt()).isNotNull();
+        assertThat(tokenService.exchangeToken(new OAuthTokenService.TokenRequest(
+            "authorization_code", issuedCode, "https://client.example/cb", verifier,
+            null, "https://mcp.example/mcp", client.clientId().value(), null, OAuthClientAuthMethod.NONE
+        ))).isInstanceOf(OAuthTokenService.TokenExchangeResult.Rejected.class);
+    }
+
+    @Test
+    void refreshRotationRollsBackAndRejectsWhenFamilyUpdateReturnsZero() throws Exception {
+        var client = adminService.registerManualClient(
+            "Refresh Race Client", List.of("https://client.example/cb"), OAuthClientAuthMethod.NONE, "owner"
+        ).client();
+        String verifier = "r".repeat(48);
+        var handoff = (OAuthConsentService.HandoffResult.Created) consentService.createHandoff(
+            new OAuthConsentService.AuthorizeRequest(
+                client.clientId().value(), "https://client.example/cb", "code", pkceChallenge(verifier), "S256",
+                "https://mcp.example/mcp", "mcp:tools offline_access", "st-race"
+            )
+        );
+        String consentId = consentService.currentConsent(handoff.rawHandoffToken()).orElseThrow().consentId();
+        var redirect = (OAuthConsentService.ConsentDecisionResult.Redirect) consentService.decideConsent(
+            handoff.rawHandoffToken(), consentId, true, "oauth:u1", "owner"
+        );
+        String code = extractQueryParam(redirect.redirectUrl(), "code");
+        var issued = (OAuthTokenService.TokenExchangeResult.Issued) tokenService.exchangeToken(new OAuthTokenService.TokenRequest(
+            "authorization_code", code, "https://client.example/cb", verifier,
+            null, "https://mcp.example/mcp", client.clientId().value(), null, OAuthClientAuthMethod.NONE
+        ));
+
+        // Simulate concurrent revocation occurring between rotateRefreshTokenIfActive and updateTokenFamilyRefreshed
+        AtomicBoolean rolledBack = new AtomicBoolean(false);
+        PlatformTransactionManager trackingTx = new PlatformTransactionManager() {
+            @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+            @Override public void commit(TransactionStatus status) {
+                if (status.isRollbackOnly()) {
+                    rolledBack.set(true);
+                }
+            }
+            @Override public void rollback(TransactionStatus status) { rolledBack.set(true); }
+        };
+        InMemoryOAuthRepository racingRepo = new InMemoryOAuthRepository() {
+            @Override
+            public int updateTokenFamilyRefreshed(OAuthFamilyId familyId, Instant refreshedAt, Instant newExpiresAt) {
+                return 0;
+            }
+        };
+        racingRepo.clients.putAll(repo.clients);
+        racingRepo.families.putAll(repo.families);
+        racingRepo.refreshTokens.putAll(repo.refreshTokens);
+
+        OAuthTokenService racingTokenService = new OAuthTokenService(runtime, racingRepo, new OAuthAccessTokenCodec(JsonMapper.shared()), auditEvents::add, trackingTx);
+        int refreshCountBefore = racingRepo.refreshTokens.size();
+        var result = racingTokenService.exchangeToken(new OAuthTokenService.TokenRequest(
+            "refresh_token", null, null, null, issued.refreshToken(),
+            "https://mcp.example/mcp", client.clientId().value(), null, OAuthClientAuthMethod.NONE
+        ));
+        assertThat(result).isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT));
+        assertThat(rolledBack.get()).isTrue();
+        assertThat(racingRepo.refreshTokens).hasSize(refreshCountBefore);
+
+        // Simulate missing refresh token row after rotation -> rolls back & rejects INVALID_GRANT
+        AtomicBoolean missingRolledBack = new AtomicBoolean(false);
+        PlatformTransactionManager missingTx = new PlatformTransactionManager() {
+            @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+            @Override public void commit(TransactionStatus status) {
+                if (status.isRollbackOnly()) {
+                    missingRolledBack.set(true);
+                }
+            }
+            @Override public void rollback(TransactionStatus status) { missingRolledBack.set(true); }
+        };
+        InMemoryOAuthRepository missingRowRepo = new InMemoryOAuthRepository() {
+            @Override
+            public int rotateRefreshTokenIfActive(String tokenHash, Instant rotatedAt) {
+                return 1;
+            }
+            @Override
+            public Optional<RefreshTokenRow> findRefreshToken(String tokenHash) {
+                return Optional.empty();
+            }
+        };
+        missingRowRepo.clients.putAll(repo.clients);
+        missingRowRepo.families.putAll(repo.families);
+        OAuthTokenService missingRowService = new OAuthTokenService(runtime, missingRowRepo, new OAuthAccessTokenCodec(JsonMapper.shared()), auditEvents::add, missingTx);
+        var missingResult = missingRowService.exchangeToken(new OAuthTokenService.TokenRequest(
+            "refresh_token", null, null, null, issued.refreshToken(),
+            "https://mcp.example/mcp", client.clientId().value(), null, OAuthClientAuthMethod.NONE
+        ));
+        assertThat(missingResult).isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT));
+        assertThat(missingRolledBack.get()).isTrue();
+    }
+
+    @Test
+    void auditNoteTruncationAndValidationEdgeBoundaries() {
+        assertThat(AuditEvent.truncateNote("hello", 0)).isEmpty();
+        assertThat(AuditEvent.truncateNote("hi", 10)).isEqualTo("hi");
+        assertThat(AuditEvent.truncateNote("ab\uD83D\uDE00cd", 3)).isEqualTo("ab");
+        assertThatThrownBy(() -> AuditEvent.truncateNote("hello", -1))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        // Very long updatedBy forces header-only truncation fallback (availableForHosts <= 0) without throwing
+        List<String> hosts = List.of("alpha.example.com", "beta.example.com", "gamma.example.com");
+        OAuthRuntimePolicy policy = new OAuthRuntimePolicy(
+            Duration.ofSeconds(900), Duration.ofSeconds(3600), Duration.ofSeconds(120), Duration.ofSeconds(300),
+            true, 32, Duration.ofSeconds(86_400), hosts
+        );
+        int auditBefore = auditEvents.size();
+        adminService.updateRuntimePolicy(policy, "owner-" + "x".repeat(420));
+        assertThat(auditEvents).hasSize(auditBefore + 1);
+        assertThat(auditEvents.getLast().note().length()).isLessThanOrEqualTo(AuditEvent.MAX_NOTE_CHARS);
+
+        // Client name null / blank / > 200 chars rejected cleanly
+        for (String badName : new String[] { null, "   ", "a".repeat(201) }) {
+            assertThatThrownBy(() -> adminService.registerManualClient(
+                badName, List.of("https://client.example/cb"), OAuthClientAuthMethod.NONE, "owner"
+            )).isInstanceOf(IllegalArgumentException.class);
+        }
+
+        // Null control reason rejected cleanly
+        assertThatThrownBy(() -> OAuthControlService.requireValidReason(null))
+            .isInstanceOf(OAuthControlService.ControlRefusedException.class);
     }
 
     private List<TokenFamilyRow> families() {
@@ -1265,9 +1573,13 @@ class OAuthServicesFlowTest {
         @Override public Optional<AuthCodeRow> findAuthCodeById(OAuthAuthCodeId id) {
             return Optional.ofNullable(authCodes.get(id));
         }
+        private boolean isClientRevoked(OAuthClientId clientId) {
+            ClientRow c = clients.get(clientId);
+            return c != null && c.isRevoked();
+        }
         @Override public int consumeHandoffAndIssueCode(String handoffHash, Instant now, String codeHash, String ownerId, String approvedBy, Instant codeExpiresAt) {
             AuthCodeRow r = findAuthCodeByHandoffHash(handoffHash).orElse(null);
-            if (r == null || r.handedOffAt() != null || !r.handoffExpiresAt().isAfter(now)) return 0;
+            if (r == null || r.handedOffAt() != null || !r.handoffExpiresAt().isAfter(now) || isClientRevoked(r.clientId())) return 0;
             authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), codeHash, r.clientId(), ownerId, approvedBy, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, codeExpiresAt, null, null));
             return 1;
         }
@@ -1279,7 +1591,7 @@ class OAuthServicesFlowTest {
         }
         @Override public int consumeAuthCode(OAuthAuthCodeId id, Instant now, OAuthFamilyId familyId) {
             AuthCodeRow r = authCodes.get(id);
-            if (r == null || r.codeHash() == null || r.consumedAt() != null || !r.expiresAt().isAfter(now)) return 0;
+            if (r == null || r.codeHash() == null || r.consumedAt() != null || !r.expiresAt().isAfter(now) || isClientRevoked(r.clientId())) return 0;
             authCodes.put(id, new AuthCodeRow(r.id(), r.handoffHash(), r.codeHash(), r.clientId(), r.ownerId(), r.approvedBy(), r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), r.handedOffAt(), r.expiresAt(), now, familyId.value()));
             return 1;
         }
@@ -1288,14 +1600,14 @@ class OAuthServicesFlowTest {
         @Override public Optional<TokenFamilyRow> findTokenFamily(OAuthFamilyId familyId) { return Optional.ofNullable(families.get(familyId)); }
         @Override public boolean isTokenFamilyActive(OAuthFamilyId familyId, Instant now) {
             TokenFamilyRow f = families.get(familyId);
-            return f != null && f.isActiveAt(now);
+            return f != null && f.isActiveAt(now) && !isClientRevoked(f.clientId());
         }
         @Override public List<TokenFamilyRow> listActiveTokenFamilies(Instant now) {
-            return families.values().stream().filter(f -> f.isActiveAt(now)).toList();
+            return families.values().stream().filter(f -> f.isActiveAt(now) && !isClientRevoked(f.clientId())).toList();
         }
         @Override public int updateTokenFamilyRefreshed(OAuthFamilyId familyId, Instant refreshedAt, Instant newExpiresAt) {
             TokenFamilyRow f = families.get(familyId);
-            if (f == null) return 0;
+            if (f == null || f.revokedAt() != null || isClientRevoked(f.clientId())) return 0;
             families.put(familyId, new TokenFamilyRow(f.familyId(), f.clientId(), f.ownerId(), f.resourceUri(), f.grantedScopes(), f.approvedBy(), f.createdAt(), refreshedAt, newExpiresAt, f.revokedAt(), f.revokedBy(), f.revocationReason()));
             return 1;
         }
@@ -1326,8 +1638,19 @@ class OAuthServicesFlowTest {
         @Override public int denyAllPendingHandoffs(Instant now, String deniedBy) {
             int count = 0;
             for (AuthCodeRow r : List.copyOf(authCodes.values())) {
-                if (r.handedOffAt() == null && r.handoffExpiresAt().isAfter(now)) {
-                    count += consumeHandoffDenied(r.handoffHash(), now, deniedBy);
+                if (r.handedOffAt() == null && !r.handoffExpiresAt().isBefore(now)) {
+                    authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), null, r.clientId(), null, deniedBy, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, null, now, null));
+                    count++;
+                }
+            }
+            return count;
+        }
+        @Override public int denyPendingHandoffsByClient(OAuthClientId clientId, Instant now, String deniedBy) {
+            int count = 0;
+            for (AuthCodeRow r : List.copyOf(authCodes.values())) {
+                if (clientId.equals(r.clientId()) && r.handedOffAt() == null && !r.handoffExpiresAt().isBefore(now)) {
+                    authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), null, r.clientId(), null, deniedBy, r.redirectUri(), r.clientState(), r.codeChallenge(), r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(), now, null, now, null));
+                    count++;
                 }
             }
             return count;
@@ -1345,13 +1668,26 @@ class OAuthServicesFlowTest {
             }
             return count;
         }
+        @Override public int invalidateUnconsumedAuthCodesByClient(OAuthClientId clientId, Instant now) {
+            int count = 0;
+            for (AuthCodeRow r : List.copyOf(authCodes.values())) {
+                if (clientId.equals(r.clientId()) && r.codeHash() != null && r.consumedAt() == null) {
+                    authCodes.put(r.id(), new AuthCodeRow(r.id(), r.handoffHash(), r.codeHash(), r.clientId(),
+                        r.ownerId(), r.approvedBy(), r.redirectUri(), r.clientState(), r.codeChallenge(),
+                        r.resourceUri(), r.grantedScopes(), r.issuedAt(), r.handoffExpiresAt(),
+                        r.handedOffAt(), r.expiresAt(), now, r.familyId()));
+                    count++;
+                }
+            }
+            return count;
+        }
         @Override public void insertRefreshToken(RefreshTokenRow row) { refreshTokens.put(row.tokenHash(), row); }
         @Override public Optional<RefreshTokenRow> findRefreshToken(String tokenHash) { return Optional.ofNullable(refreshTokens.get(tokenHash)); }
         @Override public int rotateRefreshTokenIfActive(String tokenHash, Instant now) {
             RefreshTokenRow r = refreshTokens.get(tokenHash);
             if (r == null || r.rotatedAt() != null) return 0;
             TokenFamilyRow f = families.get(r.familyId());
-            if (f == null || !f.isActiveAt(now)) return 0;
+            if (f == null || !f.isActiveAt(now) || isClientRevoked(f.clientId())) return 0;
             refreshTokens.put(tokenHash, new RefreshTokenRow(r.tokenHash(), r.familyId(), r.issuedAt(), now));
             return 1;
         }

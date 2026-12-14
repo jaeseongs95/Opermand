@@ -17,7 +17,6 @@ import io.github.jaeseongs95.opermand.app.artifact.ArtifactDestination;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactDirection;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactOrigin;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
-import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRetention;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactSpec;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactState;

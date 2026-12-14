@@ -7,11 +7,12 @@
 ## 준비 조건
 
 - 관리자 소유 대상 설정의 `desktop.enabled:true`와 backend를 선택한다. 기본값은 비활성이다. 현재 agent 실행은 해당 대상의 테스트 서버 우회 정책과 비밀 설정으로 권한을 확인하며, 관리자 호출은 인증된 owner 권한을 사용한다.
+- `opermand-desktop`의 운영 원격 데스크톱은 순수 Java RFB 3.8 클라이언트(`io.xpipe:vernacular`)만 사용하며, 인증된 SSH `direct-tcpip` 위에서 원격 Linux `xvnc` 관리 세션과 기존 루프백 `rfb` 세션을 지원한다.
 - Linux `xvnc`: 대상 SSH 계정으로 전용 Xvnc·Openbox·xterm과 수명 관리 helper를 시작한다. Python3, TigerVNC, Openbox, xterm과 X11 도구가 필요하다. 별도 X11 세션이며 기존 Wayland 화면 공유 기능은 아니다.
-- Windows `rdp`: Linux 중계기에서 전용 Xvnc와 네이티브 FreeRDP 클라이언트를 실행하고 기존 pinned SSH를 통해 같은 Windows 호스트의 `127.0.0.1:3389`에 접속한다. Windows의 RDP 지원과 정상 GUI 로그온 자격이 필요하다. SSH 공개키가 GUI 로그온을 대체하지 않는다.
-- Windows 입력은 배포본의 전용 FreeRDP 런타임을 사용한다. 실행 파일·라이브러리의 manifest와 해시, 고정 upstream·패치와 입력 프로토콜을 확인하며 시스템에 설치된 다른 FreeRDP로 대체하지 않는다. 런타임이 없거나 맞지 않으면 원인을 구분한 `DESKTOP_RDP_NATIVE_*` 오류를 반환한다.
-- RDP 자격은 기존 비밀 저장소의 `credentialRef`로 읽는다. 저장값은 `{"username":"...","domain":"","password":"..."}` JSON이다. 모델·일반 로그·argv·환경변수에 넣지 않고 비공개 stdin으로 전달한다. RDP TLS는 유지하며 서버 식별은 실제 검증한 같은 호스트의 pinned SSH에 위임한다. 일반 네트워크 RDP로 전환하지 않는다.
-- `rfb`는 기존 세션 공유다. 대상 loopback의 RFB3.8/None security가 필요하다. 같은 OS의 다른 로컬 사용자를 인증하지 않으므로 신뢰된 대상에서만 사용한다. OS 로그인·SAS·UAC를 자동 우회하거나 기존 세션을 생성·로그아웃하지 않는다.
+- Windows `rdp`(선택적·보류): [`native/freerdp-input/`](../native/freerdp-input/README.ko.md)의 전용 FreeRDP 네이티브 입력 경계는 3.0 이후 보류된 Windows RDP 후속 작업을 위한 선택적 참조 빌더로 보관하며 기본 JAR·Debian·RPM·Windows 배포판에는 포함되지 않는다. 해당 보류 중계 설계를 별도로 빌드해 사용할 때 Linux 호스트에서 전용 Xvnc와 전용 FreeRDP 클라이언트를 실행해 기존 pinned SSH로 대상 Windows 호스트의 `127.0.0.1:3389`에 접속하며, Windows RDP 지원과 정상 GUI 로그온 자격이 필요하다(SSH 공개키가 GUI 로그온을 대체하지 않는다).
+- 선택적·보류 Windows `rdp` 참조 런타임을 사용할 때는 실행 파일·라이브러리의 manifest와 해시, 고정 upstream·패치와 입력 프로토콜을 확인하며 시스템에 설치된 다른 FreeRDP로 대체하지 않는다. 네이티브 산출물이 없거나 맞지 않으면 원인을 구분한 `DESKTOP_RDP_NATIVE_*` 진단을 반환한다.
+- 해당 보류 Windows `rdp` 백엔드에서 RDP 자격은 기존 비밀 저장소의 `credentialRef`로 읽는다. 저장값은 `{"username":"...","domain":"","password":"..."}` JSON이다. 모델·일반 로그·argv·환경변수에 넣지 않고 비공개 stdin으로 전달한다. RDP TLS는 유지하며 서버 식별은 실제 검증한 같은 호스트의 pinned SSH에 위임한다. 일반 네트워크 RDP로 전환하지 않는다.
+- `rfb`는 순수 Java RFB 3.8로 기존 세션을 공유한다. 대상 loopback의 RFB3.8/None security가 필요하다. 같은 OS의 다른 로컬 사용자를 인증하지 않으므로 신뢰된 대상에서만 사용한다. OS 로그인·SAS·UAC를 자동 우회하거나 기존 세션을 생성·로그아웃하지 않는다.
 
 대상별 설정 예:
 
@@ -21,11 +22,11 @@
 {"enabled":true,"backend":"rfb","port":5901}
 ```
 
-관리 backend의 포트·실행 명령은 제품이 정한다. `configured`는 실제 로그온 성공을 뜻하지 않고 `backend_unavailable`은 필요한 네이티브 기능이 없다는 뜻이다. Windows 세션 결속을 확인하기 전에는 `desktop_ready`로 광고하지 않는다. 같은 Windows 계정의 재접속은 기존 사람 세션에 영향을 줄 수 있으므로 전용 시험 계정·서버를 사용한다.
+기본 Opermand 배포판에서는 `xvnc`와 `rfb`가 `opermand-desktop`의 순수 Java RFB 3.8 클라이언트로 동작하며, `rdp`는 보류된 선택적 `native/freerdp-input/` 참조 경로에만 해당한다. 관리 backend의 포트·실행 명령은 제품이 정한다. `configured`는 실제 로그온 성공을 뜻하지 않고 `backend_unavailable`은 필요한 네이티브 기능이 없다는 뜻이다. Windows 세션 결속을 확인하기 전에는 `desktop_ready`로 광고하지 않는다. 같은 Windows 계정의 재접속은 기존 사람 세션에 영향을 줄 수 있으므로 전용 시험 계정·서버를 사용한다.
 
 ### Windows 입력과 결과 확인
 
-화면은 RFB로 관측하고 텍스트·키·포인터·release·close는 인증 stdin과 분리된 단일 네이티브 입력 채널로 보낸다. 숫자 필드는 BE로 직렬화하고 UTF-8을 UTF-16으로 엄격히 변환한다. ASCII·한글·surrogate pair를 보존하며 LF와 Tab은 각각 Return·Tab 입력으로 보낸다. NUL·CR·나머지 제어 문자와 modifier를 누른 상태의 텍스트는 전송 전에 거부한다. 클립보드는 사용하지 않는다.
+아래 프로토콜은 기본 JAR·Debian·RPM·Windows 릴리즈에 포함되지 않는 선택적·보류 Windows `rdp` 참조 경계([`native/freerdp-input/`](../native/freerdp-input/README.ko.md))를 설명하며, 운영 `opermand-desktop` 세션은 순수 Java RFB 3.8 클라이언트만 사용한다. 화면은 RFB로 관측하고 텍스트·키·포인터·release·close는 인증 stdin과 분리된 단일 네이티브 입력 채널로 보낸다. 숫자 필드는 BE로 직렬화하고 UTF-8을 UTF-16으로 엄격히 변환한다. ASCII·한글·surrogate pair를 보존하며 LF와 Tab은 각각 Return·Tab 입력으로 보낸다. NUL·CR·나머지 제어 문자와 modifier를 누른 상태의 텍스트는 전송 전에 거부한다. 클립보드는 사용하지 않는다.
 
 네이티브 ACK의 `nativeSend`는 호출 순서와 전송 결과를 확인한 것이며 Windows 앱의 문자 소비나 파일 저장 성공을 뜻하지 않는다. 입력 후 화면이나 앱 결과를 다시 관측한다. 부분 실패·ACK 유실은 결과 불명으로 보존하고 자동 재전송하지 않는다. 정상 close는 native release·detach 확인 뒤 소유한 중계기 프로세스를 정리한다. 입력 detach와 프로세스 정리 결과는 구분하며 Windows 계정에서 로그아웃하지 않는다.
 
@@ -68,9 +69,9 @@ close·TTL은 보유 key/button 해제를 전송한다. RFB는 기존 세션을 
 
 ## 설치와 native 중계 ABI
 
-bridge의 native 설치 지원 범위인 Ubuntu22.04/24.04와 optional Windows GUI 중계 runtime의 ABI 범위는 다르다. 동봉 FreeRDP private bundle은 Ubuntu24.04 x86_64에서 빌드·검증했으며 glibc/OpenSSL3/ICU74와 X11 공유 라이브러리를 요구한다. Ubuntu22.04에서는 이 bundle의 실행 호환성을 보장하지 않는다. Linux ARM64에서는 bundle 준비를 건너뛰며 해당 native GUI capability는 unavailable로 남는다. 일반 bridge·CLI 기능은 이 optional capability 때문에 중단하지 않는다.
+표준 Opermand 배포판(JAR·Debian·RPM·Windows 패키지)은 `opermand-desktop`의 순수 Java RFB 3.8 데스크톱 클라이언트만 포함하며 일반 설치 과정에서 `native/freerdp-input/`을 동봉하거나 빌드하지 않습니다. [`native/freerdp-input/`](../native/freerdp-input/README.ko.md)의 선택적·보류 네이티브 FreeRDP 참조 빌더는 일반 Ubuntu 22.04/24.04 서버 설치 범위보다 좁은 ABI 범위를 가집니다. 이 참조 번들은 격리된 Ubuntu 24.04 x86_64 컨테이너에서 빌드·검증했으며 glibc/OpenSSL3/ICU74와 X11 공유 라이브러리를 요구하므로 Ubuntu 22.04에서의 실행 호환성은 보장하지 않습니다. Linux ARM64에서는 번들 준비를 건너뛰며 해당 선택적 네이티브 GUI 기능은 unavailable로 남습니다. 핵심 서버·RFB 3.8 데스크톱·CLI 기능은 이 선택적 기능 때문에 중단하지 않습니다.
 
-컨테이너 빌드 및 네이티브 번들 준비는 `native/freerdp-input/build_freerdp_input.py`로 검증·구성합니다. 번들 무결성 실패 시 준비가 중단되며, 네이티브 ABI나 화면 전제 조건이 없으면 일반 중계 기능을 중단하지 않고 typed unavailable 진단 상태를 반환합니다.
+보류된 네이티브 참조 번들을 격리 컨테이너에서 명시적으로 빌드할 때는 `native/freerdp-input/build_freerdp_input.py`가 고정 upstream 소스·해시·패치를 검증해 번들을 생성합니다([외부 프로그램](external-programs.ko.md)). 번들 무결성 실패 시 준비가 중단되며, 네이티브 ABI나 화면 전제 조건이 없으면 무관한 기능을 중단하지 않고 typed unavailable 진단 상태를 반환합니다.
 
 ## 자원 상한과 검증
 
@@ -78,4 +79,4 @@ bridge의 native 설치 지원 범위인 Ubuntu22.04/24.04와 optional Windows G
 
 RFB 세부는 [RFC 6143](https://www.rfc-editor.org/rfc/rfc6143.html)의 Raw encoding, DesktopSize, KeyEvent, PointerEvent를 따른다. clipboard는 전달하지 않고 수신 길이를 제한해 버린다. 화면·입력 원문·VNC server name·비밀을 로그로 남기지 않는다.
 
-데스크톱 단위·통합 검증은 Gradle(`./gradlew --no-daemon :opermand-desktop:test :opermand-server:test`)로 실행합니다. 실제 Linux·Windows 데스크톱 환경에서는 PNG 수신, 비민감 창 키·포인터 입력, 화면 변경, 해상도 변경 후 이전 geometry 거절, graceful close·TTL·연결 단절 시 held input 해제를 별도로 확인해야 합니다. mock 시험과 구문 검사만으로 실제 양 OS GUI 지원 완료를 보고하지 마세요.
+데스크톱 단위·통합 검증은 Gradle(`./gradlew --no-daemon :opermand-desktop:test :opermand-server:test`)로 실행합니다. 실제 RFB/Xvnc 데스크톱 대상(및 선택적·보류 RDP 중계를 별도로 검증하는 경우 Windows 대상)에서는 PNG 수신, 비민감 창 키·포인터 입력, 화면 변경, 해상도 변경 후 이전 geometry 거절, graceful close·TTL·연결 단절 시 held input 해제를 별도로 확인해야 합니다. mock 시험과 구문 검사만으로 실제 양 OS GUI 지원 완료를 보고하지 마세요.

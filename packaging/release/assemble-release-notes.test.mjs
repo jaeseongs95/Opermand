@@ -8,8 +8,11 @@ import { fileURLToPath } from 'node:url';
 
 import {
     assembleReleaseNotes,
+    assertPublicReleaseHygiene,
     assertSafeLocalPath,
+    evaluateReleaseGate,
     parseReleaseNote,
+    shouldVerifyReleaseNotes,
     validateRepo,
     validateTag,
     writeOutputFileSafely
@@ -21,7 +24,7 @@ const SCRIPT_PATH = path.join(THIS_DIR, 'assemble-release-notes.mjs');
 const RELEASE_WORKFLOW_PATH = path.join(REPO_ROOT, '.github', 'workflows', 'release.yml');
 
 function withTempDir(fn) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'opermand-release-notes-test-'));
+    const dir = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'opermand-release-notes-test-'));
     try {
         return fn(dir);
     } finally {
@@ -52,8 +55,8 @@ function writeSampleReleaseDocs(rootDir, {
     );
 }
 
-test('assembles real v4.5.2, v4.5.1, and v4.5.0 repository release notes with tag-pinned links', () => {
-    for (const tag of ['v4.5.2', 'v4.5.1', 'v4.5.0']) {
+test('assembles real v4.5.3, v4.5.2, v4.5.1, and v4.5.0 repository release notes with tag-pinned links', () => {
+    for (const tag of ['v4.5.3', 'v4.5.2', 'v4.5.1', 'v4.5.0']) {
         const result = assembleReleaseNotes({
             rootDir: REPO_ROOT,
             tag,
@@ -83,7 +86,7 @@ test('validateTag and validateRepo enforce strict formats and reject traversal o
     }
 });
 
-test('assertSafeLocalPath rejects UNC, mixed-slash UNC, drive-relative, NUL, and Windows reserved device names', () => {
+test('assertSafeLocalPath rejects UNC, mixed-slash UNC, drive-relative, ADS, control chars, and trailing-space Windows reserved names', () => {
     for (const badPath of [
         '',
         '   ',
@@ -95,10 +98,17 @@ test('assertSafeLocalPath rejects UNC, mixed-slash UNC, drive-relative, NUL, and
         '\\\\.\\NUL',
         'C:relative\\notes.md',
         'a\0b',
+        'notes\n.md',
+        'C:\\temp\\notes.md:evilstream',
+        path.join(os.tmpdir(), 'notes.md:ads'),
         path.join(os.tmpdir(), 'CON', 'notes.md'),
-        path.join(os.tmpdir(), 'LPT1.txt')
+        path.join(os.tmpdir(), 'CON ', 'notes.md'),
+        path.join(os.tmpdir(), 'NUL  ', 'notes.md'),
+        path.join(os.tmpdir(), 'CON .txt'),
+        path.join(os.tmpdir(), 'LPT1.txt'),
+        path.join(os.tmpdir(), 'COM9..')
     ]) {
-        assert.throws(() => assertSafeLocalPath(badPath, 'path'));
+        assert.throws(() => assertSafeLocalPath(badPath, 'path'), `expected rejection for ${JSON.stringify(badPath)}`);
     }
 });
 
@@ -150,8 +160,28 @@ test('rejects UTF-8 BOM, invalid UTF-8 bytes, replacement char U+FFFD, and disal
         fs.writeFileSync(enPath, Buffer.from([0xFF, 0xFE, 0x80]));
         assert.throws(
             () => assembleReleaseNotes({ rootDir: dir, tag: 'v1.2.4', repo: 'owner/repo' }),
-            /not valid UTF-8/
+            (error) => {
+                assert.ok(error instanceof Error);
+                assert.match(error.message, /not valid UTF-8/);
+                assert.ok(error.cause instanceof TypeError);
+                return true;
+            }
         );
+
+        fs.writeFileSync(enPath, original);
+        const originalDecode = TextDecoder.prototype.decode;
+        const unexpectedError = new RangeError('simulated unexpected decoder failure');
+        TextDecoder.prototype.decode = () => {
+            throw unexpectedError;
+        };
+        try {
+            assert.throws(
+                () => assembleReleaseNotes({ rootDir: dir, tag: 'v1.2.4', repo: 'owner/repo' }),
+                (error) => error === unexpectedError
+            );
+        } finally {
+            TextDecoder.prototype.decode = originalDecode;
+        }
 
         fs.writeFileSync(enPath, original.toString('utf8') + '\uFFFD', 'utf8');
         assert.throws(
@@ -167,11 +197,76 @@ test('rejects UTF-8 BOM, invalid UTF-8 bytes, replacement char U+FFFD, and disal
     });
 });
 
-test('refuses symlink and Windows NTFS junction escapes in input docs and output directory', () => {
+test('rejects public security hygiene leaks in release notes and spares benign public text', () => {
+    const forbiddenSamples = [
+        'Fixed ' + 'SSH_' + 'PORTAL-I' + '-0581',
+        'Tracked as ' + 'AD' + 'R-0014',
+        'Fixed ' + 'SE' + 'C-01 bypass',
+        'Fixture ' + 'se' + 'c01_off',
+        'Fixture ' + 'b8' + 'd_cov',
+        'Criteria ' + 'C' + '-0001 verified',
+        'Deliverable ' + 'D' + '-0012',
+        'Verified in ' + 'R' + '1 review',
+        'Verified in ' + 'R' + '3 review',
+        'Verified in ' + 'R' + '12 review',
+        'Verified in ' + 'R' + '19 review',
+        'Completed in ' + 'Wav' + 'e 2',
+        'Renamed binds' + 'Wav' + 'e2Keys',
+        'Note: ' + 're-' + 'aud' + 'it C2, ' + 'R' + '3',
+        'Note: ' + 're-' + 'aud' + 'it C2',
+        'Note: ' + 'RE-' + 'AUD' + 'IT review',
+        'Note: ' + 'aud' + 'it round 13 finding',
+        'Note: ' + 'aud' + 'it round ' + 'R' + '20 finding',
+        'Note: round ' + 'R' + '20 marker',
+        'Note: ' + 'aud' + 'it condition 2 note',
+        'Note: ' + 'aud' + 'it F' + '2 finding',
+        'Note: ' + 're' + 'wo' + 'rk ' + 'R' + '1 patch',
+        'Note: ' + 're' + 'wo' + 'rk ' + 'R' + '20 patch',
+        'Note: ' + 'TC-' + 'R' + '3-F6 regression',
+        'Note: ' + 'TC-' + 'R' + '20-F6 regression',
+        'Note: (' + 're' + 'wo' + 'rk) follow-up',
+        'Note: ( ' + 'RE' + 'WO' + 'RK ) follow-up',
+        'Fixed ' + 'java:' + 'S3776 complexity',
+        'Fixed ' + 'xml:' + 'S1234',
+        'Private host https://' + 'sona' + 'r.private.dev',
+        'Private path D:\\' + 'gemi' + 'ni\\opermand'
+    ];
+    for (const sample of forbiddenSamples) {
+        assert.throws(
+            () => assertPublicReleaseHygiene(sample, 'sample'),
+            /Public release hygiene violation/,
+            `expected hygiene violation for ${sample}`
+        );
+        withTempDir((dir) => {
+            writeSampleReleaseDocs(dir, {
+                tag: 'v1.2.5',
+                enBody: `Summary.\n\n## Highlights\n- ${sample}\n`
+            });
+            assert.throws(
+                () => assembleReleaseNotes({ rootDir: dir, tag: 'v1.2.5', repo: 'owner/repo' }),
+                /Public release hygiene violation/
+            );
+        });
+    }
+
+    for (const benign of [
+        'Opermand v4.5.2 supports RFC-9728, SHA-256, Java 25, and C:\\Users\\operator\\.ssh\\id_ed25519.\n',
+        'Spring Data R2DBC driver, RFC 6143 RFB 3.8, F12 shortcut key, and reworking configuration defaults.\n',
+        'Local variables r8, r12, R2D2, 0xb8a1, cases S-01 .. S-10, and C0/C1 control ranges.\n'
+    ]) {
+        assert.doesNotThrow(
+            () => assertPublicReleaseHygiene(benign, 'benign'),
+            `unexpected hygiene violation for benign text: ${benign}`
+        );
+    }
+});
+
+test('refuses symlink and Windows NTFS junction escapes including existing subdirectories and non-regular output targets', () => {
     withTempDir((dir) => {
         const outside = path.join(dir, 'outside');
+        const outsideExistingSub = path.join(outside, 'existing_sub');
         const repo = path.join(dir, 'repo');
-        fs.mkdirSync(outside, { recursive: true });
+        fs.mkdirSync(outsideExistingSub, { recursive: true });
         fs.mkdirSync(path.join(repo, 'docs'), { recursive: true });
         fs.writeFileSync(
             path.join(outside, 'v2.0.0.md'),
@@ -184,24 +279,68 @@ test('refuses symlink and Windows NTFS junction escapes in input docs and output
             'utf8'
         );
 
-        const linkType = process.platform === 'win32' ? 'junction' : 'dir';
-        fs.symlinkSync(outside, path.join(repo, 'docs', 'releases'), linkType);
+        // Node.js fs.symlinkSync ignores 'junction' on POSIX (creating a normal symlink) and creates an unprivileged NTFS junction on Windows.
+        fs.symlinkSync(outside, path.join(repo, 'docs', 'releases'), 'junction');
 
         assert.throws(
             () => assembleReleaseNotes({ rootDir: repo, tag: 'v2.0.0', repo: 'owner/repo' }),
             /Refusing symbolic link or reparse point/
         );
 
+        // Output escape through junction -> non-existent nested dir
         const outJunction = path.join(dir, 'out-link');
-        fs.symlinkSync(outside, outJunction, linkType);
+        fs.symlinkSync(outside, outJunction, 'junction');
         assert.throws(
             () => writeOutputFileSafely(path.join(outJunction, 'nested', 'notes.md'), 'hello\n'),
             /Refusing unsafe output ancestor/
         );
+
+        // Output escape through junction -> EXISTING subdirectory (must inspect ALL ancestors, not break on first existing)
+        const escapedTarget = path.join(outJunction, 'existing_sub', 'escaped.md');
+        assert.throws(
+            () => writeOutputFileSafely(escapedTarget, 'ESCAPED\n'),
+            /Refusing unsafe output ancestor/
+        );
+        assert.equal(fs.existsSync(path.join(outsideExistingSub, 'escaped.md')), false);
+
+        // Existing output target is a directory or junction: refuse before openSync to prevent writing through non-regular targets
+        const existingDirOut = path.join(dir, 'existing-dir-target');
+        fs.mkdirSync(existingDirOut);
+        assert.throws(
+            () => writeOutputFileSafely(existingDirOut, 'hello\n'),
+            /Refusing to overwrite symlink or non-regular output target/
+        );
+        const existingJunctionOut = path.join(dir, 'existing-junction-target');
+        fs.symlinkSync(outside, existingJunctionOut, 'junction');
+        assert.throws(
+            () => writeOutputFileSafely(existingJunctionOut, 'hello\n'),
+            /Refusing to overwrite symlink or non-regular output target/
+        );
+
+        // Existing output target is a file symlink (POSIX or privileged Windows)
+        const outsideFile = path.join(outside, 'target.md');
+        fs.writeFileSync(outsideFile, 'original\n', 'utf8');
+        const symlinkOut = path.join(dir, 'symlink-out.md');
+        let createdFileSymlink = false;
+        try {
+            fs.symlinkSync(outsideFile, symlinkOut, 'file');
+            createdFileSymlink = true;
+        } catch (error) {
+            if (!error || error.code !== 'EPERM') {
+                throw error;
+            }
+        }
+        if (createdFileSymlink) {
+            assert.throws(
+                () => writeOutputFileSafely(symlinkOut, 'overwritten\n'),
+                /Refusing to overwrite symlink or non-regular output target/
+            );
+            assert.equal(fs.readFileSync(outsideFile, 'utf8'), 'original\n');
+        }
     });
 });
 
-test('CLI writes BOM-free UTF-8 LF release notes file and rejects option-like values', () => {
+test('CLI writes BOM-free UTF-8 LF release notes file and rejects option-like values on every flag', () => {
     withTempDir((dir) => {
         writeSampleReleaseDocs(dir, { tag: 'v3.9.0' });
         const outPath = path.join(dir, 'out', 'release-notes.md');
@@ -218,15 +357,142 @@ test('CLI writes BOM-free UTF-8 LF release notes file and rejects option-like va
         assert.ok(text.includes('# Opermand v3.9.0\n'));
         assert.ok(text.includes('# Opermand v3.9.0 (한국어)\n'));
 
-        assert.throws(() => execFileSync(
-            process.execPath,
+        // Reject option-like values on --tag, --out, and --root so leading hyphens cannot inject CLI flags
+        for (const badArgs of [
             [SCRIPT_PATH, '--tag', '--evil', '--repo', 'jaeseongs95/Opermand', '--out', outPath, '--root', dir],
-            { encoding: 'utf8', stdio: 'pipe' }
-        ));
+            [SCRIPT_PATH, '--tag', 'v3.9.0', '--repo', 'jaeseongs95/Opermand', '--out', '-evil.md', '--root', dir],
+            [SCRIPT_PATH, '--tag', 'v3.9.0', '--repo', 'jaeseongs95/Opermand', '--out', outPath, '--root', '-evil']
+        ]) {
+            assert.throws(
+                () => execFileSync(process.execPath, badArgs, { encoding: 'utf8', stdio: 'pipe', cwd: dir }),
+                /Refusing option-like value/
+            );
+        }
+        assert.equal(fs.existsSync(path.join(dir, '-evil.md')), false);
     });
 });
 
-test('release.yml enforces CI-only atomic publishing, SHA pinning, and privilege separation', () => {
+test('evaluateReleaseGate and shouldVerifyReleaseNotes enforce dry-run safety, main-only publishing, and single-note detection', () => {
+    // workflow_dispatch with publish_release=false MUST NEVER publish on any ref (including v* tag refs)
+    assert.deepEqual(
+        evaluateReleaseGate({
+            eventName: 'workflow_dispatch',
+            ref: 'refs/tags/v4.5.2',
+            refName: 'v4.5.2',
+            expectedTag: 'v4.5.2',
+            inputPublish: false,
+            isOnMain: true
+        }),
+        { shouldPublish: false, releaseTag: 'v4.5.2' }
+    );
+    assert.deepEqual(
+        evaluateReleaseGate({
+            eventName: 'workflow_dispatch',
+            ref: 'refs/heads/main',
+            refName: 'main',
+            expectedTag: 'v4.5.2',
+            inputPublish: false,
+            isOnMain: true
+        }),
+        { shouldPublish: false, releaseTag: 'v4.5.2' }
+    );
+    assert.deepEqual(
+        evaluateReleaseGate({
+            eventName: 'workflow_dispatch',
+            ref: 'refs/heads/develop',
+            refName: 'develop',
+            expectedTag: 'v4.5.2',
+            inputPublish: false,
+            isOnMain: false
+        }),
+        { shouldPublish: false, releaseTag: 'v4.5.2' }
+    );
+
+    // workflow_dispatch with publish_release=true is allowed ONLY on refs/heads/main
+    assert.deepEqual(
+        evaluateReleaseGate({
+            eventName: 'workflow_dispatch',
+            ref: 'refs/heads/main',
+            refName: 'main',
+            expectedTag: 'v4.5.2',
+            inputPublish: true,
+            isOnMain: true
+        }),
+        { shouldPublish: true, releaseTag: 'v4.5.2' }
+    );
+    for (const nonMainRef of ['refs/heads/develop', 'refs/tags/v4.5.2', 'refs/heads/feature/x']) {
+        assert.throws(
+            () => evaluateReleaseGate({
+                eventName: 'workflow_dispatch',
+                ref: nonMainRef,
+                refName: nonMainRef.endsWith('v4.5.2') ? 'v4.5.2' : 'branch',
+                expectedTag: 'v4.5.2',
+                inputPublish: true,
+                isOnMain: true
+            }),
+            /allowed only on refs\/heads\/main/
+        );
+    }
+
+    // push tag event must match version AND belong to origin/main
+    assert.deepEqual(
+        evaluateReleaseGate({
+            eventName: 'push',
+            ref: 'refs/tags/v4.5.2',
+            refName: 'v4.5.2',
+            expectedTag: 'v4.5.2',
+            inputPublish: false,
+            isOnMain: true
+        }),
+        { shouldPublish: true, releaseTag: 'v4.5.2' }
+    );
+    assert.throws(
+        () => evaluateReleaseGate({
+            eventName: 'push',
+            ref: 'refs/tags/v4.5.2',
+            refName: 'v4.5.2',
+            expectedTag: 'v4.5.2',
+            inputPublish: false,
+            isOnMain: false
+        }),
+        /not contained in origin\/main/
+    );
+    assert.throws(
+        () => evaluateReleaseGate({
+            eventName: 'push',
+            ref: 'refs/tags/v4.5.1',
+            refName: 'v4.5.1',
+            expectedTag: 'v4.5.2',
+            inputPublish: false,
+            isOnMain: true
+        }),
+        /does not match project version tag/
+    );
+
+    // CLI --check-gate smoke check
+    const cliDryRun = execFileSync(
+        process.execPath,
+        [
+            SCRIPT_PATH, '--check-gate',
+            '--event', 'workflow_dispatch',
+            '--ref', 'refs/tags/v4.5.2',
+            '--ref-name', 'v4.5.2',
+            '--expected-tag', 'v4.5.2',
+            '--input-publish', 'false',
+            '--is-on-main', 'true'
+        ],
+        { encoding: 'utf8' }
+    );
+    assert.equal(cliDryRun, 'should_publish=false\nrelease_tag=v4.5.2\n');
+
+    // Dry-run release notes check must trigger when only one language file exists so missing counterpart fails fast
+    assert.equal(shouldVerifyReleaseNotes({ shouldPublish: false, enExists: false, koExists: false }), false);
+    assert.equal(shouldVerifyReleaseNotes({ shouldPublish: false, enExists: true, koExists: false }), true);
+    assert.equal(shouldVerifyReleaseNotes({ shouldPublish: false, enExists: false, koExists: true }), true);
+    assert.equal(shouldVerifyReleaseNotes({ shouldPublish: true, enExists: false, koExists: false }), true);
+});
+
+test('release.yml enforces CI-only atomic publishing, SHA pinning, main-ancestry check, dry-run safety, and privilege separation', () => {
     const workflow = fs.readFileSync(RELEASE_WORKFLOW_PATH, 'utf8').replace(/\r\n/g, '\n');
 
     // Top-level zero permissions
@@ -247,6 +513,12 @@ test('release.yml enforces CI-only atomic publishing, SHA pinning, and privilege
         const snippet = block.slice(0, 160);
         assert.match(snippet, /persist-credentials:\s*false/);
     }
+
+    // Verify job must check main ancestry and delegate release gate evaluation + detect single-language missing notes
+    assert.match(workflow, /fetch-depth:\s*0/);
+    assert.match(workflow, /git merge-base --is-ancestor/);
+    assert.match(workflow, /assemble-release-notes\.mjs --check-gate/);
+    assert.match(workflow, /\[\s*-f "docs\/releases\/\$\{RELEASE_TAG\}\.md"\s*\]\s*\|\|\s*\[\s*-f "docs\/releases\/\$\{RELEASE_TAG\}\.ko\.md"\s*\]/);
 
     // Never interpolate untrusted/event/input expressions directly in run: blocks
     const lines = workflow.split('\n');

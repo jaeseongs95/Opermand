@@ -37,7 +37,11 @@ final class OpenSshClient implements AutoCloseable {
             session.auth().verify(LIMIT);
             return new OpenSshClient(client, session);
         } catch (IOException | RuntimeException e) {
-            client.stop();
+            try {
+                client.stop();
+            } catch (RuntimeException stopFailure) {
+                e.addSuppressed(stopFailure);
+            }
             throw e;
         }
     }

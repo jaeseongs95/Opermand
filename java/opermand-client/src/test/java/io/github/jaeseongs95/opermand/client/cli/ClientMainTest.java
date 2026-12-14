@@ -18,6 +18,8 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
@@ -33,6 +35,7 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 
 class ClientMainTest {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ClientMainTest.class);
     private static final JsonMapper JSON = new JsonMapper();
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-02T03:15:00Z"), ZoneOffset.UTC);
 
@@ -1161,10 +1164,10 @@ class ClientMainTest {
         Files.writeString(outsideBin.resolve("java.exe"), "bin", StandardCharsets.UTF_8);
         Files.writeString(outsideBin.resolve("javaw.exe"), "bin", StandardCharsets.UTF_8);
 
-        Path juncBin = tempDir.resolve("junc-bin");
-        Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", juncBin.toString(), outsideBin.toString())
-            .redirectErrorStream(true).start();
-        assertThat(proc.waitFor()).isZero();
+        Path juncBin = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createNtfsJunction(
+            tempDir.resolve("junc-bin"),
+            outsideBin
+        );
         try {
             assertThat(ClientCommand.selectBackgroundJavaBinary(juncBin.resolve("java.exe"))).isNull();
             assertThat(ClientCommand.selectBackgroundJavaBinary(juncBin.resolve("javaw.exe"))).isNull();
@@ -1365,8 +1368,8 @@ class ClientMainTest {
                         exec.execute(() -> {
                             try {
                                 srvRef.get().close();
-                            } catch (java.io.IOException ignored) {
-                                // closed
+                            } catch (java.io.IOException ex) {
+                                LOG.debug("Ignoring IPC server close error during shutdown test", ex);
                             }
                         });
                         return Map.of("ok", true, "stopping", true, "pid", 999_999_999L);
@@ -1391,8 +1394,8 @@ class ClientMainTest {
                         try {
                             heldLock.release();
                             lockCh.close();
-                        } catch (java.io.IOException ignored) {
-                            // released
+                        } catch (java.io.IOException ex) {
+                            LOG.debug("Ignoring daemon lock release error during stop test", ex);
                         }
                     }
                     Thread.sleep(10L);
@@ -1420,8 +1423,8 @@ class ClientMainTest {
                     exec.execute(() -> {
                         try {
                             noLockSrvRef.get().close();
-                        } catch (java.io.IOException ignored) {
-                            // closed
+                        } catch (java.io.IOException ex) {
+                            LOG.debug("Ignoring IPC server close error during missing-lock stop test", ex);
                         }
                     });
                     return Map.of("ok", true, "stopping", true, "pid", -1L);
@@ -1519,8 +1522,8 @@ class ClientMainTest {
                     exec.execute(() -> {
                         try {
                             dirLockSrvRef.get().close();
-                        } catch (java.io.IOException ignored) {
-                            // closed
+                        } catch (java.io.IOException ex) {
+                            LOG.debug("Ignoring IPC server close error during directory-lock stop test", ex);
                         }
                     });
                     return Map.of("ok", true, "stopping", true, "pid", -1L);
@@ -1574,18 +1577,8 @@ class ClientMainTest {
         Path outsideWaiters = tempDir.resolve("outside-waiters");
         Files.createDirectories(outsideWaiters);
 
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
-        if (isWindows) {
-            Process p1 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedParent.toString(), outsideTarget.toString())
-                .redirectErrorStream(true).start();
-            assertThat(p1.waitFor()).isZero();
-            Process p2 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkedWaiters.toString(), outsideWaiters.toString())
-                .redirectErrorStream(true).start();
-            assertThat(p2.waitFor()).isZero();
-        } else {
-            Files.createSymbolicLink(linkedParent, outsideTarget);
-            Files.createSymbolicLink(linkedWaiters, outsideWaiters);
-        }
+        io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkedParent, outsideTarget);
+        io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkedWaiters, outsideWaiters);
 
         // Direct linked stateDir and nested child under linked ancestor must both fail closed (false)
         assertThat(ClientCommand.isDaemonLockReleased(linkedParent)).isFalse();

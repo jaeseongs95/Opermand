@@ -25,6 +25,7 @@ import io.github.jaeseongs95.opermand.domain.file.FileName;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.presentation.ArtifactRefusedException;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
@@ -56,11 +57,21 @@ public class StagedFileAdminController {
 
     @PostMapping("/api/artifacts")
     public ArtifactUuidResponse createArtifact(HttpServletRequest request, Authentication authentication) {
-        helper.requireNoQueryString(request, "INVALID_ARTIFACT_ROUTE");
-        helper.requireContentTypeAndEncoding(request, "application/json", true, "UNSUPPORTED_ARTIFACT_CONTENT_TYPE");
-        JsonNode body = helper.readJsonObject(request, MAX_CONTROL_BODY_BYTES, "ARTIFACT_REQUEST_TOO_LARGE", "INVALID_JSON");
-        helper.reverifyPrincipal(request, authentication, "ARTIFACT_AUTHORIZATION_CHANGED");
-        helper.requireExactOrAllowedKeys(body, Set.of("operationKey", "fileName", "size", "sha256"), Set.of(), "INVALID_ARTIFACT_FIELDS");
+        helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_ARTIFACT_ROUTE.wireCode());
+        helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.UNSUPPORTED_ARTIFACT_CONTENT_TYPE.wireCode());
+        JsonNode body = helper.readJsonObject(
+            request,
+            MAX_CONTROL_BODY_BYTES,
+            AdminApiErrorCode.ARTIFACT_REQUEST_TOO_LARGE.wireCode(),
+            AdminApiErrorCode.INVALID_JSON.wireCode()
+        );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.ARTIFACT_AUTHORIZATION_CHANGED.wireCode());
+        helper.requireExactOrAllowedKeys(
+            body,
+            Set.of("operationKey", "fileName", "size", "sha256"),
+            Set.of(),
+            AdminApiErrorCode.INVALID_ARTIFACT_FIELDS.wireCode()
+        );
 
         String operationKey = requireString(body, "operationKey");
         FileName fileName = parseFileName(requireString(body, "fileName"));
@@ -77,7 +88,7 @@ public class StagedFileAdminController {
 
     @GetMapping("/api/artifacts/{uuid:" + UUID_V4 + "}")
     public StagedFile statArtifact(@PathVariable("uuid") String uuid, HttpServletRequest request, Authentication authentication) {
-        helper.requireNoQueryString(request, "INVALID_ARTIFACT_ROUTE");
+        helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_ARTIFACT_ROUTE.wireCode());
         OwnerId owner = helper.ownerIdOf(authentication);
         StagedFileView view = stagedFiles.stat(owner, ArtifactUuid.parse(uuid));
         return presenter.presentStagedFile(view);
@@ -90,10 +101,15 @@ public class StagedFileAdminController {
         HttpServletRequest request,
         Authentication authentication
     ) {
-        helper.requireNoQueryString(request, "INVALID_ARTIFACT_ROUTE");
-        helper.requireContentTypeAndEncoding(request, "application/octet-stream", true, "UNSUPPORTED_ARTIFACT_CONTENT_TYPE");
-        byte[] bytes = helper.readBoundedBytes(request, ChunkDigest.MAX_CHUNK_BYTES, "ARTIFACT_REQUEST_TOO_LARGE");
-        helper.reverifyPrincipal(request, authentication, "ARTIFACT_AUTHORIZATION_CHANGED");
+        helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_ARTIFACT_ROUTE.wireCode());
+        helper.requireContentTypeAndEncoding(
+            request,
+            "application/octet-stream",
+            true,
+            AdminApiErrorCode.UNSUPPORTED_ARTIFACT_CONTENT_TYPE.wireCode()
+        );
+        byte[] bytes = helper.readBoundedBytes(request, ChunkDigest.MAX_CHUNK_BYTES, AdminApiErrorCode.ARTIFACT_REQUEST_TOO_LARGE.wireCode());
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.ARTIFACT_AUTHORIZATION_CHANGED.wireCode());
 
         int seq = parseSequence(rawSeq);
         String chunkShaHeader = request.getHeader(CHUNK_SHA_HEADER);
@@ -112,11 +128,16 @@ public class StagedFileAdminController {
 
     @PostMapping("/api/artifacts/{uuid:" + UUID_V4 + "}/complete")
     public ArtifactUuidResponse completeArtifact(@PathVariable("uuid") String uuid, HttpServletRequest request, Authentication authentication) {
-        helper.requireNoQueryString(request, "INVALID_ARTIFACT_ROUTE");
-        helper.requireContentTypeAndEncoding(request, "application/json", true, "UNSUPPORTED_ARTIFACT_CONTENT_TYPE");
-        JsonNode body = helper.readJsonObject(request, MAX_CONTROL_BODY_BYTES, "ARTIFACT_REQUEST_TOO_LARGE", "INVALID_JSON");
-        helper.reverifyPrincipal(request, authentication, "ARTIFACT_AUTHORIZATION_CHANGED");
-        helper.requireExactOrAllowedKeys(body, Set.of(), Set.of(), "INVALID_ARTIFACT_FIELDS");
+        helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_ARTIFACT_ROUTE.wireCode());
+        helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.UNSUPPORTED_ARTIFACT_CONTENT_TYPE.wireCode());
+        JsonNode body = helper.readJsonObject(
+            request,
+            MAX_CONTROL_BODY_BYTES,
+            AdminApiErrorCode.ARTIFACT_REQUEST_TOO_LARGE.wireCode(),
+            AdminApiErrorCode.INVALID_JSON.wireCode()
+        );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.ARTIFACT_AUTHORIZATION_CHANGED.wireCode());
+        helper.requireExactOrAllowedKeys(body, Set.of(), Set.of(), AdminApiErrorCode.INVALID_ARTIFACT_FIELDS.wireCode());
 
         OwnerId owner = helper.ownerIdOf(authentication);
         stagedFiles.complete(owner, ArtifactUuid.parse(uuid));
@@ -138,7 +159,7 @@ public class StagedFileAdminController {
     private static String requireString(JsonNode obj, String field) {
         JsonNode node = obj.get(field);
         if (node == null || !node.isString()) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_ARTIFACT_FIELDS");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_ARTIFACT_FIELDS.wireCode());
         }
         return node.asString();
     }

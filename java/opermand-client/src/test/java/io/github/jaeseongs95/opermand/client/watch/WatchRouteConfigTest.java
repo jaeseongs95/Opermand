@@ -635,29 +635,13 @@ class WatchRouteConfigTest {
         Files.writeString(realCf, "cf-bin", StandardCharsets.UTF_8);
         Files.writeString(realCfg, "{\"version\":1,\"routes\":[{\"name\":\"r\",\"origin\":\"https://a.example.test\"}]}", StandardCharsets.UTF_8);
 
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT).contains("win");
-        Path linkCfg;
-        Path linkTok;
-        Path linkCf;
-        Path cleanupLink = null;
-        if (isWindows) {
-            Path junctionDir = tempDir.resolve("junction-dir");
-            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), realDir.toString())
-                .redirectErrorStream(true)
-                .start();
-            assertThat(proc.waitFor()).as("Windows NTFS junction creation via mklink /J must succeed without admin").isZero();
-            cleanupLink = junctionDir;
-            linkCfg = junctionDir.resolve("real-watch.json");
-            linkTok = junctionDir.resolve("real.tok");
-            linkCf = junctionDir.resolve("real-cf");
-        } else {
-            linkCfg = tempDir.resolve("link-watch.json");
-            linkTok = tempDir.resolve("link.tok");
-            linkCf = tempDir.resolve("link-cf");
-            Files.createSymbolicLink(linkCfg, realCfg);
-            Files.createSymbolicLink(linkTok, realTok);
-            Files.createSymbolicLink(linkCf, realCf);
-        }
+        Path linkDir = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(
+            tempDir.resolve("linked-dir"), realDir
+        );
+        Path cleanupLink = linkDir;
+        Path linkCfg = linkDir.resolve("real-watch.json");
+        Path linkTok = linkDir.resolve("real.tok");
+        Path linkCf = linkDir.resolve("real-cf");
 
         try {
             assertThatThrownBy(() -> WatchRouteConfig.load(linkCfg, JSON))
@@ -795,6 +779,39 @@ class WatchRouteConfigTest {
         assertThat(withServerless.matchTool("mcp__other_staging_mcp__ssh-approval-bridge_submit", null, null)).isEmpty();
         assertThat(withServerless.matchTool("mcp__other_staging_mcp__generic_submit", null, null))
             .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("fallback");
+    }
+
+    @Test
+    @DisplayName("load rejects directory, symlink/junction, and oversized watch configs via bounded NOFOLLOW_LINKS reads")
+    void loadRejectsDirectoryJunctionAndOversizedConfig(@TempDir Path tempDir) throws Exception {
+        // 1. Directory at config path is rejected as non-regular file
+        Path dirAsConfig = Files.createDirectories(tempDir.resolve("config-dir"));
+        assertThatThrownBy(() -> WatchRouteConfig.load(dirAsConfig, JSON))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Expected regular file");
+
+        // 2. Directory symlink / NTFS junction in config path chain is rejected without following links
+        Path realTargetDir = Files.createDirectories(tempDir.resolve("real-watch-dir"));
+        Files.writeString(realTargetDir.resolve("watch.json"), "{\"routes\":[]}", StandardCharsets.UTF_8);
+        Path linkedDir = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(
+            tempDir.resolve("junction-watch-dir"),
+            realTargetDir
+        );
+        try {
+            assertThatThrownBy(() -> WatchRouteConfig.load(linkedDir.resolve("watch.json"), JSON))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Symbolic link");
+        } finally {
+            Files.deleteIfExists(linkedDir);
+        }
+
+        // 3. Oversized file (> 131,072 bytes) is rejected on the opened bounded channel
+        Path oversized = tempDir.resolve("oversized-watch.json");
+        Files.writeString(oversized, "{\"routes\":[{\"origin\":\"https://a.example.test\",\"pad\":\"" + "z".repeat(131_200) + "\"}]}", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> WatchRouteConfig.load(oversized, JSON))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("maximum size")
+            .hasCauseInstanceOf(io.github.jaeseongs95.opermand.client.fs.SafeFilesystem.FileTooLargeException.class);
     }
 
     private static StandardEnvironment isolatedEnv(Map<String, Object> props) {

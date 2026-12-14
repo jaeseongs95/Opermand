@@ -46,7 +46,7 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
 import io.github.jaeseongs95.opermand.web.admin.DesktopAdminPort;
-import io.github.jaeseongs95.opermand.web.security.AdminAuthMode;
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -397,8 +397,8 @@ class ServerCoreCoverageTest {
         )).containsExactly("--bridge.data.dir=/x");
 
         // 2. Version fallback and trimming
-        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("4.5.2");
-        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("4.5.2");
+        assertThat(PortalServerApplication.resolveVersion(null)).isEqualTo("4.5.3");
+        assertThat(PortalServerApplication.resolveVersion("   ")).isEqualTo("4.5.3");
         assertThat(PortalServerApplication.resolveVersion(" 5.2.0 ")).isEqualTo("5.2.0");
 
         // 3. resolveFailureDataDir: default 1-arg overload, null baseEnvironment, non-ConfigurableEnvironment,

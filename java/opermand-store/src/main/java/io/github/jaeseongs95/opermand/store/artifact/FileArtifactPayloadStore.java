@@ -17,8 +17,6 @@ import java.time.Clock;
 import java.util.HashSet;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.locks.LockSupport;
 import java.util.function.LongConsumer;
 import java.util.regex.Pattern;
 
@@ -67,20 +65,31 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         void move(Path source, Path target) throws IOException;
     }
 
+    @FunctionalInterface
+    interface ChannelOpener {
+        FileChannel open(Path file, OpenOption... options) throws IOException;
+    }
+
     private final Path root;
     private final PrivateFileVault vault;
     private final ChunkedAeadCodec codec;
+    private final ChannelOpener channelOpener;
 
     @Autowired
     public FileArtifactPayloadStore(StorageRoots roots, PrivateStorages storages, ChunkedAeadCodec codec) {
-        this.root = Objects.requireNonNull(roots, "roots").artifacts();
-        this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"));
-        this.codec = Objects.requireNonNull(codec, "codec");
+        this(roots, storages, codec, FileChannel::open);
     }
 
     /** Convenience constructor for unit tests without Spring: derives a keyring under {@code roots.keyring()}. */
     public FileArtifactPayloadStore(StorageRoots roots, PrivateStorages storages) {
         this(roots, storages, defaultCodec(roots, storages));
+    }
+
+    FileArtifactPayloadStore(StorageRoots roots, PrivateStorages storages, ChunkedAeadCodec codec, ChannelOpener channelOpener) {
+        this.root = Objects.requireNonNull(roots, "roots").artifacts();
+        this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"));
+        this.codec = Objects.requireNonNull(codec, "codec");
+        this.channelOpener = Objects.requireNonNull(channelOpener, "channelOpener");
     }
 
     FileArtifactPayloadStore(StorageRoots roots, PrivateStorages storages, ChunkedAeadCodec codec, FileMover mover, LongConsumer retryWait) {
@@ -89,6 +98,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         Objects.requireNonNull(retryWait, "retryWait");
         this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"), (src, dst, opts) -> mover.move(src, dst), dir -> { }, retryWait);
         this.codec = Objects.requireNonNull(codec, "codec");
+        this.channelOpener = FileChannel::open;
     }
 
     private static ChunkedAeadCodec defaultCodec(StorageRoots roots, PrivateStorages storages) {
@@ -145,7 +155,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
         }
         Path file = existingFile(id);
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE);
+        try (FileChannel channel = channelOpener.open(file, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
              FileLock lock = channel.tryLock(WRITE_LOCK_OFFSET, 1L, false)) {
             if (lock == null) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_BUSY);
@@ -167,7 +177,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     @Override
     public long length(ArtifactId id) {
         Path file = existingFile(id);
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+        try (FileChannel channel = channelOpener.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             return codec.plaintextLength(channel, ChunkedAeadCodec.Scope.ARTIFACT, id.value());
         } catch (CorruptedEncryptedPayloadException e) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, e);
@@ -180,7 +190,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     public PayloadRead open(ArtifactId id) {
         Path file = existingFile(id);
         try {
-            FileChannel channel = FileChannel.open(file, StandardOpenOption.READ);
+            FileChannel channel = channelOpener.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
             ChunkedAeadCodec.DecryptedStream stream = codec.openDecryptingChannel(channel, ChunkedAeadCodec.Scope.ARTIFACT, id.value());
             return new PayloadRead(stream.channel(), stream.plaintextLength());
         } catch (CorruptedEncryptedPayloadException e) {
@@ -297,7 +307,16 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     long rawFileSize(ArtifactId id) {
         Path file = existingFile(id);
         try {
-            return Files.size(file);
+            BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (attrs.isSymbolicLink() || attrs.isOther()) {
+                throw new UnsafeStorageException(file.toString(), UnsafeStorageException.Reason.LINK_OR_REPARSE, "symbolic link or NTFS junction is not permitted");
+            }
+            if (!attrs.isRegularFile()) {
+                throw new UnsafeStorageException(file.toString(), UnsafeStorageException.Reason.NOT_REGULAR_FILE, "not a regular file");
+            }
+            return attrs.size();
+        } catch (UnsafeStorageException e) {
+            throw unsafe(e);
         } catch (IOException e) {
             throw ioFailure(e);
         }
@@ -335,7 +354,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     private FileChannel openForWrite(Path file, boolean create) throws IOException {
         Set<OpenOption> options = create
             ? Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE)
-            : Set.of(StandardOpenOption.READ, StandardOpenOption.WRITE);
+            : Set.of(StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
         return vault.openChannel(file, options);
     }
 
@@ -346,8 +365,8 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         return ioFailure(cause);
     }
 
-    private static boolean isDataRegionLocked(Path file) {
-        try (FileChannel probe = FileChannel.open(file, StandardOpenOption.READ);
+    private boolean isDataRegionLocked(Path file) {
+        try (FileChannel probe = channelOpener.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
              FileLock shared = probe.tryLock(0L, 1L, true)) {
             return shared == null;
         } catch (OverlappingFileLockException e) {

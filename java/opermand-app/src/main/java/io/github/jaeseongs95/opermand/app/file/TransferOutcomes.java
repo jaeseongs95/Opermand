@@ -194,7 +194,7 @@ public class TransferOutcomes {
     /**
      * The portal failed on its own side while a read-only operation ran, and it was not a file write: its database or artifact store (a runtime exception or a refusal of the
      * store), or an error of its own code, including the adapter's exceptions that no result describes. The cause is the portal's, not the connection's, and a read-only
-     * operation leaves the target as it was, so nothing is to be reconciled (audit F2 and F4). The code is the store's own when the failure is a refusal and
+     * operation leaves the target as it was, so nothing is to be reconciled. The code is the store's own when the failure is a refusal and
      * {@code LOCAL_IO_FAILED} otherwise, as for {@link #localFailure}; the sentence does not say a file was written.
      */
     public ExecutionOutcome portalFailure(Throwable cause) {

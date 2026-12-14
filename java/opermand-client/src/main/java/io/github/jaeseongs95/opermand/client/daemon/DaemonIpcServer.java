@@ -27,12 +27,17 @@ import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Function;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.task.TaskExecutor;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -47,11 +52,13 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class DaemonIpcServer implements Closeable {
 
+    private static final Logger LOG = LoggerFactory.getLogger(DaemonIpcServer.class);
     static final int MAX_FRAME_BYTES = 65_536;
     static final int MAX_AF_UNIX_PATH_UTF8_BYTES = 100;
     static final long DEFAULT_SERVER_READ_TIMEOUT_MS = 2_000L;
     static final long DEFAULT_WRITE_TIMEOUT_MS = 5_000L;
     private static final int MAX_CONCURRENT_IPC_CONNECTIONS = 64;
+    private static final long ACCEPT_ERROR_BACKOFF_MS = 50L;
 
     private final Path stateDir;
     private final Path endpointFile;
@@ -63,11 +70,12 @@ public final class DaemonIpcServer implements Closeable {
     private final long requestReadTimeoutMs;
 
     private final ServerSocketChannel serverChannel;
-    private final String transport;
+    private final DaemonIpcTransport transport;
     private final int port;
     private final String nonce;
     private final byte[] nonceBytes;
     private final AtomicBoolean running = new AtomicBoolean(true);
+    private final CountDownLatch shutdownLatch = new CountDownLatch(1);
     private final Semaphore connectionSlots = new Semaphore(MAX_CONCURRENT_IPC_CONNECTIONS);
 
     public DaemonIpcServer(
@@ -126,6 +134,10 @@ public final class DaemonIpcServer implements Closeable {
     }
 
     public String transport() {
+        return transport.wireValue();
+    }
+
+    public DaemonIpcTransport transportKind() {
         return transport;
     }
 
@@ -140,7 +152,7 @@ public final class DaemonIpcServer implements Closeable {
     private void writeEndpointDescriptor() {
         Map<String, Object> descriptor = new LinkedHashMap<>();
         descriptor.put("schemaVersion", 1);
-        descriptor.put("transport", transport);
+        descriptor.put("transport", transport.wireValue());
         if (unixSocketPath != null) {
             descriptor.put("path", unixSocketPath.toString());
         } else {
@@ -164,11 +176,24 @@ public final class DaemonIpcServer implements Closeable {
                     continue;
                 }
                 dispatchAcceptedClient(client);
-            } catch (IOException | RuntimeException ex) {
+            } catch (IOException ex) {
                 if (!running.get()) {
                     return;
                 }
+                LOG.warn("Daemon IPC accept failed; backing off {}ms", ACCEPT_ERROR_BACKOFF_MS, ex);
+                if (!awaitAcceptBackoff(shutdownLatch, ACCEPT_ERROR_BACKOFF_MS)) {
+                    return;
+                }
             }
+        }
+    }
+
+    static boolean awaitAcceptBackoff(CountDownLatch latch, long timeoutMs) {
+        try {
+            return !latch.await(timeoutMs, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            return false;
         }
     }
 
@@ -188,6 +213,7 @@ public final class DaemonIpcServer implements Closeable {
                 }
             });
         } catch (RuntimeException ex) {
+            LOG.warn("Failed dispatching accepted daemon IPC connection", ex);
             closeQuietly(client);
             releaseOnce.run();
         }
@@ -209,12 +235,13 @@ public final class DaemonIpcServer implements Closeable {
                 String msg = ex.getMessage() != null ? ex.getMessage() : "Invalid request";
                 reply = Map.of("ok", false, "error", "INVALID_REQUEST", "message", msg);
             } catch (RuntimeException ex) {
+                LOG.warn("Daemon IPC request handler failed", ex);
                 reply = Map.of("ok", false, "error", "INTERNAL_ERROR");
             }
             writeResponse(socket, reply);
-        } catch (IOException | RuntimeException ex) {
+        } catch (IOException | JacksonException ex) {
             // Connection dropped, timed out, or malformed frame/JSON; close cleanly and free slot.
-            return;
+            LOG.debug("Daemon IPC connection closed after I/O or JSON error", ex);
         }
     }
 
@@ -294,7 +321,7 @@ public final class DaemonIpcServer implements Closeable {
                 removeStaleUnixSocket(sock);
                 unix = ServerSocketChannel.open(StandardProtocolFamily.UNIX);
                 unix.bind(UnixDomainSocketAddress.of(sock), 128);
-                return new BoundChannel(unix, "unix", sock, 0);
+                return new BoundChannel(unix, DaemonIpcTransport.UNIX, sock, 0);
             } catch (IOException | UnsupportedOperationException ex) {
                 closeQuietly(unix);
                 // Fall back to hardened ephemeral loopback below.
@@ -306,7 +333,7 @@ public final class DaemonIpcServer implements Closeable {
             tcp = ServerSocketChannel.open();
             tcp.bind(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0), 128);
             InetSocketAddress local = (InetSocketAddress) tcp.getLocalAddress();
-            return new BoundChannel(tcp, "loopback", null, local.getPort());
+            return new BoundChannel(tcp, DaemonIpcTransport.LOOPBACK, null, local.getPort());
         } catch (IOException ex) {
             closeQuietly(tcp);
             throw new UncheckedIOException("Failed binding daemon IPC channel", ex);
@@ -326,27 +353,32 @@ public final class DaemonIpcServer implements Closeable {
         }
     }
 
-    private static void closeQuietly(Channel channel) {
+    static void closeQuietly(Channel channel) {
         if (channel == null) {
             return;
         }
         try {
             channel.close();
         } catch (IOException ex) {
-            Objects.requireNonNull(ex);
+            LOG.debug("Ignoring error while closing daemon IPC channel", ex);
         }
     }
 
     private static void unixUnavailable(Exception ex) {
-        Objects.requireNonNull(ex);
+        LOG.debug("AF_UNIX daemon IPC unavailable; falling back to loopback", ex);
     }
 
     @Override
     public void close() throws IOException {
         running.set(false);
+        shutdownLatch.countDown();
+        closeAll(serverChannel, endpointFile, unixSocketPath);
+    }
+
+    static void closeAll(Closeable channel, Path endpointFile, Path unixSocketPath) throws IOException {
         IOException first = null;
         try {
-            serverChannel.close();
+            channel.close();
         } catch (IOException ex) {
             first = ex;
         }
@@ -355,6 +387,8 @@ public final class DaemonIpcServer implements Closeable {
         } catch (IOException ex) {
             if (first == null) {
                 first = ex;
+            } else {
+                first.addSuppressed(ex);
             }
         }
         if (unixSocketPath != null) {
@@ -363,6 +397,8 @@ public final class DaemonIpcServer implements Closeable {
             } catch (IOException ex) {
                 if (first == null) {
                     first = ex;
+                } else {
+                    first.addSuppressed(ex);
                 }
             }
         }
@@ -371,6 +407,6 @@ public final class DaemonIpcServer implements Closeable {
         }
     }
 
-    private record BoundChannel(ServerSocketChannel channel, String transport, Path socketPath, int port) {
+    private record BoundChannel(ServerSocketChannel channel, DaemonIpcTransport transport, Path socketPath, int port) {
     }
 }

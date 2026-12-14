@@ -10,7 +10,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -25,9 +24,10 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthUriPolicy;
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 
 /**
- * Strongly-typed binding of all 32 {@code BRIDGE_*} keys defined in {@code settings/settings-keys.json}.
+ * Strongly-typed binding of all 54 {@code BRIDGE_*} keys defined in {@code settings/settings-keys.json}.
  * Every nested record segment matches an underscore segment of the environment variable name so Spring Boot relaxed binding maps 1-to-1.
  */
 @Validated
@@ -79,13 +79,13 @@ public record BridgeProperties(
     @ConstructorBinding
     public BridgeProperties {
         mcp = Objects.requireNonNullElseGet(mcp, () -> new Mcp(39124, null));
-        admin = Objects.requireNonNullElseGet(admin, () -> new Admin(39125, null, "", new Admin.Auth("token"), new Admin.Session()));
+        admin = Objects.requireNonNullElseGet(admin, () -> new Admin(39125, null, "", new Admin.Auth(AdminAuthMode.WIRE_TOKEN), new Admin.Session()));
         viewer = Objects.requireNonNullElseGet(viewer, () -> new Viewer(null));
         operator = Objects.requireNonNullElseGet(operator, () -> new Operator(null));
         step = Objects.requireNonNullElseGet(step, () -> new Step(new Step.Up(new Step.Up.Window(900L))));
         validateDistinctSecrets(mcp, admin, viewer, operator);
         ui = Objects.requireNonNullElseGet(ui, () -> new Ui(false, new Ui.Tool("opermand_"), new Ui.Ticket(null)));
-        host = Objects.requireNonNullElseGet(host, () -> new Host(new Host.Key("strict")));
+        host = Objects.requireNonNullElseGet(host, () -> new Host(new Host.Key(HostKeyMode.WIRE_STRICT)));
         transfer = Objects.requireNonNullElseGet(transfer, () -> new Transfer(new Transfer.Max(67_108_864L), new Transfer.Budget(536_870_912L)));
         request = Objects.requireNonNullElseGet(request, () -> new Request(100));
         queue = Objects.requireNonNullElseGet(queue, () -> new Queue(null));
@@ -145,7 +145,7 @@ public record BridgeProperties(
             validatePort("BRIDGE_ADMIN_PORT", port);
             validateSecretTokenLength("BRIDGE_ADMIN_TOKEN", token);
             origin = origin != null ? origin : "";
-            auth = auth != null ? auth : new Auth("token");
+            auth = auth != null ? auth : new Auth(AdminAuthMode.WIRE_TOKEN);
             session = session != null ? session : new Session();
             oauth = oauth != null ? oauth : new AdminOAuth();
             if (!origin.isEmpty()) {
@@ -155,11 +155,15 @@ public record BridgeProperties(
             }
         }
 
-        public record Auth(@DefaultValue("token") String mode) {
+        public record Auth(@DefaultValue(AdminAuthMode.WIRE_TOKEN) String mode) {
             public Auth {
-                mode = (mode == null || mode.isBlank()) ? "token" : mode.toLowerCase(Locale.ROOT);
-                if (!"token".equals(mode) && !"oidc".equals(mode)) {
-                    throw new IllegalArgumentException("BRIDGE_ADMIN_AUTH_MODE must be 'token' or 'oidc'");
+                try {
+                    mode = AdminAuthMode.parse(mode).wire();
+                } catch (IllegalArgumentException ex) {
+                    throw new IllegalArgumentException(
+                        "BRIDGE_ADMIN_AUTH_MODE must be '" + AdminAuthMode.WIRE_TOKEN + "' or '" + AdminAuthMode.WIRE_OIDC + "'",
+                        ex
+                    );
                 }
             }
         }
@@ -246,23 +250,16 @@ public record BridgeProperties(
     /** {@code BRIDGE_HOST_KEY_MODE}. */
     public record Host(@DefaultValue Key key) {
         public Host {
-            key = key != null ? key : new Key("strict");
+            key = key != null ? key : new Key(HostKeyMode.WIRE_STRICT);
         }
 
         public HostKeyMode resolvedMode() {
-            return switch (key.mode()) {
-                case "strict" -> HostKeyMode.STRICT;
-                case "tofu" -> HostKeyMode.TOFU;
-                default -> throw new IllegalArgumentException("BRIDGE_HOST_KEY_MODE must be strict or tofu");
-            };
+            return HostKeyMode.parse(key.mode());
         }
 
-        public record Key(@DefaultValue("strict") String mode) {
+        public record Key(@DefaultValue(HostKeyMode.WIRE_STRICT) String mode) {
             public Key {
-                mode = (mode == null || mode.isBlank()) ? "strict" : mode.toLowerCase(Locale.ROOT);
-                if (!"strict".equals(mode) && !"tofu".equals(mode)) {
-                    throw new IllegalArgumentException("BRIDGE_HOST_KEY_MODE must be strict or tofu");
-                }
+                mode = HostKeyMode.parse(mode).wire();
             }
         }
     }

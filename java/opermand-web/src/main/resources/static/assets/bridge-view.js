@@ -1,5 +1,6 @@
-import { apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import { API_ERROR_CODE, OPERATION_STATE, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
+  HOST_KEY_MODE,
   alertBox,
   attachImeSafeEnter,
   createLoadingState,
@@ -35,7 +36,7 @@ const ENV_FIELD_META = {
   BRIDGE_UI_TOOL_PREFIX: { group: 'general', kind: 'text', defaultVal: 'opermand_' },
   BRIDGE_SOURCE_URL: { group: 'general', kind: 'url', defaultVal: '' },
 
-  BRIDGE_HOST_KEY_MODE: { group: 'security', kind: 'hostKey', defaultVal: 'strict' },
+  BRIDGE_HOST_KEY_MODE: { group: 'security', kind: 'hostKey', defaultVal: HOST_KEY_MODE.STRICT },
   BRIDGE_STEP_UP_WINDOW_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '900' },
   BRIDGE_ADMIN_SESSION_IDLE_SECONDS: { group: 'security', kind: 'seconds', defaultVal: '1800' },
 
@@ -179,10 +180,10 @@ export async function renderBridgeView(
       const normalized = original.toLowerCase();
       const select = el('select', { className: 'env-control' },
         el('option', { value: '', textContent: t('envInheritDefaultOption', { value: meta.defaultVal }) }),
-        el('option', { value: 'strict', textContent: t('envHostKeyStrict') }),
-        el('option', { value: 'tofu', textContent: t('envHostKeyTofu') })
+        el('option', { value: HOST_KEY_MODE.STRICT, textContent: t('envHostKeyStrict') }),
+        el('option', { value: HOST_KEY_MODE.TOFU, textContent: t('envHostKeyTofu') })
       );
-      select.value = normalized === 'strict' || normalized === 'tofu' ? normalized : '';
+      select.value = normalized === HOST_KEY_MODE.STRICT || normalized === HOST_KEY_MODE.TOFU ? normalized : '';
       return { control: select, original: select.value };
     }
     const isNumeric = meta.kind === 'seconds' || meta.kind === 'bytes' || meta.kind === 'int';
@@ -383,7 +384,7 @@ export async function renderBridgeView(
             let pill;
             if (entry.secret) {
               pill = entry.configured
-                ? makeStatusPill('completed', t('secretConfigured'))
+                ? makeStatusPill(OPERATION_STATE.COMPLETED, t('secretConfigured'))
                 : el('span', { className: 'pill', textContent: t('secretUnset') });
             } else {
               pill = el('span', { className: 'pill env-terminal-pill', textContent: t('terminalOnly') });
@@ -550,7 +551,7 @@ export async function renderBridgeView(
           }
         } catch (err) {
           if (isStale()) return;
-          if (err.code === 'OWNER_REAUTH_REQUIRED') {
+          if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
             await showStepUpPrompt(performRestart, [restartBtn, saveBtn]);
           } else {
             showErrorFeedback(feedbackSlot, err.message);
@@ -582,7 +583,7 @@ export async function renderBridgeView(
           await loadEnv();
         } catch (err) {
           if (isStale()) return;
-          if (err.code === 'OWNER_REAUTH_REQUIRED') {
+          if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
             await showStepUpPrompt(() => performSave(changes), [saveBtn, restartBtn]);
           } else {
             showErrorFeedback(feedbackSlot, err.message);

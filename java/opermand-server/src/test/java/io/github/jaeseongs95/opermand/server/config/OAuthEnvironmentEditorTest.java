@@ -267,7 +267,7 @@ class OAuthEnvironmentEditorTest {
         var nonOAuthSave = editor.save("{\"expectedRevision\":\"" + rev1 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Renamed\"}}");
         assertThat(nonOAuthSave.saved()).isTrue();
 
-        // Clearing all 7 OAuth keys with empty strings preserves current runtime policy fallbacks cleanly
+        // Clearing all 7 OAuth keys with empty strings removes optional numeric overrides instead of writing KEY=
         String rev2 = editor.get().revision();
         String clearSave = "{\"expectedRevision\":\"" + rev2 + "\",\"acknowledged\":true,\"changes\":{"
             + "\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"\","
@@ -278,6 +278,51 @@ class OAuthEnvironmentEditorTest {
             + "\"BRIDGE_OAUTH_DCR_MAX_CLIENTS\":\"\","
             + "\"BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS\":\"\"}}";
         assertThat(editor.save(clearSave).saved()).isTrue();
+        String clearedText = Files.readString(envFile, StandardCharsets.UTF_8);
+        assertThat(clearedText).doesNotContain(
+            "BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS=",
+            "BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS=",
+            "BRIDGE_OAUTH_AUTH_CODE_TTL_SECONDS=",
+            "BRIDGE_OAUTH_HANDOFF_TTL_SECONDS=",
+            "BRIDGE_OAUTH_DCR_MAX_CLIENTS=",
+            "BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS="
+        );
+
+        // Clearing ACCESS while setting REFRESH < default ACCESS (900) must fail validation with 400 BEFORE touching disk or guard
+        StartupFailureGuard isolatedGuard = new StartupFailureGuard(tmp.resolve("pending-cross-empty.json"));
+        Path envCross = tmp.resolve("opermand-cross.env");
+        try (FileChannel channel = storages.open(envCross, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            channel.write(ByteBuffer.wrap("BRIDGE_DISPLAY_NAME=BeforeCross\n".getBytes(StandardCharsets.UTF_8)));
+        }
+        EnvironmentFileEditor crossEditor = new EnvironmentFileEditor(
+            new EnvironmentFileEditor.StorageLocations(envCross, tmp.resolve("backups-cross"), SettingsKeys.loadDefault(), storages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                isolatedGuard,
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                clock,
+                new PortalMessages(PortalMessages.defaultMessageSource())
+            )
+        );
+        OAuthServerSettings.RuntimePolicyHolder crossHolder = new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults());
+        crossEditor.setOAuthPolicyHolder(crossHolder);
+        String crossRev = crossEditor.get().revision();
+        assertThatThrownBy(() -> crossEditor.save("{\"expectedRevision\":\"" + crossRev + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"\","
+                + "\"BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS\":\"600\"}}"))
+            .isInstanceOf(AdminApiException.class)
+            .hasMessageContaining("INVALID_OPERATION_INPUT");
+        assertThat(Files.readString(envCross, StandardCharsets.UTF_8)).isEqualTo("BRIDGE_DISPLAY_NAME=BeforeCross\n");
+        assertThat(isolatedGuard.hasPending()).isFalse();
+        assertThat(crossHolder.current()).isEqualTo(OAuthRuntimePolicy.defaults());
+
+        // Same cross-field invariant check for session idle (default 1800) vs max (1200) when idle is cleared with ""
+        assertThatThrownBy(() -> crossEditor.save("{\"expectedRevision\":\"" + crossRev + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_ADMIN_SESSION_IDLE_SECONDS\":\"\","
+                + "\"BRIDGE_ADMIN_SESSION_MAX_SECONDS\":\"1200\"}}"))
+            .isInstanceOf(AdminApiException.class)
+            .hasMessageContaining("INVALID_OPERATION_INPUT");
+        assertThat(Files.readString(envCross, StandardCharsets.UTF_8)).isEqualTo("BRIDGE_DISPLAY_NAME=BeforeCross\n");
+        assertThat(isolatedGuard.hasPending()).isFalse();
 
         // 4. Fresh StartupFailureGuard pending write on persistPolicy + atomic rollback when FileReplacer throws
         Path env3 = tmp.resolve("opermand3.env");
@@ -401,5 +446,42 @@ class OAuthEnvironmentEditorTest {
             null, null, null, null, null, null, null, null, null, null, null, forceOffWithInvalidUrls
         );
         assertThat(forcedOff.oauth().force().off()).isTrue();
+    }
+
+    @Test
+    void editableEnvKeyCatalogAndCrossFieldOAuthValidationBeforeDiskWrite(@TempDir Path tmp) throws Exception {
+        // EditableEnvKey catalog metadata contract
+        assertThat(EditableEnvKey.fromKey(null)).isNull();
+        assertThat(EditableEnvKey.fromKey("UNKNOWN_KEY")).isNull();
+        for (EditableEnvKey entry : EditableEnvKey.values()) {
+            assertThat(EditableEnvKey.fromKey(entry.key())).isEqualTo(entry);
+            assertThat(EditableEnvKey.allKeys()).contains(entry.key());
+            assertThat(EditableEnvKey.scalarKeys().contains(entry.key())).isEqualTo(entry.scalarValue());
+        }
+
+        // Cross-field OAuth policy failure via EnvironmentFileEditor (access > refresh) rejects 400 before writing disk
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        Path envBadPolicy = tmp.resolve("opermand-bad-policy.env");
+        try (FileChannel ch = storages.open(envBadPolicy, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ch.write(ByteBuffer.wrap("BRIDGE_DISPLAY_NAME=BeforeBadPolicy\n".getBytes(StandardCharsets.UTF_8)));
+        }
+        EnvironmentFileEditor badPolicyEditor = new EnvironmentFileEditor(
+            new EnvironmentFileEditor.StorageLocations(envBadPolicy, tmp.resolve("backups-bad-policy"), SettingsKeys.loadDefault(), storages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                new StartupFailureGuard(tmp.resolve("pending-bad-policy.json")),
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC),
+                new PortalMessages(PortalMessages.defaultMessageSource())
+            )
+        );
+        badPolicyEditor.setOAuthPolicyHolder(new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults()));
+        String revBad = badPolicyEditor.get().revision();
+        assertThatThrownBy(() -> badPolicyEditor.save(
+            "{\"expectedRevision\":\"" + revBad + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"7200\","
+                + "\"BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS\":\"3600\"}}"
+        )).isInstanceOf(AdminApiException.class)
+          .hasMessageContaining("INVALID_OPERATION_INPUT");
+        assertThat(Files.readString(envBadPolicy, StandardCharsets.UTF_8)).isEqualTo("BRIDGE_DISPLAY_NAME=BeforeBadPolicy\n");
     }
 }

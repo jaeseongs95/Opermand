@@ -40,7 +40,16 @@ final class PortalRules {
         "io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner"
     );
 
-    /** Static-only classes that may exist: a constant holder or a pure value calculation, each with its reason. Empty: nothing in the skeleton qualifies yet. */
+    /** Classes that may use JDK FFM ({@code java.lang.foreign..}) or native library bindings (Windows Credential Manager key lookup). */
+    static final Set<String> NATIVE_ALLOWED = Set.of(
+        "io.github.jaeseongs95.opermand.server.keychain.WindowsCredReadKeychain"
+    );
+
+    /**
+     * Static-only classes that may exist: a constant holder or a pure value calculation, each with its reason.
+     * Allowlisted entries: {@code OAuthTokens} (stateless token hashing, constant-time comparison, and PKCE S256 verification)
+     * and {@code OAuthOwnerIdFormat} (OAuth owner ID prefix constant and pure format validation/parsing).
+     */
     static final Set<String> UTILITY_ALLOWED = Set.of(
         "io.github.jaeseongs95.opermand.app.oauth.OAuthTokens",
         "io.github.jaeseongs95.opermand.domain.oauth.OAuthOwnerIdFormat"
@@ -168,6 +177,26 @@ final class PortalRules {
             .as("A-PROCESS: only the listed classes use ProcessBuilder or Runtime.exec (Principles 1.4, 2.2 category 6)"));
     }
 
+    /** A-NATIVE: JDK FFM ({@code java.lang.foreign..}), JNA, {@code System/Runtime.load*}, and {@code native} methods are restricted to allowlisted classes. */
+    static List<ArchRule> nativeAccess(Set<String> allowedClasses) {
+        return List.of(
+            ArchRuleDefinition.noClasses().that(notIn(allowedClasses))
+                .should().dependOnClassesThat().resideInAnyPackage("java.lang.foreign..", "com.sun.jna..")
+                .as("A-NATIVE: only the listed classes use java.lang.foreign or com.sun.jna"),
+            ArchRuleDefinition.noClasses().that(notIn(allowedClasses))
+                .should().callCodeUnitWhere(call("loads a native library", c -> {
+                    String owner = c.getTargetOwner().getName();
+                    String name = c.getTarget().getName();
+                    return ("java.lang.System".equals(owner) || "java.lang.Runtime".equals(owner))
+                        && ("load".equals(name) || "loadLibrary".equals(name));
+                }))
+                .as("A-NATIVE: only the listed classes call System.load/loadLibrary or Runtime.load/loadLibrary"),
+            ArchRuleDefinition.noMethods().that().areDeclaredInClassesThat(notIn(allowedClasses))
+                .should().haveModifier(JavaModifier.NATIVE)
+                .as("A-NATIVE: only the listed classes declare native methods")
+        );
+    }
+
     private static boolean startsProcess(JavaCall<?> call) {
         String owner = call.getTargetOwner().getName();
         return "java.lang.ProcessBuilder".equals(owner) || "java.lang.Runtime".equals(owner) && "exec".equals(call.getTarget().getName());
@@ -209,7 +238,7 @@ final class PortalRules {
 
     /**
      * A-NO-LOCAL-PROCESS (S3-AB-03): a remote command is an SSH channel, never a local process. A-PROCESS has an allow list; this rule keeps every class of opermand-ssh
-     * off that list for good, whatever the list holds (the opermand-desktop classes that start xfreerdp3 and Xvnc are the only reason the list exists).
+     * off that list for good, whatever the list holds (currently only {@code LinuxSecretToolKeychain} for Linux Secret Service access and {@code ProcessCommandRunner} for client autostart).
      */
     static List<ArchRule> noLocalProcess(ModuleTable table) {
         return List.of(ArchRuleDefinition.noClasses().that().resideInAPackage(table.packageOf("ssh") + "..")
@@ -446,7 +475,7 @@ final class PortalRules {
 
     /**
      * The same rule with an allow list. Only a constant holder or a pure value calculation (no state, no collaborator, a result that depends on its arguments alone)
-     * may be listed, each with its reason next to the class name; the list is empty today.
+     * may be listed, each with its reason documented on {@link #UTILITY_ALLOWED} (which lists {@code OAuthTokens} and {@code OAuthOwnerIdFormat}).
      */
     static List<ArchRule> util(Set<String> allowedClasses) {
         ArchCondition<JavaClass> notStaticOnly = new ArchCondition<>("not have only static methods") {

@@ -243,7 +243,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         try {
             conn.releaseSavepoint(savepoint);
         } catch (SQLFeatureNotSupportedException ignored) {
-            LOG.debug("Savepoint release is unsupported by JDBC driver; commit cleans up: {}", ignored.getMessage());
+            LOG.debug("Savepoint release is unsupported by JDBC driver; commit cleans up", ignored);
         }
     }
 

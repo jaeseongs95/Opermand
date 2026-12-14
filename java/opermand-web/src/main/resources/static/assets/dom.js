@@ -1,4 +1,45 @@
-import { t } from './i18n.js';
+import {
+  API_ERROR_CODE,
+  AUTH_METHOD,
+  DECISION_ACTION,
+  OAUTH_CONTROL_MODE,
+  OAUTH_KEY_STATE,
+  OPERATION_STATE,
+  PROFILE_MODE,
+  RECONCILIATION_OUTCOME,
+  RELEASE_CHECK_STATUS,
+  SECRET_UPDATE_ACTION,
+  TARGET_OS,
+  UI_STATUS_STATE,
+} from './api.js';
+import { UI_LOCALE, UI_THEME, t } from './i18n.js';
+
+export {
+  API_ERROR_CODE,
+  AUTH_METHOD,
+  DECISION_ACTION,
+  OAUTH_CONTROL_MODE,
+  OAUTH_KEY_STATE,
+  OPERATION_STATE,
+  PROFILE_MODE,
+  RECONCILIATION_OUTCOME,
+  RELEASE_CHECK_STATUS,
+  SECRET_UPDATE_ACTION,
+  TARGET_OS,
+  UI_LOCALE,
+  UI_STATUS_STATE,
+  UI_THEME,
+};
+
+export const ADMIN_AUTH_MODE = Object.freeze({
+  TOKEN: 'token',
+  OIDC: 'oidc',
+});
+
+export const HOST_KEY_MODE = Object.freeze({
+  STRICT: 'strict',
+  TOFU: 'tofu',
+});
 
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
@@ -99,22 +140,22 @@ export function showToast(message, kind = 'info', durationMs = 2600) {
 
 export function statusClassForState(state) {
   switch (state) {
-    case 'completed':
-    case 'active':
+    case OPERATION_STATE.COMPLETED:
+    case UI_STATUS_STATE.ACTIVE:
       return 'ok';
-    case 'pending':
-    case 'queued':
+    case OPERATION_STATE.PENDING:
+    case OPERATION_STATE.QUEUED:
       return 'warn';
-    case 'running':
-    case 'cancelling':
+    case OPERATION_STATE.RUNNING:
+    case UI_STATUS_STATE.CANCELLING:
       return 'info';
-    case 'failed':
-    case 'denied':
-    case 'expired':
-    case 'unknown':
-    case 'cancelled':
-    case 'revoked':
-    case 'never_ran':
+    case OPERATION_STATE.FAILED:
+    case OPERATION_STATE.DENIED:
+    case OPERATION_STATE.EXPIRED:
+    case OPERATION_STATE.UNKNOWN:
+    case OPERATION_STATE.CANCELLED:
+    case UI_STATUS_STATE.REVOKED:
+    case RECONCILIATION_OUTCOME.NEVER_RAN:
       return 'danger';
     default:
       return '';
@@ -168,8 +209,8 @@ async function copyTextWithFallback(text) {
     try {
       await globalThis.navigator.clipboard.writeText(text);
       return true;
-    } catch {
-      // Fallback below when Clipboard API fails in restricted contexts.
+    } catch (err) {
+      console.debug?.('Clipboard API write failed; falling back to execCommand', err);
     }
   }
   const ta = el('textarea', {
@@ -307,7 +348,7 @@ export function renderInlineActionAlert(targetSlot, message, actionEl, { toast =
 
 export function renderSessionRecoveryAlert(
   targetSlot,
-  { refreshed = null, fallbackMode = 'token', onSessionUpdated = null, lang = null } = {}
+  { refreshed = null, fallbackMode = ADMIN_AUTH_MODE.TOKEN, onSessionUpdated = null, lang = null } = {}
 ) {
   const tr = (key, vars = {}) => (lang ? t(key, vars, lang) : t(key, vars));
   if (refreshed) {
@@ -317,8 +358,8 @@ export function renderSessionRecoveryAlert(
     renderInlineActionAlert(targetSlot, tr('sessionReloadHint'), makeReloadButton(lang));
     return;
   }
-  const authMode = refreshed?.mode || fallbackMode || 'token';
-  const loginHref = authMode === 'oidc' ? '/oauth2/authorization/oidc' : '/login';
+  const authMode = refreshed?.mode || fallbackMode || ADMIN_AUTH_MODE.TOKEN;
+  const loginHref = authMode === ADMIN_AUTH_MODE.OIDC ? '/oauth2/authorization/oidc' : '/login';
   renderInlineActionAlert(
     targetSlot,
     tr('sessionExpiredHint'),
@@ -335,7 +376,7 @@ export function showErrorFeedback(slot, message) {
 }
 
 export function mountStepUpPrompt(feedbackSlot, {
-  authMode = 'token',
+  authMode = ADMIN_AUTH_MODE.TOKEN,
   reauth,
   retryFn,
   isStale = () => false,
@@ -364,7 +405,7 @@ export function mountStepUpPrompt(feedbackSlot, {
     },
   }) : null);
 
-  if (authMode === 'oidc') {
+  if (authMode === ADMIN_AUTH_MODE.OIDC) {
     const cancelBtn = makeCancelBtn();
     feedbackSlot.replaceChildren(
       el('div', { className: 'alert error step-up-prompt', role: 'alert' },
@@ -412,7 +453,7 @@ export function mountStepUpPrompt(feedbackSlot, {
           reauthOk = true;
         } catch (reauthErr) {
           if (isStale()) return;
-          if (reauthErr?.code === 'SESSION_RELOAD_REQUIRED') {
+          if (reauthErr?.code === API_ERROR_CODE.SESSION_RELOAD_REQUIRED) {
             closeOnce('reload');
             if (typeof onReloadRequired === 'function') {
               onReloadRequired(reauthErr);
@@ -421,7 +462,7 @@ export function mountStepUpPrompt(feedbackSlot, {
             }
             return;
           }
-          if (reauthErr?.status === 401 || reauthErr?.code === 'UNAUTHENTICATED') {
+          if (reauthErr?.status === 401 || reauthErr?.code === API_ERROR_CODE.UNAUTHENTICATED) {
             let expiredSession = reauthErr?.payload && reauthErr.payload.authenticated === false
               ? reauthErr.payload
               : null;
@@ -431,7 +472,7 @@ export function mountStepUpPrompt(feedbackSlot, {
                 live = await checkSession();
               } catch (probeErr) {
                 if (isStale()) return;
-                if (probeErr?.code === 'SESSION_RELOAD_REQUIRED') {
+                if (probeErr?.code === API_ERROR_CODE.SESSION_RELOAD_REQUIRED) {
                   closeOnce('reload');
                   if (typeof onReloadRequired === 'function') {
                     onReloadRequired(probeErr);
@@ -516,7 +557,7 @@ export async function mountLiveStepUp(feedbackSlot, {
       liveSession = await probeSession({ force: true });
     } catch (probeErr) {
       if (isStale()) return;
-      if (probeErr?.code === 'SESSION_RELOAD_REQUIRED') {
+      if (probeErr?.code === API_ERROR_CODE.SESSION_RELOAD_REQUIRED) {
         onClose?.('reload');
         renderInlineActionAlert(feedbackSlot, tr('sessionReloadHint'), makeReloadButton(lang));
         return;
@@ -528,13 +569,13 @@ export async function mountLiveStepUp(feedbackSlot, {
     onClose?.('expired');
     renderSessionRecoveryAlert(feedbackSlot, {
       refreshed: liveSession,
-      fallbackMode: session?.mode || 'token',
+      fallbackMode: session?.mode || ADMIN_AUTH_MODE.TOKEN,
       onSessionUpdated,
       lang,
     });
     return;
   }
-  const authMode = liveSession?.mode || session?.mode || 'token';
+  const authMode = liveSession?.mode || session?.mode || ADMIN_AUTH_MODE.TOKEN;
   showToast(tr('stepUpToast'), 'warn', 4500);
   mountStepUpPrompt(feedbackSlot, {
     authMode,
@@ -622,7 +663,7 @@ export function createReadinessPoller({
             if (check?.timeoutMessage) {
               lastTimeoutMessage = check.timeoutMessage;
             }
-            if (check?.state === 'failed') {
+            if (check?.state === OPERATION_STATE.FAILED) {
               stop();
               const errMsg = check.message || t('restartTimeout');
               if (typeof onError === 'function') {
@@ -633,7 +674,7 @@ export function createReadinessPoller({
               }
               return;
             }
-            if (check?.state === 'pending') {
+            if (check?.state === OPERATION_STATE.PENDING) {
               return;
             }
           }

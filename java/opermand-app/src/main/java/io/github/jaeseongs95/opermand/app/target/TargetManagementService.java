@@ -900,7 +900,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 allowedRoot
             );
         } catch (IllegalArgumentException ex) {
-            throw invalidConfig(ex.getMessage());
+            throw invalidConfig(ex.getMessage(), ex);
         }
     }
 
@@ -912,7 +912,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         try {
             return ResolvedTarget.of(target, reader.connection(), writer.connection(), writeJumps, readJumps, digester);
         } catch (IllegalArgumentException ex) {
-            throw invalidConfig(ex.getMessage());
+            throw invalidConfig(ex.getMessage(), ex);
         }
     }
 
@@ -929,7 +929,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         try {
             new ResolvedTargets(allResolved);
         } catch (IllegalArgumentException ex) {
-            throw invalidConfig(ex.getMessage());
+            throw invalidConfig(ex.getMessage(), ex);
         }
     }
 
@@ -1177,7 +1177,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         try {
             return new TargetId(raw.trim());
         } catch (IllegalArgumentException ex) {
-            throw invalidConfig(ex.getMessage());
+            throw invalidConfig(ex.getMessage(), ex);
         }
     }
 
@@ -1188,7 +1188,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         try {
             return new ProfileAlias(raw.trim());
         } catch (IllegalArgumentException ex) {
-            throw invalidConfig(field + ": " + ex.getMessage());
+            throw invalidConfig(field + ": " + ex.getMessage(), ex);
         }
     }
 
@@ -1237,7 +1237,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 throw invalidConfig("trustedHostKey must decode to a 32-byte SHA-256 fingerprint");
             }
         } catch (IllegalArgumentException ex) {
-            throw invalidConfig("trustedHostKey contains invalid Base64");
+            throw invalidConfig("trustedHostKey contains invalid Base64", ex);
         }
     }
 
@@ -1256,5 +1256,9 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
 
     private static TargetManagementException invalidConfig(String message) {
         return new TargetManagementException(TargetManagementError.INVALID_CONFIG, message);
+    }
+
+    private static TargetManagementException invalidConfig(String message, Throwable cause) {
+        return new TargetManagementException(TargetManagementError.INVALID_CONFIG, message, cause);
     }
 }

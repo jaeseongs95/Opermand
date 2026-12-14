@@ -12,16 +12,20 @@ import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
 
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.mockito.Mockito;
@@ -35,7 +39,6 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
-import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayloadException;
 
 /**
  * Error-path, lock-contention, corruption, and unsafe-storage tests for {@link FileArtifactPayloadStore}.
@@ -147,6 +150,136 @@ class FileArtifactPayloadStoreEdgeTest {
         assertRefused(ioStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
     }
 
+    @Test
+    @DisplayName("Refuses directory link or NTFS junction in truncate, length, open, rawFileSize, and append paths")
+    void refusesDirectoryLinkOrJunctionAcrossPayloadOperations(@TempDir Path dir) throws Exception {
+        Path externalDir = Files.createDirectories(dir.resolve("external-target"));
+        Path externalFile = Files.write(externalDir.resolve(ID.value()), new byte[] {1, 2, 3, 4});
+        Path linkedArtifactsRoot = TestStorage.createDirectoryLink(dir.resolve("linked-artifacts"), externalDir);
+        try {
+            StorageRoots linkedRoots = new StorageRoots(linkedArtifactsRoot, dir.resolve("outputs"));
+            ChunkedAeadCodec codec = new ChunkedAeadCodec(keyringIn(dir), new SecureRandom());
+            FileArtifactPayloadStore store = new FileArtifactPayloadStore(linkedRoots, TestStorage.rules(), codec);
+
+            assertRefusedUnsafeLink(() -> store.truncate(ID, 0L));
+            assertRefusedUnsafeLink(() -> store.length(ID));
+            assertRefusedUnsafeLink(() -> store.open(ID));
+            assertRefusedUnsafeLink(() -> store.rawFileSize(ID));
+            assertRefusedUnsafeLink(() -> store.append(ID, 0L, new byte[] {9}));
+            assertThat(Files.readAllBytes(externalFile)).containsExactly(1, 2, 3, 4);
+        } finally {
+            Files.deleteIfExists(linkedArtifactsRoot);
+        }
+    }
+
+    @Test
+    @Tag("fs-links")
+    @DisplayName("Refuses file symbolic link at artifact entry across truncate, length, open, rawFileSize, and append")
+    void refusesFileSymlinkAcrossPayloadOperations(@TempDir Path dir) throws Exception {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        ChunkedAeadCodec codec = new ChunkedAeadCodec(keyringIn(dir), new SecureRandom());
+        FileArtifactPayloadStore store = new FileArtifactPayloadStore(roots, TestStorage.rules(), codec);
+        Files.createDirectories(roots.artifacts());
+        Path external = Files.write(dir.resolve("outside.bin"), new byte[] {1, 2, 3, 4});
+        Path symlink = Files.createSymbolicLink(roots.artifacts().resolve(ID.value()), external);
+        try {
+            assertRefusedUnsafeLink(() -> store.truncate(ID, 0L));
+            assertRefusedUnsafeLink(() -> store.length(ID));
+            assertRefusedUnsafeLink(() -> store.open(ID));
+            assertRefusedUnsafeLink(() -> store.rawFileSize(ID));
+            assertRefusedUnsafeLink(() -> store.append(ID, 0L, new byte[] {9}));
+            assertThat(Files.readAllBytes(external)).containsExactly(1, 2, 3, 4);
+        } finally {
+            Files.deleteIfExists(symlink);
+        }
+    }
+
+    @Test
+    @DisplayName("rawFileSize refuses a directory at an existing artifact path without following non-regular entries")
+    void rawFileSizeRefusesDirectoryAtArtifactEntry(@TempDir Path dir) throws Exception {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        ChunkedAeadCodec codec = new ChunkedAeadCodec(keyringIn(dir), new SecureRandom());
+        FileArtifactPayloadStore store = new FileArtifactPayloadStore(roots, TestStorage.rules(), codec);
+        Files.createDirectories(roots.artifacts().resolve(ID.value()));
+
+        assertThatThrownBy(() -> store.rawFileSize(ID))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> {
+                assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+                assertThat(e.getCause()).isInstanceOfSatisfying(UnsafeStorageException.class,
+                    cause -> assertThat(cause.reasonKind()).isEqualTo(UnsafeStorageException.Reason.NOT_REGULAR_FILE));
+            });
+    }
+
+    @Test
+    @DisplayName("Passes LinkOption.NOFOLLOW_LINKS on every FileChannel open for existing artifacts across append, length, open, truncate, and lock probing")
+    void passesNoFollowLinksOnEveryExistingArtifactOpen(@TempDir Path dir) throws Exception {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        AttachmentKeyring ring = keyringIn(dir);
+        ChunkedAeadCodec codec = new ChunkedAeadCodec(ring, new SecureRandom());
+
+        List<Set<OpenOption>> storageOpens = new ArrayList<>();
+        List<Set<OpenOption>> channelOpens = new ArrayList<>();
+        Path artifactFile = roots.artifacts().resolve(ID.value());
+
+        RecordingPrivateStorages recordingStorages = new RecordingPrivateStorages(artifactFile, storageOpens);
+        FileArtifactPayloadStore.ChannelOpener recordingOpener = (file, options) -> {
+            channelOpens.add(Set.of(options));
+            return FileChannel.open(file, options);
+        };
+        FileArtifactPayloadStore store = new FileArtifactPayloadStore(roots, recordingStorages, codec, recordingOpener);
+
+        // Initial creation uses CREATE_NEW
+        store.append(ID, 0L, new byte[] {1, 2, 3, 4});
+        storageOpens.clear();
+        channelOpens.clear();
+
+        // 1. Subsequent append to an existing artifact must pass NOFOLLOW_LINKS via PrivateStorages.open
+        store.append(ID, 4L, new byte[] {5, 6});
+        assertThat(storageOpens).hasSize(1);
+        assertThat(storageOpens.get(0)).contains(LinkOption.NOFOLLOW_LINKS);
+
+        // 2. length() must pass NOFOLLOW_LINKS
+        assertThat(store.length(ID)).isEqualTo(6L);
+        assertThat(channelOpens).hasSize(1);
+        assertThat(channelOpens.get(0)).contains(LinkOption.NOFOLLOW_LINKS);
+
+        // 3. open() must pass NOFOLLOW_LINKS
+        try (var read = store.open(ID)) {
+            assertThat(read.size()).isEqualTo(6L);
+        }
+        assertThat(channelOpens).hasSize(2);
+        assertThat(channelOpens.get(1)).contains(LinkOption.NOFOLLOW_LINKS);
+
+        // 4. truncate() must pass NOFOLLOW_LINKS
+        store.truncate(ID, 3L);
+        assertThat(channelOpens).hasSize(3);
+        assertThat(channelOpens.get(2)).contains(LinkOption.NOFOLLOW_LINKS);
+
+        // 5. readFailure -> isDataRegionLocked() probe must also pass NOFOLLOW_LINKS
+        List<Set<OpenOption>> probeOpens = new ArrayList<>();
+        FileArtifactPayloadStore.ChannelOpener probeOpener = (file, options) -> {
+            probeOpens.add(Set.of(options));
+            return FileChannel.open(file, options);
+        };
+        FileArtifactPayloadStore failingStore = new FileArtifactPayloadStore(
+            roots,
+            TestStorage.rules(),
+            throwingReadCodec(ring, new IOException("simulated read failure")),
+            probeOpener
+        );
+        assertRefused(() -> failingStore.length(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+        assertThat(probeOpens).hasSize(2);
+        assertThat(probeOpens).allSatisfy(opts -> assertThat(opts).contains(LinkOption.NOFOLLOW_LINKS));
+    }
+
+    private void assertRefusedUnsafeLink(ThrowingCallable call) {
+        assertThatThrownBy(call).isInstanceOfSatisfying(RequestRefusedException.class, e -> {
+            assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+            assertThat(e.getCause()).isInstanceOfSatisfying(UnsafeStorageException.class,
+                cause -> assertThat(cause.reasonKind()).isEqualTo(UnsafeStorageException.Reason.LINK_OR_REPARSE));
+        });
+    }
+
     private ChunkedAeadCodec throwingReadCodec(AttachmentKeyring ring, IOException failure) {
         return new ChunkedAeadCodec(ring, new SecureRandom()) {
             @Override
@@ -219,6 +352,41 @@ class FileArtifactPayloadStoreEdgeTest {
                 @Override public FileLock lock(long position, long size, boolean shared) throws IOException { return inner.lock(position, size, shared); }
                 @Override protected void implCloseChannel() throws IOException { inner.close(); }
             };
+        }
+    }
+
+    private static final class RecordingPrivateStorages extends PrivateStorages {
+        private final PrivateStorages delegate = TestStorage.rules();
+        private final Path targetFile;
+        private final List<Set<OpenOption>> recordedOptions;
+
+        RecordingPrivateStorages(Path targetFile, List<Set<OpenOption>> recordedOptions) {
+            super(List.of());
+            this.targetFile = targetFile.toAbsolutePath().normalize();
+            this.recordedOptions = recordedOptions;
+        }
+
+        @Override
+        public void createFolder(Path folder) throws IOException {
+            delegate.createFolder(folder);
+        }
+
+        @Override
+        public void requireFolder(Path folder) {
+            delegate.requireFolder(folder);
+        }
+
+        @Override
+        public void requireRegularFile(Path file) {
+            delegate.requireRegularFile(file);
+        }
+
+        @Override
+        public FileChannel open(Path file, Set<? extends OpenOption> options) throws IOException {
+            if (file.toAbsolutePath().normalize().equals(targetFile)) {
+                recordedOptions.add(Set.copyOf(options));
+            }
+            return delegate.open(file, options);
         }
     }
 }

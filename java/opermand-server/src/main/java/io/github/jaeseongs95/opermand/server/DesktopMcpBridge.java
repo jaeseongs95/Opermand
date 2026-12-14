@@ -26,8 +26,6 @@ import io.github.jaeseongs95.opermand.domain.desktop.DesktopGeneration;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopOsSessionId;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopReadiness;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopSessionRef;
-import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
-import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;

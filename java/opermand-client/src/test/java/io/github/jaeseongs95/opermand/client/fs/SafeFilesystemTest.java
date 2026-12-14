@@ -9,7 +9,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.util.Locale;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -106,13 +105,19 @@ class SafeFilesystemTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"CON", "prn", "Aux", "NUL", "COM1", "COM9", "LPT1", "LPT9", "con.txt", "nul.log"})
-    @DisplayName("validateSafePath rejects reserved Windows device names")
+    @ValueSource(strings = {"CON", "prn", "Aux", "NUL", "COM1", "COM9", "LPT1", "LPT9", "con.txt", "nul.log", "CON ", "NUL.", "COM1 .txt", "LPT9  "})
+    @DisplayName("validateSafePath rejects reserved Windows device names including trailing spaces and dots")
     void validateSafePathRejectsReservedDeviceNames(String reservedName, @TempDir Path tempDir) {
-        Path candidate = tempDir.resolve(reservedName);
-        assertThatThrownBy(() -> fs.validateSafePath(candidate))
+        String rawCandidate = tempDir + "/" + reservedName + "/child.txt";
+        assertThatThrownBy(() -> fs.validateSafePath(rawCandidate))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Reserved Windows device name");
+        if (!reservedName.endsWith(" ")) {
+            Path pathCandidate = tempDir.resolve(reservedName);
+            assertThatThrownBy(() -> fs.validateSafePath(pathCandidate))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Reserved Windows device name");
+        }
     }
 
     @ParameterizedTest
@@ -180,6 +185,7 @@ class SafeFilesystemTest {
 
         assertThat(fs.readBoundedUtf8File(small, 16)).isEqualTo("0123456789abcdef");
         assertThatThrownBy(() -> fs.readBoundedUtf8File(small, 15))
+            .isInstanceOf(SafeFilesystem.FileTooLargeException.class)
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("maximum allowed size");
 
@@ -250,15 +256,6 @@ class SafeFilesystemTest {
     }
 
     private static void createDirectoryLinkCrossPlatform(Path linkDir, Path targetDir) throws IOException, InterruptedException {
-        boolean isWindows = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
-        if (isWindows) {
-            Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkDir.toString(), targetDir.toString())
-                .redirectErrorStream(true)
-                .start();
-            int exit = proc.waitFor();
-            assertThat(exit).isZero();
-        } else {
-            Files.createSymbolicLink(linkDir, targetDir);
-        }
+        io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkDir, targetDir);
     }
 }

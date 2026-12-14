@@ -1,8 +1,10 @@
 package io.github.jaeseongs95.opermand.server.health;
 
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.Objects;
 
 import javax.sql.DataSource;
@@ -11,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.health.contributor.Health;
 import org.springframework.boot.health.contributor.HealthIndicator;
+import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.server.assembly.StorageSettings;
@@ -46,14 +49,14 @@ public class StorageHealthIndicator implements HealthIndicator {
     private boolean isDataDirectoryWritable() {
         Path artifacts = storageSettings.artifactsFolder();
         Path dataDir = artifacts.getParent() != null ? artifacts.getParent() : artifacts;
-        return Files.isDirectory(dataDir) && Files.isWritable(dataDir);
+        return Files.isDirectory(dataDir, LinkOption.NOFOLLOW_LINKS) && Files.isWritable(dataDir);
     }
 
     private boolean isDatabaseReachable() {
         try (Connection connection = dataSource.getConnection()) {
             return connection.isValid(5);
-        } catch (Exception ex) {
-            LOG.debug("Storage health database connectivity check failed ({})", ex.getClass().getSimpleName());
+        } catch (SQLException | DataAccessException ex) {
+            LOG.debug("Storage health database connectivity check failed", ex);
             return false;
         }
     }

@@ -191,7 +191,7 @@ class McpAndAdminEdgeIntegrationTest {
         props.put("bridge.admin.auth.mode", "token");
         props.put("bridge.ui.enabled", "true");
         props.put("bridge.targets", targetsJson);
-        props.put("spring.datasource.url", "jdbc:h2:mem:b8d_cov_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
+        props.put("spring.datasource.url", "jdbc:h2:mem:edge_cov_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
         props.put("spring.datasource.username", "sa");
         props.put("spring.datasource.password", "");
 
@@ -1225,7 +1225,7 @@ class McpAndAdminEdgeIntegrationTest {
         disabledProps.put("bridge.admin.origin", ADMIN_ORIGIN);
         disabledProps.put("bridge.admin.auth.mode", "token");
         disabledProps.put("bridge.targets", targetsJson);
-        disabledProps.put("spring.datasource.url", "jdbc:h2:mem:b8d_sec01_off_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
+        disabledProps.put("spring.datasource.url", "jdbc:h2:mem:ui_disabled_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
         disabledProps.put("spring.datasource.username", "sa");
         disabledProps.put("spring.datasource.password", "");
 
@@ -1246,7 +1246,7 @@ class McpAndAdminEdgeIntegrationTest {
 
             JsonNode submitted = mcpCall(mcpHttp, mcpSessionId, "submit", Map.of(
                 "kind", "command",
-                "operationKey", "sec01-disabled-op-key-1",
+                "operationKey", "ui-disabled-op-key-1",
                 "target", "default",
                 "expectedTargetRevision", resolved.revision().hex(),
                 "command", "sudo id"
@@ -1259,7 +1259,7 @@ class McpAndAdminEdgeIntegrationTest {
             assertThat(showApp.path("_meta").path("sshApproval").has("decisionTicket")).isFalse();
 
             JsonNode showFt = mcpCallRpc(mcpHttp, mcpSessionId, "show-file-transfer", Map.of(
-                "direction", "upload", "remotePath", "/tmp/sec01.txt", "target", "default", "elevate", false, "overwrite", false
+                "direction", "upload", "remotePath", "/tmp/sample.txt", "target", "default", "elevate", false, "overwrite", false
             ));
             assertThat(showFt.path("structuredContent").path("uiEnabled").asBoolean()).isFalse();
             assertThat(showFt.path("_meta").path("sshApproval").path("uiEnabled").asBoolean()).isFalse();
@@ -1268,8 +1268,8 @@ class McpAndAdminEdgeIntegrationTest {
 
             assertRefusedUi(mcpHttp, mcpSessionId, "ui-decide-request", Map.of("id", opId, "action", "approve", "ticket", "any"));
             assertRefusedUi(mcpHttp, mcpSessionId, "ui-upload-begin", Map.of(
-                "transfer", Map.of("target", "default", "direction", "upload", "remotePath", "/tmp/sec01.txt", "elevate", false, "overwrite", false),
-                "ticket", "any", "fileName", "sec01.txt", "size", 4, "sha256", "a".repeat(64)
+                "transfer", Map.of("target", "default", "direction", "upload", "remotePath", "/tmp/sample.txt", "elevate", false, "overwrite", false),
+                "ticket", "any", "fileName", "sample.txt", "size", 4, "sha256", "a".repeat(64)
             ));
             assertRefusedUi(mcpHttp, mcpSessionId, "ui-upload-chunk", Map.of("id", "b".repeat(48), "ticket", "any", "sequence", 0, "data", "YWFhYQ=="));
             assertRefusedUi(mcpHttp, mcpSessionId, "ui-upload-finish", Map.of("id", "b".repeat(48), "ticket", "any"));
@@ -1280,7 +1280,7 @@ class McpAndAdminEdgeIntegrationTest {
         Map<String, Object> maintProps = new LinkedHashMap<>(disabledProps);
         maintProps.put("bridge.data.dir", dataDir.resolve("maint").toString());
         maintProps.put("bridge.ui.enabled", "true");
-        maintProps.put("spring.datasource.url", "jdbc:h2:mem:b8d_sec01_maint_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
+        maintProps.put("spring.datasource.url", "jdbc:h2:mem:ui_maint_blocked_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1");
 
         try (PortalServerApplication.RunningPortal portal = app.start(
             new String[0],
@@ -1300,7 +1300,7 @@ class McpAndAdminEdgeIntegrationTest {
 
             JsonNode submitted = mcpCall(mcpHttp, mcpSessionId, "submit", Map.of(
                 "kind", "command",
-                "operationKey", "sec01-maint-op-key-1",
+                "operationKey", "maint-blocked-op-key-1",
                 "target", "default",
                 "expectedTargetRevision", resolved.revision().hex(),
                 "command", "sudo id"

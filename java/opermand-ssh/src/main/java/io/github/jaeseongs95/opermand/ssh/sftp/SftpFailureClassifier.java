@@ -12,8 +12,7 @@ import org.springframework.stereotype.Component;
  * Turns the failure of one SFTP request into what the file transfer reports (stage 3 design 4.5, replacing the {@code errno} table of the 2.x file helper,
  * {@code file-helper.py:27-30}). It keeps apart what the helper's {@code OPERATION_FAILED} used to blur:
  * <ul>
- * <li>status 3 is {@code PERMISSION_DENIED}, and nothing else is: a permission problem is never reported as a lost connection or a full disk (and
- * ); </li>
+ * <li>status 3 is {@code PERMISSION_DENIED}, and nothing else is: a permission problem is never reported as a lost connection or a full disk;</li>
  *   <li>status 2 is a missing file or a missing parent, depending on which of them the request asked for;</li>
  *   <li>status 11 is {@code DESTINATION_EXISTS};</li>
  *   <li>status 14 and 15 are a full file system, which is {@code STAGING_UNAVAILABLE} with the {@link FileDiagnostic.NoSpace} fact (the temporary file could not be
@@ -23,7 +22,7 @@ import org.springframework.stereotype.Component;
  * The classifier holds no state and reads no message of the server: a message never becomes diagnostic data. The owner and DACL codes of the 2.x Windows helper
  * ({@code UNTRUSTED_OWNER}, {@code MISSING_DACL}, {@code UNSAFE_ANCESTOR}, {@code UNTRUSTED_WRITER}, {@code UNSUPPORTED_ACE}, {@code SECURITY_DESCRIPTOR_TOO_LARGE}) are
  * never produced here: the checks that raised them guarded a SYSTEM-owned staging root that 3.0 does not have, SFTP runs with the rights of the
- * login account, so the operating system's own permission check is the first control, and the same check raised the false refusals of. The codes stay in
+ * login account, so the operating system's own permission check is the first control, and the same check raised false refusals. The codes stay in
  * the enum for the compatibility of the contract. What remains is the race between the checks and the replacement, described in the transfer's class comment.
  */
 @Component

@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -29,6 +30,8 @@ import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import java.util.zip.CRC32C;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.core.JacksonException;
@@ -44,8 +47,10 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class DaemonStateStore implements Closeable {
 
+    private static final Logger LOG = LoggerFactory.getLogger(DaemonStateStore.class);
     private static final int COMPACT_AFTER_WAL_RECORDS = 200;
     private static final int MAX_WAL_RECORD_BYTES = 262_144;
+    private static final int MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
     private static final long ACKED_RETENTION_SECONDS = 7L * 24L * 3600L;
     private static final long DEFAULT_WATCH_TTL_SECONDS = 24L * 3600L;
 
@@ -121,7 +126,7 @@ public final class DaemonStateStore implements Closeable {
         FileChannel ch = null;
         FileLock lock = null;
         try {
-            ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             fs.applyOwnerFilePermissions(lockFile);
             try {
                 lock = ch.tryLock();
@@ -193,7 +198,7 @@ public final class DaemonStateStore implements Closeable {
                     mergedId, mergedKey, mergedTarget, existing.lastSeenVersion(), existing.status(),
                     existing.createdAt(), now.toString(), existing.expiresAt()
                 );
-                applyAndPersistLocked("UPSERT_WATCH", updated);
+                applyAndPersistLocked(DaemonWalOp.UPSERT_WATCH, updated);
                 return updated;
             }
             WatchEntry created = new WatchEntry(
@@ -210,7 +215,7 @@ public final class DaemonStateStore implements Closeable {
                 now.toString(),
                 now.plusSeconds(DEFAULT_WATCH_TTL_SECONDS).toString()
             );
-            applyAndPersistLocked("UPSERT_WATCH", created);
+            applyAndPersistLocked(DaemonWalOp.UPSERT_WATCH, created);
             return created;
         }
     }
@@ -263,7 +268,7 @@ public final class DaemonStateStore implements Closeable {
                 clock.instant().toString(),
                 current.expiresAt()
             );
-            applyAndPersistLocked("UPSERT_WATCH", updated);
+            applyAndPersistLocked(DaemonWalOp.UPSERT_WATCH, updated);
             return updated;
         }
     }
@@ -336,7 +341,7 @@ public final class DaemonStateStore implements Closeable {
                 null,
                 null
             );
-            applyAndPersistLocked("UPSERT_NOTICE", notice);
+            applyAndPersistLocked(DaemonWalOp.UPSERT_NOTICE, notice);
             monitor.notifyAll();
             return new RecordOutcome(true, notice);
         }
@@ -436,8 +441,12 @@ public final class DaemonStateStore implements Closeable {
                         continue;
                     }
                     WakeState currentWakeState = WakeState.fromWireValue(n.wakeState()).orElse(null);
+                    Instant leaseUntil = currentWakeState == WakeState.DISPATCHING
+                        ? parseInstantOrNull(n.wakeLeaseUntil(), null)
+                        : null;
+                    boolean leaseExpired = leaseUntil == null || !leaseUntil.isAfter(now);
                     boolean claimable = currentWakeState == WakeState.PENDING
-                        || (currentWakeState == WakeState.DISPATCHING && n.wakeAttempts() < MAX_WAKE_ATTEMPTS && isLeaseExpired(n.wakeLeaseUntil(), now));
+                        || (currentWakeState == WakeState.DISPATCHING && n.wakeAttempts() < MAX_WAKE_ATTEMPTS && leaseExpired);
                     if (claimable) {
                         NoticeEntry claimed = new NoticeEntry(
                             n.seq(), n.receipt(), n.claim(), n.routeName(), n.host(), n.sessionId(),
@@ -445,17 +454,14 @@ public final class DaemonStateStore implements Closeable {
                             n.createdAt(), WakeState.DISPATCHING.wireValue(), now.plusMillis(clampedLeaseMs).toString(),
                             n.wakeAttempts() + 1, n.wakeReason(), n.ackedAt()
                         );
-                        applyAndPersistLocked("UPSERT_NOTICE", claimed);
+                        applyAndPersistLocked(DaemonWalOp.UPSERT_NOTICE, claimed);
                         return Optional.of(claimed);
                     }
-                    if (currentWakeState == WakeState.DISPATCHING && n.wakeAttempts() < MAX_WAKE_ATTEMPTS && n.wakeLeaseUntil() != null) {
-                        try {
-                            long untilMs = Math.max(1L, Instant.parse(n.wakeLeaseUntil()).toEpochMilli() - now.toEpochMilli());
-                            nearestExpiryWaitMs = Math.min(nearestExpiryWaitMs, untilMs);
-                        } catch (RuntimeException parseEx) {
-                            Objects.requireNonNull(parseEx);
-                            nearestExpiryWaitMs = Math.min(nearestExpiryWaitMs, 1_000L);
-                        }
+                    if (currentWakeState == WakeState.DISPATCHING
+                        && n.wakeAttempts() < MAX_WAKE_ATTEMPTS
+                        && leaseUntil != null) {
+                        long untilMs = Math.max(1L, leaseUntil.toEpochMilli() - now.toEpochMilli());
+                        nearestExpiryWaitMs = Math.min(nearestExpiryWaitMs, untilMs);
                     }
                 }
                 if (clampedWaitMs == 0L) {
@@ -498,7 +504,7 @@ public final class DaemonStateStore implements Closeable {
                     current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
                     current.createdAt(), WakeState.FAILED.wireValue(), null, current.wakeAttempts(), reason, current.ackedAt()
                 );
-                applyAndPersistLocked("UPSERT_NOTICE", exhausted);
+                applyAndPersistLocked(DaemonWalOp.UPSERT_NOTICE, exhausted);
                 return Optional.of(exhausted);
             }
             Instant retryAt = clock.instant().plusMillis(boundedDelayMs);
@@ -509,7 +515,7 @@ public final class DaemonStateStore implements Closeable {
                 current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
                 current.createdAt(), nextState.wireValue(), nextLease, current.wakeAttempts(), reason, current.ackedAt()
             );
-            applyAndPersistLocked("UPSERT_NOTICE", updated);
+            applyAndPersistLocked(DaemonWalOp.UPSERT_NOTICE, updated);
             monitor.notifyAll();
             return Optional.of(updated);
         }
@@ -539,7 +545,7 @@ public final class DaemonStateStore implements Closeable {
                 current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
                 current.createdAt(), wakeState.wireValue(), null, current.wakeAttempts(), reason, current.ackedAt()
             );
-            applyAndPersistLocked("UPSERT_NOTICE", updated);
+            applyAndPersistLocked(DaemonWalOp.UPSERT_NOTICE, updated);
             return Optional.of(updated);
         }
     }
@@ -573,7 +579,7 @@ public final class DaemonStateStore implements Closeable {
                 current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
                 current.createdAt(), current.wakeState(), null, current.wakeAttempts(), current.wakeReason(), clock.instant().toString()
             );
-            applyAndPersistLocked("UPSERT_NOTICE", acked);
+            applyAndPersistLocked(DaemonWalOp.UPSERT_NOTICE, acked);
             return acked;
         }
     }
@@ -601,36 +607,51 @@ public final class DaemonStateStore implements Closeable {
         synchronized (monitor) {
             closed = true;
             monitor.notifyAll();
-            IOException first = null;
-            if (walChannel != null) {
-                try {
-                    walChannel.close();
-                } catch (IOException ex) {
-                    first = ex;
+            FileChannel wal = walChannel;
+            walChannel = null;
+            FileLock lock = daemonLock;
+            Closeable lockRelease = lock == null ? null : () -> {
+                if (lock.isValid()) {
+                    lock.release();
                 }
-                walChannel = null;
-            }
+            };
+            closeHandles(wal, lockRelease, lockChannel);
+        }
+    }
+
+    static void closeHandles(Closeable walChannel, Closeable lockRelease, Closeable lockChannel) throws IOException {
+        IOException first = null;
+        if (walChannel != null) {
             try {
-                if (daemonLock != null && daemonLock.isValid()) {
-                    daemonLock.release();
-                }
+                walChannel.close();
+            } catch (IOException ex) {
+                first = ex;
+            }
+        }
+        if (lockRelease != null) {
+            try {
+                lockRelease.close();
             } catch (IOException ex) {
                 if (first == null) {
                     first = ex;
+                } else {
+                    first.addSuppressed(ex);
                 }
             }
+        }
+        if (lockChannel != null) {
             try {
-                if (lockChannel != null) {
-                    lockChannel.close();
-                }
+                lockChannel.close();
             } catch (IOException ex) {
                 if (first == null) {
                     first = ex;
+                } else {
+                    first.addSuppressed(ex);
                 }
             }
-            if (first != null) {
-                throw first;
-            }
+        }
+        if (first != null) {
+            throw first;
         }
     }
 
@@ -647,7 +668,7 @@ public final class DaemonStateStore implements Closeable {
         }
         Path walPath = stateDir.resolve("state." + generation + ".wal");
         fs.rejectReparsePoint(walPath, false);
-        this.walChannel = FileChannel.open(walPath, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+        this.walChannel = FileChannel.open(walPath, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
         fs.applyOwnerFilePermissions(walPath);
         replayAndTruncateTornWal(this.walChannel);
     }
@@ -668,8 +689,8 @@ public final class DaemonStateStore implements Closeable {
         return maxGen;
     }
 
-    private void loadSnapshot(Path snapPath) throws IOException {
-        String raw = Files.readString(snapPath, StandardCharsets.UTF_8);
+    private void loadSnapshot(Path snapPath) {
+        String raw = fs.readBoundedUtf8File(snapPath, MAX_SNAPSHOT_BYTES);
         if (raw.isBlank()) {
             return;
         }
@@ -733,23 +754,29 @@ public final class DaemonStateStore implements Closeable {
     }
 
     private void applyWalRecord(JsonNode recordNode) {
-        String op = recordNode.path("op").asString("");
+        Optional<DaemonWalOp> op = DaemonWalOp.fromWireValue(recordNode.path("op").asString(""));
+        if (op.isEmpty()) {
+            return;
+        }
         JsonNode payload = recordNode.path("payload");
-        if ("UPSERT_WATCH".equals(op)) {
-            WatchEntry entry = jsonMapper.treeToValue(payload, WatchEntry.class);
-            watchesById.put(entry.watchId(), entry);
-        } else if ("UPSERT_NOTICE".equals(op)) {
-            NoticeEntry entry = jsonMapper.treeToValue(payload, NoticeEntry.class);
-            indexNotice(entry);
+        switch (op.orElseThrow()) {
+            case UPSERT_WATCH -> {
+                WatchEntry entry = jsonMapper.treeToValue(payload, WatchEntry.class);
+                watchesById.put(entry.watchId(), entry);
+            }
+            case UPSERT_NOTICE -> {
+                NoticeEntry entry = jsonMapper.treeToValue(payload, NoticeEntry.class);
+                indexNotice(entry);
+            }
         }
     }
 
-    private void applyAndPersistLocked(String op, Object payload) {
+    private void applyAndPersistLocked(DaemonWalOp op, Object payload) {
         if (closed || walChannel == null) {
             throw new IllegalStateException("DaemonStateStore is closed");
         }
         Map<String, Object> envelope = new LinkedHashMap<>();
-        envelope.put("op", op);
+        envelope.put("op", op.wireValue());
         envelope.put("payload", payload);
         byte[] bytes = jsonMapper.writeValueAsString(envelope).getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_WAL_RECORD_BYTES) {
@@ -816,7 +843,7 @@ public final class DaemonStateStore implements Closeable {
             }
             Path nextWal = stateDir.resolve("state." + nextGen + ".wal");
             fs.rejectReparsePoint(nextWal, false);
-            walChannel = FileChannel.open(nextWal, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE);
+            walChannel = FileChannel.open(nextWal, StandardOpenOption.CREATE, StandardOpenOption.READ, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             fs.applyOwnerFilePermissions(nextWal);
             generation = nextGen;
             walRecordsSinceSnapshot = 0;
@@ -876,21 +903,14 @@ public final class DaemonStateStore implements Closeable {
         return (int) crc.getValue();
     }
 
-    private static boolean isLeaseExpired(String leaseUntil, Instant now) {
-        if (leaseUntil == null || leaseUntil.isBlank()) {
-            return true;
-        }
-        try {
-            return !Instant.parse(leaseUntil).isAfter(now);
-        } catch (RuntimeException ex) {
-            return true;
-        }
-    }
-
     private static Instant parseInstantOrNull(String raw, Instant fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
         try {
             return Instant.parse(raw);
-        } catch (RuntimeException ex) {
+        } catch (DateTimeParseException ex) {
+            LOG.warn("Falling back on unparseable timestamp '{}'", raw, ex);
             return fallback;
         }
     }

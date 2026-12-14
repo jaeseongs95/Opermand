@@ -50,11 +50,13 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
+import io.github.jaeseongs95.opermand.web.security.WebLayerErrorCode;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
@@ -130,7 +132,7 @@ public class AdminRequestHelper {
     /** Extracts the authenticated {@link AdminPrincipal} (including OIDC {@link OidcUser} owner sessions) or throws 401 {@code UNAUTHENTICATED}. */
     public AdminPrincipal requirePrincipal(Authentication authentication) {
         if (authentication == null || !authentication.isAuthenticated()) {
-            throw new AdminApiException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+            throw new AdminApiException(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
         }
         Object raw = authentication.getPrincipal();
         if (raw instanceof AdminPrincipal principal) {
@@ -142,7 +144,7 @@ public class AdminRequestHelper {
                 return new AdminPrincipal.OwnerSession(subject.trim());
             }
         }
-        throw new AdminApiException(HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        throw new AdminApiException(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
     }
 
     private static boolean hasOwnerRole(Authentication authentication) {
@@ -156,7 +158,7 @@ public class AdminRequestHelper {
         if (principal instanceof AdminPrincipal.OwnerSession ownerSession) {
             return ownerSession;
         }
-        throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+        throw new AdminApiException(HttpStatus.FORBIDDEN, WebLayerErrorCode.FORBIDDEN.name());
     }
 
     /** Returns the canonical {@link OwnerId} for audit/staging attribution. */
@@ -230,13 +232,13 @@ public class AdminRequestHelper {
             AdminSessionFamily family = AdminPersistentSessionService.currentRecord(request).orElse(null);
             if (family != null) {
                 if (!sessionAdapter.isStepUpFresh(family.authTime(), securitySettings.stepUpWindow())) {
-                    throw new AdminApiException(HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
+                    throw new AdminApiException(HttpStatus.FORBIDDEN, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
                 }
                 return;
             }
             HttpSession session = request.getSession(false);
             if (!sessionAdapter.isStepUpFresh(session, securitySettings.stepUpWindow())) {
-                throw new AdminApiException(HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED");
+                throw new AdminApiException(HttpStatus.FORBIDDEN, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
             }
         }
     }
@@ -316,7 +318,7 @@ public class AdminRequestHelper {
             }
             return out.toByteArray();
         } catch (IOException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode(), ex);
         }
     }
 
@@ -332,7 +334,7 @@ public class AdminRequestHelper {
         try {
             node = jsonMapper.readTree(text);
         } catch (JacksonException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, invalidJsonCode);
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, invalidJsonCode, ex);
         }
         if (node == null || !node.isObject()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, invalidJsonCode);
@@ -438,7 +440,7 @@ public class AdminRequestHelper {
                 .decode(ByteBuffer.wrap(bytes));
             return decoded.toString();
         } catch (CharacterCodingException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, invalidJsonCode);
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, invalidJsonCode, ex);
         }
     }
 }

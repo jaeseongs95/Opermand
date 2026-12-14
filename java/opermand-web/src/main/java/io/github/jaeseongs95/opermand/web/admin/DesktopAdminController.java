@@ -14,6 +14,7 @@ import tools.jackson.databind.JsonNode;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopAdminAction;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 
@@ -45,8 +46,13 @@ public class DesktopAdminController {
     ) {
         DesktopAdminAction resolvedAction = DesktopAdminAction.fromWire(action)
             .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, DesktopErrorCode.DESKTOP_INVALID_INPUT.name()));
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
-        JsonNode body = helper.readJsonObject(request, MAX_DESKTOP_BODY_BYTES, "DESKTOP_BODY_TOO_LARGE", DesktopErrorCode.DESKTOP_INVALID_INPUT.name());
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
+        JsonNode body = helper.readJsonObject(
+            request,
+            MAX_DESKTOP_BODY_BYTES,
+            AdminApiErrorCode.DESKTOP_BODY_TOO_LARGE.wireCode(),
+            DesktopErrorCode.DESKTOP_INVALID_INPUT.name()
+        );
         if (body.has("ownerId")) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, DesktopErrorCode.DESKTOP_INVALID_INPUT.name());
         }

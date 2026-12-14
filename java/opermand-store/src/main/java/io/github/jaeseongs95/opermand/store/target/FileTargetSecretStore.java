@@ -35,11 +35,13 @@ import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.app.target.TargetSecretKind;
 import io.github.jaeseongs95.opermand.app.target.TargetSecretStore;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
  * File-backed AES-256-GCM vault for write-only SSH secrets entered via the Admin Console.
@@ -89,7 +91,10 @@ public class FileTargetSecretStore implements TargetSecretStore {
         SecureRandom random,
         FileMover fileMover
     ) {
-        this.rootFolder = Objects.requireNonNull(roots, "roots").targetSecrets().toAbsolutePath().normalize();
+        Path rawRoot = Objects.requireNonNull(roots, "roots").targetSecrets();
+        PrivateFileVault.requireLocalPath(rawRoot);
+        this.rootFolder = rawRoot.toAbsolutePath().normalize();
+        PrivateFileVault.requireLocalPath(this.rootFolder);
         this.keyring = Objects.requireNonNull(keyring, "keyring");
         this.storages = Objects.requireNonNull(storages, "storages");
         this.random = Objects.requireNonNull(random, "random");
@@ -145,7 +150,7 @@ public class FileTargetSecretStore implements TargetSecretStore {
             storages.requireOwnerOnlyFile(file);
             byte[] envelope = readBoundedNoFollow(file);
             byte[] plaintext = decrypt(secretId, alias, kind, envelope);
-            if (plaintext == null) {
+            if (plaintext == null || plaintext.length == 0) {
                 return new SecretResolution.Missing();
             }
             try {
@@ -153,8 +158,8 @@ public class FileTargetSecretStore implements TargetSecretStore {
             } finally {
                 Arrays.fill(plaintext, (byte) 0);
             }
-        } catch (IOException | RuntimeException ex) {
-            LOG.warn("Unable to read stored {} secret for profile {} ({})", kind, alias.value(), ex.getClass().getSimpleName());
+        } catch (IOException | UncheckedIOException | UnsafeStorageException | IllegalStateException ex) {
+            LOG.warn("Unable to read stored {} secret for profile {}", kind, alias.value(), ex);
             return new SecretResolution.Missing();
         }
     }
@@ -171,7 +176,7 @@ public class FileTargetSecretStore implements TargetSecretStore {
                 Files.deleteIfExists(file);
             }
         } catch (IOException ex) {
-            LOG.debug("Best-effort secret blob delete failed for secretId {} ({})", secretId, ex.getClass().getSimpleName());
+            LOG.debug("Best-effort secret blob delete failed for secretId {}", secretId, ex);
         }
     }
 
@@ -246,6 +251,7 @@ public class FileTargetSecretStore implements TargetSecretStore {
 
     private void writeEnvelope(String secretId, byte[] envelope) {
         Path tmp = null;
+        Throwable primary = null;
         try {
             rejectReparsePointChain(rootFolder);
             storages.createFolder(rootFolder);
@@ -268,13 +274,21 @@ public class FileTargetSecretStore implements TargetSecretStore {
             moveReplacingAtomically(tmp, dest);
             tmp = null;
         } catch (IOException ex) {
-            throw new UncheckedIOException("Failed to write encrypted target secret", ex);
+            UncheckedIOException wrapped = new UncheckedIOException("Failed to write encrypted target secret", ex);
+            primary = wrapped;
+            throw wrapped;
+        } catch (RuntimeException | Error ex) {
+            primary = ex;
+            throw ex;
         } finally {
             if (tmp != null) {
                 try {
                     Files.deleteIfExists(tmp);
-                } catch (IOException ex) {
-                    LOG.debug("Best-effort temp secret cleanup failed ({})", ex.getClass().getSimpleName());
+                } catch (IOException cleanupEx) {
+                    if (primary != null) {
+                        primary.addSuppressed(cleanupEx);
+                    }
+                    LOG.debug("Best-effort temp secret cleanup failed for {}", tmp.getFileName(), cleanupEx);
                 }
             }
         }
@@ -364,7 +378,7 @@ public class FileTargetSecretStore implements TargetSecretStore {
         try {
             fileMover.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } catch (AtomicMoveNotSupportedException ex) {
-            LOG.debug("Atomic move unsupported for target secret vault; falling back to replace move");
+            LOG.debug("Atomic move unsupported for target secret vault; falling back to replace move", ex);
             fileMover.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }

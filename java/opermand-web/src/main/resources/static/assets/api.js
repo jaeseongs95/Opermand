@@ -1,4 +1,85 @@
-import { getLang } from './i18n.js';
+import { UI_LOCALE, getLang } from './i18n.js';
+
+export const API_ERROR_CODE = Object.freeze({
+  OWNER_REAUTH_REQUIRED: 'OWNER_REAUTH_REQUIRED',
+  SESSION_RELOAD_REQUIRED: 'SESSION_RELOAD_REQUIRED',
+  CSRF_REJECTED: 'CSRF_REJECTED',
+  UNAUTHENTICATED: 'UNAUTHENTICATED',
+});
+
+export const TARGET_OS = Object.freeze({
+  LINUX: 'linux',
+  WINDOWS: 'windows',
+});
+
+export const PROFILE_MODE = Object.freeze({
+  DIRECT: 'direct',
+  EXISTING: 'existing',
+});
+
+export const AUTH_METHOD = Object.freeze({
+  KEY: 'key',
+  PASSWORD: 'password',
+  AGENT: 'agent',
+  KEYCHAIN: 'keychain',
+});
+
+export const SECRET_UPDATE_ACTION = Object.freeze({
+  KEEP: 'keep',
+  REPLACE: 'replace',
+  CLEAR: 'clear',
+});
+
+export const RELEASE_CHECK_STATUS = Object.freeze({
+  UNAVAILABLE: 'unavailable',
+  UP_TO_DATE: 'up_to_date',
+  UPDATE_AVAILABLE: 'update_available',
+});
+
+export const OAUTH_CONTROL_MODE = Object.freeze({
+  ON: 'ON',
+  PAUSED: 'PAUSED',
+  OFF: 'OFF',
+  MIXED: 'MIXED',
+});
+
+export const OAUTH_KEY_STATE = Object.freeze({
+  ACTIVE: 'ACTIVE',
+  VERIFY_ONLY: 'VERIFY_ONLY',
+  RETIRED: 'RETIRED',
+});
+
+export const DECISION_ACTION = Object.freeze({
+  APPROVE: 'approve',
+  DENY: 'deny',
+});
+
+export const OPERATION_STATE = Object.freeze({
+  PENDING: 'pending',
+  QUEUED: 'queued',
+  STARTING: 'starting',
+  RUNNING: 'running',
+  TERMINATING: 'terminating',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+  CANCELLED: 'cancelled',
+  DENIED: 'denied',
+  EXPIRED: 'expired',
+  UNKNOWN: 'unknown',
+});
+
+export const RECONCILIATION_OUTCOME = Object.freeze({
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+  NEVER_RAN: 'never_ran',
+});
+
+export const UI_STATUS_STATE = Object.freeze({
+  ACTIVE: 'active',
+  INACTIVE: 'inactive',
+  REVOKED: 'revoked',
+  CANCELLING: 'cancelling',
+});
 
 const state = {
   csrfToken: null,
@@ -51,7 +132,7 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
   const upperMethod = method.toUpperCase();
   const reqHeaders = { ...headers };
   if (!reqHeaders['Accept-Language']) {
-    reqHeaders['Accept-Language'] = getLang() === 'ko' ? 'ko-KR,ko;q=0.9,en;q=0.8' : 'en-US,en;q=0.9';
+    reqHeaders['Accept-Language'] = getLang() === UI_LOCALE.KO ? 'ko-KR,ko;q=0.9,en;q=0.8' : 'en-US,en;q=0.9';
   }
   const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(upperMethod);
 
@@ -83,7 +164,7 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
 
   if (!response.ok) {
     const code = parsed?.code || parsed?.title || `HTTP_${response.status}`;
-    if (isMutation && !_retriedCsrf && !signal?.aborted && response.status === 403 && code === 'CSRF_REJECTED') {
+    if (isMutation && !_retriedCsrf && !signal?.aborted && response.status === 403 && code === API_ERROR_CODE.CSRF_REJECTED) {
       const refreshed = await probeSession({ force: true }).catch(() => null);
       if (signal?.aborted) {
         const abortErr = new Error('The operation was aborted.');
@@ -95,9 +176,9 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
         return apiRequest(path, { method: upperMethod, body, headers: retryHeaders, signal, _retriedCsrf: true });
       }
       if (refreshed && refreshed.authenticated === false) {
-        const unauthErr = new Error('UNAUTHENTICATED');
+        const unauthErr = new Error(API_ERROR_CODE.UNAUTHENTICATED);
         unauthErr.status = 401;
-        unauthErr.code = 'UNAUTHENTICATED';
+        unauthErr.code = API_ERROR_CODE.UNAUTHENTICATED;
         unauthErr.payload = refreshed;
         throw unauthErr;
       }
@@ -111,9 +192,9 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
   }
 
   if (typeof path === 'string' && path.startsWith('/api/') && contentType.toLowerCase().includes('text/html')) {
-    const reloadErr = new Error('SESSION_RELOAD_REQUIRED');
+    const reloadErr = new Error(API_ERROR_CODE.SESSION_RELOAD_REQUIRED);
     reloadErr.status = 401;
-    reloadErr.code = 'SESSION_RELOAD_REQUIRED';
+    reloadErr.code = API_ERROR_CODE.SESSION_RELOAD_REQUIRED;
     throw reloadErr;
   }
 

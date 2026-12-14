@@ -11,13 +11,15 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.boot.SpringApplication;
+import org.springframework.boot.context.properties.bind.Binder;
+import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
+import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
@@ -244,16 +246,14 @@ class RuntimeEnvOverrideLoaderTest {
 
     @Test
     @Tag("windows-only")
-    @DisplayName("RuntimeEnvOverrideLoader rejects unprivileged Windows NTFS junctions (mklink /J) on ancestor directories")
+    @DisplayName("RuntimeEnvOverrideLoader rejects unprivileged Windows NTFS junctions on ancestor directories")
     void rejectsWindowsNtfsJunctionAncestor(@TempDir Path root) throws Exception {
         Path realDir = Files.createDirectories(root.resolve("real-data"));
         writeOwnerOnlyOverride(realDir, "BRIDGE_DISPLAY_NAME=InsideJunction\n");
-        Path junction = root.resolve("junction-data");
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), realDir.toString())
-            .redirectErrorStream(true)
-            .start();
-        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).isZero();
+        Path junction = io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createNtfsJunction(
+            root.resolve("junction-data"),
+            realDir
+        );
 
         RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
         StandardEnvironment env = new StandardEnvironment();
@@ -292,12 +292,36 @@ class RuntimeEnvOverrideLoaderTest {
             .hasCauseInstanceOf(UnsafeStorageException.class);
     }
 
-    private static void grantEveryoneReadAcl(Path file) throws IOException, InterruptedException {
-        Process p = new ProcessBuilder("icacls.exe", file.toAbsolutePath().toString(), "/grant", "*S-1-1-0:R")
-            .redirectErrorStream(true)
-            .start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).as("icacls grant *S-1-1-0:R output: %s", out).isZero();
+    @Test
+    @DisplayName("RuntimeEnvOverrideLoader ignores empty numeric/boolean overrides so BridgeProperties binds cleanly on restart")
+    void ignoresEmptyScalarOverridesDuringRestartBinding(@TempDir Path dataDir) throws Exception {
+        writeOwnerOnlyOverride(dataDir, """
+            BRIDGE_REQUEST_CAPACITY=
+            BRIDGE_STEP_UP_WINDOW_SECONDS=
+            BRIDGE_ADMIN_SESSION_IDLE_SECONDS=
+            BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS=
+            BRIDGE_OAUTH_ENABLED=
+            BRIDGE_DISPLAY_NAME=RestartSafe
+            """);
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
+        StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().addFirst(new MapPropertySource("test", Map.of("BRIDGE_DATA_DIR", dataDir.toString())));
+        loader.postProcessEnvironment(env, new SpringApplication());
+
+        DefaultConversionService conversion = new DefaultConversionService();
+        conversion.addConverter(new SecretValueConverter());
+        conversion.addConverter(new BridgeTargetsConverter());
+        BridgeProperties bound = new Binder(ConfigurationPropertySources.get(env), null, conversion)
+            .bindOrCreate("bridge", BridgeProperties.class);
+        assertThat(bound.display().name()).isEqualTo("RestartSafe");
+        assertThat(bound.request().capacity()).isEqualTo(100);
+        assertThat(bound.step().up().window().seconds()).isEqualTo(900L);
+        assertThat(bound.admin().session().idle().seconds()).isEqualTo(1800L);
+        assertThat(bound.oauth().access().token().ttl().seconds()).isEqualTo(900L);
+        assertThat(bound.oauth().enabled()).isFalse();
+    }
+
+    private static void grantEveryoneReadAcl(Path file) throws IOException {
+        io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.widenFileReadPermission(file);
     }
 }

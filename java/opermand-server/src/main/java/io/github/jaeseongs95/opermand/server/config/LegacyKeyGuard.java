@@ -16,6 +16,8 @@ import org.springframework.core.env.EnumerablePropertySource;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.PropertySource;
 
+import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
+
 /**
  * {@link EnvironmentPostProcessor} that runs immediately after {@link SecretEnvFileLoader} and validates every {@code BRIDGE_*} / {@code bridge.*} key and every
  * key in {@code removedKeys} against {@code settings/settings-keys.json} before Spring Boot binds {@link BridgeProperties}.
@@ -103,6 +105,7 @@ public class LegacyKeyGuard implements EnvironmentPostProcessor, Ordered {
                 throw new IllegalArgumentException("BRIDGE_DATA_DIR contains forbidden JDBC URI delimiter or control character");
             }
         }
+        PrivateFileVault.requireLocalPath(trimmedDir);
         Path dbBase = Path.of(trimmedDir).toAbsolutePath().normalize().resolve("portal");
         String jdbcUrl = "jdbc:h2:file:" + dbBase.toString().replace('\\', '/');
         environment.getPropertySources().addLast(new MapPropertySource(DEFAULT_DATASOURCE_SOURCE, Map.of("spring.datasource.url", jdbcUrl)));

@@ -58,6 +58,7 @@ public record OAuthRuntimePolicy(
     public static final int MAX_DCR_REDIRECT_HOSTS = 32;
     public static final int MAX_DCR_REDIRECT_HOST_LENGTH = 253;
     private static final int MAX_DNS_LABEL_LENGTH = 63;
+    private static final Pattern HOST_LIST_DELIMITER = Pattern.compile("[,\\s]+");
     private static final Pattern DNS_LABEL = Pattern.compile("[a-z0-9-]+");
     private static final String INVALID_HOST_MESSAGE =
         "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entry must be an exact host name without scheme, port, path or wildcard: ";
@@ -102,7 +103,7 @@ public record OAuthRuntimePolicy(
 
     /** True when {@code host} (already lower-cased, brackets removed for IPv6) is on the DCR redirect allowlist. */
     public boolean allowsDcrRedirectHost(String host) {
-        if (host == null || host.isBlank()) {
+        if (host == null || OAuthTokenService.containsControlOrFormatChar(host) || host.isBlank()) {
             return false;
         }
         String normalized = stripBrackets(host.trim().toLowerCase(Locale.ROOT));
@@ -123,7 +124,7 @@ public record OAuthRuntimePolicy(
             return List.of();
         }
         List<String> out = new ArrayList<>();
-        for (String part : raw.split("[,\\s]+")) {
+        for (String part : HOST_LIST_DELIMITER.split(raw)) {
             if (!part.isBlank()) {
                 out.add(part);
             }
@@ -139,6 +140,9 @@ public record OAuthRuntimePolicy(
         for (String raw : hosts) {
             if (raw == null) {
                 throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS must not contain empty entries");
+            }
+            if (OAuthTokenService.containsControlOrFormatChar(raw)) {
+                throw new IllegalArgumentException("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS entries must not contain control or format characters");
             }
             String host = stripBrackets(raw.trim().toLowerCase(Locale.ROOT));
             validateHost(host);

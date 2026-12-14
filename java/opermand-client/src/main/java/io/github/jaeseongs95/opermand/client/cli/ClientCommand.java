@@ -10,6 +10,7 @@ import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -33,6 +34,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Function;
 import java.util.function.LongSupplier;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.scheduling.concurrent.CustomizableThreadFactory;
@@ -74,11 +77,13 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
  */
 public final class ClientCommand {
 
+    private static final Logger LOG = LoggerFactory.getLogger(ClientCommand.class);
     public static final long MAX_WAIT_TIMEOUT_MS = 86_340_000L;
     public static final long DEFAULT_DAEMON_WAIT_SLICE_MS = 30_000L;
     private static final long DAEMON_STOP_WAIT_TIMEOUT_MS = 5_000L;
     private static final long DAEMON_STOP_POLL_INTERVAL_MS = 25L;
     private static final int MAX_STDIN_BYTES = 262_144;
+    private static final int MAX_CURSOR_FILE_BYTES = 128;
     /**
      * Explicit environment allowlist preserved when spawning Opermand's own resident daemon or watcher JVM,
      * keeping headless device tokens and Cloudflare Access Service Token credentials intact while continuing
@@ -430,7 +435,7 @@ public final class ClientCommand {
             Path waitersDir = fs.ensureOwnerDirectory(workDir.resolve("waiters"));
             Path lockFile = CompletionInbox.validateSafePath(waitersDir.resolve("wait-" + hash + ".lock"));
             fs.rejectReparsePoint(lockFile, false);
-            ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            ch = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             fs.applyOwnerFilePermissions(lockFile);
             FileLock lock = ch.tryLock();
             if (lock == null) {
@@ -438,7 +443,8 @@ public final class ClientCommand {
                 return null;
             }
             return new WaiterSlot(ch, lock);
-        } catch (IOException | RuntimeException ex) {
+        } catch (IOException | UncheckedIOException | IllegalArgumentException | OverlappingFileLockException ex) {
+            LOG.debug("Unable to acquire waiter slot for host '{}' session '{}'", host, sessionId, ex);
             if (ch != null) {
                 try {
                     ch.close();
@@ -765,10 +771,14 @@ public final class ClientCommand {
     }
 
     private static String readOptionalTokenFile(Path tokenPath) {
+        if (tokenPath == null) {
+            return null;
+        }
         try {
             String content = SHARED_SAFE_FS.readBoundedUtf8File(tokenPath, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
             return content.isEmpty() ? null : content;
-        } catch (RuntimeException ex) {
+        } catch (IllegalArgumentException | UncheckedIOException ex) {
+            LOG.debug("Optional token file '{}' unavailable", tokenPath, ex);
             return null;
         }
     }
@@ -787,7 +797,7 @@ public final class ClientCommand {
             for (int i = 0; i + 1 < processArgs.length; i++) {
                 if ("-jar".equals(processArgs[i]) && processArgs[i + 1] != null && !processArgs[i + 1].isBlank()) {
                     Path candidate = Path.of(processArgs[i + 1]).toAbsolutePath().normalize();
-                    if (Files.isRegularFile(candidate)) {
+                    if (Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
                         return CompletionInbox.validateSafePath(candidate);
                     }
                 }
@@ -796,7 +806,7 @@ public final class ClientCommand {
         String classpath = environment.getProperty("java.class.path");
         if (classpath != null && !classpath.isBlank() && classpath.trim().toLowerCase(Locale.ROOT).endsWith(".jar")) {
             Path candidate = Path.of(classpath.trim()).toAbsolutePath().normalize();
-            if (Files.isRegularFile(candidate)) {
+            if (Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
                 return CompletionInbox.validateSafePath(candidate);
             }
         }
@@ -810,7 +820,9 @@ public final class ClientCommand {
                 return CompletionInbox.validateSafePath(source.toPath().toAbsolutePath().normalize());
             }
             return null;
-        } catch (RuntimeException ex) {
+        } catch (IllegalArgumentException | IllegalStateException | UncheckedIOException
+                 | SecurityException | FileSystemNotFoundException ex) {
+            LOG.debug("Unable to resolve client JAR from ApplicationHome", ex);
             return null;
         }
     }
@@ -864,7 +876,8 @@ public final class ClientCommand {
         }
         try {
             return SHARED_SAFE_FS.validateExecutableFile(rawPath.trim());
-        } catch (RuntimeException ex) {
+        } catch (IllegalArgumentException | UncheckedIOException ex) {
+            LOG.debug("Rejected candidate executable path '{}'", rawPath, ex);
             return null;
         }
     }
@@ -1086,7 +1099,7 @@ public final class ClientCommand {
             hookRegistered = true;
         } catch (IllegalStateException shutdownInProgress) {
             stopLatch.countDown();
-            Objects.requireNonNull(shutdownInProgress);
+            LOG.debug("JVM shutdown already in progress while registering shutdown hook", shutdownInProgress);
         }
         try {
             runner.accept(stopLatch);
@@ -1096,7 +1109,7 @@ public final class ClientCommand {
                 try {
                     Runtime.getRuntime().removeShutdownHook(hook);
                 } catch (IllegalStateException shutdownInProgress) {
-                    Objects.requireNonNull(shutdownInProgress);
+                    LOG.debug("JVM shutdown already in progress while removing shutdown hook", shutdownInProgress);
                 }
             }
         }
@@ -1133,7 +1146,7 @@ public final class ClientCommand {
             fs.rejectReparsePoint(normalizedDir, true);
             Path lockFile = normalizedDir.resolve("daemon.lock");
             fs.rejectReparsePoint(lockFile, false);
-            try (FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.WRITE)) {
+            try (FileChannel ch = FileChannel.open(lockFile, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
                 FileLock lock = ch.tryLock();
                 if (lock == null) {
                     return false;
@@ -1308,9 +1321,10 @@ public final class ClientCommand {
             if (!Files.isRegularFile(cursorFile, LinkOption.NOFOLLOW_LINKS)) {
                 return 0L;
             }
-            long parsedVal = parsePidOrNegative(Files.readString(cursorFile, StandardCharsets.UTF_8).trim());
+            long parsedVal = parsePidOrNegative(SHARED_SAFE_FS.readBoundedUtf8File(cursorFile, MAX_CURSOR_FILE_BYTES).trim());
             return Math.max(0L, parsedVal);
-        } catch (IOException | RuntimeException ex) {
+        } catch (UncheckedIOException | IllegalArgumentException ex) {
+            LOG.debug("Unable to read wait cursor for host '{}' session '{}'", host, sessionId, ex);
             return 0L;
         }
     }
@@ -1319,7 +1333,8 @@ public final class ClientCommand {
         try {
             Path cursorFile = waitCursorFile(inbox, host, sessionId);
             fs.writeAtomicFsync(cursorFile, Long.toString(seq));
-        } catch (RuntimeException ex) {
+        } catch (UncheckedIOException | IllegalArgumentException ex) {
+            LOG.debug("Unable to persist wait cursor for host '{}' session '{}'", host, sessionId, ex);
             writeError("WAIT_CURSOR_WRITE_FAILED", ex.getMessage());
         }
     }
@@ -1578,7 +1593,7 @@ public final class ClientCommand {
                 inbox.ack(host, sessionId, receipt, claim);
             } catch (IllegalArgumentException | IllegalStateException ex) {
                 // Legacy mirror may not contain the entry when daemon-only state was used.
-                Objects.requireNonNull(ex);
+                LOG.debug("Legacy inbox mirror did not contain daemon-acked receipt {}", receipt, ex);
             }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("acked", true);

@@ -65,7 +65,6 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.lang.reflect.InvocationHandler;
-import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
@@ -98,7 +97,6 @@ import org.apache.sshd.sftp.common.extensions.openssh.StatVfsExtensionParser;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.util.unit.DataSize;
 
 class SftpComponentsBoundaryTest {
@@ -1170,5 +1168,35 @@ class SftpComponentsBoundaryTest {
             }
         }
         assertThat(discards.get()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("GuardedSftpClient.guarding attaches cleanup RuntimeException as suppressed without masking primary IOException")
+    void guardedSftpClientAttachesCleanupFailureAsSuppressed() {
+        ClientChannel dummyChannel = (ClientChannel) Proxy.newProxyInstance(
+            ClientChannel.class.getClassLoader(),
+            new Class<?>[] {ClientChannel.class},
+            (p, m, a) -> null
+        );
+        org.apache.sshd.client.future.OpenFuture failingFuture = (org.apache.sshd.client.future.OpenFuture) Proxy.newProxyInstance(
+            org.apache.sshd.client.future.OpenFuture.class.getClassLoader(),
+            new Class<?>[] {org.apache.sshd.client.future.OpenFuture.class},
+            (p, m, a) -> {
+                if ("cancel".equals(m.getName())) {
+                    throw new IllegalStateException("cleanup cancel failure");
+                }
+                return false;
+            }
+        );
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> GuardedSftpClient.guarding(() -> {
+            GuardedSftpClient.CURRENT.set(new GuardedSftpClient.Opening(dummyChannel, failingFuture));
+            throw new IOException("primary sftp open failure");
+        }))
+            .isInstanceOf(IOException.class)
+            .hasMessage("primary sftp open failure")
+            .satisfies(ex -> {
+                assertThat(ex.getSuppressed()).hasSize(1);
+                assertThat(ex.getSuppressed()[0]).isInstanceOf(IllegalStateException.class).hasMessage("cleanup cancel failure");
+            });
     }
 }

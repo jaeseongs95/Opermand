@@ -53,7 +53,7 @@ enum Interpreter {
     Interpreter(String commandName, boolean readable, String... programBearingWords) {
         this.commandName = commandName;
         this.readable = readable;
-        this.programBearingWords = List.copyOf(Arrays.asList(programBearingWords));
+        this.programBearingWords = List.of(programBearingWords);
     }
 
     /**

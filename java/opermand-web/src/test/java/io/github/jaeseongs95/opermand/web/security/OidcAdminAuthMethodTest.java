@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.web.security;
 
+import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;

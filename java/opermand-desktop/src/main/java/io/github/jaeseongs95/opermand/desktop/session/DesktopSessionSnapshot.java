@@ -11,7 +11,7 @@ import io.github.jaeseongs95.opermand.domain.desktop.DesktopReadiness;
 public record DesktopSessionSnapshot(
     String sessionId,
     long epoch,
-    String state,
+    DesktopSessionState state,
     String targetId,
     String targetRevision,
     long expiresAt,

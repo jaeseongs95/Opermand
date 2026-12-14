@@ -19,6 +19,8 @@ import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
@@ -26,6 +28,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 class DaemonStateStoreAndIpcTest {
 
+    private static final Logger LOG = LoggerFactory.getLogger(DaemonStateStoreAndIpcTest.class);
     private static final String OP_ID = "a".repeat(48);
     private static final String OP_KEY = "daemon_wal_test_key_0001";
     private static final String SESSION_A = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -428,8 +431,8 @@ class DaemonStateStoreAndIpcTest {
                 for (java.nio.channels.SocketChannel sc : idleSockets) {
                     try {
                         sc.close();
-                    } catch (java.io.IOException ignored) {
-                        // best-effort cleanup
+                    } catch (java.io.IOException ex) {
+                        LOG.debug("Ignoring idle test socket close failure during cleanup", ex);
                     }
                 }
             }
@@ -513,8 +516,8 @@ class DaemonStateStoreAndIpcTest {
                 try (java.nio.channels.SocketChannel peer = rawSrv.accept()) {
                     DaemonIpcServer.readFrame(peer, 1_000L);
                     DaemonIpcServer.writeFrame(peer, "[1,2,3]".getBytes(StandardCharsets.UTF_8), 1_000L);
-                } catch (java.io.IOException ignored) {
-                    // closed
+                } catch (java.io.IOException ex) {
+                    LOG.debug("Ignoring peer responder socket close failure during non-object reply test", ex);
                 }
             });
             assertThat(new DaemonIpcClient(nonObjDir, json, fs).send("status", null)).isEmpty();
@@ -638,10 +641,10 @@ class DaemonStateStoreAndIpcTest {
             realDir.resolve("daemon.endpoint"),
             "{\"transport\":\"loopback\",\"host\":\"127.0.0.1\",\"port\":1,\"nonce\":\"abc\"}\n"
         );
-        Path juncDir = dir.resolve("junc-ipc-state");
-        Process proc = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", juncDir.toString(), realDir.toString())
-            .redirectErrorStream(true).start();
-        assertThat(proc.waitFor()).isZero();
+        Path juncDir = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createNtfsJunction(
+            dir.resolve("junc-ipc-state"),
+            realDir
+        );
         try {
             DaemonIpcClient client = new DaemonIpcClient(juncDir, json, fs);
             assertThat(client.send("status", Map.of())).isEmpty();

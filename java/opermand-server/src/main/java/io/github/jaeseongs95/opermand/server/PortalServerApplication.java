@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.server;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -20,6 +21,7 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.SimpleCommandLinePropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.server.config.SecretEnvFileLoader;
 import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.PortalLifecycle;
@@ -116,8 +118,8 @@ public final class PortalServerApplication {
         }
         try {
             new SecretEnvFileLoader().postProcessEnvironment(env, null);
-        } catch (RuntimeException ex) {
-            LOG.debug("Ignoring invalid secret env file while resolving startup failure dataDir: {}", ex.getMessage());
+        } catch (IllegalArgumentException | IllegalStateException | UncheckedIOException | UnsafeStorageException ex) {
+            LOG.debug("Ignoring invalid secret env file while resolving startup failure dataDir", ex);
         }
         String rawDataDir = env.getProperty("BRIDGE_DATA_DIR");
         if (rawDataDir == null || rawDataDir.isBlank()) {
@@ -276,7 +278,7 @@ public final class PortalServerApplication {
     }
 
     static String resolveVersion(String implementationVersion) {
-        return (implementationVersion == null || implementationVersion.isBlank()) ? "4.5.2" : implementationVersion.trim();
+        return (implementationVersion == null || implementationVersion.isBlank()) ? "4.5.3" : implementationVersion.trim();
     }
 
     private void closeQuietly(ConfigurableApplicationContext ctx) {

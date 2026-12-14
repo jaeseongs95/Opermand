@@ -8,6 +8,23 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.5.3] - 2026-12-14
+
+> Detailed EN/KO release notes for `v4.5.3` are available in [docs/releases/v4.5.3.md](docs/releases/v4.5.3.md) ([한국어](docs/releases/v4.5.3.ko.md)).
+
+### Security
+- **OAuth 2.1 Validation, Rate-Limiter Bounds & Bouncy Castle Alignment**: Hardened OAuth JWT segment decoding against malformed inputs, capped dynamic client registration rate-limiter entries, bounded signing-key audit notes, strengthened revocation and policy auditing, and aligned the Bouncy Castle provider to `1.86` across all subprojects.
+- **Non-Link File Opens, Local-Path Guards & Ephemeral Secret Zeroization**: Enforced `NOFOLLOW_LINKS` opens and strict UTF-8 decoding across artifact storage, secret stores, migration inputs, backup restores, and client watch/state/inbox paths; added proactive local-path validation for target secret roots; tightened Windows reserved-device and alternate-data-stream checks in service installers; and encoded ephemeral VNC passwords via `CharBuffer` with immediate zeroization.
+- **Managed Desktop Teardown Quoting**: Hardened shell quoting for managed remote `Xvnc` teardown commands and enforced typed desktop session states.
+
+### Changed
+- **JDK 25 Standard APIs & Architecture Guards**: Replaced OS-name sniffing, null-device wrappers, and external ACL shell invocations with standard JDK 25 filesystem views and capability detection, and extended ArchUnit rules across test/build sources with an explicit native-boundary allowlist.
+- **Typed Domain, API & Admin Console Contracts**: Promoted shared authentication and host-key modes to domain enums, extracted typed admin HTTP error code and client IPC/WAL/watch enums, and froze backend-contract and UI-state enums across all Admin Console JavaScript modules.
+- **Exception Diagnostics, Hot-Path Performance & CI Release Automation**: Preserved exception causes and attached suppressed cleanup failures end to end, replaced control-flow exceptions in shell grammars and the command-line importer, introduced typed file-size-limit exceptions, precompiled hot-path session/OAuth regular expressions, automated atomic bilingual GitHub Releases with SLSA provenance in `.github/workflows/release.yml`, and aligned bilingual architecture, desktop, external-program, and contributor docs.
+
+### Fixed
+- **Admin Console OAuth Styling, Failure Logging & Test Fixtures**: Refined OAuth table wrapping, auxiliary styles, i18n keys, and device observation scope; ensured release-check and output-sink failures log full diagnostics; unified Windows NTFS junction test helpers; and hardened Windows metadata-preserving replacement exit handling and Linux OverlayFS test compatibility.
+
 ## [4.5.2] - 2026-12-13
 
 > Detailed EN/KO release notes for `v4.5.2` are available in [docs/releases/v4.5.2.md](docs/releases/v4.5.2.md) ([한국어](docs/releases/v4.5.2.ko.md)).

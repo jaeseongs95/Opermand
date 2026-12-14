@@ -838,7 +838,7 @@ class UploadTest {
         assertThat(result).isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CONNECT_FAILED));
     }
 
-    // (re-audit C1): a stop that ends the channel before the first look of the path ----
+    // Cancellation that ends the channel before the initial path lookup ----
 
     private TransferBed startWith(UnaryOperator<SftpClient> fault) throws IOException {
         bed = TransferBed.start(root, true, new SftpDoubles.FaultyChannels(fault), ScriptedExecutor.everythingSucceeds(), (target, path) -> new PathPolicyDecision.NotApplicable());

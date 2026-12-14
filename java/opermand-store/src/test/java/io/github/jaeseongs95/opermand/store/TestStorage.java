@@ -166,7 +166,7 @@ public final class TestStorage {
             if (Files.isDirectory(path)) {
                 entry.setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT);
             }
-            acl.add(0, entry.build());
+            acl.addFirst(entry.build());
             view.setAcl(acl);
         } else {
             throw new IllegalStateException("The file store has neither the posix nor the acl view");
@@ -415,6 +415,27 @@ public final class TestStorage {
             return Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS) && Files.isReadable(entry) && Files.size(entry) > 0 && !me.equals(Files.getOwner(entry));
         } catch (IOException e) {
             return false; // an entry whose size or owner cannot be read is not a candidate
+        }
+    }
+
+    /** Creates a directory symlink via NIO, falling back to an NTFS junction only when an ACL-only non-POSIX filesystem forbids unprivileged symlinks. */
+    public static Path createDirectoryLink(Path link, Path target) throws IOException, InterruptedException {
+        try {
+            Files.createSymbolicLink(link, target);
+            return link;
+        } catch (UnsupportedOperationException | IOException e) {
+            if (!Files.getFileStore(target).supportsFileAttributeView("acl")
+                || java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+                throw e;
+            }
+            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+                .redirectErrorStream(true)
+                .start();
+            String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            if (!p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS) || p.exitValue() != 0) {
+                throw new IOException("mklink /J failed: " + out);
+            }
+            return link;
         }
     }
 }

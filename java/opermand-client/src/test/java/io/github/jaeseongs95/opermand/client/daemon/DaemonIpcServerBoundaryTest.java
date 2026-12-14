@@ -28,6 +28,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
@@ -36,6 +38,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 class DaemonIpcServerBoundaryTest {
 
+    private static final Logger LOG = LoggerFactory.getLogger(DaemonIpcServerBoundaryTest.class);
     private static final AtomicInteger SHORT_DIR_SEQ = new AtomicInteger();
 
     private final JsonMapper json = JsonMapper.builder().build();
@@ -207,6 +210,126 @@ class DaemonIpcServerBoundaryTest {
         }
     }
 
+    @Test
+    @DisplayName("awaitAcceptBackoff returns true on timeout, false on shutdown signal, and restores interrupt; closeQuietly handles close IOException")
+    void backoffAndCloseQuietlyHandleShutdownInterruptAndCloseFailure() {
+        CountDownLatch openLatch = new CountDownLatch(1);
+        assertThat(DaemonIpcServer.awaitAcceptBackoff(openLatch, 1L)).isTrue();
+
+        openLatch.countDown();
+        assertThat(DaemonIpcServer.awaitAcceptBackoff(openLatch, 1_000L)).isFalse();
+
+        CountDownLatch interruptLatch = new CountDownLatch(1);
+        Thread.currentThread().interrupt();
+        try {
+            assertThat(DaemonIpcServer.awaitAcceptBackoff(interruptLatch, 1_000L)).isFalse();
+            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+
+        java.nio.channels.Channel failing = new java.nio.channels.Channel() {
+            @Override
+            public boolean isOpen() {
+                return true;
+            }
+
+            @Override
+            public void close() throws IOException {
+                throw new IOException("channel close failure");
+            }
+        };
+        DaemonIpcServer.closeQuietly(failing);
+        DaemonIpcServer.closeQuietly(null);
+    }
+
+    @Test
+    @DisplayName("closeAll attaches secondary delete failures via addSuppressed when server channel and socket paths fail together")
+    void closeAllPreservesAllSuppressedFailures(@TempDir Path dir) throws IOException {
+        Path nonEmptyEndpointDir = Files.createDirectories(dir.resolve("ep-dir"));
+        Files.writeString(nonEmptyEndpointDir.resolve("keep"), "x");
+        Path nonEmptySockDir = Files.createDirectories(dir.resolve("sock-dir"));
+        Files.writeString(nonEmptySockDir.resolve("keep"), "y");
+        IOException channelFailure = new IOException("channel-close-failed");
+
+        assertThatThrownBy(() -> DaemonIpcServer.closeAll(
+            () -> { throw channelFailure; },
+            nonEmptyEndpointDir,
+            nonEmptySockDir
+        ))
+            .isSameAs(channelFailure)
+            .satisfies(ex -> assertThat(ex.getSuppressed()).hasSize(2));
+
+        assertThatThrownBy(() -> DaemonIpcServer.closeAll(
+            () -> { },
+            dir.resolve("missing-ep"),
+            nonEmptySockDir
+        )).isInstanceOf(IOException.class);
+    }
+
+    @Test
+    @DisplayName("DaemonIpcClient refuses blank unix paths, directories at socket path, and out-of-range loopback ports")
+    void ipcClientRejectsMalformedUnixAndLoopbackEndpoints(@TempDir Path dir) throws IOException {
+        Path stateDir = dir.resolve("ipc-bad-ep");
+        fs.ensureOwnerDirectory(stateDir);
+        Path ep = stateDir.resolve("daemon.endpoint");
+        DaemonIpcClient client = new DaemonIpcClient(stateDir, json, fs);
+
+        fs.writeAtomicFsync(ep, "{\"schemaVersion\":1,\"transport\":\"unix\",\"path\":\"   \",\"nonce\":\"abc\"}\n");
+        assertThat(client.send("status", Map.of())).isEmpty();
+
+        Path dirAsSock = Files.createDirectories(stateDir.resolve("dir.sock"));
+        fs.writeAtomicFsync(ep, "{\"schemaVersion\":1,\"transport\":\"unix\",\"path\":" + json.writeValueAsString(dirAsSock.toString()) + ",\"nonce\":\"abc\"}\n");
+        assertThat(client.send("status", Map.of())).isEmpty();
+
+        fs.writeAtomicFsync(ep, "{\"schemaVersion\":1,\"transport\":\"loopback\",\"port\":0,\"nonce\":\"abc\"}\n");
+        assertThat(client.send("status", Map.of())).isEmpty();
+
+        fs.writeAtomicFsync(ep, "{\"schemaVersion\":1,\"transport\":\"loopback\",\"port\":70000,\"nonce\":\"abc\"}\n");
+        assertThat(client.send("status", Map.of())).isEmpty();
+    }
+
+    @Test
+    @DisplayName("DaemonIpcServer drops malformed JSON frames cleanly and awaitAcceptBackoff honors shutdown, timeout, and interrupt")
+    void malformedJsonFrameAndAcceptBackoffBoundaries(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("ipc-malformed-json");
+        fs.ensureOwnerDirectory(stateDir);
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-json-");
+        exec.setVirtualThreads(true);
+        try (DaemonIpcServer server = new DaemonIpcServer(stateDir, json, fs, exec, req -> Map.of("ok", true, "pong", true))) {
+            JsonNode ep = json.readTree(Files.readString(server.endpointFile(), StandardCharsets.UTF_8));
+            boolean isUnix = "unix".equals(ep.path("transport").asString(""));
+            SocketAddress addr = isUnix
+                ? UnixDomainSocketAddress.of(Path.of(ep.path("path").asString("")))
+                : new InetSocketAddress(InetAddress.getLoopbackAddress(), ep.path("port").asInt());
+
+            try (SocketChannel bad = openConnected(isUnix, addr)) {
+                DaemonIpcServer.writeFrame(bad, "{malformed-json".getBytes(StandardCharsets.UTF_8), 2_000L);
+                assertThatThrownBy(() -> DaemonIpcServer.readFrame(bad, 2_000L))
+                    .isInstanceOf(IOException.class);
+            }
+
+            DaemonIpcClient client = new DaemonIpcClient(stateDir, json, fs);
+            var reply = client.send("ping", Map.of());
+            assertThat(reply).isPresent();
+            assertThat(reply.get().path("pong").asBoolean(false)).isTrue();
+        }
+
+        // awaitAcceptBackoff: signaled latch returns false, unsignaled latch times out and returns true, interrupt returns false and preserves flag.
+        CountDownLatch signaled = new CountDownLatch(1);
+        signaled.countDown();
+        assertThat(DaemonIpcServer.awaitAcceptBackoff(signaled, 50L)).isFalse();
+        assertThat(DaemonIpcServer.awaitAcceptBackoff(new CountDownLatch(1), 1L)).isTrue();
+
+        Thread.currentThread().interrupt();
+        try {
+            assertThat(DaemonIpcServer.awaitAcceptBackoff(new CountDownLatch(1), 50L)).isFalse();
+            assertThat(Thread.interrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+    }
+
     private static SocketChannel openConnected(boolean isUnix, SocketAddress addr) throws IOException {
         SocketChannel sc = isUnix ? SocketChannel.open(StandardProtocolFamily.UNIX) : SocketChannel.open();
         sc.connect(addr);
@@ -217,8 +340,8 @@ class DaemonIpcServerBoundaryTest {
         for (SocketChannel sc : channels) {
             try {
                 sc.close();
-            } catch (IOException ignored) {
-                // best-effort test cleanup
+            } catch (IOException ex) {
+                LOG.debug("Ignoring test socket close failure during cleanup", ex);
             }
         }
     }
@@ -244,12 +367,12 @@ class DaemonIpcServerBoundaryTest {
             walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> {
                 try {
                     Files.deleteIfExists(p);
-                } catch (IOException ignored) {
-                    // best-effort cleanup
+                } catch (IOException ex) {
+                    LOG.debug("Ignoring test temp entry delete failure for {}", p, ex);
                 }
             });
-        } catch (IOException ignored) {
-            // best-effort cleanup
+        } catch (IOException ex) {
+            LOG.debug("Ignoring test temp directory walk failure for {}", root, ex);
         }
     }
 }

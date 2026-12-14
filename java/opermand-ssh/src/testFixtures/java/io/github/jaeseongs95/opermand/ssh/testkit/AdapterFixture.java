@@ -54,6 +54,8 @@ import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.function.UnaryOperator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
@@ -64,6 +66,8 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
  * Spring (no thread of ours), the system clock, and a host key verifier of the test's choice (everything is accepted by default). Closing it closes the pool.
  */
 public final class AdapterFixture implements AutoCloseable {
+
+    private static final Logger LOG = LoggerFactory.getLogger(AdapterFixture.class);
 
     /** The profiles the test has put in: a plain map behind the {@link ProfileSource} port. */
     public static final class Profiles implements ProfileSource {
@@ -258,8 +262,8 @@ public final class AdapterFixture implements AutoCloseable {
         try {
             Files.deleteIfExists(tempKnownHostsDir.resolve("known_hosts"));
             Files.deleteIfExists(tempKnownHostsDir);
-        } catch (IOException ignored) {
-            // Best-effort cleanup of test fixture temp directory.
+        } catch (IOException ex) {
+            LOG.debug("Could not delete test fixture temp directory {}", tempKnownHostsDir, ex);
         }
     }
 }

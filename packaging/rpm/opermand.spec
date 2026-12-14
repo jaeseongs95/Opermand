@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.5.2}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.5.3}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,11 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Mon Dec 14 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.3-1
+- Harden OAuth token parsing, dynamic client registration rate limiting, revocation auditing, and non-link filesystem open guards across server, storage, migration, and client components; align Bouncy Castle provider to 1.86 across all subprojects.
+- Standardize cross-platform filesystem and capability detection on JDK 25 APIs, precompile hot-path session regular expressions, extract typed API/UI contracts, preserve exception causes and suppressed cleanup failures, and refine managed Xvnc teardown quoting.
+- Automate atomic bilingual GitHub Releases with SLSA provenance attestation in GitHub Actions and align bilingual architecture, desktop, and contributor documentation.
+
 * Sun Dec 13 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.2-1
 - Harden MCP origin validation and authentication throttling isolation, require interactive browser owner sessions with step-up re-authentication across all OAuth admin and policy operations, record consent approval and denial audit events, and add V22 schema tracking so authorized dynamic clients remain protected while emergency Disconnect all revokes pending consents, unconsumed authorization codes, and active token families together.
 - Preserve existing Windows NTFS security metadata (explicit DACLs, owner, mandatory integrity label, and creation timestamp) during file overwrite uploads via Win32 ReplaceFile fail-closed replacement.

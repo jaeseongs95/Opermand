@@ -2,9 +2,7 @@
   "schemaVersion": "1.0.0",
   "kind": "engineering-run-receipt",
   "argv": [
-    "sh",
-    "-c",
-    "./protocol-test; result=$?; exit \"$result\""
+    "./protocol-test"
   ],
   "snapshot": {
     "schemaVersion": "1.0.0",
@@ -32,8 +30,8 @@
     "digest": "sha256:df3cdd0b095791e0ef4adb99ee24a5751a4ad88d7b225f29828eb04875a41fba"
   },
   "afterDigest": "sha256:df3cdd0b095791e0ef4adb99ee24a5751a4ad88d7b225f29828eb04875a41fba",
-  "startedAt": "2026-12-08T14:43:24.716Z",
-  "finishedAt": "2026-12-08T14:43:24.774Z",
+  "startedAt": "2026-12-13T22:41:01.350Z",
+  "finishedAt": "2026-12-13T22:41:01.415Z",
   "status": "PASS",
   "exitCode": 0,
   "signal": null,
@@ -42,9 +40,9 @@
   "stdoutDigest": "sha256:41bc083d064051f68bf6f0f472118b0b407b64c37e8f39b221102af238425ac4",
   "stderrDigest": "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
   "timeoutMs": 30000,
-  "executable": "sh",
+  "executable": "./protocol-test",
   "nodeVersion": "native-C11-GCC13",
   "platform": "linux",
   "environmentNote": "TEST Ubuntu24.04 pinned Docker, ASan+UBSan, CPU1 RAM2GiB",
-  "digest": "sha256:3cfd5469b909a14c9a0cf0b2b968676e6a09ceacc53411eba5396a3c7aee6403"
+  "digest": "sha256:e8a73ac47536257cfd6c4998c23afe5cd232e68d86d24e06a75f171f5a3fd179"
 }

@@ -13,6 +13,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
+import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
+import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
+
 /**
  * Optional {@code GET /api/environment}, {@code POST /api/environment}, and {@code POST /api/environment/restart}
  * endpoints ({@code auth30: owner}). Registered ONLY when an {@link EnvironmentEditorPort} bean exists.
@@ -54,13 +57,13 @@ public class EnvironmentAdminController {
     }
 
     private String readValidatedJsonBody(HttpServletRequest request) {
-        helper.requireContentTypeAndEncoding(request, "application/json", true, "JSON_REQUIRED");
-        byte[] raw = helper.readBoundedBytes(request, MAX_ENV_BODY_BYTES, "OPERATION_TOO_LARGE");
+        helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.JSON_REQUIRED.wireCode());
+        byte[] raw = helper.readBoundedBytes(request, MAX_ENV_BODY_BYTES, OperationErrorCode.OPERATION_TOO_LARGE.name());
         return new String(raw, StandardCharsets.UTF_8);
     }
 
     private boolean modifiesOAuthKey(String rawJson) {
-        JsonNode root = helper.parseJsonObject(rawJson, "INVALID_JSON");
+        JsonNode root = helper.parseJsonObject(rawJson, AdminApiErrorCode.INVALID_JSON.wireCode());
         JsonNode changes = root.get("changes");
         if (changes == null || !changes.isObject()) {
             return false;
