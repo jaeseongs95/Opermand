@@ -457,7 +457,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         try {
             OAuthRuntimePolicy.parseHostList(value);
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT", e);
         }
     }
 
@@ -606,7 +606,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
                 dcrHosts
             );
         } catch (IllegalArgumentException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT", ex);
         }
     }
 
@@ -662,7 +662,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             }
             return val;
         } catch (NumberFormatException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT", ex);
         }
     }
 
@@ -674,7 +674,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             }
             return val;
         } catch (NumberFormatException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT", ex);
         }
     }
 
@@ -815,7 +815,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         try {
             root = jsonMapper.readTree(rawJsonBody);
         } catch (JacksonException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON", ex);
         }
         if (root == null || !root.isObject()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");

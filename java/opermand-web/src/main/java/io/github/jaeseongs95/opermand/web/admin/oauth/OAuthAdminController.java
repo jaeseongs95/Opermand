@@ -213,7 +213,7 @@ public final class OAuthAdminController {
             return ResponseEntity.status(HttpStatus.CREATED)
                 .body(new ClientCreatedView(toClientView(created.client()), created.oneTimeClientSecret()));
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
         }
     }
 
@@ -236,7 +236,7 @@ public final class OAuthAdminController {
             ClientRow updated = adminService.updateManualClient(clientId, clientName, redirectUris, principal.ownerIdentity());
             return toClientView(updated);
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
         }
     }
 
@@ -255,7 +255,7 @@ public final class OAuthAdminController {
             int revokedConnections = adminService.revokeClient(clientId, principal.ownerIdentity());
             return new ClientRevokeView(clientId.value(), true, revokedConnections);
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.NOT_FOUND, "OAUTH_CLIENT_NOT_FOUND");
+            throw new AdminApiException(HttpStatus.NOT_FOUND, "OAUTH_CLIENT_NOT_FOUND", e);
         }
     }
 
@@ -289,7 +289,7 @@ public final class OAuthAdminController {
             adminService.revokeConnection(familyId, principal.ownerIdentity());
             return new ConnectionRevokeView(familyId.value(), true);
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.NOT_FOUND, "OAUTH_CONNECTION_NOT_FOUND");
+            throw new AdminApiException(HttpStatus.NOT_FOUND, "OAUTH_CONNECTION_NOT_FOUND", e);
         }
     }
 
@@ -322,7 +322,7 @@ public final class OAuthAdminController {
         try {
             return toKeyView(keyAdminService.retireKey(keyId, principal.ownerIdentity()));
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
         }
     }
 
@@ -340,7 +340,7 @@ public final class OAuthAdminController {
         try {
             return toKeyView(keyAdminService.forceRetireKey(keyId, principal.ownerIdentity()));
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
         }
     }
 
@@ -390,7 +390,7 @@ public final class OAuthAdminController {
                 dcrRedirectHosts
             );
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
         }
 
         boolean persistedToEnv = adminService.updateRuntimePolicy(next, principal.ownerIdentity());
@@ -419,7 +419,7 @@ public final class OAuthAdminController {
         try {
             return OAuthRuntimePolicy.parseHostList(String.join(",", hosts));
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
         }
     }
 
@@ -450,31 +450,40 @@ public final class OAuthAdminController {
         try {
             return OAuthClientAuthMethod.fromWire(raw);
         } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
         }
     }
 
-    private static OAuthClientId parseClientId(String raw) {
+    static OAuthClientId parseClientId(String raw) {
+        if (raw == null) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
         try {
             return new OAuthClientId(raw);
-        } catch (IllegalArgumentException | NullPointerException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        } catch (IllegalArgumentException e) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
         }
     }
 
-    private static OAuthFamilyId parseFamilyId(String raw) {
+    static OAuthFamilyId parseFamilyId(String raw) {
+        if (raw == null) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
         try {
             return new OAuthFamilyId(raw);
-        } catch (IllegalArgumentException | NullPointerException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        } catch (IllegalArgumentException e) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
         }
     }
 
-    private static OAuthKeyId parseKeyId(String raw) {
+    static OAuthKeyId parseKeyId(String raw) {
+        if (raw == null) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
         try {
             return new OAuthKeyId(raw);
-        } catch (IllegalArgumentException | NullPointerException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        } catch (IllegalArgumentException e) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
         }
     }
 

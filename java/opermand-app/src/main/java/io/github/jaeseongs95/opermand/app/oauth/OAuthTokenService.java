@@ -148,6 +148,9 @@ public final class OAuthTokenService {
     private record ValidatedExchangeContext(OAuthClientId clientId, LoadedSigningKey signingKey, String expectedResource) {
     }
 
+    private record ExchangeContextCheck(ValidatedExchangeContext context, TokenExchangeResult rejection) {
+    }
+
     private record RedirectUriCheck(List<String> cleanedUris, DcrResult.Rejected rejection) {
     }
 
@@ -288,11 +291,11 @@ public final class OAuthTokenService {
         if (isBlank(req.code()) || isBlank(req.redirectUri()) || isBlank(req.codeVerifier()) || isBlank(req.clientId())) {
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_REQUEST);
         }
-        TokenExchangeResult preCheckError = validateExchangePreconditions(req.resource(), req.clientId());
-        if (preCheckError != null) {
-            return preCheckError;
+        ExchangeContextCheck contextCheck = validateAndResolveExchangeContext(req.resource(), req.clientId());
+        if (contextCheck.rejection() != null) {
+            return contextCheck.rejection();
         }
-        ValidatedExchangeContext ctx = resolveExchangeContext(req.clientId());
+        ValidatedExchangeContext ctx = contextCheck.context();
         String codeHash = OAuthTokens.sha256Hex(req.code().trim());
         OAuthRuntimePolicy policy = policyHolder.current();
         Instant now = clock.instant();
@@ -400,11 +403,11 @@ public final class OAuthTokenService {
         if (isBlank(req.refreshToken()) || isBlank(req.clientId())) {
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_REQUEST);
         }
-        TokenExchangeResult preCheckError = validateExchangePreconditions(req.resource(), req.clientId());
-        if (preCheckError != null) {
-            return preCheckError;
+        ExchangeContextCheck contextCheck = validateAndResolveExchangeContext(req.resource(), req.clientId());
+        if (contextCheck.rejection() != null) {
+            return contextCheck.rejection();
         }
-        ValidatedExchangeContext ctx = resolveExchangeContext(req.clientId());
+        ValidatedExchangeContext ctx = contextCheck.context();
         if (!authenticateClientReadOnly(ctx.clientId(), req.clientSecret(), req.presentedAuthMethod())) {
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT);
         }
@@ -548,24 +551,20 @@ public final class OAuthTokenService {
 
     // ---- Shared Validation & Signing Helpers ----
 
-    private TokenExchangeResult validateExchangePreconditions(String resource, String clientIdRaw) {
+    private ExchangeContextCheck validateAndResolveExchangeContext(String resource, String clientIdRaw) {
         String expectedResource = normalizeExpectedResource();
         if (!matchesExpectedResource(resource, expectedResource)) {
-            return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_TARGET);
+            return new ExchangeContextCheck(null, new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_TARGET));
         }
-        if (parseClientIdOrNull(clientIdRaw) == null) {
-            return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT);
+        OAuthClientId clientId = parseClientIdOrNull(clientIdRaw);
+        if (clientId == null) {
+            return new ExchangeContextCheck(null, new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT));
         }
-        if (keyRingHolder.current().activeKey().isEmpty()) {
-            return new TokenExchangeResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
+        LoadedSigningKey signingKey = keyRingHolder.current().activeKey().orElse(null);
+        if (signingKey == null) {
+            return new ExchangeContextCheck(null, new TokenExchangeResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE));
         }
-        return null;
-    }
-
-    private ValidatedExchangeContext resolveExchangeContext(String clientIdRaw) {
-        OAuthClientId clientId = new OAuthClientId(clientIdRaw.trim());
-        LoadedSigningKey signingKey = keyRingHolder.current().activeKey().orElseThrow();
-        return new ValidatedExchangeContext(clientId, signingKey, normalizeExpectedResource());
+        return new ExchangeContextCheck(new ValidatedExchangeContext(clientId, signingKey, expectedResource), null);
     }
 
     private String signAccessToken(
@@ -597,11 +596,11 @@ public final class OAuthTokenService {
         if (isBlank(raw)) {
             return null;
         }
-        try {
-            return new OAuthClientId(raw.trim());
-        } catch (IllegalArgumentException e) {
+        String trimmed = raw.trim();
+        if (!OAuthClientId.isValid(trimmed)) {
             return null;
         }
+        return new OAuthClientId(trimmed);
     }
 
     private static boolean isBlank(String value) {

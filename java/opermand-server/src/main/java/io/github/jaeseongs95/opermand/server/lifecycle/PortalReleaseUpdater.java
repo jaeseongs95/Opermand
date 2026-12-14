@@ -256,7 +256,8 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 try {
                     Files.deleteIfExists(failureGuard.markerPath());
                 } catch (IOException cleanupEx) {
-                    LOG.warn("Failed to remove pending marker after aborted JAR swap: {}", cleanupEx.getMessage());
+                    moveEx.addSuppressed(cleanupEx);
+                    LOG.warn("Failed to remove pending marker after aborted JAR swap", cleanupEx);
                 }
                 throw moveEx;
             }
@@ -272,7 +273,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                             restartAccepted = true;
                         }
                     } catch (RuntimeException ex) {
-                        LOG.error("Scheduled release upgrade restart threw exception: {}", ex.getMessage());
+                        LOG.error("Scheduled release upgrade restart threw exception", ex);
                     } finally {
                         if (!restartAccepted) {
                             rollbackFailedUpdate(targetJar, backupJar);
@@ -294,14 +295,14 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         } catch (AdminApiException ex) {
             throw ex;
         } catch (IOException ex) {
-            LOG.warn("Self-update I/O failure: {}", ex.getMessage());
-            throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
+            LOG.warn("Self-update I/O failure", ex);
+            throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code(), ex);
         } finally {
             if (tempJar != null && !restartScheduled) {
                 try {
                     Files.deleteIfExists(tempJar);
                 } catch (IOException cleanupEx) {
-                    LOG.warn("Could not clean temporary staged JAR {}: {}", tempJar, cleanupEx.getMessage());
+                    LOG.warn("Could not clean temporary staged JAR '{}'", tempJar, cleanupEx);
                 }
             }
             if (!restartScheduled) {
@@ -325,8 +326,10 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             vault.requireDirectoryNonLink(jarDir);
             vault.requireRegularNonLink(jarPath);
         } catch (UnsafeStorageException ex) {
+            LOG.debug("Target JAR '{}' rejected by link safety check", jarPath, ex);
             return new JarResolution.Unavailable(SelfUpdateReason.SYMLINK_NOT_ALLOWED.code());
         } catch (IOException ex) {
+            LOG.debug("Target JAR '{}' could not be resolved", jarPath, ex);
             return new JarResolution.Unavailable(SelfUpdateReason.TARGET_JAR_NOT_RESOLVED.code());
         }
         if (!jarPath.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) {
@@ -346,7 +349,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             }
             return parseCodeSourceSpec(source.getLocation().toString());
         } catch (SecurityException ex) {
-            LOG.debug("Could not resolve running JAR location from CodeSource: {}", ex.getMessage());
+            LOG.debug("Could not resolve running JAR location from CodeSource", ex);
             return null;
         }
     }
@@ -379,6 +382,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             }
             return null;
         } catch (IllegalArgumentException | FileSystemNotFoundException | SecurityException ex) {
+            LOG.debug("Could not parse CodeSource location '{}'", spec, ex);
             return null;
         }
     }
@@ -426,7 +430,14 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         StreamDigest digester = StreamDigest.sha256();
         byte[] buf = new byte[16 * 1024];
         long total = 0L;
-        try (InputStream in = response.body(); OutputStream out = Files.newOutputStream(dest)) {
+        try (InputStream in = response.body();
+             OutputStream out = Files.newOutputStream(
+                 dest,
+                 StandardOpenOption.CREATE,
+                 StandardOpenOption.TRUNCATE_EXISTING,
+                 StandardOpenOption.WRITE,
+                 LinkOption.NOFOLLOW_LINKS
+             )) {
             int read;
             while ((read = in.read(buf)) >= 0) {
                 total += read;
@@ -441,12 +452,15 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         return HexFormat.of().parseHex(digester.finishSha256().hex());
     }
 
-    private static void fsyncFile(Path file) throws IOException {
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ)) {
+    static void fsyncFile(Path file) throws IOException {
+        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             channel.force(true);
-        } catch (IOException ex) {
-            try (FileChannel rw = FileChannel.open(file, StandardOpenOption.WRITE)) {
+        } catch (IOException readEx) {
+            try (FileChannel rw = FileChannel.open(file, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
                 rw.force(true);
+            } catch (IOException writeEx) {
+                writeEx.addSuppressed(readEx);
+                throw writeEx;
             }
         }
     }
@@ -465,7 +479,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 response = httpClient.send(request, HttpResponse.BodyHandlers.ofInputStream());
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
-                throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
+                throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code(), ex);
             }
             int status = response.statusCode();
             if (status >= 200 && status < 300) {
@@ -593,7 +607,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         } catch (AdminApiException ex) {
             throw ex;
         } catch (IOException ex) {
-            throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_JAR_INVALID.code());
+            throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_JAR_INVALID.code(), ex);
         }
     }
 
@@ -609,7 +623,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 LOG.warn("Rolled back failed self-update from '{}' to '{}'", backupJar, targetJar);
             }
         } catch (IOException | UnsafeStorageException rollbackEx) {
-            LOG.error("Failed to restore backup JAR '{}' to '{}': {}", backupJar, targetJar, rollbackEx.getMessage());
+            LOG.error("Failed to restore backup JAR '{}' to '{}'", backupJar, targetJar, rollbackEx);
         } finally {
             if (restored) {
                 failureGuard.clearPendingOnHealthyStartup();
@@ -629,6 +643,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         try {
             PrivateFileVault.requireNoLinkOrReparseInChain(jarDir);
         } catch (IOException | UnsafeStorageException ex) {
+            LOG.warn("Skipping JAR backup pruning because '{}' failed link safety verification", jarDir, ex);
             return;
         }
         if (!Files.isDirectory(jarDir, LinkOption.NOFOLLOW_LINKS)) {
@@ -647,6 +662,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                     try {
                         PrivateFileVault.requireNotLinkOrReparse(entry);
                     } catch (IOException unsafe) {
+                        LOG.debug("Skipping unsafe JAR backup candidate '{}'", entry, unsafe);
                         continue;
                     }
                     if (normalizedProtected != null && normalizedProtected.equals(entry.toAbsolutePath().normalize())) {
@@ -657,7 +673,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 }
             }
         } catch (IOException ex) {
-            LOG.warn("Could not list JAR backups in '{}': {}", jarDir, ex.getMessage());
+            LOG.warn("Could not list JAR backups in '{}'", jarDir, ex);
             return;
         }
         backups.sort((left, right) -> {
@@ -674,7 +690,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             try {
                 Files.deleteIfExists(backups.get(i));
             } catch (IOException ex) {
-                LOG.warn("Could not prune stale JAR backup '{}': {}", backups.get(i), ex.getMessage());
+                LOG.warn("Could not prune stale JAR backup '{}'", backups.get(i), ex);
             }
         }
     }
@@ -684,6 +700,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         try {
             return Long.parseLong(suffix);
         } catch (NumberFormatException ex) {
+            LOG.debug("Ignoring non-numeric JAR backup suffix '{}' in '{}'", suffix, fileName, ex);
             return Long.MIN_VALUE;
         }
     }
@@ -692,6 +709,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         try {
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException ex) {
+            LOG.debug("Atomic move not supported from '{}' to '{}'; falling back to standard replace", source, target, ex);
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }

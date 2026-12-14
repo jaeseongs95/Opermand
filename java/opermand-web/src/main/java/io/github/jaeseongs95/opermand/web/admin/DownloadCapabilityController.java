@@ -115,7 +115,7 @@ public class DownloadCapabilityController {
                 return true;
             });
         } catch (RequestRefusedException | IllegalArgumentException ex) {
-            throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+            throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", ex);
         }
     }
 

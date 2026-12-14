@@ -316,7 +316,7 @@ public class AdminRequestHelper {
             }
             return out.toByteArray();
         } catch (IOException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_JSON", ex);
         }
     }
 
@@ -332,7 +332,7 @@ public class AdminRequestHelper {
         try {
             node = jsonMapper.readTree(text);
         } catch (JacksonException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, invalidJsonCode);
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, invalidJsonCode, ex);
         }
         if (node == null || !node.isObject()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, invalidJsonCode);
@@ -438,7 +438,7 @@ public class AdminRequestHelper {
                 .decode(ByteBuffer.wrap(bytes));
             return decoded.toString();
         } catch (CharacterCodingException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, invalidJsonCode);
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, invalidJsonCode, ex);
         }
     }
 }

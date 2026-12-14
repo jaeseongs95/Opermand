@@ -159,12 +159,12 @@ public final class OAuthControlController {
 
     static AdminApiException refusal(ControlRefusedException e) {
         return switch (e.refusal()) {
-            case FORCED_OFF -> new AdminApiException(HttpStatus.CONFLICT, "OAUTH_FORCED_OFF");
-            case URLS_LOCKED -> new AdminApiException(HttpStatus.CONFLICT, "OAUTH_URLS_LOCKED");
-            case INVALID_URL -> new AdminApiException(HttpStatus.BAD_REQUEST, "OAUTH_INVALID_URL");
-            case KEY_RING_UNAVAILABLE -> new AdminApiException(HttpStatus.CONFLICT, "OAUTH_KEY_RING_UNAVAILABLE");
-            case INVALID_REASON -> new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
-            case PERSIST_FAILED -> new AdminApiException(HttpStatus.SERVICE_UNAVAILABLE, "OAUTH_SETTINGS_NOT_SAVED");
+            case FORCED_OFF -> new AdminApiException(HttpStatus.CONFLICT, "OAUTH_FORCED_OFF", e);
+            case URLS_LOCKED -> new AdminApiException(HttpStatus.CONFLICT, "OAUTH_URLS_LOCKED", e);
+            case INVALID_URL -> new AdminApiException(HttpStatus.BAD_REQUEST, "OAUTH_INVALID_URL", e);
+            case KEY_RING_UNAVAILABLE -> new AdminApiException(HttpStatus.CONFLICT, "OAUTH_KEY_RING_UNAVAILABLE", e);
+            case INVALID_REASON -> new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
+            case PERSIST_FAILED -> new AdminApiException(HttpStatus.SERVICE_UNAVAILABLE, "OAUTH_SETTINGS_NOT_SAVED", e);
         };
     }
 

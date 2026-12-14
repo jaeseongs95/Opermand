@@ -354,7 +354,7 @@ public class AdminSystemController {
         try {
             return new CommandPolicyDocument(rules);
         } catch (IllegalArgumentException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name(), ex);
         }
     }
 
@@ -367,7 +367,7 @@ public class AdminSystemController {
         try {
             targetId = new TargetId(rawTargetId);
         } catch (IllegalArgumentException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name(), ex);
         }
         TargetConnection connection;
         ProfileAlias profile;
@@ -380,7 +380,7 @@ public class AdminSystemController {
                 profile = new ProfileAlias(item.get("profile").asString());
                 os = parseOs(item.get("os").asString());
             } catch (IllegalArgumentException ex) {
-                throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name(), ex);
             }
         } else {
             ResolvedTarget resolved = helper.resolveTarget(rawTargetId, null);
@@ -398,7 +398,7 @@ public class AdminSystemController {
         try {
             return new TargetRule(targetId, connection, profile, os, commands, denied, uploads, downloads, sudo, testServer, source);
         } catch (IllegalArgumentException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name(), ex);
         }
     }
 
@@ -425,13 +425,13 @@ public class AdminSystemController {
             try {
                 names.add(os == TargetOs.WINDOWS ? new WindowsPolicyName(elem.asString()) : new LinuxPolicyName(elem.asString()));
             } catch (IllegalArgumentException ex) {
-                throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name(), ex);
             }
         }
         try {
             return new CommandNames(names);
         } catch (IllegalArgumentException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name(), ex);
         }
     }
 

@@ -45,6 +45,8 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.Trigger;
@@ -57,6 +59,7 @@ import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
 class PortalReleaseUpdaterTest {
 
+    private static final Logger LOG = LoggerFactory.getLogger(PortalReleaseUpdaterTest.class);
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-02T05:00:00Z"), ZoneOffset.UTC);
 
     @Test
@@ -680,7 +683,8 @@ class PortalReleaseUpdaterTest {
                 reason -> {
                     try {
                         Files.deleteIfExists(jarDir.resolve("opermand.jar.bak." + FIXED_CLOCK.instant().getEpochSecond()));
-                    } catch (IOException ignored) {
+                    } catch (IOException ex) {
+                        LOG.debug("Failed to delete backup JAR while simulating rollback failure", ex);
                     }
                     return new RestartOutcome.Refused(RestartRefusalReason.BUSY, List.of("maintenance"));
                 },
@@ -1003,6 +1007,161 @@ class PortalReleaseUpdaterTest {
         } finally {
             Files.deleteIfExists(linkDir);
         }
+    }
+
+    @Test
+    @DisplayName("preserves root cause on AdminApiException failures and attaches suppressed exceptions on aborted cleanup and fsync fallback")
+    void preservesExceptionCauseAndSuppressedFailuresAcrossUpdateAndFsync(@TempDir Path root) throws Exception {
+        Path jarDir = Files.createDirectories(root.resolve("cause-lib"));
+        Path dataDir = Files.createDirectories(root.resolve("cause-data"));
+        byte[] oldJar = "old-jar-payload".getBytes(StandardCharsets.UTF_8);
+        Path currentJar = Files.write(jarDir.resolve("opermand.jar"), oldJar);
+        StartupFailureGuard guard = new StartupFailureGuard(dataDir);
+
+        // 1. Download IOException is preserved as AdminApiException cause
+        IOException transportFailure = new IOException("simulated transport reset");
+        StubHttpClient failingIoClient = new StubHttpClient((req, call) -> {
+            throw transportFailure;
+        }, new AtomicBoolean());
+        PortalReleaseUpdater ioFailureUpdater = new PortalReleaseUpdater(
+            refresh -> available("3.3.0", "3.4.0"),
+            reason -> new RestartOutcome.Accepted(75, reason),
+            new RestartGate(List.of()),
+            guard,
+            SupervisorKind.SYSTEMD,
+            immediateScheduler(),
+            FIXED_CLOCK,
+            failingIoClient,
+            currentJar,
+            URI.create("http://127.0.0.1:8080/dl/")
+        );
+        assertThatThrownBy(() -> ioFailureUpdater.triggerUpdate("v3.4.0"))
+            .isInstanceOf(AdminApiException.class)
+            .satisfies(ex -> {
+                AdminApiException apiEx = (AdminApiException) ex;
+                assertThat(apiEx.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
+                assertThat(apiEx.getCause()).isSameAs(transportFailure);
+            });
+
+        // 2. InterruptedException during HTTP send is preserved as AdminApiException cause and restores interrupt flag
+        InterruptedException interrupted = new InterruptedException("simulated send interrupt");
+        StubHttpClient interruptedClient = new StubHttpClient((req, call) -> {
+            throw interrupted;
+        }, new AtomicBoolean());
+        PortalReleaseUpdater interruptedUpdater = new PortalReleaseUpdater(
+            refresh -> available("3.3.0", "3.4.0"),
+            reason -> new RestartOutcome.Accepted(75, reason),
+            new RestartGate(List.of()),
+            guard,
+            SupervisorKind.SYSTEMD,
+            immediateScheduler(),
+            FIXED_CLOCK,
+            interruptedClient,
+            currentJar,
+            URI.create("http://127.0.0.1:8080/dl/")
+        );
+        try {
+            assertThatThrownBy(() -> interruptedUpdater.triggerUpdate("v3.4.0"))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> {
+                    AdminApiException apiEx = (AdminApiException) ex;
+                    assertThat(apiEx.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                    assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
+                    assertThat(apiEx.getCause()).isSameAs(interrupted);
+                });
+            assertThat(Thread.interrupted()).isTrue();
+        } finally {
+            Thread.interrupted();
+        }
+
+        // 3. Corrupt JAR ZipFile IOException is preserved as AdminApiException cause
+        byte[] corruptJar = "not-a-valid-zip-stream".getBytes(StandardCharsets.UTF_8);
+        String corruptSha = StreamDigest.sha256().update(corruptJar).finishSha256().hex();
+        byte[] corruptChecksums = (corruptSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8);
+        StubHttpClient corruptJarClient = new StubHttpClient((req, call) ->
+            req.uri().getPath().endsWith("/SHA256SUMS.txt")
+                ? StubResponse.of(200, Map.of(), corruptChecksums)
+                : StubResponse.of(200, Map.of(), corruptJar),
+            new AtomicBoolean()
+        );
+        PortalReleaseUpdater corruptJarUpdater = new PortalReleaseUpdater(
+            refresh -> available("3.3.0", "3.4.0"),
+            reason -> new RestartOutcome.Accepted(75, reason),
+            new RestartGate(List.of()),
+            guard,
+            SupervisorKind.SYSTEMD,
+            immediateScheduler(),
+            FIXED_CLOCK,
+            corruptJarClient,
+            currentJar,
+            URI.create("http://127.0.0.1:8080/dl/")
+        );
+        assertThatThrownBy(() -> corruptJarUpdater.triggerUpdate("v3.4.0"))
+            .isInstanceOf(AdminApiException.class)
+            .satisfies(ex -> {
+                AdminApiException apiEx = (AdminApiException) ex;
+                assertThat(apiEx.status()).isEqualTo(HttpStatus.UNPROCESSABLE_CONTENT);
+                assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.RELEASE_JAR_INVALID.code());
+                assertThat(apiEx.getCause()).isInstanceOf(IOException.class);
+            });
+
+        // 4. Aborted swap + failed marker cleanup attaches cleanup IOException as suppressed on the primary move IOException
+        byte[] validJar = buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication");
+        String validSha = StreamDigest.sha256().update(validJar).finishSha256().hex();
+        byte[] validChecksums = (validSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8);
+        StubHttpClient validJarClient = new StubHttpClient((req, call) ->
+            req.uri().getPath().endsWith("/SHA256SUMS.txt")
+                ? StubResponse.of(200, Map.of(), validChecksums)
+                : StubResponse.of(200, Map.of(), validJar),
+            new AtomicBoolean()
+        );
+        Path swapAndCleanupFailJar = Files.write(jarDir.resolve("opermand-suppressed.jar"), oldJar);
+        StartupFailureGuard swapAndCleanupFailGuard = new StartupFailureGuard(root.resolve("data-suppressed")) {
+            @Override
+            public void writePending(Path targetFile, Path backupFile) {
+                super.writePending(targetFile, backupFile);
+                try {
+                    Files.delete(targetFile);
+                    Files.createDirectories(targetFile.resolve("non-empty-target"));
+                    Files.delete(markerPath());
+                    Files.createDirectories(markerPath().resolve("non-empty-marker"));
+                } catch (IOException ex) {
+                    throw new java.io.UncheckedIOException(ex);
+                }
+            }
+        };
+        PortalReleaseUpdater suppressedUpdater = new PortalReleaseUpdater(
+            refresh -> available("3.3.0", "3.4.0"),
+            reason -> new RestartOutcome.Accepted(75, reason),
+            new RestartGate(List.of()),
+            swapAndCleanupFailGuard,
+            SupervisorKind.SYSTEMD,
+            immediateScheduler(),
+            FIXED_CLOCK,
+            validJarClient,
+            swapAndCleanupFailJar,
+            URI.create("http://127.0.0.1:8080/dl/")
+        );
+        assertThatThrownBy(() -> suppressedUpdater.triggerUpdate("v3.4.0"))
+            .isInstanceOf(AdminApiException.class)
+            .satisfies(ex -> {
+                AdminApiException apiEx = (AdminApiException) ex;
+                assertThat(apiEx.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
+                assertThat(apiEx.getCause()).isInstanceOf(IOException.class);
+                assertThat(apiEx.getCause().getSuppressed())
+                    .hasSize(1)
+                    .allSatisfy(suppressed -> assertThat(suppressed).isInstanceOf(IOException.class));
+            });
+
+        // 5. fsyncFile fallback failure preserves primary read IOException as suppressed
+        Path missingPath = root.resolve("missing-for-fsync.jar");
+        assertThatThrownBy(() -> PortalReleaseUpdater.fsyncFile(missingPath))
+            .isInstanceOf(IOException.class)
+            .satisfies(ex -> assertThat(ex.getSuppressed())
+                .hasSize(1)
+                .allSatisfy(suppressed -> assertThat(suppressed).isInstanceOf(IOException.class)));
     }
 
     @FunctionalInterface

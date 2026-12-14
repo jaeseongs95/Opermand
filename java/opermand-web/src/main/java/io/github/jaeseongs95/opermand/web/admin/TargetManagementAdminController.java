@@ -142,7 +142,7 @@ public class TargetManagementAdminController {
         try {
             expectedVersion = Long.parseLong(expectedVersionRaw);
         } catch (NumberFormatException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_CONFIG", "expectedVersion must be a positive integer");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_CONFIG", "expectedVersion must be a positive integer", ex);
         }
         String actor = helper.ownerIdOf(authentication).value();
         try {
@@ -174,7 +174,7 @@ public class TargetManagementAdminController {
         try {
             return new TargetId(id);
         } catch (IllegalArgumentException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_CONFIG", ex.getMessage());
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_CONFIG", ex.getMessage(), ex);
         }
     }
 
@@ -456,13 +456,13 @@ public class TargetManagementAdminController {
 
     private static AdminApiException translate(TargetManagementException ex) {
         return switch (ex.error()) {
-            case INVALID_CONFIG -> new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_CONFIG", ex.getMessage());
-            case NOT_FOUND -> new AdminApiException(HttpStatus.NOT_FOUND, "TARGET_NOT_FOUND", ex.getMessage());
-            case ALREADY_EXISTS -> new AdminApiException(HttpStatus.CONFLICT, "TARGET_ALREADY_EXISTS", ex.getMessage());
-            case BUSY -> new AdminApiException(HttpStatus.CONFLICT, "TARGET_BUSY", ex.getMessage());
-            case REVISION_CONFLICT -> new AdminApiException(HttpStatus.CONFLICT, "TARGET_REVISION_CONFLICT", ex.getMessage());
-            case PROFILE_IN_USE -> new AdminApiException(HttpStatus.CONFLICT, "PROFILE_IN_USE", ex.getMessage());
-            case SECRET_ERROR -> new AdminApiException(HttpStatus.INTERNAL_SERVER_ERROR, "TARGET_SECRET_ERROR", ex.getMessage());
+            case INVALID_CONFIG -> new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_CONFIG", ex.getMessage(), ex);
+            case NOT_FOUND -> new AdminApiException(HttpStatus.NOT_FOUND, "TARGET_NOT_FOUND", ex.getMessage(), ex);
+            case ALREADY_EXISTS -> new AdminApiException(HttpStatus.CONFLICT, "TARGET_ALREADY_EXISTS", ex.getMessage(), ex);
+            case BUSY -> new AdminApiException(HttpStatus.CONFLICT, "TARGET_BUSY", ex.getMessage(), ex);
+            case REVISION_CONFLICT -> new AdminApiException(HttpStatus.CONFLICT, "TARGET_REVISION_CONFLICT", ex.getMessage(), ex);
+            case PROFILE_IN_USE -> new AdminApiException(HttpStatus.CONFLICT, "PROFILE_IN_USE", ex.getMessage(), ex);
+            case SECRET_ERROR -> new AdminApiException(HttpStatus.INTERNAL_SERVER_ERROR, "TARGET_SECRET_ERROR", ex.getMessage(), ex);
         };
     }
 }

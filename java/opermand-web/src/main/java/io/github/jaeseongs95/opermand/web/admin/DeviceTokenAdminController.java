@@ -65,7 +65,7 @@ public class DeviceTokenAdminController {
         try {
             issued = deviceTokens.issue(nameNode.asString(), actor);
         } catch (IllegalArgumentException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT", ex);
         }
         IssuedDeviceResponse response = new IssuedDeviceResponse(
             issued.id().value(),
