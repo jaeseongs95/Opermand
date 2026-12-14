@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.web.presentation;
 
+import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -86,5 +88,47 @@ class AdminApiExceptionTest {
             .isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new AdminApiException(HttpStatus.BAD_REQUEST, "CODE", null, false, null, new RuntimeException("x")))
             .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    @DisplayName("AdminApiErrorCode enum constants match exact HTTP API wire strings")
+    void adminApiErrorCodeWireContract() {
+        assertThat(AdminApiErrorCode.INVALID_JSON.wireCode()).isEqualTo("INVALID_JSON");
+        assertThat(AdminApiErrorCode.JSON_REQUIRED.wireCode()).isEqualTo("JSON_REQUIRED");
+        assertThat(AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode()).isEqualTo("OWNER_REAUTH_REQUIRED");
+        assertThat(AdminApiErrorCode.OPERATION_OBSERVATION_FAILED.wireCode()).isEqualTo("OPERATION_OBSERVATION_FAILED");
+        assertThat(AdminApiErrorCode.SESSION_STORE_UNAVAILABLE.wireCode()).isEqualTo("SESSION_STORE_UNAVAILABLE");
+        assertThat(AdminApiErrorCode.CAPACITY_BODY_TOO_LARGE.wireCode()).isEqualTo("CAPACITY_BODY_TOO_LARGE");
+        assertThat(AdminApiErrorCode.DESKTOP_BODY_TOO_LARGE.wireCode()).isEqualTo("DESKTOP_BODY_TOO_LARGE");
+        assertThat(AdminApiErrorCode.SELF_UPDATE_UNAVAILABLE.wireCode()).isEqualTo("SELF_UPDATE_UNAVAILABLE");
+        assertThat(AdminApiErrorCode.INVALID_ARTIFACT_ROUTE.wireCode()).isEqualTo("INVALID_ARTIFACT_ROUTE");
+        assertThat(AdminApiErrorCode.INVALID_ARTIFACT_FIELDS.wireCode()).isEqualTo("INVALID_ARTIFACT_FIELDS");
+        assertThat(AdminApiErrorCode.UNSUPPORTED_ARTIFACT_CONTENT_TYPE.wireCode()).isEqualTo("UNSUPPORTED_ARTIFACT_CONTENT_TYPE");
+        assertThat(AdminApiErrorCode.ARTIFACT_AUTHORIZATION_CHANGED.wireCode()).isEqualTo("ARTIFACT_AUTHORIZATION_CHANGED");
+        assertThat(AdminApiErrorCode.ARTIFACT_REQUEST_TOO_LARGE.wireCode()).isEqualTo("ARTIFACT_REQUEST_TOO_LARGE");
+        assertThat(AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode()).isEqualTo("INVALID_TARGET_CONFIG");
+        assertThat(AdminApiErrorCode.TARGET_BODY_TOO_LARGE.wireCode()).isEqualTo("TARGET_BODY_TOO_LARGE");
+        assertThat(AdminApiErrorCode.TARGET_NOT_FOUND.wireCode()).isEqualTo("TARGET_NOT_FOUND");
+        assertThat(AdminApiErrorCode.TARGET_ALREADY_EXISTS.wireCode()).isEqualTo("TARGET_ALREADY_EXISTS");
+        assertThat(AdminApiErrorCode.TARGET_BUSY.wireCode()).isEqualTo("TARGET_BUSY");
+        assertThat(AdminApiErrorCode.PROFILE_IN_USE.wireCode()).isEqualTo("PROFILE_IN_USE");
+        assertThat(AdminApiErrorCode.TARGET_SECRET_ERROR.wireCode()).isEqualTo("TARGET_SECRET_ERROR");
+        assertThat(AdminApiErrorCode.ENV_ACKNOWLEDGEMENT_REQUIRED.wireCode()).isEqualTo("ENV_ACKNOWLEDGEMENT_REQUIRED");
+        assertThat(AdminApiErrorCode.ENV_REVISION_CONFLICT.wireCode()).isEqualTo("ENV_REVISION_CONFLICT");
+        assertThat(AdminApiErrorCode.ENV_KEY_REMOVED.wireCode()).isEqualTo("ENV_KEY_REMOVED");
+        assertThat(AdminApiErrorCode.ENV_KEY_DISALLOWED.wireCode()).isEqualTo("ENV_KEY_DISALLOWED");
+        assertThat(AdminApiErrorCode.ENV_KEY_READ_ONLY.wireCode()).isEqualTo("ENV_KEY_READ_ONLY");
+        assertThat(AdminApiErrorCode.OAUTH_DISABLED.wireCode()).isEqualTo("OAUTH_DISABLED");
+        assertThat(AdminApiErrorCode.OAUTH_CLIENT_NOT_FOUND.wireCode()).isEqualTo("OAUTH_CLIENT_NOT_FOUND");
+        assertThat(AdminApiErrorCode.OAUTH_CONNECTION_NOT_FOUND.wireCode()).isEqualTo("OAUTH_CONNECTION_NOT_FOUND");
+        assertThat(AdminApiErrorCode.OAUTH_CONSENT_CHANGED.wireCode()).isEqualTo("OAUTH_CONSENT_CHANGED");
+        assertThat(AdminApiErrorCode.OAUTH_FORCED_OFF.wireCode()).isEqualTo("OAUTH_FORCED_OFF");
+        assertThat(AdminApiErrorCode.OAUTH_URLS_LOCKED.wireCode()).isEqualTo("OAUTH_URLS_LOCKED");
+        assertThat(AdminApiErrorCode.OAUTH_INVALID_URL.wireCode()).isEqualTo("OAUTH_INVALID_URL");
+        assertThat(AdminApiErrorCode.OAUTH_KEY_RING_UNAVAILABLE.wireCode()).isEqualTo("OAUTH_KEY_RING_UNAVAILABLE");
+        assertThat(AdminApiErrorCode.OAUTH_SETTINGS_NOT_SAVED.wireCode()).isEqualTo("OAUTH_SETTINGS_NOT_SAVED");
+        for (AdminApiErrorCode code : AdminApiErrorCode.values()) {
+            assertThat(code.wireCode()).isEqualTo(code.name());
+        }
     }
 }

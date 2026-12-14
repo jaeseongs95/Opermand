@@ -20,8 +20,10 @@ import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
 import io.github.jaeseongs95.opermand.domain.device.DeviceTokenId;
 import io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary;
 import io.github.jaeseongs95.opermand.domain.device.IssuedDeviceToken;
+import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
 /**
@@ -53,19 +55,24 @@ public class DeviceTokenAdminController {
     @PostMapping("/api/devices")
     public ResponseEntity<IssuedDeviceResponse> issueDevice(HttpServletRequest request, Authentication authentication) {
         helper.requireStepUp(request, authentication);
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
-        JsonNode body = helper.readJsonObject(request, MAX_BODY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
-        helper.requireExactOrAllowedKeys(body, Set.of("name"), Set.of(), "INVALID_OPERATION_INPUT");
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
+        JsonNode body = helper.readJsonObject(
+            request,
+            MAX_BODY_BYTES,
+            OperationErrorCode.OPERATION_TOO_LARGE.name(),
+            AdminApiErrorCode.INVALID_JSON.wireCode()
+        );
+        helper.requireExactOrAllowedKeys(body, Set.of("name"), Set.of(), RequestErrorCode.INVALID_OPERATION_INPUT.name());
         JsonNode nameNode = body.get("name");
         if (nameNode == null || !nameNode.isString() || nameNode.asString().isBlank()) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         String actor = helper.requirePrincipal(authentication).getName();
         IssuedDeviceToken issued;
         try {
             issued = deviceTokens.issue(nameNode.asString(), actor);
         } catch (IllegalArgumentException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT", ex);
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name(), ex);
         }
         IssuedDeviceResponse response = new IssuedDeviceResponse(
             issued.id().value(),

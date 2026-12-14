@@ -1,4 +1,4 @@
-import { API_ERROR_CODE, apiRequest, isAbortError, probeSession, reauthWithToken, setCsrfToken } from './api.js';
+import { API_ERROR_CODE, UI_STATUS_STATE, apiRequest, isAbortError, probeSession, reauthWithToken, setCsrfToken } from './api.js';
 import {
   ADMIN_AUTH_MODE,
   alertBox,
@@ -12,7 +12,7 @@ import {
   runLocked,
   showToast,
 } from './dom.js';
-import { formatDateTime, getLang, t } from './i18n.js';
+import { UI_LOCALE, formatDateTime, getLang, t } from './i18n.js';
 
 const MIN_TTL_MINUTES = 15;
 const MAX_TTL_MINUTES = 43200;
@@ -68,7 +68,7 @@ export function formatAbsoluteDuration(minutes, lang = getLang()) {
   const days = Math.floor(mins / 1440);
   const hours = Math.floor((mins % 1440) / 60);
   const remMins = mins % 60;
-  if (lang === 'ko') {
+  if (lang === UI_LOCALE.KO) {
     return [
       days > 0 ? `${days}일` : '',
       hours > 0 ? `${hours}시간` : '',
@@ -334,7 +334,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
       const sessionGroup = item.current
         ? el('span', { className: 'session-id-group' },
             sessionChip,
-            makeStatusPill('active', t('sessionCurrentBadge', {}, activeLang)))
+            makeStatusPill(UI_STATUS_STATE.ACTIVE, t('sessionCurrentBadge', {}, activeLang)))
         : el('span', { className: 'session-id-group' }, sessionChip);
       const sessionCell = el('td', { 'data-label': t('sessionColSession', {}, activeLang) }, sessionGroup);
       return el('tr', {},

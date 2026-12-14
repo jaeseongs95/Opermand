@@ -25,6 +25,7 @@ import io.github.jaeseongs95.opermand.domain.operation.CompletionEvidence;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
+import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.presentation.AdminOperationView;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
@@ -74,18 +75,23 @@ public class ReconciliationAdminController {
 
     @PostMapping("/api/operations/{id:[a-f0-9]{48}}/reconcile")
     public AdminOperationView reconcile(@PathVariable("id") String id, HttpServletRequest request) {
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
-        JsonNode body = helper.readJsonObject(request, MAX_RECONCILE_BODY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
-        helper.requireExactOrAllowedKeys(body, Set.of("outcome"), Set.of(), "INVALID_OPERATION_INPUT");
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
+        JsonNode body = helper.readJsonObject(
+            request,
+            MAX_RECONCILE_BODY_BYTES,
+            OperationErrorCode.OPERATION_TOO_LARGE.name(),
+            AdminApiErrorCode.INVALID_JSON.wireCode()
+        );
+        helper.requireExactOrAllowedKeys(body, Set.of("outcome"), Set.of(), RequestErrorCode.INVALID_OPERATION_INPUT.name());
         JsonNode outcomeNode = body.get("outcome");
         if (outcomeNode == null || !outcomeNode.isString()) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
         ReconciliationEvidence evidence = switch (outcomeNode.asString()) {
             case "completed" -> new ReconciliationEvidence.Completed(new CompletionEvidence.OwnerConfirmed(clock.instant()));
             case "failed" -> new ReconciliationEvidence.Failed();
             case "never_ran" -> new ReconciliationEvidence.NeverRan();
-            default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+            default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         };
         ReconcileOutcome result = reconciliation.reconcile(new OperationId(id), evidence);
         return switch (result) {

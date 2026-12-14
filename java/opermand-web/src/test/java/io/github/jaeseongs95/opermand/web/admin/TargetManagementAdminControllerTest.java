@@ -9,6 +9,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
@@ -451,6 +452,28 @@ class TargetManagementAdminControllerTest {
             .isInstanceOfSatisfying(AdminApiException.class, ex -> {
                 assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST);
                 assertThat(ex.code()).isEqualTo("INVALID_TARGET_CONFIG");
+                assertThat(ex.getCause()).isInstanceOf(IllegalArgumentException.class);
+            });
+    }
+
+    @Test
+    @DisplayName("preserves IllegalArgumentException cause when desktop configuration fails domain validation")
+    void preservesCauseWhenDesktopConfigurationFailsValidation() {
+        TargetManagementAdminController controller = new TargetManagementAdminController(new RecordingTargetManagementPort(), helper());
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", "/api/targets/manage");
+        request.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        request.setContent(
+            "{\"expectedVersion\":1,\"targetId\":\"n1\",\"os\":\"linux\",\"desktop\":{\"backend\":\"xvnc\",\"width\":100,\"height\":100}}"
+                .getBytes(StandardCharsets.UTF_8)
+        );
+        request.setSession(freshStepUpSession());
+        TestingAuthenticationToken auth = authenticatedOwnerSession();
+
+        assertThatThrownBy(() -> controller.attachTarget(request, auth))
+            .isInstanceOfSatisfying(AdminApiException.class, ex -> {
+                assertThat(ex.status()).isEqualTo(HttpStatus.BAD_REQUEST);
+                assertThat(ex.code()).isEqualTo("INVALID_TARGET_CONFIG");
+                assertThat(ex.getCause()).isInstanceOf(IllegalArgumentException.class);
             });
     }
 

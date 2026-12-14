@@ -1,4 +1,4 @@
-import { apiRequest, createLinkedAbortController, isAbortError } from './api.js';
+import { OPERATION_STATE, apiRequest, createLinkedAbortController, isAbortError } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import {
   alertBox,
@@ -53,8 +53,16 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
   );
   const stateSelect = el('select', { id: 'history-state-select', 'aria-label': t('colState') },
     el('option', { value: '', textContent: t('allStates') }),
-    ...['pending', 'queued', 'running', 'completed', 'failed', 'denied', 'expired', 'unknown']
-      .map(s => el('option', { value: s, textContent: formatOpState(s) }))
+    ...[
+      OPERATION_STATE.PENDING,
+      OPERATION_STATE.QUEUED,
+      OPERATION_STATE.RUNNING,
+      OPERATION_STATE.COMPLETED,
+      OPERATION_STATE.FAILED,
+      OPERATION_STATE.DENIED,
+      OPERATION_STATE.EXPIRED,
+      OPERATION_STATE.UNKNOWN,
+    ].map(s => el('option', { value: s, textContent: formatOpState(s) }))
   );
   const fromDateInput = el('input', { type: 'date', id: 'history-from-date' });
   const toDateInput = el('input', { type: 'date', id: 'history-to-date' });
@@ -259,7 +267,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
         }
       }
 
-      const downloadBtn = full.kind === 'download' && full.state === 'completed' ? el('button', {
+      const downloadBtn = full.kind === 'download' && full.state === OPERATION_STATE.COMPLETED ? el('button', {
         type: 'button',
         className: 'btn secondary small',
         textContent: t('downloadLink'),

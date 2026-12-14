@@ -1,18 +1,34 @@
 import {
   API_ERROR_CODE,
   AUTH_METHOD,
+  DECISION_ACTION,
+  OAUTH_CONTROL_MODE,
+  OAUTH_KEY_STATE,
+  OPERATION_STATE,
   PROFILE_MODE,
+  RECONCILIATION_OUTCOME,
+  RELEASE_CHECK_STATUS,
   SECRET_UPDATE_ACTION,
   TARGET_OS,
+  UI_STATUS_STATE,
 } from './api.js';
-import { t } from './i18n.js';
+import { UI_LOCALE, UI_THEME, t } from './i18n.js';
 
 export {
   API_ERROR_CODE,
   AUTH_METHOD,
+  DECISION_ACTION,
+  OAUTH_CONTROL_MODE,
+  OAUTH_KEY_STATE,
+  OPERATION_STATE,
   PROFILE_MODE,
+  RECONCILIATION_OUTCOME,
+  RELEASE_CHECK_STATUS,
   SECRET_UPDATE_ACTION,
   TARGET_OS,
+  UI_LOCALE,
+  UI_STATUS_STATE,
+  UI_THEME,
 };
 
 export const ADMIN_AUTH_MODE = Object.freeze({
@@ -124,22 +140,22 @@ export function showToast(message, kind = 'info', durationMs = 2600) {
 
 export function statusClassForState(state) {
   switch (state) {
-    case 'completed':
-    case 'active':
+    case OPERATION_STATE.COMPLETED:
+    case UI_STATUS_STATE.ACTIVE:
       return 'ok';
-    case 'pending':
-    case 'queued':
+    case OPERATION_STATE.PENDING:
+    case OPERATION_STATE.QUEUED:
       return 'warn';
-    case 'running':
-    case 'cancelling':
+    case OPERATION_STATE.RUNNING:
+    case UI_STATUS_STATE.CANCELLING:
       return 'info';
-    case 'failed':
-    case 'denied':
-    case 'expired':
-    case 'unknown':
-    case 'cancelled':
-    case 'revoked':
-    case 'never_ran':
+    case OPERATION_STATE.FAILED:
+    case OPERATION_STATE.DENIED:
+    case OPERATION_STATE.EXPIRED:
+    case OPERATION_STATE.UNKNOWN:
+    case OPERATION_STATE.CANCELLED:
+    case UI_STATUS_STATE.REVOKED:
+    case RECONCILIATION_OUTCOME.NEVER_RAN:
       return 'danger';
     default:
       return '';
@@ -647,7 +663,7 @@ export function createReadinessPoller({
             if (check?.timeoutMessage) {
               lastTimeoutMessage = check.timeoutMessage;
             }
-            if (check?.state === 'failed') {
+            if (check?.state === OPERATION_STATE.FAILED) {
               stop();
               const errMsg = check.message || t('restartTimeout');
               if (typeof onError === 'function') {
@@ -658,7 +674,7 @@ export function createReadinessPoller({
               }
               return;
             }
-            if (check?.state === 'pending') {
+            if (check?.state === OPERATION_STATE.PENDING) {
               return;
             }
           }

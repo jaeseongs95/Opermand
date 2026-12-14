@@ -1,4 +1,4 @@
-import { getLang } from './i18n.js';
+import { UI_LOCALE, getLang } from './i18n.js';
 
 export const API_ERROR_CODE = Object.freeze({
   OWNER_REAUTH_REQUIRED: 'OWNER_REAUTH_REQUIRED',
@@ -28,6 +28,57 @@ export const SECRET_UPDATE_ACTION = Object.freeze({
   KEEP: 'keep',
   REPLACE: 'replace',
   CLEAR: 'clear',
+});
+
+export const RELEASE_CHECK_STATUS = Object.freeze({
+  UNAVAILABLE: 'unavailable',
+  UP_TO_DATE: 'up_to_date',
+  UPDATE_AVAILABLE: 'update_available',
+});
+
+export const OAUTH_CONTROL_MODE = Object.freeze({
+  ON: 'ON',
+  PAUSED: 'PAUSED',
+  OFF: 'OFF',
+  MIXED: 'MIXED',
+});
+
+export const OAUTH_KEY_STATE = Object.freeze({
+  ACTIVE: 'ACTIVE',
+  VERIFY_ONLY: 'VERIFY_ONLY',
+  RETIRED: 'RETIRED',
+});
+
+export const DECISION_ACTION = Object.freeze({
+  APPROVE: 'approve',
+  DENY: 'deny',
+});
+
+export const OPERATION_STATE = Object.freeze({
+  PENDING: 'pending',
+  QUEUED: 'queued',
+  STARTING: 'starting',
+  RUNNING: 'running',
+  TERMINATING: 'terminating',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+  CANCELLED: 'cancelled',
+  DENIED: 'denied',
+  EXPIRED: 'expired',
+  UNKNOWN: 'unknown',
+});
+
+export const RECONCILIATION_OUTCOME = Object.freeze({
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+  NEVER_RAN: 'never_ran',
+});
+
+export const UI_STATUS_STATE = Object.freeze({
+  ACTIVE: 'active',
+  INACTIVE: 'inactive',
+  REVOKED: 'revoked',
+  CANCELLING: 'cancelling',
 });
 
 const state = {
@@ -81,7 +132,7 @@ export async function apiRequest(path, { method = 'GET', body = undefined, heade
   const upperMethod = method.toUpperCase();
   const reqHeaders = { ...headers };
   if (!reqHeaders['Accept-Language']) {
-    reqHeaders['Accept-Language'] = getLang() === 'ko' ? 'ko-KR,ko;q=0.9,en;q=0.8' : 'en-US,en;q=0.9';
+    reqHeaders['Accept-Language'] = getLang() === UI_LOCALE.KO ? 'ko-KR,ko;q=0.9,en;q=0.8' : 'en-US,en;q=0.9';
   }
   const isMutation = !['GET', 'HEAD', 'OPTIONS'].includes(upperMethod);
 

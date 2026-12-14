@@ -1,5 +1,17 @@
 export const LANG_STORAGE_KEY = 'opermand.lang';
 
+export const UI_LOCALE = Object.freeze({
+  AUTO: 'auto',
+  KO: 'ko',
+  EN: 'en',
+});
+
+export const UI_THEME = Object.freeze({
+  SYSTEM: 'system',
+  LIGHT: 'light',
+  DARK: 'dark',
+});
+
 export const STRINGS = {
   en: {
     appTitle: 'Opermand Administration',
@@ -1312,11 +1324,11 @@ function normalizeLocaleTag(tag) {
     return null;
   }
   const lower = tag.trim().toLowerCase();
-  if (lower === 'ko' || lower.startsWith('ko-')) {
-    return 'ko';
+  if (lower === UI_LOCALE.KO || lower.startsWith(`${UI_LOCALE.KO}-`)) {
+    return UI_LOCALE.KO;
   }
-  if (lower === 'en' || lower.startsWith('en-')) {
-    return 'en';
+  if (lower === UI_LOCALE.EN || lower.startsWith(`${UI_LOCALE.EN}-`)) {
+    return UI_LOCALE.EN;
   }
   return null;
 }
@@ -1335,24 +1347,24 @@ export function detectBrowserLang(nav = globalThis.navigator) {
       return matched;
     }
   }
-  return 'en';
+  return UI_LOCALE.EN;
 }
 
 export function getLangPreference(storage = globalThis.localStorage) {
   try {
     const stored = storage?.getItem?.(LANG_STORAGE_KEY);
-    if (stored === 'ko' || stored === 'en') {
+    if (stored === UI_LOCALE.KO || stored === UI_LOCALE.EN) {
       return stored;
     }
   } catch {
-    return 'auto';
+    return UI_LOCALE.AUTO;
   }
-  return 'auto';
+  return UI_LOCALE.AUTO;
 }
 
 export function setLangPreference(pref, storage = globalThis.localStorage) {
   try {
-    if (pref === 'ko' || pref === 'en') {
+    if (pref === UI_LOCALE.KO || pref === UI_LOCALE.EN) {
       storage?.setItem?.(LANG_STORAGE_KEY, pref);
     } else {
       storage?.removeItem?.(LANG_STORAGE_KEY);
@@ -1364,14 +1376,14 @@ export function setLangPreference(pref, storage = globalThis.localStorage) {
 
 export function getLang(storage = globalThis.localStorage, nav = globalThis.navigator) {
   const pref = getLangPreference(storage);
-  if (pref === 'ko' || pref === 'en') {
+  if (pref === UI_LOCALE.KO || pref === UI_LOCALE.EN) {
     return pref;
   }
   return detectBrowserLang(nav);
 }
 
 export function getFormatLocale(lang = getLang()) {
-  return lang === 'ko' ? 'ko-KR' : 'en-US';
+  return lang === UI_LOCALE.KO ? 'ko-KR' : 'en-US';
 }
 
 export function t(key, params = {}, lang = getLang()) {

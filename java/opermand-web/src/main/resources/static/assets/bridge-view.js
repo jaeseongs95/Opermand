@@ -1,4 +1,4 @@
-import { API_ERROR_CODE, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import { API_ERROR_CODE, OPERATION_STATE, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import {
   HOST_KEY_MODE,
   alertBox,
@@ -384,7 +384,7 @@ export async function renderBridgeView(
             let pill;
             if (entry.secret) {
               pill = entry.configured
-                ? makeStatusPill('completed', t('secretConfigured'))
+                ? makeStatusPill(OPERATION_STATE.COMPLETED, t('secretConfigured'))
                 : el('span', { className: 'pill', textContent: t('secretUnset') });
             } else {
               pill = el('span', { className: 'pill env-terminal-pill', textContent: t('terminalOnly') });

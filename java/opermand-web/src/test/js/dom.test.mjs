@@ -117,10 +117,19 @@ const {
   ADMIN_AUTH_MODE,
   API_ERROR_CODE,
   AUTH_METHOD,
+  DECISION_ACTION,
   HOST_KEY_MODE,
+  OAUTH_CONTROL_MODE,
+  OAUTH_KEY_STATE,
+  OPERATION_STATE,
   PROFILE_MODE,
+  RECONCILIATION_OUTCOME,
+  RELEASE_CHECK_STATUS,
   SECRET_UPDATE_ACTION,
   TARGET_OS,
+  UI_LOCALE,
+  UI_STATUS_STATE,
+  UI_THEME,
   attachImeSafeEnter,
   clearToasts,
   createEmptyState,
@@ -730,5 +739,104 @@ test('backend-contract enums are frozen with exact wire values', () => {
   });
   assert.throws(() => {
     SECRET_UPDATE_ACTION.KEEP = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(RELEASE_CHECK_STATUS), true);
+  assert.deepEqual(RELEASE_CHECK_STATUS, {
+    UNAVAILABLE: 'unavailable',
+    UP_TO_DATE: 'up_to_date',
+    UPDATE_AVAILABLE: 'update_available',
+  });
+  assert.throws(() => {
+    RELEASE_CHECK_STATUS.UNAVAILABLE = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(OAUTH_CONTROL_MODE), true);
+  assert.deepEqual(OAUTH_CONTROL_MODE, {
+    ON: 'ON',
+    PAUSED: 'PAUSED',
+    OFF: 'OFF',
+    MIXED: 'MIXED',
+  });
+  assert.throws(() => {
+    OAUTH_CONTROL_MODE.ON = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(OAUTH_KEY_STATE), true);
+  assert.deepEqual(OAUTH_KEY_STATE, {
+    ACTIVE: 'ACTIVE',
+    VERIFY_ONLY: 'VERIFY_ONLY',
+    RETIRED: 'RETIRED',
+  });
+  assert.throws(() => {
+    OAUTH_KEY_STATE.ACTIVE = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(DECISION_ACTION), true);
+  assert.deepEqual(DECISION_ACTION, {
+    APPROVE: 'approve',
+    DENY: 'deny',
+  });
+  assert.throws(() => {
+    DECISION_ACTION.APPROVE = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(OPERATION_STATE), true);
+  assert.deepEqual(OPERATION_STATE, {
+    PENDING: 'pending',
+    QUEUED: 'queued',
+    STARTING: 'starting',
+    RUNNING: 'running',
+    TERMINATING: 'terminating',
+    COMPLETED: 'completed',
+    FAILED: 'failed',
+    CANCELLED: 'cancelled',
+    DENIED: 'denied',
+    EXPIRED: 'expired',
+    UNKNOWN: 'unknown',
+  });
+  assert.throws(() => {
+    OPERATION_STATE.PENDING = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(RECONCILIATION_OUTCOME), true);
+  assert.deepEqual(RECONCILIATION_OUTCOME, {
+    COMPLETED: 'completed',
+    FAILED: 'failed',
+    NEVER_RAN: 'never_ran',
+  });
+  assert.throws(() => {
+    RECONCILIATION_OUTCOME.COMPLETED = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(UI_STATUS_STATE), true);
+  assert.deepEqual(UI_STATUS_STATE, {
+    ACTIVE: 'active',
+    INACTIVE: 'inactive',
+    REVOKED: 'revoked',
+    CANCELLING: 'cancelling',
+  });
+  assert.throws(() => {
+    UI_STATUS_STATE.ACTIVE = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(UI_LOCALE), true);
+  assert.deepEqual(UI_LOCALE, {
+    AUTO: 'auto',
+    KO: 'ko',
+    EN: 'en',
+  });
+  assert.throws(() => {
+    UI_LOCALE.AUTO = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(UI_THEME), true);
+  assert.deepEqual(UI_THEME, {
+    SYSTEM: 'system',
+    LIGHT: 'light',
+    DARK: 'dark',
+  });
+  assert.throws(() => {
+    UI_THEME.SYSTEM = 'other';
   }, TypeError);
 });

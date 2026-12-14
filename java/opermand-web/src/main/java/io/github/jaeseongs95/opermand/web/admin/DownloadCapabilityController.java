@@ -31,6 +31,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
+import io.github.jaeseongs95.opermand.web.security.WebLayerErrorCode;
 
 /**
  * Capability download endpoints ({@code GET} and {@code HEAD /downloads/{id}/{nonce}?ticket=...},
@@ -93,12 +94,12 @@ public class DownloadCapabilityController {
 
     private DirectTransferService.VerifiedDownload openAndVerify(String id, String nonce, String ticket, boolean consume) {
         if (!ticketSigner.isValidUnexpiredDownloadTicketFormat(ticket)) {
-            throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+            throw new AdminApiException(HttpStatus.FORBIDDEN, WebLayerErrorCode.FORBIDDEN.name());
         }
         try {
             return directTransfer.requireVerifiedDownload(new OperationId(id), (artifact, sha256) -> {
                 if (!(artifact.spec().destination() instanceof ArtifactDestination.Assigned assigned)) {
-                    throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+                    throw new AdminApiException(HttpStatus.FORBIDDEN, WebLayerErrorCode.FORBIDDEN.name());
                 }
                 boolean valid = ticketSigner.verifyDownloadTicket(
                     ticket,
@@ -110,12 +111,12 @@ public class DownloadCapabilityController {
                     consume
                 );
                 if (!valid) {
-                    throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN");
+                    throw new AdminApiException(HttpStatus.FORBIDDEN, WebLayerErrorCode.FORBIDDEN.name());
                 }
                 return true;
             });
         } catch (RequestRefusedException | IllegalArgumentException ex) {
-            throw new AdminApiException(HttpStatus.FORBIDDEN, "FORBIDDEN", ex);
+            throw new AdminApiException(HttpStatus.FORBIDDEN, WebLayerErrorCode.FORBIDDEN.name(), ex);
         }
     }
 

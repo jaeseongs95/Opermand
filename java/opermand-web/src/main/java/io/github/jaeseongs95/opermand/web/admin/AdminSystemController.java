@@ -35,6 +35,7 @@ import io.github.jaeseongs95.opermand.domain.command.SourceContract;
 import io.github.jaeseongs95.opermand.domain.command.TargetRule;
 import io.github.jaeseongs95.opermand.domain.command.WindowsPolicyName;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
@@ -46,6 +47,7 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.target.TargetConnection;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
+import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
 /**
@@ -116,9 +118,14 @@ public class AdminSystemController {
     @PostMapping("/api/version/update")
     public ReleaseUpdatePort.SelfUpdateResult triggerUpdate(HttpServletRequest request, Authentication authentication) {
         helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         helper.requireStepUp(request, authentication);
-        JsonNode body = helper.readJsonObject(request, MAX_POLICY_OR_CAPACITY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
+        JsonNode body = helper.readJsonObject(
+            request,
+            MAX_POLICY_OR_CAPACITY_BYTES,
+            OperationErrorCode.OPERATION_TOO_LARGE.name(),
+            AdminApiErrorCode.INVALID_JSON.wireCode()
+        );
         helper.requireExactOrAllowedKeys(
             body,
             Set.of("acknowledged"),
@@ -142,7 +149,7 @@ public class AdminSystemController {
             expectedTag = trimmed;
         }
         if (releaseUpdate == null) {
-            throw new AdminApiException(HttpStatus.SERVICE_UNAVAILABLE, "SELF_UPDATE_UNAVAILABLE");
+            throw new AdminApiException(HttpStatus.SERVICE_UNAVAILABLE, AdminApiErrorCode.SELF_UPDATE_UNAVAILABLE.wireCode());
         }
         return releaseUpdate.triggerUpdate(expectedTag);
     }
@@ -156,8 +163,13 @@ public class AdminSystemController {
 
     @PostMapping("/api/capacity")
     public CapacityResponse setCapacity(HttpServletRequest request) {
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
-        JsonNode body = helper.readJsonObject(request, MAX_POLICY_OR_CAPACITY_BYTES, "CAPACITY_BODY_TOO_LARGE", "INVALID_CAPACITY_STATE");
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
+        JsonNode body = helper.readJsonObject(
+            request,
+            MAX_POLICY_OR_CAPACITY_BYTES,
+            AdminApiErrorCode.CAPACITY_BODY_TOO_LARGE.wireCode(),
+            CapacityErrorCode.INVALID_CAPACITY_STATE.name()
+        );
         helper.requireExactOrAllowedKeys(
             body,
             Set.of("queueCapacity", "maxConcurrency"),
@@ -181,8 +193,13 @@ public class AdminSystemController {
 
     @PostMapping("/api/command-policy/review")
     public PolicyReviewResponse reviewCommandPolicy(HttpServletRequest request) {
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
-        JsonNode body = helper.readJsonObject(request, MAX_POLICY_OR_CAPACITY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
+        JsonNode body = helper.readJsonObject(
+            request,
+            MAX_POLICY_OR_CAPACITY_BYTES,
+            OperationErrorCode.OPERATION_TOO_LARGE.name(),
+            AdminApiErrorCode.INVALID_JSON.wireCode()
+        );
         helper.requireExactOrAllowedKeys(body, Set.of("policy", "expectedRevision"), Set.of(), RequestErrorCode.INVALID_OPERATION_INPUT.name());
         long expectedRevision = requireNonNegativeLong(body, "expectedRevision");
         CommandPolicyDocument doc = parsePolicyDocument(body.get("policy"));
@@ -199,9 +216,14 @@ public class AdminSystemController {
 
     @PostMapping("/api/command-policy")
     public PolicySnapshotResponse setCommandPolicy(HttpServletRequest request, Authentication authentication) {
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         helper.requireStepUp(request, authentication);
-        JsonNode body = helper.readJsonObject(request, MAX_POLICY_OR_CAPACITY_BYTES, "OPERATION_TOO_LARGE", "INVALID_JSON");
+        JsonNode body = helper.readJsonObject(
+            request,
+            MAX_POLICY_OR_CAPACITY_BYTES,
+            OperationErrorCode.OPERATION_TOO_LARGE.name(),
+            AdminApiErrorCode.INVALID_JSON.wireCode()
+        );
         helper.requireExactOrAllowedKeys(
             body,
             Set.of("policy", "expectedRevision", "reviewToken", "acknowledged"),

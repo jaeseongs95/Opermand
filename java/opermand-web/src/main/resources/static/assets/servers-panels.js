@@ -1,4 +1,4 @@
-import { API_ERROR_CODE, TARGET_OS, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import { API_ERROR_CODE, OPERATION_STATE, TARGET_OS, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import { renderCommandPolicyPanel } from './command-policy.js';
 import { renderManagedTargetsPanel } from './targets-manage.js';
@@ -57,7 +57,7 @@ const MODIFIER_ONLY_KEYS = new Set([
   'Control', 'Alt', 'Shift', 'Meta', 'CapsLock', 'NumLock', 'ScrollLock', 'Dead', 'Process', 'Unidentified',
 ]);
 
-const TERMINAL_DESKTOP_STATES = new Set(['closed', 'expired', 'terminated']);
+const TERMINAL_DESKTOP_STATES = new Set(['closed', OPERATION_STATE.EXPIRED, 'terminated']);
 const TERMINAL_DESKTOP_ERROR_CODES = new Set([
   'DESKTOP_EXPIRED',
   'DESKTOP_CLOSED',
@@ -695,8 +695,8 @@ export async function renderServersView(
         if (desktopSession && (TERMINAL_DESKTOP_ERROR_CODES.has(err.code) || err.status === 410)) {
           const endedId = desktopSession.sessionId;
           const stateLabel = err.code === 'DESKTOP_EXPIRED'
-            ? formatOpState('expired')
-            : (err.code || formatOpState('expired'));
+            ? formatOpState(OPERATION_STATE.EXPIRED)
+            : (err.code || formatOpState(OPERATION_STATE.EXPIRED));
           clearDesktopSession(t('desktopSessionEnded', { id: endedId, state: stateLabel }));
         }
         dStatus.replaceChildren(alertBox('error', err.message));

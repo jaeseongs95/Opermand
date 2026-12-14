@@ -17,7 +17,10 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService.ChangeResult
 import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService.ControlRefusedException;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService.ControlStatus;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthOperatingMode;
+import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
+import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 
@@ -32,10 +35,10 @@ public final class OAuthControlController {
 
     private static final int MAX_BODY_BYTES = 8_192;
     private static final String CONTENT_TYPE_JSON = "application/json";
-    private static final String ERR_INVALID_INPUT = "INVALID_OPERATION_INPUT";
-    private static final String ERR_JSON_REQUIRED = "JSON_REQUIRED";
-    private static final String ERR_TOO_LARGE = "OPERATION_TOO_LARGE";
-    private static final String ERR_INVALID_JSON = "INVALID_JSON";
+    private static final String ERR_INVALID_INPUT = RequestErrorCode.INVALID_OPERATION_INPUT.name();
+    private static final String ERR_JSON_REQUIRED = AdminApiErrorCode.JSON_REQUIRED.wireCode();
+    private static final String ERR_TOO_LARGE = OperationErrorCode.OPERATION_TOO_LARGE.name();
+    private static final String ERR_INVALID_JSON = AdminApiErrorCode.INVALID_JSON.wireCode();
 
     private static final String FIELD_MODE = "mode";
     private static final String FIELD_PUBLIC_URL = "publicUrl";
@@ -152,19 +155,19 @@ public final class OAuthControlController {
         }
         String value = node.asString("").trim();
         if (value.length() > MAX_URL_LENGTH) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "OAUTH_INVALID_URL");
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.OAUTH_INVALID_URL.wireCode());
         }
         return value;
     }
 
     static AdminApiException refusal(ControlRefusedException e) {
         return switch (e.refusal()) {
-            case FORCED_OFF -> new AdminApiException(HttpStatus.CONFLICT, "OAUTH_FORCED_OFF", e);
-            case URLS_LOCKED -> new AdminApiException(HttpStatus.CONFLICT, "OAUTH_URLS_LOCKED", e);
-            case INVALID_URL -> new AdminApiException(HttpStatus.BAD_REQUEST, "OAUTH_INVALID_URL", e);
-            case KEY_RING_UNAVAILABLE -> new AdminApiException(HttpStatus.CONFLICT, "OAUTH_KEY_RING_UNAVAILABLE", e);
+            case FORCED_OFF -> new AdminApiException(HttpStatus.CONFLICT, AdminApiErrorCode.OAUTH_FORCED_OFF.wireCode(), e);
+            case URLS_LOCKED -> new AdminApiException(HttpStatus.CONFLICT, AdminApiErrorCode.OAUTH_URLS_LOCKED.wireCode(), e);
+            case INVALID_URL -> new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.OAUTH_INVALID_URL.wireCode(), e);
+            case KEY_RING_UNAVAILABLE -> new AdminApiException(HttpStatus.CONFLICT, AdminApiErrorCode.OAUTH_KEY_RING_UNAVAILABLE.wireCode(), e);
             case INVALID_REASON -> new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
-            case PERSIST_FAILED -> new AdminApiException(HttpStatus.SERVICE_UNAVAILABLE, "OAUTH_SETTINGS_NOT_SAVED", e);
+            case PERSIST_FAILED -> new AdminApiException(HttpStatus.SERVICE_UNAVAILABLE, AdminApiErrorCode.OAUTH_SETTINGS_NOT_SAVED.wireCode(), e);
         };
     }
 

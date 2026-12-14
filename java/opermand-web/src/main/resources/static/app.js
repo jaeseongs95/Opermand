@@ -1,6 +1,8 @@
-import { API_ERROR_CODE, apiRequest, getSessionSeq, probeSession, signOut } from './assets/api.js';
+import { API_ERROR_CODE, RELEASE_CHECK_STATUS, apiRequest, getSessionSeq, probeSession, signOut } from './assets/api.js';
 import { ADMIN_AUTH_MODE, clearToasts, createLoadingState, el, makeReloadButton, runLocked, showToast } from './assets/dom.js';
 import {
+  UI_LOCALE,
+  UI_THEME,
   detectBrowserLang,
   getLang,
   getLangPreference,
@@ -49,7 +51,7 @@ let renderSeq = 0;
 let routeAbortController = null;
 
 function detectedLanguageLabel(lang) {
-  return detectBrowserLang() === 'ko' ? t('langNameKo', {}, lang) : t('langNameEn', {}, lang);
+  return detectBrowserLang() === UI_LOCALE.KO ? t('langNameKo', {}, lang) : t('langNameEn', {}, lang);
 }
 
 function syncLangSelect(selectEl) {
@@ -58,9 +60,9 @@ function syncLangSelect(selectEl) {
   }
   const activeLang = getLang();
   const options = [
-    { value: 'auto', text: t('langAuto', { detected: detectedLanguageLabel(activeLang) }, activeLang) },
-    { value: 'ko', text: t('langKo', {}, activeLang) },
-    { value: 'en', text: t('langEn', {}, activeLang) },
+    { value: UI_LOCALE.AUTO, text: t('langAuto', { detected: detectedLanguageLabel(activeLang) }, activeLang) },
+    { value: UI_LOCALE.KO, text: t('langKo', {}, activeLang) },
+    { value: UI_LOCALE.EN, text: t('langEn', {}, activeLang) },
   ];
   selectEl.replaceChildren(...options.map(opt => {
     const node = document.createElement('option');
@@ -94,7 +96,7 @@ function renderVersionBadge(ver) {
       navUpdateBadge.hidden = false;
     }
     updatesLink?.setAttribute('aria-label', t('navUpdateAria', { latest: ver.latestVersion }));
-  } else if (ver.status === 'unavailable') {
+  } else if (ver.status === RELEASE_CHECK_STATUS.UNAVAILABLE) {
     versionBadge.textContent = t('versionUnavailableCheck', { current: ver.currentVersion });
     versionBadge.className = 'pill version-badge-link';
     if (navUpdateBadge) navUpdateBadge.hidden = true;
@@ -246,8 +248,8 @@ function applyChromeTranslations() {
 }
 
 function applyPreferences() {
-  const theme = localStorage.getItem('opermand.theme') || 'system';
-  if (theme === 'light' || theme === 'dark') {
+  const theme = localStorage.getItem('opermand.theme') || UI_THEME.SYSTEM;
+  if (theme === UI_THEME.LIGHT || theme === UI_THEME.DARK) {
     document.documentElement.dataset.theme = theme;
   } else {
     delete document.documentElement.dataset.theme;
@@ -529,7 +531,7 @@ globalThis.addEventListener('languagechange', () => {
   if (topbarLang?.disabled) {
     return;
   }
-  if (getLangPreference() === 'auto') {
+  if (getLangPreference() === UI_LOCALE.AUTO) {
     void renderCurrentRoute({ moveFocus: false });
   }
 });

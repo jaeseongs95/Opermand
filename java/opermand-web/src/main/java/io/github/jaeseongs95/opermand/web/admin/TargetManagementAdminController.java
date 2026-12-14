@@ -23,6 +23,7 @@ import io.github.jaeseongs95.opermand.app.target.ProfileMode;
 import io.github.jaeseongs95.opermand.app.target.SecretUpdateAction;
 import io.github.jaeseongs95.opermand.app.target.TargetManagementException;
 import io.github.jaeseongs95.opermand.app.target.TargetManagementPort;
+import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
 import io.github.jaeseongs95.opermand.domain.target.DesktopBackend;
@@ -31,6 +32,7 @@ import io.github.jaeseongs95.opermand.domain.target.DesktopSettings;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
+import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
 /**
@@ -76,7 +78,7 @@ public class TargetManagementAdminController {
 
     @GetMapping("/api/targets/manage")
     public TargetManagementPort.ManagedInventoryView listManagedTargets(HttpServletRequest request) {
-        helper.requireNoQueryString(request, "INVALID_TARGET_CONFIG");
+        helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode());
         try {
             return port.list();
         } catch (TargetManagementException ex) {
@@ -89,11 +91,21 @@ public class TargetManagementAdminController {
         HttpServletRequest request,
         Authentication authentication
     ) {
-        helper.requireNoQueryString(request, "INVALID_TARGET_CONFIG");
+        helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode());
         helper.requireStepUp(request, authentication);
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
-        JsonNode body = helper.readJsonObject(request, MAX_BODY_BYTES, "TARGET_BODY_TOO_LARGE", "INVALID_JSON");
-        helper.requireExactOrAllowedKeys(body, ATTACH_REQUIRED_KEYS, ATTACH_OPTIONAL_KEYS, "INVALID_TARGET_CONFIG");
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
+        JsonNode body = helper.readJsonObject(
+            request,
+            MAX_BODY_BYTES,
+            AdminApiErrorCode.TARGET_BODY_TOO_LARGE.wireCode(),
+            AdminApiErrorCode.INVALID_JSON.wireCode()
+        );
+        helper.requireExactOrAllowedKeys(
+            body,
+            ATTACH_REQUIRED_KEYS,
+            ATTACH_OPTIONAL_KEYS,
+            AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode()
+        );
 
         TargetManagementPort.AttachTargetCommand command = parseAttachCommand(body);
         String actor = helper.ownerIdOf(authentication).value();
@@ -111,11 +123,21 @@ public class TargetManagementAdminController {
         HttpServletRequest request,
         Authentication authentication
     ) {
-        helper.requireNoQueryString(request, "INVALID_TARGET_CONFIG");
+        helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode());
         helper.requireStepUp(request, authentication);
-        helper.requireContentTypeAndEncoding(request, "application/json", false, "JSON_REQUIRED");
-        JsonNode body = helper.readJsonObject(request, MAX_BODY_BYTES, "TARGET_BODY_TOO_LARGE", "INVALID_JSON");
-        helper.requireExactOrAllowedKeys(body, UPDATE_REQUIRED_KEYS, UPDATE_OPTIONAL_KEYS, "INVALID_TARGET_CONFIG");
+        helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
+        JsonNode body = helper.readJsonObject(
+            request,
+            MAX_BODY_BYTES,
+            AdminApiErrorCode.TARGET_BODY_TOO_LARGE.wireCode(),
+            AdminApiErrorCode.INVALID_JSON.wireCode()
+        );
+        helper.requireExactOrAllowedKeys(
+            body,
+            UPDATE_REQUIRED_KEYS,
+            UPDATE_OPTIONAL_KEYS,
+            AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode()
+        );
 
         TargetId targetId = parsePathTargetId(id);
         TargetManagementPort.UpdateTargetCommand command = parseUpdateCommand(body);
@@ -134,7 +156,7 @@ public class TargetManagementAdminController {
         HttpServletRequest request,
         Authentication authentication
     ) {
-        helper.validateAllowedSingleParams(request, Set.of("expectedVersion"), "INVALID_TARGET_CONFIG");
+        helper.validateAllowedSingleParams(request, Set.of("expectedVersion"), AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode());
         helper.requireStepUp(request, authentication);
 
         TargetId targetId = parsePathTargetId(id);
@@ -142,7 +164,7 @@ public class TargetManagementAdminController {
         try {
             expectedVersion = Long.parseLong(expectedVersionRaw);
         } catch (NumberFormatException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_CONFIG", "expectedVersion must be a positive integer", ex);
+            throw invalidConfig("expectedVersion must be a positive integer", ex);
         }
         String actor = helper.ownerIdOf(authentication).value();
         try {
@@ -158,7 +180,7 @@ public class TargetManagementAdminController {
         HttpServletRequest request,
         Authentication authentication
     ) {
-        helper.requireNoQueryString(request, "INVALID_TARGET_CONFIG");
+        helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode());
         helper.requireStepUp(request, authentication);
 
         TargetId targetId = parsePathTargetId(id);
@@ -174,7 +196,7 @@ public class TargetManagementAdminController {
         try {
             return new TargetId(id);
         } catch (IllegalArgumentException ex) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_CONFIG", ex.getMessage(), ex);
+            throw invalidConfig(ex.getMessage(), ex);
         }
     }
 
@@ -349,7 +371,7 @@ public class TargetManagementAdminController {
                 }
             };
         } catch (IllegalArgumentException ex) {
-            throw invalidConfig(ex.getMessage());
+            throw invalidConfig(ex.getMessage(), ex);
         }
     }
 
@@ -451,18 +473,22 @@ public class TargetManagementAdminController {
     }
 
     private static AdminApiException invalidConfig(String detail) {
-        return new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_CONFIG", detail);
+        return new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode(), detail);
+    }
+
+    private static AdminApiException invalidConfig(String detail, Throwable cause) {
+        return new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode(), detail, cause);
     }
 
     private static AdminApiException translate(TargetManagementException ex) {
         return switch (ex.error()) {
-            case INVALID_CONFIG -> new AdminApiException(HttpStatus.BAD_REQUEST, "INVALID_TARGET_CONFIG", ex.getMessage(), ex);
-            case NOT_FOUND -> new AdminApiException(HttpStatus.NOT_FOUND, "TARGET_NOT_FOUND", ex.getMessage(), ex);
-            case ALREADY_EXISTS -> new AdminApiException(HttpStatus.CONFLICT, "TARGET_ALREADY_EXISTS", ex.getMessage(), ex);
-            case BUSY -> new AdminApiException(HttpStatus.CONFLICT, "TARGET_BUSY", ex.getMessage(), ex);
-            case REVISION_CONFLICT -> new AdminApiException(HttpStatus.CONFLICT, "TARGET_REVISION_CONFLICT", ex.getMessage(), ex);
-            case PROFILE_IN_USE -> new AdminApiException(HttpStatus.CONFLICT, "PROFILE_IN_USE", ex.getMessage(), ex);
-            case SECRET_ERROR -> new AdminApiException(HttpStatus.INTERNAL_SERVER_ERROR, "TARGET_SECRET_ERROR", ex.getMessage(), ex);
+            case INVALID_CONFIG -> new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_TARGET_CONFIG.wireCode(), ex.getMessage(), ex);
+            case NOT_FOUND -> new AdminApiException(HttpStatus.NOT_FOUND, AdminApiErrorCode.TARGET_NOT_FOUND.wireCode(), ex.getMessage(), ex);
+            case ALREADY_EXISTS -> new AdminApiException(HttpStatus.CONFLICT, AdminApiErrorCode.TARGET_ALREADY_EXISTS.wireCode(), ex.getMessage(), ex);
+            case BUSY -> new AdminApiException(HttpStatus.CONFLICT, AdminApiErrorCode.TARGET_BUSY.wireCode(), ex.getMessage(), ex);
+            case REVISION_CONFLICT -> new AdminApiException(HttpStatus.CONFLICT, RequestErrorCode.TARGET_REVISION_CONFLICT.name(), ex.getMessage(), ex);
+            case PROFILE_IN_USE -> new AdminApiException(HttpStatus.CONFLICT, AdminApiErrorCode.PROFILE_IN_USE.wireCode(), ex.getMessage(), ex);
+            case SECRET_ERROR -> new AdminApiException(HttpStatus.INTERNAL_SERVER_ERROR, AdminApiErrorCode.TARGET_SECRET_ERROR.wireCode(), ex.getMessage(), ex);
         };
     }
 }

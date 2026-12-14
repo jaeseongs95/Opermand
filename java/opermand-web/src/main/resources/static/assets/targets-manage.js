@@ -1,9 +1,11 @@
 import {
   API_ERROR_CODE,
   AUTH_METHOD,
+  OPERATION_STATE,
   PROFILE_MODE,
   SECRET_UPDATE_ACTION,
   TARGET_OS,
+  UI_STATUS_STATE,
   apiRequest,
   createLinkedAbortController,
   isAbortError,
@@ -783,7 +785,10 @@ export async function renderManagedTargetsPanel(
             el('code', { textContent: tgt.id })
           ),
           el('div', { className: 'actions inline-controls' },
-            makeStatusPill(tgt.enabled ? 'active' : 'cancelled', tgt.enabled ? t('targetEnabledBadge') : t('targetDisabledBadge')),
+            makeStatusPill(
+              tgt.enabled ? UI_STATUS_STATE.ACTIVE : OPERATION_STATE.CANCELLED,
+              tgt.enabled ? t('targetEnabledBadge') : t('targetDisabledBadge')
+            ),
             el('span', { className: 'pill', textContent: tgt.origin === 'bootstrap' ? t('targetOriginBootstrap') : t('targetOriginManaged') }),
             el('span', { className: 'pill', textContent: tgt.os })
           )

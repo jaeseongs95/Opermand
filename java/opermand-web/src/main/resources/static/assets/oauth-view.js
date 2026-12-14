@@ -1,4 +1,16 @@
-import { API_ERROR_CODE, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import {
+  API_ERROR_CODE,
+  DECISION_ACTION,
+  OAUTH_CONTROL_MODE,
+  OAUTH_KEY_STATE,
+  OPERATION_STATE,
+  UI_STATUS_STATE,
+  apiRequest,
+  createLinkedAbortController,
+  isAbortError,
+  probeSession,
+  reauthWithToken,
+} from './api.js';
 import {
   alertBox,
   createEmptyState,
@@ -23,9 +35,9 @@ function fieldRow(labelText, inputEl, hintText = '') {
 }
 
 function keyStateToPillState(state) {
-  if (state === 'ACTIVE') return 'active';
-  if (state === 'VERIFY_ONLY') return 'pending';
-  return 'inactive';
+  if (state === OAUTH_KEY_STATE.ACTIVE) return UI_STATUS_STATE.ACTIVE;
+  if (state === OAUTH_KEY_STATE.VERIFY_ONLY) return OPERATION_STATE.PENDING;
+  return UI_STATUS_STATE.INACTIVE;
 }
 
 function setExtraDisabled(buttons, primaryBtn, disabled) {
@@ -113,9 +125,9 @@ function buildConsentCard(ctx, consent) {
     deciding = true;
     try {
       await runWithStepUp(ctx, triggerBtn, async () => {
-        const body = decision === 'approve'
-          ? { decision: 'approve', consentId: consent.consentId, ownerId: ownerInput.value.trim() }
-          : { decision: 'deny', consentId: consent.consentId };
+        const body = decision === DECISION_ACTION.APPROVE
+          ? { decision: DECISION_ACTION.APPROVE, consentId: consent.consentId, ownerId: ownerInput.value.trim() }
+          : { decision: DECISION_ACTION.DENY, consentId: consent.consentId };
         let res;
         try {
           res = await apiRequest('/api/oauth/consent/current', { method: 'POST', body });
@@ -138,8 +150,8 @@ function buildConsentCard(ctx, consent) {
     }
   };
 
-  approveBtn.addEventListener('click', () => void submitDecision('approve', approveBtn, denyBtn));
-  denyBtn.addEventListener('click', () => void submitDecision('deny', denyBtn, approveBtn));
+  approveBtn.addEventListener('click', () => void submitDecision(DECISION_ACTION.APPROVE, approveBtn, denyBtn));
+  denyBtn.addEventListener('click', () => void submitDecision(DECISION_ACTION.DENY, denyBtn, approveBtn));
 
   return el('section', { className: 'card' },
     el('h2', { textContent: t('oauthConsentTitle') }),
@@ -241,8 +253,14 @@ function buildStatusAndPolicyCard(ctx, policy) {
     el('div', { className: 'section-header' },
       el('h2', { textContent: t('oauthPolicyTitle') }),
       el('div', { className: 'inline-controls' },
-        makeStatusPill(policy.mcpOAuthEnabled ? 'active' : 'inactive', `MCP OAuth: ${policy.mcpOAuthEnabled ? 'ON' : 'OFF'}`),
-        makeStatusPill(policy.adminOAuthEnabled ? 'active' : 'inactive', `Admin OAuth: ${policy.adminOAuthEnabled ? 'ON' : 'OFF'}`)
+        makeStatusPill(
+          policy.mcpOAuthEnabled ? UI_STATUS_STATE.ACTIVE : UI_STATUS_STATE.INACTIVE,
+          `MCP OAuth: ${policy.mcpOAuthEnabled ? OAUTH_CONTROL_MODE.ON : OAUTH_CONTROL_MODE.OFF}`
+        ),
+        makeStatusPill(
+          policy.adminOAuthEnabled ? UI_STATUS_STATE.ACTIVE : UI_STATUS_STATE.INACTIVE,
+          `Admin OAuth: ${policy.adminOAuthEnabled ? OAUTH_CONTROL_MODE.ON : OAUTH_CONTROL_MODE.OFF}`
+        )
       )
     ),
     el('p', { className: 'muted', textContent: t('oauthPolicyHint') }),
@@ -259,9 +277,9 @@ const CONTROL_ERROR_KEYS = {
 };
 
 function modeToPillState(mode) {
-  if (mode === 'ON') return 'active';
-  if (mode === 'OFF') return 'inactive';
-  return 'pending';
+  if (mode === OAUTH_CONTROL_MODE.ON) return UI_STATUS_STATE.ACTIVE;
+  if (mode === OAUTH_CONTROL_MODE.OFF) return UI_STATUS_STATE.INACTIVE;
+  return OPERATION_STATE.PENDING;
 }
 
 async function controlRequest(path, options) {
@@ -289,7 +307,7 @@ function capacityLine(labelKey, value, limit) {
 function buildModeButtons(ctx, control) {
   const buttons = [];
   const makeModeButton = (mode, labelKey, className) => {
-    const disabled = control.mode === mode || (control.forceOff && mode !== 'OFF');
+    const disabled = control.mode === mode || (control.forceOff && mode !== OAUTH_CONTROL_MODE.OFF);
     const btn = el('button', {
       type: 'button',
       className,
@@ -306,9 +324,9 @@ function buildModeButtons(ctx, control) {
     buttons.push(btn);
     return btn;
   };
-  makeModeButton('ON', 'oauthControlTurnOn', 'btn');
-  makeModeButton('PAUSED', 'oauthControlPause', 'btn secondary');
-  makeModeButton('OFF', 'oauthControlTurnOff', 'btn danger');
+  makeModeButton(OAUTH_CONTROL_MODE.ON, 'oauthControlTurnOn', 'btn');
+  makeModeButton(OAUTH_CONTROL_MODE.PAUSED, 'oauthControlPause', 'btn secondary');
+  makeModeButton(OAUTH_CONTROL_MODE.OFF, 'oauthControlTurnOff', 'btn danger');
   return buttons;
 }
 
@@ -431,8 +449,8 @@ function buildRevokeAllSection(ctx, control) {
 function buildControlCard(ctx, control) {
   const notices = [];
   if (control.forceOff) notices.push(alertBox('warn', t('oauthControlForceOffNotice')));
-  if (control.mode === 'MIXED') notices.push(alertBox('info', t('oauthControlMixedNotice')));
-  if (control.mode === 'PAUSED') notices.push(alertBox('info', t('oauthControlPausedNotice')));
+  if (control.mode === OAUTH_CONTROL_MODE.MIXED) notices.push(alertBox('info', t('oauthControlMixedNotice')));
+  if (control.mode === OAUTH_CONTROL_MODE.PAUSED) notices.push(alertBox('info', t('oauthControlPausedNotice')));
   if (!control.persistenceAvailable) notices.push(alertBox('info', t('oauthControlMemoryOnlyNotice')));
   if (!control.keyDirectoryConfigured) notices.push(alertBox('warn', t('oauthControlNoKeyDirNotice')));
   return el('section', { className: 'card', 'data-oauth-section': 'control' },
@@ -466,7 +484,7 @@ function buildClientRow(ctx, client) {
     el('td', { 'data-label': t('oauthClientName'), textContent: client.clientName }),
     el('td', { 'data-label': 'client_id' }, el('code', { textContent: client.clientId })),
     el('td', { 'data-label': t('oauthKind'), textContent: `${client.registrationKind} / ${client.tokenEndpointAuthMethod}` }),
-    el('td', { 'data-label': t('status') }, makeStatusPill(revoked ? 'revoked' : 'active', revoked ? t('revoked') : t('active'))),
+    el('td', { 'data-label': t('status') }, makeStatusPill(revoked ? UI_STATUS_STATE.REVOKED : UI_STATUS_STATE.ACTIVE, revoked ? t('revoked') : t('active'))),
     el('td', { 'data-label': t('actions'), className: 'cell-action' }, revoked ? el('span', { className: 'muted', textContent: '—' }) : revokeBtn)
   );
 }
@@ -588,7 +606,7 @@ function buildConnectionsCard(ctx, connections) {
 
 function buildKeyActions(ctx, key) {
   const actions = [];
-  if (key.state === 'ACTIVE') {
+  if (key.state === OAUTH_KEY_STATE.ACTIVE) {
     const retireBtn = el('button', {
       type: 'button',
       className: 'btn secondary small',
@@ -601,7 +619,7 @@ function buildKeyActions(ctx, key) {
     });
     actions.push(retireBtn);
   }
-  if (key.state !== 'RETIRED') {
+  if (key.state !== OAUTH_KEY_STATE.RETIRED) {
     const forceBtn = el('button', {
       type: 'button',
       className: 'btn danger small',
