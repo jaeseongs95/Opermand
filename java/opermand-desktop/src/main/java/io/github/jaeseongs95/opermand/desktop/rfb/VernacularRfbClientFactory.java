@@ -108,11 +108,7 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
             socket.connect(new InetSocketAddress(host, port), timeoutMs);
             return socket;
         } catch (IOException | RuntimeException ex) {
-            try {
-                closeQuietly(socket);
-            } catch (RuntimeException closeEx) {
-                ex.addSuppressed(closeEx);
-            }
+            closeQuietly(socket);
             throw ex;
         }
     }

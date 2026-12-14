@@ -762,6 +762,114 @@ class VernacularRfbClientTest {
                 assertThat(ex.getSuppressed()).hasSize(1);
                 assertThat(ex.getSuppressed()[0]).isInstanceOf(IllegalArgumentException.class).hasMessage("factory cleanup close failure");
             });
+
+        // 3. GuardedRfbSocket construction IOException path: connectedSocket.close() throws RuntimeException -> suppressed attached
+        Socket streamInitFailureSocket = new Socket() {
+            @Override
+            public InputStream getInputStream() throws IOException {
+                throw new IOException("stream init failure");
+            }
+
+            @Override
+            public OutputStream getOutputStream() {
+                return new ByteArrayOutputStream();
+            }
+
+            @Override
+            public synchronized void close() {
+                throw new IllegalStateException("stream init cleanup close failure");
+            }
+        };
+        VernacularRfbClientFactory streamInitFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> streamInitFailureSocket);
+        assertThatThrownBy(() -> streamInitFactory.open("127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                DesktopFailureException dfe = (DesktopFailureException) ex;
+                assertThat(dfe.errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
+                assertThat(dfe.getCause()).isInstanceOf(IOException.class).hasMessage("stream init failure");
+                assertThat(dfe.getSuppressed()).hasSize(1);
+                assertThat(dfe.getSuppressed()[0]).isInstanceOf(IllegalStateException.class).hasMessage("stream init cleanup close failure");
+            });
+
+        // 4. SocketTimeoutException during connect -> DESKTOP_START_TIMEOUT
+        Socket timeoutSocket = new Socket() {
+            @Override
+            public InputStream getInputStream() {
+                return new InputStream() {
+                    @Override
+                    public int read() throws IOException {
+                        throw new java.net.SocketTimeoutException("connect handshake timed out");
+                    }
+                };
+            }
+
+            @Override
+            public OutputStream getOutputStream() {
+                return new ByteArrayOutputStream();
+            }
+        };
+        VernacularRfbClientFactory timeoutFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> timeoutSocket);
+        assertThatThrownBy(() -> timeoutFactory.open("127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource()))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> {
+                DesktopFailureException dfe = (DesktopFailureException) ex;
+                assertThat(dfe.errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_START_TIMEOUT);
+            });
+
+        // 5. Initial ServerInit framebuffer exceeding maxPixels fails closed with DESKTOP_FRAME_LIMIT
+        try (EmbeddedRfbServer oversizedInitServer = new EmbeddedRfbServer(8, 8, false, false, false, false)) {
+            oversizedInitServer.start();
+            RfbSessionOptions cap16 = new RfbSessionOptions(true, 16, Duration.ofSeconds(5), Duration.ofSeconds(2));
+            assertThatThrownBy(() -> factory.open("127.0.0.1", oversizedInitServer.port(), cap16, new CancelSource()))
+                .isInstanceOf(DesktopFailureException.class)
+                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_FRAME_LIMIT));
+        } catch (IOException ex) {
+            throw new java.io.UncheckedIOException(ex);
+        }
+
+        // 6. Calling close() while observe() is awaiting a frame completes the waiting observe with DESKTOP_TRANSPORT_CLOSED
+        try (EmbeddedRfbServer silentServer = new EmbeddedRfbServer(4, 3, false, false, true, false)) {
+            silentServer.start();
+            RfbClientPort client = factory.open("127.0.0.1", silentServer.port(), RfbSessionOptions.defaults(true), new CancelSource());
+            java.util.concurrent.CountDownLatch observerStarted = new java.util.concurrent.CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicReference<Throwable> observedError = new java.util.concurrent.atomic.AtomicReference<>();
+            Thread observer = new Thread(() -> {
+                observerStarted.countDown();
+                try {
+                    client.observe(Duration.ofSeconds(5));
+                } catch (Throwable t) {
+                    observedError.set(t);
+                }
+            }, "rfb-close-during-observe");
+            observer.start();
+            assertThat(observerStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (observer.getState() != Thread.State.TIMED_WAITING && observer.isAlive() && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            client.close();
+            observer.join(5_000L);
+            assertThat(observer.isAlive()).isFalse();
+            assertThat(observedError.get())
+                .isInstanceOf(DesktopFailureException.class)
+                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
+                    .isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED));
+        } catch (IOException ex) {
+            throw new java.io.UncheckedIOException(ex);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw new AssertionError("Interrupted while awaiting observer thread", ex);
+        }
+
+        // 7. classifyConnectFailure maps guarded RFB violations, socket timeouts, and generic I/O failures distinctly
+        VernacularRfbClient directClient = new VernacularRfbClient(classifier, RfbSessionOptions.defaults(true));
+        io.github.jaeseongs95.opermand.desktop.model.DesktopFailure guardFailure = classifier.startTimeout();
+        assertThat(directClient.classifyConnectFailure(new GuardedRfbSocket.RfbGuardException(guardFailure, "guarded")))
+            .isSameAs(guardFailure);
+        assertThat(directClient.classifyConnectFailure(new java.net.SocketTimeoutException("read timed out")).errorCode())
+            .isEqualTo(DesktopErrorCode.DESKTOP_START_TIMEOUT);
+        assertThat(directClient.classifyConnectFailure(new IOException("connection reset")).errorCode())
+            .isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
     }
 
     @Test

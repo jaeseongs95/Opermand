@@ -96,6 +96,9 @@ class StartupFailureGuardTest {
             .isInstanceOf(UncheckedIOException.class);
         assertThatThrownBy(() -> guard.writePending(target, junction.resolve("opermand.env.bak")))
             .isInstanceOf(UncheckedIOException.class);
+
+        StartupFailureGuard junctionDataGuard = new StartupFailureGuard(junction);
+        assertThat(junctionDataGuard.hasPending()).isFalse();
     }
 
     @Test
@@ -157,6 +160,33 @@ class StartupFailureGuardTest {
         try (Stream<Path> entries = Files.list(workDir)) {
             assertThat(entries.map(p -> p.getFileName().toString()).toList())
                 .noneMatch(name -> name.contains(".rollback.tmp-"));
+        }
+
+        // Cleanup failure during rollback attaches suppressed exception without masking primary IOException
+        java.util.List<Path> blockedTemps = new java.util.ArrayList<>();
+        StartupFailureGuard failingCleanupGuard = new StartupFailureGuard(dir.resolve("data-suppressed")) {
+            @Override
+            void atomicMove(Path source, Path destination) throws IOException {
+                Files.delete(source);
+                Files.createDirectory(source);
+                Files.writeString(source.resolve("blocker"), "keep", StandardCharsets.UTF_8);
+                blockedTemps.add(source);
+                throw new IOException("simulated atomic move failure");
+            }
+        };
+        try {
+            assertThatThrownBy(() -> failingCleanupGuard.atomicCopy(backup, target, multiChunkBackup.length))
+                .isInstanceOf(IOException.class)
+                .hasMessage("simulated atomic move failure")
+                .satisfies(ex -> {
+                    assertThat(ex.getSuppressed()).hasSize(1);
+                    assertThat(ex.getSuppressed()[0]).isInstanceOf(java.nio.file.DirectoryNotEmptyException.class);
+                });
+        } finally {
+            for (Path blocked : blockedTemps) {
+                Files.deleteIfExists(blocked.resolve("blocker"));
+                Files.deleteIfExists(blocked);
+            }
         }
     }
 }

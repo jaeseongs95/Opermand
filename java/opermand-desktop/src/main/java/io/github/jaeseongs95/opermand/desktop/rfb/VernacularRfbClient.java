@@ -285,15 +285,13 @@ final class VernacularRfbClient implements RfbClientPort {
             if (activeClient != null) {
                 try {
                     releaseInternalBeforeStop(activeClient);
-                } catch (RuntimeException ex) {
-                    failure = ex;
-                }
-                try {
+                } finally {
                     activeClient.stop();
-                } catch (RuntimeException stopEx) {
-                    failure = recordCloseFailure(failure, stopEx);
                 }
             }
+        } catch (RuntimeException ex) {
+            failure = ex;
+        } finally {
             Socket activeSocket = this.socket;
             if (activeSocket != null && !activeSocket.isClosed()) {
                 try {
@@ -301,10 +299,13 @@ final class VernacularRfbClient implements RfbClientPort {
                 } catch (IOException ex) {
                     LOG.debug("Ignoring non-fatal socket close error after RFB stop", ex);
                 } catch (RuntimeException ex) {
-                    failure = recordCloseFailure(failure, ex);
+                    if (failure != null) {
+                        failure.addSuppressed(ex);
+                    } else {
+                        failure = ex;
+                    }
                 }
             }
-        } finally {
             synchronized (lock) {
                 updateInProgress = false;
                 if (pendingObserveFuture != null && !pendingObserveFuture.isDone()) {
@@ -322,7 +323,7 @@ final class VernacularRfbClient implements RfbClientPort {
         }
     }
 
-    private DesktopFailure classifyConnectFailure(IOException ex) {
+    DesktopFailure classifyConnectFailure(IOException ex) {
         if (ex instanceof GuardedRfbSocket.RfbGuardException guarded) {
             return guarded.failure();
         }
@@ -340,14 +341,6 @@ final class VernacularRfbClient implements RfbClientPort {
             primary.addSuppressed(closeEx);
         }
         return primary;
-    }
-
-    private static RuntimeException recordCloseFailure(RuntimeException first, RuntimeException next) {
-        if (first == null) {
-            return next;
-        }
-        first.addSuppressed(next);
-        return first;
     }
 
     private void releaseInternalBeforeStop(VernacularClient activeClient) {

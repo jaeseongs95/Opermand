@@ -346,27 +346,16 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
 
     private static byte[] buildPasswordStdin(SecretValue vncPassword) {
         char[] raw = vncPassword.reveal();
-        byte[] bufferBacking = null;
-        byte[] pwBytes = null;
+        ByteBuffer encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(raw));
         try {
-            ByteBuffer encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(raw));
-            if (encoded.hasArray()) {
-                bufferBacking = encoded.array();
-            }
-            pwBytes = new byte[encoded.remaining()];
-            encoded.get(pwBytes);
-            byte[] payload = new byte[pwBytes.length + 1];
-            System.arraycopy(pwBytes, 0, payload, 0, pwBytes.length);
-            payload[pwBytes.length] = '\n';
+            int len = encoded.remaining();
+            byte[] payload = new byte[len + 1];
+            encoded.get(payload, 0, len);
+            payload[len] = '\n';
             return payload;
         } finally {
             Arrays.fill(raw, '\0');
-            if (bufferBacking != null) {
-                Arrays.fill(bufferBacking, (byte) 0);
-            }
-            if (pwBytes != null) {
-                Arrays.fill(pwBytes, (byte) 0);
-            }
+            Arrays.fill(encoded.array(), (byte) 0);
         }
     }
 

@@ -292,7 +292,7 @@ public class StartupFailureGuard {
         return HexFormat.of().formatHex(bytes);
     }
 
-    private static void atomicMove(Path source, Path target) throws IOException {
+    void atomicMove(Path source, Path target) throws IOException {
         try {
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException ex) {

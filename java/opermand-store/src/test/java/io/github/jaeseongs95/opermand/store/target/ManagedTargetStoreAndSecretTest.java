@@ -650,6 +650,21 @@ class ManagedTargetStoreAndSecretTest {
                     assertThat(thrown.getSuppressed()).hasSize(1);
                     assertThat(thrown.getSuppressed()[0]).isInstanceOf(DirectoryNotEmptyException.class);
                 });
+
+            FileTargetSecretStore runtimeFailingCleanupStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, dst, opts) -> {
+                Files.delete(src);
+                Files.createDirectory(src);
+                Files.writeString(src.resolve("blocker"), "keep");
+                blockedDirs.add(src);
+                throw new IllegalStateException("simulated runtime move failure");
+            });
+            assertThatThrownBy(() -> runtimeFailingCleanupStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("secret-val")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("simulated runtime move failure")
+                .satisfies(thrown -> {
+                    assertThat(thrown.getSuppressed()).hasSize(1);
+                    assertThat(thrown.getSuppressed()[0]).isInstanceOf(DirectoryNotEmptyException.class);
+                });
         } finally {
             for (Path blocked : blockedDirs) {
                 Files.deleteIfExists(blocked.resolve("blocker"));

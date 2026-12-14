@@ -53,10 +53,19 @@ class InMemoryAdminSessionStoreTest {
             "fam-1", "owner", "password", HEX_A, HEX_B, "Chrome", HEX_C, T0, T0, T0, T0.plusSeconds(900), null, null
         )).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AdminSessionFamily(
+            "fam-1", "owner", "token", null, HEX_B, "Chrome", HEX_C, T0, T0, T0, T0.plusSeconds(900), null, null
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AdminSessionFamily(
             "fam-1", "owner", "token", "bad-hex", HEX_B, "Chrome", HEX_C, T0, T0, T0, T0.plusSeconds(900), null, null
         )).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AdminSessionFamily(
+            "fam-1", "owner", "token", HEX_A, null, "Chrome", HEX_C, T0, T0, T0, T0.plusSeconds(900), null, null
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AdminSessionFamily(
             "fam-1", "owner", "token", HEX_A, "bad-csrf", "Chrome", HEX_C, T0, T0, T0, T0.plusSeconds(900), null, null
+        )).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new AdminSessionFamily(
+            "fam-1", "owner", "token", HEX_A, HEX_B, "Chrome", null, T0, T0, T0, T0.plusSeconds(900), null, null
         )).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AdminSessionFamily(
             "fam-1", "owner", "token", HEX_A, HEX_B, "Chrome", "bad-client", T0, T0, T0, T0.plusSeconds(900), null, null
@@ -66,6 +75,7 @@ class InMemoryAdminSessionStoreTest {
         assertThat(shortFam.shortId()).isEqualTo("short");
         assertThat(shortFam.effectiveExpiresAt(15)).isEqualTo(T0.plusSeconds(900));
 
+        assertThatThrownBy(() -> new AdminSessionToken(null, "fam-1", T0, null)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AdminSessionToken("bad", "fam-1", T0, null)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AdminSessionToken(HEX_A, " ", T0, null)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new AdminSessionToken(HEX_A, "x".repeat(37), T0, null)).isInstanceOf(IllegalArgumentException.class);
