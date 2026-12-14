@@ -455,10 +455,7 @@ public final class OAuthConsentService {
     }
 
     private static String suggestOwnerId(OAuthClientId clientId) {
-        String raw = clientId.value();
-        String stripped = raw.startsWith(OAuthProtocolConstants.CLIENT_ID_PREFIX)
-            ? raw.substring(OAuthProtocolConstants.CLIENT_ID_PREFIX.length())
-            : raw;
+        String stripped = clientId.value().substring(OAuthProtocolConstants.CLIENT_ID_PREFIX.length());
         String suffix = INVALID_OWNER_ID_CHARS.matcher(stripped.toLowerCase(Locale.ROOT)).replaceAll("-");
         if (suffix.isEmpty() || !Character.isLetterOrDigit(suffix.charAt(0))) {
             suffix = "c" + suffix;

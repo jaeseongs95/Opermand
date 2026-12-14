@@ -30,7 +30,7 @@ class GuardedSftpClient extends DefaultSftpClient {
     record Opening(ClientChannel channel, OpenFuture future) {
     }
 
-    private static final ThreadLocal<Opening> CURRENT = new ThreadLocal<>();
+    static final ThreadLocal<Opening> CURRENT = new ThreadLocal<>();
     /** What the caller of this thread wants done with the channel and open future of every client opened on this thread. */
     private static final ThreadLocal<Consumer<Opening>> WHEN_OPENING = new ThreadLocal<>();
 

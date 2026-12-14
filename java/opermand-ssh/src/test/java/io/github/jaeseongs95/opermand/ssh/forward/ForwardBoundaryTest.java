@@ -268,6 +268,35 @@ class ForwardBoundaryTest {
                 @Override public void close() throws IOException { throw new IOException("close fail"); }
             };
             MinaRemoteForwarder.closeQuietly(failingClose);
+
+            // RuntimeException during channel open wait attaches channel.close(true) failure as suppressed
+            SshdSocketAddress addr = new SshdSocketAddress("127.0.0.1", 8080);
+            ChannelDirectTcpip runtimeFailChannel = new ChannelDirectTcpip(addr, addr) {
+                @Override
+                public OpenFuture open() {
+                    return new DefaultOpenFuture("open", new Object()) {
+                        @Override
+                        public OpenFuture addListener(org.apache.sshd.common.future.SshFutureListener<OpenFuture> listener) {
+                            throw new IllegalStateException("primary forward open runtime failure");
+                        }
+                    };
+                }
+
+                @Override
+                protected void preClose() {
+                    throw new IllegalArgumentException("channel close runtime failure");
+                }
+            };
+            TestChannelLeases.Handle hRuntimeFail = TestChannelLeases.create(stubSession(true, false, runtimeFailChannel, null), false, 3, FIXED_CLOCK);
+            org.assertj.core.api.Assertions.assertThatThrownBy(
+                () -> fwd.openOn(req, new ExecutionControl(new CancelSource(), () -> { }), hRuntimeFail.lease())
+            )
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("primary forward open runtime failure")
+                .satisfies(ex -> {
+                    assertThat(ex.getSuppressed()).hasSize(1);
+                    assertThat(ex.getSuppressed()[0]).isInstanceOf(IllegalArgumentException.class).hasMessage("channel close runtime failure");
+                });
         }
     }
 }

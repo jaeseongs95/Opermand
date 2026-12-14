@@ -870,6 +870,29 @@ class VernacularRfbClientTest {
             .isEqualTo(DesktopErrorCode.DESKTOP_START_TIMEOUT);
         assertThat(directClient.classifyConnectFailure(new IOException("connection reset")).errorCode())
             .isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
+
+        // 8. Non-fatal IOException on socket.close() during client.close() is logged at debug without throwing
+        try (EmbeddedRfbServer ioCloseServer = new EmbeddedRfbServer(4, 3, false, false, false, false)) {
+            ioCloseServer.start();
+            VernacularRfbClientFactory ioCloseFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> {
+                Socket real = new Socket(h, p);
+                return new Socket() {
+                    @Override public InputStream getInputStream() throws IOException { return real.getInputStream(); }
+                    @Override public OutputStream getOutputStream() throws IOException { return real.getOutputStream(); }
+                    @Override public synchronized void setSoTimeout(int timeout) throws SocketException { real.setSoTimeout(timeout); }
+                    @Override public boolean isClosed() { return false; }
+                    @Override public synchronized void close() throws IOException {
+                        real.close();
+                        throw new IOException("non-fatal socket close error");
+                    }
+                };
+            });
+            RfbClientPort client = ioCloseFactory.open("127.0.0.1", ioCloseServer.port(), RfbSessionOptions.defaults(true), new CancelSource());
+            client.close();
+            assertThat(client.isClosed()).isTrue();
+        } catch (IOException ex) {
+            throw new java.io.UncheckedIOException(ex);
+        }
     }
 
     @Test
