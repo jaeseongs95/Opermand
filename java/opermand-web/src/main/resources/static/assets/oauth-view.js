@@ -132,7 +132,7 @@ function buildConsentCard(ctx, consent) {
         try {
           res = await apiRequest('/api/oauth/consent/current', { method: 'POST', body });
         } catch (err) {
-          if (err?.status === 409 && err?.code === 'OAUTH_CONSENT_CHANGED') {
+          if (err?.status === 409 && err?.code === API_ERROR_CODE.OAUTH_CONSENT_CHANGED) {
             showToast(t('oauthConsentChanged'), 'warn');
             await ctx.loadAll();
             return;
@@ -269,11 +269,11 @@ function buildStatusAndPolicyCard(ctx, policy) {
 }
 
 const CONTROL_ERROR_KEYS = {
-  OAUTH_FORCED_OFF: 'oauthControlErrForcedOff',
-  OAUTH_URLS_LOCKED: 'oauthControlErrUrlsLocked',
-  OAUTH_INVALID_URL: 'oauthControlErrInvalidUrl',
-  OAUTH_KEY_RING_UNAVAILABLE: 'oauthControlErrKeyRing',
-  OAUTH_SETTINGS_NOT_SAVED: 'oauthControlErrNotSaved',
+  [API_ERROR_CODE.OAUTH_FORCED_OFF]: 'oauthControlErrForcedOff',
+  [API_ERROR_CODE.OAUTH_URLS_LOCKED]: 'oauthControlErrUrlsLocked',
+  [API_ERROR_CODE.OAUTH_INVALID_URL]: 'oauthControlErrInvalidUrl',
+  [API_ERROR_CODE.OAUTH_KEY_RING_UNAVAILABLE]: 'oauthControlErrKeyRing',
+  [API_ERROR_CODE.OAUTH_SETTINGS_NOT_SAVED]: 'oauthControlErrNotSaved',
 };
 
 function modeToPillState(mode) {

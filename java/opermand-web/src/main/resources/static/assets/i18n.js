@@ -12,6 +12,14 @@ export const UI_THEME = Object.freeze({
   DARK: 'dark',
 });
 
+export const OPERATION_KIND = Object.freeze({
+  COMMAND: 'command',
+  SOURCE: 'source',
+  UPLOAD: 'upload',
+  DOWNLOAD: 'download',
+  DESKTOP: 'desktop',
+});
+
 export const STRINGS = {
   en: {
     appTitle: 'Opermand Administration',
@@ -1312,11 +1320,11 @@ const STATE_KEY_MAP = {
 };
 
 const KIND_KEY_MAP = {
-  command: 'kindCommand',
-  source: 'kindSource',
-  upload: 'kindUpload',
-  download: 'kindDownload',
-  desktop: 'kindDesktop',
+  [OPERATION_KIND.COMMAND]: 'kindCommand',
+  [OPERATION_KIND.SOURCE]: 'kindSource',
+  [OPERATION_KIND.UPLOAD]: 'kindUpload',
+  [OPERATION_KIND.DOWNLOAD]: 'kindDownload',
+  [OPERATION_KIND.DESKTOP]: 'kindDesktop',
 };
 
 function normalizeLocaleTag(tag) {

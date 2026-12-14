@@ -56,7 +56,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
     private final Duration cacheTtl;
 
     private volatile CachedCheck cached;
-    private final AtomicReference<CompletableFuture<ReleaseStatusView>> inFlight = new AtomicReference<>();
+    final AtomicReference<CompletableFuture<ReleaseStatusView>> inFlight = new AtomicReference<>();
 
     public PortalReleaseChecker(RestClient.Builder restClientBuilder, Clock clock) {
         this(

@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.desktop.runtime;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Clock;
@@ -10,6 +12,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -143,6 +146,25 @@ class RemoteManagedXvncEndpointResolverTest {
             .doesNotContain("-SecurityTypes None");
         assertThat(captured.get().command().stdin().length()).isGreaterThanOrEqualTo(9);
         assertThat(endpoint.vncPassword()).isNotNull();
+        char[] revealed = endpoint.vncPassword().reveal();
+        byte[] expectedStdin = null;
+        ByteBuffer encoded = null;
+        try {
+            encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(revealed));
+            int len = encoded.remaining();
+            expectedStdin = new byte[len + 1];
+            encoded.get(expectedStdin, 0, len);
+            expectedStdin[len] = (byte) '\n';
+            assertThat(captured.get().command().stdin().bytes()).isEqualTo(expectedStdin);
+        } finally {
+            Arrays.fill(revealed, '\0');
+            if (encoded != null && encoded.hasArray()) {
+                Arrays.fill(encoded.array(), (byte) 0);
+            }
+            if (expectedStdin != null) {
+                Arrays.fill(expectedStdin, (byte) 0);
+            }
+        }
 
         // Plain integer port output
         RemoteManagedXvncEndpointResolver plainResolver = new RemoteManagedXvncEndpointResolver(

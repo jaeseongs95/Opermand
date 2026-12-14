@@ -272,12 +272,7 @@ class WindowsMetadataPreservingReplacerTest {
 
         // 2. NTFS junction ancestor is refused with UNSAFE_PATH (exit 3)
         Path junctionDir = tempDir.resolve("junctiondir");
-        Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), realDir.toString())
-            .redirectErrorStream(true)
-            .start();
-        String mklinkOut = new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(mklink.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(mklink.exitValue()).as("mklink /J output: %s", mklinkOut).isZero();
+        io.github.jaeseongs95.opermand.ssh.profile.TestFiles.createNtfsJunction(junctionDir, realDir);
         try {
             String tmp2 = ".opermand-aaaaaaaaaaaaaaaa.part";
             String bak2 = ".opermand-bak-bbbbbbbbbbbbbbbb";

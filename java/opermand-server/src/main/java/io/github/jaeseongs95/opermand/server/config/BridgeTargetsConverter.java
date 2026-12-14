@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.server.config;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 
 import org.springframework.boot.context.properties.ConfigurationPropertiesBinding;
@@ -196,11 +195,8 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
     }
 
     private static TargetOs parseOs(String value) {
-        return switch (value.toLowerCase(Locale.ROOT)) {
-            case "linux" -> TargetOs.LINUX;
-            case "windows" -> TargetOs.WINDOWS;
-            default -> throw new IllegalArgumentException("Unsupported target os: " + value);
-        };
+        return TargetOs.fromWire(value)
+            .orElseThrow(() -> new IllegalArgumentException("Unsupported target os: " + value));
     }
 
     private static String readRequiredString(JsonParser parser, JsonToken token, String field) {

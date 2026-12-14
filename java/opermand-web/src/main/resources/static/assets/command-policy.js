@@ -1,4 +1,4 @@
-import { API_ERROR_CODE, TARGET_OS, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import { API_ERROR_CODE, SOURCE_CONTRACT, TARGET_OS, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY, createCommandLineImport } from './command-line-import.js';
 import { alertBox, el, mountLiveStepUp, runLocked, showToast } from './dom.js';
 import { t } from './i18n.js';
@@ -83,7 +83,7 @@ export function renderCommandPolicyPanel(
       automaticDownloads: false,
       automaticSudo: false,
       testServer: false,
-      sourceExecutionContract: 'none',
+      sourceExecutionContract: SOURCE_CONTRACT.NONE,
     };
   }
 
@@ -160,10 +160,10 @@ export function renderCommandPolicyPanel(
     osSelect.value = rule.os || TARGET_OS.LINUX;
 
     const sourceSelect = el('select', {},
-      el('option', { value: 'none', textContent: 'none' }),
-      el('option', { value: 'python-source-v1', textContent: 'python-source-v1' })
+      el('option', { value: SOURCE_CONTRACT.NONE, textContent: SOURCE_CONTRACT.NONE }),
+      el('option', { value: SOURCE_CONTRACT.PYTHON_SOURCE_V1, textContent: SOURCE_CONTRACT.PYTHON_SOURCE_V1 })
     );
-    sourceSelect.value = rule.sourceExecutionContract || 'none';
+    sourceSelect.value = rule.sourceExecutionContract || SOURCE_CONTRACT.NONE;
 
     const autoUploads = el('input', { type: 'checkbox' });
     autoUploads.checked = Boolean(rule.automaticUploads);

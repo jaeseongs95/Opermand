@@ -783,7 +783,7 @@ public final class ClientCommand {
         }
     }
 
-    private Path resolveClientJarPath() {
+    Path resolveClientJarPath() {
         String configured = environment.getProperty("OPERMAND_CLIENT_JAR");
         if (configured != null && !configured.isBlank()) {
             return CompletionInbox.validateSafePath(configured.trim());
@@ -796,19 +796,24 @@ public final class ClientCommand {
         if (processArgs != null) {
             for (int i = 0; i + 1 < processArgs.length; i++) {
                 if ("-jar".equals(processArgs[i]) && processArgs[i + 1] != null && !processArgs[i + 1].isBlank()) {
-                    Path candidate = Path.of(processArgs[i + 1]).toAbsolutePath().normalize();
-                    if (Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
-                        return CompletionInbox.validateSafePath(candidate);
+                    Path resolved = validateRegularJarCandidate(Path.of(processArgs[i + 1]));
+                    if (resolved != null) {
+                        return resolved;
                     }
                 }
             }
         }
         String classpath = environment.getProperty("java.class.path");
         if (classpath != null && !classpath.isBlank() && classpath.trim().toLowerCase(Locale.ROOT).endsWith(".jar")) {
-            Path candidate = Path.of(classpath.trim()).toAbsolutePath().normalize();
-            if (Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
-                return CompletionInbox.validateSafePath(candidate);
-            }
+            return validateRegularJarCandidate(Path.of(classpath.trim()));
+        }
+        return null;
+    }
+
+    static Path validateRegularJarCandidate(Path candidate) {
+        Path normalized = candidate.toAbsolutePath().normalize();
+        if (Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) {
+            return CompletionInbox.validateSafePath(normalized);
         }
         return null;
     }

@@ -1,6 +1,7 @@
 import {
   API_ERROR_CODE,
   DECISION_ACTION,
+  OPERATION_KIND,
   apiRequest,
   createLinkedAbortController,
   isAbortError,
@@ -277,7 +278,7 @@ export async function renderWorkView(
         }
       }));
 
-      const srcBtn = op.kind === 'source' ? el('button', {
+      const srcBtn = op.kind === OPERATION_KIND.SOURCE ? el('button', {
         type: 'button',
         className: 'btn secondary small',
         textContent: t('inspectSource'),

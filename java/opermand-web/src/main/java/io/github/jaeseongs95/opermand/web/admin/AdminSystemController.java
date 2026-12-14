@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.web.admin;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -425,11 +424,8 @@ public class AdminSystemController {
     }
 
     private static TargetOs parseOs(String raw) {
-        return switch (raw.toLowerCase(Locale.ROOT)) {
-            case "linux" -> TargetOs.LINUX;
-            case "windows" -> TargetOs.WINDOWS;
-            default -> throw new IllegalArgumentException("Unsupported target OS: " + raw);
-        };
+        return TargetOs.fromWire(raw)
+            .orElseThrow(() -> new IllegalArgumentException("Unsupported target OS: " + raw));
     }
 
     private static CommandNames parseCommandNames(JsonNode node, TargetOs os) {

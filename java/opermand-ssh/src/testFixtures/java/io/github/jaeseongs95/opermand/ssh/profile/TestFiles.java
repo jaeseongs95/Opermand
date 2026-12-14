@@ -442,4 +442,18 @@ public final class TestFiles {
             return false; // an entry whose size, owner or text cannot be read is not a candidate
         }
     }
+
+    /**
+     * Creates an NTFS directory junction without administrator privileges on Windows-only tests.
+     */
+    public static Path createNtfsJunction(Path junction, Path target) throws IOException, InterruptedException {
+        Process process = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+            .redirectErrorStream(true)
+            .start();
+        String output = readStreamUtf8(process.getInputStream());
+        boolean finished = process.waitFor(10, TimeUnit.SECONDS);
+        assertThat(finished).as("mklink /J completed within timeout: %s", output).isTrue();
+        assertThat(process.exitValue()).as("mklink /J succeeded: %s", output).isZero();
+        return junction;
+    }
 }

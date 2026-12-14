@@ -1,4 +1,4 @@
-import { OPERATION_STATE, apiRequest, createLinkedAbortController, isAbortError } from './api.js';
+import { OPERATION_KIND, OPERATION_STATE, OUTPUT_FORMAT, apiRequest, createLinkedAbortController, isAbortError } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import {
   alertBox,
@@ -175,7 +175,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       const outputSlot = el('div');
       const downloadSlot = el('div');
       let dlSeq = 0;
-      const importBtn = full.kind === 'command' && full.command ? el('button', {
+      const importBtn = full.kind === OPERATION_KIND.COMMAND && full.command ? el('button', {
         type: 'button',
         className: 'btn secondary small',
         textContent: t('importToPolicy'),
@@ -212,7 +212,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
         }
       }
 
-      let format = 'text';
+      let format = OUTPUT_FORMAT.TEXT;
       let offset = 0;
       let text = '';
       let outSeq = 0;
@@ -233,8 +233,8 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
           text = reset ? (page.text || '') : (text + (page.text || ''));
           offset = Number(page.nextOffset ?? offset);
           const fmtSelect = el('select', { 'aria-label': t('outputFormatLabel') },
-            el('option', { value: 'text', textContent: t('outputFormatText') }),
-            el('option', { value: 'json', textContent: t('outputFormatJson') })
+            el('option', { value: OUTPUT_FORMAT.TEXT, textContent: t('outputFormatText') }),
+            el('option', { value: OUTPUT_FORMAT.JSON, textContent: t('outputFormatJson') })
           );
           fmtSelect.value = format;
           fmtSelect.addEventListener('change', () => {
@@ -267,7 +267,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
         }
       }
 
-      const downloadBtn = full.kind === 'download' && full.state === OPERATION_STATE.COMPLETED ? el('button', {
+      const downloadBtn = full.kind === OPERATION_KIND.DOWNLOAD && full.state === OPERATION_STATE.COMPLETED ? el('button', {
         type: 'button',
         className: 'btn secondary small',
         textContent: t('downloadLink'),

@@ -197,7 +197,7 @@ export async function renderUpdatesView(
               if (isStale()) return;
               if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
                 await showStepUpPrompt(performUpdate, [updateBtn, cancelBtn]);
-              } else if (err.code === 'RESTART_BUSY') {
+              } else if (err.code === API_ERROR_CODE.RESTART_BUSY) {
                 showErrorFeedback(feedbackSlot, t('versionUpdateBusy'));
               } else {
                 showErrorFeedback(feedbackSlot, t('versionUpdateFailed', { error: err.message }));

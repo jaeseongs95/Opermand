@@ -422,11 +422,8 @@ public class TargetManagementAdminController {
     }
 
     private static TargetOs parseOs(String raw) {
-        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
-            case "linux" -> TargetOs.LINUX;
-            case "windows" -> TargetOs.WINDOWS;
-            default -> throw invalidConfig("os must be linux or windows");
-        };
+        return TargetOs.fromWire(raw.trim())
+            .orElseThrow(() -> invalidConfig("os must be linux or windows"));
     }
 
     private static ProfileMode parseProfileMode(String raw) {

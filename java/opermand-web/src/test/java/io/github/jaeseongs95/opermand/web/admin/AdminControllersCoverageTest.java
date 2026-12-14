@@ -1887,6 +1887,30 @@ class AdminControllersCoverageTest {
         performAsync(mvc, get("/api/" + opPendingId.value() + "?observe=1").principal(ownerAuth))
             .andExpect(status().isConflict());
 
+        // Direct unit verification: watchBatch & observeById preserve original cause on OPERATION_OBSERVATION_FAILED AdminApiException
+        IllegalStateException watchCause = new IllegalStateException("watch-boom-cause");
+        nextAwaitAny.set(cancel -> CompletableFuture.failedFuture(new CompletionException(watchCause)));
+        MockHttpServletRequest directWatchReq = new MockHttpServletRequest("POST", "/api/operations/watch");
+        directWatchReq.setContentType("application/json");
+        directWatchReq.setContent(("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + baseVer + "}],\"waitMs\":500}").getBytes(StandardCharsets.UTF_8));
+        var directWatchDeferred = controller.watchBatch(directWatchReq, ownerAuth);
+        assertThat(directWatchDeferred.getResult())
+            .isInstanceOfSatisfying(io.github.jaeseongs95.opermand.web.presentation.AdminApiException.class, ex -> {
+                assertThat(ex.code()).isEqualTo("OPERATION_OBSERVATION_FAILED");
+                assertThat(ex.getCause()).isSameAs(watchCause);
+            });
+
+        IllegalStateException observeCause = new IllegalStateException("observe-boom-cause");
+        nextObserve.set(() -> CompletableFuture.failedFuture(new CompletionException(observeCause)));
+        MockHttpServletRequest directObserveReq = new MockHttpServletRequest("GET", "/api/" + opPendingId.value());
+        directObserveReq.addParameter("observe", "1");
+        var directObserveDeferred = controller.observeById(opPendingId.value(), directObserveReq, ownerAuth);
+        assertThat(directObserveDeferred.getResult())
+            .isInstanceOfSatisfying(io.github.jaeseongs95.opermand.web.presentation.AdminApiException.class, ex -> {
+                assertThat(ex.code()).isEqualTo("OPERATION_OBSERVATION_FAILED");
+                assertThat(ex.getCause()).isSameAs(observeCause);
+            });
+
         // Synchronous RuntimeException during watchBatch releases principal watch slot
         nextAwaitAny.set(cancel -> {
             throw new IllegalStateException("sync-await-failure");

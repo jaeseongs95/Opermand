@@ -534,11 +534,12 @@ class UploadTest {
 
     @Test
     @Tag("fs-acl")
+    @Tag("windows-only")
     @DisplayName("An NTFS directory junction created without admin privileges is detected as a reparse point and refused as UNSAFE_PATH")
     void rejectsDirectoryJunctionOnWindows() throws IOException, InterruptedException {
         Path realDir = Files.createDirectory(root.resolve("realdir"));
         Path junction = root.resolve("junctiondir");
-        createDirectoryJunction(junction, realDir);
+        TestFiles.createNtfsJunction(junction, realDir);
         try {
             BasicFileAttributes attrs = Files.readAttributes(junction, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             assertThat(attrs.isOther() || attrs.isSymbolicLink()).as("junction is a reparse point").isTrue();
@@ -612,16 +613,6 @@ class UploadTest {
         } catch (IOException | UnsupportedOperationException e) {
             return false;
         }
-    }
-
-    private static void createDirectoryJunction(Path junction, Path target) throws IOException, InterruptedException {
-        Process process = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-            .redirectErrorStream(true)
-            .start();
-        String output = new String(process.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        boolean finished = process.waitFor(10, TimeUnit.SECONDS);
-        assertThat(finished).as("mklink /J completed within timeout: %s", output).isTrue();
-        assertThat(process.exitValue()).as("mklink /J succeeded: %s", output).isZero();
     }
 
     // ---- what the stream is, and what the server holds ----

@@ -13,9 +13,14 @@ import java.time.ZoneOffset;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.Logger;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
 import org.springframework.web.client.RestClient;
 
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
@@ -294,6 +299,58 @@ class PortalReleaseCheckerTest {
         assertThat(ReleaseCheckStatus.fromWireValue("unknown")).isEmpty();
         assertThatThrownBy(() -> new ReleaseCheckPort.ReleaseStatusView("4.3.5", null, false, null, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, 1L))
             .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    @DisplayName("logs full Throwable stack trace on both fetchLatest and in-flight release check failures")
+    void logsThrowableStackOnFetchAndInFlightFailures() throws Exception {
+        Logger logger = (Logger) LoggerFactory.getLogger(PortalReleaseChecker.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        logger.addAppender(appender);
+        try {
+            MutableClock clock = new MutableClock(Instant.parse("2026-12-14T10:00:00Z"));
+
+            // 1. fetchLatest failure logs WARN with non-null ThrowableProxy (stack preserved)
+            RestClient failingFetchClient = RestClient.builder()
+                .requestFactory((uri, method) -> {
+                    throw new java.io.IOException("simulated fetch network error");
+                })
+                .build();
+            PortalReleaseChecker fetchChecker = new PortalReleaseChecker(
+                failingFetchClient, clock, "http://127.0.0.1:1/releases/latest", "4.5.3", Duration.ofMinutes(5)
+            );
+            ReleaseCheckPort.ReleaseStatusView fetchView = fetchChecker.check(true);
+            assertThat(fetchView.status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
+            assertThat(appender.list)
+                .anySatisfy(event -> {
+                    assertThat(event.getLevel()).isEqualTo(Level.WARN);
+                    assertThat(event.getFormattedMessage()).contains("Release check against");
+                    assertThat(event.getThrowableProxy()).isNotNull();
+                });
+
+            appender.list.clear();
+
+            // 2. Follower encountering ExecutionException on in-flight future logs WARN with non-null ThrowableProxy
+            java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> failedFuture =
+                java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("in-flight leader failed"));
+            fetchChecker.inFlight.set(failedFuture);
+            try {
+                ReleaseCheckPort.ReleaseStatusView followerView = fetchChecker.check(true);
+                assertThat(followerView.status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
+                assertThat(appender.list)
+                    .anySatisfy(event -> {
+                        assertThat(event.getLevel()).isEqualTo(Level.WARN);
+                        assertThat(event.getFormattedMessage()).contains("Waiting for in-flight release check");
+                        assertThat(event.getThrowableProxy()).isNotNull();
+                    });
+            } finally {
+                fetchChecker.inFlight.set(null);
+            }
+        } finally {
+            logger.detachAppender(appender);
+            appender.stop();
+        }
     }
 
     private static final class MutableClock extends Clock {

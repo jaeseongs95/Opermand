@@ -215,6 +215,13 @@ class TargetTest {
         JsonMapper mapper = new JsonMapper();
         assertThat(mapper.writeValueAsString(TargetOs.LINUX)).isEqualTo("\"linux\"");
         assertThat(mapper.writeValueAsString(TargetOs.WINDOWS)).isEqualTo("\"windows\"");
+        assertThat(TargetOs.fromWire("linux")).contains(TargetOs.LINUX);
+        assertThat(TargetOs.fromWire("LINUX")).contains(TargetOs.LINUX);
+        assertThat(TargetOs.fromWire("windows")).contains(TargetOs.WINDOWS);
+        assertThat(TargetOs.fromWire("Windows")).contains(TargetOs.WINDOWS);
+        assertThat(TargetOs.fromWire(null)).isEmpty();
+        assertThat(TargetOs.fromWire("")).isEmpty();
+        assertThat(TargetOs.fromWire("macos")).isEmpty();
         assertThat(mapper.writeValueAsString(Toggle.ON)).isEqualTo("true");
         assertThat(mapper.writeValueAsString(Toggle.OFF)).isEqualTo("false");
         assertThat(mapper.writeValueAsString(CommandShell.POSIX)).isEqualTo("\"posix\"");

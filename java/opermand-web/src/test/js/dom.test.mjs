@@ -118,14 +118,19 @@ const {
   API_ERROR_CODE,
   AUTH_METHOD,
   DECISION_ACTION,
+  DESKTOP_ADMIN_ACTION,
+  DESKTOP_ERROR_CODE,
   HOST_KEY_MODE,
   OAUTH_CONTROL_MODE,
   OAUTH_KEY_STATE,
+  OPERATION_KIND,
   OPERATION_STATE,
+  OUTPUT_FORMAT,
   PROFILE_MODE,
   RECONCILIATION_OUTCOME,
   RELEASE_CHECK_STATUS,
   SECRET_UPDATE_ACTION,
+  SOURCE_CONTRACT,
   TARGET_OS,
   UI_LOCALE,
   UI_STATUS_STATE,
@@ -703,9 +708,71 @@ test('backend-contract enums are frozen with exact wire values', () => {
     SESSION_RELOAD_REQUIRED: 'SESSION_RELOAD_REQUIRED',
     CSRF_REJECTED: 'CSRF_REJECTED',
     UNAUTHENTICATED: 'UNAUTHENTICATED',
+    OAUTH_CONSENT_CHANGED: 'OAUTH_CONSENT_CHANGED',
+    OAUTH_FORCED_OFF: 'OAUTH_FORCED_OFF',
+    OAUTH_URLS_LOCKED: 'OAUTH_URLS_LOCKED',
+    OAUTH_INVALID_URL: 'OAUTH_INVALID_URL',
+    OAUTH_KEY_RING_UNAVAILABLE: 'OAUTH_KEY_RING_UNAVAILABLE',
+    OAUTH_SETTINGS_NOT_SAVED: 'OAUTH_SETTINGS_NOT_SAVED',
+    RESTART_BUSY: 'RESTART_BUSY',
   });
   assert.throws(() => {
     API_ERROR_CODE.UNAUTHENTICATED = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(DESKTOP_ADMIN_ACTION), true);
+  assert.deepEqual(DESKTOP_ADMIN_ACTION, {
+    OPEN: 'open',
+    STATUS: 'status',
+    OBSERVE: 'observe',
+    INPUT: 'input',
+    AUTHENTICATE: 'authenticate',
+    CLOSE: 'close',
+  });
+  assert.throws(() => {
+    DESKTOP_ADMIN_ACTION.OPEN = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(DESKTOP_ERROR_CODE), true);
+  assert.deepEqual(DESKTOP_ERROR_CODE, {
+    DESKTOP_EXPIRED: 'DESKTOP_EXPIRED',
+    DESKTOP_CLOSED: 'DESKTOP_CLOSED',
+    DESKTOP_STALE_LEASE: 'DESKTOP_STALE_LEASE',
+    DESKTOP_NOT_FOUND: 'DESKTOP_NOT_FOUND',
+    DESKTOP_TRANSPORT_CLOSED: 'DESKTOP_TRANSPORT_CLOSED',
+  });
+  assert.throws(() => {
+    DESKTOP_ERROR_CODE.DESKTOP_EXPIRED = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(SOURCE_CONTRACT), true);
+  assert.deepEqual(SOURCE_CONTRACT, {
+    NONE: 'none',
+    PYTHON_SOURCE_V1: 'python-source-v1',
+  });
+  assert.throws(() => {
+    SOURCE_CONTRACT.NONE = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(OPERATION_KIND), true);
+  assert.deepEqual(OPERATION_KIND, {
+    COMMAND: 'command',
+    SOURCE: 'source',
+    UPLOAD: 'upload',
+    DOWNLOAD: 'download',
+    DESKTOP: 'desktop',
+  });
+  assert.throws(() => {
+    OPERATION_KIND.COMMAND = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(OUTPUT_FORMAT), true);
+  assert.deepEqual(OUTPUT_FORMAT, {
+    TEXT: 'text',
+    JSON: 'json',
+  });
+  assert.throws(() => {
+    OUTPUT_FORMAT.TEXT = 'other';
   }, TypeError);
 
   assert.equal(Object.isFrozen(TARGET_OS), true);

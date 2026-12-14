@@ -607,6 +607,32 @@ class ClientCommandBoundaryTest {
     }
 
     @Test
+    @org.junit.jupiter.api.Tag("fs-links")
+    @DisplayName("resolveClientJarPath returns null without throwing when java.class.path points to a symlink JAR")
+    void resolveClientJarPathReturnsNullWithoutThrowingForSymlinkJar(@TempDir Path dir) throws Exception {
+        Path realJar = Files.writeString(dir.resolve("real-client.jar"), "jar-bytes");
+        Path symlinkJar = Files.createSymbolicLink(dir.resolve("link-client.jar"), realJar);
+        StandardEnvironment symlinkEnv = envOf(Map.of("java.class.path", symlinkJar.toString()));
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        ClientCommand cmd = new ClientCommand(
+            symlinkEnv,
+            JSON,
+            FIXED_CLOCK,
+            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+            streamOf(""),
+            stubUploadTransport(),
+            noopObserver(),
+            new Sha256Digester(),
+            noopRunner(),
+            ms -> {}
+        );
+        assertThat(cmd.resolveClientJarPath()).isNull();
+        assertThat(ClientCommand.validateRegularJarCandidate(realJar)).isEqualTo(realJar.toAbsolutePath().normalize());
+    }
+
+    @Test
     @DisplayName("ClientCommand handles corrupt wait cursors, malformed daemon pending arrays, server/local watch outcomes, and autostart directory/env boundaries")
     void waitCursorMalformedDaemonPendingWatchOutcomesAndAutostartBoundaries(@TempDir Path dir) throws Exception {
         SafeFilesystem fs = new SafeFilesystem();

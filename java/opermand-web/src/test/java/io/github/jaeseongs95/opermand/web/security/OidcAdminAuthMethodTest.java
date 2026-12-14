@@ -790,6 +790,8 @@ class OidcAdminAuthMethodTest {
                 exchange.sendResponseHeaders(200, bytes.length);
                 exchange.getResponseBody().write(bytes);
             } catch (Exception ex) {
+                org.slf4j.LoggerFactory.getLogger(OidcAdminAuthMethodTest.class)
+                    .warn("Test OIDC IdP token endpoint failed", ex);
                 exchange.sendResponseHeaders(500, -1);
             } finally {
                 exchange.close();

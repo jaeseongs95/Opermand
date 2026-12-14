@@ -140,12 +140,7 @@ class WindowsReparseProbeTest {
         Path realDir = Files.createDirectory(tempDir.resolve("realdir"));
         Path normalFile = Files.writeString(realDir.resolve("normal.txt"), "ok", StandardCharsets.UTF_8);
         Path junctionDir = tempDir.resolve("junctiondir");
-        Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), realDir.toString())
-            .redirectErrorStream(true)
-            .start();
-        String mklinkOut = new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(mklink.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(mklink.exitValue()).as("mklink /J output: %s", mklinkOut).isZero();
+        io.github.jaeseongs95.opermand.ssh.profile.TestFiles.createNtfsJunction(junctionDir, realDir);
         try {
             RemoteExecutor localPowershellExecutor = (request, sink, control) -> {
                 try {

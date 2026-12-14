@@ -613,6 +613,7 @@ class ManagedTargetStoreAndSecretTest {
             Path.of("\\\\.\\pipe\\opermand"),
             Path.of("\\\\?\\UNC\\127.0.0.1\\share\\opermand"),
             dir.resolve("CON"),
+            dir.resolve("CON").resolve("..").resolve("secrets"),
             dir.resolve("nul.txt")
         )) {
             StorageRoots unsafeRoots = new StorageRoots(unsafeArtifacts, dir.resolve("outputs"));
@@ -621,6 +622,17 @@ class ManagedTargetStoreAndSecretTest {
                 .isInstanceOfSatisfying(UnsafeStorageException.class,
                     ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.UNSAFE_PATH));
         }
+
+        // Verify TestStorage.readStreamUtf8 propagates stream I/O failures with cause instead of returning empty text
+        java.io.InputStream brokenStream = new java.io.InputStream() {
+            @Override
+            public int read() throws IOException {
+                throw new IOException("simulated stream failure");
+            }
+        };
+        assertThatThrownBy(() -> io.github.jaeseongs95.opermand.store.TestStorage.readStreamUtf8(brokenStream))
+            .isInstanceOf(java.io.UncheckedIOException.class)
+            .hasCauseInstanceOf(IOException.class);
     }
 
     @Test

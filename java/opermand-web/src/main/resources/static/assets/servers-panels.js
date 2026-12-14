@@ -1,4 +1,15 @@
-import { API_ERROR_CODE, OPERATION_STATE, TARGET_OS, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
+import {
+  API_ERROR_CODE,
+  DESKTOP_ADMIN_ACTION,
+  DESKTOP_ERROR_CODE,
+  OPERATION_STATE,
+  TARGET_OS,
+  apiRequest,
+  createLinkedAbortController,
+  isAbortError,
+  probeSession,
+  reauthWithToken,
+} from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import { renderCommandPolicyPanel } from './command-policy.js';
 import { renderManagedTargetsPanel } from './targets-manage.js';
@@ -59,11 +70,11 @@ const MODIFIER_ONLY_KEYS = new Set([
 
 const TERMINAL_DESKTOP_STATES = new Set(['closed', OPERATION_STATE.EXPIRED, 'terminated']);
 const TERMINAL_DESKTOP_ERROR_CODES = new Set([
-  'DESKTOP_EXPIRED',
-  'DESKTOP_CLOSED',
-  'DESKTOP_STALE_LEASE',
-  'DESKTOP_NOT_FOUND',
-  'DESKTOP_TRANSPORT_CLOSED',
+  DESKTOP_ERROR_CODE.DESKTOP_EXPIRED,
+  DESKTOP_ERROR_CODE.DESKTOP_CLOSED,
+  DESKTOP_ERROR_CODE.DESKTOP_STALE_LEASE,
+  DESKTOP_ERROR_CODE.DESKTOP_NOT_FOUND,
+  DESKTOP_ERROR_CODE.DESKTOP_TRANSPORT_CLOSED,
 ]);
 
 function domKeyToX11Keysym(key) {
@@ -481,7 +492,7 @@ export async function renderServersView(
       if (active?.sessionId && active?.epoch != null) {
         clearDesktopSession(t('desktopNoSessionHint'));
         syncSessionButtons();
-        void apiRequest('/api/desktop/close', {
+        void apiRequest(`/api/desktop/${DESKTOP_ADMIN_ACTION.CLOSE}`, {
           method: 'POST',
           body: { sessionId: active.sessionId, epoch: active.epoch },
           keepalive: true,
@@ -572,7 +583,7 @@ export async function renderServersView(
 
     function updateFrameView(res, detailObj, action) {
       const stateText = formatOpState(res.state) || res.state;
-      if (action !== 'close' && TERMINAL_DESKTOP_STATES.has(String(res.state || '').toLowerCase())) {
+      if (action !== DESKTOP_ADMIN_ACTION.CLOSE && TERMINAL_DESKTOP_STATES.has(String(res.state || '').toLowerCase())) {
         clearDesktopSession(t('desktopSessionEnded', { id: res.sessionId, state: stateText }));
         syncSessionButtons();
         return;
@@ -626,16 +637,16 @@ export async function renderServersView(
       dStatus.replaceChildren();
       try {
         const reqOpts = { method: 'POST', body: payload };
-        if (action === 'status' || action === 'observe') {
+        if (action === DESKTOP_ADMIN_ACTION.STATUS || action === DESKTOP_ADMIN_ACTION.OBSERVE) {
           reqOpts.signal = signal;
         }
         const res = await apiRequest(`/api/desktop/${action}`, reqOpts);
         if (isStale()) {
-          if (action === 'open' && res?.sessionId) {
+          if (action === DESKTOP_ADMIN_ACTION.OPEN && res?.sessionId) {
             const closeBody = res.epoch != null
               ? { sessionId: res.sessionId, epoch: res.epoch }
               : { sessionId: res.sessionId };
-            void apiRequest('/api/desktop/close', {
+            void apiRequest(`/api/desktop/${DESKTOP_ADMIN_ACTION.CLOSE}`, {
               method: 'POST',
               body: closeBody,
               keepalive: true,
@@ -653,7 +664,7 @@ export async function renderServersView(
           }
         }
         updateFrameView(res, parsedDetail, action);
-        if ((action === 'input' || action === 'authenticate') && payload?.sequence != null && lastFrame) {
+        if ((action === DESKTOP_ADMIN_ACTION.INPUT || action === DESKTOP_ADMIN_ACTION.AUTHENTICATE) && payload?.sequence != null && lastFrame) {
           lastFrame.nextInputSequence = Math.max(Number(lastFrame.nextInputSequence ?? 1), Number(payload.sequence) + 1);
         }
         return true;
@@ -694,7 +705,7 @@ export async function renderServersView(
         }
         if (desktopSession && (TERMINAL_DESKTOP_ERROR_CODES.has(err.code) || err.status === 410)) {
           const endedId = desktopSession.sessionId;
-          const stateLabel = err.code === 'DESKTOP_EXPIRED'
+          const stateLabel = err.code === DESKTOP_ERROR_CODE.DESKTOP_EXPIRED
             ? formatOpState(OPERATION_STATE.EXPIRED)
             : (err.code || formatOpState(OPERATION_STATE.EXPIRED));
           clearDesktopSession(t('desktopSessionEnded', { id: endedId, state: stateLabel }));
@@ -718,10 +729,10 @@ export async function renderServersView(
       const seq = Number(lastFrame.nextInputSequence ?? 1);
       const observeAfter = () => (
         desktopSession && !isStale()
-          ? callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch })
+          ? callDesktop(DESKTOP_ADMIN_ACTION.OBSERVE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch })
           : Promise.resolve(false)
       );
-      const ok = await callDesktop('input', {
+      const ok = await callDesktop(DESKTOP_ADMIN_ACTION.INPUT, {
         sessionId: desktopSession.sessionId,
         epoch: desktopSession.epoch,
         frameId: lastFrame.frameId,
@@ -766,10 +777,10 @@ export async function renderServersView(
       const seq = Number(lastFrame.nextInputSequence ?? 1);
       const observeAfter = () => (
         desktopSession && !isStale()
-          ? callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch })
+          ? callDesktop(DESKTOP_ADMIN_ACTION.OBSERVE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch })
           : Promise.resolve(false)
       );
-      void callDesktop('input', {
+      void callDesktop(DESKTOP_ADMIN_ACTION.INPUT, {
         sessionId: desktopSession.sessionId,
         epoch: desktopSession.epoch,
         frameId: lastFrame.frameId,
@@ -786,20 +797,20 @@ export async function renderServersView(
     openBtn.addEventListener('click', () => {
       const chosen = selectableTargets.find(tgt => tgt.id === targetSelect.value);
       if (!chosen?.revision) return;
-      void runLocked(openBtn, () => callDesktop('open', { target: chosen.id, expectedTargetRevision: chosen.revision }), { syncDisabled: syncSessionButtons });
+      void runLocked(openBtn, () => callDesktop(DESKTOP_ADMIN_ACTION.OPEN, { target: chosen.id, expectedTargetRevision: chosen.revision }), { syncDisabled: syncSessionButtons });
     });
     statusBtn.addEventListener('click', () => {
       if (!desktopSession) return;
-      void runLocked(statusBtn, () => callDesktop('status', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch }), { syncDisabled: syncSessionButtons });
+      void runLocked(statusBtn, () => callDesktop(DESKTOP_ADMIN_ACTION.STATUS, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch }), { syncDisabled: syncSessionButtons });
     });
     observeBtn.addEventListener('click', () => {
       if (!desktopSession) return;
-      void runLocked(observeBtn, () => callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch }), { syncDisabled: syncSessionButtons });
+      void runLocked(observeBtn, () => callDesktop(DESKTOP_ADMIN_ACTION.OBSERVE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch }), { syncDisabled: syncSessionButtons });
     });
     closeBtn.addEventListener('click', () => {
       if (!desktopSession) return;
       void runLocked(closeBtn, async () => {
-        const ok = await callDesktop('close', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+        const ok = await callDesktop(DESKTOP_ADMIN_ACTION.CLOSE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
         if (ok && !isStale()) {
           clearDesktopSession(t('desktopNoSessionHint'));
           syncSessionButtons();
@@ -813,11 +824,11 @@ export async function renderServersView(
       const afterText = async () => {
         textInput.value = '';
         if (desktopSession && !isStale()) {
-          await callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+          await callDesktop(DESKTOP_ADMIN_ACTION.OBSERVE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
         }
       };
       await runLocked(sendTextBtn, async () => {
-        const ok = await callDesktop('input', {
+        const ok = await callDesktop(DESKTOP_ADMIN_ACTION.INPUT, {
           sessionId: desktopSession.sessionId,
           epoch: desktopSession.epoch,
           frameId: lastFrame.frameId,
@@ -843,11 +854,11 @@ export async function renderServersView(
       const afterAuth = async () => {
         authInput.value = '';
         if (desktopSession && !isStale()) {
-          await callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+          await callDesktop(DESKTOP_ADMIN_ACTION.OBSERVE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
         }
       };
       await runLocked(authBtn, async () => {
-        const ok = await callDesktop('authenticate', {
+        const ok = await callDesktop(DESKTOP_ADMIN_ACTION.AUTHENTICATE, {
           sessionId: desktopSession.sessionId,
           epoch: desktopSession.epoch,
           frameId: lastFrame.frameId,
@@ -869,11 +880,11 @@ export async function renderServersView(
       const seq = Number(lastFrame.nextInputSequence ?? 1);
       const afterSas = async () => {
         if (desktopSession && !isStale()) {
-          await callDesktop('observe', { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
+          await callDesktop(DESKTOP_ADMIN_ACTION.OBSERVE, { sessionId: desktopSession.sessionId, epoch: desktopSession.epoch });
         }
       };
       await runLocked(sasBtn, async () => {
-        const ok = await callDesktop('authenticate', {
+        const ok = await callDesktop(DESKTOP_ADMIN_ACTION.AUTHENTICATE, {
           sessionId: desktopSession.sessionId,
           epoch: desktopSession.epoch,
           frameId: lastFrame.frameId,
