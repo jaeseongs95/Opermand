@@ -11,11 +11,13 @@ on:
     branches: [main]
     paths:
       - 'java/**'
+      - '.github/scripts/**'
       - '.github/workflows/java-openssh.yml'
   pull_request:
     branches: [main, develop]
     paths:
       - 'java/**'
+      - '.github/scripts/**'
       - '.github/workflows/java-openssh.yml'
   workflow_dispatch:
 
@@ -32,10 +34,6 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 30
-    env:
-      NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-      NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-      NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
     steps:
       # Official pinned action commits (actions/checkout, actions/setup-java, and actions/upload-artifact).
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -57,10 +55,18 @@ jobs:
             java/gradle/wrapper/gradle-wrapper.properties
       - name: Configure Gradle Nexus mirror
         shell: bash
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: bash .github/scripts/configure-nexus-gradle-mirror.sh
       - name: Warm up Gradle dependencies
         shell: bash
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           set -euo pipefail
           chmod +x ./gradlew
@@ -93,6 +99,10 @@ jobs:
         run: sh java/ci/openssh-linux.sh
       - name: realOpenSshTest on Linux
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon --console=plain :opermand-ssh:realOpenSshTest \
@@ -107,6 +117,10 @@ jobs:
       # No -P is given here on purpose.
       - name: Test JVM sizes without -P properties
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: ./gradlew --no-daemon --console=plain :opermand-arch-checks:test
       # the unit tests of the file rules need permission bits and symbolic links, which this runner has and a Windows user token does not. The property says so:
       # a test that needs one of them and does not find it fails here instead of skipping (the build hands the property to the test JVM, the test code reads it). The property
@@ -115,6 +129,10 @@ jobs:
       # is handled in FaultInjectingSftpAccessor via createLink+delete.
       - name: Unit tests of all modules, with permission bits and symbolic links required
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: >-
           ./gradlew --no-daemon --console=plain --continue
           :opermand-domain:test :opermand-app:test :opermand-store:test :opermand-server:test :opermand-web:test
@@ -148,10 +166,6 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 40
-    env:
-      NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-      NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-      NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -169,10 +183,18 @@ jobs:
             java/gradle/wrapper/gradle-wrapper.properties
       - name: Configure Gradle Nexus mirror
         shell: bash
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: bash .github/scripts/configure-nexus-gradle-mirror.sh
       - name: Warm up Gradle dependencies
         shell: bash
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           set -euo pipefail
           LOG_FILE="$(mktemp)"
@@ -203,6 +225,10 @@ jobs:
       - name: realOpenSshTest on Windows
         shell: bash
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           ./gradlew --no-daemon --console=plain :opermand-ssh:realOpenSshTest \
             -Pportal.test.openssh.host=127.0.0.1 \
@@ -225,6 +251,10 @@ jobs:
       - name: Full Gradle check across all modules with access control lists required
         shell: bash
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: >-
           ./gradlew --no-daemon --console=plain --continue check -Pportal.test.require=acl,links
       # What the tests of this job ran and which were skipped, with the reasons (java/ci/TestSummary.java). The job fails on a skipped test whose reason is not one of the two

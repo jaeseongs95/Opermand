@@ -102,6 +102,19 @@ class PublicRepositoryHygieneTest {
             }
         }
 
+        Path githubScriptsDir = repoRoot.resolve(".github").resolve("scripts");
+        if (Files.isDirectory(githubScriptsDir)) {
+            try (Stream<Path> walk = Files.walk(githubScriptsDir)) {
+                List<Path> scriptFiles = walk
+                    .filter(Files::isRegularFile)
+                    .filter(PublicRepositoryHygieneTest::isTextFile)
+                    .toList();
+                for (Path file : scriptFiles) {
+                    assertNoInternalIdentifiers(repoRoot, file);
+                }
+            }
+        }
+
         for (String relativeDir : List.of("java", "docs", "packaging", "native", "docker")) {
             Path root = repoRoot.resolve(relativeDir);
             if (!Files.isDirectory(root)) {

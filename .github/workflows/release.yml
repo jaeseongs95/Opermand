@@ -25,10 +25,6 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 30
-    env:
-      NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-      NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-      NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
     outputs:
       should_publish: ${{ steps.release_gate.outputs.should_publish }}
       release_tag: ${{ steps.release_gate.outputs.release_tag }}
@@ -114,10 +110,18 @@ jobs:
             java/gradle/wrapper/gradle-wrapper.properties
       - name: Configure Gradle Nexus mirror
         shell: bash
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: bash .github/scripts/configure-nexus-gradle-mirror.sh
       - name: Warm up Gradle dependencies
         shell: bash
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           set -euo pipefail
           chmod +x ./gradlew
@@ -148,6 +152,10 @@ jobs:
           node --test java/opermand-web/src/test/js/*.mjs
       - name: Verify Gradle test suite and dependency licenses
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           chmod +x ./gradlew
           ./gradlew --no-daemon --console=plain check checkDependencyLicenses -Pportal.test.require=posix,links
@@ -161,10 +169,6 @@ jobs:
       id-token: write
       attestations: write
     timeout-minutes: 30
-    env:
-      NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
-      NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
-      NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -195,10 +199,18 @@ jobs:
             java/gradle/wrapper/gradle-wrapper.properties
       - name: Configure Gradle Nexus mirror
         shell: bash
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: bash .github/scripts/configure-nexus-gradle-mirror.sh
       - name: Build JARs and packages
         shell: bash
         working-directory: java
+        env:
+          NEXUS_MIRROR_URL: ${{ secrets.NEXUS_MIRROR_URL }}
+          NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
+          NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: |
           set -euo pipefail
           chmod +x ./gradlew
