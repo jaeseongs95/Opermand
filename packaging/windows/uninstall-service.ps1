@@ -29,6 +29,9 @@ function Resolve-SafeLocalPath {
         throw "$Label must not be empty."
     }
     $trimmed = $InputPath.Trim()
+    if ($trimmed -match '[#;\r\n\0]') {
+        throw "$Label must not contain '#', ';', or control characters: $InputPath"
+    }
     if ($trimmed.StartsWith('-') -or $trimmed -match '^[\u2013-\u2015]') {
         throw "$Label must not begin with a dash: $InputPath"
     }
@@ -126,6 +129,9 @@ function Assert-NoNestedReparsePoints {
 Assert-SafeServiceName -Name $ServiceName
 
 $resolvedPrunsrv = Resolve-SafeLocalPath -InputPath $PrunsrvPath -Label 'PrunsrvPath'
+if ($PurgeData -or $PSBoundParameters.ContainsKey('DataRoot')) {
+    $resolvedDataRoot = Resolve-SafeLocalPath -InputPath $DataRoot -Label 'DataRoot'
+}
 if (-not (Test-Path -LiteralPath $resolvedPrunsrv -PathType Leaf)) {
     throw "prunsrv.exe not found at: $resolvedPrunsrv"
 }
@@ -149,7 +155,6 @@ if ($null -ne $existingService) {
 }
 
 if ($PurgeData) {
-    $resolvedDataRoot = Resolve-SafeLocalPath -InputPath $DataRoot -Label 'DataRoot'
     Assert-SafePurgeTarget -FullPath $resolvedDataRoot
     if (Test-Path -LiteralPath $resolvedDataRoot -PathType Container) {
         Assert-NoNestedReparsePoints -RootPath $resolvedDataRoot

@@ -18,7 +18,7 @@
 | 저장 출력 읽기 | 명령을 재실행하지 않고 저장된 실행 결과를 명시적으로 조회하는 도구 |
 | 시크릿 관리 | 읽기 전용 외부 시크릿 저장소 연동 및 로컬 암호화/소유자 전용 저장소(로그·도구 인자 원문 비노출) |
 | 환경 변수 편집기 및 재시작 | 지원 항목 편집, 백업, 낙관적 리비전 충돌 검사, 재시작, 기동 실패 시 자동 롤백 |
-| 실제 GUI 데스크톱 | Linux `xvnc`, Windows `rdp`(고정 SSH 루프백 경유), `rfb` 데스크톱 제어([데스크톱 가이드](desktop.ko.md)) |
+| 실제 GUI 데스크톱 | 순수 Java RFB 3.8 데스크톱 제어(Linux `xvnc` 및 고정 SSH 루프백 경유 `rfb`; 선택적 네이티브 RDP 입력은 보류)([데스크톱 가이드](desktop.ko.md)) |
 
 다운로드 완료는 서버 파일 준비를 뜻하며 모든 클라이언트의 최종 저장이나 수신을 검증했다는 의미는 아닙니다.
 
@@ -40,7 +40,7 @@
 
 ### 3. 공급자 독립 HTTPS 및 OIDC
 
-- [Cloudflare 없는 HTTPS·토큰 경로](non-cloudflare-https.ko.md)와 [일반 OIDC 리버스 프록시 인증](oidc-https.ko.md)에서 독립 ID 토큰 검증(`issuer`, `client`, 서명, 검증된 소유자 이메일)과 정적 관리자 토큰 폴백 차단을 유지합니다.
+- [Cloudflare 없는 HTTPS·토큰 경로](non-cloudflare-https.ko.md)와 [일반 OIDC 리버스 프록시 인증](oidc-https.ko.md)에서 독립 ID 토큰 검증(`issuer`, `client`, 서명, `BRIDGE_OIDC_OWNER_SUBJECT` 기반 고정 소유자 `sub` 클레임)과 정적 관리자 토큰 폴백 차단을 유지합니다.
 
 ### 4. 다중 대상 관리
 

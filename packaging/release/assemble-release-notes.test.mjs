@@ -55,8 +55,8 @@ function writeSampleReleaseDocs(rootDir, {
     );
 }
 
-test('assembles real v4.5.3, v4.5.2, v4.5.1, and v4.5.0 repository release notes with tag-pinned links', () => {
-    for (const tag of ['v4.5.3', 'v4.5.2', 'v4.5.1', 'v4.5.0']) {
+test('assembles real v4.5.4, v4.5.3, v4.5.2, v4.5.1, and v4.5.0 repository release notes with tag-pinned links', () => {
+    for (const tag of ['v4.5.4', 'v4.5.3', 'v4.5.2', 'v4.5.1', 'v4.5.0']) {
         const result = assembleReleaseNotes({
             rootDir: REPO_ROOT,
             tag,

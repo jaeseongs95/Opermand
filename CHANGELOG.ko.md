@@ -8,6 +8,20 @@
 
 ## [미발행]
 
+## [4.5.4] - 2026-12-15
+
+> `v4.5.4` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.5.4.ko.md](docs/releases/v4.5.4.ko.md)([English](docs/releases/v4.5.4.md))에서 확인할 수 있습니다.
+
+### 보안 강화
+- **명령 정책·OAuth 및 API 입력 강화**: POSIX 셸 정책 분석의 동적 인자 fail-closed 검사를 확대하고 Windows 차단 목록 일원화·숨김 유니코드·선형 시간 CLIXML 디코딩을 강화했으며, HTTPS `__Host-` 핸드오프 쿠키 범위와 브라우저 오리진 필터 선행 배치, 관리자·OAuth API의 엄격한 JSON 정수·배열 검증, OAuth 수동 JSON 파싱 전 속도 제한 및 쿼리 문자열 자격증명 차단을 적용했습니다.
+- **선행 I/O 링크 체인 검증 및 자격증명 위생**: 저장소 볼트, 마이그레이션 도구 및 클라이언트 파일시스템 진입점 전반에서 OS I/O 전에 원시·정규화 상위 링크 체인을 검증하고, CLI·데몬 HTTP 전송의 Bearer 토큰 검증과 예외 메시지 마스킹, 클라이언트 하위 프로세스 민감 환경변수 정리 및 Windows 서비스 스크립트 경로 검사를 강화했습니다.
+
+### 변경사항
+- **동시성·저장소 및 수명주기 신뢰성**: 대상 관리 커밋 후 정리를 데이터베이스 트랜잭션 경계와 분리하고 OAuth 서명 키링 갱신을 직렬화했으며, 첨부 키링의 JVM 스트라이프·OS 파일 잠금과 원자적 재적재, 대량 SQL 조회 배치 분할, 환경 파일 백업 보관 상한, Windows 서비스 비동기 종료 완료 보장, `opermand-client`의 O(1) 상한 인박스 압축 및 `4.5.4` 패키징·영한 문서 동기화를 반영했습니다.
+
+### 버그 수정
+- **관리자 콘솔·MCP 카드 및 운영 경계 수정**: 관리자 콘솔 스크립트의 동결 열거형 계약과 프로토타입 안전 조회를 완료하고, MCP 카드 작업 전환 초기화·재렌더링 중 업로드 진행 보존, OAuth 폴링·재인증 버튼 상태 보호 및 장치 해지 계약 처리, 미지원 CLI 플래그·인터럽트 자식 프로세스 정리, 초기 기동 경합 고아 키 방지 및 마이그레이션 복구·자가 업데이트 리다이렉트 진단을 개선했습니다.
+
 ## [4.5.3] - 2026-12-14
 
 > `v4.5.3` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.5.3.ko.md](docs/releases/v4.5.3.ko.md)([English](docs/releases/v4.5.3.md))에서 확인할 수 있습니다.
@@ -523,7 +537,9 @@
 ### 추가됨
 - **능력 기반 클라이언트 안내 및 로컬 진단**: 공급자 중립 `get-client-setup` 도구와 단계별 로컬 `doctor` 진단을 추가했습니다.
 
-[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.5.2...develop
+[미발행]: https://github.com/jaeseongs95/Opermand/compare/v4.5.4...develop
+[4.5.4]: https://github.com/jaeseongs95/Opermand/compare/v4.5.3...v4.5.4
+[4.5.3]: https://github.com/jaeseongs95/Opermand/compare/v4.5.2...v4.5.3
 [4.5.2]: https://github.com/jaeseongs95/Opermand/compare/v4.5.1...v4.5.2
 [4.5.1]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...v4.5.1
 [4.5.0]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...v4.5.0

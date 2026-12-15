@@ -4,7 +4,7 @@
 
 > 승인 기반 SSH 명령 실행, 모델 문맥 외 파일 전송, 관리형 OS 데스크톱 제어를 제공하는 벤더 독립 MCP 서버입니다.
 
-[![Java real OpenSSH](https://img.shields.io/github/actions/workflow/status/jaeseongs95/Opermand/java-openssh.yml?branch=develop&label=Java%20OpenSSH&style=flat-square)](https://github.com/jaeseongs95/Opermand/actions/workflows/java-openssh.yml)
+[![Java real OpenSSH](https://img.shields.io/github/actions/workflow/status/jaeseongs95/Opermand/java-openssh.yml?branch=main&label=Java%20OpenSSH&style=flat-square)](https://github.com/jaeseongs95/Opermand/actions/workflows/java-openssh.yml)
 [![Release](https://img.shields.io/github/v/release/jaeseongs95/Opermand?style=flat-square)](https://github.com/jaeseongs95/Opermand/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 
@@ -42,7 +42,7 @@ cd Opermand/java
 ### 컨테이너 이미지 빌드
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:4.5.3 .
+docker build -f docker/Dockerfile.java -t opermand:4.5.4 .
 ```
 
 ## 빠른 시작
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:4.5.3
+  opermand:4.5.4
 ```
 
 로컬 헬스체크를 확인합니다:
@@ -105,7 +105,7 @@ MCP 클라이언트를 `http://127.0.0.1:39124/mcp`(운영 환경에서는 보�
 
 ## 주요 설정
 
-Opermand 4.5.3가 지원하는 핵심 환경변수입니다:
+Opermand 4.5.4가 지원하는 핵심 환경변수입니다:
 
 | 환경변수 | 필수 | 기본값 | 설명 |
 | --- | :---: | --- | --- |
@@ -144,7 +144,7 @@ Opermand는 원격 MCP 클라이언트를 위한 내장 OAuth 2.1 인가 서버(
 | 문서 | 설명 |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.ko.md) | 버전별 변경 이력 및 업그레이드 요약 ([English](CHANGELOG.md)) |
-| [v4.5.3 릴리즈 노트](docs/releases/v4.5.3.ko.md) | 최신 4.5.3 OAuth·파일시스템 보안 강화, JDK 25 OS 중립 API, 타입 계약·예외 진단 개선, CI 릴리즈 자동화 ([English](docs/releases/v4.5.3.md)) |
+| [v4.5.4 릴리즈 노트](docs/releases/v4.5.4.ko.md) | 최신 4.5.4 명령 정책·OAuth·파일시스템 보안 강화, 키링 동시성 안정화, Windows 서비스 종료 신뢰성 및 관리자 콘솔 UI 개선 ([English](docs/releases/v4.5.4.md)) |
 | [보안 정책](SECURITY.ko.md) | 지원 버전 및 비공개 취약점 제보 절차 ([English](SECURITY.md)) |
 | [거버넌스](GOVERNANCE.ko.md) | 프로젝트 거버넌스 및 검증 경계 ([English](GOVERNANCE.md)) |
 | [기여 정책](CONTRIBUTING.ko.md) | 단독 저작권 기반 기여 정책 및 유지관리자 검증 명령 ([English](CONTRIBUTING.md)) |

@@ -2,7 +2,7 @@
 
 **English** | [한국어](desktop-auth-state.ko.md) · [README](../README.md)
 
-> This document records legacy design notes for owner-assisted desktop authentication on RFB targets. In current Opermand 4.x (`opermand-desktop`), the default Windows path for agents is the [dedicated RDP backend](desktop.md). Keeping an RDP window open or altering SAS policy is not required as a prerequisite for agent GUI usage.
+> This document records design notes for owner-assisted desktop authentication on RFB targets. In current Opermand 4.x (`opermand-desktop`), all production desktop sessions (Linux `xvnc` and `rfb`) run over the pure Java RFB 3.8 transport over pinned SSH loopback; the optional native FreeRDP boundary in `native/freerdp-input/` is deferred and not bundled in standard releases. See the [desktop guide](desktop.md). Keeping an RDP window open or altering SAS policy is not required as a prerequisite for agent GUI usage.
 
 One-time owner input and Ctrl+Alt+Delete requests were connected to the existing SSH→loopback RFB transport. Live login, SAS, and agent fixture inputs have not yet been executed. SSH public-key authentication is not claimed to substitute for Windows logon, nor does it establish autonomous GUI completion.
 

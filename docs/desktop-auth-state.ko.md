@@ -2,7 +2,7 @@
 
 [English](desktop-auth-state.md) | **한국어** · [README](../README.ko.md)
 
-> 이 문서는 RFB 공유 화면 기반 owner 보조 인증 경로의 설계 기록입니다. 현행 Opermand 4.x(`opermand-desktop`)의 에이전트용 Windows 기본 경로는 [전용 RDP backend](desktop.ko.md)입니다. 사용자가 RDP 창을 열어 두거나 SAS 정책을 바꾸는 절차를 에이전트 GUI의 필수 조건으로 요구하지 않습니다.
+> 이 문서는 RFB 공유 화면 기반 owner 보조 인증 경로의 설계 기록입니다. 현행 Opermand 4.x(`opermand-desktop`)의 모든 운영 데스크톱 세션(Linux `xvnc` 및 `rfb`)은 고정 SSH 루프백 위의 순수 Java RFB 3.8 전송을 사용하며, `native/freerdp-input/`의 선택적 네이티브 FreeRDP 경계는 보류 상태로 표준 릴리즈에 포함되지 않습니다([데스크톱 가이드](desktop.ko.md) 참조). 사용자가 RDP 창을 열어 두거나 SAS 정책을 바꾸는 절차를 에이전트 GUI의 필수 조건으로 요구하지 않습니다.
 
 기존 SSH→loopback RFB 전송에 owner 전용 일회성 입력과 Ctrl+Alt+Delete 요청을 연결했다. 실제 로그인·SAS·agent fixture 입력은 아직 실행하지 않았다. SSH 공개키 인증이 Windows 로그인을 대신한다고 주장하지 않으며, 자율 GUI 완료 판정도 아니다.
 

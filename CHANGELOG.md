@@ -8,6 +8,20 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [4.5.4] - 2026-12-15
+
+> Detailed EN/KO release notes for `v4.5.4` are available in [docs/releases/v4.5.4.md](docs/releases/v4.5.4.md) ([한국어](docs/releases/v4.5.4.ko.md)).
+
+### Security
+- **Command-Policy, OAuth & API Input Hardening**: Expanded fail-closed dynamic-argument inspection in POSIX shell policy parsing, unified Windows denylist matching with hidden-Unicode and linear-time CLIXML hardening, enforced strict HTTPS `__Host-` handoff cookies and earlier browser origin filtering, applied strict JSON integer/array validation across admin and OAuth APIs, and moved OAuth rate limiting ahead of manual JSON parsing while rejecting query-string credentials.
+- **Pre-I/O Link-Chain Validation & Credential Hygiene**: Verified raw and normalized ancestor link chains before OS I/O across storage vaults, migration tools, and client filesystem entry points; enforced bearer token validation and exception message redaction across CLI/daemon HTTP transports; scrubbed sensitive inherited environment variables in client child processes; and hardened Windows service script path checks.
+
+### Changed
+- **Concurrency, Storage & Lifecycle Reliability**: Separated target post-commit cleanup from database transactions, serialized OAuth signing-key ring updates, added striped JVM + OS file locking and atomic reloads to the attachment keyring, batched large SQL lookup queries, capped retained environment-file backups, ensured Windows services complete asynchronous shutdown reliably, added O(1) bounded inbox compaction in `opermand-client`, and aligned `4.5.4` packaging and bilingual documentation.
+
+### Fixed
+- **Admin Console, MCP Card & Operational Edge Cases**: Completed frozen enum contracts and prototype-safe lookups in Admin Console scripts, fixed MCP card job-switch resets and upload progress retention across re-renders, guarded OAuth polling/step-up button states and device revocation handling, improved unknown CLI flag and interrupted child-process cleanup, prevented orphan signing keys on bootstrap races, and refined migration recovery and self-update redirect diagnostics.
+
 ## [4.5.3] - 2026-12-14
 
 > Detailed EN/KO release notes for `v4.5.3` are available in [docs/releases/v4.5.3.md](docs/releases/v4.5.3.md) ([한국어](docs/releases/v4.5.3.ko.md)).
@@ -523,7 +537,9 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 ### Added
 - **Capability-Aware Setup & Diagnostics**: Added vendor-neutral `get-client-setup` guidance and step-by-step local `doctor` diagnostics.
 
-[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.5.2...develop
+[Unreleased]: https://github.com/jaeseongs95/Opermand/compare/v4.5.4...develop
+[4.5.4]: https://github.com/jaeseongs95/Opermand/compare/v4.5.3...v4.5.4
+[4.5.3]: https://github.com/jaeseongs95/Opermand/compare/v4.5.2...v4.5.3
 [4.5.2]: https://github.com/jaeseongs95/Opermand/compare/v4.5.1...v4.5.2
 [4.5.1]: https://github.com/jaeseongs95/Opermand/compare/v4.5.0...v4.5.1
 [4.5.0]: https://github.com/jaeseongs95/Opermand/compare/v4.4.0...v4.5.0

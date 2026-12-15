@@ -1,4 +1,4 @@
-%global _opermand_version %{!?_opermand_version:4.5.3}%{?_opermand_version}
+%global _opermand_version %{!?_opermand_version:4.5.4}%{?_opermand_version}
 
 Name:           opermand
 Version:        %{_opermand_version}
@@ -102,6 +102,11 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
+* Tue Dec 15 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.4-1
+- Harden shell command-line grammar fail-closed analysis, Windows denylist normalization, OAuth browser origin and cookie scoping, strict JSON integer/array validation, and non-link filesystem chain verification across server, storage, migration, and client components.
+- Isolate post-commit target secret cleanup, serialize OAuth signing-key keyring updates and cross-process attachment keyring locking, ensure asynchronous shutdown completion for Windows services, and prevent bearer credential echoing in client diagnostics.
+- Stabilize Admin Console UI state transitions and frozen enum contracts, add O(1) bounded client completion inbox compaction, and synchronize packaging and bilingual release documentation for 4.5.4.
+
 * Mon Dec 14 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.3-1
 - Harden OAuth token parsing, dynamic client registration rate limiting, revocation auditing, and non-link filesystem open guards across server, storage, migration, and client components; align Bouncy Castle provider to 1.86 across all subprojects.
 - Standardize cross-platform filesystem and capability detection on JDK 25 APIs, precompile hot-path session regular expressions, extract typed API/UI contracts, preserve exception causes and suppressed cleanup failures, and refine managed Xvnc teardown quoting.

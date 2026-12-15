@@ -4,7 +4,7 @@
 
 > Vendor-neutral MCP server for audited SSH command execution, out-of-context file transfer, and managed OS desktop control with human-in-the-loop approval.
 
-[![Java real OpenSSH](https://img.shields.io/github/actions/workflow/status/jaeseongs95/Opermand/java-openssh.yml?branch=develop&label=Java%20OpenSSH&style=flat-square)](https://github.com/jaeseongs95/Opermand/actions/workflows/java-openssh.yml)
+[![Java real OpenSSH](https://img.shields.io/github/actions/workflow/status/jaeseongs95/Opermand/java-openssh.yml?branch=main&label=Java%20OpenSSH&style=flat-square)](https://github.com/jaeseongs95/Opermand/actions/workflows/java-openssh.yml)
 [![Release](https://img.shields.io/github/v/release/jaeseongs95/Opermand?style=flat-square)](https://github.com/jaeseongs95/Opermand/releases)
 [![License](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue?style=flat-square)](LICENSE)
 
@@ -42,7 +42,7 @@ cd Opermand/java
 ### Build container image
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:4.5.3 .
+docker build -f docker/Dockerfile.java -t opermand:4.5.4 .
 ```
 
 ## Quickstart
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:4.5.3
+  opermand:4.5.4
 ```
 
 Verify local health:
@@ -105,7 +105,7 @@ Connect your MCP client to `http://127.0.0.1:39124/mcp` (published behind protec
 
 ## Configuration
 
-Core environment variables supported by Opermand 4.5.3:
+Core environment variables supported by Opermand 4.5.4:
 
 | Env Var | Required | Default | Description |
 | --- | :---: | --- | --- |
@@ -144,7 +144,7 @@ Opermand includes an optional built-in OAuth 2.1 authorization server for remote
 | Document | Description |
 | --- | --- |
 | [CHANGELOG](CHANGELOG.md) | Version history and upgrade summary ([한국어](CHANGELOG.ko.md)) |
-| [v4.5.3 Release Notes](docs/releases/v4.5.3.md) | Latest 4.5.3 OAuth/filesystem hardening, JDK 25 OS-neutral APIs, typed contracts, exception diagnostics, and CI release automation ([한국어](docs/releases/v4.5.3.ko.md)) |
+| [v4.5.4 Release Notes](docs/releases/v4.5.4.md) | Latest 4.5.4 command-policy/OAuth/filesystem hardening, keyring concurrency safety, Windows service shutdown reliability, and Admin Console UI fixes ([한국어](docs/releases/v4.5.4.ko.md)) |
 | [Security Policy](SECURITY.md) | Supported versions and private vulnerability reporting ([한국어](SECURITY.ko.md)) |
 | [Governance](GOVERNANCE.md) | Project governance and verification boundaries ([한국어](GOVERNANCE.ko.md)) |
 | [Contributing Policy](CONTRIBUTING.md) | Sole-copyright contribution policy and maintainer verification commands ([한국어](CONTRIBUTING.ko.md)) |

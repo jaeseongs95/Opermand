@@ -18,7 +18,7 @@ This document summarizes completed milestones and planned long-term enhancements
 | Saved output reading | Explicit tool to read stored results without re-running the command |
 | Secret management | External read-only secret integration and local encrypted/owner-only secret stores without placing raw secrets in logs or tool arguments |
 | Environment editor & restart | Editing supported fields, backups, optimistic revision checks, restarts, and startup-failure rollback |
-| Real GUI desktop | Dedicated Linux `xvnc`, Windows `rdp` (over pinned SSH loopback), and `rfb` desktop control ([desktop guide](desktop.md)) |
+| Real GUI desktop | Pure Java RFB 3.8 desktop control (`xvnc` on Linux and `rfb` over pinned SSH loopback; optional native RDP input deferred) ([desktop guide](desktop.md)) |
 
 Download completion means the server prepared the file; it does not imply final save or receipt on every client.
 
@@ -40,7 +40,7 @@ When a pending approval request is registered in the administrator portal, optio
 
 ### 3. Provider-independent HTTPS & OIDC
 
-- Support [HTTPS & token access without Cloudflare](non-cloudflare-https.md) and [generic OIDC reverse-proxy authentication](oidc-https.md) with independent ID token verification (`issuer`, `client`, signature, verified owner email) and strict separation from static admin-token fallback.
+- Support [HTTPS & token access without Cloudflare](non-cloudflare-https.md) and [generic OIDC reverse-proxy authentication](oidc-https.md) with independent ID token verification (`issuer`, `client`, signature, pinned owner `sub` claim via `BRIDGE_OIDC_OWNER_SUBJECT`) and strict separation from static admin-token fallback.
 
 ### 4. Multi-target administration
 
