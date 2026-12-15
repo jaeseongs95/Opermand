@@ -134,6 +134,70 @@ class WindowsCommandWrapperTest {
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(500));
     }
 
+    @Test
+    @DisplayName("presentStderr preserves malformed CLIXML markers and unclosed tags, and processes multiple blocks in one stderr")
+    void presentStderrPreservesMalformedMarkersUnclosedTagsAndHandlesMultipleBlocks() {
+        // Malformed markers: EOF right after marker, trailing bare CR, bare CR without LF, or space instead of newline.
+        for (String malformed : List.of(
+            "#< CLIXML",
+            "#< CLIXML\r",
+            "#< CLIXML <Objs><Obj S=\"progress\">x</Obj></Objs>",
+            "#< CLIXML\r<Objs><Obj S=\"progress\">x</Obj></Objs>",
+            "#< CLIXML\n<Objs",
+            "#< CLIXML\n<Objs Version=\"1.1\"",
+            "#< CLIXML\n<ObjsExtra><Obj S=\"progress\">x</Obj></Objs>",
+            "#< CLIXML\n<Objs0><Obj S=\"progress\">x</Obj></Objs>",
+            "#< CLIXML\n<Objs_><Obj S=\"progress\">x</Obj></Objs>"
+        )) {
+            assertThat(wrapper.presentStderr(malformed)).as("malformed CLIXML %s", malformed).isEqualTo(malformed);
+        }
+
+        // Multiple CLIXML blocks in a single stderr payload: progress-only block collapses, mixed block keeps error, surrounding text stays intact.
+        String mixedBlock = "#< CLIXML\r\n<Objs Version=\"1.1.0.1\"><Obj S=\"progress\">p</Obj><S S=\"Error\">boom</S></Objs>";
+        String multi = "head\n#< CLIXML\rignored\n" + CLIXML_PROGRESS + "\nmiddle\n" + mixedBlock + "\ntail";
+        assertThat(wrapper.presentStderr(multi)).isEqualTo(
+            "head\n#< CLIXML\rignored\n\nmiddle\n#< CLIXML\n<Objs Version=\"1.1.0.1\"><S S=\"Error\">boom</S></Objs>\ntail"
+        );
+    }
+
+    @Test
+    @DisplayName("presentStderr respects tag and attribute word boundaries and quote delimiters when stripping progress elements")
+    void presentStderrRespectsTagAndAttributeWordBoundariesAndQuotes() {
+        String nonProgressPayload = "#< CLIXML\n<Objs>"
+            + "<S>plain</S>"
+            + "<S AS=\"progress\">upper-prefix</S>"
+            + "<S aS=\"progress\">lower-prefix</S>"
+            + "<S 0S=\"progress\">digit-prefix</S>"
+            + "<S _S=\"progress\">underscore-prefix</S>"
+            + "<S Stream=\"progress\" Attr=\"1234567890\">not-s-attr</S>"
+            + "<S S=progress x=\"1\">unquoted</S>"
+            + "<S S=\"ErrorMessageLong\">long-error</S>"
+            + "<S S=\"progressing\">longer-value</S>"
+            + "<Obj0 S=\"progress\">obj-digit</Obj0>"
+            + "<Obj_ S=\"progress\">obj-underscore</Obj_>"
+            + "<S1 S=\"progress\">s-digit</S1>"
+            + "</Objs>";
+        assertThat(wrapper.presentStderr(nonProgressPayload)).isEqualTo(nonProgressPayload);
+
+        // Non-ASCII non-word separator before S="progress" still matches \bS="progress" and is stripped.
+        String unicodeSepProgress = "#< CLIXML\n<Objs><S\u00a0S=\"progress\">noise</S><S S=\"Error\">kept</S></Objs>";
+        assertThat(wrapper.presentStderr(unicodeSepProgress)).isEqualTo("#< CLIXML\n<Objs><S S=\"Error\">kept</S></Objs>");
+    }
+
+    @Test
+    @DisplayName("presentStderr collapses blocks left with only JS whitespace after stripping progress, while keeping non-whitespace")
+    void presentStderrCollapsesWhitespaceOnlyBlocksAfterStrippingProgress() {
+        String allJsWhitespace = "\t\n\u000B\f\r \u00a0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000\ufeff";
+        String whitespaceOnlyAfterStrip = "#< CLIXML\n<Objs>" + allJsWhitespace + "<Obj S=\"progress\">p</Obj>" + allJsWhitespace + "</Objs>";
+        assertThat(wrapper.presentStderr(whitespaceOnlyAfterStrip)).isEmpty();
+
+        // Characters just outside the U+2000..U+200A range (U+1FFF and U+200B zero-width space) are not JS whitespace and must remain visible.
+        for (String nonWs : List.of("\u1fff", "\u200b")) {
+            String block = "#< CLIXML\n<Objs>" + nonWs + "<Obj S=\"progress\">p</Obj></Objs>";
+            assertThat(wrapper.presentStderr(block)).isEqualTo("#< CLIXML\n<Objs>" + nonWs + "</Objs>");
+        }
+    }
+
     //
 
     @Test

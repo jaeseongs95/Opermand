@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.KeyPair;
@@ -27,6 +28,7 @@ import java.util.Optional;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
+import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -34,7 +36,10 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
@@ -112,6 +117,7 @@ class OAuthControllersMockMvcTest {
     private AtomicReference<OAuthServerSettings.Snapshot> persistedControl;
     private List<io.github.jaeseongs95.opermand.app.audit.AuditEvent> auditEvents;
     private MockMvc mockMvc;
+    private OAuthTokenController tokenController;
     private MockHttpSession ownerSession;
     private Authentication ownerAuth;
 
@@ -176,7 +182,7 @@ class OAuthControllersMockMvcTest {
         AdminRequestHelper helper = adminHelper;
 
         OAuthMetadataController metadataController = new OAuthMetadataController(settings, policyHolder, keyRingHolder, uriPolicy);
-        OAuthTokenController tokenController = new OAuthTokenController(
+        tokenController = new OAuthTokenController(
             tokenService, webSecuritySettings, new LoginThrottle(FIXED_CLOCK), new OAuthDcrRateLimiter(FIXED_CLOCK, 50, 60)
         );
         OAuthAuthorizeController authorizeController = new OAuthAuthorizeController(
@@ -1379,6 +1385,136 @@ class OAuthControllersMockMvcTest {
                 .content("{\"publicUrl\":\"https://mcp2.example/mcp\",\"authorizationUrl\":\"https://admin2.example/oauth/authorize\",\"adminMcpResourceUrl\":\"https://mcp2.example/mcp\"}"))
             .andExpect(status().isServiceUnavailable())
             .andExpect(jsonPath("$.code").value("OAUTH_SETTINGS_NOT_SAVED"));
+    }
+
+    @Test
+    void dcrEndpointValidatesQueryStringBodyLimitsStrictUtf8AndFieldTypes() throws Exception {
+        // 1. Non-empty query string on /oauth/register is rejected with 400 invalid_request and no-store headers
+        mockMvc.perform(post("/oauth/register?unexpected=1")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"client_name\":\"Query Reject\",\"redirect_uris\":[\"http://127.0.0.1/cb\"]}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(header().string(HttpHeaders.PRAGMA, "no-cache"))
+            .andExpect(jsonPath("$.error").value("invalid_request"));
+
+        // 2. Empty query string ("") is treated as absent, allowing a valid DCR registration
+        mockMvc.perform(post("/oauth/register")
+                .with(req -> {
+                    req.setQueryString("");
+                    return req;
+                })
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"client_name\":\"Empty Query OK\",\"redirect_uris\":[\"http://127.0.0.1/empty-q\"],\"token_endpoint_auth_method\":\"none\"}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.client_name").value("Empty Query OK"));
+
+        // 3. Empty body, whitespace-only body, non-object JSON roots, and non-string field types return 400 invalid_client_metadata
+        for (String invalidMetadataBody : List.of(
+            "",
+            "   \t\r\n  ",
+            "[]",
+            "\"plain-string\"",
+            "42",
+            "null",
+            "{\"client_name\":123,\"redirect_uris\":[\"http://127.0.0.1/cb\"]}",
+            "{\"client_name\":\"Bad Auth Type\",\"redirect_uris\":[\"http://127.0.0.1/cb\"],\"token_endpoint_auth_method\":true}",
+            "{\"client_name\":\"Bad Redirect Element\",\"redirect_uris\":[\"http://127.0.0.1/cb\",123]}",
+            "{\"client_name\":\"Null Redirect Element\",\"redirect_uris\":[null]}"
+        )) {
+            mockMvc.perform(post("/oauth/register")
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(invalidMetadataBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+                .andExpect(jsonPath("$.error").value("invalid_client_metadata"));
+        }
+
+        // 4. Malformed UTF-8 bytes are rejected by strict UTF-8 decoding with 400 invalid_client_metadata
+        mockMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(new byte[] {(byte) 0xFF, (byte) 0xFE, '{', '}'}))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error").value("invalid_client_metadata"));
+
+        // 5. Optional string fields set to JSON null are accepted as omitted; omitted or null redirect_uris reach redirect policy
+        mockMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"client_name\":null,\"redirect_uris\":[\"http://127.0.0.1/null-opt\"],\"token_endpoint_auth_method\":null}"))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.client_id").isNotEmpty())
+            .andExpect(jsonPath("$.token_endpoint_auth_method").value("none"));
+
+        mockMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"client_name\":\"No Redirect Field\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error").value("invalid_redirect_uri"));
+
+        mockMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"client_name\":\"Null Redirect Field\",\"redirect_uris\":null}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error").value("invalid_redirect_uri"));
+
+        // 6. Body size boundary (65536 bytes accepted; 65537 bytes rejected via Content-Length and via chunked stream with unknown length)
+        String baseJson = "{\"client_name\":\"Max Boundary\",\"redirect_uris\":[\"http://127.0.0.1/max-body\"]}";
+        int padNeeded = 65_536 - baseJson.getBytes(StandardCharsets.UTF_8).length;
+        String exactLimitBody = baseJson + " ".repeat(padNeeded);
+        assertThat(exactLimitBody.getBytes(StandardCharsets.UTF_8)).hasSize(65_536);
+        mockMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(exactLimitBody))
+            .andExpect(status().isCreated())
+            .andExpect(jsonPath("$.client_name").value("Max Boundary"));
+
+        byte[] overLimitBytes = (exactLimitBody + " ").getBytes(StandardCharsets.UTF_8);
+        assertThat(overLimitBytes).hasSize(65_537);
+        mockMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content(overLimitBytes))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error").value("invalid_client_metadata"));
+
+        // Chunked / unknown Content-Length (-1) exceeding 65536 bytes is aborted during streaming read
+        MockHttpServletRequest chunkedOverLimit = new MockHttpServletRequest("POST", "/oauth/register") {
+            @Override
+            public long getContentLengthLong() {
+                return -1L;
+            }
+        };
+        chunkedOverLimit.setRemoteAddr("198.51.100.41");
+        chunkedOverLimit.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        chunkedOverLimit.setContent(overLimitBytes);
+        ResponseEntity<Object> chunkedResponse = tokenController.register(chunkedOverLimit);
+        assertThat(chunkedResponse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(jsonMapper.readTree(jsonMapper.writeValueAsString(chunkedResponse.getBody())).path("error").asString())
+            .isEqualTo("invalid_client_metadata");
+
+        // I/O failure while reading the DCR request stream returns 400 invalid_client_metadata cleanly
+        MockHttpServletRequest failingStreamRequest = new MockHttpServletRequest("POST", "/oauth/register") {
+            @Override
+            public long getContentLengthLong() {
+                return -1L;
+            }
+
+            @Override
+            public ServletInputStream getInputStream() {
+                return new ServletInputStream() {
+                    @Override public boolean isFinished() { return false; }
+                    @Override public boolean isReady() { return true; }
+                    @Override public void setReadListener(jakarta.servlet.ReadListener readListener) {}
+                    @Override public int read() throws IOException { throw new IOException("simulated disconnect"); }
+                    @Override public int read(byte[] b, int off, int len) throws IOException { throw new IOException("simulated disconnect"); }
+                };
+            }
+        };
+        failingStreamRequest.setRemoteAddr("198.51.100.42");
+        failingStreamRequest.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        ResponseEntity<Object> ioErrorResponse = tokenController.register(failingStreamRequest);
+        assertThat(ioErrorResponse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(jsonMapper.readTree(jsonMapper.writeValueAsString(ioErrorResponse.getBody())).path("error").asString())
+            .isEqualTo("invalid_client_metadata");
     }
 
     private static String pkceS256(String verifier) throws Exception {

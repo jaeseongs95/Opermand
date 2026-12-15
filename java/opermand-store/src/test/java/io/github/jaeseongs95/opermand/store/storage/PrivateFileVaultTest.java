@@ -447,6 +447,111 @@ class PrivateFileVaultTest {
         }
     }
 
+    @Test
+    @DisplayName("validates safe unnormalized dot/parent paths, propagates openPrivate I/O errors, tolerates temp cleanup failure, and translates IO wrappers")
+    void validatesSafeUnnormalizedPathsOpenPrivateErrorsTempCleanupAndIoWrappers(@TempDir Path dir) throws IOException {
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        Path sub = Files.createDirectories(dir.resolve("sub"));
+        Path target = Files.writeString(sub.resolve("safe.txt"), "ok", StandardCharsets.UTF_8);
+
+        // 1. Safe unnormalized paths with '.', '..', and root-clamped '..' validate cleanly and return normalized path
+        Path dotAndParent = dir.resolve("sub").resolve(".").resolve("..").resolve("sub").resolve("safe.txt");
+        assertThat(PrivateFileVault.validateNoLinkOrReparseInChain(dotAndParent))
+            .isEqualTo(target.toAbsolutePath().normalize());
+        Path rootClamped = dir.getRoot().resolve("..").resolve(dir.getRoot().relativize(target));
+        assertThat(PrivateFileVault.validateNoLinkOrReparseInChain(rootClamped))
+            .isEqualTo(target.toAbsolutePath().normalize());
+
+        // 2. openPrivate opens existing regular file with existingOptions and propagates non-existence I/O failures
+        Path existingDir = vault.ensureDirectory(dir.resolve("open-existing"));
+        Path existingFile = existingDir.resolve("entry.bin");
+        try (FileChannel created = vault.openPrivate(existingDir, existingFile, Set.of(StandardOpenOption.WRITE), Set.of(StandardOpenOption.WRITE))) {
+            created.write(ByteBuffer.wrap("first".getBytes(StandardCharsets.UTF_8)));
+        }
+        try (FileChannel reopened = vault.openPrivate(existingDir, existingFile, Set.of(StandardOpenOption.WRITE),
+            Set.of(StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING))) {
+            reopened.write(ByteBuffer.wrap("second".getBytes(StandardCharsets.UTF_8)));
+        }
+        assertThat(Files.readString(existingFile, StandardCharsets.UTF_8)).isEqualTo("second");
+
+        PrivateStorages realRules = TestStorage.rules();
+        PrivateStorages failingOpenRules = new PrivateStorages(List.of(new io.github.jaeseongs95.opermand.app.storage.PrivateStorage() {
+            @Override
+            public boolean supports(java.nio.file.FileStore store) {
+                return true;
+            }
+
+            @Override
+            public void createFolder(Path folder) throws IOException {
+                realRules.createFolder(folder);
+            }
+
+            @Override
+            public FileChannel open(Path file, Set<? extends java.nio.file.OpenOption> options) throws IOException {
+                throw new IOException("simulated open failure");
+            }
+
+            @Override
+            public void verifyOwnerOnly(Path file) throws IOException {
+                realRules.requireOwnerOnlyFile(file);
+            }
+        }));
+        PrivateFileVault failingOpenVault = new PrivateFileVault(failingOpenRules);
+        assertThatThrownBy(() -> failingOpenVault.openPrivate(
+            existingDir,
+            existingDir.resolve("never-created.bin"),
+            Set.of(StandardOpenOption.WRITE),
+            Set.of(StandardOpenOption.WRITE)
+        )).isInstanceOf(IOException.class).hasMessage("simulated open failure");
+
+        // 3. Temp cleanup failure during writePrivateTempAndReplace and writePrivateTempCreateNew does not mask primary IOException
+        List<Path> blockedTemps = new ArrayList<>();
+        PrivateFileVault failingCleanupVault = new PrivateFileVault(
+            TestStorage.rules(),
+            (src, dst, opts) -> {
+                Files.delete(src);
+                Files.createDirectory(src);
+                Files.writeString(src.resolve("blocker"), "keep", StandardCharsets.UTF_8);
+                blockedTemps.add(src);
+                throw new IOException("simulated move failure");
+            },
+            d -> { },
+            ms -> { }
+        );
+        try {
+            assertThatThrownBy(() -> failingCleanupVault.writePrivateTempAndReplace(
+                existingDir, "rep", existingDir.resolve("out-rep.bin"), "x".getBytes(StandardCharsets.UTF_8), new SecureRandom()
+            )).isInstanceOf(IOException.class).hasMessage("simulated move failure");
+
+            assertThatThrownBy(() -> failingCleanupVault.writePrivateTempCreateNew(
+                existingDir, "new", existingDir.resolve("out-new.bin"), "x".getBytes(StandardCharsets.UTF_8), new SecureRandom()
+            )).isInstanceOf(IOException.class).hasMessage("simulated move failure");
+        } finally {
+            for (Path blocked : blockedTemps) {
+                Files.deleteIfExists(blocked.resolve("blocker"));
+                Files.deleteIfExists(blocked);
+            }
+        }
+
+        // 4. IO wrapper translations and helpers (requireLocalPathIo, validateNoLinkOrReparseInChainIo, requireRegularNonLinkIo, openChannel, usableBytes)
+        vault.requireLocalPathIo(target);
+        assertThatThrownBy(() -> vault.requireLocalPathIo(Path.of("\\\\127.0.0.1\\share\\file")))
+            .isInstanceOf(IOException.class)
+            .hasCauseInstanceOf(UnsafeStorageException.class);
+        assertThat(vault.validateNoLinkOrReparseInChainIo(target)).isEqualTo(target.toAbsolutePath().normalize());
+        assertThatThrownBy(() -> vault.validateNoLinkOrReparseInChainIo(dir.resolve("CON")))
+            .isInstanceOf(IOException.class)
+            .hasCauseInstanceOf(UnsafeStorageException.class);
+        vault.requireRegularNonLinkIo(target);
+        assertThatThrownBy(() -> vault.requireRegularNonLinkIo(sub))
+            .isInstanceOf(IOException.class)
+            .hasCauseInstanceOf(UnsafeStorageException.class);
+        try (FileChannel ch = vault.openChannel(existingDir.resolve("channel.bin"), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ch.write(ByteBuffer.wrap("chan".getBytes(StandardCharsets.UTF_8)));
+        }
+        assertThat(vault.usableBytes(existingDir)).isPositive();
+    }
+
     private static Path createDirectoryLink(Path link, Path target) throws Exception {
         return io.github.jaeseongs95.opermand.store.TestStorage.createDirectoryLink(link, target);
     }

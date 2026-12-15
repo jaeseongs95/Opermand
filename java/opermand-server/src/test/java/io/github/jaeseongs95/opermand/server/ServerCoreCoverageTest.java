@@ -492,6 +492,57 @@ class ServerCoreCoverageTest {
         }
     }
 
+    @Test
+    @DisplayName("PortalServerApplication.closeQuietly handles null/inactive contexts, closes active contexts, and suppresses close failures onto primaryFailure")
+    void closeQuietlyHandlesNullInactiveActiveAndFailingContexts() {
+        RuntimeException primary = new IllegalStateException("startup failed");
+
+        // Null and inactive contexts are safe no-ops
+        PortalServerApplication.closeQuietly(null, primary);
+        org.springframework.context.support.GenericApplicationContext inactive =
+            new org.springframework.context.support.GenericApplicationContext();
+        PortalServerApplication.closeQuietly(inactive, primary);
+        assertThat(primary.getSuppressed()).isEmpty();
+
+        // Active context is closed cleanly
+        org.springframework.context.support.GenericApplicationContext active =
+            new org.springframework.context.support.GenericApplicationContext();
+        active.refresh();
+        PortalServerApplication.closeQuietly(active, primary);
+        assertThat(active.isActive()).isFalse();
+        assertThat(primary.getSuppressed()).isEmpty();
+
+        // RuntimeException during close is attached as suppressed when primaryFailure is non-null
+        IllegalStateException closeRuntime = new IllegalStateException("close runtime boom");
+        org.springframework.context.support.GenericApplicationContext failingRuntime =
+            new org.springframework.context.support.GenericApplicationContext() {
+                @Override
+                public void close() {
+                    throw closeRuntime;
+                }
+            };
+        failingRuntime.refresh();
+        PortalServerApplication.closeQuietly(failingRuntime, primary);
+        assertThat(primary.getSuppressed()).containsExactly(closeRuntime);
+
+        // RuntimeException with null primaryFailure is swallowed cleanly without throwing
+        PortalServerApplication.closeQuietly(failingRuntime, null);
+
+        // Error during close is attached as suppressed onto primaryFailure
+        AssertionError closeError = new AssertionError("close error boom");
+        org.springframework.context.support.GenericApplicationContext failingError =
+            new org.springframework.context.support.GenericApplicationContext() {
+                @Override
+                public void close() {
+                    throw closeError;
+                }
+            };
+        failingError.refresh();
+        RuntimeException primaryForError = new IllegalStateException("startup failed 2");
+        PortalServerApplication.closeQuietly(failingError, primaryForError);
+        assertThat(primaryForError.getSuppressed()).containsExactly(closeError);
+    }
+
     private static ConditionContext conditionContext(Environment env) {
         return new ConditionContext() {
             @Override

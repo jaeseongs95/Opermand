@@ -274,6 +274,19 @@ class OperationMapperAndStorageEdgeTest {
 
         assertThatThrownBy(() -> m.storage.load(settledRow))
                 .isInstanceOfSatisfying(AttachmentUnreadableException.class, e -> assertThat(e.reason()).isEqualTo(Reason.CORRUPTED_ENVELOPE));
+
+        // Case 3: RESULT_TEXTS contains literal JSON "null" -> history masks it, strict throws CORRUPTED_ENVELOPE
+        Mockito.when(m.attachments.readUtf8(resMeta, AttachmentRole.RESULT_TEXTS)).thenReturn("null");
+
+        Operation maskedNullJson = m.storage.loadForHistory(settledRow);
+        Settlement.Settled nullJsonSettled = (Settlement.Settled) maskedNullJson.snapshot().settlement();
+        assertThat(((RecordedResult.Executed) nullJsonSettled.result()).outcome().texts()).isEqualTo(OperationStorage.MASKED_RESULT_TEXTS);
+
+        assertThatThrownBy(() -> m.storage.load(settledRow))
+                .isInstanceOfSatisfying(AttachmentUnreadableException.class, e -> {
+                    assertThat(e.reason()).isEqualTo(Reason.CORRUPTED_ENVELOPE);
+                    assertThat(e.getMessage()).contains("decoded to null");
+                });
     }
 
     @Test

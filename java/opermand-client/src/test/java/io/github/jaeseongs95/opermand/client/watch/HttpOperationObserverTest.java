@@ -83,6 +83,24 @@ class HttpOperationObserverTest {
         assertThatThrownBy(() -> observer.watchBatch(URI.create("https://portal.example.test"), badAuth, List.of(new BatchWatchTarget(OP_ID, null, 0L)), 0L))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageNotContaining("SECRET_OBS_TOKEN_42");
+
+        // Extra headers provider returning restricted JDK header name or CRLF-injected secret is rejected without echoing values
+        HttpOperationObserver restrictedHeaderObserver = new HttpOperationObserver(
+            client, JSON, origin -> Map.of("Connection", "close-secret-val")
+        );
+        assertThatThrownBy(() -> restrictedHeaderObserver.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessage("Invalid HTTP header: Connection")
+            .hasMessageNotContaining("close-secret-val");
+
+        HttpOperationObserver injectedHeaderObserver = new HttpOperationObserver(
+            client, JSON, origin -> Map.of("CF-Access-Client-Secret", "TOP_SECRET_CF_99\r\nX-Injected: 1")
+        );
+        assertThatThrownBy(() -> injectedHeaderObserver.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("CF-Access-Client-Secret")
+            .hasMessageNotContaining("TOP_SECRET_CF_99")
+            .hasMessageNotContaining("X-Injected");
     }
 
     @Test

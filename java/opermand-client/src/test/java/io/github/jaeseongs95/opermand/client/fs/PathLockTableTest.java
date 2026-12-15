@@ -1,0 +1,102 @@
+package io.github.jaeseongs95.opermand.client.fs;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.lang.ref.WeakReference;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
+
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+class PathLockTableTest {
+
+    @Test
+    @DisplayName("get rejects null keys and deduplicates identical canonical locks across concurrent threads")
+    void concurrentGetDeduplicatesIdenticalLockInstance(@TempDir Path tempDir) throws Exception {
+        PathLockTable table = new PathLockTable();
+        assertThatThrownBy(() -> table.get(null))
+            .isInstanceOf(NullPointerException.class);
+
+        int threads = 8;
+        ExecutorService pool = Executors.newFixedThreadPool(threads);
+        try {
+            List<ReentrantLock> retained = new ArrayList<>();
+            for (int round = 0; round < 40; round++) {
+                Path key = tempDir.resolve("contended-" + round + ".lock");
+                CyclicBarrier startGate = new CyclicBarrier(threads);
+                Set<ReentrantLock> observed = ConcurrentHashMap.newKeySet();
+                List<Callable<ReentrantLock>> tasks = new ArrayList<>(threads);
+                for (int t = 0; t < threads; t++) {
+                    tasks.add(() -> {
+                        startGate.await(5, TimeUnit.SECONDS);
+                        ReentrantLock lock = table.get(key);
+                        observed.add(lock);
+                        return lock;
+                    });
+                }
+                List<Future<ReentrantLock>> futures = pool.invokeAll(tasks);
+                ReentrantLock canonical = futures.getFirst().get(5, TimeUnit.SECONDS);
+                for (Future<ReentrantLock> f : futures) {
+                    assertThat(f.get(5, TimeUnit.SECONDS)).isSameAs(canonical);
+                }
+                assertThat(observed).hasSize(1);
+                retained.add(canonical);
+            }
+            assertThat(table.approximateSize()).isEqualTo(40);
+            assertThat(retained).hasSize(40);
+        } finally {
+            pool.shutdown();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+        }
+    }
+
+    @Test
+    @DisplayName("expunges collected weak lock entries and allocates a fresh usable lock on subsequent get")
+    void expungesCollectedLocksAndReplacesStaleEntry(@TempDir Path tempDir) {
+        PathLockTable table = new PathLockTable();
+        Path key = tempDir.resolve("ephemeral.lock");
+        WeakReference<ReentrantLock> weakRef = acquireWeakly(table, key);
+
+        boolean reclaimed = false;
+        for (int attempt = 0; attempt < 50; attempt++) {
+            System.gc();
+            if (weakRef.get() == null) {
+                reclaimed = true;
+                break;
+            }
+            byte[] pressure = new byte[256 * 1024];
+            assertThat(pressure.length).isPositive();
+        }
+
+        if (reclaimed) {
+            // Re-acquiring after referent collection must replace or recreate a live lock cleanly
+            ReentrantLock replacement = table.get(key);
+            assertThat(replacement).isNotNull();
+            assertThat(table.get(key)).isSameAs(replacement);
+            assertThat(table.approximateSize()).isEqualTo(1);
+        } else {
+            // Even if GC did not collect during the bounded window, the live lock remains canonical
+            ReentrantLock stillHeld = table.get(key);
+            assertThat(stillHeld).isNotNull();
+            assertThat(table.approximateSize()).isGreaterThanOrEqualTo(1);
+        }
+    }
+
+    private static WeakReference<ReentrantLock> acquireWeakly(PathLockTable table, Path key) {
+        ReentrantLock lock = table.get(key);
+        return new WeakReference<>(lock);
+    }
+}

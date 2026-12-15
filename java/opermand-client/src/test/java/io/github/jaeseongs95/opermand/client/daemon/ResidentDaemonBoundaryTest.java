@@ -129,6 +129,21 @@ class ResidentDaemonBoundaryTest {
             assertThat(calls.get()).isZero();
         }
 
+        // Single route with neither OPERMAND_DEVICE_TOKEN nor BRIDGE_DEVICE_TOKEN present skips polling cleanly.
+        Path absentTokDir = dir.resolve("absent-global-tok");
+        WatchRouteConfig absentTokCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("no-env-route", "https://noenv.example.test", null, null, null, List.of(), List.of())
+        ), null);
+        StandardEnvironment emptyEnv = envOf(Map.of());
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            absentTokDir, absentTokCfg, obs, route -> null,
+            new CompletionWaker(emptyEnv, JSON, noopRunner()), null, emptyEnv, FIXED_CLOCK, fs, exec, JSON
+        ).orElseThrow()) {
+            daemon.store().registerWatch("no-env-route", "codex", SESSION_ID, "5".repeat(48), null, "srv");
+            daemon.pollOnce(10L);
+            assertThat(calls.get()).isZero();
+        }
+
         // Single route with valid OPERMAND_DEVICE_TOKEN and resolver returning null falls back to default observer.
         Path fallbackDir = dir.resolve("null-resolver-fb");
         WatchRouteConfig singleCfg = new WatchRouteConfig(List.of(
@@ -532,6 +547,105 @@ class ResidentDaemonBoundaryTest {
         assertThat(ResidentDaemon.isExpired("not-a-timestamp", now, "w-bad")).isFalse();
         assertThat(ResidentDaemon.isExpired("2026-12-06T07:59:59Z", now, "w-past")).isTrue();
         assertThat(ResidentDaemon.isExpired("2026-12-06T08:00:01Z", now, "w-future")).isFalse();
+    }
+
+    @Test
+    @DisplayName("ResidentDaemon uses BRIDGE_DEVICE_TOKEN fallback, ignores malformed tokens, isolates per-route crashes, and survives transient watchLoop exceptions")
+    void legacyTokenFallbackInvalidTokenRejectionRouteIsolationAndWatchLoopBackoff(@TempDir Path dir) throws Exception {
+        SafeFilesystem fs = new SafeFilesystem();
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-resilience-");
+        exec.setVirtualThreads(true);
+
+        // 1. Legacy BRIDGE_DEVICE_TOKEN fallback + per-route crash isolation + malformed token rejection
+        Path stateDir1 = dir.resolve("fallback-and-isolation");
+        WatchRouteConfig multiCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("crashing-route", "https://crash.example.test", null, null, null, List.of(), List.of()),
+            new WatchRouteConfig.Route("healthy-route", "https://healthy.example.test", null, null, null, List.of(), List.of()),
+            new WatchRouteConfig.Route("bad-tok-route", "https://badtok.example.test", null, "BAD_ROUTE_TOK", null, List.of(), List.of())
+        ), null);
+        StandardEnvironment legacyEnv = envOf(Map.of(
+            "BRIDGE_DEVICE_TOKEN", "legacy-bridge-tok",
+            "BAD_ROUTE_TOK", "invalid token with space\r\n"
+        ));
+        java.util.concurrent.atomic.AtomicReference<String> capturedAuth = new java.util.concurrent.atomic.AtomicReference<>();
+        AtomicInteger badRouteCalls = new AtomicInteger();
+        OperationObserver routeAwareObserver = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI origin, String authHeader, List<BatchWatchTarget> targets, long waitMs) {
+                if ("crash.example.test".equals(origin.getHost())) {
+                    throw new IllegalStateException("Transient crash with Bearer SECRET_CRASH_TOKEN");
+                }
+                if ("badtok.example.test".equals(origin.getHost())) {
+                    badRouteCalls.incrementAndGet();
+                    return new BatchWatchResult(true, List.of(), false);
+                }
+                capturedAuth.set(authHeader);
+                String id = targets.getFirst().id();
+                return new BatchWatchResult(true, List.of(
+                    new BatchWatchItemResult(
+                        id, null, BatchWatchItemStatus.CHANGED, 2L,
+                        new ObservedOperation(id, null, "srv-ok", "COMPLETED", false, null, 0, false)
+                    )
+                ), false);
+            }
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir1, multiCfg, routeAwareObserver, new CompletionWaker(legacyEnv, JSON, noopRunner()),
+            null, legacyEnv, FIXED_CLOCK, fs, exec, JSON
+        ).orElseThrow()) {
+            daemon.store().registerWatch("crashing-route", "claude-code", SESSION_ID, "1".repeat(48), null, "srv-crash");
+            daemon.store().registerWatch("healthy-route", "claude-code", SESSION_ID, "2".repeat(48), null, "srv-ok");
+            daemon.store().registerWatch("bad-tok-route", "claude-code", SESSION_ID, "3".repeat(48), null, "srv-bad");
+
+            daemon.pollOnce(10L);
+            assertThat(capturedAuth.get()).isEqualTo("Bearer legacy-bridge-tok");
+            assertThat(badRouteCalls.get()).isZero();
+            assertThat(daemon.store().listPending("claude-code", SESSION_ID, 0L))
+                .extracting(DaemonStateStore.NoticeEntry::requestId)
+                .containsExactly("2".repeat(48));
+        }
+
+        // 2. Transient RuntimeException inside watchLoop iteration is caught, logged with sanitization, and daemon stays alive
+        Path stateDir2 = dir.resolve("watchloop-exception-state");
+        WatchRouteConfig singleCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "PROD_TOK", null, List.of(), List.of())
+        ), null);
+        StandardEnvironment prodEnv = envOf(Map.of("PROD_TOK", "tok-prod"));
+        CountDownLatch loopThrew = new CountDownLatch(1);
+        AtomicInteger clockReads = new AtomicInteger();
+        Clock flakyClock = new Clock() {
+            @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override
+            public Instant instant() {
+                // First instant() read happens in watchLoop -> drainPendingCodexWakes -> claimNextWake
+                if (clockReads.incrementAndGet() == 1) {
+                    loopThrew.countDown();
+                    throw new IllegalStateException("Simulated watchLoop failure with Bearer SECRET_LOOP_TOK");
+                }
+                return Instant.parse("2026-12-06T09:00:00Z");
+            }
+        };
+        OperationObserver idleObs = new OperationObserver() {
+            @Override public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
+                return new BatchWatchResult(true, List.of(), false);
+            }
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir2, singleCfg, idleObs, new CompletionWaker(prodEnv, JSON, noopRunner()),
+            null, prodEnv, flakyClock, fs, exec, JSON
+        ).orElseThrow()) {
+            assertThat(loopThrew.await(3, TimeUnit.SECONDS)).isTrue();
+            assertThat(daemon.store().activeWatches()).isEmpty();
+            DaemonIpcClient ipc = new DaemonIpcClient(stateDir2, JSON, fs);
+            JsonNode status = ipc.send("status", Map.of()).orElseThrow();
+            assertThat(status.path("ok").asBoolean()).isTrue();
+        }
     }
 
     private static StandardEnvironment envOf(Map<String, Object> props) {

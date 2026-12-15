@@ -383,6 +383,43 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         assertThatThrownBy(() -> new AttachmentKeyring(dir.resolve("CON"),
             TestStorage.rules(), new SecureRandom(), CLOCK))
             .isInstanceOf(UnsafeStorageException.class);
+
+        // 4. First-time creation recovers deterministically when another process creates the file before CREATE_NEW move completes
+        Path raceKeyFile = dir.resolve("create-race").resolve("attachment.keys");
+        AttachmentKeyring externalWinner = new AttachmentKeyring(raceKeyFile, TestStorage.rules(), new SecureRandom(), CLOCK);
+        java.util.concurrent.atomic.AtomicReference<String> winnerId = new java.util.concurrent.atomic.AtomicReference<>();
+        io.github.jaeseongs95.opermand.store.storage.PrivateFileVault racingVault =
+            new io.github.jaeseongs95.opermand.store.storage.PrivateFileVault(
+                TestStorage.rules(),
+                (src, dst, opts) -> {
+                    // Simulate another process creating the keyring right before our CREATE_NEW move executes
+                    String keyId = "k-external-winner";
+                    String b64 = Base64.getEncoder().encodeToString(new byte[32]);
+                    String content = "# PAT1-KEYRING v1\n" + keyId + " ACTIVE " + T0 + " " + b64 + "\n";
+                    new io.github.jaeseongs95.opermand.store.storage.PrivateFileVault(TestStorage.rules())
+                        .createNewOwnerOnly(dst, content.getBytes(StandardCharsets.UTF_8));
+                    winnerId.set(keyId);
+                    Files.move(src, dst, opts);
+                },
+                p -> { },
+                ms -> { });
+        AttachmentKeyring loserRing = new AttachmentKeyring(raceKeyFile, TestStorage.rules(), racingVault, new SecureRandom(), CLOCK);
+        AttachmentKeyring.KeyEntry loadedAfterRace = loserRing.activeKey();
+        assertThat(loadedAfterRace.keyId()).isEqualTo(winnerId.get());
+        assertThat(externalWinner.activeKey().keyId()).isEqualTo(winnerId.get());
+
+        // 5. IOException during parent directory link inspection in validateKeyFileChain is wrapped in UncheckedIOException
+        io.github.jaeseongs95.opermand.store.storage.PrivateFileVault inspectFailVault =
+            Mockito.mock(io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.class);
+        Mockito.doThrow(new IOException("simulated parent inspect failure"))
+            .when(inspectFailVault).requireDirectoryNonLink(Mockito.any());
+        AttachmentKeyring inspectFailRing = new AttachmentKeyring(
+            dir.resolve("inspect-fail").resolve("attachment.keys"),
+            TestStorage.rules(), inspectFailVault, new SecureRandom(), CLOCK);
+        assertThatThrownBy(inspectFailRing::activeKey)
+            .isInstanceOf(UncheckedIOException.class)
+            .hasMessageContaining("Failed to inspect attachment keyring path")
+            .hasCauseInstanceOf(IOException.class);
     }
 
     @Test

@@ -10,14 +10,17 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataRetrievalFailureException;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
+import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 
@@ -75,6 +78,40 @@ class AdminExceptionHandlerTest {
         assertThat(body).doesNotContain("secret-sql-details");
     }
 
+    @Test
+    @DisplayName("JsonNodeException from out-of-range JSON values translates to 400 INVALID_OPERATION_INPUT ProblemDetail")
+    void translatesJsonNodeExceptionToInvalidOperationInput() throws Exception {
+        String body = mockMvc.perform(get("/probe/json-overflow"))
+            .andExpect(status().isBadRequest())
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(jsonPath("$.type").value("urn:opermand:error:INVALID_OPERATION_INPUT"))
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"))
+            .andExpect(jsonPath("$.retryable").value(false))
+            .andExpect(jsonPath("$.executionAttempted").value(false))
+            .andReturn().getResponse().getContentAsString();
+        assertThat(body).doesNotContain("99999999999999999999");
+    }
+
+    @Test
+    @DisplayName("AdminApiException translates status, code, optional detail, retryable, and executionAttempted")
+    void translatesAdminApiExceptionWithAndWithoutDetail() throws Exception {
+        mockMvc.perform(get("/probe/admin-api-detail"))
+            .andExpect(status().isBadRequest())
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(jsonPath("$.type").value("urn:opermand:error:INVALID_OPERATION_INPUT"))
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"))
+            .andExpect(jsonPath("$.detail").value("Field value out of range"))
+            .andExpect(jsonPath("$.retryable").value(false))
+            .andExpect(jsonPath("$.executionAttempted").value(false));
+
+        mockMvc.perform(get("/probe/admin-api-no-detail"))
+            .andExpect(status().isForbidden())
+            .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_PROBLEM_JSON))
+            .andExpect(jsonPath("$.type").value("urn:opermand:error:OWNER_REAUTH_REQUIRED"))
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"))
+            .andExpect(jsonPath("$.detail").doesNotExist());
+    }
+
     @RestController
     static final class FailingProbeController {
 
@@ -91,6 +128,27 @@ class AdminExceptionHandlerTest {
         @GetMapping("/probe/db-fail")
         String dbFail() {
             throw new DataRetrievalFailureException("secret-sql-details");
+        }
+
+        @GetMapping("/probe/json-overflow")
+        String jsonOverflow() {
+            return Integer.toString(JsonMapper.shared().readTree("{\"n\":99999999999999999999}").get("n").intValue());
+        }
+
+        @GetMapping("/probe/admin-api-detail")
+        String adminApiDetail() {
+            throw new AdminApiException(
+                HttpStatus.BAD_REQUEST,
+                "INVALID_OPERATION_INPUT",
+                "Field value out of range",
+                false,
+                ExecutionAttempt.NOT_ATTEMPTED
+            );
+        }
+
+        @GetMapping("/probe/admin-api-no-detail")
+        String adminApiNoDetail() {
+            throw new AdminApiException(HttpStatus.FORBIDDEN, "OWNER_REAUTH_REQUIRED", "   ");
         }
     }
 }

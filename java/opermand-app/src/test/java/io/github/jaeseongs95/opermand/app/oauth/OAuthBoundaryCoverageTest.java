@@ -1256,6 +1256,137 @@ class OAuthBoundaryCoverageTest {
         assertThat(stubRepo.invalidateUnconsumedAuthCodesByClient(longCid, T0)).isZero();
     }
 
+    @Test
+    void oauthKeyBootstrapServiceHandlesNullKeyDirInsertCleanupFailuresAndKeyMismatchValidation() throws Exception {
+        PlatformTransactionManager tx = noopTxManager();
+        KeyPair kp1 = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        KeyPair kp2 = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
+        OAuthKeyId activeId = new OAuthKeyId("ok_boot_active");
+        OAuthKeyId retiredId = new OAuthKeyId("ok_boot_retired");
+        OAuthKeyId missingVerifyId = new OAuthKeyId("ok_boot_verify_missing");
+        LoadedSigningKey loadedActive = toLoadedKey(activeId, kp1);
+        LoadedSigningKey loadedMismatched = toLoadedKey(activeId, kp2);
+
+        // 1. reloadAndPublishKeyRing returns cleanly without touching repo/store when keyDirectory is null
+        OAuthServerSettings nullDirSettings = new OAuthServerSettings(
+            new OAuthServerSettings.Snapshot(false, false, false, "", "", ""), null, false
+        );
+        OAuthServerSettings.KeyRingHolder holder = new OAuthServerSettings.KeyRingHolder();
+        holder.publish(new OAuthKeyRingSnapshot(loadedActive, Map.of(activeId.value(), loadedActive)));
+        OAuthSigningKeyStore throwingStore = new OAuthSigningKeyStore() {
+            @Override public void ensureSafeDirectory(Path directory) { throw new AssertionError("should not be called"); }
+            @Override public Map<String, LoadedSigningKey> loadAllKeys(Path directory) { throw new AssertionError("should not be called"); }
+            @Override public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId keyId) { throw new AssertionError("should not be called"); }
+            @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId keyId) { throw new AssertionError("should not be called"); }
+        };
+        OAuthKeyBootstrapService nullDirBootstrap = new OAuthKeyBootstrapService(
+            nullDirSettings, throwingStore, new StubOAuthRepo(), holder, tx, FIXED_CLOCK, new SecureRandom()
+        );
+        nullDirBootstrap.reloadAndPublishKeyRing();
+        assertThat(holder.current().activeKey()).contains(loadedActive);
+
+        // ensureKeyRing short-circuits when an active key is already present
+        nullDirBootstrap.ensureKeyRing();
+        assertThat(holder.current().activeKey()).contains(loadedActive);
+
+        // 2. reloadAndPublishKeyRing tolerates null DB list by publishing empty snapshot
+        OAuthServerSettings enabledSettings = new OAuthServerSettings(
+            true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
+            "https://mcp.example/mcp", Path.of("/tmp/oauth-boot-keys")
+        );
+        OAuthServerSettings.KeyRingHolder nullListHolder = new OAuthServerSettings.KeyRingHolder();
+        OAuthRepository nullListRepo = new StubOAuthRepo() {
+            @Override public List<SigningKeyRow> listSigningKeys() { return null; }
+        };
+        OAuthSigningKeyStore emptyDiskStore = new OAuthSigningKeyStore() {
+            @Override public void ensureSafeDirectory(Path directory) {}
+            @Override public Map<String, LoadedSigningKey> loadAllKeys(Path directory) { return Map.of(); }
+            @Override public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId keyId) { return toLoadedKeyQuietly(keyId); }
+            @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId keyId) {}
+        };
+        new OAuthKeyBootstrapService(enabledSettings, emptyDiskStore, nullListRepo, nullListHolder, tx, FIXED_CLOCK, new SecureRandom())
+            .reloadAndPublishKeyRing();
+        assertThat(nullListHolder.current().activeKey()).isEmpty();
+
+        // 3. Active DB key missing from disk fails closed with IllegalStateException
+        OAuthRepository missingDiskActiveRepo = new StubOAuthRepo() {
+            @Override public List<SigningKeyRow> listSigningKeys() {
+                return List.of(new SigningKeyRow(activeId, loadedActive.rawPublicKeyBase64Url(), OAuthKeyState.ACTIVE, T0, null, null));
+            }
+        };
+        OAuthKeyBootstrapService missingDiskBootstrap = new OAuthKeyBootstrapService(
+            enabledSettings, emptyDiskStore, missingDiskActiveRepo, new OAuthServerSettings.KeyRingHolder(), tx, FIXED_CLOCK, new SecureRandom()
+        );
+        assertThatThrownBy(missingDiskBootstrap::ensureKeyRing)
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("missing from key directory");
+
+        // 4. DB/disk public key mismatch fails closed; RETIRED and missing VERIFY_ONLY rows are skipped
+        OAuthRepository mismatchRepo = new StubOAuthRepo() {
+            @Override public List<SigningKeyRow> listSigningKeys() {
+                return List.of(
+                    new SigningKeyRow(retiredId, loadedActive.rawPublicKeyBase64Url(), OAuthKeyState.RETIRED, T0, T0, T0),
+                    new SigningKeyRow(missingVerifyId, loadedActive.rawPublicKeyBase64Url(), OAuthKeyState.VERIFY_ONLY, T0, T0, null),
+                    new SigningKeyRow(activeId, loadedActive.rawPublicKeyBase64Url(), OAuthKeyState.ACTIVE, T0, null, null)
+                );
+            }
+        };
+        OAuthSigningKeyStore mismatchDiskStore = new OAuthSigningKeyStore() {
+            @Override public void ensureSafeDirectory(Path directory) {}
+            @Override public Map<String, LoadedSigningKey> loadAllKeys(Path directory) { return Map.of(activeId.value(), loadedMismatched); }
+            @Override public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId keyId) { throw new AssertionError(); }
+            @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId keyId) {}
+        };
+        assertThatThrownBy(() -> new OAuthKeyBootstrapService(
+            enabledSettings, mismatchDiskStore, mismatchRepo, new OAuthServerSettings.KeyRingHolder(), tx, FIXED_CLOCK, new SecureRandom()
+        ).ensureKeyRing())
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Public key mismatch");
+
+        // 5. DB insert failure cleans up newly generated key file AND preserves primary DB exception if cleanup throws UncheckedIOException or UnsafeStorageException
+        OAuthRepository failingInsertRepo = new StubOAuthRepo() {
+            @Override public List<SigningKeyRow> listSigningKeys() { return List.of(); }
+            @Override public void insertSigningKey(SigningKeyRow row) {
+                throw new IllegalStateException("simulated db insert failure");
+            }
+        };
+        for (RuntimeException cleanupError : java.util.Arrays.asList(
+            null,
+            new UncheckedIOException(new IOException("cleanup io failure")),
+            new UnsafeStorageException("/tmp/oauth-boot-keys", "cleanup unsafe storage")
+        )) {
+            AtomicInteger deleteCalls = new AtomicInteger();
+            OAuthSigningKeyStore cleanupStore = new OAuthSigningKeyStore() {
+                @Override public void ensureSafeDirectory(Path directory) {}
+                @Override public Map<String, LoadedSigningKey> loadAllKeys(Path directory) { return Map.of(); }
+                @Override public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId keyId) {
+                    return toLoadedKeyQuietly(keyId);
+                }
+                @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId keyId) {
+                    deleteCalls.incrementAndGet();
+                    if (cleanupError != null) {
+                        throw cleanupError;
+                    }
+                }
+            };
+            OAuthKeyBootstrapService failingBootstrap = new OAuthKeyBootstrapService(
+                enabledSettings, cleanupStore, failingInsertRepo, new OAuthServerSettings.KeyRingHolder(), tx, FIXED_CLOCK, new SecureRandom()
+            );
+            assertThatThrownBy(failingBootstrap::ensureKeyRing)
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("simulated db insert failure");
+            assertThat(deleteCalls.get()).isEqualTo(1);
+        }
+    }
+
+    private static LoadedSigningKey toLoadedKeyQuietly(OAuthKeyId id) {
+        try {
+            return toLoadedKey(id, KeyPairGenerator.getInstance("Ed25519").generateKeyPair());
+        } catch (Exception ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
     private static class StubOAuthRepo implements OAuthRepository {
         private final Map<OAuthClientId, ClientRow> clients = new ConcurrentHashMap<>();
 

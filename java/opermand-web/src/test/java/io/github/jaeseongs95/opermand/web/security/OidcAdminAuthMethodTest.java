@@ -9,11 +9,15 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
+import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
 import java.security.KeyPair;
 import java.security.KeyPairGenerator;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.security.interfaces.RSAPrivateKey;
 import java.security.interfaces.RSAPublicKey;
 import java.time.Clock;
@@ -21,6 +25,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicReference;
@@ -35,8 +40,10 @@ import com.nimbusds.jwt.JWTClaimsSet;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
 import jakarta.servlet.Filter;
+import jakarta.servlet.http.Cookie;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.jackson.autoconfigure.JacksonAutoConfiguration;
@@ -67,6 +74,10 @@ import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -74,6 +85,12 @@ import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenStore;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRepository;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthRuntimePolicy;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerRuntime;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthUriPolicy;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.domain.device.DeviceToken;
 import io.github.jaeseongs95.opermand.domain.device.DeviceTokenId;
@@ -701,6 +718,109 @@ class OidcAdminAuthMethodTest {
         assertThat(OidcAdminAuthMethod.resolveMatchingChallengeIssuedAt(new OidcAdminAuthMethod.StepUpChallenge("s1", now), null)).isNull();
         assertThat(OidcAdminAuthMethod.resolveMatchingChallengeIssuedAt(new OidcAdminAuthMethod.StepUpChallenge("s1", now), "s2")).isNull();
         assertThat(OidcAdminAuthMethod.resolveMatchingChallengeIssuedAt(new OidcAdminAuthMethod.StepUpChallenge("s1", now), "s1")).isEqualTo(now);
+    }
+
+    @Test
+    @DisplayName("redirects OIDC login success to /oauth only when a valid host-prefixed pending handoff cookie exists")
+    void redirectsOidcSuccessToOauthOnlyWhenValidPendingHandoffCookieExists(@TempDir Path tempDir) throws Exception {
+        RSAKey rsaKey = generateRsaKey("test-kid-handoff");
+        String jwksJson = new JWKSet(rsaKey.toPublicJWK()).toString();
+        AtomicReference<String> issuerHolder = new AtomicReference<>();
+        AtomicReference<String> subjectHolder = new AtomicReference<>(OWNER_SUB);
+        AtomicReference<String> nonceHolder = new AtomicReference<>();
+
+        String validHandoffToken = "pending-handoff-token-value";
+        String expectedHash = HexFormat.of().formatHex(
+            MessageDigest.getInstance("SHA-256").digest(validHandoffToken.getBytes(StandardCharsets.UTF_8))
+        );
+        OAuthRepository stubOAuthRepo = (OAuthRepository) Proxy.newProxyInstance(
+            OAuthRepository.class.getClassLoader(),
+            new Class<?>[] {OAuthRepository.class},
+            (proxy, method, args) -> {
+                if ("existsUnconsumedHandoff".equals(method.getName())) {
+                    return expectedHash.equals(args[0]);
+                }
+                throw new UnsupportedOperationException(method.getName());
+            }
+        );
+        OAuthServerSettings oauthSettings = new OAuthServerSettings(
+            true,
+            true,
+            "https://mcp.opermand.test/mcp",
+            "https://admin.opermand.test/oauth/authorize",
+            "https://mcp.opermand.test/mcp",
+            tempDir.resolve("keys")
+        );
+        OAuthServerRuntime oauthRuntime = new OAuthServerRuntime(
+            oauthSettings,
+            new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults()),
+            new OAuthServerSettings.KeyRingHolder(),
+            new OAuthUriPolicy(),
+            Clock.systemUTC(),
+            new SecureRandom()
+        );
+        PlatformTransactionManager noopTx = new PlatformTransactionManager() {
+            @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+            @Override public void commit(TransactionStatus status) {}
+            @Override public void rollback(TransactionStatus status) {}
+        };
+        OAuthConsentService consentService = new OAuthConsentService(oauthRuntime, stubOAuthRepo, event -> {}, noopTx);
+
+        HttpServer idpServer = startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder);
+        try {
+            String baseUrl = "http://127.0.0.1:" + idpServer.getAddress().getPort();
+            issuerHolder.set(baseUrl);
+
+            try (AnnotationConfigWebApplicationContext ctx = new AnnotationConfigWebApplicationContext()) {
+                ctx.setServletContext(new MockServletContext());
+                ctx.addBeanFactoryPostProcessor(bf -> {
+                    bf.registerSingleton("idpBaseUrl", baseUrl);
+                    bf.registerSingleton("recordingStreakLog", new RecordingStreakLog());
+                    bf.registerSingleton("oauthConsentService", consentService);
+                });
+                ctx.register(OidcIntegrationConfig.class);
+                ctx.refresh();
+
+                MockMvc mvc = MockMvcBuilders.webAppContextSetup(ctx)
+                    .addFilters(ctx.getBean("springSecurityFilterChain", Filter.class))
+                    .build();
+
+                // 1. Valid __Host- handoff cookie for an active pending consent -> redirects to /oauth
+                StartSession pendingStart = startOidcFlow(mvc, nonceHolder);
+                mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .session(pendingStart.session())
+                        .cookie(new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, validHandoffToken))
+                        .param("code", "code-with-handoff")
+                        .param("state", pendingStart.state()))
+                    .andExpect(status().isFound())
+                    .andExpect(header().string(HttpHeaders.LOCATION, "/oauth"));
+
+                // 2. Unknown __Host- handoff cookie value -> falls back to /
+                StartSession unknownStart = startOidcFlow(mvc, nonceHolder);
+                mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .session(unknownStart.session())
+                        .cookie(new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "unrecognized-token"))
+                        .param("code", "code-unknown-handoff")
+                        .param("state", unknownStart.state()))
+                    .andExpect(status().isFound())
+                    .andExpect(header().string(HttpHeaders.LOCATION, "/"));
+
+                // 3. Insecure loopback cookie name on HTTPS adminOrigin is ignored -> redirects to /
+                StartSession loopbackCookieStart = startOidcFlow(mvc, nonceHolder);
+                mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
+                        .session(loopbackCookieStart.session())
+                        .cookie(new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, validHandoffToken))
+                        .param("code", "code-loopback-cookie")
+                        .param("state", loopbackCookieStart.state()))
+                    .andExpect(status().isFound())
+                    .andExpect(header().string(HttpHeaders.LOCATION, "/"));
+            }
+        } finally {
+            idpServer.stop(0);
+        }
     }
 
     private static RSAKey generateRsaKey(String kid) throws Exception {

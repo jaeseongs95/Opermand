@@ -243,6 +243,61 @@ class SqlBuilderTest {
         }
     }
 
+    @Test
+    @DisplayName("each of the seven products renders current-schema index, column, and constraint existence queries with two bound parameters")
+    void rendersIndexColumnAndConstraintExistsQueriesForAllSevenProducts() {
+        assertThat(SqlBuilder.generateIndexExistsQuery(SqlBuilder.Database.ORACLE))
+            .isEqualTo("SELECT COUNT(*) FROM user_indexes WHERE LOWER(table_name) = ? AND LOWER(index_name) = ?");
+        assertThat(SqlBuilder.generateIndexExistsQuery(SqlBuilder.Database.DB2))
+            .isEqualTo("SELECT COUNT(*) FROM syscat.indexes WHERE tabschema = CURRENT SCHEMA AND LOWER(tabname) = ? AND LOWER(indname) = ?");
+        assertThat(SqlBuilder.generateIndexExistsQuery(SqlBuilder.Database.H2))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.indexes WHERE table_schema = CURRENT_SCHEMA AND LOWER(table_name) = ? AND LOWER(index_name) = ?");
+        assertThat(SqlBuilder.generateIndexExistsQuery(SqlBuilder.Database.POSTGRESQL))
+            .isEqualTo("SELECT COUNT(*) FROM pg_indexes WHERE schemaname = CURRENT_SCHEMA() AND LOWER(tablename) = ? AND LOWER(indexname) = ?");
+        assertThat(SqlBuilder.generateIndexExistsQuery(SqlBuilder.Database.MARIADB))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND LOWER(table_name) = ? AND LOWER(index_name) = ?");
+        assertThat(SqlBuilder.generateIndexExistsQuery(SqlBuilder.Database.MYSQL))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.statistics WHERE table_schema = DATABASE() AND LOWER(table_name) = ? AND LOWER(index_name) = ?");
+        assertThat(SqlBuilder.generateIndexExistsQuery(SqlBuilder.Database.SQLSERVER))
+            .isEqualTo("SELECT COUNT(*) FROM sys.indexes i JOIN sys.tables t ON t.object_id = i.object_id WHERE t.schema_id = SCHEMA_ID() AND LOWER(t.name) = ? AND LOWER(i.name) = ?");
+
+        assertThat(SqlBuilder.generateColumnExistsQuery(SqlBuilder.Database.ORACLE))
+            .isEqualTo("SELECT COUNT(*) FROM user_tab_columns WHERE LOWER(table_name) = ? AND LOWER(column_name) = ?");
+        assertThat(SqlBuilder.generateColumnExistsQuery(SqlBuilder.Database.DB2))
+            .isEqualTo("SELECT COUNT(*) FROM syscat.columns WHERE tabschema = CURRENT SCHEMA AND LOWER(tabname) = ? AND LOWER(colname) = ?");
+        assertThat(SqlBuilder.generateColumnExistsQuery(SqlBuilder.Database.H2))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = CURRENT_SCHEMA AND LOWER(table_name) = ? AND LOWER(column_name) = ?");
+        assertThat(SqlBuilder.generateColumnExistsQuery(SqlBuilder.Database.POSTGRESQL))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = CURRENT_SCHEMA() AND LOWER(table_name) = ? AND LOWER(column_name) = ?");
+        assertThat(SqlBuilder.generateColumnExistsQuery(SqlBuilder.Database.MARIADB))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND LOWER(table_name) = ? AND LOWER(column_name) = ?");
+        assertThat(SqlBuilder.generateColumnExistsQuery(SqlBuilder.Database.MYSQL))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND LOWER(table_name) = ? AND LOWER(column_name) = ?");
+        assertThat(SqlBuilder.generateColumnExistsQuery(SqlBuilder.Database.SQLSERVER))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = SCHEMA_NAME() AND LOWER(table_name) = ? AND LOWER(column_name) = ?");
+
+        assertThat(SqlBuilder.generateConstraintExistsQuery(SqlBuilder.Database.ORACLE))
+            .isEqualTo("SELECT COUNT(*) FROM user_constraints WHERE LOWER(table_name) = ? AND LOWER(constraint_name) = ?");
+        assertThat(SqlBuilder.generateConstraintExistsQuery(SqlBuilder.Database.DB2))
+            .isEqualTo("SELECT COUNT(*) FROM syscat.tabconst WHERE tabschema = CURRENT SCHEMA AND LOWER(tabname) = ? AND LOWER(constname) = ?");
+        assertThat(SqlBuilder.generateConstraintExistsQuery(SqlBuilder.Database.H2))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = CURRENT_SCHEMA AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?");
+        assertThat(SqlBuilder.generateConstraintExistsQuery(SqlBuilder.Database.POSTGRESQL))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = CURRENT_SCHEMA() AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?");
+        assertThat(SqlBuilder.generateConstraintExistsQuery(SqlBuilder.Database.MARIADB))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?");
+        assertThat(SqlBuilder.generateConstraintExistsQuery(SqlBuilder.Database.MYSQL))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?");
+        assertThat(SqlBuilder.generateConstraintExistsQuery(SqlBuilder.Database.SQLSERVER))
+            .isEqualTo("SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = SCHEMA_NAME() AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?");
+
+        for (SqlBuilder.Database db : SqlBuilder.Database.values()) {
+            assertThat(SqlBuilder.generateIndexExistsQuery(db).chars().filter(c -> c == '?').count()).as("index " + db).isEqualTo(2);
+            assertThat(SqlBuilder.generateColumnExistsQuery(db).chars().filter(c -> c == '?').count()).as("column " + db).isEqualTo(2);
+            assertThat(SqlBuilder.generateConstraintExistsQuery(db).chars().filter(c -> c == '?').count()).as("constraint " + db).isEqualTo(2);
+        }
+    }
+
     /** The builder the application has: the bean of the context, over the context's one DataSource (a pool of an in-memory H2), as the product wires it. */
     private SqlBuilder h2Builder() {
         return context.getBean(SqlBuilder.class);

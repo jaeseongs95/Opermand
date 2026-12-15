@@ -891,7 +891,7 @@ class EnvironmentFileEditorTest {
             assertThat(backups).contains(pinnedBackup);
         }
 
-        // persistControl must reject disallowed control characters in URL fields
+        // persistControl must reject disallowed control characters and oversized values in URL fields
         var badControl = new io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings.Snapshot(
             true,
             false,
@@ -903,5 +903,148 @@ class EnvironmentFileEditorTest {
         assertThatThrownBy(() -> editor.persistControl(badControl))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("cannot be stored");
+
+        var oversizedControl = new io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings.Snapshot(
+            true,
+            false,
+            false,
+            "https://mcp.example/" + "a".repeat(8200),
+            "https://admin.example/oauth/authorize",
+            ""
+        );
+        assertThatThrownBy(() -> editor.persistControl(oversizedControl))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("cannot be stored");
+    }
+
+    @Test
+    @DisplayName("Backup pruning ignores non-backup files and directories, parses legacy names, tolerates external or corrupt pending markers, and never fails a committed save")
+    void backupPruningHandlesNonMatchingEntriesLegacyNamesCorruptMarkersAndCleanupFailures(@TempDir Path root) throws IOException {
+        Path envFile = root.resolve("opermand.env");
+        Path backupDir = root.resolve("env-backups");
+        Path dataDir = root.resolve("guard-data");
+        writePrivateEnvFile(envFile, "BRIDGE_DISPLAY_NAME=Initial\n");
+        PRIVATE_STORAGES.createFolder(backupDir);
+
+        // Non-matching entries and a directory matching backup-*.env must remain untouched during pruning
+        Path nonMatchingPrefix = Files.writeString(backupDir.resolve("notes.txt"), "keep-notes", StandardCharsets.UTF_8);
+        Path nonMatchingSuffix = Files.writeString(backupDir.resolve("backup-readme.txt"), "keep-readme", StandardCharsets.UTF_8);
+        Path dirEntry = Files.createDirectories(backupDir.resolve("backup-9999999999999-dir.env"));
+
+        // Legacy and malformed backup-*.env filenames must sort deterministically and be pruned without error
+        List<Path> legacyBackups = List.of(
+            Files.writeString(backupDir.resolve("backup-notanumber-abcdef123456.env"), "legacy1", StandardCharsets.UTF_8),
+            Files.writeString(backupDir.resolve("backup--abcdef123456.env"), "legacy2", StandardCharsets.UTF_8),
+            Files.writeString(backupDir.resolve("backup-nodash.env"), "legacy3", StandardCharsets.UTF_8),
+            Files.writeString(backupDir.resolve("backup-1700000000000-abcdef-.env"), "legacy4", StandardCharsets.UTF_8),
+            Files.writeString(backupDir.resolve("backup-1700000000000-abcdef-badnum.env"), "legacy5", StandardCharsets.UTF_8),
+            Files.writeString(backupDir.resolve("backup-1700000000000-abcdef-2.env"), "legacy6", StandardCharsets.UTF_8)
+        );
+
+        // 1. Pre-existing pending marker pointing to a backup outside backupDir is not counted against backupDir retention
+        StartupFailureGuard externalGuard = new StartupFailureGuard(dataDir);
+        Path externalBackup = Files.writeString(root.resolve("external-backup.env"), "BRIDGE_DISPLAY_NAME=Ext\n", StandardCharsets.UTF_8);
+        externalGuard.writePending(envFile, externalBackup);
+        EnvironmentFileEditor editor = newEditor(envFile, backupDir, externalGuard);
+
+        // Hold the deterministically oldest legacy backup open during save so delete failure is exercised on platforms with mandatory locks
+        Path oldestLegacy = legacyBackups.get(1);
+        Files.setLastModifiedTime(oldestLegacy, java.nio.file.attribute.FileTime.from(Instant.parse("2020-01-01T00:00:00Z")));
+        try (FileChannel openOldest = FileChannel.open(oldestLegacy, StandardOpenOption.READ)) {
+            assertThat(openOldest.isOpen()).isTrue();
+            String rev = editor.get().revision();
+            var saved = editor.save(
+                "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Pruned-1\"}}"
+            );
+            assertThat(saved.saved()).isTrue();
+        }
+
+        assertThat(nonMatchingPrefix).isRegularFile();
+        assertThat(nonMatchingSuffix).isRegularFile();
+        assertThat(dirEntry).isDirectory();
+        assertThat(Files.exists(backupDir.resolve("backup-1700000000000-abcdef-2.env"))).isTrue();
+
+        // 2. Corrupted pending marker (pendingBackupPath empty) still allows save and backup pruning to proceed cleanly
+        Files.writeString(externalGuard.markerPath(), "corrupted-marker-without-fields\n", StandardCharsets.UTF_8);
+        String rev2 = editor.get().revision();
+        assertThat(editor.save(
+            "{\"expectedRevision\":\"" + rev2 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Pruned-2\"}}"
+        ).saved()).isTrue();
+
+        // 3. Best-effort pruning failure after atomic env replacement must not fail the already-committed save
+        Path vanishBackupDir = root.resolve("vanish-backups");
+        Path vanishEnvFile = root.resolve("vanish.env");
+        writePrivateEnvFile(vanishEnvFile, "BRIDGE_DISPLAY_NAME=BeforeVanish\n");
+        StartupFailureGuard vanishGuard = new StartupFailureGuard(root.resolve("vanish-guard"));
+        EnvironmentFileEditor vanishEditor = newEditorWithReplacer(
+            vanishEnvFile,
+            vanishBackupDir,
+            vanishGuard,
+            (src, dst) -> {
+                Files.move(src, dst, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                try (var stream = Files.list(vanishBackupDir)) {
+                    for (Path entry : stream.toList()) {
+                        Files.deleteIfExists(entry);
+                    }
+                }
+                Files.deleteIfExists(vanishBackupDir);
+                Files.writeString(vanishBackupDir, "not-a-directory", StandardCharsets.UTF_8);
+            }
+        );
+        String vanishRev = vanishEditor.get().revision();
+        assertThat(vanishEditor.save(
+            "{\"expectedRevision\":\"" + vanishRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"AfterVanish\"}}"
+        ).saved()).isTrue();
+        assertThat(Files.readString(vanishEnvFile, StandardCharsets.UTF_8)).contains("BRIDGE_DISPLAY_NAME=AfterVanish");
+    }
+
+    @Test
+    @DisplayName("Cross-field session timeout validation skips pairing when either session idle or max default is absent or empty")
+    void sessionTimeoutCombinationSkipsWhenIdleOrMaxIsAbsentOrEmpty(@TempDir Path root) throws IOException {
+        SettingsKeys base = SettingsKeys.loadDefault();
+        List<Map<String, String>> defaultVariants = List.of(
+            defaultsWithout(base.defaults(), "BRIDGE_ADMIN_SESSION_IDLE_SECONDS"),
+            defaultsWith(base.defaults(), "BRIDGE_ADMIN_SESSION_IDLE_SECONDS", ""),
+            defaultsWithout(base.defaults(), "BRIDGE_ADMIN_SESSION_MAX_SECONDS"),
+            defaultsWith(base.defaults(), "BRIDGE_ADMIN_SESSION_MAX_SECONDS", "")
+        );
+
+        for (int i = 0; i < defaultVariants.size(); i++) {
+            Path envFile = root.resolve("session-variant-" + i + ".env");
+            writePrivateEnvFile(envFile, "BRIDGE_DISPLAY_NAME=Init\n");
+            SettingsKeys customKeys = new SettingsKeys(
+                base.keyPrefix(),
+                base.adminAuthModes(),
+                base.allowedKeys(),
+                base.removedKeys(),
+                defaultVariants.get(i)
+            );
+            EnvironmentFileEditor editor = new EnvironmentFileEditor(
+                new EnvironmentFileEditor.StorageLocations(envFile, root.resolve("bak-" + i), customKeys, PRIVATE_STORAGES),
+                new EnvironmentFileEditor.LifecycleHooks(
+                    new StartupFailureGuard(root.resolve("guard-" + i)),
+                    reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                    CLOCK,
+                    MESSAGES
+                )
+            );
+            String rev = editor.get().revision();
+            var saved = editor.save(
+                "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Variant-" + i + "\"}}"
+            );
+            assertThat(saved.saved()).as("variant %d", i).isTrue();
+        }
+    }
+
+    private static Map<String, String> defaultsWithout(Map<String, String> original, String keyToRemove) {
+        Map<String, String> copy = new LinkedHashMap<>(original);
+        copy.remove(keyToRemove);
+        return copy;
+    }
+
+    private static Map<String, String> defaultsWith(Map<String, String> original, String key, String value) {
+        Map<String, String> copy = new LinkedHashMap<>(original);
+        copy.put(key, value);
+        return copy;
     }
 }

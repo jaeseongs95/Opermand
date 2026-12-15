@@ -250,13 +250,39 @@ class ImportRunnerUnitTest {
             AclFileAttributeView aclView = Files.getFileAttributeView(unreadable, AclFileAttributeView.class);
             List<AclEntry> original = aclView.getAcl();
             UserPrincipal owner = aclView.getOwner();
-            List<AclEntry> restricted = new ArrayList<>(original.size() + 1);
+            UserPrincipal currentUser = null;
+            try {
+                currentUser = unreadable.getFileSystem()
+                    .getUserPrincipalLookupService()
+                    .lookupPrincipalByName(System.getProperty("user.name"));
+            } catch (IOException ignored) {
+                currentUser = null;
+            }
+            List<AclEntry> restricted = new ArrayList<>();
             restricted.add(AclEntry.newBuilder()
                 .setType(AclEntryType.DENY)
                 .setPrincipal(owner)
                 .setPermissions(AclEntryPermission.LIST_DIRECTORY, AclEntryPermission.READ_DATA)
                 .build());
-            restricted.addAll(original);
+            if (currentUser != null && !currentUser.equals(owner)) {
+                restricted.add(AclEntry.newBuilder()
+                    .setType(AclEntryType.DENY)
+                    .setPrincipal(currentUser)
+                    .setPermissions(AclEntryPermission.LIST_DIRECTORY, AclEntryPermission.READ_DATA)
+                    .build());
+            }
+            restricted.add(AclEntry.newBuilder()
+                .setType(AclEntryType.ALLOW)
+                .setPrincipal(owner)
+                .setPermissions(AclEntryPermission.READ_ACL, AclEntryPermission.WRITE_ACL, AclEntryPermission.READ_ATTRIBUTES)
+                .build());
+            if (currentUser != null && !currentUser.equals(owner)) {
+                restricted.add(AclEntry.newBuilder()
+                    .setType(AclEntryType.ALLOW)
+                    .setPrincipal(currentUser)
+                    .setPermissions(AclEntryPermission.READ_ACL, AclEntryPermission.WRITE_ACL, AclEntryPermission.READ_ATTRIBUTES)
+                    .build());
+            }
             aclView.setAcl(restricted);
             try {
                 unreadableRunner.run(new DefaultApplicationArguments());

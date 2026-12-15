@@ -240,6 +240,54 @@ class ClientAutostartManagerTest {
         }
     }
 
+    @Test
+    @DisplayName("AutostartConfig rejects null arguments and control characters across executable, home, workdir, and arguments")
+    void autostartConfigRejectsNullArgsAndControlCharsInPaths(@TempDir Path tempDir) {
+        Path abs = tempDir.toAbsolutePath();
+
+        List<String> argsWithNull = new ArrayList<>();
+        argsWithNull.add("--ok");
+        argsWithNull.add(null);
+        assertThatThrownBy(() -> new AutostartConfig("good", abs, argsWithNull, abs, abs))
+            .isInstanceOf(NullPointerException.class);
+
+        assertThatThrownBy(() -> new AutostartConfig("good", abs, List.of("bad\u007Fdel"), abs, abs))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("control characters");
+        assertThatThrownBy(() -> new AutostartConfig("good", abs, List.of("bad\u0007bel"), abs, abs))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("control characters");
+
+        Path controlPath = absoluteSyntheticPath("/tmp/dir\nwith-newline");
+        Path delPath = absoluteSyntheticPath("/tmp/dir\u007Fwith-del");
+        assertThatThrownBy(() -> new AutostartConfig("good", controlPath, List.of(), abs, abs))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("executablePath")
+            .hasMessageContaining("control characters");
+        assertThatThrownBy(() -> new AutostartConfig("good", abs, List.of(), controlPath, abs))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("userHomeDir")
+            .hasMessageContaining("control characters");
+        assertThatThrownBy(() -> new AutostartConfig("good", abs, List.of(), abs, delPath))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("workingDirectory")
+            .hasMessageContaining("control characters");
+    }
+
+    private static Path absoluteSyntheticPath(String rawPath) {
+        return (Path) java.lang.reflect.Proxy.newProxyInstance(
+            Path.class.getClassLoader(),
+            new Class<?>[]{Path.class},
+            (proxy, method, args) -> switch (method.getName()) {
+                case "toString" -> rawPath;
+                case "isAbsolute" -> true;
+                case "getNameCount" -> 0;
+                case "getRoot" -> null;
+                default -> throw new AssertionError("Unexpected Path method: " + method.getName());
+            }
+        );
+    }
+
     private static final class RecordingRunner implements CommandRunner {
 
         private final List<List<String>> commands = new ArrayList<>();

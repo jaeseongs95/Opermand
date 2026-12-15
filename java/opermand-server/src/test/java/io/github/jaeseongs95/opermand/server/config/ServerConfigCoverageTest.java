@@ -471,9 +471,19 @@ class ServerConfigCoverageTest {
         assertThat(codec.formatValue(null)).isEmpty();
         assertThat(codec.formatValue("a;b")).isEqualTo("\"a;b\"");
         assertThat(codec.formatValue("a$b")).isEqualTo("\"a$b\"");
-        assertThat(codec.formatValue("a\rb\nc")).isEqualTo("\"a\\rb\\nc\"");
+        assertThat(codec.formatValue("a\tb\rc\nd")).isEqualTo("\"a\\tb\\rc\\nd\"");
 
         assertThat(codec.unquote("\"a\\rb\\nc\"", 1)).isEqualTo("a\rb\nc");
+        assertThat(codec.unquote("\"foo\"bar\"", 1, true)).isEqualTo("foo\"bar");
+        assertThat(codec.unquote("\"trailing-slash\\", 1, false)).isEqualTo("\"trailing-slash\\");
+        assertThat(codec.unquote("'", 1, false)).isEqualTo("'");
+        assertThat(codec.unquote("'unterminated", 1, false)).isEqualTo("'unterminated");
+        assertThatThrownBy(() -> codec.unquote("\"trailing-slash\\", 5, true))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("line 5");
+        assertThatThrownBy(() -> codec.unquote("'", 6, true))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("line 6");
         assertThatThrownBy(() -> codec.unquote("\"unterminated", 7))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("line 7");

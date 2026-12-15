@@ -119,4 +119,39 @@ class TargetCheckBatchTest {
         assertThat(report.issues()).anyMatch(issue -> "REQUEST_KEY_IN_TARGET".equals(issue.code()));
         assertThat(report.issues()).anyMatch(issue -> "ID_IN_TARGET".equals(issue.code()));
     }
+
+    @Test
+    @DisplayName("ExistingHistory default batch methods delegate to single-row lookups and omit missing entries")
+    void existingHistoryDefaultBatchMethodsDelegateCleanly() {
+        Digest contract = new Digest("c".repeat(64));
+        OperationId foundId = new OperationId(String.format("%048x", 10));
+        OperationId missingId = new OperationId(String.format("%048x", 11));
+        RequestKey foundKey = new RequestKey("default-batch-found-key");
+        RequestKey missingKey = new RequestKey("default-batch-missing-key");
+        OperationMetadataLookup.Entry entry = new OperationMetadataLookup.Entry(foundId, contract);
+
+        ExistingHistory singleOnlyHistory = new ExistingHistory() {
+            @Override
+            public Optional<OperationMetadataLookup.Entry> byRequestKey(RequestKey key) {
+                return foundKey.equals(key) ? Optional.of(entry) : Optional.empty();
+            }
+
+            @Override
+            public Optional<OperationMetadataLookup.Entry> byId(OperationId id) {
+                return foundId.equals(id) ? Optional.of(entry) : Optional.empty();
+            }
+
+            @Override
+            public int unknownOperations() {
+                return 0;
+            }
+        };
+
+        assertThat(singleOnlyHistory.byRequestKeys(List.of())).isEmpty();
+        assertThat(singleOnlyHistory.byRequestKeys(List.of(foundKey, missingKey)))
+            .containsExactlyEntriesOf(Map.of(foundKey, entry));
+        assertThat(singleOnlyHistory.byIds(List.of())).isEmpty();
+        assertThat(singleOnlyHistory.byIds(List.of(foundId, missingId)))
+            .containsExactlyEntriesOf(Map.of(foundId, entry));
+    }
 }

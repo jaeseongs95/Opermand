@@ -109,10 +109,24 @@ class JvmShutdownHandlerTest {
             codes.add(code);
             exited.countDown();
         });
+        assertThat(handler.isExitJvmOnShutdown()).isTrue();
 
         handler.shutdown(ExitCodeRestartRequester.RESTART_EXIT_STATUS);
         assertThat(exited.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(codes).containsExactly(ExitCodeRestartRequester.RESTART_EXIT_STATUS);
+
+        GenericApplicationContext failingNoExitCtx = new GenericApplicationContext() {
+            @Override
+            public void close() {
+                throw new IllegalStateException("simulated close failure without exit");
+            }
+        };
+        failingNoExitCtx.refresh();
+        List<Integer> noExitCodes = new CopyOnWriteArrayList<>();
+        JvmShutdownHandler noExitHandler = new JvmShutdownHandler(failingNoExitCtx, Clock.systemUTC(), false, 0L, noExitCodes::add);
+        assertThat(noExitHandler.isExitJvmOnShutdown()).isFalse();
+        noExitHandler.shutdown(0);
+        assertThat(noExitCodes).isEmpty();
     }
 
     @Test

@@ -820,6 +820,30 @@ class ManagedTargetStoreAndSecretTest {
         } finally {
             Files.deleteIfExists(linked);
         }
+
+        // 4. Cryptographic failure (invalid AES key length -> GeneralSecurityException) fails closed as Missing
+        String validId = retryingStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("valid-for-crypto-check"));
+        AttachmentKeyring badKeyLengthRing = new AttachmentKeyring(retryRoots, storages, random, Clock.fixed(NOW, ZoneOffset.UTC), null) {
+            @Override
+            public synchronized Optional<SecretKey> findKey(String keyId) {
+                return Optional.of(new javax.crypto.spec.SecretKeySpec(new byte[5], "AES"));
+            }
+        };
+        FileTargetSecretStore badCryptoStore = new FileTargetSecretStore(retryRoots, badKeyLengthRing, storages, random);
+        assertThat(badCryptoStore.resolve(validId, alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+
+        // 5. UnsafeStorageException during moveReplacingWithSync is translated to UncheckedIOException and temp file is cleaned up
+        FileTargetSecretStore unsafeMoveStore = new FileTargetSecretStore(retryRoots, keyring, storages, random, (src, dst, opts) -> {
+            throw new UnsafeStorageException(dst.toString(), UnsafeStorageException.Reason.LINK_OR_REPARSE, "simulated link race during move");
+        });
+        assertThatThrownBy(() -> unsafeMoveStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked-by-move-safety")))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasCauseInstanceOf(IOException.class)
+            .satisfies(ex -> assertThat(ex.getCause().getCause()).isInstanceOf(UnsafeStorageException.class));
+        try (var files = Files.list(retryRoots.targetSecrets())) {
+            assertThat(files.map(p -> p.getFileName().toString()).toList()).noneMatch(name -> name.startsWith(".tmp-"));
+        }
     }
 
     private static final class SimpleProvider<T> implements org.springframework.beans.factory.ObjectProvider<T> {

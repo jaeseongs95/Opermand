@@ -117,18 +117,45 @@ class SafeFilesystemTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"CON", "prn", "Aux", "NUL", "COM1", "COM9", "LPT1", "LPT9", "con.txt", "nul.log", "CON ", "NUL.", "COM1 .txt", "LPT9  "})
+    @ValueSource(strings = {
+        "CON", "prn", "Aux", "NUL", "COM1", "COM9", "LPT1", "LPT9",
+        "con.txt", "nul.log", "CON ", "NUL.", "COM1 .txt", "LPT9  ",
+        "CON .txt", "CON   ", "CON...", "NUL   .log", "AUX...", "CONIN$.txt", "CONOUT$  "
+    })
     @DisplayName("validateSafePath rejects reserved Windows device names including trailing spaces and dots")
     void validateSafePathRejectsReservedDeviceNames(String reservedName, @TempDir Path tempDir) {
         String rawCandidate = tempDir + "/" + reservedName + "/child.txt";
         assertThatThrownBy(() -> fs.validateSafePath(rawCandidate))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Reserved Windows device name");
-        if (!reservedName.endsWith(" ")) {
+        Path syntheticCandidate = TestClientFsLinks.syntheticPath(tempDir + "/" + reservedName);
+        assertThatThrownBy(() -> fs.validatePathSyntax(syntheticCandidate))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Reserved Windows device name");
+        if (!reservedName.endsWith(" ") && !reservedName.endsWith(".")) {
             Path pathCandidate = tempDir.resolve(reservedName);
             assertThatThrownBy(() -> fs.validateSafePath(pathCandidate))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Reserved Windows device name");
+        }
+    }
+
+    @Test
+    @DisplayName("validatePathSyntax accepts benign dotfiles/non-reserved stems and rejects non-drive colons")
+    void reservedNameBenignBoundariesAndColonRejection(@TempDir Path tempDir) {
+        for (String benign : List.of(".txt", ".gitignore", "CONSOLE", "COM0", "LPT0", "CON1", "normal.txt")) {
+            Path p = tempDir.resolve(benign);
+            assertThat(fs.validateSafePath(p)).isEqualTo(p.toAbsolutePath().normalize());
+        }
+        // Leading spaces before a dot produce an empty stem and must not be misclassified as reserved;
+        // a 2-letter relative directory segment must not be confused with a Windows drive prefix
+        fs.validatePathSyntax(Path.of("dir", "   .txt"));
+        fs.validatePathSyntax(Path.of("ab", "file.txt"));
+
+        for (String badColon : List.of("1:/foo/bar", "ab:/foo/bar", "/C:/foo/bar", "dir/C:/foo/bar", "dir/file.txt:ads")) {
+            assertThatThrownBy(() -> fs.validatePathSyntax(TestClientFsLinks.syntheticPath(badColon)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("colon");
         }
     }
 
@@ -264,6 +291,24 @@ class SafeFilesystemTest {
             assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {
             Thread.interrupted();
+        }
+
+        // writeAtomicFsync cleans up its temporary file and preserves existing target content on write failure
+        Path atomicDir = Files.createDirectory(tempDir.resolve("atomic-cleanup"));
+        Path protectedTarget = atomicDir.resolve("durable.json");
+        fs.writeAtomicFsync(protectedTarget, "{\"state\":\"original\"}");
+        Thread.currentThread().interrupt();
+        try {
+            assertThatThrownBy(() -> fs.writeAtomicFsync(protectedTarget, "{\"state\":\"corrupted\"}"))
+                .isInstanceOf(UncheckedIOException.class)
+                .hasMessageContaining("Failed atomic fsync write")
+                .hasCauseInstanceOf(java.nio.channels.ClosedByInterruptException.class);
+        } finally {
+            Thread.interrupted();
+        }
+        assertThat(Files.readString(protectedTarget, StandardCharsets.UTF_8)).isEqualTo("{\"state\":\"original\"}");
+        try (var entries = Files.list(atomicDir)) {
+            assertThat(entries.toList()).containsExactly(protectedTarget);
         }
     }
 

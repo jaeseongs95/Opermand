@@ -161,6 +161,9 @@ class PortalReleaseCheckerTest {
             try (PortalReleaseChecker owned = new PortalReleaseChecker(RestClient.builder(), clock)) {
                 owned.destroy();
             }
+            // External RestClient constructor does not own an HttpClient; close() / destroy() must be a safe no-op
+            checker.destroy();
+            checker.close();
 
             body.set("{\"tag_name\":\"v3.2.0\",\"pad\":\"" + "x".repeat(520 * 1024) + "\"}");
             assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
@@ -318,6 +321,32 @@ class PortalReleaseCheckerTest {
         assertThat(ReleaseCheckStatus.fromWireValue("unknown")).isEmpty();
         assertThatThrownBy(() -> new ReleaseCheckPort.ReleaseStatusView("4.3.5", null, false, null, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, 1L))
             .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    @DisplayName("sanitizeReleaseUrl enforces blank, exact-root, normalized-path, traversal, and malformed-URI boundaries")
+    void sanitizeReleaseUrlHandlesBlankRootNormalizedAndMalformedUriBoundaries() {
+        assertThat(PortalReleaseChecker.sanitizeReleaseUrl(null)).isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
+        assertThat(PortalReleaseChecker.sanitizeReleaseUrl("")).isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
+        assertThat(PortalReleaseChecker.sanitizeReleaseUrl("   \t\n ")).isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
+
+        // Exact repository releases root URL and a path normalizing back to that exact root are accepted.
+        assertThat(PortalReleaseChecker.sanitizeReleaseUrl(ReleaseCheckPort.DEFAULT_RELEASE_URL))
+            .isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
+        String normalizesToRoot = ReleaseCheckPort.DEFAULT_RELEASE_URL + "/tag/..";
+        assertThat(PortalReleaseChecker.sanitizeReleaseUrl(normalizesToRoot)).isEqualTo(normalizesToRoot);
+
+        // Valid tag release URL under the repository prefix is preserved verbatim.
+        String validTagUrl = ReleaseCheckPort.DEFAULT_RELEASE_URL + "/tag/v4.5.3";
+        assertThat(PortalReleaseChecker.sanitizeReleaseUrl(validTagUrl)).isEqualTo(validTagUrl);
+
+        // Path traversal escaping above /releases and illegal URI syntax under the allowed prefix fall back to DEFAULT_RELEASE_URL.
+        assertThat(PortalReleaseChecker.sanitizeReleaseUrl(ReleaseCheckPort.DEFAULT_RELEASE_URL + "/../issues"))
+            .isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
+        assertThat(PortalReleaseChecker.sanitizeReleaseUrl(ReleaseCheckPort.DEFAULT_RELEASE_URL + "/tag/v4.5.3 [bad]"))
+            .isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
+        assertThat(PortalReleaseChecker.sanitizeReleaseUrl(ReleaseCheckPort.DEFAULT_RELEASE_URL + "/tag/v4.5.3 with space"))
+            .isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
     }
 
     @Test

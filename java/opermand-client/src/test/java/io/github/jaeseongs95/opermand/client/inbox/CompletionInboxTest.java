@@ -307,4 +307,175 @@ class CompletionInboxTest {
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("exceeds maximum allowed size");
     }
+
+    @Test
+    @DisplayName("Compacts on byte-size trigger for record/ack, upserts existing receipts in place, and prunes by byte budget")
+    void sizeTriggeredCompactionUpsertByteBudgetAndUnparseableAckedAt(@TempDir Path tempDir) throws Exception {
+        JsonMapper mapper = new JsonMapper();
+        String bigPayload = "p".repeat(16_000);
+
+        // 1. Pre-seed > COMPACT_TRIGGER_BYTES (128 KiB) with 10 entries, then record an update to an EXISTING receipt
+        // on a fresh CompletionInbox (pendingAppends == 1 < COMPACT_AFTER_APPENDS) -> triggers size-based compaction + upsertEntry replace
+        Path sizeCompactFile = tempDir.resolve("size-compact.jsonl");
+        CompletionInbox seeder = new CompletionInbox(sizeCompactFile, mapper, FIXED_CLOCK);
+        for (int i = 0; i < 10; i++) {
+            seeder.record(new CompletionNotice(
+                "sz-" + i, "c-" + i, "codex", "s-sz", "req-" + i, bigPayload, "srv",
+                "RUNNING", 0, false, "2026-12-02T02:59:00Z", null
+            ));
+        }
+        assertThat(java.nio.file.Files.size(sizeCompactFile)).isGreaterThan(CompletionInbox.COMPACT_TRIGGER_BYTES);
+
+        CompletionInbox freshForRecord = new CompletionInbox(sizeCompactFile, mapper, FIXED_CLOCK);
+        CompletionNotice updatedSz0 = new CompletionNotice(
+            "sz-0", "c-0-new", "codex", "s-sz", "req-0", "short-key", "srv",
+            "COMPLETED", 0, true, "2026-12-02T02:59:30Z", null
+        );
+        freshForRecord.record(updatedSz0);
+        List<CompletionNotice> afterUpsert = freshForRecord.listPending("codex", "s-sz");
+        assertThat(afterUpsert).hasSize(10);
+        assertThat(afterUpsert.getFirst()).isEqualTo(updatedSz0);
+
+        // 2. Fresh CompletionInbox acks on a file > COMPACT_TRIGGER_BYTES with entries <= COMPACT_RETAIN_ENTRIES -> triggers size-based ack compaction
+        CompletionInbox freshForAck = new CompletionInbox(sizeCompactFile, mapper, FIXED_CLOCK);
+        CompletionNotice ackedSz1 = freshForAck.ack("codex", "s-sz", "sz-1", "c-1");
+        assertThat(ackedSz1.ackedAt()).isEqualTo("2026-12-02T03:00:00Z");
+        assertThat(freshForAck.listPending("codex", "s-sz")).hasSize(9);
+
+        // 3. Append-count-triggered compaction specifically on ack() (63 records + 1 ack hits COMPACT_AFTER_APPENDS)
+        Path ackCountFile = tempDir.resolve("ack-count-compact.jsonl");
+        CompletionInbox ackCountInbox = new CompletionInbox(ackCountFile, mapper, FIXED_CLOCK);
+        for (int i = 0; i < CompletionInbox.COMPACT_AFTER_APPENDS; i++) {
+            ackCountInbox.record(new CompletionNotice(
+                "ac-" + i, "c-" + i, "codex", "s-ac", "req-" + i, null, null,
+                "COMPLETED", 0, true, "2026-12-02T02:59:00Z", null
+            ));
+        }
+        // First record created file (appends=0), next 63 incremented appends to 63; ack increments to 64 -> compacts!
+        CompletionNotice ackedAc0 = ackCountInbox.ack("codex", "s-ac", "ac-0", "c-0");
+        assertThat(ackedAc0.isPending()).isFalse();
+        assertThat(ackCountInbox.listPending("codex", "s-ac")).hasSize(CompletionInbox.COMPACT_AFTER_APPENDS - 1);
+
+        // 4. Byte-budget pruning (> MAX_INBOX_BYTES = 512 KiB): drops oldest acked first, then oldest pending, while preserving at least 1 entry
+        String sixtyKb = "b".repeat(60_000);
+        Path budgetMixedFile = tempDir.resolve("budget-mixed.jsonl");
+        StringBuilder mixedNdjson = new StringBuilder();
+        for (int i = 0; i < 6; i++) {
+            mixedNdjson.append(mapper.writeValueAsString(new CompletionNotice(
+                "ack-" + i, "c-" + i, "codex", "s-bud", "req-a-" + i, sixtyKb, "srv",
+                "COMPLETED", 0, true, "2026-12-02T02:00:00Z", "2026-12-02T02:05:00Z"
+            ))).append('\n');
+        }
+        // Include an acked notice with an unparseable ackedAt timestamp to verify conservative retention in isOlderThan
+        mixedNdjson.append(mapper.writeValueAsString(new CompletionNotice(
+            "bad-ts-ack", "c-bad", "codex", "s-bud", "req-bad", "small", "srv",
+            "COMPLETED", 0, true, "2026-12-02T02:00:00Z", "not-an-instant"
+        ))).append('\n');
+        for (int i = 0; i < 4; i++) {
+            mixedNdjson.append(mapper.writeValueAsString(new CompletionNotice(
+                "pend-" + i, "c-p-" + i, "codex", "s-bud", "req-p-" + i, sixtyKb, "srv",
+                "COMPLETED", 0, true, "2026-12-02T02:50:00Z", null
+            ))).append('\n');
+        }
+        java.nio.file.Files.writeString(budgetMixedFile, mixedNdjson.toString());
+        CompletionInbox mixedInbox = new CompletionInbox(budgetMixedFile, mapper, FIXED_CLOCK);
+        mixedInbox.record(new CompletionNotice(
+            "pend-new", "c-new", "codex", "s-bud", "req-new", sixtyKb, "srv",
+            "COMPLETED", 0, true, "2026-12-02T02:59:00Z", null
+        ));
+        assertThat(java.nio.file.Files.size(budgetMixedFile)).isLessThanOrEqualTo(CompletionInbox.MAX_INBOX_BYTES);
+        // All 5 pending notices (~300 KiB) are retained because acked entries were pruned first
+        assertThat(mixedInbox.listPending("codex", "s-bud")).hasSize(5);
+        assertThat(java.nio.file.Files.readString(budgetMixedFile)).contains("bad-ts-ack");
+
+        // All-pending > 512 KiB drops oldest pending notices until <= MAX_INBOX_BYTES
+        Path budgetPendingFile = tempDir.resolve("budget-pending.jsonl");
+        StringBuilder pendingNdjson = new StringBuilder();
+        for (int i = 0; i < 10; i++) {
+            pendingNdjson.append(mapper.writeValueAsString(new CompletionNotice(
+                "p-" + i, "c-" + i, "codex", "s-pend", "req-" + i, sixtyKb, "srv",
+                "COMPLETED", 0, true, "2026-12-02T02:50:00Z", null
+            ))).append('\n');
+        }
+        java.nio.file.Files.writeString(budgetPendingFile, pendingNdjson.toString());
+        CompletionInbox pendingOnlyInbox = new CompletionInbox(budgetPendingFile, mapper, FIXED_CLOCK);
+        pendingOnlyInbox.record(new CompletionNotice(
+            "p-10", "c-10", "codex", "s-pend", "req-10", sixtyKb, "srv",
+            "COMPLETED", 0, true, "2026-12-02T02:59:00Z", null
+        ));
+        assertThat(java.nio.file.Files.size(budgetPendingFile)).isLessThanOrEqualTo(CompletionInbox.MAX_INBOX_BYTES);
+        List<CompletionNotice> keptPending = pendingOnlyInbox.listPending("codex", "s-pend");
+        assertThat(keptPending).extracting(CompletionNotice::receipt).contains("p-10").doesNotContain("p-0");
+
+        // Single oversized entry > MAX_INBOX_BYTES (but < MAX_READ_BYTES) is never pruned away (retained.size() > 1 floor)
+        Path singleGiantFile = tempDir.resolve("single-giant.jsonl");
+        String giantPayload = "g".repeat(CompletionInbox.MAX_INBOX_BYTES + 4_096);
+        CompletionNotice giant = new CompletionNotice(
+            "giant-0", "c-g", "codex", "s-giant", "req-g", giantPayload, "srv",
+            "COMPLETED", 0, true, "2026-12-02T02:59:00Z", null
+        );
+        java.nio.file.Files.writeString(singleGiantFile, mapper.writeValueAsString(giant) + "\n");
+        CompletionInbox giantInbox = new CompletionInbox(singleGiantFile, mapper, FIXED_CLOCK);
+        CompletionNotice updatedGiant = new CompletionNotice(
+            "giant-0", "c-g2", "codex", "s-giant", "req-g", giantPayload, "srv",
+            "COMPLETED", 0, true, "2026-12-02T02:59:30Z", null
+        );
+        giantInbox.record(updatedGiant);
+        assertThat(giantInbox.listPending("codex", "s-giant")).containsExactly(updatedGiant);
+    }
+
+    @Test
+    @DisplayName("Rejects inbox exceeding MAX_READ_LINES and fails closed with UncheckedIOException when append fails")
+    void rejectsExcessiveLineCountAndReadOnlyAppendFailure(@TempDir Path tempDir) throws Exception {
+        JsonMapper mapper = new JsonMapper();
+        Path manyLinesFile = tempDir.resolve("many-lines.jsonl");
+        String singleLine = mapper.writeValueAsString(new CompletionNotice(
+            "r", "c", "codex", "s", "q", null, null, "OK", 0, true, "2026-12-02T03:00:00Z", null
+        )) + "\n";
+        StringBuilder sb = new StringBuilder(singleLine.length() * (CompletionInbox.MAX_READ_LINES + 1));
+        for (int i = 0; i < CompletionInbox.MAX_READ_LINES + 1; i++) {
+            sb.append(singleLine);
+        }
+        assertThat(sb.length()).isLessThan(CompletionInbox.MAX_READ_BYTES);
+        java.nio.file.Files.writeString(manyLinesFile, sb.toString());
+
+        CompletionInbox manyLinesInbox = new CompletionInbox(manyLinesFile, mapper, FIXED_CLOCK);
+        assertThatThrownBy(() -> manyLinesInbox.listPending(null, null))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("maximum allowed line count");
+
+        // Read-only inbox file causes appendLine to wrap IOException in UncheckedIOException
+        Path roInboxFile = tempDir.resolve("ro-inbox.jsonl");
+        CompletionInbox roInbox = new CompletionInbox(roInboxFile, mapper, FIXED_CLOCK);
+        roInbox.record(new CompletionNotice(
+            "ro-1", "c-1", "codex", "s-ro", "req-1", null, null, "COMPLETED", 0, true, "2026-12-02T03:00:00Z", null
+        ));
+        java.nio.file.attribute.PosixFileAttributeView posix = java.nio.file.Files.getFileAttributeView(
+            roInboxFile, java.nio.file.attribute.PosixFileAttributeView.class, java.nio.file.LinkOption.NOFOLLOW_LINKS
+        );
+        java.nio.file.attribute.DosFileAttributeView dos = java.nio.file.Files.getFileAttributeView(
+            roInboxFile, java.nio.file.attribute.DosFileAttributeView.class, java.nio.file.LinkOption.NOFOLLOW_LINKS
+        );
+        try {
+            if (posix != null) {
+                posix.setPermissions(java.util.EnumSet.of(java.nio.file.attribute.PosixFilePermission.OWNER_READ));
+            } else if (dos != null) {
+                dos.setReadOnly(true);
+            }
+            assertThatThrownBy(() -> roInbox.record(new CompletionNotice(
+                "ro-2", "c-2", "codex", "s-ro", "req-2", null, null, "COMPLETED", 0, true, "2026-12-02T03:00:01Z", null
+            )))
+                .isInstanceOf(java.io.UncheckedIOException.class)
+                .hasMessageContaining("Failed appending to completion inbox");
+        } finally {
+            if (posix != null) {
+                posix.setPermissions(java.util.EnumSet.of(
+                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE
+                ));
+            } else if (dos != null) {
+                dos.setReadOnly(false);
+            }
+        }
+    }
 }

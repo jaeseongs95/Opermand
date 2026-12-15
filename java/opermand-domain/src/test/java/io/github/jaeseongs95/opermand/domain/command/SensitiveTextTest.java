@@ -317,7 +317,25 @@ class SensitiveTextTest {
         "file:///tmp/한글/%73hadow",
         "cat /etc/%73hadow",
         "cat portal%2emv%2edb",
-        "custom+scheme.1-a://host/etc/shadow"
+        "custom+scheme.1-a://host/etc/shadow",
+        "cat /tmp/bundle*.pfx*",
+        "cat /tmp/trust*.jks*",
+        "cat /tmp/vault*.kdb*",
+        "cat /tmp/session*.tok*",
+        "cat /tmp/backup*.enc*",
+        "cat /tmp/authorized_key*",
+        "cat /tmp/prod_kubeconfig*",
+        "cat /tmp/api_token*",
+        "cat /tmp/app_credential*",
+        "find . -name 'bundle*.pfx*'",
+        "find . -name 'trust*.jks*'",
+        "find . -name 'vault*.kdb*'",
+        "find . -name 'session*.tok*'",
+        "find . -name 'backup*.enc*'",
+        "find . -name 'authorized_key*'",
+        "find . -name '*kubeconfig*'",
+        "find . -name 'api_token*'",
+        "find . -name 'app_credential*'"
     })
     @DisplayName("Obfuscated, non-canonical, and wildcard references to sensitive files are detected")
     void detectsSensitivePathsAndObfuscations(String command) {

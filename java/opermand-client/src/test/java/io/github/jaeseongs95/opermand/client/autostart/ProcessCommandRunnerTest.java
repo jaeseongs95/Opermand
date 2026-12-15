@@ -150,6 +150,24 @@ class ProcessCommandRunnerTest {
         CommandTimeoutException timeoutEx = new CommandTimeoutException("timed out", new IOException("deadline"));
         assertThat(timeoutEx).isInstanceOf(IllegalStateException.class);
         assertThat(timeoutEx.getCause()).isInstanceOf(IOException.class);
+
+        // readBoundedUtf8 caps captured payload at 1 MiB while draining the remaining stream to EOF
+        int oversizeBytes = 1_048_576 + 8_192;
+        byte[] payload = new byte[oversizeBytes];
+        java.util.Arrays.fill(payload, (byte) 'A');
+        java.io.ByteArrayInputStream bigStream = new java.io.ByteArrayInputStream(payload);
+        String captured = ProcessCommandRunner.readBoundedUtf8(bigStream);
+        assertThat(captured).hasSize(1_048_576);
+        assertThat(bigStream.available()).isZero();
+
+        // Single-arg TaskExecutor constructor and run(command, preserveEnvKeys) execute cleanly
+        ProcessCommandRunner customExecRunner = new ProcessCommandRunner(r -> Thread.ofVirtual().start(r));
+        String javaExe = ProcessHandle.current().info().command().orElseThrow();
+        CommandRunner.CommandResult res = customExecRunner.run(
+            List.of(javaExe, "-version"),
+            java.util.Set.of("OPERMAND_DEVICE_TOKEN")
+        );
+        assertThat(res.exitCode()).isZero();
     }
 
     @Test

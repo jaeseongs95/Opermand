@@ -735,5 +735,23 @@ class OAuthStoreIntegrationTest {
         Files.writeString(nonEmptyDir.resolve("child"), "keep", StandardCharsets.UTF_8);
         FileOAuthSigningKeyStore.deleteQuietly(nonEmptyDir);
         assertThat(Files.isDirectory(nonEmptyDir)).isTrue();
+
+        // deleteKeyFileIfExists on a non-existent directory is a clean no-op and does not create the directory
+        Path absentDir = tempDir.resolve("never-created-keys");
+        store.deleteKeyFileIfExists(absentDir, new OAuthKeyId("ok_absent_dir_key"));
+        assertThat(Files.exists(absentDir)).isFalse();
+
+        // deleteKeyFileIfExists when target key path is a non-empty directory wraps DirectoryNotEmptyException in UncheckedIOException
+        OAuthKeyId blockedKeyId = new OAuthKeyId("ok_dir_blocked_1");
+        Path blockedTarget = Files.createDirectories(keyDir.resolve(blockedKeyId.value() + ".ed25519"));
+        Files.writeString(blockedTarget.resolve("child"), "keep", StandardCharsets.UTF_8);
+        try {
+            assertThatThrownBy(() -> store.deleteKeyFileIfExists(keyDir, blockedKeyId))
+                .isInstanceOf(java.io.UncheckedIOException.class)
+                .hasCauseInstanceOf(IOException.class);
+        } finally {
+            Files.deleteIfExists(blockedTarget.resolve("child"));
+            Files.deleteIfExists(blockedTarget);
+        }
     }
 }

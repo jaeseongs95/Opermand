@@ -789,6 +789,159 @@ class ClientCommandBoundaryTest {
         assertThat(bareEnvAuto.out()).contains("\"registered\":true");
     }
 
+    @Test
+    @DisplayName("Validates PostToolUse watcher guards, JAR candidate safety, daemon preserved env keys, strict boolean parsing, and unknown flags")
+    void postToolUseGuardsJarValidationPreservedEnvKeysAndFlagParsing(@TempDir Path dir) throws Exception {
+        Path inboxFile = dir.resolve("guards-inbox.jsonl");
+        Path fakeJar = Files.writeString(dir.resolve("client.jar"), "jar", StandardCharsets.UTF_8);
+        List<List<String>> spawnedCmds = new ArrayList<>();
+        List<java.util.Set<String>> spawnedEnvKeys = new ArrayList<>();
+        CommandRunner capturingRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) {
+                return spawnDetached(command, workingDirectory, java.util.Set.of());
+            }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory, java.util.Set<String> preservedEnvKeys) {
+                spawnedCmds.add(List.copyOf(command));
+                spawnedEnvKeys.add(java.util.Set.copyOf(preservedEnvKeys));
+                return 4321L;
+            }
+        };
+        StandardEnvironment env = envOf(Map.of(
+            "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+            "BRIDGE_ORIGIN", "https://portal.example.test",
+            "OPERMAND_DEVICE_TOKEN", "dev-tok"
+        ));
+
+        // 1. Non-Claude host PostToolUse with unrelated tool_name and pending-looking tool_response must NOT spawn watcher
+        String unrelatedPending = "{\"session_id\":\"s-unrel\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"unrelated_tool\","
+            + "\"tool_response\":{\"ok\":true,\"data\":{\"id\":\"" + "e".repeat(48) + "\",\"state\":\"pending\"}}}";
+        assertThat(runWith(env, streamOf(unrelatedPending), noopObserver(), capturingRunner,
+            "--inbox", inboxFile.toString(), "--host", "codex").exitCode()).isZero();
+        assertThat(spawnedCmds).isEmpty();
+
+        // 2. PostToolUse with --wait suppresses background watcher spawn even for a matching submit tool
+        String matchingPending = "{\"session_id\":\"s-wait\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\","
+            + "\"tool_response\":{\"ok\":true,\"data\":{\"id\":\"" + "f".repeat(48) + "\",\"state\":\"pending\"}}}";
+        assertThat(runWith(env, streamOf(matchingPending), noopObserver(), capturingRunner,
+            "--inbox", inboxFile.toString(), "--host", "codex", "--wait", "--wait-timeout-ms", "0").exitCode()).isZero();
+        assertThat(spawnedCmds).isEmpty();
+
+        // 3. validateRegularJarCandidate returns null without throwing for unsafe traversal, UNC, and directory paths
+        assertThat(ClientCommand.validateRegularJarCandidate(Path.of("a", "..", "evil.jar"))).isNull();
+        assertThat(ClientCommand.validateRegularJarCandidate(
+            io.github.jaeseongs95.opermand.client.TestClientFsLinks.syntheticPath("\\\\host\\share\\client.jar")
+        )).isNull();
+        assertThat(ClientCommand.validateRegularJarCandidate(dir)).isNull();
+        assertThat(ClientCommand.validateRegularJarCandidate(fakeJar)).isEqualTo(fakeJar.toAbsolutePath().normalize());
+
+        // 4. SessionStart daemon autostart with route having NO tokenEnv passes default preserved env keys only
+        Path noTokenEnvCfg = Files.writeString(dir.resolve("no-token-env.json"),
+            "{\"routes\":[{\"name\":\"plain\",\"origin\":\"https://plain.example.test\"}]}",
+            StandardCharsets.UTF_8);
+        StandardEnvironment plainStartEnv = envOf(Map.of(
+            "OPERMAND_WATCH_CONFIG", noTokenEnvCfg.toString(),
+            "OPERMAND_CLIENT_JAR", fakeJar.toString()
+        ));
+        CliResult plainStart = runWith(plainStartEnv, streamOf("{\"session_id\":\"s-plain\",\"hook_event_name\":\"SessionStart\"}"),
+            noopObserver(), capturingRunner, "--inbox", inboxFile.toString(),
+            "--state-dir", dir.resolve("state-plain").toString(), "--host", "codex");
+        assertThat(plainStart.exitCode()).isZero();
+        assertThat(spawnedEnvKeys).hasSize(1);
+        assertThat(spawnedEnvKeys.getFirst()).containsExactlyInAnyOrder(
+            "OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET"
+        );
+
+        // Route with explicit tokenEnv merges it into preserved daemon env keys
+        Path withTokenEnvCfg = Files.writeString(dir.resolve("with-token-env.json"),
+            "{\"routes\":[{\"name\":\"custom\",\"origin\":\"https://custom.example.test\",\"tokenEnv\":\"CUSTOM_ROUTE_TOK\"}]}",
+            StandardCharsets.UTF_8);
+        StandardEnvironment customStartEnv = envOf(Map.of(
+            "OPERMAND_WATCH_CONFIG", withTokenEnvCfg.toString(),
+            "OPERMAND_CLIENT_JAR", fakeJar.toString()
+        ));
+        CliResult customStart = runWith(customStartEnv, streamOf("{\"session_id\":\"s-custom\",\"hook_event_name\":\"SessionStart\"}"),
+            noopObserver(), capturingRunner, "--inbox", inboxFile.toString(),
+            "--state-dir", dir.resolve("state-custom").toString(), "--host", "codex");
+        assertThat(customStart.exitCode()).isZero();
+        assertThat(spawnedEnvKeys).hasSize(2);
+        assertThat(spawnedEnvKeys.get(1)).contains("CUSTOM_ROUTE_TOK", "OPERMAND_DEVICE_TOKEN");
+
+        // 5. --terminal accepts false strictly, rejects invalid boolean text, and unknown --flag=secret omits secret from error
+        CliResult falseTerm = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "record", "--inbox", inboxFile.toString(), "--host", "codex", "--session", "s-bool",
+            "--request-id", "a".repeat(48), "--receipt", "r-false", "--claim", "c-false", "--terminal", "false");
+        assertThat(falseTerm.exitCode()).isZero();
+        assertThat(JSON.readTree(falseTerm.out()).path("terminal").asBoolean()).isFalse();
+
+        CliResult badTerm = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "record", "--inbox", inboxFile.toString(), "--host", "codex", "--session", "s-bool",
+            "--request-id", "a".repeat(48), "--terminal", "not-a-bool");
+        assertThat(badTerm.exitCode()).isEqualTo(1);
+        assertThat(badTerm.err()).contains("Invalid boolean value for --terminal");
+
+        CliResult unknownWithEq = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
+            "doctor", "--unknown-secret-flag=SENSITIVE_VALUE_99");
+        assertThat(unknownWithEq.exitCode()).isEqualTo(1);
+        assertThat(unknownWithEq.err())
+            .contains("Unknown flag: --unknown-secret-flag")
+            .doesNotContain("SENSITIVE_VALUE_99");
+    }
+
+    @Test
+    @DisplayName("SessionStart daemon autostart falls back to default env keys on corrupt watch config, TerminalOperationStates rejects unknown outcomes, and HttpUploadTransport blocks restricted headers")
+    void sessionStartCorruptWatchConfigTerminalStateAndRestrictedUploadHeader(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("corrupt-cfg-state");
+        Path inbox = stateDir.resolve("inbox.jsonl");
+        Path corruptWatchCfg = Files.writeString(dir.resolve("corrupt-watch.json"), "{not-json", StandardCharsets.UTF_8);
+        Path fakeJar = Files.writeString(dir.resolve("opermand-client.jar"), "jar", StandardCharsets.UTF_8);
+        java.util.concurrent.atomic.AtomicReference<java.util.Set<String>> capturedKeys = new java.util.concurrent.atomic.AtomicReference<>();
+        CommandRunner capturingRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 1L; }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory, java.util.Set<String> preserveEnvKeys) {
+                capturedKeys.set(preserveEnvKeys);
+                return 42L;
+            }
+        };
+        CliResult res = runWith(
+            envOf(Map.of(
+                "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+                "OPERMAND_WATCH_CONFIG", corruptWatchCfg.toString()
+            )),
+            streamOf("{\"hook_event_name\":\"SessionStart\",\"session_id\":\"s-corrupt\"}"),
+            noopObserver(),
+            capturingRunner,
+            "--host", "codex",
+            "--state-dir", stateDir.toString(),
+            "--inbox", inbox.toString()
+        );
+        assertThat(res.exitCode()).isZero();
+        assertThat(capturedKeys.get()).isNull();
+
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> io.github.jaeseongs95.opermand.client.TerminalOperationStates.requireTerminalState("BOGUS_STATE"))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Unsupported terminal outcome: BOGUS_STATE");
+
+        io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport transport =
+            new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(
+                java.net.http.HttpClient.newHttpClient(),
+                JSON,
+                origin -> Map.of("Connection", "keep-alive-secret-val")
+            );
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> transport.begin(
+            URI.create("http://127.0.0.1:1"),
+            "Bearer valid-token-123",
+            new RequestKey("rk-restricted-hdr"),
+            new FileName("sample.txt"),
+            5L,
+            new Digest("a".repeat(64))
+        ))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Invalid HTTP header: Connection")
+            .hasMessageNotContaining("keep-alive-secret-val");
+    }
+
     private static JsonNode awaitDaemonStatus(DaemonIpcClient ipc) throws InterruptedException {
         for (int i = 0; i < 150; i++) {
             Optional<JsonNode> status = ipc.send("status", Map.of());

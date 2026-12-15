@@ -223,4 +223,48 @@ class StartupFailureGuardTest {
             }
         }
     }
+
+    @Test
+    @DisplayName("pendingBackupPath returns normalized path for valid markers and empty for absent, corrupt, unsafe, or oversized markers")
+    void pendingBackupPathHandlesAbsentValidCorruptAndOversizedMarkers(@TempDir Path dir) throws Exception {
+        StartupFailureGuard guard = new StartupFailureGuard(dir.resolve("guard"));
+        assertThat(guard.pendingBackupPath()).isEmpty();
+
+        Path target = Files.writeString(dir.resolve("opermand.env"), "A=1\n", StandardCharsets.UTF_8);
+        Path backup = Files.writeString(dir.resolve("opermand.env.bak"), "A=0\n", StandardCharsets.UTF_8);
+        guard.writePending(target, backup);
+        assertThat(guard.pendingBackupPath()).contains(backup.toAbsolutePath().normalize());
+
+        // Corrupted marker (missing fields) -> empty
+        Files.writeString(guard.markerPath(), "target=only\n", StandardCharsets.UTF_8);
+        assertThat(guard.pendingBackupPath()).isEmpty();
+
+        // Non-numeric attempts -> empty
+        Files.writeString(guard.markerPath(), "target=" + target + "\nbackup=" + backup + "\nattempts=abc\n", StandardCharsets.UTF_8);
+        assertThat(guard.pendingBackupPath()).isEmpty();
+
+        // Unsafe UNC backup path inside marker -> empty
+        Files.writeString(guard.markerPath(), "target=" + target + "\nbackup=\\\\127.0.0.1\\share\\bak\nattempts=0\n", StandardCharsets.UTF_8);
+        assertThat(guard.pendingBackupPath()).isEmpty();
+
+        // Oversized marker exceeding 32 KiB -> IOException caught, returns empty
+        Files.writeString(guard.markerPath(), "target=" + target + "\nbackup=" + backup + "\nattempts=0\n#" + "x".repeat(40_000) + "\n", StandardCharsets.UTF_8);
+        assertThat(guard.pendingBackupPath()).isEmpty();
+
+        // Normal atomicMove failure cleans up temporary marker file cleanly
+        Path cleanDataDir = dir.resolve("marker-clean-fail");
+        StartupFailureGuard cleanFailGuard = new StartupFailureGuard(cleanDataDir) {
+            @Override
+            void atomicMove(Path source, Path destination) throws IOException {
+                throw new IOException("simulated move failure");
+            }
+        };
+        assertThatThrownBy(() -> cleanFailGuard.writePending(target, backup))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasCauseInstanceOf(IOException.class);
+        try (Stream<Path> entries = Files.list(cleanDataDir)) {
+            assertThat(entries.map(p -> p.getFileName().toString()).toList())
+                .noneMatch(name -> name.contains(".tmp-"));
+        }
+    }
 }
