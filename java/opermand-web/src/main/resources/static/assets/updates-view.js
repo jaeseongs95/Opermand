@@ -9,6 +9,7 @@ import {
   reauthWithToken,
 } from './api.js';
 import {
+  READINESS_POLL_STATE,
   alertBox,
   createLoadingState,
   createReadinessPoller,
@@ -173,17 +174,17 @@ export async function renderUpdatesView(
                   verifyReady: async () => {
                     const ver = await apiRequest('/api/version?refresh=1', { signal });
                     if (ver?.currentVersion === targetVersion) {
-                      return { state: 'ready' };
+                      return { state: READINESS_POLL_STATE.READY };
                     }
                     const actualVersion = ver?.currentVersion || v.currentVersion || '';
                     if (sawDowntime && actualVersion) {
                       return {
-                        state: OPERATION_STATE.FAILED,
+                        state: READINESS_POLL_STATE.FAILED,
                         message: t('versionUpdateRollback', { expected: targetVersion, actual: actualVersion }),
                       };
                     }
                     return {
-                      state: OPERATION_STATE.PENDING,
+                      state: READINESS_POLL_STATE.PENDING,
                       timeoutMessage: actualVersion
                         ? t('versionUpdateRollback', { expected: targetVersion, actual: actualVersion })
                         : null,

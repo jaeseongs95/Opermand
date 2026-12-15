@@ -2,6 +2,7 @@ import {
   API_ERROR_CODE,
   DESKTOP_ADMIN_ACTION,
   DESKTOP_ERROR_CODE,
+  DESKTOP_INPUT_ACTION,
   OPERATION_STATE,
   TARGET_OS,
   apiRequest,
@@ -101,10 +102,10 @@ function buildKeyboardActions(ev) {
     mods.push(0xffe1);
   }
   const actions = [];
-  for (const mod of mods) actions.push({ type: 'key', keysym: mod, down: true });
-  actions.push({ type: 'key', keysym, down: true });
-  actions.push({ type: 'key', keysym, down: false });
-  for (let i = mods.length - 1; i >= 0; i--) actions.push({ type: 'key', keysym: mods[i], down: false });
+  for (const mod of mods) actions.push({ type: DESKTOP_INPUT_ACTION.KEY, keysym: mod, down: true });
+  actions.push({ type: DESKTOP_INPUT_ACTION.KEY, keysym, down: true });
+  actions.push({ type: DESKTOP_INPUT_ACTION.KEY, keysym, down: false });
+  for (let i = mods.length - 1; i >= 0; i--) actions.push({ type: DESKTOP_INPUT_ACTION.KEY, keysym: mods[i], down: false });
   return actions;
 }
 
@@ -518,10 +519,10 @@ export async function renderServersView(
     const sasBtn = el('button', { type: 'button', className: 'btn secondary small', textContent: t('desktopSasBtn') });
 
     const shortcutSpecs = [
-      { label: 'Esc', actions: [{ type: 'key', keysym: 0xff1b, down: true }, { type: 'key', keysym: 0xff1b, down: false }] },
-      { label: 'Tab', actions: [{ type: 'key', keysym: 0xff09, down: true }, { type: 'key', keysym: 0xff09, down: false }] },
-      { label: 'Ctrl+C', actions: [{ type: 'key', keysym: 0xffe3, down: true }, { type: 'key', keysym: 0x0063, down: true }, { type: 'key', keysym: 0x0063, down: false }, { type: 'key', keysym: 0xffe3, down: false }] },
-      { label: 'Ctrl+V', actions: [{ type: 'key', keysym: 0xffe3, down: true }, { type: 'key', keysym: 0x0076, down: true }, { type: 'key', keysym: 0x0076, down: false }, { type: 'key', keysym: 0xffe3, down: false }] },
+      { label: 'Esc', actions: [{ type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xff1b, down: true }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xff1b, down: false }] },
+      { label: 'Tab', actions: [{ type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xff09, down: true }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xff09, down: false }] },
+      { label: 'Ctrl+C', actions: [{ type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xffe3, down: true }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0x0063, down: true }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0x0063, down: false }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xffe3, down: false }] },
+      { label: 'Ctrl+V', actions: [{ type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xffe3, down: true }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0x0076, down: true }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0x0076, down: false }, { type: DESKTOP_INPUT_ACTION.KEY, keysym: 0xffe3, down: false }] },
     ];
     const shortcutBtns = shortcutSpecs.map(spec => {
       const btn = el('button', { type: 'button', className: 'btn secondary small', textContent: spec.label });
@@ -788,8 +789,8 @@ export async function renderServersView(
         sequence: seq,
         requestKey: `click-${Date.now()}-${seq}`,
         actions: [
-          { type: 'pointer', x, y, buttons: 1 },
-          { type: 'pointer', x, y, buttons: 0 },
+          { type: DESKTOP_INPUT_ACTION.POINTER, x, y, buttons: 1 },
+          { type: DESKTOP_INPUT_ACTION.POINTER, x, y, buttons: 0 },
         ],
       }, { onRetrySuccess: observeAfter }).then(ok => ok && observeAfter());
     });
@@ -835,7 +836,7 @@ export async function renderServersView(
           geometryRevision: lastFrame.geometryRevision,
           sequence: seq,
           requestKey: `text-${Date.now()}-${seq}`,
-          actions: [{ type: 'text', text: textInput.value }],
+          actions: [{ type: DESKTOP_INPUT_ACTION.TEXT, text: textInput.value }],
         }, { onRetrySuccess: afterText });
         if (ok) {
           await afterText();

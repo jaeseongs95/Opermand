@@ -37,10 +37,10 @@ public class OutputAdminController {
         long offset = parseLongParam(request.getParameter("offset"), 0L);
         int limit = parseIntParam(request.getParameter("limit"), DEFAULT_LIMIT);
         String format = request.getParameter("format");
-        if (format != null && !"text".equals(format) && !"json".equals(format)) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_RANGE);
-        }
-        OutputFormat outputFormat = "json".equals(format) ? OutputFormat.JSON : OutputFormat.TEXT;
+        OutputFormat outputFormat = format == null
+            ? OutputFormat.TEXT
+            : OutputFormat.fromWire(format)
+                .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_RANGE));
         OutputPage page = presenter.readAdminOutputPage(new OperationId(id), offset, limit, outputFormat);
         return new AdminOutputPageResponse(
             id,

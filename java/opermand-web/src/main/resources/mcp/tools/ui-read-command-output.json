@@ -1,7 +1,7 @@
 {
   "name": "ui-read-command-output",
   "description": "Owner UI only: load a bounded output page for the original approval card. Body stays in private UI metadata.",
-  "descriptionSha256": "ba06306031b9211efb02cf9fffd81e26ac967cbf99c202697b81a431cd8f279b",
+  "descriptionSha256": "ba0e4b43c392d6e4d50a60b11e93592fd45e085235a2dd0368cd6522c73c1485",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

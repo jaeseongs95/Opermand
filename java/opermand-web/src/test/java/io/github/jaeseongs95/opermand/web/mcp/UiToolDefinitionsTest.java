@@ -545,6 +545,23 @@ class UiToolDefinitionsTest {
             "offsetBytes", (byte) 0, "maxBytes", (short) 32, "format", "json"
         ));
         assertThat(readJsonFmt.isError()).isFalse();
+        CallToolResult readTextFmt = invokeRaw(f.uiSpecs, "ui-read-command-output", Map.of(
+            "id", out.operation().id().value(), "outputId", out.outputId().value(), "ticket", outTicket,
+            "format", "text"
+        ));
+        assertThat(readTextFmt.isError()).isFalse();
+        assertUiRefused(f.uiSpecs, "ui-read-command-output", Map.of(
+            "id", out.operation().id().value(), "outputId", out.outputId().value(), "ticket", outTicket,
+            "format", "xml"
+        ), "INVALID_OPERATION_INPUT");
+        assertUiRefused(f.uiSpecs, "ui-read-command-output", Map.of(
+            "id", out.operation().id().value(), "outputId", out.outputId().value(), "ticket", outTicket,
+            "format", ""
+        ), "INVALID_OPERATION_INPUT");
+        assertUiRefused(f.uiSpecs, "ui-read-command-output", Map.of(
+            "id", out.operation().id().value(), "outputId", out.outputId().value(), "ticket", outTicket,
+            "format", 123
+        ), "INVALID_OPERATION_INPUT");
         // Omitted offsetBytes/maxBytes uses defaults
         CallToolResult readDefaults = invokeRaw(f.uiSpecs, "ui-read-command-output", Map.of(
             "id", out.operation().id().value(), "outputId", out.outputId().value(), "ticket", outTicket

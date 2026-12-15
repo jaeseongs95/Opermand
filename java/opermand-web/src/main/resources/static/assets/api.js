@@ -1,6 +1,18 @@
-import { OPERATION_KIND, UI_LOCALE, getLang } from './i18n.js';
+import {
+  OPERATION_KIND,
+  OPERATION_STATE,
+  RECONCILIATION_OUTCOME,
+  UI_LOCALE,
+  UI_STATUS_STATE,
+  getLang,
+} from './i18n.js';
 
-export { OPERATION_KIND };
+export {
+  OPERATION_KIND,
+  OPERATION_STATE,
+  RECONCILIATION_OUTCOME,
+  UI_STATUS_STATE,
+};
 
 export const API_ERROR_CODE = Object.freeze({
   OWNER_REAUTH_REQUIRED: 'OWNER_REAUTH_REQUIRED',
@@ -23,6 +35,12 @@ export const DESKTOP_ADMIN_ACTION = Object.freeze({
   INPUT: 'input',
   AUTHENTICATE: 'authenticate',
   CLOSE: 'close',
+});
+
+export const DESKTOP_INPUT_ACTION = Object.freeze({
+  KEY: 'key',
+  POINTER: 'pointer',
+  TEXT: 'text',
 });
 
 export const DESKTOP_ERROR_CODE = Object.freeze({
@@ -88,33 +106,6 @@ export const OAUTH_KEY_STATE = Object.freeze({
 export const DECISION_ACTION = Object.freeze({
   APPROVE: 'approve',
   DENY: 'deny',
-});
-
-export const OPERATION_STATE = Object.freeze({
-  PENDING: 'pending',
-  QUEUED: 'queued',
-  STARTING: 'starting',
-  RUNNING: 'running',
-  TERMINATING: 'terminating',
-  COMPLETED: 'completed',
-  FAILED: 'failed',
-  CANCELLED: 'cancelled',
-  DENIED: 'denied',
-  EXPIRED: 'expired',
-  UNKNOWN: 'unknown',
-});
-
-export const RECONCILIATION_OUTCOME = Object.freeze({
-  COMPLETED: 'completed',
-  FAILED: 'failed',
-  NEVER_RAN: 'never_ran',
-});
-
-export const UI_STATUS_STATE = Object.freeze({
-  ACTIVE: 'active',
-  INACTIVE: 'inactive',
-  REVOKED: 'revoked',
-  CANCELLING: 'cancelling',
 });
 
 const state = {

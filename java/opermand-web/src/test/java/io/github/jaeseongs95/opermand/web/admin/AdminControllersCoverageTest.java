@@ -1261,9 +1261,12 @@ class AdminControllersCoverageTest {
             .andExpect(status().isConflict());
 
         // OutputAdminController
+        mvc.perform(get("/api/outputs/" + opCmdId.value())).andExpect(status().isOk());
         mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=text&offset=0&limit=10")).andExpect(status().isOk());
         mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=json")).andExpect(status().isOk());
         mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=xml")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=JSON")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/outputs/" + opCmdId.value() + "?offset=abc")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/outputs/" + opCmdId.value() + "?offset=-1")).andExpect(status().isBadRequest());
         mvc.perform(get("/api/outputs/" + opCmdId.value() + "?limit=abc")).andExpect(status().isBadRequest());

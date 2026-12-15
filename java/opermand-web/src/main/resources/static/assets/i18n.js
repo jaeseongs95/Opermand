@@ -20,6 +20,33 @@ export const OPERATION_KIND = Object.freeze({
   DESKTOP: 'desktop',
 });
 
+export const OPERATION_STATE = Object.freeze({
+  PENDING: 'pending',
+  QUEUED: 'queued',
+  STARTING: 'starting',
+  RUNNING: 'running',
+  TERMINATING: 'terminating',
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+  CANCELLED: 'cancelled',
+  DENIED: 'denied',
+  EXPIRED: 'expired',
+  UNKNOWN: 'unknown',
+});
+
+export const RECONCILIATION_OUTCOME = Object.freeze({
+  COMPLETED: 'completed',
+  FAILED: 'failed',
+  NEVER_RAN: 'never_ran',
+});
+
+export const UI_STATUS_STATE = Object.freeze({
+  ACTIVE: 'active',
+  INACTIVE: 'inactive',
+  REVOKED: 'revoked',
+  CANCELLING: 'cancelling',
+});
+
 export const STRINGS = {
   en: {
     appTitle: 'Opermand Administration',
@@ -1306,17 +1333,17 @@ export const STRINGS = {
 };
 
 const STATE_KEY_MAP = {
-  pending: 'statePending',
-  queued: 'stateQueued',
-  running: 'stateRunning',
-  completed: 'stateCompleted',
-  failed: 'stateFailed',
-  denied: 'stateDenied',
-  expired: 'stateExpired',
-  unknown: 'stateUnknown',
-  cancelling: 'stateCancelling',
-  cancelled: 'stateCancelled',
-  never_ran: 'stateNeverRan',
+  [OPERATION_STATE.PENDING]: 'statePending',
+  [OPERATION_STATE.QUEUED]: 'stateQueued',
+  [OPERATION_STATE.RUNNING]: 'stateRunning',
+  [OPERATION_STATE.COMPLETED]: 'stateCompleted',
+  [OPERATION_STATE.FAILED]: 'stateFailed',
+  [OPERATION_STATE.DENIED]: 'stateDenied',
+  [OPERATION_STATE.EXPIRED]: 'stateExpired',
+  [OPERATION_STATE.UNKNOWN]: 'stateUnknown',
+  [UI_STATUS_STATE.CANCELLING]: 'stateCancelling',
+  [OPERATION_STATE.CANCELLED]: 'stateCancelled',
+  [RECONCILIATION_OUTCOME.NEVER_RAN]: 'stateNeverRan',
 };
 
 const KIND_KEY_MAP = {

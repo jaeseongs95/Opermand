@@ -38,6 +38,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
+import io.github.jaeseongs95.opermand.domain.operation.DecisionAction;
 import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
 import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
@@ -440,13 +441,9 @@ public final class OAuthAdminController {
     }
 
     private static boolean parseDecision(String decision) {
-        if ("approve".equals(decision)) {
-            return true;
-        }
-        if ("deny".equals(decision)) {
-            return false;
-        }
-        throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        DecisionAction parsed = DecisionAction.fromWire(decision)
+            .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT));
+        return parsed == DecisionAction.APPROVE;
     }
 
     private static OAuthClientAuthMethod parseAuthMethod(String raw) {

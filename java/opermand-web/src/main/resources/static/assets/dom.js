@@ -4,6 +4,7 @@ import {
   DECISION_ACTION,
   DESKTOP_ADMIN_ACTION,
   DESKTOP_ERROR_CODE,
+  DESKTOP_INPUT_ACTION,
   OAUTH_CONTROL_MODE,
   OAUTH_KEY_STATE,
   OPERATION_KIND,
@@ -25,6 +26,7 @@ export {
   DECISION_ACTION,
   DESKTOP_ADMIN_ACTION,
   DESKTOP_ERROR_CODE,
+  DESKTOP_INPUT_ACTION,
   OAUTH_CONTROL_MODE,
   OAUTH_KEY_STATE,
   OPERATION_KIND,
@@ -49,6 +51,12 @@ export const ADMIN_AUTH_MODE = Object.freeze({
 export const HOST_KEY_MODE = Object.freeze({
   STRICT: 'strict',
   TOFU: 'tofu',
+});
+
+export const READINESS_POLL_STATE = Object.freeze({
+  READY: 'ready',
+  PENDING: 'pending',
+  FAILED: 'failed',
 });
 
 export function el(tag, attrs = {}, ...children) {
@@ -673,7 +681,7 @@ export function createReadinessPoller({
             if (check?.timeoutMessage) {
               lastTimeoutMessage = check.timeoutMessage;
             }
-            if (check?.state === OPERATION_STATE.FAILED) {
+            if (check?.state === READINESS_POLL_STATE.FAILED) {
               stop();
               const errMsg = check.message || t('restartTimeout');
               if (typeof onError === 'function') {
@@ -684,7 +692,7 @@ export function createReadinessPoller({
               }
               return;
             }
-            if (check?.state === OPERATION_STATE.PENDING) {
+            if (check?.state === READINESS_POLL_STATE.PENDING) {
               return;
             }
           }

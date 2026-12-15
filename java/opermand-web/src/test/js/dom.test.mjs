@@ -120,6 +120,7 @@ const {
   DECISION_ACTION,
   DESKTOP_ADMIN_ACTION,
   DESKTOP_ERROR_CODE,
+  DESKTOP_INPUT_ACTION,
   HOST_KEY_MODE,
   OAUTH_CONTROL_MODE,
   OAUTH_KEY_STATE,
@@ -127,6 +128,7 @@ const {
   OPERATION_STATE,
   OUTPUT_FORMAT,
   PROFILE_MODE,
+  READINESS_POLL_STATE,
   RECONCILIATION_OUTCOME,
   RELEASE_CHECK_STATUS,
   SECRET_UPDATE_ACTION,
@@ -226,7 +228,7 @@ test('createReadinessPoller invokes verifyReady and emits failed state cleanly, 
     maxAttempts: 3,
   });
   poller.start({
-    verifyReady: async () => ({ state: 'failed', message: 'Rollback detected' }),
+    verifyReady: async () => ({ state: READINESS_POLL_STATE.FAILED, message: 'Rollback detected' }),
   });
   await new Promise(r => setTimeout(r, 30));
   poller.stop();
@@ -625,7 +627,9 @@ test('createReadinessPoller handles pending->online, timeout+retry, poll errors,
     maxAttempts: 5,
   });
   poller.start({
-    verifyReady: async () => (probeCount < 3 ? { state: 'pending', timeoutMessage: 'Custom timeout' } : { state: 'ready' }),
+    verifyReady: async () => (probeCount < 3
+      ? { state: READINESS_POLL_STATE.PENDING, timeoutMessage: 'Custom timeout' }
+      : { state: READINESS_POLL_STATE.READY }),
     onPollError: () => { pollErrCount += 1; },
   });
   await waitUntil(() => onlineCount === 1);
@@ -647,7 +651,7 @@ test('createReadinessPoller handles pending->online, timeout+retry, poll errors,
     maxAttempts: 1,
   });
   timeoutPoller.start({
-    verifyReady: async () => ({ state: 'pending', timeoutMessage: 'Still restarting' }),
+    verifyReady: async () => ({ state: READINESS_POLL_STATE.PENDING, timeoutMessage: 'Still restarting' }),
   });
   await waitUntil(() => feedbackSlot.queryAll(n => n.textContent.includes('Still restarting')).length > 0);
   assert.ok(feedbackSlot.queryAll(n => n.textContent.includes('Still restarting')).length > 0);
@@ -666,7 +670,7 @@ test('createReadinessPoller handles pending->online, timeout+retry, poll errors,
     intervalMs: 5,
     maxAttempts: 2,
   });
-  failPoller.start({ verifyReady: async () => ({ state: 'failed' }) });
+  failPoller.start({ verifyReady: async () => ({ state: READINESS_POLL_STATE.FAILED }) });
   await waitUntil(() => feedbackSlot.queryAll(n => n.className.includes('alert error')).length > 0);
   failPoller.stop();
   assert.ok(feedbackSlot.queryAll(n => n.className.includes('alert error')).length > 0);
@@ -698,6 +702,12 @@ test('ADMIN_AUTH_MODE and HOST_KEY_MODE are frozen enums with exact wire values'
   assert.deepEqual(HOST_KEY_MODE, { STRICT: 'strict', TOFU: 'tofu' });
   assert.throws(() => {
     HOST_KEY_MODE.STRICT = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(READINESS_POLL_STATE), true);
+  assert.deepEqual(READINESS_POLL_STATE, { READY: 'ready', PENDING: 'pending', FAILED: 'failed' });
+  assert.throws(() => {
+    READINESS_POLL_STATE.READY = 'other';
   }, TypeError);
 });
 
@@ -731,6 +741,16 @@ test('backend-contract enums are frozen with exact wire values', () => {
   });
   assert.throws(() => {
     DESKTOP_ADMIN_ACTION.OPEN = 'other';
+  }, TypeError);
+
+  assert.equal(Object.isFrozen(DESKTOP_INPUT_ACTION), true);
+  assert.deepEqual(DESKTOP_INPUT_ACTION, {
+    KEY: 'key',
+    POINTER: 'pointer',
+    TEXT: 'text',
+  });
+  assert.throws(() => {
+    DESKTOP_INPUT_ACTION.KEY = 'other';
   }, TypeError);
 
   assert.equal(Object.isFrozen(DESKTOP_ERROR_CODE), true);

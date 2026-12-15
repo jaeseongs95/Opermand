@@ -88,7 +88,11 @@ public final class UiReadCommandOutputMcpTool implements McpTool {
             }
             long offsetBytes = support.optionalUiExactLong(args, "offsetBytes", 0L, Long.MAX_VALUE, 0L);
             int maxBytes = support.optionalUiExactInt(args, "maxBytes", 4, OperationViewPresenter.OUTPUT_PAGE_BYTES, DEFAULT_MAX_BYTES);
-            OutputFormat format = "json".equals(args.get("format")) ? OutputFormat.JSON : OutputFormat.TEXT;
+            String rawFormat = support.optString(args, "format", null);
+            OutputFormat format = rawFormat == null
+                ? OutputFormat.TEXT
+                : OutputFormat.fromWire(rawFormat)
+                    .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT));
             OutputPage page = presenter.readAdminOutputPage(op.id(), offsetBytes, maxBytes, format);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("outputId", outputId);
