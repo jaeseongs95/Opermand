@@ -308,18 +308,19 @@ public class AdminSystemController {
 
     private long extractExpectedVersion(JsonNode body) {
         JsonNode node = body.has("expectedVersion") ? body.get("expectedVersion") : body.get("version");
-        if (node == null || !node.isIntegralNumber() || node.longValue() < 1) {
+        long version = AdminRequestHelper.exactLong(node)
+            .orElseThrow(() -> new RequestRefusedException(CapacityErrorCode.INVALID_CAPACITY_STATE));
+        if (version < 1) {
             throw new RequestRefusedException(CapacityErrorCode.INVALID_CAPACITY_STATE);
         }
-        return node.longValue();
+        return version;
     }
 
     private Capacity parseCapacity(JsonNode node) {
-        if (node == null || !node.isIntegralNumber()) {
-            throw new RequestRefusedException(CapacityErrorCode.INVALID_CAPACITY_STATE);
-        }
+        int raw = AdminRequestHelper.exactInt(node)
+            .orElseThrow(() -> new RequestRefusedException(CapacityErrorCode.INVALID_CAPACITY_STATE));
         try {
-            return new Capacity(node.intValue());
+            return new Capacity(raw);
         } catch (IllegalArgumentException ex) {
             throw new RequestRefusedException(CapacityErrorCode.INVALID_CAPACITY_STATE, ex);
         }
@@ -470,19 +471,17 @@ public class AdminSystemController {
         if (!node.isString()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
-        return switch (node.asString()) {
-            case "none" -> SourceContract.NONE;
-            case "python-source-v1" -> SourceContract.PYTHON_SOURCE_V1;
-            default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
-        };
+        return SourceContract.fromWire(node.asString())
+            .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name()));
     }
 
     private static long requireNonNegativeLong(JsonNode body, String field) {
-        JsonNode node = body.get(field);
-        if (node == null || !node.isIntegralNumber() || node.longValue() < 0) {
+        long value = AdminRequestHelper.exactLong(body.get(field))
+            .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name()));
+        if (value < 0) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
-        return node.longValue();
+        return value;
     }
 
     private static CapacityResponse toCapacityResponse(CapacityState state) {

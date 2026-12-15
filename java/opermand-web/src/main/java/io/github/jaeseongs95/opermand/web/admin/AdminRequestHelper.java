@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalInt;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.regex.Pattern;
 
@@ -354,6 +356,22 @@ public class AdminRequestHelper {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, invalidFieldsCode);
             }
         }
+    }
+
+    /** Extracts an exact 32-bit integral value from {@code node}, or empty when null, non-integral, or out of range. */
+    public static OptionalInt exactInt(JsonNode node) {
+        if (node == null || !node.isIntegralNumber() || !node.canConvertToInt()) {
+            return OptionalInt.empty();
+        }
+        return OptionalInt.of(node.intValue());
+    }
+
+    /** Extracts an exact 64-bit integral value from {@code node}, or empty when null, non-integral, or out of range. */
+    public static OptionalLong exactLong(JsonNode node) {
+        if (node == null || !node.isIntegralNumber() || !node.canConvertToLong()) {
+            return OptionalLong.empty();
+        }
+        return OptionalLong.of(node.longValue());
     }
 
     /** Resolves an optional target id (falling back to the default target when omitted) and verifies optional revision. */

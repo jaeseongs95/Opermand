@@ -108,14 +108,14 @@ test('renderDevicesView handles OWNER_REAUTH_REQUIRED on issue and revoke with s
       if (!issueStepUpDone) {
         return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
       }
-      devices = [{ id: 'dev-1', name: 'laptop', createdAt: '2026-12-07T00:00:00Z', revoked: false }];
+      devices = [{ id: 'dev-1', name: 'laptop', createdAt: '2026-12-07T00:00:00Z', revokedAt: null }];
       return jsonResponse({ id: 'dev-1', name: 'laptop', token: 'dev-secret-token-123' });
     }
     if (url === '/api/devices/dev-1/revoke' && method === 'POST') {
       if (!revokeStepUpDone) {
         return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
       }
-      devices = [{ id: 'dev-1', name: 'laptop', createdAt: '2026-12-07T00:00:00Z', revoked: true }];
+      devices = [{ id: 'dev-1', name: 'laptop', createdAt: '2026-12-07T00:00:00Z', revokedAt: '2026-12-07T01:00:00Z' }];
       return jsonResponse({ revoked: true });
     }
     if (url === '/api/session/reauth' && method === 'POST') {
@@ -146,6 +146,7 @@ test('renderDevicesView handles OWNER_REAUTH_REQUIRED on issue and revoke with s
   await flush();
 
   assert.ok(root.queryAll(n => n.id === 'issued-device-token').length === 1, 'Expected issued token reveal after step-up retry');
+  assert.ok(root.queryAll(n => n.className.includes('status-pill ok')).length === 1, 'Expected active status pill for issued device');
 
   // Revoke device -> OWNER_REAUTH_REQUIRED -> step-up -> retries POST /api/devices/dev-1/revoke
   const revokeBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Revoke')[0];
@@ -159,6 +160,22 @@ test('renderDevicesView handles OWNER_REAUTH_REQUIRED on issue and revoke with s
   pwInput.value = 'admin-secret';
   await verifyBtn.click();
   await flush();
+
+  assert.equal(
+    root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Revoke').length,
+    0,
+    'Revoked device row must not render a Revoke button'
+  );
+  assert.equal(
+    root.queryAll(n => n.className.includes('status-pill danger')).length,
+    1,
+    'Revoked device row must render a danger status pill'
+  );
+  assert.ok(
+    root.queryAll(n => n.tagName === 'TD' && n.className.includes('cell-action'))
+      .some(td => td.children.some(ch => ch.textContent === '—')),
+    'Revoked device action cell must render em-dash placeholder'
+  );
 
   assert.deepEqual(
     posted.map(p => p.url),
@@ -179,7 +196,7 @@ test('renderDevicesView scrolls feedback into view and emits error toast on issu
   globalThis.fetch = async (url, opts = {}) => {
     const method = opts.method || 'GET';
     if (url === '/api/devices' && method === 'GET') {
-      return jsonResponse({ devices: [{ id: 'dev-9', name: 'phone', createdAt: '2026-12-07T00:00:00Z', revoked: false }] });
+      return jsonResponse({ devices: [{ id: 'dev-9', name: 'phone', createdAt: '2026-12-07T00:00:00Z', revokedAt: null }] });
     }
     if (url === '/api/devices' && method === 'POST') {
       return jsonResponse({ code: 'DEVICE_LIMIT', detail: 'limit reached' }, 400);

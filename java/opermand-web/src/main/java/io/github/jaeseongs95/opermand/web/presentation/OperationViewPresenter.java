@@ -392,17 +392,17 @@ public class OperationViewPresenter {
         return switch (rec.evidence()) {
             case ReconciliationEvidence.Completed c -> new AdminOperationView.ReconciliationView(
                 rec.at().toEpochMilli(),
-                "completed",
+                ReconciliationOutcomeWire.COMPLETED.wire(),
                 c.evidence() instanceof CompletionEvidence.OwnerConfirmed ? "owner_confirmed" : "verified"
             );
             case ReconciliationEvidence.Failed ignored -> new AdminOperationView.ReconciliationView(
                 rec.at().toEpochMilli(),
-                "failed",
+                ReconciliationOutcomeWire.FAILED.wire(),
                 null
             );
             case ReconciliationEvidence.NeverRan ignored -> new AdminOperationView.ReconciliationView(
                 rec.at().toEpochMilli(),
-                "never_ran",
+                ReconciliationOutcomeWire.NEVER_RAN.wire(),
                 null
             );
         };

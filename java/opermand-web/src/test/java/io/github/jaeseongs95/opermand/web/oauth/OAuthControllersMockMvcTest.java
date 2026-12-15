@@ -303,6 +303,21 @@ class OAuthControllersMockMvcTest {
         Cookie handoffCookie = new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, rawHandoff);
 
         // 4. Current consent view shows pending summary, including the consentId the decision must echo
+        // An insecure loopback cookie on HTTPS adminOrigin or duplicate __Host- cookies must NOT expose consent
+        mockMvc.perform(get("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .cookie(new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, rawHandoff)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.pending").value(false));
+
+        mockMvc.perform(get("/api/oauth/consent/current")
+                .session(ownerSession)
+                .principal(ownerAuth)
+                .cookie(handoffCookie, new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "duplicate-handoff")))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.pending").value(false));
+
         MvcResult consentView = mockMvc.perform(get("/api/oauth/consent/current")
                 .session(ownerSession)
                 .principal(ownerAuth)
@@ -377,6 +392,22 @@ class OAuthControllersMockMvcTest {
                 .param("client_secret", clientSecret))
             .andExpect(status().isUnauthorized())
             .andExpect(jsonPath("$.error").value("invalid_client"));
+
+        // 7b. URL query-string parameters on /oauth/token and /oauth/revoke must be rejected with 400 invalid_request
+        mockMvc.perform(post("/oauth/token?grant_type=authorization_code&client_id=" + clientId + "&code=" + code + "&code_verifier=" + verifier)
+                .header(HttpHeaders.AUTHORIZATION, basicAuth)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED))
+            .andExpect(status().isBadRequest())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.error").value("invalid_request"))
+            .andExpect(jsonPath("$.access_token").doesNotExist());
+
+        mockMvc.perform(post("/oauth/revoke?token=dummy")
+                .header(HttpHeaders.AUTHORIZATION, basicAuth)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED))
+            .andExpect(status().isBadRequest())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.error").value("invalid_request"));
 
         // 8. Valid token exchange with Basic auth returns access + refresh token
         MvcResult tokRes = mockMvc.perform(post("/oauth/token")
@@ -462,12 +493,16 @@ class OAuthControllersMockMvcTest {
         mockMvc.perform(post("/oauth/register")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{not-valid-json"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.error").value("invalid_client_metadata"));
 
         mockMvc.perform(post("/oauth/register")
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"client_name\":\"Bad\",\"redirect_uris\":\"not-an-array\"}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.error").value("invalid_client_metadata"));
 
         mockMvc.perform(post("/oauth/register")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -618,15 +653,23 @@ class OAuthControllersMockMvcTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.dcrEnabled").value(true));
 
-        // Integer overflow value 4294967306 for dcrMaxClients must return 400 (never 500 or silent truncation)
-        mockMvc.perform(put("/api/oauth/policy")
-                .session(ownerSession)
-                .principal(ownerAuth)
-                .contentType(MediaType.APPLICATION_JSON)
-                .content("""
-                    {"dcrMaxClients":4294967306}
-                    """))
-            .andExpect(status().isBadRequest());
+        // Integer overflow and non-integral values for policy numeric fields must return 400 (never 500 or silent truncation)
+        for (String badPolicyNumeric : List.of(
+            "{\"dcrMaxClients\":4294967306}",
+            "{\"accessTokenTtlSeconds\":18446744073709551617}",
+            "{\"accessTokenTtlSeconds\":-18446744073709551617}",
+            "{\"refreshTokenTtlSeconds\":9223372036854775808}",
+            "{\"authCodeTtlSeconds\":1.5}",
+            "{\"handoffTtlSeconds\":1e30}"
+        )) {
+            mockMvc.perform(put("/api/oauth/policy")
+                    .session(ownerSession)
+                    .principal(ownerAuth)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(badPolicyNumeric))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        }
 
         // Valid policy update delegates to service & persists
         mockMvc.perform(put("/api/oauth/policy")
@@ -653,13 +696,23 @@ class OAuthControllersMockMvcTest {
             .andExpect(jsonPath("$.dcrRedirectHosts[0]").value("app.example.com"))
             .andExpect(jsonPath("$.dcrRedirectHosts[1]").value("client.example.org"));
         assertThat(persistedPolicy.get().dcrRedirectHosts()).containsExactly("app.example.com", "client.example.org");
-        for (String badHosts : List.of("{\"dcrRedirectHosts\":\"not-array\"}", "{\"dcrRedirectHosts\":[\"bad host!\"]}", "{\"dcrRedirectHosts\":[42]}")) {
+        for (String badHosts : List.of(
+            "{\"dcrRedirectHosts\":\"not-array\"}",
+            "{\"dcrRedirectHosts\":[\"bad host!\"]}",
+            "{\"dcrRedirectHosts\":[42]}",
+            "{\"dcrRedirectHosts\":[\"a.example,b.example\"]}",
+            "{\"dcrRedirectHosts\":[\"\"]}",
+            "{\"dcrRedirectHosts\":[\" \"]}",
+            "{\"dcrRedirectHosts\":[\" a.example \"]}",
+            "{\"dcrRedirectHosts\":[\"a.example\\tb.example\"]}"
+        )) {
             mockMvc.perform(put("/api/oauth/policy")
                     .session(ownerSession)
                     .principal(ownerAuth)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(badHosts))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         }
         mockMvc.perform(put("/api/oauth/policy")
                 .session(ownerSession)
@@ -753,20 +806,58 @@ class OAuthControllersMockMvcTest {
         assertThat(expiredConsent.getResponse().getHeaders(HttpHeaders.SET_COOKIE))
             .anyMatch(h -> h.contains("Max-Age=0"));
 
-        // 2. Client create/update/revoke validation & 404 contracts
+        // 2. Client create/update/revoke validation & 404 contracts (strict JSON types)
         for (String badCreateBody : List.of(
             "{\"clientName\":\"X\",\"redirectUris\":[\"http://127.0.0.1/cb\"],\"tokenEndpointAuthMethod\":\"private_key_jwt\"}",
             "{\"clientName\":\"X\",\"redirectUris\":\"not-array\"}",
             "{\"clientName\":\"X\",\"redirectUris\":[123]}",
             "{\"clientName\":\"   \",\"redirectUris\":[\"http://127.0.0.1/cb\"]}",
-            "{\"clientName\":\"NullAuth\",\"redirectUris\":[\"bad-uri\"],\"tokenEndpointAuthMethod\":null}"
+            "{\"clientName\":\"NullAuth\",\"redirectUris\":[\"bad-uri\"],\"tokenEndpointAuthMethod\":null}",
+            "{\"clientName\":123,\"redirectUris\":[\"http://127.0.0.1/cb\"]}",
+            "{\"clientName\":true,\"redirectUris\":[\"http://127.0.0.1/cb\"]}",
+            "{\"clientName\":[],\"redirectUris\":[\"http://127.0.0.1/cb\"]}",
+            "{\"clientName\":{},\"redirectUris\":[\"http://127.0.0.1/cb\"]}",
+            "{\"clientName\":\"ArrAuth\",\"redirectUris\":[\"http://127.0.0.1/cb\"],\"tokenEndpointAuthMethod\":[]}",
+            "{\"clientName\":\"ObjAuth\",\"redirectUris\":[\"http://127.0.0.1/cb\"],\"tokenEndpointAuthMethod\":{}}",
+            "{\"clientName\":\"NumAuth\",\"redirectUris\":[\"http://127.0.0.1/cb\"],\"tokenEndpointAuthMethod\":1}"
         )) {
             mockMvc.perform(post("/api/oauth/clients")
                     .session(ownerSession)
                     .principal(ownerAuth)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content(badCreateBody))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        }
+
+        for (String badUpdateBody : List.of(
+            "{\"clientName\":123,\"redirectUris\":[\"http://127.0.0.1/cb\"]}",
+            "{\"clientName\":[],\"redirectUris\":[\"http://127.0.0.1/cb\"]}"
+        )) {
+            mockMvc.perform(put("/api/oauth/clients/oc_missing_client_1")
+                    .session(ownerSession)
+                    .principal(ownerAuth)
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(badUpdateBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
+        }
+
+        for (String badConsentBody : List.of(
+            "{\"decision\":[],\"consentId\":\"c1\"}",
+            "{\"decision\":123,\"consentId\":\"c1\"}",
+            "{\"decision\":\"approve\",\"consentId\":\"c1\",\"ownerId\":[]}",
+            "{\"decision\":\"approve\",\"consentId\":\"c1\",\"ownerId\":123}",
+            "{\"decision\":\"approve\",\"consentId\":\"c1\",\"ownerId\":{}}"
+        )) {
+            mockMvc.perform(post("/api/oauth/consent/current")
+                    .session(ownerSession)
+                    .principal(ownerAuth)
+                    .cookie(new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "any-handoff"))
+                    .contentType(MediaType.APPLICATION_JSON)
+                    .content(badConsentBody))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         }
 
         mockMvc.perform(put("/api/oauth/clients/bad id")
@@ -937,6 +1028,34 @@ class OAuthControllersMockMvcTest {
         tightMvc.perform(get("/oauth/authorize").param("client_id", "unknown"))
             .andExpect(status().isTooManyRequests())
             .andExpect(header().exists(HttpHeaders.RETRY_AFTER));
+
+        // Malformed JSON and type mismatches on /oauth/register without AdminExceptionHandler still return
+        // standard OAuthErrorBody (invalid_client_metadata) and consume DCR rate limiter
+        OAuthTokenController mcpOnlyTokCtrl = new OAuthTokenController(
+            new OAuthTokenService(enabledRuntime, repo, new OAuthAccessTokenCodec(jsonMapper), e -> {}, tx),
+            webSecuritySettings,
+            new LoginThrottle(FIXED_CLOCK),
+            new OAuthDcrRateLimiter(FIXED_CLOCK, 2, 60)
+        );
+        MockMvc mcpOnlyMvc = MockMvcBuilders.standaloneSetup(mcpOnlyTokCtrl).build();
+        mcpOnlyMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{not-valid-json"))
+            .andExpect(status().isBadRequest())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.error").value("invalid_client_metadata"));
+        mcpOnlyMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"client_name\":123,\"redirect_uris\":\"bad\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
+            .andExpect(jsonPath("$.error").value("invalid_client_metadata"));
+        mcpOnlyMvc.perform(post("/oauth/register")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{still-bad-json"))
+            .andExpect(status().isTooManyRequests())
+            .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
+            .andExpect(jsonPath("$.error").value("temporarily_unavailable"));
 
         tightMvc.perform(post("/oauth/register").contentType(MediaType.APPLICATION_JSON).content("{\"redirect_uris\":[]}"))
             .andExpect(status().isBadRequest());

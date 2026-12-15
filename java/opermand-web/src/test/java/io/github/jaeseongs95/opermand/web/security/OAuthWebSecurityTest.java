@@ -543,6 +543,14 @@ class OAuthWebSecurityTest {
         SessionProbeController.SessionProbeResponse authRes = controller.probe(authReq, auth);
         assertThat(authRes.authenticated()).isTrue();
         assertThat(authRes.hasPendingOAuthConsent()).isTrue();
+
+        // Authenticated owner session on HTTPS origin with only an insecure loopback handoff cookie must ignore it
+        MockHttpServletRequest tossedReq = new MockHttpServletRequest("GET", "/api/session");
+        tossedReq.setCookies(new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "valid-handoff-cookie"));
+        tossedReq.setSession(session);
+        SessionProbeController.SessionProbeResponse tossedRes = controller.probe(tossedReq, auth);
+        assertThat(tossedRes.authenticated()).isTrue();
+        assertThat(tossedRes.hasPendingOAuthConsent()).isNull();
     }
 
     @Test

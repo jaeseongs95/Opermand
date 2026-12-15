@@ -1,6 +1,7 @@
 import { OPERATION_KIND, OPERATION_STATE, OUTPUT_FORMAT, apiRequest, createLinkedAbortController, isAbortError } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import {
+  ALERT_TONE,
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
@@ -56,9 +57,12 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
     ...[
       OPERATION_STATE.PENDING,
       OPERATION_STATE.QUEUED,
+      OPERATION_STATE.STARTING,
       OPERATION_STATE.RUNNING,
+      OPERATION_STATE.TERMINATING,
       OPERATION_STATE.COMPLETED,
       OPERATION_STATE.FAILED,
+      OPERATION_STATE.CANCELLED,
       OPERATION_STATE.DENIED,
       OPERATION_STATE.EXPIRED,
       OPERATION_STATE.UNKNOWN,
@@ -207,7 +211,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
           );
         } catch (err) {
           if (!isAbortError(err) && !isStale() && !dismissedByUser && seq === inspectSeq && curDlSeq === dlSeq) {
-            downloadSlot.replaceChildren(alertBox('error', err.message));
+            downloadSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
           }
         }
       }
@@ -260,7 +264,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
           );
         } catch (err) {
           if (!isAbortError(err) && !isStale() && !dismissedByUser && seq === inspectSeq && curOutSeq === outSeq) {
-            outputSlot.replaceChildren(alertBox('error', err.message));
+            outputSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
           }
         } finally {
           outLinked.dispose();
@@ -314,7 +318,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       if (!isAbortError(err) && !isStale() && !dismissedByUser && seq === inspectSeq) {
         closeInspector?.();
         closeInspector = null;
-        detailSlot.replaceChildren(alertBox('error', err.message));
+        detailSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
       }
     }
   }
@@ -339,7 +343,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       );
     } catch (err) {
       if (!isAbortError(err) && !isStale() && seq === metricsSeq) {
-        metricsSlot.replaceChildren(alertBox('info', t('metricsLoadFailed')));
+        metricsSlot.replaceChildren(alertBox(ALERT_TONE.INFO, t('metricsLoadFailed')));
       }
     } finally {
       linked.dispose();
@@ -355,7 +359,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
 
     if (fromDateInput.value && toDateInput.value && fromDateInput.value > toDateInput.value) {
       linked.dispose();
-      statusSlot.replaceChildren(alertBox('error', t('invalidDateRange')));
+      statusSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('invalidDateRange')));
       return;
     }
 
@@ -444,7 +448,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       resultsSlot.replaceChildren(...(paginationBar ? [wrap, paginationBar] : [wrap]));
     } catch (err) {
       if (!isAbortError(err) && !isStale() && seq === historySeq) {
-        resultsSlot.replaceChildren(alertBox('error', err.message));
+        resultsSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
       }
     } finally {
       linked.dispose();

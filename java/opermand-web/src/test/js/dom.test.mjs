@@ -115,6 +115,7 @@ async function dispatchDocument(type, ev = {}) {
 
 const {
   ADMIN_AUTH_MODE,
+  ALERT_TONE,
   API_ERROR_CODE,
   AUTH_METHOD,
   DECISION_ACTION,
@@ -133,6 +134,7 @@ const {
   RELEASE_CHECK_STATUS,
   SECRET_UPDATE_ACTION,
   SOURCE_CONTRACT,
+  STEP_UP_REASON,
   TARGET_OS,
   UI_LOCALE,
   UI_STATUS_STATE,
@@ -926,4 +928,92 @@ test('backend-contract enums are frozen with exact wire values', () => {
   assert.throws(() => {
     UI_THEME.SYSTEM = 'other';
   }, TypeError);
+
+  assert.equal(Object.isFrozen(ALERT_TONE), true);
+  assert.deepEqual(ALERT_TONE, {
+    ERROR: 'error',
+    INFO: 'info',
+    SUCCESS: 'success',
+    WARN: 'warn',
+  });
+  assert.equal(Object.isFrozen(STEP_UP_REASON), true);
+  assert.deepEqual(STEP_UP_REASON, {
+    CANCELLED: 'cancelled',
+    RELOAD: 'reload',
+    EXPIRED: 'expired',
+    VERIFIED: 'verified',
+  });
+
+  // Every OPERATION_STATE has a non-empty status class (including STARTING and TERMINATING)
+  assert.equal(statusClassForState(OPERATION_STATE.STARTING), 'info');
+  assert.equal(statusClassForState(OPERATION_STATE.TERMINATING), 'info');
+  for (const state of Object.values(OPERATION_STATE)) {
+    assert.notEqual(statusClassForState(state), '', `Missing status class for ${state}`);
+  }
+});
+
+test('createReadinessPoller ignores stale tick completions after restart and stops when stale', async () => {
+  const root = new FakeElement('div');
+  const feedback = new FakeElement('div');
+  let resolveFirstProbe;
+  let probeCalls = 0;
+  let onlineCalls = 0;
+  const poller = createReadinessPoller({
+    root,
+    feedbackSlot: feedback,
+    intervalMs: 10,
+    maxAttempts: 5,
+    probeSession: () => {
+      probeCalls += 1;
+      if (probeCalls === 1) {
+        return new Promise(resolve => { resolveFirstProbe = resolve; });
+      }
+      return new Promise(() => {});
+    },
+    onOnline: () => {
+      onlineCalls += 1;
+    },
+  });
+
+  poller.start();
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(probeCalls, 1);
+
+  // Restart poller while run1 probe is still in-flight, then resolve run1's probe
+  poller.start();
+  resolveFirstProbe({ authenticated: true });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(onlineCalls, 0, 'Stale probe from prior poller run must not trigger onOnline');
+  poller.stop();
+});
+
+test('mountInspectorPanel cleans up prior keydown listener on remount and mountLiveStepUp logs probe warnings', async () => {
+  const slot = new FakeElement('div');
+  const beforeCount = (docListeners.get('keydown') ?? []).length;
+  mountInspectorPanel(slot, { title: 'Panel 1', body: [] });
+  const afterFirst = (docListeners.get('keydown') ?? []).length;
+  assert.equal(afterFirst, beforeCount + 1);
+
+  // Remount without calling first disposer -> listener count must remain +1, not leak to +2
+  const disposeSecond = mountInspectorPanel(slot, { title: 'Panel 2', body: [] });
+  assert.equal((docListeners.get('keydown') ?? []).length, beforeCount + 1);
+  disposeSecond();
+  assert.equal((docListeners.get('keydown') ?? []).length, beforeCount);
+
+  // Non-SESSION_RELOAD_REQUIRED probe failure logs console.warn instead of silently swallowing
+  const origWarn = console.warn;
+  const warned = [];
+  console.warn = (...args) => warned.push(args);
+  try {
+    const fb = new FakeElement('div');
+    await mountLiveStepUp(fb, {
+      session: { mode: ADMIN_AUTH_MODE.TOKEN },
+      probeSession: async () => { throw new Error('network hiccup'); },
+      reauth: async () => {},
+      retryFn: async () => {},
+    });
+    assert.ok(warned.some(w => String(w[0]).includes('Session probe failed')));
+  } finally {
+    console.warn = origWarn;
+  }
 });

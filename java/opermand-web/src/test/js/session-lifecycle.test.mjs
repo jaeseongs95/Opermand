@@ -746,6 +746,26 @@ test('views.js covers login toggle/error/IME, signed-out navigation, preferences
     await views.renderPreferencesView(prefsRoot, {});
     storage.set('opermand.lang', 'en');
 
+    // Preferences view degrades cleanly when localStorage throws SecurityError
+    const savedStorage = globalThis.localStorage;
+    globalThis.localStorage = {
+      getItem: () => { throw new Error('SecurityError: storage blocked'); },
+      setItem: () => { throw new Error('SecurityError: storage blocked'); },
+      removeItem: () => { throw new Error('SecurityError: storage blocked'); },
+    };
+    try {
+      const blockedPrefsRoot = new FakeElement('div');
+      await assert.doesNotReject(() => views.renderPreferencesView(blockedPrefsRoot, {}));
+      const blockedThemeSel = blockedPrefsRoot.queryAll(n => n.id === 'pref-theme')[0];
+      assert.equal(blockedThemeSel.value, 'system');
+      blockedThemeSel.value = 'dark';
+      assert.doesNotThrow(() => {
+        for (const fn of blockedThemeSel.listeners.get('change') || []) fn({});
+      });
+    } finally {
+      globalThis.localStorage = savedStorage;
+    }
+
     // 4. Devices view: empty name validation, empty table, revoked row, and load error
     const devRoot = new FakeElement('div');
     let devPosts = 0;
@@ -764,7 +784,13 @@ test('views.js covers login toggle/error/IME, signed-out navigation, preferences
     devInput.value = '   ';
     for (const fn of devForm.listeners.get('submit') || []) await fn({ preventDefault: () => {} });
     assert.equal(devPosts, 0, 'blank device name must not POST');
-    assert.ok(devRoot.queryAll(n => n.className.includes('status-pill')).length >= 1, 'revoked device pill rendered');
+    assert.ok(devRoot.queryAll(n => n.className.includes('status-pill danger')).length === 1, 'revoked device danger pill rendered');
+    assert.equal(devRoot.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Revoke').length, 0, 'revoked device must not render Revoke button');
+    assert.ok(
+      devRoot.queryAll(n => n.tagName === 'TD' && n.className.includes('cell-action'))
+        .some(td => td.children.some(ch => ch.textContent === '—')),
+      'revoked device action cell shows em-dash'
+    );
 
     globalThis.fetch = async () => jsonResponse({ code: 'ERR', detail: 'device list failed' }, 500);
     await views.renderDevicesView(devRoot, {});

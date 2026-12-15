@@ -1,6 +1,6 @@
 import { API_ERROR_CODE, SOURCE_CONTRACT, TARGET_OS, apiRequest, createLinkedAbortController, isAbortError, probeSession, reauthWithToken } from './api.js';
 import { COMMAND_IMPORT_DRAFT_KEY, createCommandLineImport } from './command-line-import.js';
-import { alertBox, el, mountLiveStepUp, runLocked, showToast } from './dom.js';
+import { ALERT_TONE, alertBox, el, mountLiveStepUp, runLocked, showToast } from './dom.js';
 import { t } from './i18n.js';
 
 function linesToArray(text) {
@@ -198,7 +198,7 @@ export function renderCommandPolicyPanel(
       commandsInput: allowArea,
       deniedInput: denyArea,
       onChange: commitRuleEdits,
-      onError: msg => feedbackSlot.replaceChildren(alertBox('error', msg)),
+      onError: msg => feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, msg)),
       getPlatform: () => osSelect.value || TARGET_OS.LINUX,
     });
 
@@ -318,14 +318,14 @@ export function renderCommandPolicyPanel(
       syncJsonFromDraft();
       renderVisualForm();
       syncSaveAvailability();
-      reviewSlot.replaceChildren(alertBox('info', t('policyReviewSummary', {
+      reviewSlot.replaceChildren(alertBox(ALERT_TONE.INFO, t('policyReviewSummary', {
         added: (rev.addedTargets || []).join(', ') || t('noneText'),
         removed: (rev.removedTargets || []).join(', ') || t('noneText'),
         changed: (rev.changedTargets || []).join(', ') || t('noneText'),
       })));
     } catch (err) {
       if (!isAbortError(err) && !isStale() && seq === reviewSeq) {
-        feedbackSlot.replaceChildren(alertBox('error', err.message));
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
       }
     } finally {
       linked.dispose();
@@ -344,7 +344,7 @@ export function renderCommandPolicyPanel(
       try {
         const parsed = JSON.parse(jsonArea.value);
         if (!validatePolicyDoc(parsed)) {
-          throw new Error('Invalid command policy JSON: expected object with targets array of valid target rules.');
+          throw new Error(t('policyJsonInvalidObject'));
         }
         draftDoc = parsed;
         selectedIdx = draftDoc.targets.length ? 0 : -1;
@@ -356,7 +356,7 @@ export function renderCommandPolicyPanel(
         selectedIdx = prevSelectedIdx;
         confirmingRemoveIdx = prevConfirmingRemoveIdx;
         renderVisualForm();
-        feedbackSlot.replaceChildren(alertBox('error', err.message));
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
       }
     },
   });
@@ -381,8 +381,8 @@ export function renderCommandPolicyPanel(
       syncJsonFromDraft();
       renderVisualForm();
       const msg = t('commandPolicySaved', { revision: saved.revision });
-      feedbackSlot.replaceChildren(alertBox('success', msg));
-      showToast(msg, 'success');
+      feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+      showToast(msg, ALERT_TONE.SUCCESS);
     } catch (err) {
       if (isStale()) return;
       if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
@@ -392,12 +392,13 @@ export function renderCommandPolicyPanel(
           probeSession,
           reauth: reauthWithToken,
           retryFn: submitPolicySave,
+          lockButtons: [saveBtn, reviewBtn],
           isStale,
         });
       } else {
-        feedbackSlot.replaceChildren(alertBox('error', err.message));
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
         feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-        showToast(err.message, 'error', 4500);
+        showToast(err.message, ALERT_TONE.ERROR, 4500);
       }
     } finally {
       syncSaveAvailability();
@@ -409,7 +410,7 @@ export function renderCommandPolicyPanel(
       ev.preventDefault();
       feedbackSlot.replaceChildren();
       if (!reviewToken) {
-        feedbackSlot.replaceChildren(alertBox('error', t('policyReviewFirstError')));
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('policyReviewFirstError')));
         return;
       }
       await runLocked(saveBtn, submitPolicySave, { syncDisabled: syncSaveAvailability });

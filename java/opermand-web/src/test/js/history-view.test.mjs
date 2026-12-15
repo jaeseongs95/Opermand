@@ -510,6 +510,13 @@ test('history view covers filters, date validation, pagination back, import draf
     const rootErr = new FakeElement('div');
     await renderHistoryView(rootErr, {});
     assert.ok(rootErr.queryAll(n => n.textContent.includes('history down')).length > 0);
+    const stateOptions = rootErr
+      .queryAll(n => n.getAttribute('id') === 'history-state-select')[0]
+      .queryAll(n => n.tagName === 'OPTION')
+      .map(n => n.getAttribute('value'));
+    assert.ok(stateOptions.includes('starting'), 'history state filter must include starting');
+    assert.ok(stateOptions.includes('terminating'), 'history state filter must include terminating');
+    assert.ok(stateOptions.includes('cancelled'), 'history state filter must include cancelled');
     cleanupFn?.();
   } finally {
     globalThis.sessionStorage = prevSessionStorage;

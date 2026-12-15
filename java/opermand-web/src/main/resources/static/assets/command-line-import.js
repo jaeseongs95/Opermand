@@ -336,13 +336,20 @@ export function windowsCommandLineNames(source) {
   return { names: [...names], complete: !incomplete && names.size > 0, usesSudo: false };
 }
 
+export const IMPORT_ERROR_CODE = Object.freeze({
+  EMPTY: 'empty',
+  LENGTH: 'length',
+  UNSUPPORTED: 'unsupported',
+  NAME_LENGTH: 'name_length',
+});
+
 export function parseCommandImport(source, platform = TARGET_OS.LINUX) {
   const fail = reason => ({ complete: false, names: [], usesSudo: false, reason });
-  if (typeof source !== 'string' || !source.trim()) return fail('empty');
-  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES)) return fail('length');
+  if (typeof source !== 'string' || !source.trim()) return fail(IMPORT_ERROR_CODE.EMPTY);
+  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES)) return fail(IMPORT_ERROR_CODE.LENGTH);
   const result = platform === TARGET_OS.WINDOWS ? windowsCommandLineNames(source) : commandLineNames(source);
-  if (!result.complete) return fail('unsupported');
-  if (platform !== TARGET_OS.WINDOWS && result.names.some(name => name.length > 80)) return fail('name_length');
+  if (!result.complete) return fail(IMPORT_ERROR_CODE.UNSUPPORTED);
+  if (platform !== TARGET_OS.WINDOWS && result.names.some(name => name.length > 80)) return fail(IMPORT_ERROR_CODE.NAME_LENGTH);
   return { complete: true, names: result.names, usesSudo: result.usesSudo };
 }
 
@@ -454,9 +461,9 @@ export function createCommandLineImport({ document = globalThis.document, comman
     clearResults();
     const parsed = parseCommandImport(source.value, getPlatform());
     if (!parsed.complete) {
-      status.textContent = parsed.reason === 'length'
+      status.textContent = parsed.reason === IMPORT_ERROR_CODE.LENGTH
         ? t('cmdImportErrLength')
-        : parsed.reason === 'name_length'
+        : parsed.reason === IMPORT_ERROR_CODE.NAME_LENGTH
           ? t('cmdImportErrNameLen')
           : t('cmdImportErrUnsupported');
       source.setAttribute('aria-invalid', 'true');

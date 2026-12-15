@@ -122,7 +122,7 @@ public final class OAuthAdminController {
         requireAdminOAuthEnabled();
         helper.requireBrowserOwnerSession(authentication);
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
-        String rawCookie = OAuthHandoffCookie.read(request);
+        String rawCookie = OAuthHandoffCookie.read(request, securitySettings);
         ConsentSummary summary = consentService.currentConsent(rawCookie).orElse(null);
         if (summary == null) {
             return new ConsentCurrentView(false, null, null, null, null, null, null, null, null, null, null);
@@ -154,17 +154,15 @@ public final class OAuthAdminController {
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_DECISION, FIELD_CONSENT_ID), Set.of(FIELD_OWNER_ID));
 
-        boolean approve = parseDecision(body.path(FIELD_DECISION).asString(""));
-        String ownerId = body.has(FIELD_OWNER_ID) && !body.get(FIELD_OWNER_ID).isNull()
-            ? body.get(FIELD_OWNER_ID).asString("")
-            : null;
-        JsonNode consentIdNode = body.get(FIELD_CONSENT_ID);
-        if (consentIdNode == null || !consentIdNode.isString() || consentIdNode.asString("").isBlank()) {
+        boolean approve = parseDecision(requireString(body, FIELD_DECISION));
+        String ownerId = optionalString(body, FIELD_OWNER_ID, null);
+        String consentId = requireString(body, FIELD_CONSENT_ID);
+        if (consentId.isBlank()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
-        String rawCookie = OAuthHandoffCookie.read(request);
+        String rawCookie = OAuthHandoffCookie.read(request, securitySettings);
         ConsentDecisionResult result = consentService.decideConsent(
-            rawCookie, consentIdNode.asString(""), approve, ownerId, ownerSession.ownerIdentity());
+            rawCookie, consentId, approve, ownerId, ownerSession.ownerIdentity());
         if (result instanceof ConsentDecisionResult.ConsentChanged) {
             // The browser's pending consent was replaced after the owner opened this screen; keep it.
             throw new AdminApiException(HttpStatus.CONFLICT, AdminApiErrorCode.OAUTH_CONSENT_CHANGED.wireCode());
@@ -205,11 +203,9 @@ public final class OAuthAdminController {
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_CLIENT_NAME, FIELD_REDIRECT_URIS), Set.of(FIELD_AUTH_METHOD));
 
-        String clientName = body.path(FIELD_CLIENT_NAME).asString("");
+        String clientName = requireString(body, FIELD_CLIENT_NAME);
         List<String> redirectUris = readStringArray(body.get(FIELD_REDIRECT_URIS));
-        String authMethodRaw = body.has(FIELD_AUTH_METHOD) && !body.get(FIELD_AUTH_METHOD).isNull()
-            ? body.get(FIELD_AUTH_METHOD).asString(OAuthProtocolConstants.AUTH_METHOD_NONE)
-            : OAuthProtocolConstants.AUTH_METHOD_NONE;
+        String authMethodRaw = optionalString(body, FIELD_AUTH_METHOD, OAuthProtocolConstants.AUTH_METHOD_NONE);
         OAuthClientAuthMethod authMethod = parseAuthMethod(authMethodRaw);
 
         try {
@@ -234,7 +230,7 @@ public final class OAuthAdminController {
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_CLIENT_NAME, FIELD_REDIRECT_URIS), Set.of());
 
         OAuthClientId clientId = parseClientId(rawClientId);
-        String clientName = body.path(FIELD_CLIENT_NAME).asString("");
+        String clientName = requireString(body, FIELD_CLIENT_NAME);
         List<String> redirectUris = readStringArray(body.get(FIELD_REDIRECT_URIS));
         try {
             ClientRow updated = adminService.updateManualClient(clientId, clientName, redirectUris, principal.ownerIdentity());
@@ -413,18 +409,49 @@ public final class OAuthAdminController {
         if (node == null || !node.isArray() || node.size() > OAuthRuntimePolicy.MAX_DCR_REDIRECT_HOSTS) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
-        List<String> hosts = new java.util.ArrayList<>();
+        List<String> hosts = new ArrayList<>(node.size());
         for (JsonNode item : node) {
             if (!item.isString()) {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
             }
-            hosts.add(item.asString(""));
+            String rawHost = item.asString("");
+            if (rawHost.isEmpty() || rawHost.indexOf(',') >= 0 || containsWhitespace(rawHost)) {
+                throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+            }
+            hosts.add(rawHost);
         }
-        try {
-            return OAuthRuntimePolicy.parseHostList(String.join(",", hosts));
-        } catch (IllegalArgumentException e) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT, e);
+        return hosts;
+    }
+
+    private static boolean containsWhitespace(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isWhitespace(value.charAt(i))) {
+                return true;
+            }
         }
+        return false;
+    }
+
+    private static String requireString(JsonNode body, String field) {
+        JsonNode node = body.get(field);
+        if (node == null || !node.isString()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
+        return node.asString("");
+    }
+
+    private static String optionalString(JsonNode body, String field, String fallback) {
+        if (!body.has(field)) {
+            return fallback;
+        }
+        JsonNode node = body.get(field);
+        if (node == null || node.isNull()) {
+            return fallback;
+        }
+        if (!node.isString()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
+        return node.asString("");
     }
 
     private JsonNode readValidatedJsonBody(HttpServletRequest request, Set<String> requiredKeys, Set<String> optionalKeys) {
@@ -505,11 +532,8 @@ public final class OAuthAdminController {
         if (!body.has(field) || body.get(field).isNull()) {
             return fallback;
         }
-        JsonNode node = body.get(field);
-        if (!node.isIntegralNumber()) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
-        }
-        return node.asLong();
+        return AdminRequestHelper.exactLong(body.get(field))
+            .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT));
     }
 
     private static boolean readBooleanOrDefault(JsonNode body, String field, boolean fallback) {

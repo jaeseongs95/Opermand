@@ -15,6 +15,7 @@ import { COMMAND_IMPORT_DRAFT_KEY } from './command-line-import.js';
 import { renderCommandPolicyPanel } from './command-policy.js';
 import { renderManagedTargetsPanel } from './targets-manage.js';
 import {
+  ALERT_TONE,
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
@@ -26,6 +27,13 @@ import {
   showToast,
 } from './dom.js';
 import { formatNumber, formatOpState, t } from './i18n.js';
+
+export const SERVER_TAB = Object.freeze({
+  TARGETS: 'targets',
+  POLICY: 'policy',
+  CAPACITY: 'capacity',
+  DESKTOP: 'desktop',
+});
 
 function hasImportDraft() {
   try {
@@ -147,16 +155,16 @@ export async function renderServersView(
   }, createLoadingState());
 
   const tabSpecs = [
-    { key: 'targets', label: t('sectionTargets'), panel: targetsCard },
-    { key: 'policy', label: t('sectionPolicy'), panel: policyCard },
-    { key: 'capacity', label: t('sectionCapacity'), panel: capacityCard },
-    { key: 'desktop', label: t('sectionDesktop'), panel: desktopCard },
+    { key: SERVER_TAB.TARGETS, label: t('sectionTargets'), panel: targetsCard },
+    { key: SERVER_TAB.POLICY, label: t('sectionPolicy'), panel: policyCard },
+    { key: SERVER_TAB.CAPACITY, label: t('sectionCapacity'), panel: capacityCard },
+    { key: SERVER_TAB.DESKTOP, label: t('sectionDesktop'), panel: desktopCard },
   ];
 
   const validTabs = new Set(tabSpecs.map(spec => spec.key));
   let activeTab = hasImportDraft()
-    ? 'policy'
-    : (initialTab && validTabs.has(initialTab) ? initialTab : 'targets');
+    ? SERVER_TAB.POLICY
+    : (initialTab && validTabs.has(initialTab) ? initialTab : SERVER_TAB.TARGETS);
   const tabButtons = new Map();
 
   function selectTab(nextKey, { focusTab = false } = {}) {
@@ -418,14 +426,14 @@ export async function renderServersView(
             if (isStale()) return;
             capacityVersion = updated.version;
             const msg = t('capacityUpdated', { version: updated.version });
-            capStatus.replaceChildren(alertBox('success', msg));
-            showToast(msg, 'success');
+            capStatus.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+            showToast(msg, ALERT_TONE.SUCCESS);
             await loadLiveTargetMetrics();
           } catch (err) {
             if (!isStale()) {
-              capStatus.replaceChildren(alertBox('error', err.message));
+              capStatus.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
               capStatus.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-              showToast(err.message, 'error', 4500);
+              showToast(err.message, ALERT_TONE.ERROR, 4500);
             }
           }
         });
@@ -681,7 +689,7 @@ export async function renderServersView(
           syncTopbarLangLock(false);
           desktopCard.replaceChildren(
             el('div', { className: 'section-header' }, el('h2', { textContent: t('desktopPanelTitle') })),
-            alertBox('info', t('desktopUnavailable'))
+            alertBox(ALERT_TONE.INFO, t('desktopUnavailable'))
           );
           return false;
         }
@@ -711,9 +719,9 @@ export async function renderServersView(
             : (err.code || formatOpState(OPERATION_STATE.EXPIRED));
           clearDesktopSession(t('desktopSessionEnded', { id: endedId, state: stateLabel }));
         }
-        dStatus.replaceChildren(alertBox('error', err.message));
+        dStatus.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
         dStatus.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-        showToast(err.message, 'error', 4500);
+        showToast(err.message, ALERT_TONE.ERROR, 4500);
         return false;
       } finally {
         desktopInFlight = false;
@@ -757,7 +765,7 @@ export async function renderServersView(
           if (!closeBtn.disabled) {
             closeBtn.focus?.();
           } else {
-            tabButtons.get('desktop')?.focus?.();
+            tabButtons.get(SERVER_TAB.DESKTOP)?.focus?.();
           }
           return;
         }
@@ -848,7 +856,7 @@ export async function renderServersView(
       if (!desktopSession || !lastFrame) return;
       const secret = authInput.value;
       if (!secret) {
-        dStatus.replaceChildren(alertBox('error', t('desktopAuthEmptyError')));
+        dStatus.replaceChildren(alertBox(ALERT_TONE.ERROR, t('desktopAuthEmptyError')));
         return;
       }
       const seq = Number(lastFrame.nextInputSequence ?? 1);
@@ -968,7 +976,7 @@ export async function renderServersView(
     } else if (!isAbortError(capRes.reason)) {
       capacityCard.replaceChildren(
         el('div', { className: 'section-header' }, el('h2', { textContent: t('capacityTitle') })),
-        alertBox('error', capRes.reason?.message || 'Failed to load capacity')
+        alertBox(ALERT_TONE.ERROR, capRes.reason?.message || t('serversCapacityLoadFailed'))
       );
     }
 
@@ -988,7 +996,7 @@ export async function renderServersView(
     } else if (!isAbortError(policyRes.reason)) {
       policyCard.replaceChildren(
         el('div', { className: 'section-header' }, el('h2', { textContent: t('commandPolicyTitle') })),
-        alertBox('error', policyRes.reason?.message || 'Failed to load command policy')
+        alertBox(ALERT_TONE.ERROR, policyRes.reason?.message || t('serversPolicyLoadFailed'))
       );
     }
 
@@ -1006,14 +1014,14 @@ export async function renderServersView(
     signal,
     session,
     onSessionUpdated,
-    onOpenCapacityTab: () => selectTab('capacity', { focusTab: true }),
+    onOpenCapacityTab: () => selectTab(SERVER_TAB.CAPACITY, { focusTab: true }),
     onTargetsChanged: async () => {
       await refreshSiblingPanels();
     },
     loadFallbackTargets: () => (
       targetsRes.status === 'fulfilled'
         ? buildReadOnlyTargetsView(targets)
-        : alertBox('error', targetsRes.reason?.message || 'Failed to load targets')
+        : alertBox(ALERT_TONE.ERROR, targetsRes.reason?.message || t('serversTargetsLoadFailed'))
     ),
   });
 }

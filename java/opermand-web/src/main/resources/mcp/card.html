@@ -130,7 +130,7 @@
     .status[data-state="completed"], .status[data-state="ready"] {
       color: var(--green); background: var(--green-bg); border-color: var(--green-border);
     }
-    .status[data-state="failed"], .status[data-state="denied"], .status[data-state="cancelled"] {
+    .status[data-state="failed"], .status[data-state="denied"], .status[data-state="cancelled"], .status[data-state="expired"] {
       color: var(--red); background: var(--red-bg); border-color: var(--red-border);
     }
     .meta-grid {
@@ -258,6 +258,9 @@
       .meta-grid { grid-template-columns: 1fr; }
       .controls button { flex: 1 1 auto; }
     }
+    @media (prefers-reduced-motion: reduce) {
+      .progress-fill { transition: none; }
+    }
   </style>
 </head>
 <body>
@@ -336,6 +339,9 @@
           errNoFile: 'Select a file first.',
           errNoCrypto: 'WebCrypto SHA-256 is unavailable in this iframe.',
           errCall: 'Operation request was refused or expired.',
+          errPoll: 'Live status refresh stopped due to a connection or ticket error.',
+          errOpenLink: 'Could not open the download link automatically',
+          errInvalidUrl: 'Download link URL is not valid.',
           kindCommand: 'Command',
           kindSource: 'Source',
           kindUpload: 'Upload',
@@ -401,6 +407,9 @@
           errNoFile: '먼저 파일을 선택하세요.',
           errNoCrypto: '이 환경에서는 WebCrypto SHA-256을 사용할 수 없습니다.',
           errCall: '요청이 거부되었거나 티켓이 만료되었습니다.',
+          errPoll: '연결 또는 티켓 오류로 실시간 상태 새로고침이 중단되었습니다.',
+          errOpenLink: '다운로드 링크를 자동으로 열지 못했습니다',
+          errInvalidUrl: '다운로드 링크 URL이 올바르지 않습니다.',
           kindCommand: '명령 실행',
           kindSource: '소스 실행',
           kindUpload: '업로드',
@@ -419,28 +428,104 @@
         }
       };
 
-      const ACTIVE_STATES = new Set(['pending', 'queued', 'starting', 'running', 'terminating']);
+      const CARD_LOCALE = Object.freeze({ EN: 'en', KO: 'ko' });
+      const CARD_MODE = Object.freeze({ EMPTY: 'empty', PROBE: 'probe', TRANSFER: 'transfer', JOB: 'job' });
+      const CARD_STATE = Object.freeze({
+        PENDING: 'pending',
+        QUEUED: 'queued',
+        STARTING: 'starting',
+        RUNNING: 'running',
+        TERMINATING: 'terminating',
+        COMPLETED: 'completed',
+        FAILED: 'failed',
+        DENIED: 'denied',
+        EXPIRED: 'expired',
+        CANCELLED: 'cancelled',
+        UNKNOWN: 'unknown',
+        READY: 'ready',
+      });
+      const CARD_KIND = Object.freeze({
+        COMMAND: 'command',
+        SOURCE: 'source',
+        UPLOAD: 'upload',
+        DOWNLOAD: 'download',
+      });
+      const OUTPUT_FORMAT = Object.freeze({ TEXT: 'text', JSON: 'json' });
+      const DECISION_ACTION = Object.freeze({ APPROVE: 'approve', DENY: 'deny' });
+      const BANNER_TONE = Object.freeze({ NONE: '', OK: 'ok', ERROR: 'error' });
+      const THEME_VALUE = Object.freeze({ LIGHT: 'light', DARK: 'dark' });
+
+      const ACTIVE_STATES = new Set([
+        CARD_STATE.PENDING,
+        CARD_STATE.QUEUED,
+        CARD_STATE.STARTING,
+        CARD_STATE.RUNNING,
+        CARD_STATE.TERMINATING,
+      ]);
+      const STATE_LABEL_KEYS = Object.freeze({
+        [CARD_STATE.PENDING]: 'statePending',
+        [CARD_STATE.QUEUED]: 'stateQueued',
+        [CARD_STATE.STARTING]: 'stateStarting',
+        [CARD_STATE.RUNNING]: 'stateRunning',
+        [CARD_STATE.TERMINATING]: 'stateTerminating',
+        [CARD_STATE.COMPLETED]: 'stateCompleted',
+        [CARD_STATE.FAILED]: 'stateFailed',
+        [CARD_STATE.DENIED]: 'stateDenied',
+        [CARD_STATE.EXPIRED]: 'stateExpired',
+        [CARD_STATE.CANCELLED]: 'stateCancelled',
+        [CARD_STATE.UNKNOWN]: 'stateUnknown',
+      });
+      const KIND_LABEL_KEYS = Object.freeze({
+        [CARD_KIND.COMMAND]: 'kindCommand',
+        [CARD_KIND.SOURCE]: 'kindSource',
+        [CARD_KIND.UPLOAD]: 'kindUpload',
+        [CARD_KIND.DOWNLOAD]: 'kindDownload',
+      });
+
       const state = {
-        lang: (navigator.language || '').toLowerCase().startsWith('ko') ? 'ko' : 'en',
-        mode: 'empty',
+        lang: (navigator.language || '').toLowerCase().startsWith(CARD_LOCALE.KO) ? CARD_LOCALE.KO : CARD_LOCALE.EN,
+        mode: CARD_MODE.EMPTY,
         job: null,
         transfer: null,
         probe: null,
         meta: {},
         busy: false,
-        outputFormat: 'text',
+        outputFormat: OUTPUT_FORMAT.TEXT,
         outputText: '',
         outputEof: true,
         outputNextOffset: 0,
+        uploadActive: false,
+        uploadPct: 0,
         pollTimer: null,
         pollJobId: null,
         pollInFlight: false,
       };
+      let liveUploadProgressEl = null;
+      let liveUploadFillEl = null;
 
       const $ = id => document.getElementById(id);
       const t = (key, vars = {}) => {
-        const tmpl = DICT[state.lang][key] || DICT.en[key] || key;
+        const safeKey = String(key);
+        const langDict = Object.hasOwn(DICT, state.lang) ? DICT[state.lang] : DICT[CARD_LOCALE.EN];
+        let tmpl = safeKey;
+        if (Object.hasOwn(langDict, safeKey)) {
+          tmpl = langDict[safeKey];
+        } else if (Object.hasOwn(DICT[CARD_LOCALE.EN], safeKey)) {
+          tmpl = DICT[CARD_LOCALE.EN][safeKey];
+        }
         return tmpl.replace(/\{([A-Za-z0-9_]+)\}/g, (m, k) => (Object.hasOwn(vars, k) ? String(vars[k]) : m));
+      };
+      const isSafeHttpUrl = raw => {
+        if (typeof raw !== 'string' || !raw.trim()) return false;
+        if (typeof URL === 'function') {
+          try {
+            const parsed = new URL(raw);
+            return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+          } catch {
+            return false;
+          }
+        }
+        return /^https?:\/\/\S+$/i.test(raw);
       };
       const el = (tag, attrs = {}, ...children) => {
         const node = document.createElement(tag);
@@ -467,16 +552,16 @@
         }
         msg.hidden = false;
         msg.textContent = text;
-        msg.className = 'banner ' + (kind || '');
+        msg.className = 'banner ' + (kind || BANNER_TONE.NONE);
       }
 
       function applyHostContext(ctx) {
         if (!ctx || typeof ctx !== 'object') return;
-        if (ctx.theme === 'dark' || ctx.theme === 'light') {
+        if (ctx.theme === THEME_VALUE.DARK || ctx.theme === THEME_VALUE.LIGHT) {
           document.documentElement.setAttribute('data-theme', ctx.theme);
         }
-        if (typeof ctx.locale === 'string' && ctx.locale.toLowerCase().startsWith('ko')) {
-          state.lang = 'ko';
+        if (typeof ctx.locale === 'string' && ctx.locale.toLowerCase().startsWith(CARD_LOCALE.KO)) {
+          state.lang = CARD_LOCALE.KO;
         }
       }
 
@@ -543,19 +628,50 @@
       function applyToolResult(res) {
         if (!res || typeof res !== 'object') return;
         const sc = res.structuredContent || {};
-        const meta = res._meta?.sshApproval || {};
-        state.meta = { ...state.meta, ...meta };
-        if (sc.probe) {
-          state.mode = 'probe';
+        const meta = (res._meta && typeof res._meta.sshApproval === 'object' && res._meta.sshApproval !== null)
+          ? res._meta.sshApproval
+          : {};
+        let nextMode = state.mode;
+        if (sc.probe) nextMode = CARD_MODE.PROBE;
+        else if (sc.transfer) nextMode = CARD_MODE.TRANSFER;
+        else if (sc.id && sc.state) nextMode = CARD_MODE.JOB;
+
+        const isModeSwitch = nextMode !== state.mode;
+        const isJobSwitch = nextMode === CARD_MODE.JOB && (state.mode !== CARD_MODE.JOB || state.job?.id !== sc.id);
+        const preservedDisplay = {};
+        if (state.meta.bridgeDisplayName !== undefined) preservedDisplay.bridgeDisplayName = state.meta.bridgeDisplayName;
+        if (state.meta.targetDisplayName !== undefined) preservedDisplay.targetDisplayName = state.meta.targetDisplayName;
+
+        if (isModeSwitch || isJobSwitch) {
+          state.meta = { ...preservedDisplay, ...meta };
+          state.outputText = '';
+          state.outputEof = true;
+          state.outputNextOffset = 0;
+          state.uploadActive = false;
+          state.uploadPct = 0;
+        } else if (res._meta && Object.hasOwn(res._meta, 'sshApproval')) {
+          state.meta = { ...preservedDisplay, ...meta };
+        } else {
+          state.meta = { ...state.meta, ...meta };
+        }
+
+        if (nextMode === CARD_MODE.PROBE) {
+          state.mode = CARD_MODE.PROBE;
           state.probe = sc;
+          state.transfer = null;
+          state.job = null;
           stopPoll();
-        } else if (sc.transfer) {
-          state.mode = 'transfer';
+        } else if (nextMode === CARD_MODE.TRANSFER) {
+          state.mode = CARD_MODE.TRANSFER;
           state.transfer = sc;
+          state.probe = null;
+          state.job = null;
           stopPoll();
-        } else if (sc.id && sc.state) {
-          state.mode = 'job';
+        } else if (nextMode === CARD_MODE.JOB) {
+          state.mode = CARD_MODE.JOB;
           state.job = sc;
+          state.probe = null;
+          state.transfer = null;
           if (!ACTIVE_STATES.has(sc.state)) stopPoll();
           else ensurePoll(sc.id);
         }
@@ -578,8 +694,12 @@
             if (state.pollJobId === jobId) {
               applyToolResult(latest);
             }
-          } catch {
+          } catch (err) {
             stopPoll();
+            if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+              console.warn('MCP card status poll failed:', err);
+            }
+            showMessage(BANNER_TONE.ERROR, err?.message || t('errPoll'));
           } finally {
             state.pollInFlight = false;
           }
@@ -587,18 +707,17 @@
       }
 
       function formatStateLabel(s) {
-        const map = {
-          pending: 'statePending', queued: 'stateQueued', starting: 'stateStarting',
-          running: 'stateRunning', terminating: 'stateTerminating', completed: 'stateCompleted',
-          failed: 'stateFailed', denied: 'stateDenied', expired: 'stateExpired',
-          cancelled: 'stateCancelled', unknown: 'stateUnknown',
-        };
-        return t(map[s] || 'stateUnknown');
+        const key = (typeof s === 'string' && Object.hasOwn(STATE_LABEL_KEYS, s))
+          ? STATE_LABEL_KEYS[s]
+          : 'stateUnknown';
+        return t(key);
       }
 
       function formatKindLabel(k) {
-        const map = { command: 'kindCommand', source: 'kindSource', upload: 'kindUpload', download: 'kindDownload' };
-        return t(map[k] || k);
+        if (typeof k === 'string' && Object.hasOwn(KIND_LABEL_KEYS, k)) {
+          return t(KIND_LABEL_KEYS[k]);
+        }
+        return k == null ? '—' : String(k);
       }
 
       function row(label, value, isMono = false) {
@@ -611,21 +730,34 @@
       async function withBusy(fn) {
         if (state.busy) return;
         state.busy = true;
-        showMessage('', '');
+        showMessage(BANNER_TONE.NONE, '');
         render();
         try {
           await fn();
         } catch (err) {
-          showMessage('error', err?.message || t('errCall'));
+          showMessage(BANNER_TONE.ERROR, err?.message || t('errCall'));
         } finally {
           state.busy = false;
           render();
         }
       }
 
+      function updateUploadProgress(active, pct) {
+        state.uploadActive = active;
+        state.uploadPct = pct;
+        if (liveUploadProgressEl) {
+          liveUploadProgressEl.hidden = !active;
+          if (active) liveUploadProgressEl.removeAttribute('hidden');
+          else liveUploadProgressEl.setAttribute('hidden', 'hidden');
+        }
+        if (liveUploadFillEl) {
+          liveUploadFillEl.style.width = pct + '%';
+        }
+      }
+
       function renderOutputPanel() {
         const panel = $('output-panel');
-        if (state.mode !== 'job') {
+        if (state.mode !== CARD_MODE.JOB) {
           panel.hidden = true;
           panel.replaceChildren();
           return;
@@ -639,8 +771,8 @@
         }
         panel.hidden = false;
         const formatSelect = el('select', { 'aria-label': t('outputFormatLabel') },
-          el('option', { value: 'text', textContent: t('formatText') }),
-          el('option', { value: 'json', textContent: t('formatJson') })
+          el('option', { value: OUTPUT_FORMAT.TEXT, textContent: t('formatText') }),
+          el('option', { value: OUTPUT_FORMAT.JSON, textContent: t('formatJson') })
         );
         formatSelect.value = state.outputFormat;
         formatSelect.addEventListener('change', () => {
@@ -687,7 +819,7 @@
         document.documentElement.lang = state.lang;
         $('footer-note').textContent = t('footerNote');
         const langToggle = $('lang-toggle');
-        langToggle.textContent = state.lang === 'ko' ? 'EN / 한국어' : 'KO / English';
+        langToggle.textContent = state.lang === CARD_LOCALE.KO ? 'EN / 한국어' : 'KO / English';
         langToggle.setAttribute('aria-label', t('languageLabel'));
         $('eyebrow').textContent = state.meta.bridgeDisplayName || 'Opermand';
         $('meta-origin').textContent = state.meta.targetDisplayName || '';
@@ -695,8 +827,10 @@
         const statusEl = $('status');
         const detailsEl = $('details');
         const controlsEl = $('controls');
+        liveUploadProgressEl = null;
+        liveUploadFillEl = null;
 
-        if (state.mode === 'empty') {
+        if (state.mode === CARD_MODE.EMPTY) {
           $('title').textContent = t('titleApproval');
           $('intro').textContent = t('introApproval');
           statusEl.textContent = t('connecting');
@@ -707,11 +841,11 @@
           return;
         }
 
-        if (state.mode === 'probe') {
+        if (state.mode === CARD_MODE.PROBE) {
           $('title').textContent = t('titleProbe');
           $('intro').textContent = t('introProbe');
           statusEl.textContent = state.probe.uiEnabled ? t('ready') : t('uiDisabled');
-          statusEl.setAttribute('data-state', state.probe.uiEnabled ? 'completed' : 'expired');
+          statusEl.setAttribute('data-state', state.probe.uiEnabled ? CARD_STATE.COMPLETED : CARD_STATE.EXPIRED);
           detailsEl.replaceChildren(el('dl', { className: 'meta-grid' },
             ...row(t('probePublic'), state.probe.probe, true),
             ...row(t('probePrivate'), state.meta.privateMarker || '—', true),
@@ -722,12 +856,12 @@
           return;
         }
 
-        if (state.mode === 'transfer') {
+        if (state.mode === CARD_MODE.TRANSFER) {
           const tr = state.transfer.transfer;
           $('title').textContent = t('titleTransfer');
           $('intro').textContent = t('introTransfer');
           statusEl.textContent = state.transfer.uiEnabled ? t('ready') : t('uiDisabled');
-          statusEl.setAttribute('data-state', state.transfer.uiEnabled ? 'ready' : 'expired');
+          statusEl.setAttribute('data-state', state.transfer.uiEnabled ? CARD_STATE.READY : CARD_STATE.EXPIRED);
           detailsEl.replaceChildren(el('dl', { className: 'meta-grid' },
             ...row(t('fieldDirection'), tr.direction),
             ...row(t('fieldTarget'), tr.target || 'default'),
@@ -737,16 +871,20 @@
             ...row(t('fieldOverwrite'), tr.overwrite ? t('yes') : t('no'))
           ));
 
-          if (tr.direction === 'upload' && state.transfer.uiEnabled) {
+          if (tr.direction === CARD_KIND.UPLOAD && state.transfer.uiEnabled) {
             const fileInput = el('input', { id: 'upload-file-input', type: 'file' });
             const fill = el('div', { className: 'progress-fill' });
-            const progress = el('div', { className: 'progress-bar', hidden: 'hidden' }, fill);
+            fill.style.width = state.uploadPct + '%';
+            const progress = el('div', { className: 'progress-bar', hidden: state.uploadActive ? null : 'hidden' }, fill);
+            progress.hidden = !state.uploadActive;
+            liveUploadProgressEl = progress;
+            liveUploadFillEl = fill;
             const uploadBtn = el('button', {
               type: 'button',
               className: 'primary',
               textContent: t('startUpload'),
               disabled: state.busy ? 'disabled' : null,
-              onClick: () => void handleFileUpload(tr, fileInput.files?.[0], progress, fill),
+              onClick: () => void handleFileUpload(tr, fileInput.files?.[0]),
             });
             controlsEl.replaceChildren(
               el('div', { className: 'upload-box' },
@@ -763,7 +901,7 @@
           return;
         }
 
-        // mode === 'job'
+        // mode === CARD_MODE.JOB
         const job = state.job;
         const op = job.operation || {};
         const uiEnabled = state.meta.uiEnabled !== false;
@@ -778,7 +916,7 @@
           ...row(t('fieldTarget'), job.target),
           ...row(t('fieldProfile'), job.profile),
         ];
-        if (job.kind === 'upload' || job.kind === 'download') {
+        if (job.kind === CARD_KIND.UPLOAD || job.kind === CARD_KIND.DOWNLOAD) {
           dlItems.push(...row(t('fieldPath'), op.remotePath, true));
           if (op.fileName) dlItems.push(...row(t('fieldFile'), op.fileName));
           if (op.size !== undefined) dlItems.push(...row(t('fieldSize'), String(op.size)));
@@ -794,14 +932,14 @@
 
         const buttons = [];
         const decisionTicket = state.meta.decisionTicket || state.meta.approvalTicket || state.meta.ticket;
-        if (uiEnabled && job.state === 'pending' && decisionTicket) {
+        if (uiEnabled && job.state === CARD_STATE.PENDING && decisionTicket) {
           buttons.push(el('button', {
             type: 'button',
             className: 'primary',
             textContent: t('approve'),
             disabled: state.busy ? 'disabled' : null,
             onClick: () => void withBusy(async () => {
-              const res = await callTool('ui-decide-request', { id: job.id, action: 'approve', ticket: decisionTicket });
+              const res = await callTool('ui-decide-request', { id: job.id, action: DECISION_ACTION.APPROVE, ticket: decisionTicket });
               applyToolResult(res);
             }),
           }));
@@ -811,7 +949,7 @@
             textContent: t('deny'),
             disabled: state.busy ? 'disabled' : null,
             onClick: () => void withBusy(async () => {
-              const res = await callTool('ui-decide-request', { id: job.id, action: 'deny', ticket: decisionTicket });
+              const res = await callTool('ui-decide-request', { id: job.id, action: DECISION_ACTION.DENY, ticket: decisionTicket });
               applyToolResult(res);
             }),
           }));
@@ -832,7 +970,7 @@
         }
 
         const dlTicket = state.meta.downloadTicket || state.meta.viewTicket || state.meta.ticket;
-        if (uiEnabled && job.kind === 'download' && job.state === 'completed' && dlTicket) {
+        if (uiEnabled && job.kind === CARD_KIND.DOWNLOAD && job.state === CARD_STATE.COMPLETED && dlTicket) {
           buttons.push(el('button', {
             type: 'button',
             className: 'primary',
@@ -842,8 +980,18 @@
               const linkRes = await callTool('ui-download-link', { id: job.id, ticket: dlTicket });
               const dlUrl = linkRes?._meta?.sshApproval?.downloadUrl;
               if (dlUrl) {
-                await rpcRequest('ui/open-link', { url: dlUrl }).catch(() => null);
-                showMessage('ok', `${t('openDownloadUrl')}: ${dlUrl}`);
+                if (!isSafeHttpUrl(dlUrl)) {
+                  throw new Error(t('errInvalidUrl'));
+                }
+                try {
+                  await rpcRequest('ui/open-link', { url: dlUrl });
+                  showMessage(BANNER_TONE.OK, `${t('openDownloadUrl')}: ${dlUrl}`);
+                } catch (openErr) {
+                  if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+                    console.warn('MCP host ui/open-link failed:', openErr);
+                  }
+                  showMessage(BANNER_TONE.ERROR, `${t('errOpenLink')}: ${dlUrl}`);
+                }
               }
             }),
           }));
@@ -853,80 +1001,83 @@
         renderOutputPanel();
       }
 
-      async function handleFileUpload(transfer, file, progressEl, fillEl) {
+      async function handleFileUpload(transfer, file) {
         if (!file) {
-          showMessage('error', t('errNoFile'));
+          showMessage(BANNER_TONE.ERROR, t('errNoFile'));
           return;
         }
         if (file.size > state.transfer.maxBytes) {
-          showMessage('error', t('errFileTooLarge', { max: state.transfer.maxBytes }));
+          showMessage(BANNER_TONE.ERROR, t('errFileTooLarge', { max: state.transfer.maxBytes }));
           return;
         }
         if (!globalThis.crypto?.subtle?.digest) {
-          showMessage('error', t('errNoCrypto'));
+          showMessage(BANNER_TONE.ERROR, t('errNoCrypto'));
           return;
         }
         await withBusy(async () => {
-          progressEl.hidden = false;
-          fillEl.style.width = '0%';
-          showMessage('', t('hashing'));
-          const buf = await file.arrayBuffer();
-          const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
-          const sha256 = [...digest].map(b => b.toString(16).padStart(2, '0')).join('');
+          try {
+            updateUploadProgress(true, 0);
+            showMessage(BANNER_TONE.NONE, t('hashing'));
+            const buf = await file.arrayBuffer();
+            const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
+            const sha256 = [...digest].map(b => b.toString(16).padStart(2, '0')).join('');
 
-          const fresh = await callTool('show-file-transfer', transfer);
-          const bootTicket = fresh?._meta?.sshApproval?.bootstrapTicket || state.meta.bootstrapTicket;
-          const begun = await callTool('ui-upload-begin', {
-            transfer,
-            ticket: bootTicket,
-            fileName: file.name,
-            size: file.size,
-            sha256,
-          });
-          const transferId = begun.structuredContent.transferId;
-          const uploadTicket = begun._meta.sshApproval.uploadTicket;
-          const chunkBytes = 256 * 1024;
-          const totalChunks = file.size === 0 ? 0 : Math.ceil(file.size / chunkBytes);
+            const fresh = await callTool('show-file-transfer', transfer);
+            const bootTicket = fresh?._meta?.sshApproval?.bootstrapTicket || state.meta.bootstrapTicket;
+            const begun = await callTool('ui-upload-begin', {
+              transfer,
+              ticket: bootTicket,
+              fileName: file.name,
+              size: file.size,
+              sha256,
+            });
+            const transferId = begun.structuredContent.transferId;
+            const uploadTicket = begun._meta.sshApproval.uploadTicket;
+            const chunkBytes = 256 * 1024;
+            const totalChunks = file.size === 0 ? 0 : Math.ceil(file.size / chunkBytes);
 
-          if (totalChunks === 0) {
-            fillEl.style.width = '100%';
-            showMessage('', t('uploading', { pct: 100 }));
-          } else {
-            for (let seq = 0; seq < totalChunks; seq++) {
-              const start = seq * chunkBytes;
-              const len = Math.min(chunkBytes, file.size - start);
-              const view = new Uint8Array(buf, start, len);
-              const parts = [];
-              for (let i = 0; i < view.length; i += 8192) {
-                parts.push(String.fromCharCode.apply(null, view.subarray(i, i + 8192)));
+            if (totalChunks === 0) {
+              updateUploadProgress(true, 100);
+              showMessage(BANNER_TONE.NONE, t('uploading', { pct: 100 }));
+            } else {
+              for (let seq = 0; seq < totalChunks; seq++) {
+                const start = seq * chunkBytes;
+                const len = Math.min(chunkBytes, file.size - start);
+                const view = new Uint8Array(buf, start, len);
+                const parts = [];
+                for (let i = 0; i < view.length; i += 8192) {
+                  parts.push(String.fromCharCode.apply(null, view.subarray(i, i + 8192)));
+                }
+                await callTool('ui-upload-chunk', {
+                  id: transferId,
+                  ticket: uploadTicket,
+                  sequence: seq,
+                  data: btoa(parts.join('')),
+                });
+                const pct = Math.round(((seq + 1) / totalChunks) * 100);
+                updateUploadProgress(true, pct);
+                showMessage(BANNER_TONE.NONE, t('uploading', { pct }));
               }
-              await callTool('ui-upload-chunk', {
-                id: transferId,
-                ticket: uploadTicket,
-                sequence: seq,
-                data: btoa(parts.join('')),
-              });
-              const pct = Math.round(((seq + 1) / totalChunks) * 100);
-              fillEl.style.width = pct + '%';
-              showMessage('', t('uploading', { pct }));
             }
-          }
 
-          const finished = await callTool('ui-upload-finish', { id: transferId, ticket: uploadTicket });
-          showMessage('ok', t('uploadDone'));
-          applyToolResult(finished);
+            const finished = await callTool('ui-upload-finish', { id: transferId, ticket: uploadTicket });
+            showMessage(BANNER_TONE.OK, t('uploadDone'));
+            applyToolResult(finished);
+          } finally {
+            updateUploadProgress(false, 0);
+          }
         });
       }
 
       $('lang-toggle').addEventListener('click', () => {
-        state.lang = state.lang === 'ko' ? 'en' : 'ko';
+        state.lang = state.lang === CARD_LOCALE.KO ? CARD_LOCALE.EN : CARD_LOCALE.KO;
         render();
       });
 
       render();
       if (window.parent !== window) {
         rpcRequest('ui/initialize', {
-          appInfo: { name: 'Opermand Card', version: '4.5.3' },
+          appInfo: { name: 'Opermand Card', version: '4.5.4' },
           appCapabilities: {},
           protocolVersion: '2026-01-26',
         }).then(init => {

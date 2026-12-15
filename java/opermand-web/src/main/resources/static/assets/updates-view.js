@@ -9,6 +9,7 @@ import {
   reauthWithToken,
 } from './api.js';
 import {
+  ALERT_TONE,
   READINESS_POLL_STATE,
   alertBox,
   createLoadingState,
@@ -152,7 +153,7 @@ export async function renderUpdatesView(
           });
           async function performUpdate() {
             cancelBtn.disabled = true;
-            feedbackSlot.replaceChildren(alertBox('info', t('versionUpdating')));
+            feedbackSlot.replaceChildren(alertBox(ALERT_TONE.INFO, t('versionUpdating')));
             try {
               const res = await apiRequest('/api/version/update', {
                 method: 'POST',
@@ -192,7 +193,7 @@ export async function renderUpdatesView(
                   },
                 });
               } else {
-                feedbackSlot.replaceChildren(alertBox('info', res?.message || t('versionUpdating')));
+                feedbackSlot.replaceChildren(alertBox(ALERT_TONE.INFO, res?.message || t('versionUpdating')));
               }
             } catch (err) {
               if (isStale()) return;
@@ -224,7 +225,7 @@ export async function renderUpdatesView(
           });
           updateControls = [updateBtn, cancelBtn];
         } else {
-          updateHint = alertBox('info', unsupportedReasonText(v.selfUpdateReason));
+          updateHint = alertBox(ALERT_TONE.INFO, unsupportedReasonText(v.selfUpdateReason));
         }
       }
 
@@ -269,7 +270,7 @@ export async function renderUpdatesView(
       if (!isAbortError(err) && !isStale() && seq === loadSeq) {
         onVersionUpdated?.({ __error: true });
         statusCardSlot.replaceChildren(
-          el('section', { className: 'card' }, alertBox('error', t('versionUnavailable')))
+          el('section', { className: 'card' }, alertBox(ALERT_TONE.ERROR, t('versionUnavailable')))
         );
       }
     } finally {

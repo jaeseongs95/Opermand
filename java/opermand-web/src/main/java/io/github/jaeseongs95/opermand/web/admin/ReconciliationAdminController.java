@@ -29,6 +29,7 @@ import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.presentation.AdminOperationView;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
+import io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire;
 
 /**
  * {@code GET /api/operations/reconciliation} and {@code POST /api/operations/{id}/reconcile}
@@ -87,11 +88,12 @@ public class ReconciliationAdminController {
         if (outcomeNode == null || !outcomeNode.isString()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
-        ReconciliationEvidence evidence = switch (outcomeNode.asString()) {
-            case "completed" -> new ReconciliationEvidence.Completed(new CompletionEvidence.OwnerConfirmed(clock.instant()));
-            case "failed" -> new ReconciliationEvidence.Failed();
-            case "never_ran" -> new ReconciliationEvidence.NeverRan();
-            default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+        ReconciliationOutcomeWire outcome = ReconciliationOutcomeWire.fromWire(outcomeNode.asString())
+            .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name()));
+        ReconciliationEvidence evidence = switch (outcome) {
+            case COMPLETED -> new ReconciliationEvidence.Completed(new CompletionEvidence.OwnerConfirmed(clock.instant()));
+            case FAILED -> new ReconciliationEvidence.Failed();
+            case NEVER_RAN -> new ReconciliationEvidence.NeverRan();
         };
         ReconcileOutcome result = reconciliation.reconcile(new OperationId(id), evidence);
         return switch (result) {

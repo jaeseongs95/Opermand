@@ -10,6 +10,7 @@ import {
 } from './api.js';
 import {
   ADMIN_AUTH_MODE,
+  ALERT_TONE,
   alertBox,
   createEmptyState,
   createLoadingState,
@@ -154,9 +155,9 @@ export async function renderWorkView(
       });
     } catch (err) {
       if (!isAbortError(err) && !isStale() && myInspectSeq === inspectSeq) {
-        statusSlot.replaceChildren(alertBox('error', err.message));
+        statusSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
         statusSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-        showToast(err.message, 'error', 4500);
+        showToast(err.message, ALERT_TONE.ERROR, 4500);
       }
     } finally {
       linked.dispose();
@@ -210,9 +211,9 @@ export async function renderWorkView(
     }
     activePrompts.delete(opId);
     const msg = err?.message || String(err);
-    targetSlot.replaceChildren(alertBox('error', msg));
+    targetSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, msg));
     targetSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-    showToast(msg, 'error', 4500);
+    showToast(msg, ALERT_TONE.ERROR, 4500);
   }
 
   function renderPendingList(items) {
@@ -254,7 +255,7 @@ export async function renderWorkView(
         try {
           await apiRequest(`/api/${op.id}/${DECISION_ACTION.APPROVE}`, { method: 'POST' });
           if (isStale()) return;
-          showToast(t('approveSuccess', { id: shortId }), 'success');
+          showToast(t('approveSuccess', { id: shortId }), ALERT_TONE.SUCCESS);
           await load();
         } catch (err) {
           if (!isStale()) {
@@ -269,7 +270,7 @@ export async function renderWorkView(
         try {
           await apiRequest(`/api/${op.id}/${DECISION_ACTION.DENY}`, { method: 'POST' });
           if (isStale()) return;
-          showToast(t('denySuccess', { id: shortId }), 'warn');
+          showToast(t('denySuccess', { id: shortId }), ALERT_TONE.WARN);
           await load();
         } catch (err) {
           if (!isStale()) {
@@ -322,9 +323,9 @@ export async function renderWorkView(
         activePrompts.delete(opId);
         showToast(
           t(decisionAction === DECISION_ACTION.DENY ? 'denySuccess' : 'approveSuccess', { id: shortId }),
-          decisionAction === DECISION_ACTION.DENY ? 'warn' : 'success'
+          decisionAction === DECISION_ACTION.DENY ? ALERT_TONE.WARN : ALERT_TONE.SUCCESS
         );
-        statusSlot.replaceChildren(alertBox('success', t('stepUpVerified')));
+        statusSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, t('stepUpVerified')));
         await load();
       },
       isStale,
@@ -371,8 +372,8 @@ export async function renderWorkView(
       await onRefreshBanner?.();
     } catch (err) {
       if (!isAbortError(err) && !isStale() && seq === loadSeq) {
-        statusSlot.replaceChildren(alertBox('error', err.message));
-        showToast(err.message, 'error', 4500);
+        statusSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
+        showToast(err.message, ALERT_TONE.ERROR, 4500);
       }
     } finally {
       linked.dispose();

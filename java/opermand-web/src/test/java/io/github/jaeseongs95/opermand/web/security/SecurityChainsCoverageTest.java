@@ -4,9 +4,12 @@ import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import java.time.Clock;
@@ -46,8 +49,10 @@ import org.springframework.security.web.SecurityFilterChain;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.context.support.AnnotationConfigWebApplicationContext;
 
@@ -262,7 +267,8 @@ class SecurityChainsCoverageTest {
             mvc.perform(get("/api/maintenance/status").servletPath("/api/maintenance/status")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN)
                     .header(HttpHeaders.ORIGIN, "https://evil.example"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ORIGIN_REJECTED"));
             mvc.perform(get("/api/maintenance/status").servletPath("/api/maintenance/status")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer   "))
                 .andExpect(status().isUnauthorized());
@@ -285,7 +291,8 @@ class SecurityChainsCoverageTest {
                 .andExpect(status().isOk());
             mvc.perform(get("/api/capacity").servletPath("/api/capacity")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + dev.token()))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("FORBIDDEN"));
             mvc.perform(get("/api/session").servletPath("/api/session")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + dev.token()))
                 .andExpect(status().isOk());
@@ -299,13 +306,16 @@ class SecurityChainsCoverageTest {
             mvc.perform(get("/api/targets").servletPath("/api/targets")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + dev.token())
                     .header(HttpHeaders.ORIGIN, "https://evil.example"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ORIGIN_REJECTED"));
 
             // 3. Browser chain: Origin checks, login -> session -> CSRF refusal -> expired session (protected vs public routes) -> logout
             mvc.perform(post("/api/capacity").servletPath("/api/capacity"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ORIGIN_REJECTED"));
             mvc.perform(get("/api/session").servletPath("/api/session").header(HttpHeaders.ORIGIN, "https://evil.example"))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ORIGIN_REJECTED"));
 
             MvcResult loginRes = mvc.perform(post(TokenLoginFilter.LOGIN_PATH).servletPath(TokenLoginFilter.LOGIN_PATH)
                     .header(HttpHeaders.ORIGIN, ORIGIN)
@@ -327,14 +337,35 @@ class SecurityChainsCoverageTest {
                     .session(authedSession)
                     .cookie(loginCookie)
                     .header(HttpHeaders.ORIGIN, ORIGIN))
-                .andExpect(status().isForbidden());
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("CSRF_REJECTED"));
 
-            // Fetch real CSRF token via GET /api/session and logout with valid Origin & CSRF -> 302 /signed-out
+            // Fetch real CSRF token via GET /api/session
             String probeJson = mvc.perform(get("/api/session").servletPath("/api/session").session(authedSession).cookie(loginCookie))
                 .andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
             String csrfToken = tools.jackson.databind.json.JsonMapper.builder().build().readTree(probeJson).path("csrfToken").asString();
             assertThat(csrfToken).isNotBlank();
+
+            // Valid CSRF token with missing or mismatched Origin must still be rejected by BrowserOriginFilter with ORIGIN_REJECTED
+            MvcResult missingOriginWithCsrf = mvc.perform(post("/api/capacity").servletPath("/api/capacity")
+                    .session(authedSession)
+                    .cookie(loginCookie)
+                    .header(AdminSecurityConfiguration.CSRF_HEADER_NAME, csrfToken))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ORIGIN_REJECTED"))
+                .andReturn();
+            assertThat(missingOriginWithCsrf.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
+
+            MvcResult evilOriginWithCsrf = mvc.perform(post("/api/capacity").servletPath("/api/capacity")
+                    .session(authedSession)
+                    .cookie(loginCookie)
+                    .header(AdminSecurityConfiguration.CSRF_HEADER_NAME, csrfToken)
+                    .header(HttpHeaders.ORIGIN, "https://evil.example"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.code").value("ORIGIN_REJECTED"))
+                .andReturn();
+            assertThat(evilOriginWithCsrf.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
 
             var logoutResult = mvc.perform(post("/logout").servletPath("/logout")
                     .secure(false)
@@ -463,6 +494,26 @@ class SecurityChainsCoverageTest {
             assertThat(preservedOauthPreAuth.isInvalid()).isFalse();
             assertThat(preservedOauthPreAuth.getAttribute("oauth2.state")).isEqualTo("mobile-state-1");
 
+            // Cross-origin POST/PUT/DELETE/GET with a valid persistent cookie must be rejected BEFORE persistent auth:
+            // zero Set-Cookie headers, no HttpSession created, no DB token rotation, and no reuse kill-switch after grace window.
+            for (var reqBuilder : List.of(
+                post("/api/capacity").servletPath("/api/capacity"),
+                put("/api/capacity").servletPath("/api/capacity"),
+                delete("/api/capacity").servletPath("/api/capacity"),
+                get("/api/capacity").servletPath("/api/capacity")
+            )) {
+                MvcResult crossOriginRes = mvc.perform(reqBuilder
+                        .cookie(persistentCookie)
+                        .header(HttpHeaders.ORIGIN, "https://evil.example"))
+                    .andExpect(status().isForbidden())
+                    .andExpect(jsonPath("$.code").value("ORIGIN_REJECTED"))
+                    .andReturn();
+                assertThat(crossOriginRes.getResponse().getHeaders(HttpHeaders.SET_COOKIE)).isEmpty();
+                assertThat(crossOriginRes.getRequest().getSession(false)).isNull();
+            }
+
+            // Advance well past the 5-second rotation grace window; the unrotated cookie must still authenticate cleanly
+            clock.advance(Duration.ofSeconds(35));
             MvcResult cookieRestore = mvc.perform(get("/api/capacity").servletPath("/api/capacity")
                     .cookie(persistentCookie))
                 .andExpect(status().isOk())
@@ -570,6 +621,16 @@ class SecurityChainsCoverageTest {
 
         @PostMapping({"/api/capacity", "/api/{id:[a-f0-9]{48}}/approve"})
         String okPost() {
+            return "ok";
+        }
+
+        @PutMapping("/api/capacity")
+        String okPut() {
+            return "ok";
+        }
+
+        @DeleteMapping("/api/capacity")
+        String okDelete() {
             return "ok";
         }
     }

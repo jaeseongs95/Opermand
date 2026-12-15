@@ -412,7 +412,13 @@ class AdminControllersCoverageTest {
             "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":{}}",
             "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[\"not-obj\"]}",
             "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":123}]}",
-            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"BAD TARGET!\"}]}"
+            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"BAD TARGET!\"}]}",
+            "{\"version\":3,\"queueCapacity\":4294967297,\"maxConcurrency\":4}",
+            "{\"version\":3,\"queueCapacity\":-2147483649,\"maxConcurrency\":4}",
+            "{\"version\":18446744073709551617,\"queueCapacity\":50,\"maxConcurrency\":4}",
+            "{\"version\":-18446744073709551617,\"queueCapacity\":50,\"maxConcurrency\":4}",
+            "{\"version\":3,\"queueCapacity\":1.5,\"maxConcurrency\":4}",
+            "{\"version\":1e30,\"queueCapacity\":50,\"maxConcurrency\":4}"
         )) {
             mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON).content(badCap))
                 .andExpect(status().isBadRequest());
@@ -690,7 +696,9 @@ class AdminControllersCoverageTest {
             "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"target\":123}",
             "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"overwrite\":\"yes\"}",
             "{\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
-            "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"bad-sha\",\"remotePath\":\"/tmp/a.txt\"}"
+            "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"bad-sha\",\"remotePath\":\"/tmp/a.txt\"}",
+            "{\"fileName\":\"a.txt\",\"size\":18446744073709551617,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
+            "{\"fileName\":\"a.txt\",\"size\":-18446744073709551617,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}"
         )) {
             mvc.perform(post("/api/files/uploads").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON).content(badUpload))
@@ -728,6 +736,9 @@ class AdminControllersCoverageTest {
             "{\"sequence\":\"bad\",\"data\":\"" + b64 + "\"}",
             "{\"sequence\":-1,\"data\":\"" + b64 + "\"}",
             "{\"sequence\":999999999999,\"data\":\"" + b64 + "\"}",
+            "{\"sequence\":4294967297,\"data\":\"" + b64 + "\"}",
+            "{\"sequence\":18446744073709551617,\"data\":\"" + b64 + "\"}",
+            "{\"sequence\":-18446744073709551617,\"data\":\"" + b64 + "\"}",
             "{\"sequence\":0,\"data\":\"\"}",
             "{\"sequence\":0,\"data\":\"abc\"}",
             "{\"sequence\":0,\"data\":\"!!!!\"}",
@@ -833,7 +844,9 @@ class AdminControllersCoverageTest {
             "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":-1,\"sha256\":\"" + shaHex + "\"}",
             "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":\"x\",\"sha256\":\"" + shaHex + "\"}",
             "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + shaHex + "\"}",
-            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":1,\"sha256\":\"bad\"}"
+            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":1,\"sha256\":\"bad\"}",
+            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":18446744073709551617,\"sha256\":\"" + shaHex + "\"}",
+            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":-18446744073709551617,\"sha256\":\"" + shaHex + "\"}"
         )) {
             mvc.perform(post("/api/artifacts").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON).content(badArt))
@@ -1247,9 +1260,27 @@ class AdminControllersCoverageTest {
         mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"bogus\"}"))
             .andExpect(status().isBadRequest());
         for (String outcome : List.of("completed", "failed", "never_ran")) {
+            assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromWire(outcome))
+                .isPresent()
+                .get()
+                .extracting(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire::wire)
+                .isEqualTo(outcome);
             mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"outcome\":\"" + outcome + "\"}")).andExpect(status().isOk());
         }
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromWire(null)).isEmpty();
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromWire("")).isEmpty();
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromWire("COMPLETED")).isEmpty();
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromWire(" completed ")).isEmpty();
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromEvidence(
+            new ReconciliationEvidence.Completed(new io.github.jaeseongs95.opermand.domain.operation.CompletionEvidence.OwnerConfirmed(NOW))
+        )).isEqualTo(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.COMPLETED);
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromEvidence(
+            new ReconciliationEvidence.Failed()
+        )).isEqualTo(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.FAILED);
+        assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromEvidence(
+            new ReconciliationEvidence.NeverRan()
+        )).isEqualTo(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.NEVER_RAN);
         nextReconcile.set(new ReconcileOutcome.NotFound(opUnkId));
         mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
             .andExpect(status().isNotFound());
@@ -1453,6 +1484,10 @@ class AdminControllersCoverageTest {
             .content(hugeWatchBody)).andExpect(status().isContentTooLarge());
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
             .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\"}],\"waitMs\":70000}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\"}],\"waitMs\":18446744073709551617}")).andExpect(status().isBadRequest());
+        mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":18446744073709551617}],\"waitMs\":0}")).andExpect(status().isBadRequest());
     }
 
     @Test
@@ -1624,6 +1659,12 @@ class AdminControllersCoverageTest {
             .andExpect(status().isBadRequest());
         mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":[null]}]},\"expectedRevision\":0}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"policy\":{\"targets\":[]},\"expectedRevision\":18446744073709551617}"))
+            .andExpect(status().isBadRequest());
+        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":\"unknown-contract\"}]},\"expectedRevision\":0}"))
             .andExpect(status().isBadRequest());
 
         // Maintenance release without X-Maintenance-Compare-Required header succeeds with compareRequired=false

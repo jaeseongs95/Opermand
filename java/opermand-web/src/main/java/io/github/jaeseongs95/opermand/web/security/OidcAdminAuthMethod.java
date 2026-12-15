@@ -253,7 +253,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         refusalRecorder.recordLoginSuccess(source);
 
         String destination = (oauthConsentService != null
-            && oauthConsentService.hasPendingHandoff(OAuthHandoffCookie.read(request)))
+            && oauthConsentService.hasPendingHandoff(OAuthHandoffCookie.read(request, settings)))
             ? "/oauth"
             : "/";
         response.setStatus(HttpServletResponse.SC_FOUND);

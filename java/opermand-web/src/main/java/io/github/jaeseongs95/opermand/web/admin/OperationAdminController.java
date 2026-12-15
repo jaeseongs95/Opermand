@@ -417,10 +417,8 @@ public class OperationAdminController {
         Long waitMs = null;
         JsonNode waitNode = root.get("waitMs");
         if (waitNode != null && !waitNode.isNull()) {
-            if (!waitNode.isIntegralNumber()) {
-                throw new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
-            }
-            waitMs = waitNode.asLong();
+            waitMs = AdminRequestHelper.exactLong(waitNode)
+                .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name()));
         }
         List<WatchBatchItem> items = new ArrayList<>(itemsNode.size());
         for (JsonNode entry : itemsNode) {
@@ -438,10 +436,8 @@ public class OperationAdminController {
             Long afterVersion = null;
             JsonNode versionNode = entry.get("afterVersion");
             if (versionNode != null && !versionNode.isNull()) {
-                if (!versionNode.isIntegralNumber()) {
-                    throw new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name());
-                }
-                afterVersion = versionNode.asLong();
+                afterVersion = AdminRequestHelper.exactLong(versionNode)
+                    .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, OperationErrorCode.INVALID_OPERATION_OBSERVER.name()));
             }
             items.add(new WatchBatchItem(id, opKey, afterVersion));
         }

@@ -204,7 +204,7 @@ public class SessionProbeController {
     }
 
     private Boolean pendingOAuthConsentFlag(HttpServletRequest request) {
-        if (oauthConsentService != null && oauthConsentService.hasPendingHandoff(OAuthHandoffCookie.read(request))) {
+        if (oauthConsentService != null && oauthConsentService.hasPendingHandoff(OAuthHandoffCookie.read(request, settings))) {
             return Boolean.TRUE;
         }
         return null;

@@ -164,22 +164,71 @@ class OAuthBearerAndCookieTest {
         secureHelper.writeCookie(res, "raw-tok-1", 120);
         secureHelper.clearCookie(res);
         assertThat(res.getHeaders("Set-Cookie")).hasSize(2);
-        assertThat(res.getHeaders("Set-Cookie").get(0)).contains(OAuthHandoffCookie.HOST_COOKIE_NAME + "=raw-tok-1").contains("Secure");
-        assertThat(res.getHeaders("Set-Cookie").get(1)).contains("Max-Age=0");
+        assertThat(res.getHeaders("Set-Cookie").get(0))
+            .contains(OAuthHandoffCookie.HOST_COOKIE_NAME + "=raw-tok-1")
+            .contains("Secure")
+            .contains("Max-Age=120")
+            .contains("Expires=");
+        assertThat(res.getHeaders("Set-Cookie").get(1)).contains("Max-Age=0").contains("Expires=");
 
         MockHttpServletResponse res2 = new MockHttpServletResponse();
         OAuthHandoffCookie loopbackHelper = new OAuthHandoffCookie(false);
         loopbackHelper.writeCookie(res2, "raw-tok-2", 0);
-        assertThat(res2.getHeader("Set-Cookie")).contains(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME + "=raw-tok-2");
+        assertThat(res2.getHeader("Set-Cookie"))
+            .contains(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME + "=raw-tok-2")
+            .contains("Max-Age=1")
+            .contains("Expires=");
 
-        assertThat(OAuthHandoffCookie.read(null)).isNull();
-        assertThat(OAuthHandoffCookie.read(plainReq)).isNull();
+        assertThat(OAuthHandoffCookie.read(null, true)).isNull();
+        assertThat(OAuthHandoffCookie.read(null, httpSettings)).isNull();
+        assertThat(OAuthHandoffCookie.read(plainReq, httpSettings)).isNull();
         plainReq.setCookies(new Cookie("other", "x"), new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "  "));
-        assertThat(OAuthHandoffCookie.read(plainReq)).isNull();
+        assertThat(OAuthHandoffCookie.read(plainReq, httpSettings)).isNull();
         plainReq.setCookies(new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "tok-loop"));
-        assertThat(OAuthHandoffCookie.read(plainReq)).isEqualTo("tok-loop");
+        assertThat(OAuthHandoffCookie.read(plainReq, httpSettings)).isEqualTo("tok-loop");
+        assertThat(loopbackHelper.readCookie(plainReq)).isEqualTo("tok-loop");
+
+        // HTTPS (either direct TLS or https:// adminOrigin behind proxy) must ignore insecure loopback cookie
+        assertThat(OAuthHandoffCookie.read(plainReq, httpsSettings)).isNull();
+        secureReq.setCookies(new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "tossed-loopback"));
+        assertThat(OAuthHandoffCookie.read(secureReq, httpSettings)).isNull();
+        assertThat(OAuthHandoffCookie.read(secureReq, httpsSettings)).isNull();
+
+        // HTTPS reads only __Host- cookie and ignores an accompanying insecure loopback cookie
+        secureReq.setCookies(
+            new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "tossed-loopback"),
+            new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "tok-host")
+        );
+        assertThat(OAuthHandoffCookie.read(secureReq, httpsSettings)).isEqualTo("tok-host");
+        assertThat(secureHelper.readCookie(secureReq)).isEqualTo("tok-host");
+
+        // Loopback HTTP must not accept __Host- cookie name
         plainReq.setCookies(new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "tok-host"));
-        assertThat(OAuthHandoffCookie.read(plainReq)).isEqualTo("tok-host");
+        assertThat(OAuthHandoffCookie.read(plainReq, httpSettings)).isNull();
+        assertThat(OAuthHandoffCookie.read(plainReq, httpsSettings)).isEqualTo("tok-host");
+
+        // Duplicate handoff cookies (same expected name) are rejected as ambiguous
+        secureReq.setCookies(
+            new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "tok-1"),
+            new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "tok-2")
+        );
+        assertThat(OAuthHandoffCookie.read(secureReq, httpsSettings)).isNull();
+        secureReq.setCookies(
+            new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "tok-1"),
+            new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, "   ")
+        );
+        assertThat(OAuthHandoffCookie.read(secureReq, httpsSettings)).isNull();
+        plainReq.setCookies(
+            new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "loop-1"),
+            new Cookie(OAuthHandoffCookie.LOOPBACK_COOKIE_NAME, "loop-2")
+        );
+        assertThat(OAuthHandoffCookie.read(plainReq, httpSettings)).isNull();
+
+        // Case-variant cookie name and whitespace-padded values are rejected
+        secureReq.setCookies(new Cookie("__host-portal-oauth-handoff", "tok-case"));
+        assertThat(OAuthHandoffCookie.read(secureReq, httpsSettings)).isNull();
+        secureReq.setCookies(new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, " tok-padded "));
+        assertThat(OAuthHandoffCookie.read(secureReq, httpsSettings)).isNull();
     }
 
 

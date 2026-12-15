@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.web.admin.oauth;
 
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -46,6 +47,11 @@ public final class OAuthControlController {
     private static final String FIELD_ADMIN_MCP_RESOURCE_URL = "adminMcpResourceUrl";
     private static final String FIELD_REASON = "reason";
     private static final int MAX_URL_LENGTH = 1000;
+    private static final Map<String, OAuthOperatingMode> WRITABLE_MODES = Map.of(
+        OAuthOperatingMode.OFF.name(), OAuthOperatingMode.OFF,
+        OAuthOperatingMode.PAUSED.name(), OAuthOperatingMode.PAUSED,
+        OAuthOperatingMode.ON.name(), OAuthOperatingMode.ON
+    );
 
     private final OAuthControlService controlService;
     private final AdminRequestHelper helper;
@@ -141,12 +147,11 @@ public final class OAuthControlController {
         if (node == null || !node.isString()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
-        return switch (node.asString("")) {
-            case "OFF" -> OAuthOperatingMode.OFF;
-            case "PAUSED" -> OAuthOperatingMode.PAUSED;
-            case "ON" -> OAuthOperatingMode.ON;
-            default -> throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
-        };
+        OAuthOperatingMode parsed = WRITABLE_MODES.get(node.asString(""));
+        if (parsed == null) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
+        }
+        return parsed;
     }
 
     private static String readUrl(JsonNode node) {

@@ -106,6 +106,7 @@ function harness() {
     crypto: globalThis.crypto,
     Uint8Array,
     btoa: globalThis.btoa,
+    URL,
     URLSearchParams,
     setTimeout: () => 1,
     clearTimeout: () => {},
@@ -342,4 +343,226 @@ test('card.html logs a warning when MCP host ui/initialize fails instead of sile
   await new Promise(r => setTimeout(r, 10));
   assert.equal(warnings.length, 1);
   assert.match(String(warnings[0][0]), /ui\/initialize failed/);
+});
+
+test('card.html resists Object.prototype keys for state and kind without throwing TypeError', () => {
+  const { onMessage, parentWin, elements } = harness();
+  assert.doesNotThrow(() => {
+    onMessage({
+      source: parentWin,
+      data: {
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-result',
+        params: {
+          structuredContent: { id: 'job-proto-1', kind: 'constructor', state: 'toString', target: 'alpha' },
+          _meta: { sshApproval: {} },
+        },
+      },
+    });
+  });
+  assert.equal(elements.get('status').textContent, 'Unknown');
+  const dds = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
+  assert.ok(dds.includes('constructor'));
+});
+
+test('card.html resets job-scoped tickets and output buffer when switching to another job', async () => {
+  const { onMessage, parentWin, parentMessages, elements } = harness();
+
+  // Receive Job A with decisionTicket and outputTicket, then read its output
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          id: 'job-A',
+          kind: 'command',
+          state: 'pending',
+          target: 'alpha',
+          result: { structuredContent: { output: { id: 'out-A' } } },
+        },
+        _meta: { sshApproval: { decisionTicket: 'SECRET-TICKET-JOB-A', outputTicket: 'OUT-TICKET-A' } },
+      },
+    },
+  });
+  const readOutBtn = elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Read Output')[0];
+  assert.ok(readOutBtn);
+  const readPromise = readOutBtn.trigger('click');
+  await new Promise(r => setTimeout(r, 10));
+  const outCall = parentMessages.find(m => m.msg?.params?.name === 'ui-read-command-output');
+  assert.ok(outCall);
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      id: outCall.msg.id,
+      result: {
+        structuredContent: { eof: true, nextOffset: 16 },
+        _meta: { sshOutput: { text: 'SECRET_JOB_A_OUT' } },
+      },
+    },
+  });
+  await readPromise;
+  assert.equal(elements.get('output-panel').hidden, false);
+
+  // Switch to Job B without tickets or output
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: { id: 'job-B', kind: 'command', state: 'pending', target: 'alpha' },
+        _meta: { sshApproval: {} },
+      },
+    },
+  });
+  const jobBButtons = elements.get('controls').queryAll(n => n.tagName === 'BUTTON');
+  assert.equal(jobBButtons.length, 0, 'Job B must not inherit Job A decision or output buttons');
+  assert.equal(elements.get('output-panel').hidden, true, 'Job B must hide Job A output panel');
+  const leakedPre = elements.get('output-panel').queryAll(n => n.tagName === 'PRE');
+  assert.equal(leakedPre.length, 0, 'Job B must not leak Job A output text');
+});
+
+test('card.html keeps live progress bar visible and updated across multi-chunk uploads', async () => {
+  const { onMessage, parentWin, parentMessages, elements } = harness();
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 1024 * 1024,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/big.bin', elevate: false, overwrite: true },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-big' } },
+      },
+    },
+  });
+
+  const controls = elements.get('controls');
+  const fileInput = controls.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
+  const uploadBtn = controls.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File')[0];
+  const size = 300 * 1024;
+  fileInput.files = [{
+    name: 'big.bin',
+    size,
+    async arrayBuffer() { return new ArrayBuffer(size); },
+  }];
+  const uploadPromise = uploadBtn.trigger('click');
+
+  const observedWidths = [];
+  const answered = new Set();
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 5));
+    const pendingCall = parentMessages.at(-1)?.msg;
+    if (!pendingCall || pendingCall.method !== 'tools/call' || answered.has(pendingCall.id)) continue;
+    answered.add(pendingCall.id);
+    const name = pendingCall.params.name;
+    const liveProgress = elements.get('controls').queryAll(n => n.className === 'progress-bar')[0];
+    const liveFill = elements.get('controls').queryAll(n => n.className === 'progress-fill')[0];
+    if (name === 'show-file-transfer') {
+      assert.equal(liveProgress.hidden, false, 'Live progress bar must be visible once upload starts');
+      onMessage({ source: parentWin, data: { jsonrpc: '2.0', id: pendingCall.id, result: { structuredContent: { uiEnabled: true }, _meta: { sshApproval: { bootstrapTicket: 'boot-2' } } } } });
+    } else if (name === 'ui-upload-begin') {
+      onMessage({ source: parentWin, data: { jsonrpc: '2.0', id: pendingCall.id, result: { structuredContent: { transferId: 'tr-big' }, _meta: { sshApproval: { uploadTicket: 'up-big' } } } } });
+    } else if (name === 'ui-upload-chunk') {
+      onMessage({ source: parentWin, data: { jsonrpc: '2.0', id: pendingCall.id, result: { structuredContent: { ok: true } } } });
+      await new Promise(r => setTimeout(r, 5));
+      const curFill = elements.get('controls').queryAll(n => n.className === 'progress-fill')[0];
+      observedWidths.push(curFill.style.width);
+    } else if (name === 'ui-upload-finish') {
+      onMessage({ source: parentWin, data: { jsonrpc: '2.0', id: pendingCall.id, result: { structuredContent: { id: 'job-big', kind: 'upload', state: 'pending', target: 'alpha' } } } });
+      break;
+    }
+  }
+  await uploadPromise;
+  assert.deepEqual(observedWidths, ['50%', '100%']);
+});
+
+test('card.html surfaces poll errors, blocks unsafe download URL schemes, surfaces open-link failures, and defines expired/reduced-motion CSS', async () => {
+  assert.match(html, /\.status\[data-state="expired"\]/);
+  assert.match(html, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+
+  // 1. Poll error logs warning and shows error banner
+  const pollH = harness();
+  pollH.onMessage({
+    source: pollH.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: { structuredContent: { id: 'job-poll-err', kind: 'command', state: 'running', target: 'alpha' }, _meta: { sshApproval: {} } },
+    },
+  });
+  const tick = [...pollH.intervals.values()][0];
+  const tickPromise = tick();
+  const pollCall = pollH.parentMessages.find(m => m.msg?.params?.name === 'show-approval');
+  pollH.onMessage({ source: pollH.parentWin, data: { jsonrpc: '2.0', id: pollCall.msg.id, error: { message: 'poll boom' } } });
+  await tickPromise;
+  assert.ok(pollH.warnings.some(w => String(w[0]).includes('poll failed')));
+  assert.equal(pollH.elements.get('message').hidden, false);
+  assert.match(pollH.elements.get('message').className, /error/);
+
+  // 2. Unsafe javascript: downloadUrl is rejected before ui/open-link
+  const badUrlH = harness();
+  badUrlH.onMessage({
+    source: badUrlH.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: { id: 'job-dl-bad', kind: 'download', state: 'completed', target: 'alpha' },
+        _meta: { sshApproval: { downloadTicket: 'dl-tk' } },
+      },
+    },
+  });
+  const dlBtnBad = badUrlH.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Prepare Download')[0];
+  const badClick = dlBtnBad.trigger('click');
+  await new Promise(r => setTimeout(r, 10));
+  const dlCallBad = badUrlH.parentMessages.find(m => m.msg?.params?.name === 'ui-download-link');
+  badUrlH.onMessage({
+    source: badUrlH.parentWin,
+    data: { jsonrpc: '2.0', id: dlCallBad.msg.id, result: { _meta: { sshApproval: { downloadUrl: 'javascript:alert(1)' } } } },
+  });
+  await badClick;
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(badUrlH.parentMessages.some(m => m.msg?.method === 'ui/open-link'), false);
+  assert.match(badUrlH.elements.get('message').className, /error/);
+
+  // 3. Safe https downloadUrl when ui/open-link fails logs warning and displays error banner
+  const openFailH = harness();
+  openFailH.onMessage({
+    source: openFailH.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: { id: 'job-dl-fail', kind: 'download', state: 'completed', target: 'alpha' },
+        _meta: { sshApproval: { downloadTicket: 'dl-tk-2' } },
+      },
+    },
+  });
+  const dlBtnFail = openFailH.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Prepare Download')[0];
+  const failClick = dlBtnFail.trigger('click');
+  await new Promise(r => setTimeout(r, 10));
+  const dlCallFail = openFailH.parentMessages.find(m => m.msg?.params?.name === 'ui-download-link');
+  openFailH.onMessage({
+    source: openFailH.parentWin,
+    data: { jsonrpc: '2.0', id: dlCallFail.msg.id, result: { _meta: { sshApproval: { downloadUrl: 'https://admin.example/downloads/1' } } } },
+  });
+  await new Promise(r => setTimeout(r, 10));
+  const openLinkCall = openFailH.parentMessages.find(m => m.msg?.method === 'ui/open-link');
+  assert.ok(openLinkCall);
+  openFailH.onMessage({
+    source: openFailH.parentWin,
+    data: { jsonrpc: '2.0', id: openLinkCall.msg.id, error: { message: 'host blocked link' } },
+  });
+  await failClick;
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(openFailH.warnings.some(w => String(w[0]).includes('ui/open-link failed')));
+  assert.match(openFailH.elements.get('message').className, /error/);
 });

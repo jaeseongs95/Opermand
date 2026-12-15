@@ -13,6 +13,7 @@ import {
   reauthWithToken,
 } from './api.js';
 import {
+  ALERT_TONE,
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
@@ -305,7 +306,6 @@ export async function renderManagedTargetsPanel(
     const ttyCheck = el('input', { id: 'tm-tty', type: 'checkbox', checked: Boolean(editingTarget?.tty) });
 
     function makeSecretControl({ id, labelText, hasStored, multiline = false, placeholder = '' }) {
-      let currentAction = isEdit ? SECRET_UPDATE_ACTION.KEEP : SECRET_UPDATE_ACTION.REPLACE;
       const select = el('select', { id: `${id}-action`, 'aria-label': `${labelText} (${t('targetSecretActionLabel')})` },
         el('option', { value: SECRET_UPDATE_ACTION.KEEP, textContent: hasStored ? t('targetSecretKeep') : t('targetSecretUnchanged'), selected: true }),
         el('option', { value: SECRET_UPDATE_ACTION.REPLACE, textContent: t('targetSecretReplace') }),
@@ -316,7 +316,6 @@ export async function renderManagedTargetsPanel(
         : el('input', { id, type: 'password', placeholder, autocomplete: 'new-password' });
 
       function syncVisibility() {
-        currentAction = isEdit ? select.value : (input.value ? SECRET_UPDATE_ACTION.REPLACE : SECRET_UPDATE_ACTION.KEEP);
         if (isEdit) {
           input.hidden = select.value !== SECRET_UPDATE_ACTION.REPLACE;
         }
@@ -417,7 +416,7 @@ export async function renderManagedTargetsPanel(
 
     const existingBox = el('div', { className: 'target-mode-section' },
       profiles.length < 2
-        ? alertBox('info', t('targetExistingProfilesEmpty'))
+        ? alertBox(ALERT_TONE.INFO, t('targetExistingProfilesEmpty'))
         : el('div', { className: 'grid-two' },
           el('label', { className: 'field' }, t('targetReadProfileLabel'), readProfileSelect),
           el('label', { className: 'field' }, t('targetWriteProfileLabel'), writeProfileSelect)
@@ -512,7 +511,7 @@ export async function renderManagedTargetsPanel(
       };
       const check = validateTargetFormInput(values, { isEdit });
       if (!check.ok) {
-        formErrorSlot.replaceChildren(alertBox('error', t(check.key)));
+        formErrorSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t(check.key)));
         return;
       }
       formErrorSlot.replaceChildren();
@@ -532,8 +531,8 @@ export async function renderManagedTargetsPanel(
         const msg = isEdit ? t('targetUpdatedMsg', { id: editingTarget.id }) : t('targetAttachedMsg', { id: values.targetId.trim() });
         formMode = null;
         renderForm(null);
-        feedbackSlot.replaceChildren(alertBox('success', msg));
-        showToast(msg, 'success');
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+        showToast(msg, ALERT_TONE.SUCCESS);
         await loadInventory();
         await onTargetsChanged();
       } catch (err) {
@@ -637,7 +636,7 @@ export async function renderManagedTargetsPanel(
       const testBadgeSlot = el('div', { className: 'target-test-slot', 'aria-live': 'polite' });
       if (testState) {
         testBadgeSlot.replaceChildren(alertBox(
-          testState.reachable ? 'success' : 'error',
+          testState.reachable ? ALERT_TONE.SUCCESS : ALERT_TONE.ERROR,
           testState.reachable
             ? t('targetTestReachable', { latency: testState.latencyMs })
             : t('targetTestUnreachable', { code: testState.statusCode, summary: testState.summary })
@@ -669,8 +668,8 @@ export async function renderManagedTargetsPanel(
               });
               if (isStale()) return;
               const msg = t('targetDetachedMsg', { id: tgt.id });
-              feedbackSlot.replaceChildren(alertBox('success', msg));
-              showToast(msg, 'success');
+              feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+              showToast(msg, ALERT_TONE.SUCCESS);
               if (formMode === tgt.id) {
                 formMode = null;
                 renderForm(null);
@@ -743,8 +742,8 @@ export async function renderManagedTargetsPanel(
               });
               if (isStale()) return;
               const msg = t('targetUpdatedMsg', { id: tgt.id });
-              feedbackSlot.replaceChildren(alertBox('success', msg));
-              showToast(msg, 'success');
+              feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+              showToast(msg, ALERT_TONE.SUCCESS);
               await loadInventory();
               await onTargetsChanged();
             } catch (err) {

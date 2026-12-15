@@ -1,4 +1,5 @@
 export const LANG_STORAGE_KEY = 'opermand.lang';
+export const THEME_STORAGE_KEY = 'opermand.theme';
 
 export const UI_LOCALE = Object.freeze({
   AUTO: 'auto',
@@ -673,7 +674,9 @@ export const STRINGS = {
 
     statePending: 'Pending approval',
     stateQueued: 'Queued',
+    stateStarting: 'Starting',
     stateRunning: 'Running',
+    stateTerminating: 'Terminating',
     stateCompleted: 'Completed',
     stateFailed: 'Failed',
     stateDenied: 'Denied',
@@ -682,6 +685,14 @@ export const STRINGS = {
     stateCancelling: 'Cancelling',
     stateCancelled: 'Cancelled',
     stateNeverRan: 'Never ran',
+
+    unexpectedError: 'Unexpected error',
+    policyJsonInvalidObject: 'Invalid command policy JSON: expected an object with a targets array.',
+    serversCapacityLoadFailed: 'Could not load capacity settings.',
+    serversPolicyLoadFailed: 'Could not load command policy.',
+    serversDesktopLoadFailed: 'Could not load remote desktop controls.',
+    serversTargetsLoadFailed: 'Could not load servers list.',
+    oauthConsentLoadError: 'Could not check pending OAuth consent.',
 
     kindCommand: 'Command',
     kindSource: 'Source',
@@ -1314,7 +1325,9 @@ export const STRINGS = {
 
     statePending: '승인 대기',
     stateQueued: '실행 대기',
+    stateStarting: '시작 중',
     stateRunning: '실행 중',
+    stateTerminating: '종료 중',
     stateCompleted: '완료',
     stateFailed: '실패',
     stateDenied: '거부됨',
@@ -1323,6 +1336,14 @@ export const STRINGS = {
     stateCancelling: '취소 중',
     stateCancelled: '취소됨',
     stateNeverRan: '미실행',
+
+    unexpectedError: '예기치 않은 오류가 발생했습니다.',
+    policyJsonInvalidObject: '올바르지 않은 명령 정책 JSON입니다: targets 배열을 포함한 객체여야 합니다.',
+    serversCapacityLoadFailed: '용량 설정을 불러오지 못했습니다.',
+    serversPolicyLoadFailed: '명령 정책을 불러오지 못했습니다.',
+    serversDesktopLoadFailed: '원격 데스크톱 제어를 불러오지 못했습니다.',
+    serversTargetsLoadFailed: '서버 목록을 불러오지 못했습니다.',
+    oauthConsentLoadError: '대기 중인 OAuth 동의 상태를 확인하지 못했습니다.',
 
     kindCommand: '명령 실행',
     kindSource: '소스 실행',
@@ -1335,7 +1356,9 @@ export const STRINGS = {
 const STATE_KEY_MAP = {
   [OPERATION_STATE.PENDING]: 'statePending',
   [OPERATION_STATE.QUEUED]: 'stateQueued',
+  [OPERATION_STATE.STARTING]: 'stateStarting',
   [OPERATION_STATE.RUNNING]: 'stateRunning',
+  [OPERATION_STATE.TERMINATING]: 'stateTerminating',
   [OPERATION_STATE.COMPLETED]: 'stateCompleted',
   [OPERATION_STATE.FAILED]: 'stateFailed',
   [OPERATION_STATE.DENIED]: 'stateDenied',
@@ -1406,6 +1429,31 @@ export function setLangPreference(pref, storage = globalThis.localStorage) {
     }
   } catch (err) {
     console.debug?.('Unable to persist language preference', err);
+  }
+}
+
+export function getThemePreference(storage = globalThis.localStorage) {
+  try {
+    const stored = storage?.getItem?.(THEME_STORAGE_KEY);
+    if (stored === UI_THEME.LIGHT || stored === UI_THEME.DARK || stored === UI_THEME.SYSTEM) {
+      return stored;
+    }
+  } catch (err) {
+    console.debug?.('Unable to read theme preference', err);
+    return UI_THEME.SYSTEM;
+  }
+  return UI_THEME.SYSTEM;
+}
+
+export function setThemePreference(pref, storage = globalThis.localStorage) {
+  try {
+    if (pref === UI_THEME.LIGHT || pref === UI_THEME.DARK || pref === UI_THEME.SYSTEM) {
+      storage?.setItem?.(THEME_STORAGE_KEY, pref);
+    } else {
+      storage?.removeItem?.(THEME_STORAGE_KEY);
+    }
+  } catch (err) {
+    console.debug?.('Unable to persist theme preference', err);
   }
 }
 

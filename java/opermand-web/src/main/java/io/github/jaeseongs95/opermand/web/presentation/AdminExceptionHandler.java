@@ -12,8 +12,11 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler;
+import tools.jackson.databind.exc.JsonNodeException;
 
 import io.github.jaeseongs95.opermand.domain.error.PortalException;
+import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 
 /**
  * Single admin HTTP exception handler extending {@link ResponseEntityExceptionHandler} (A-WEB, stage 4 design B-7).
@@ -53,6 +56,14 @@ public class AdminExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setProperty("retryable", ex.retryable());
         problem.setProperty("executionAttempted", ex.executionAttempted().wire());
         return problemResponse(problem);
+    }
+
+    @ExceptionHandler(JsonNodeException.class)
+    public ResponseEntity<ProblemDetail> handleJsonNodeException(JsonNodeException ex) {
+        LOG.debug("Out-of-range or invalid JSON value rejected at admin HTTP boundary", ex);
+        return problemResponse(presenter.toProblemDetail(
+            RefusalResult.from(new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT, ex))
+        ));
     }
 
     @ExceptionHandler(DataAccessException.class)

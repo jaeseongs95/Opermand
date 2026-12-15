@@ -144,9 +144,9 @@ public class AdminSecurityConfiguration {
                 .csrfTokenRequestHandler(csrfHandler)
             )
             .addFilterBefore(new StandardHeadersFilter(requestPolicy), CsrfFilter.class)
+            .addFilterBefore(new BrowserOriginFilter(requestPolicy, securityRefusal), CsrfFilter.class)
             .addFilterBefore(new BrowserSessionExpiryFilter(sessionAdapter, preAuthSessionGuard, routes, securityRefusal), CsrfFilter.class)
             .addFilterBefore(new PersistentSessionAuthenticationFilter(persistentSessionService, sessionAdapter, preAuthSessionGuard, routes, securityRefusal), CsrfFilter.class)
-            .addFilterBefore(new BrowserOriginFilter(requestPolicy, securityRefusal), CsrfFilter.class)
             .logout(logout -> logout
                 .logoutUrl("/logout")
                 .addLogoutHandler((req, res, auth) -> {

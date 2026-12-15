@@ -385,6 +385,18 @@ test('renderBridgeView renders unit hints, bool/url/secret/custom controls, read
     const root500 = new FakeElement('div');
     await renderBridgeView(root500, {});
     assert.ok(root500.queryAll(n => n.getAttribute('role') === 'alert').some(a => a.textContent.includes('env backend down')));
+
+    // 9. Object.prototype key names in entries do not crash ENV_FIELD_META lookup
+    globalThis.fetch = async () => jsonResponse({
+      revision: 'rev-proto',
+      entries: [
+        { key: 'constructor', value: 'v1', editable: true, secret: false, configured: true },
+        { key: 'toString', value: 'v2', editable: true, secret: false, configured: true },
+      ],
+    });
+    const rootProto = new FakeElement('div');
+    await assert.doesNotReject(() => renderBridgeView(rootProto, {}));
+    assert.equal(rootProto.queryAll(n => n.tagName === 'CODE' && n.textContent === 'constructor').length, 1);
   } finally {
     globalThis.setTimeout = origSetTimeout;
   }

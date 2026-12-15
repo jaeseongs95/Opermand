@@ -11,6 +11,7 @@ import {
 } from './api.js';
 import {
   ADMIN_AUTH_MODE,
+  ALERT_TONE,
   alertBox,
   attachImeSafeEnter,
   createEmptyState,
@@ -33,7 +34,9 @@ import {
   formatTime,
   getLang,
   getLangPreference,
+  getThemePreference,
   setLangPreference,
+  setThemePreference,
   t,
 } from './i18n.js';
 
@@ -47,7 +50,7 @@ export function renderLoginView(root, session, { hasError, onAuthenticated }) {
     )
   );
   if (hasError) {
-    card.append(alertBox('error', t('loginRefused')));
+    card.append(alertBox(ALERT_TONE.ERROR, t('loginRefused')));
   }
   if (session?.mode === ADMIN_AUTH_MODE.OIDC) {
     card.append(
@@ -94,7 +97,7 @@ export function renderLoginView(root, session, { hasError, onAuthenticated }) {
             tokenInput.value = '';
             await onAuthenticated();
           } catch (err) {
-            errorSlot.append(alertBox('error', `${t('loginRefused')} (${err.code || err.message})`));
+            errorSlot.append(alertBox(ALERT_TONE.ERROR, `${t('loginRefused')} (${err.code || err.message})`));
           }
         });
       },
@@ -162,9 +165,9 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
   attachImeSafeEnter(nameInput);
 
   function showDeviceError(message) {
-    feedbackSlot.replaceChildren(alertBox('error', message));
+    feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, message));
     feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-    showToast(message, 'error', 4500);
+    showToast(message, ALERT_TONE.ERROR, 4500);
   }
 
   async function issueDevice(trimmed) {
@@ -191,6 +194,7 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
           probeSession,
           reauth: reauthWithToken,
           retryFn: () => issueDevice(trimmed),
+          lockButtons: [issueBtn],
           isStale,
         });
       } else {
@@ -276,7 +280,7 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
               try {
                 await apiRequest(`/api/devices/${dev.id}/revoke`, { method: 'POST' });
                 if (isStale()) return;
-                showToast(t('deviceRevokedSuccess', { name: dev.name }), 'success');
+                showToast(t('deviceRevokedSuccess', { name: dev.name }), ALERT_TONE.SUCCESS);
                 await loadDevices();
               } catch (err) {
                 if (isStale()) return;
@@ -287,6 +291,7 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
                     probeSession,
                     reauth: reauthWithToken,
                     retryFn: revokeDevice,
+                    lockButtons: [revokeBtn],
                     isStale,
                   });
                 } else {
@@ -309,7 +314,7 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
       )));
     } catch (err) {
       if (!isAbortError(err) && !isStale() && seq === loadSeq) {
-        tableSlot.replaceChildren(alertBox('error', err.message));
+        tableSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
       }
     } finally {
       linked.dispose();
@@ -351,15 +356,15 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
           await apiRequest(`/api/operations/${id}/reconcile`, { method: 'POST', body: { outcome } });
           if (isStale()) return;
           const msg = t('reconcileSuccess', { id: id.slice(0, 12), outcome: outcomeLabel });
-          statusSlot.replaceChildren(alertBox('success', msg));
-          showToast(msg, 'success');
+          statusSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
+          showToast(msg, ALERT_TONE.SUCCESS);
           await load();
           await onRefreshBanner?.();
         } catch (err) {
           if (!isStale()) {
-            statusSlot.replaceChildren(alertBox('error', err.message));
+            statusSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
             statusSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
-            showToast(err.message, 'error', 4500);
+            showToast(err.message, ALERT_TONE.ERROR, 4500);
           }
         }
       });
@@ -472,7 +477,7 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
       )));
     } catch (err) {
       if (!isAbortError(err) && !isStale() && seq === loadSeq) {
-        listSlot.replaceChildren(alertBox('error', err.message));
+        listSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
       }
     } finally {
       linked.dispose();
@@ -518,7 +523,7 @@ export async function renderPreferencesView(root, { onPreferenceChange } = {}) {
       : t('prefsLangManualHint', { current: currentName }, activeLang),
   });
 
-  const currentTheme = localStorage.getItem('opermand.theme') || UI_THEME.SYSTEM;
+  const currentTheme = getThemePreference();
   const themeSelect = el('select', { id: 'pref-theme' },
     el('option', { value: UI_THEME.SYSTEM, textContent: t('themeSystem', {}, activeLang) }),
     el('option', { value: UI_THEME.LIGHT, textContent: t('themeLight', {}, activeLang) }),
@@ -543,7 +548,7 @@ export async function renderPreferencesView(root, { onPreferenceChange } = {}) {
     onPreferenceChange?.();
   });
   themeSelect.addEventListener('change', () => {
-    localStorage.setItem('opermand.theme', themeSelect.value);
+    setThemePreference(themeSelect.value);
     onPreferenceChange?.();
   });
 

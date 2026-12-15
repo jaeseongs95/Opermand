@@ -1,11 +1,12 @@
 import { API_ERROR_CODE, RELEASE_CHECK_STATUS, apiRequest, getSessionSeq, probeSession, signOut } from './assets/api.js';
-import { ADMIN_AUTH_MODE, clearToasts, createLoadingState, el, makeReloadButton, runLocked, showToast } from './assets/dom.js';
+import { ADMIN_AUTH_MODE, ALERT_TONE, clearToasts, createLoadingState, el, makeReloadButton, runLocked, showToast } from './assets/dom.js';
 import {
   UI_LOCALE,
   UI_THEME,
   detectBrowserLang,
   getLang,
   getLangPreference,
+  getThemePreference,
   setLangPreference,
   t,
 } from './assets/i18n.js';
@@ -248,7 +249,7 @@ function applyChromeTranslations() {
 }
 
 function applyPreferences() {
-  const theme = localStorage.getItem('opermand.theme') || UI_THEME.SYSTEM;
+  const theme = getThemePreference();
   if (theme === UI_THEME.LIGHT || theme === UI_THEME.DARK) {
     document.documentElement.dataset.theme = theme;
   } else {
@@ -314,15 +315,24 @@ async function refreshReconciliationBanner(isStale = () => false, signal = undef
   }
 }
 
+let versionSeq = 0;
+
 async function refreshVersion(force = false) {
+  const seq = ++versionSeq;
   if (!currentSession?.authenticated) {
     return;
   }
   try {
     const ver = await apiRequest(`/api/version${force ? '?refresh=1' : ''}`);
+    if (seq !== versionSeq || !currentSession?.authenticated) {
+      return;
+    }
     lastVersionData = ver;
     renderVersionBadge(ver);
   } catch {
+    if (seq !== versionSeq || !currentSession?.authenticated) {
+      return;
+    }
     lastVersionData = { __error: true };
     renderVersionBadge(lastVersionData);
   }
@@ -586,7 +596,7 @@ async function handleSignOut(triggerBtn) {
     try {
       await signOut();
     } catch (err) {
-      showToast(err?.message || t('signOutFailed'), 'error', 4500);
+      showToast(err?.message || t('signOutFailed'), ALERT_TONE.ERROR, 4500);
       return;
     }
     const postOutSeq = getSessionSeq();

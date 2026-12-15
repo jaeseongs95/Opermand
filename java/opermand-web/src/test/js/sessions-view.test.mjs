@@ -414,4 +414,12 @@ test('renderSessionsView resolves live OIDC mode for step-up and emits scroll+to
   await flush();
   assert.ok(feedback.scrollCalls.length > scrollBeforeAll, 'Revoke-all error must scroll feedback into view');
   assert.ok(toastRegion.children.some(n => n.className.includes('error')), 'Revoke-all error must emit error toast');
+
+  // Prototype property unit value falls back cleanly to minutes bounds without crashing
+  const unitSelect = root.findById('session-ttl-unit');
+  const ttlInput = root.findById('session-ttl-value');
+  unitSelect.value = 'toString';
+  assert.doesNotThrow(() => unitSelect.dispatch('change'));
+  assert.equal(ttlInput.getAttribute('min'), '15');
+  assert.equal(ttlInput.getAttribute('max'), '43200');
 });

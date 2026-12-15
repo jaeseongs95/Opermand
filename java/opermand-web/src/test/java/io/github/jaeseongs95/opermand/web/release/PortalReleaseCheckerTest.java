@@ -143,6 +143,25 @@ class PortalReleaseCheckerTest {
             assertThat(noPrefix.status()).isEqualTo(ReleaseCheckStatus.UPDATE_AVAILABLE);
             assertThat(noPrefix.latestVersion()).isEqualTo("3.0.1");
 
+            // Non-repository HTTPS html_url values and traversal paths fall back to DEFAULT_RELEASE_URL
+            for (String untrustedUrl : java.util.List.of(
+                "https://evil.example/releases/tag/v3.2.0",
+                "https://github.com/attacker/Opermand/releases/tag/v3.2.0",
+                "https://github.com/jaeseongs95/Opermand/releases/../../attacker/repo",
+                "https://user@github.com/jaeseongs95/Opermand/releases/tag/v3.2.0",
+                "https://github.com:8443/jaeseongs95/Opermand/releases/tag/v3.2.0"
+            )) {
+                body.set("{\"tag_name\":\"v3.2.0\",\"html_url\":\"" + untrustedUrl + "\",\"draft\":false,\"prerelease\":false}");
+                assertThat(checker.check(true).releaseUrl())
+                    .as("untrusted release url %s", untrustedUrl)
+                    .isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
+            }
+
+            // Default constructor owns an HttpClient closed cleanly via AutoCloseable / DisposableBean
+            try (PortalReleaseChecker owned = new PortalReleaseChecker(RestClient.builder(), clock)) {
+                owned.destroy();
+            }
+
             body.set("{\"tag_name\":\"v3.2.0\",\"pad\":\"" + "x".repeat(520 * 1024) + "\"}");
             assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 

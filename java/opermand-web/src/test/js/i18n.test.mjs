@@ -4,13 +4,18 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
+  OPERATION_STATE,
   STRINGS,
+  THEME_STORAGE_KEY,
+  UI_THEME,
   formatBytes,
   formatDateTime,
   formatNumber,
   formatOpKind,
   formatOpState,
   getFormatLocale,
+  getThemePreference,
+  setThemePreference,
   t,
 } from '../../main/resources/static/assets/i18n.js';
 
@@ -72,5 +77,34 @@ test('locale formatting helpers format numbers, bytes, dates, states, and kinds 
   assert.equal(formatOpState('completed', 'ko'), '완료');
   assert.equal(formatOpState('never_ran', 'ko'), '미실행');
   assert.equal(formatOpState('never_ran', 'en'), 'Never ran');
+  assert.equal(formatOpState(OPERATION_STATE.STARTING, 'en'), 'Starting');
+  assert.equal(formatOpState(OPERATION_STATE.STARTING, 'ko'), '시작 중');
+  assert.equal(formatOpState(OPERATION_STATE.TERMINATING, 'en'), 'Terminating');
+  assert.equal(formatOpState(OPERATION_STATE.TERMINATING, 'ko'), '종료 중');
+  for (const state of Object.values(OPERATION_STATE)) {
+    assert.notEqual(formatOpState(state, 'ko'), state, `KO label missing for ${state}`);
+    assert.notEqual(formatOpState(state, 'en'), state, `EN label missing for ${state}`);
+  }
   assert.equal(formatOpKind('desktop', 'en'), 'Desktop');
+});
+
+test('theme storage helpers handle SecurityError safely and use THEME_STORAGE_KEY', () => {
+  assert.equal(THEME_STORAGE_KEY, 'opermand.theme');
+  const blocked = {
+    getItem: () => { throw new Error('SecurityError'); },
+    setItem: () => { throw new Error('SecurityError'); },
+    removeItem: () => { throw new Error('SecurityError'); },
+  };
+  assert.equal(getThemePreference(blocked), UI_THEME.SYSTEM);
+  assert.doesNotThrow(() => setThemePreference(UI_THEME.DARK, blocked));
+  const store = new Map();
+  const mem = {
+    getItem: k => store.get(k) ?? null,
+    setItem: (k, v) => store.set(k, v),
+    removeItem: k => store.delete(k),
+  };
+  setThemePreference(UI_THEME.DARK, mem);
+  assert.equal(getThemePreference(mem), UI_THEME.DARK);
+  setThemePreference('invalid', mem);
+  assert.equal(getThemePreference(mem), UI_THEME.SYSTEM);
 });

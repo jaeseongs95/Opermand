@@ -18,6 +18,7 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.web.client.RestClient;
@@ -37,11 +38,15 @@ import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckStatus;
  * explicit {@code refresh=1} bypass.
  * Never throws or fabricates an {@code up_to_date} result when upstream cannot be reached.
  */
-public class PortalReleaseChecker implements ReleaseCheckPort {
+public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, AutoCloseable {
 
     public static final String DEFAULT_RELEASE_API_URL = "https://api.github.com/repos/jaeseongs95/Opermand/releases/latest";
+    public static final String ALLOWED_RELEASE_URL_PREFIX = DEFAULT_RELEASE_URL + "/";
     public static final Duration DEFAULT_CACHE_TTL = Duration.ofMinutes(15);
 
+    private static final String ALLOWED_RELEASE_HOST = "github.com";
+    private static final String ALLOWED_RELEASE_PATH = "/jaeseongs95/Opermand/releases";
+    private static final String ALLOWED_RELEASE_PATH_PREFIX = ALLOWED_RELEASE_PATH + "/";
     private static final Pattern SEMVER = Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)$");
     private static final int MAX_RESPONSE_BYTES = 512 * 1024;
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
@@ -50,6 +55,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
     private static final JsonFactory JSON = new JsonFactory();
 
     private final RestClient restClient;
+    private final HttpClient ownedHttpClient;
     private final Clock clock;
     private final String releaseApiUrl;
     private final String currentVersion;
@@ -60,7 +66,16 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
 
     public PortalReleaseChecker(RestClient.Builder restClientBuilder, Clock clock) {
         this(
-            Objects.requireNonNull(restClientBuilder, "restClientBuilder").clone().requestFactory(defaultRequestFactory()).build(),
+            Objects.requireNonNull(restClientBuilder, "restClientBuilder"),
+            newDefaultHttpClient(),
+            clock
+        );
+    }
+
+    private PortalReleaseChecker(RestClient.Builder restClientBuilder, HttpClient ownedHttpClient, Clock clock) {
+        this(
+            restClientBuilder.clone().requestFactory(requestFactoryFor(ownedHttpClient)).build(),
+            ownedHttpClient,
             clock,
             DEFAULT_RELEASE_API_URL,
             AdminApiConfiguration.CURRENT_VERSION,
@@ -70,9 +85,16 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
 
     /** Creates an HTTP client request factory with bounded connect and read timeouts (&lt;= 10s). */
     public static JdkClientHttpRequestFactory defaultRequestFactory() {
-        HttpClient httpClient = HttpClient.newBuilder()
+        return requestFactoryFor(newDefaultHttpClient());
+    }
+
+    private static HttpClient newDefaultHttpClient() {
+        return HttpClient.newBuilder()
             .connectTimeout(CONNECT_TIMEOUT)
             .build();
+    }
+
+    private static JdkClientHttpRequestFactory requestFactoryFor(HttpClient httpClient) {
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(httpClient);
         factory.setReadTimeout(READ_TIMEOUT);
         return factory;
@@ -85,7 +107,19 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
         String currentVersion,
         Duration cacheTtl
     ) {
+        this(restClient, null, clock, releaseApiUrl, currentVersion, cacheTtl);
+    }
+
+    private PortalReleaseChecker(
+        RestClient restClient,
+        HttpClient ownedHttpClient,
+        Clock clock,
+        String releaseApiUrl,
+        String currentVersion,
+        Duration cacheTtl
+    ) {
         this.restClient = Objects.requireNonNull(restClient, "restClient");
+        this.ownedHttpClient = ownedHttpClient;
         this.clock = Objects.requireNonNull(clock, "clock");
         this.releaseApiUrl = Objects.requireNonNull(releaseApiUrl, "releaseApiUrl");
         this.currentVersion = Objects.requireNonNull(currentVersion, "currentVersion");
@@ -93,6 +127,18 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
         if (cacheTtl.isNegative()) {
             throw new IllegalArgumentException("cacheTtl must not be negative");
         }
+    }
+
+    @Override
+    public void close() {
+        if (ownedHttpClient != null) {
+            ownedHttpClient.close();
+        }
+    }
+
+    @Override
+    public void destroy() {
+        close();
     }
 
     @Override
@@ -161,9 +207,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
             ReleaseCheckStatus status = updateAvailable
                 ? ReleaseCheckStatus.UPDATE_AVAILABLE
                 : ReleaseCheckStatus.UP_TO_DATE;
-            String releaseUrl = (payload.htmlUrl() != null && payload.htmlUrl().startsWith("https://"))
-                ? payload.htmlUrl()
-                : DEFAULT_RELEASE_URL;
+            String releaseUrl = sanitizeReleaseUrl(payload.htmlUrl());
             return new ReleaseStatusView(
                 currentVersion,
                 latest,
@@ -176,6 +220,33 @@ public class PortalReleaseChecker implements ReleaseCheckPort {
         } catch (RestClientException | JacksonException | IOException | IllegalArgumentException ex) {
             LOG.warn("Release check against {} failed", releaseApiUrl, ex);
             return unavailable(now);
+        }
+    }
+
+    static String sanitizeReleaseUrl(String rawUrl) {
+        if (rawUrl == null || rawUrl.isBlank()) {
+            return DEFAULT_RELEASE_URL;
+        }
+        if (!rawUrl.equals(DEFAULT_RELEASE_URL) && !rawUrl.startsWith(ALLOWED_RELEASE_URL_PREFIX)) {
+            return DEFAULT_RELEASE_URL;
+        }
+        try {
+            URI parsed = URI.create(rawUrl);
+            if (!"https".equalsIgnoreCase(parsed.getScheme())
+                || !ALLOWED_RELEASE_HOST.equalsIgnoreCase(parsed.getHost())
+                || parsed.getUserInfo() != null
+                || parsed.getPort() != -1) {
+                return DEFAULT_RELEASE_URL;
+            }
+            String normalizedPath = parsed.normalize().getPath();
+            if (normalizedPath == null
+                || (!normalizedPath.equals(ALLOWED_RELEASE_PATH)
+                    && !normalizedPath.startsWith(ALLOWED_RELEASE_PATH_PREFIX))) {
+                return DEFAULT_RELEASE_URL;
+            }
+            return rawUrl;
+        } catch (IllegalArgumentException ex) {
+            return DEFAULT_RELEASE_URL;
         }
     }
 

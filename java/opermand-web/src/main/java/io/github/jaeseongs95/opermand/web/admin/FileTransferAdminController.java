@@ -194,19 +194,16 @@ public class FileTransferAdminController {
         );
         helper.reverifyPrincipal(request, authentication, WebLayerErrorCode.UNAUTHENTICATED.name());
         helper.requireExactOrAllowedKeys(body, Set.of("sequence", "data"), Set.of(), ArtifactErrorCode.INVALID_ARTIFACT_CHUNK.name());
-        JsonNode seqNode = body.get("sequence");
-        if (seqNode == null || !seqNode.isIntegralNumber()) {
-            throw new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
-        }
-        long seqLong = seqNode.longValue();
-        if (seqLong < 0 || seqLong > Integer.MAX_VALUE) {
+        int seq = AdminRequestHelper.exactInt(body.get("sequence"))
+            .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK));
+        if (seq < 0) {
             throw new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
         }
         String b64 = requireString(body, "data");
         byte[] decoded = decodeCanonicalChunkBase64(b64);
         ArtifactRecord updated = directTransfer.appendChunk(
             new ArtifactId(id),
-            (int) seqLong,
+            seq,
             decoded,
             null,
             UploadProtocol.UNSPECIFIED,
@@ -380,11 +377,12 @@ public class FileTransferAdminController {
     }
 
     private static long requireNonNegativeLong(JsonNode obj, String field) {
-        JsonNode node = obj.get(field);
-        if (node == null || !node.isIntegralNumber() || node.longValue() < 0) {
+        long value = AdminRequestHelper.exactLong(obj.get(field))
+            .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.INVALID_FILE_SIZE));
+        if (value < 0) {
             throw new RequestRefusedException(ArtifactErrorCode.INVALID_FILE_SIZE);
         }
-        return node.longValue();
+        return value;
     }
 
     @JsonInclude(JsonInclude.Include.NON_NULL)

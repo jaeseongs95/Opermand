@@ -1,6 +1,14 @@
 package io.github.jaeseongs95.opermand.web.mcp.oauth;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
@@ -15,9 +23,11 @@ import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.util.MultiValueMap;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import tools.jackson.core.JacksonException;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService.DcrResult;
@@ -42,6 +52,8 @@ public final class OAuthTokenController {
     private static final String HEADER_NO_CACHE = "no-cache";
     private static final String PARAM_CLIENT_ID = "client_id";
     private static final String PARAM_CLIENT_SECRET = "client_secret";
+    private static final int MAX_DCR_BODY_BYTES = 65_536;
+    private static final JsonMapper JSON_MAPPER = JsonMapper.shared();
 
     private final OAuthTokenService tokenService;
     private final WebSecuritySettings securitySettings;
@@ -100,6 +112,9 @@ public final class OAuthTokenController {
         if (retryAfter > 0) {
             return rateLimitedResponse(retryAfter);
         }
+        if (hasQueryString(request)) {
+            return errorResponse(OAuthProtocolError.INVALID_REQUEST);
+        }
 
         ClientCreds creds = extractClientCreds(request, firstParam(form, PARAM_CLIENT_ID), firstParam(form, PARAM_CLIENT_SECRET));
         if (creds == null) {
@@ -147,6 +162,9 @@ public final class OAuthTokenController {
         if (retryAfter > 0) {
             return rateLimitedResponse(retryAfter);
         }
+        if (hasQueryString(request)) {
+            return errorResponse(OAuthProtocolError.INVALID_REQUEST);
+        }
 
         ClientCreds creds = extractClientCreds(request, firstParam(form, PARAM_CLIENT_ID), firstParam(form, PARAM_CLIENT_SECRET));
         if (creds == null) {
@@ -169,12 +187,16 @@ public final class OAuthTokenController {
         consumes = MediaType.APPLICATION_JSON_VALUE,
         produces = MediaType.APPLICATION_JSON_VALUE
     )
-    public ResponseEntity<Object> register(HttpServletRequest request, @RequestBody(required = false) DcrRequest body) {
+    public ResponseEntity<Object> register(HttpServletRequest request) {
         SourceAddressKey dcrKey = SourceAddressKey.fromRequest(request, securitySettings.trustProxy()).scoped(SCOPE_OAUTH_DCR);
         long retryAfter = dcrRateLimiter.tryAcquire(dcrKey);
         if (retryAfter > 0) {
             return rateLimitedResponse(retryAfter);
         }
+        if (hasQueryString(request)) {
+            return errorResponse(OAuthProtocolError.INVALID_REQUEST);
+        }
+        DcrRequest body = parseDcrRequest(request);
         if (body == null) {
             return errorResponse(OAuthProtocolError.INVALID_CLIENT_METADATA);
         }
@@ -189,6 +211,124 @@ public final class OAuthTokenController {
         }
         DcrResult.Rejected rejected = (DcrResult.Rejected) result;
         return errorResponse(rejected.error(), rejected.errorDescription());
+    }
+
+    private static boolean hasQueryString(HttpServletRequest request) {
+        String rawQuery = request.getQueryString();
+        return rawQuery != null && !rawQuery.isEmpty();
+    }
+
+    private static DcrRequest parseDcrRequest(HttpServletRequest request) {
+        byte[] raw = readBoundedBody(request, MAX_DCR_BODY_BYTES);
+        if (raw == null || raw.length == 0) {
+            return null;
+        }
+        String text = decodeStrictUtf8(raw);
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        JsonNode root;
+        try {
+            root = JSON_MAPPER.readTree(text);
+        } catch (JacksonException ex) {
+            return null;
+        }
+        if (root == null || !root.isObject()) {
+            return null;
+        }
+        ParsedField<String> clientName = readOptionalJsonString(root, "client_name");
+        if (!clientName.valid()) {
+            return null;
+        }
+        ParsedField<String> authMethod = readOptionalJsonString(root, "token_endpoint_auth_method");
+        if (!authMethod.valid()) {
+            return null;
+        }
+        ParsedField<List<String>> redirectUris = readOptionalJsonStringList(root, "redirect_uris");
+        if (!redirectUris.valid()) {
+            return null;
+        }
+        return new DcrRequest(clientName.value(), redirectUris.value(), authMethod.value());
+    }
+
+    private record ParsedField<T>(boolean valid, T value) {
+        static <T> ParsedField<T> ok(T value) {
+            return new ParsedField<>(true, value);
+        }
+
+        static <T> ParsedField<T> invalid() {
+            return new ParsedField<>(false, null);
+        }
+    }
+
+    private static ParsedField<String> readOptionalJsonString(JsonNode root, String field) {
+        if (!root.has(field)) {
+            return ParsedField.ok(null);
+        }
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            return ParsedField.ok(null);
+        }
+        if (!node.isString()) {
+            return ParsedField.invalid();
+        }
+        return ParsedField.ok(node.asString());
+    }
+
+    private static ParsedField<List<String>> readOptionalJsonStringList(JsonNode root, String field) {
+        if (!root.has(field)) {
+            return ParsedField.ok(null);
+        }
+        JsonNode node = root.get(field);
+        if (node == null || node.isNull()) {
+            return ParsedField.ok(null);
+        }
+        if (!node.isArray()) {
+            return ParsedField.invalid();
+        }
+        List<String> out = new ArrayList<>(node.size());
+        for (JsonNode item : node) {
+            if (item == null || !item.isString()) {
+                return ParsedField.invalid();
+            }
+            out.add(item.asString());
+        }
+        return ParsedField.ok(out);
+    }
+
+    private static byte[] readBoundedBody(HttpServletRequest request, int maxBytes) {
+        long contentLength = request.getContentLengthLong();
+        if (contentLength > maxBytes) {
+            return null;
+        }
+        try (InputStream in = request.getInputStream()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(maxBytes, 4096));
+            byte[] buf = new byte[4096];
+            int total = 0;
+            int read;
+            while ((read = in.read(buf)) >= 0) {
+                total += read;
+                if (total > maxBytes) {
+                    return null;
+                }
+                out.write(buf, 0, read);
+            }
+            return out.toByteArray();
+        } catch (IOException ex) {
+            return null;
+        }
+    }
+
+    private static String decodeStrictUtf8(byte[] bytes) {
+        try {
+            CharBuffer decoded = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes));
+            return decoded.toString();
+        } catch (CharacterCodingException ex) {
+            return null;
+        }
     }
 
     private static ResponseEntity<Object> rateLimitedResponse(long retryAfter) {

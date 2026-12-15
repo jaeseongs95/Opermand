@@ -165,11 +165,12 @@ public class StagedFileAdminController {
     }
 
     private static long requireSize(JsonNode obj) {
-        JsonNode node = obj.get("size");
-        if (node == null || !node.isIntegralNumber() || node.longValue() < 0) {
+        long size = AdminRequestHelper.exactLong(obj.get("size"))
+            .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.INVALID_FILE_SIZE));
+        if (size < 0) {
             throw new RequestRefusedException(ArtifactErrorCode.INVALID_FILE_SIZE);
         }
-        return node.longValue();
+        return size;
     }
 
     private static FileName parseFileName(String raw) {
