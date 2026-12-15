@@ -249,48 +249,38 @@ class ImportRunnerUnitTest {
             assertThat(store.supportsFileAttributeView("acl")).isTrue();
             AclFileAttributeView aclView = Files.getFileAttributeView(unreadable, AclFileAttributeView.class);
             List<AclEntry> original = aclView.getAcl();
-            UserPrincipal owner = aclView.getOwner();
-            UserPrincipal currentUser = null;
+            aclView.setAcl(List.of());
             try {
-                currentUser = unreadable.getFileSystem()
-                    .getUserPrincipalLookupService()
-                    .lookupPrincipalByName(System.getProperty("user.name"));
-            } catch (IOException ignored) {
-                currentUser = null;
-            }
-            List<AclEntry> restricted = new ArrayList<>();
-            restricted.add(AclEntry.newBuilder()
-                .setType(AclEntryType.DENY)
-                .setPrincipal(owner)
-                .setPermissions(AclEntryPermission.LIST_DIRECTORY, AclEntryPermission.READ_DATA)
-                .build());
-            if (currentUser != null && !currentUser.equals(owner)) {
-                restricted.add(AclEntry.newBuilder()
-                    .setType(AclEntryType.DENY)
-                    .setPrincipal(currentUser)
-                    .setPermissions(AclEntryPermission.LIST_DIRECTORY, AclEntryPermission.READ_DATA)
-                    .build());
-            }
-            restricted.add(AclEntry.newBuilder()
-                .setType(AclEntryType.ALLOW)
-                .setPrincipal(owner)
-                .setPermissions(AclEntryPermission.READ_ACL, AclEntryPermission.WRITE_ACL, AclEntryPermission.READ_ATTRIBUTES)
-                .build());
-            if (currentUser != null && !currentUser.equals(owner)) {
-                restricted.add(AclEntry.newBuilder()
-                    .setType(AclEntryType.ALLOW)
-                    .setPrincipal(currentUser)
-                    .setPermissions(AclEntryPermission.READ_ACL, AclEntryPermission.WRITE_ACL, AclEntryPermission.READ_ATTRIBUTES)
-                    .build());
-            }
-            aclView.setAcl(restricted);
-            try {
-                unreadableRunner.run(new DefaultApplicationArguments());
-                assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
+                boolean osEnforcedDeny;
+                try (var stream = Files.newDirectoryStream(unreadable)) {
+                    stream.iterator().hasNext();
+                    osEnforcedDeny = false;
+                } catch (IOException denied) {
+                    osEnforcedDeny = true;
+                }
+                if (osEnforcedDeny) {
+                    unreadableRunner.run(new DefaultApplicationArguments());
+                    assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
+                }
             } finally {
                 aclView.setAcl(original);
             }
         }
+
+        // Deterministic visitFileFailed check (runs identically across standard and elevated accounts on every OS)
+        MigrationReport deterministicReport = new MigrationReport(MigrationReport.Mode.IMPORT);
+        MigrationInput deterministicInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of(), 10, deterministicReport);
+        ImportRunner deterministicRunner = new ImportRunner(
+            deterministicInput,
+            () -> { },
+            new EmptyHistory(),
+            null,
+            null,
+            roots2,
+            (root, visitor) -> visitor.visitFileFailed(unreadable, new java.nio.file.AccessDeniedException(unreadable.toString()))
+        );
+        deterministicRunner.run(new DefaultApplicationArguments());
+        assertThat(deterministicReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
     }
 
     private static Path createDirectoryLink(Path link, Path target) throws Exception {

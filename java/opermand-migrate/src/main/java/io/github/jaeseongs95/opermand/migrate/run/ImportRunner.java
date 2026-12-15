@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.migrate.run;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.FileVisitResult;
+import java.nio.file.FileVisitor;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -13,6 +14,7 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -43,14 +45,34 @@ public final class ImportRunner implements ApplicationRunner {
     private final HistoryWriter writer;
     private final PlatformTransactionManager transactions;
     private final StorageRoots roots;
+    private final AttachmentWalker walker;
 
+    @FunctionalInterface
+    interface AttachmentWalker {
+        void walk(Path root, FileVisitor<? super Path> visitor) throws IOException;
+    }
+
+    @Autowired
     public ImportRunner(MigrationInput input, TargetSchema schema, ExistingHistory existing, HistoryWriter writer, PlatformTransactionManager transactions, StorageRoots roots) {
+        this(input, schema, existing, writer, transactions, roots, Files::walkFileTree);
+    }
+
+    ImportRunner(
+        MigrationInput input,
+        TargetSchema schema,
+        ExistingHistory existing,
+        HistoryWriter writer,
+        PlatformTransactionManager transactions,
+        StorageRoots roots,
+        AttachmentWalker walker
+    ) {
         this.input = input;
         this.schema = schema;
         this.existing = existing;
         this.writer = writer;
         this.transactions = transactions;
         this.roots = roots;
+        this.walker = walker;
     }
 
     @Override
@@ -111,7 +133,7 @@ public final class ImportRunner implements ApplicationRunner {
                 return Set.of();
             }
             io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.defaultVault().requireDirectoryNonLink(safeAttachments);
-            Files.walkFileTree(safeAttachments, new SimpleFileVisitor<>() {
+            walker.walk(safeAttachments, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
                     if (attrs.isSymbolicLink() || attrs.isOther()) {
@@ -147,7 +169,7 @@ public final class ImportRunner implements ApplicationRunner {
                 return;
             }
             io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.defaultVault().requireDirectoryNonLink(safeAttachments);
-            Files.walkFileTree(safeAttachments, new SimpleFileVisitor<>() {
+            walker.walk(safeAttachments, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
                     if (attrs.isSymbolicLink() || attrs.isOther()) {
