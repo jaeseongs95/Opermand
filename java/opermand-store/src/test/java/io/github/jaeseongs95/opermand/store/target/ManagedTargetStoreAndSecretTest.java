@@ -72,6 +72,7 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 
@@ -630,7 +631,7 @@ class ManagedTargetStoreAndSecretTest {
                 throw new IOException("simulated stream failure");
             }
         };
-        assertThatThrownBy(() -> io.github.jaeseongs95.opermand.store.TestStorage.readStreamUtf8(brokenStream))
+        assertThatThrownBy(() -> TestStorage.readStreamUtf8(brokenStream))
             .isInstanceOf(java.io.UncheckedIOException.class)
             .hasCauseInstanceOf(IOException.class);
     }
@@ -751,8 +752,7 @@ class ManagedTargetStoreAndSecretTest {
         // 1. Direct NTFS junction on target-secrets folder (non-privileged mklink /J)
         Path directData = dir.resolve("direct-junction-data");
         Files.createDirectories(directData);
-        Path directJunction = directData.resolve("target-secrets");
-        createWindowsJunction(directJunction, realRoots.targetSecrets());
+        Path directJunction = TestStorage.createNtfsJunction(directData.resolve("target-secrets"), realRoots.targetSecrets());
         StorageRoots directRoots = new StorageRoots(directData.resolve("artifacts"), directData.resolve("outputs"));
         FileTargetSecretStore directStore = new FileTargetSecretStore(directRoots, keyring, storages, random);
         assertThat(directStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
@@ -763,8 +763,7 @@ class ManagedTargetStoreAndSecretTest {
         assertThat(Files.isRegularFile(realSecretFile)).isTrue();
 
         // 2. Ancestor NTFS junction above target-secrets folder
-        Path ancestorJunction = dir.resolve("ancestor-junction-data");
-        createWindowsJunction(ancestorJunction, dir.resolve("real-data"));
+        Path ancestorJunction = TestStorage.createNtfsJunction(dir.resolve("ancestor-junction-data"), dir.resolve("real-data"));
         StorageRoots ancestorRoots = new StorageRoots(ancestorJunction.resolve("artifacts"), ancestorJunction.resolve("outputs"));
         FileTargetSecretStore ancestorStore = new FileTargetSecretStore(ancestorRoots, keyring, storages, random);
         assertThat(ancestorStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
@@ -773,15 +772,6 @@ class ManagedTargetStoreAndSecretTest {
             .isInstanceOf(UncheckedIOException.class);
         ancestorStore.deleteIfExists(secretId);
         assertThat(Files.isRegularFile(realSecretFile)).isTrue();
-    }
-
-    private static void createWindowsJunction(Path link, Path target) throws Exception {
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-            .redirectErrorStream(true)
-            .start();
-        String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-        int code = p.waitFor();
-        assertThat(code).as("mklink /J output: %s", out).isZero();
     }
 
     private static final class SimpleProvider<T> implements org.springframework.beans.factory.ObjectProvider<T> {

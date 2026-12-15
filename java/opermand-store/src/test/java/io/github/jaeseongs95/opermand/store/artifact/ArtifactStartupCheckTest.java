@@ -392,12 +392,7 @@ class ArtifactStartupCheckTest {
         Path outside = Files.createDirectory(roots.artifacts().getParent().resolve("junction-outside"));
         Path outsideFile = Files.write(outside.resolve("keep.bin"), new byte[] {42});
         ArtifactId id = new ArtifactId("f".repeat(48));
-        Path junction = roots.artifacts().resolve(id.value());
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toString(), outside.toString())
-            .redirectErrorStream(true)
-            .start();
-        assertThat(p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).isZero();
+        Path junction = TestStorage.createNtfsJunction(roots.artifacts().resolve(id.value()), outside);
         try {
             assertRefused(startup::reconcile, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
             assertThat(Files.readAllBytes(outsideFile)).isEqualTo(new byte[] {42});

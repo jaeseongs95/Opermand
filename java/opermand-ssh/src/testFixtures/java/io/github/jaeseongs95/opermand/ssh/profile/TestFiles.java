@@ -161,7 +161,7 @@ public final class TestFiles {
         try (in) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException e) {
-            throw new java.io.UncheckedIOException("Failed to read Windows SID translation process stream", e);
+            throw new java.io.UncheckedIOException("Failed to read helper process stream", e);
         }
     }
 
@@ -452,6 +452,9 @@ public final class TestFiles {
             .start();
         String output = readStreamUtf8(process.getInputStream());
         boolean finished = process.waitFor(10, TimeUnit.SECONDS);
+        if (!finished) {
+            process.destroyForcibly();
+        }
         assertThat(finished).as("mklink /J completed within timeout: %s", output).isTrue();
         assertThat(process.exitValue()).as("mklink /J succeeded: %s", output).isZero();
         return junction;

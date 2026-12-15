@@ -523,12 +523,7 @@ class FileArtifactPayloadStoreTest {
     @DisplayName("an unprivileged Windows NTFS junction (mklink /J) as artifacts root or payload entry is refused with ARTIFACT_STORAGE_UNSAFE")
     void ntfsJunctionRootAndEntryAreRefused(@TempDir Path dir) throws Exception {
         Path realRoot = Files.createDirectory(dir.resolve("real-root"));
-        Path junctionRoot = dir.resolve("artifacts");
-        Process p1 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionRoot.toString(), realRoot.toString())
-            .redirectErrorStream(true)
-            .start();
-        assertThat(p1.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p1.exitValue()).isZero();
+        Path junctionRoot = TestStorage.createNtfsJunction(dir.resolve("artifacts"), realRoot);
 
         FileArtifactPayloadStore junctionRootStore = storeIn(dir);
         assertRefused(junctionRootStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
@@ -539,12 +534,7 @@ class FileArtifactPayloadStoreTest {
         cleanStore.stored();
         Path outside = Files.createDirectory(cleanDir.resolve("outside"));
         ArtifactId jId = ids.next();
-        Path junctionEntry = cleanDir.resolve("artifacts").resolve(jId.value());
-        Process p2 = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionEntry.toString(), outside.toString())
-            .redirectErrorStream(true)
-            .start();
-        assertThat(p2.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p2.exitValue()).isZero();
+        Path junctionEntry = TestStorage.createNtfsJunction(cleanDir.resolve("artifacts").resolve(jId.value()), outside);
 
         assertRefused(cleanStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> cleanStore.open(jId), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);

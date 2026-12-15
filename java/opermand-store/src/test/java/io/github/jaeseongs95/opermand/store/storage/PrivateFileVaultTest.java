@@ -277,12 +277,7 @@ class PrivateFileVaultTest {
     void ensureDirectoryRefusesNtfsJunctionWithoutSideEffects(@TempDir Path dir) throws Exception {
         PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
         Path externalTarget = Files.createDirectories(dir.resolve("external-target"));
-        Path junction = dir.resolve("junction-ancestor");
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toAbsolutePath().toString(), externalTarget.toAbsolutePath().toString())
-            .redirectErrorStream(true)
-            .start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(p.waitFor()).as("mklink /J output: %s", out).isZero();
+        Path junction = TestStorage.createNtfsJunction(dir.resolve("junction-ancestor"), externalTarget);
         try {
             assertThatThrownBy(() -> vault.ensureDirectory(junction.resolve("child")))
                 .isInstanceOf(UnsafeStorageException.class);

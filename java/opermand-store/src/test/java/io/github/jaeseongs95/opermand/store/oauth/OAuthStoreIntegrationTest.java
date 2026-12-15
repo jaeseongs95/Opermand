@@ -45,6 +45,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -699,12 +700,7 @@ class OAuthStoreIntegrationTest {
         store.generateAndSaveKey(junctionTarget, keyId);
         Path nestedSub = Files.createDirectory(junctionTarget.resolve("nested"));
 
-        Path junctionDir = tempDir.resolve("oauth-junction-keys");
-        Process mklink = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junctionDir.toString(), junctionTarget.toString())
-            .redirectErrorStream(true)
-            .start();
-        String mklinkOut = new String(mklink.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(mklink.waitFor()).as("mklink /J output: %s", mklinkOut).isZero();
+        Path junctionDir = TestStorage.createNtfsJunction(tempDir.resolve("oauth-junction-keys"), junctionTarget);
         try {
             assertThat(Files.isDirectory(nestedSub)).isTrue();
             for (Path candidate : List.of(junctionDir, junctionDir.resolve("nested"))) {

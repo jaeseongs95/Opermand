@@ -133,7 +133,7 @@ public final class TestStorage {
         try (in) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         } catch (IOException e) {
-            throw new java.io.UncheckedIOException("Failed to read Windows SID translation process stream", e);
+            throw new java.io.UncheckedIOException("Failed to read helper process stream", e);
         }
     }
 
@@ -425,17 +425,26 @@ public final class TestStorage {
             return link;
         } catch (UnsupportedOperationException | IOException e) {
             if (!Files.getFileStore(target).supportsFileAttributeView("acl")
-                || java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+                || FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
                 throw e;
             }
-            Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-                .redirectErrorStream(true)
-                .start();
-            String out = new String(p.getInputStream().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
-            if (!p.waitFor(10, java.util.concurrent.TimeUnit.SECONDS) || p.exitValue() != 0) {
-                throw new IOException("mklink /J failed: " + out);
-            }
-            return link;
+            return createNtfsJunction(link, target);
         }
+    }
+
+    /** Creates an unprivileged Windows NTFS junction through the single isolated fixture boundary. */
+    public static Path createNtfsJunction(Path link, Path target) throws IOException, InterruptedException {
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+            .redirectErrorStream(true)
+            .start();
+        String out = readStreamUtf8(p.getInputStream());
+        if (!p.waitFor(10, TimeUnit.SECONDS)) {
+            p.destroyForcibly();
+            throw new IOException("mklink /J timed out after 10s: " + out);
+        }
+        if (p.exitValue() != 0) {
+            throw new IOException("mklink /J failed (exit=" + p.exitValue() + "): " + out);
+        }
+        return link;
     }
 }
