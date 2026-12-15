@@ -45,8 +45,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
     public static final Duration DEFAULT_CACHE_TTL = Duration.ofMinutes(15);
 
     private static final String ALLOWED_RELEASE_HOST = "github.com";
-    private static final String ALLOWED_RELEASE_PATH = "/jaeseongs95/Opermand/releases";
-    private static final String ALLOWED_RELEASE_PATH_PREFIX = ALLOWED_RELEASE_PATH + "/";
+    private static final Pattern SAFE_RELEASE_PATH = Pattern.compile("^/jaeseongs95/Opermand/releases(?:/tag/[A-Za-z0-9][A-Za-z0-9._-]{0,127})?$");
     private static final Pattern SEMVER = Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)$");
     private static final int MAX_RESPONSE_BYTES = 512 * 1024;
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
@@ -227,27 +226,45 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
         if (rawUrl == null || rawUrl.isBlank()) {
             return DEFAULT_RELEASE_URL;
         }
-        if (!rawUrl.equals(DEFAULT_RELEASE_URL) && !rawUrl.startsWith(ALLOWED_RELEASE_URL_PREFIX)) {
+        String trimmed = rawUrl.trim();
+        if (!trimmed.equals(DEFAULT_RELEASE_URL) && !trimmed.startsWith(ALLOWED_RELEASE_URL_PREFIX)) {
             return DEFAULT_RELEASE_URL;
         }
         try {
-            URI parsed = URI.create(rawUrl);
+            URI parsed = URI.create(trimmed);
             if (!"https".equalsIgnoreCase(parsed.getScheme())
                 || !ALLOWED_RELEASE_HOST.equalsIgnoreCase(parsed.getHost())
                 || parsed.getUserInfo() != null
-                || parsed.getPort() != -1) {
+                || parsed.getPort() != -1
+                || parsed.getRawQuery() != null
+                || parsed.getRawFragment() != null) {
+                return DEFAULT_RELEASE_URL;
+            }
+            String rawPath = parsed.getRawPath();
+            String decodedPath = parsed.getPath();
+            if (rawPath == null || decodedPath == null
+                || !rawPath.equals(decodedPath)
+                || !SAFE_RELEASE_PATH.matcher(rawPath).matches()
+                || !hasOnlySafePathSegments(rawPath)) {
                 return DEFAULT_RELEASE_URL;
             }
             String normalizedPath = parsed.normalize().getPath();
-            if (normalizedPath == null
-                || (!normalizedPath.equals(ALLOWED_RELEASE_PATH)
-                    && !normalizedPath.startsWith(ALLOWED_RELEASE_PATH_PREFIX))) {
+            if (!rawPath.equals(normalizedPath)) {
                 return DEFAULT_RELEASE_URL;
             }
-            return rawUrl;
+            return "https://" + ALLOWED_RELEASE_HOST + rawPath;
         } catch (IllegalArgumentException ex) {
             return DEFAULT_RELEASE_URL;
         }
+    }
+
+    private static boolean hasOnlySafePathSegments(String path) {
+        for (String segment : path.split("/", -1)) {
+            if (".".equals(segment) || "..".equals(segment)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private ReleaseStatusView unavailable(Instant now) {

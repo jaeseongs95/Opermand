@@ -268,13 +268,16 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
           el('th', { scope: 'col', textContent: t('colAction') })
         )),
         el('tbody', {}, ...devices.map(dev => {
-          const revokeBtn = dev.revokedAt ? null : el('button', {
-            type: 'button',
-            className: 'btn danger small',
-            textContent: t('revoke'),
-            'aria-label': `${t('revoke')} ${dev.name}`,
-          });
-          if (revokeBtn) {
+          let actionEl;
+          if (dev.revokedAt) {
+            actionEl = el('span', { className: 'muted', textContent: '—' });
+          } else {
+            const revokeBtn = el('button', {
+              type: 'button',
+              className: 'btn danger small',
+              textContent: t('revoke'),
+              'aria-label': `${t('revoke')} ${dev.name}`,
+            });
             async function revokeDevice() {
               feedbackSlot.replaceChildren();
               try {
@@ -300,6 +303,7 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
               }
             }
             revokeBtn.addEventListener('click', () => void runLocked(revokeBtn, revokeDevice));
+            actionEl = revokeBtn;
           }
           return el('tr', {},
             el('td', { 'data-label': t('colName'), textContent: dev.name }),
@@ -308,7 +312,7 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
             el('td', { 'data-label': t('colStatus') }, dev.revokedAt
               ? makeStatusPill(UI_STATUS_STATE.REVOKED, t('deviceRevokedStatus', { time: formatTime(dev.revokedAt) }))
               : makeStatusPill(UI_STATUS_STATE.ACTIVE, t('deviceActiveStatus'))),
-            el('td', { 'data-label': t('colAction'), className: 'cell-action' }, dev.revokedAt ? el('span', { className: 'muted', textContent: '—' }) : revokeBtn)
+            el('td', { 'data-label': t('colAction'), className: 'cell-action' }, actionEl)
           );
         }))
       )));

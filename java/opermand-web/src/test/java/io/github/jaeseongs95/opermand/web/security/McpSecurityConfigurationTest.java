@@ -305,6 +305,89 @@ class McpSecurityConfigurationTest {
         filter.doFilter(sameOriginWithToken, okResp, okChain);
         assertThat(okResp.getStatus()).isEqualTo(200);
         assertThat(okChain.getRequest()).isNotNull();
+
+        MockHttpServletRequest dualOriginWithToken = new MockHttpServletRequest("POST", "/mcp");
+        dualOriginWithToken.setServletPath("/mcp");
+        dualOriginWithToken.setRemoteAddr("127.0.0.1");
+        dualOriginWithToken.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        dualOriginWithToken.addHeader(HttpHeaders.ORIGIN, ADMIN_ORIGIN);
+        dualOriginWithToken.addHeader(HttpHeaders.ORIGIN, "https://evil.example");
+        dualOriginWithToken.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockHttpServletResponse dualOriginResp = new MockHttpServletResponse();
+        MockFilterChain dualOriginChain = new MockFilterChain();
+        filter.doFilter(dualOriginWithToken, dualOriginResp, dualOriginChain);
+        assertThat(dualOriginChain.getRequest()).isNull();
+        assertThat(dualOriginResp.getStatus()).isEqualTo(403);
+        assertThat(dualOriginResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+
+        MockHttpServletRequest commaOriginWithToken = new MockHttpServletRequest("POST", "/mcp");
+        commaOriginWithToken.setServletPath("/mcp");
+        commaOriginWithToken.setRemoteAddr("127.0.0.1");
+        commaOriginWithToken.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        commaOriginWithToken.addHeader(HttpHeaders.ORIGIN, ADMIN_ORIGIN + ", https://evil.example");
+        commaOriginWithToken.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockHttpServletResponse commaOriginResp = new MockHttpServletResponse();
+        MockFilterChain commaOriginChain = new MockFilterChain();
+        filter.doFilter(commaOriginWithToken, commaOriginResp, commaOriginChain);
+        assertThat(commaOriginChain.getRequest()).isNull();
+        assertThat(commaOriginResp.getStatus()).isEqualTo(403);
+        assertThat(commaOriginResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+
+        MockHttpServletRequest dualSecFetch = new MockHttpServletRequest("POST", "/mcp");
+        dualSecFetch.setServletPath("/mcp");
+        dualSecFetch.setRemoteAddr("127.0.0.1");
+        dualSecFetch.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        dualSecFetch.addHeader("Sec-Fetch-Site", "same-origin");
+        dualSecFetch.addHeader("Sec-Fetch-Site", "cross-site");
+        dualSecFetch.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockHttpServletResponse dualSecFetchResp = new MockHttpServletResponse();
+        MockFilterChain dualSecFetchChain = new MockFilterChain();
+        filter.doFilter(dualSecFetch, dualSecFetchResp, dualSecFetchChain);
+        assertThat(dualSecFetchChain.getRequest()).isNull();
+        assertThat(dualSecFetchResp.getStatus()).isEqualTo(403);
+        assertThat(dualSecFetchResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+    }
+
+    @Test
+    @DisplayName("McpRequestBodyLimitFilter exposes form-urlencoded parameters from cached body without losing duplicate values or mutating internal arrays")
+    void bodyLimitFilterPreservesFormUrlEncodedParametersFromCachedBody() throws Exception {
+        Filter bodyLimitFilter = new McpSecurityConfiguration.McpRequestBodyLimitFilter(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES);
+        MockHttpServletRequest formReq = new MockHttpServletRequest("POST", "/oauth/token");
+        formReq.setServletPath("/oauth/token");
+        formReq.setContentType("application/x-www-form-urlencoded; charset=UTF-8");
+        formReq.setContent("grant_type=authorization_code&code=abc+123%20def&grant_type=refresh_token&empty&bad=%ZZ&".getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        bodyLimitFilter.doFilter(formReq, resp, chain);
+
+        assertThat(resp.getStatus()).isEqualTo(200);
+        HttpServletRequest wrapped = (HttpServletRequest) chain.getRequest();
+        assertThat(wrapped).isNotNull();
+        assertThat(wrapped.getParameter("grant_type")).isEqualTo("authorization_code");
+        assertThat(wrapped.getParameterValues("grant_type")).containsExactly("authorization_code", "refresh_token");
+        assertThat(wrapped.getParameter("code")).isEqualTo("abc 123 def");
+        assertThat(wrapped.getParameter("empty")).isEqualTo("");
+        assertThat(wrapped.getParameter("bad")).isNull();
+        assertThat(wrapped.getParameter("missing")).isNull();
+        assertThat(wrapped.getParameterValues("missing")).isNull();
+        assertThat(java.util.Collections.list(wrapped.getParameterNames())).containsExactly("grant_type", "code", "empty");
+
+        // Returned map is unmodifiable and arrays are defensively cloned
+        java.util.Map<String, String[]> paramMap = wrapped.getParameterMap();
+        assertThatThrownBy(() -> paramMap.put("x", new String[] {"1"})).isInstanceOf(UnsupportedOperationException.class);
+        paramMap.get("code")[0] = "tampered";
+        assertThat(wrapped.getParameter("code")).isEqualTo("abc 123 def");
+
+        // Non-form content type does not parse JSON body as form parameters
+        MockHttpServletRequest jsonReq = new MockHttpServletRequest("POST", "/oauth/register");
+        jsonReq.setServletPath("/oauth/register");
+        jsonReq.setContentType("application/json");
+        jsonReq.setContent("{\"client_name\":\"demo\"}".getBytes(StandardCharsets.UTF_8));
+        MockFilterChain jsonChain = new MockFilterChain();
+        bodyLimitFilter.doFilter(jsonReq, new MockHttpServletResponse(), jsonChain);
+        HttpServletRequest wrappedJson = (HttpServletRequest) jsonChain.getRequest();
+        assertThat(wrappedJson.getParameterMap()).isEmpty();
     }
 
     @Test

@@ -1017,3 +1017,84 @@ test('mountInspectorPanel cleans up prior keydown listener on remount and mountL
     console.warn = origWarn;
   }
 });
+
+test('mountStepUpPrompt allows verify when lockButtons includes pre-disabled siblings and restores exact disabled states', async () => {
+  const slot = new FakeElement('div');
+  const preDisabledBtn = new FakeElement('button');
+  preDisabledBtn.disabled = true;
+  const activeBtn = new FakeElement('button');
+  activeBtn.disabled = false;
+  let reauthCalls = 0;
+  let retryCalls = 0;
+
+  mountStepUpPrompt(slot, {
+    authMode: ADMIN_AUTH_MODE.TOKEN,
+    reauth: async () => {
+      reauthCalls += 1;
+      assert.equal(preDisabledBtn.disabled, true);
+      assert.equal(activeBtn.disabled, true);
+    },
+    retryFn: async () => {
+      retryCalls += 1;
+    },
+    lockButtons: [preDisabledBtn, activeBtn],
+  });
+
+  const pwInput = slot.queryAll(n => n.tagName === 'INPUT')[0];
+  const verifyBtn = slot.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+  pwInput.value = 'valid-token';
+  await verifyBtn.dispatch('click');
+  await new Promise(r => setTimeout(r, 20));
+
+  assert.equal(reauthCalls, 1, 'verify must not deadlock when a sibling lockButton is already disabled');
+  assert.equal(retryCalls, 1, 'retryFn must execute after step-up verification');
+  assert.equal(preDisabledBtn.disabled, true, 'pre-disabled sibling must stay disabled after verify');
+  assert.equal(activeBtn.disabled, false, 'previously active sibling must re-enable after verify');
+});
+
+test('createReadinessPoller surfaces onOnline rejections instead of silently swallowing them', async () => {
+  const origWarn = console.warn;
+  const warned = [];
+  console.warn = (...args) => warned.push(args);
+  try {
+    // Case 1: onError and onPollError both notified when onOnline throws
+    const root1 = new FakeElement('div');
+    const fb1 = new FakeElement('div');
+    let errMsgSeen = '';
+    let pollErrSeen = null;
+    const poller1 = createReadinessPoller({
+      root: root1,
+      feedbackSlot: fb1,
+      intervalMs: 5,
+      maxAttempts: 3,
+      probeSession: async () => ({ authenticated: true }),
+      onOnline: async () => { throw new Error('onOnline boom'); },
+      onError: msg => { errMsgSeen = msg; },
+    });
+    poller1.start({ onPollError: err => { pollErrSeen = err; } });
+    await new Promise(r => setTimeout(r, 30));
+    poller1.stop();
+    assert.equal(errMsgSeen, 'onOnline boom');
+    assert.equal(pollErrSeen?.message, 'onOnline boom');
+    assert.ok(warned.some(w => String(w[0]).includes('onOnline handler failed')));
+
+    // Case 2: without onError, renders error alert in feedbackSlot
+    const root2 = new FakeElement('div');
+    const fb2 = new FakeElement('div');
+    const poller2 = createReadinessPoller({
+      root: root2,
+      feedbackSlot: fb2,
+      intervalMs: 5,
+      maxAttempts: 3,
+      probeSession: async () => ({ authenticated: true }),
+      onOnline: async () => { throw new Error('reload failed'); },
+    });
+    poller2.start();
+    await new Promise(r => setTimeout(r, 30));
+    poller2.stop();
+    assert.ok(fb2.queryAll(n => n.className.includes('alert error') && n.textContent.includes('reload failed')).length > 0);
+  } finally {
+    console.warn = origWarn;
+    clearToasts();
+  }
+});

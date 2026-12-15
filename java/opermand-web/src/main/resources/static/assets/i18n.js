@@ -1408,33 +1408,37 @@ export function detectBrowserLang(nav = globalThis.navigator) {
   return UI_LOCALE.EN;
 }
 
-export function getLangPreference(storage = globalThis.localStorage) {
+export function getLangPreference(storage) {
   try {
-    const stored = storage?.getItem?.(LANG_STORAGE_KEY);
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    const stored = store?.getItem?.(LANG_STORAGE_KEY);
     if (stored === UI_LOCALE.KO || stored === UI_LOCALE.EN) {
       return stored;
     }
-  } catch {
+  } catch (err) {
+    console.debug?.('Unable to read language preference', err);
     return UI_LOCALE.AUTO;
   }
   return UI_LOCALE.AUTO;
 }
 
-export function setLangPreference(pref, storage = globalThis.localStorage) {
+export function setLangPreference(pref, storage) {
   try {
+    const store = storage === undefined ? globalThis.localStorage : storage;
     if (pref === UI_LOCALE.KO || pref === UI_LOCALE.EN) {
-      storage?.setItem?.(LANG_STORAGE_KEY, pref);
+      store?.setItem?.(LANG_STORAGE_KEY, pref);
     } else {
-      storage?.removeItem?.(LANG_STORAGE_KEY);
+      store?.removeItem?.(LANG_STORAGE_KEY);
     }
   } catch (err) {
     console.debug?.('Unable to persist language preference', err);
   }
 }
 
-export function getThemePreference(storage = globalThis.localStorage) {
+export function getThemePreference(storage) {
   try {
-    const stored = storage?.getItem?.(THEME_STORAGE_KEY);
+    const store = storage === undefined ? globalThis.localStorage : storage;
+    const stored = store?.getItem?.(THEME_STORAGE_KEY);
     if (stored === UI_THEME.LIGHT || stored === UI_THEME.DARK || stored === UI_THEME.SYSTEM) {
       return stored;
     }
@@ -1445,24 +1449,33 @@ export function getThemePreference(storage = globalThis.localStorage) {
   return UI_THEME.SYSTEM;
 }
 
-export function setThemePreference(pref, storage = globalThis.localStorage) {
+export function setThemePreference(pref, storage) {
   try {
+    const store = storage === undefined ? globalThis.localStorage : storage;
     if (pref === UI_THEME.LIGHT || pref === UI_THEME.DARK || pref === UI_THEME.SYSTEM) {
-      storage?.setItem?.(THEME_STORAGE_KEY, pref);
+      store?.setItem?.(THEME_STORAGE_KEY, pref);
     } else {
-      storage?.removeItem?.(THEME_STORAGE_KEY);
+      store?.removeItem?.(THEME_STORAGE_KEY);
     }
   } catch (err) {
     console.debug?.('Unable to persist theme preference', err);
   }
 }
 
-export function getLang(storage = globalThis.localStorage, nav = globalThis.navigator) {
+export function getLang(storage, nav) {
   const pref = getLangPreference(storage);
   if (pref === UI_LOCALE.KO || pref === UI_LOCALE.EN) {
     return pref;
   }
-  return detectBrowserLang(nav);
+  let resolvedNav = nav;
+  if (resolvedNav === undefined) {
+    try {
+      resolvedNav = globalThis.navigator;
+    } catch {
+      resolvedNav = null;
+    }
+  }
+  return detectBrowserLang(resolvedNav);
 }
 
 export function getFormatLocale(lang = getLang()) {
@@ -1473,7 +1486,7 @@ export function t(key, params = {}, lang = getLang()) {
   if (typeof key !== 'string') {
     return '';
   }
-  const dict = STRINGS[lang];
+  const dict = (typeof lang === 'string' && Object.hasOwn(STRINGS, lang)) ? STRINGS[lang] : null;
   const template = (dict && Object.hasOwn(dict, key))
     ? dict[key]
     : (Object.hasOwn(STRINGS.en, key) ? STRINGS.en[key] : key);

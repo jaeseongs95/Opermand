@@ -509,7 +509,28 @@ class UiToolDefinitionsTest {
             "id", pending2.id().value(), "action", "approve", "ticket", "invalid.ticket"
         ), "REQUEST_REFUSED");
 
-        // Invalid transfer type, bad transfer ticket, negative BigInteger/Long, empty/non-string required arg
+        // Invalid transfer type, non-boolean/non-string transfer attributes, bad transfer ticket, negative BigInteger/Long, empty/non-string required arg
+        assertUiRefused(f.uiSpecs, "show-file-transfer", Map.of(
+            "direction", "upload", "remotePath", "/tmp/up.txt", "elevate", "true"
+        ), "INVALID_OPERATION_INPUT");
+        assertUiRefused(f.uiSpecs, "show-file-transfer", Map.of(
+            "direction", "upload", "remotePath", "/tmp/up.txt", "overwrite", 1
+        ), "INVALID_OPERATION_INPUT");
+        assertUiRefused(f.uiSpecs, "show-file-transfer", Map.of(
+            "direction", "upload", "remotePath", "/tmp/up.txt", "target", 123
+        ), "INVALID_OPERATION_INPUT");
+        assertUiRefused(f.uiSpecs, "ui-upload-begin", Map.of(
+            "transfer", Map.of("direction", "upload", "remotePath", "/tmp/up.txt", "elevate", "true"),
+            "ticket", noTargetTicket, "fileName", "x.bin", "size", 1, "sha256", sha
+        ), "INVALID_OPERATION_INPUT");
+        assertUiRefused(f.uiSpecs, "ui-upload-begin", Map.of(
+            "transfer", Map.of("direction", "upload", "remotePath", "/tmp/up.txt", "overwrite", 1),
+            "ticket", noTargetTicket, "fileName", "x.bin", "size", 1, "sha256", sha
+        ), "INVALID_OPERATION_INPUT");
+        assertUiRefused(f.uiSpecs, "ui-upload-begin", Map.of(
+            "transfer", Map.of("direction", "upload", "remotePath", "/tmp/up.txt", "target", 123),
+            "ticket", noTargetTicket, "fileName", "x.bin", "size", 1, "sha256", sha
+        ), "INVALID_OPERATION_INPUT");
         assertUiRefused(f.uiSpecs, "ui-upload-begin", Map.of(
             "transfer", "not-a-map", "ticket", noTargetTicket
         ), "INVALID_OPERATION_INPUT");

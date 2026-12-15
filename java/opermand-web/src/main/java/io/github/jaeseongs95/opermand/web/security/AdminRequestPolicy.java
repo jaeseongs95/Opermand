@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.web.security;
 
+import java.util.Enumeration;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -10,8 +12,7 @@ import org.springframework.stereotype.Component;
 
 /**
  * Enforces {@code Origin == BRIDGE_ADMIN_ORIGIN} rules for browser mutations, token login, and Bearer requests carrying an {@code Origin} header,
- * and applies standard admin response headers ({@code Cache-Control: no-store}, {@code X-Content-Type-Options: nosniff})
- *.
+ * and applies standard admin response headers ({@code Cache-Control: no-store}, {@code X-Content-Type-Options: nosniff}).
  */
 @Component
 public class AdminRequestPolicy {
@@ -24,29 +25,84 @@ public class AdminRequestPolicy {
         this.settings = Objects.requireNonNull(settings, "settings");
     }
 
-    /** Returns {@code true} if {@code method} is an HTTP state-changing method requiring an exact Origin match in the browser chain. */
-    public boolean isUnsafeMethod(String method) {
-        return method != null && !SAFE_METHODS.contains(method.toUpperCase(java.util.Locale.ROOT));
+    /** Parsed outcome of inspecting all {@code Origin} headers on a request. */
+    sealed interface OriginHeader permits OriginHeader.Absent, OriginHeader.Single, OriginHeader.Invalid {
+        record Absent() implements OriginHeader {
+        }
+
+        record Single(String value) implements OriginHeader {
+        }
+
+        record Invalid() implements OriginHeader {
+        }
     }
 
-    /** Checks whether a mandatory {@code Origin} header is present and strictly equals {@code BRIDGE_ADMIN_ORIGIN}. */
+    /**
+     * Reads all {@code Origin} header values and fails closed ({@link OriginHeader.Invalid})
+     * when multiple {@code Origin} headers, comma-delimited lists, whitespace, or blank values are present.
+     */
+    static OriginHeader readOriginHeader(HttpServletRequest request) {
+        Enumeration<String> headers = request.getHeaders(HttpHeaders.ORIGIN);
+        if (headers == null) {
+            String single = request.getHeader(HttpHeaders.ORIGIN);
+            if (single == null) {
+                return new OriginHeader.Absent();
+            }
+            return isAmbiguousOriginValue(single) ? new OriginHeader.Invalid() : new OriginHeader.Single(single);
+        }
+        String first = null;
+        int count = 0;
+        while (headers.hasMoreElements()) {
+            String value = headers.nextElement();
+            count++;
+            if (count > 1 || value == null || isAmbiguousOriginValue(value)) {
+                return new OriginHeader.Invalid();
+            }
+            first = value;
+        }
+        if (count == 0) {
+            return new OriginHeader.Absent();
+        }
+        return new OriginHeader.Single(first);
+    }
+
+    private static boolean isAmbiguousOriginValue(String value) {
+        if (value.isBlank()) {
+            return true;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == ',' || Character.isWhitespace(c)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Returns {@code true} if {@code method} is an HTTP state-changing method requiring an exact Origin match in the browser chain. */
+    public boolean isUnsafeMethod(String method) {
+        return method != null && !SAFE_METHODS.contains(method.toUpperCase(Locale.ROOT));
+    }
+
+    /** Checks whether a mandatory single {@code Origin} header is present and strictly equals {@code BRIDGE_ADMIN_ORIGIN}. */
     public boolean hasMatchingRequiredOrigin(HttpServletRequest request) {
         String configured = settings.adminOrigin();
         if (configured.isEmpty()) {
             return false;
         }
-        String origin = request.getHeader(HttpHeaders.ORIGIN);
-        return origin != null && configured.equals(origin);
+        return readOriginHeader(request) instanceof OriginHeader.Single single && configured.equals(single.value());
     }
 
-    /** Checks whether an optional {@code Origin} header (e.g. on Bearer requests or GETs) is either absent or equals {@code BRIDGE_ADMIN_ORIGIN}. */
+    /** Checks whether an optional {@code Origin} header (e.g. on Bearer requests or GETs) is either absent or a single header equal to {@code BRIDGE_ADMIN_ORIGIN}. */
     public boolean isOptionalOriginAllowed(HttpServletRequest request) {
-        String origin = request.getHeader(HttpHeaders.ORIGIN);
-        if (origin == null) {
-            return true;
-        }
-        String configured = settings.adminOrigin();
-        return !configured.isEmpty() && configured.equals(origin);
+        return switch (readOriginHeader(request)) {
+            case OriginHeader.Absent ignored -> true;
+            case OriginHeader.Single single -> {
+                String configured = settings.adminOrigin();
+                yield !configured.isEmpty() && configured.equals(single.value());
+            }
+            case OriginHeader.Invalid ignored -> false;
+        };
     }
 
     /** Applies standard non-cacheable, no-sniff headers to every response. */

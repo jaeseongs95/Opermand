@@ -342,6 +342,8 @@
           errPoll: 'Live status refresh stopped due to a connection or ticket error.',
           errOpenLink: 'Could not open the download link automatically',
           errInvalidUrl: 'Download link URL is not valid.',
+          errNoHost: 'No MCP host parent frame.',
+          errTimeout: 'MCP host request timed out.',
           kindCommand: 'Command',
           kindSource: 'Source',
           kindUpload: 'Upload',
@@ -410,6 +412,8 @@
           errPoll: '연결 또는 티켓 오류로 실시간 상태 새로고침이 중단되었습니다.',
           errOpenLink: '다운로드 링크를 자동으로 열지 못했습니다',
           errInvalidUrl: '다운로드 링크 URL이 올바르지 않습니다.',
+          errNoHost: 'MCP 호스트 상위 프레임이 없습니다.',
+          errTimeout: 'MCP 호스트 요청 시간이 초과되었습니다.',
           kindCommand: '명령 실행',
           kindSource: '소스 실행',
           kindUpload: '업로드',
@@ -496,6 +500,8 @@
         outputNextOffset: 0,
         uploadActive: false,
         uploadPct: 0,
+        contextSeq: 0,
+        pollSeq: 0,
         pollTimer: null,
         pollJobId: null,
         pollInFlight: false,
@@ -514,6 +520,13 @@
           tmpl = DICT[CARD_LOCALE.EN][safeKey];
         }
         return tmpl.replace(/\{([A-Za-z0-9_]+)\}/g, (m, k) => (Object.hasOwn(vars, k) ? String(vars[k]) : m));
+      };
+      const utf8ByteLength = text => {
+        if (!text) return 0;
+        if (typeof TextEncoder === 'function') {
+          return new TextEncoder().encode(text).length;
+        }
+        return text.length;
       };
       const isSafeHttpUrl = raw => {
         if (typeof raw !== 'string' || !raw.trim()) return false;
@@ -570,13 +583,13 @@
       const pendingRpc = new Map();
       function rpcRequest(method, params) {
         if (window.parent === window) {
-          return Promise.reject(new Error('No MCP host parent frame'));
+          return Promise.reject(new Error(t('errNoHost')));
         }
         const id = rpcSeq++;
         return new Promise((resolve, reject) => {
           const timer = setTimeout(() => {
             pendingRpc.delete(id);
-            reject(new Error('MCP host request timed out'));
+            reject(new Error(t('errTimeout')));
           }, 30000);
           pendingRpc.set(id, { resolve, reject, timer });
           window.parent.postMessage({ jsonrpc: '2.0', id, method, params }, '*');
@@ -617,6 +630,7 @@
       }
 
       function stopPoll() {
+        state.pollSeq += 1;
         if (state.pollTimer) {
           clearInterval(state.pollTimer);
           state.pollTimer = null;
@@ -638,18 +652,28 @@
 
         const isModeSwitch = nextMode !== state.mode;
         const isJobSwitch = nextMode === CARD_MODE.JOB && (state.mode !== CARD_MODE.JOB || state.job?.id !== sc.id);
+        const isTransferSwitch = nextMode === CARD_MODE.TRANSFER && (
+          state.mode !== CARD_MODE.TRANSFER
+          || state.transfer?.transfer?.target !== sc.transfer?.target
+          || state.transfer?.transfer?.remotePath !== sc.transfer?.remotePath
+          || state.transfer?.transfer?.direction !== sc.transfer?.direction
+        );
+        const isContextSwitch = isModeSwitch || isJobSwitch || isTransferSwitch;
         const preservedDisplay = {};
         if (state.meta.bridgeDisplayName !== undefined) preservedDisplay.bridgeDisplayName = state.meta.bridgeDisplayName;
         if (state.meta.targetDisplayName !== undefined) preservedDisplay.targetDisplayName = state.meta.targetDisplayName;
 
-        if (isModeSwitch || isJobSwitch) {
+        if (isContextSwitch) {
+          state.contextSeq += 1;
           state.meta = { ...preservedDisplay, ...meta };
           state.outputText = '';
           state.outputEof = true;
           state.outputNextOffset = 0;
           state.uploadActive = false;
           state.uploadPct = 0;
-        } else if (res._meta && Object.hasOwn(res._meta, 'sshApproval')) {
+          state.busy = false;
+          showMessage(BANNER_TONE.NONE, '');
+        } else if (nextMode === CARD_MODE.TRANSFER || (res._meta && Object.hasOwn(res._meta, 'sshApproval'))) {
           state.meta = { ...preservedDisplay, ...meta };
         } else {
           state.meta = { ...state.meta, ...meta };
@@ -673,35 +697,42 @@
           state.probe = null;
           state.transfer = null;
           if (!ACTIVE_STATES.has(sc.state)) stopPoll();
-          else ensurePoll(sc.id);
+          else ensurePoll(sc.id, isContextSwitch);
         }
         render();
       }
 
-      function ensurePoll(jobId) {
+      function ensurePoll(jobId, forceRestart = false) {
         if (!jobId) {
           stopPoll();
           return;
         }
-        if (state.pollTimer && state.pollJobId === jobId) return;
+        if (!forceRestart && state.pollTimer && state.pollJobId === jobId) return;
         stopPoll();
+        const myPollSeq = state.pollSeq;
+        const myContextSeq = state.contextSeq;
         state.pollJobId = jobId;
         state.pollTimer = setInterval(async () => {
-          if (document.hidden || state.busy || state.pollInFlight || state.pollJobId !== jobId) return;
+          if (document.hidden || state.busy || state.pollInFlight || myPollSeq !== state.pollSeq || myContextSeq !== state.contextSeq || state.pollJobId !== jobId) return;
           state.pollInFlight = true;
           try {
             const latest = await callTool('show-approval', { id: jobId });
-            if (state.pollJobId === jobId) {
+            if (myPollSeq === state.pollSeq && myContextSeq === state.contextSeq && state.pollJobId === jobId) {
               applyToolResult(latest);
             }
           } catch (err) {
+            if (myPollSeq !== state.pollSeq || myContextSeq !== state.contextSeq) {
+              return;
+            }
             stopPoll();
             if (typeof console !== 'undefined' && typeof console.warn === 'function') {
               console.warn('MCP card status poll failed:', err);
             }
             showMessage(BANNER_TONE.ERROR, err?.message || t('errPoll'));
           } finally {
-            state.pollInFlight = false;
+            if (myPollSeq === state.pollSeq) {
+              state.pollInFlight = false;
+            }
           }
         }, 2000);
       }
@@ -729,16 +760,21 @@
 
       async function withBusy(fn) {
         if (state.busy) return;
+        const myContextSeq = state.contextSeq;
         state.busy = true;
         showMessage(BANNER_TONE.NONE, '');
         render();
         try {
-          await fn();
+          await fn(myContextSeq);
         } catch (err) {
-          showMessage(BANNER_TONE.ERROR, err?.message || t('errCall'));
+          if (myContextSeq === state.contextSeq) {
+            showMessage(BANNER_TONE.ERROR, err?.message || t('errCall'));
+          }
         } finally {
-          state.busy = false;
-          render();
+          if (myContextSeq === state.contextSeq) {
+            state.busy = false;
+            render();
+          }
         }
       }
 
@@ -783,7 +819,7 @@
         });
         panel.replaceChildren(
           el('div', { className: 'controls' },
-            el('span', { className: 'section-label', textContent: t('sectionOutput', { bytes: state.outputText.length }) }),
+            el('span', { className: 'section-label', textContent: t('sectionOutput', { bytes: utf8ByteLength(state.outputText) }) }),
             formatSelect,
             !state.outputEof ? el('button', {
               type: 'button',
@@ -798,15 +834,20 @@
       }
 
       async function readOutputPage(outputId, offsetBytes) {
-        await withBusy(async () => {
+        const targetJobId = state.job?.id;
+        if (!targetJobId) return;
+        await withBusy(async myContextSeq => {
           const ticket = state.meta.outputTicket || state.meta.viewTicket || state.meta.ticket;
           const res = await callTool('ui-read-command-output', {
-            id: state.job.id,
+            id: targetJobId,
             outputId,
             ticket,
             offsetBytes,
             format: state.outputFormat,
           });
+          if (myContextSeq !== state.contextSeq || state.mode !== CARD_MODE.JOB || state.job?.id !== targetJobId) {
+            return;
+          }
           const chunk = res?._meta?.sshOutput?.text ?? '';
           state.outputText = offsetBytes === 0 ? chunk : state.outputText + chunk;
           state.outputEof = Boolean(res?.structuredContent?.eof ?? true);
@@ -863,7 +904,7 @@
           statusEl.textContent = state.transfer.uiEnabled ? t('ready') : t('uiDisabled');
           statusEl.setAttribute('data-state', state.transfer.uiEnabled ? CARD_STATE.READY : CARD_STATE.EXPIRED);
           detailsEl.replaceChildren(el('dl', { className: 'meta-grid' },
-            ...row(t('fieldDirection'), tr.direction),
+            ...row(t('fieldDirection'), formatKindLabel(tr.direction)),
             ...row(t('fieldTarget'), tr.target || 'default'),
             ...row(t('fieldPath'), tr.remotePath, true),
             ...row(t('fieldMaxBytes'), String(state.transfer.maxBytes)),
@@ -938,8 +979,11 @@
             className: 'primary',
             textContent: t('approve'),
             disabled: state.busy ? 'disabled' : null,
-            onClick: () => void withBusy(async () => {
+            onClick: () => void withBusy(async myContextSeq => {
               const res = await callTool('ui-decide-request', { id: job.id, action: DECISION_ACTION.APPROVE, ticket: decisionTicket });
+              if (myContextSeq !== state.contextSeq || state.mode !== CARD_MODE.JOB || state.job?.id !== job.id) {
+                return;
+              }
               applyToolResult(res);
             }),
           }));
@@ -948,8 +992,11 @@
             className: 'danger',
             textContent: t('deny'),
             disabled: state.busy ? 'disabled' : null,
-            onClick: () => void withBusy(async () => {
+            onClick: () => void withBusy(async myContextSeq => {
               const res = await callTool('ui-decide-request', { id: job.id, action: DECISION_ACTION.DENY, ticket: decisionTicket });
+              if (myContextSeq !== state.contextSeq || state.mode !== CARD_MODE.JOB || state.job?.id !== job.id) {
+                return;
+              }
               applyToolResult(res);
             }),
           }));
@@ -976,8 +1023,11 @@
             className: 'primary',
             textContent: t('downloadFile'),
             disabled: state.busy ? 'disabled' : null,
-            onClick: () => void withBusy(async () => {
+            onClick: () => void withBusy(async myContextSeq => {
               const linkRes = await callTool('ui-download-link', { id: job.id, ticket: dlTicket });
+              if (myContextSeq !== state.contextSeq || state.mode !== CARD_MODE.JOB || state.job?.id !== job.id) {
+                return;
+              }
               const dlUrl = linkRes?._meta?.sshApproval?.downloadUrl;
               if (dlUrl) {
                 if (!isSafeHttpUrl(dlUrl)) {
@@ -985,8 +1035,10 @@
                 }
                 try {
                   await rpcRequest('ui/open-link', { url: dlUrl });
+                  if (myContextSeq !== state.contextSeq) return;
                   showMessage(BANNER_TONE.OK, `${t('openDownloadUrl')}: ${dlUrl}`);
                 } catch (openErr) {
+                  if (myContextSeq !== state.contextSeq) return;
                   if (typeof console !== 'undefined' && typeof console.warn === 'function') {
                     console.warn('MCP host ui/open-link failed:', openErr);
                   }
@@ -1014,15 +1066,18 @@
           showMessage(BANNER_TONE.ERROR, t('errNoCrypto'));
           return;
         }
-        await withBusy(async () => {
+        await withBusy(async myContextSeq => {
           try {
             updateUploadProgress(true, 0);
             showMessage(BANNER_TONE.NONE, t('hashing'));
             const buf = await file.arrayBuffer();
+            if (myContextSeq !== state.contextSeq) return;
             const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
+            if (myContextSeq !== state.contextSeq) return;
             const sha256 = [...digest].map(b => b.toString(16).padStart(2, '0')).join('');
 
             const fresh = await callTool('show-file-transfer', transfer);
+            if (myContextSeq !== state.contextSeq) return;
             const bootTicket = fresh?._meta?.sshApproval?.bootstrapTicket || state.meta.bootstrapTicket;
             const begun = await callTool('ui-upload-begin', {
               transfer,
@@ -1031,6 +1086,7 @@
               size: file.size,
               sha256,
             });
+            if (myContextSeq !== state.contextSeq) return;
             const transferId = begun.structuredContent.transferId;
             const uploadTicket = begun._meta.sshApproval.uploadTicket;
             const chunkBytes = 256 * 1024;
@@ -1041,6 +1097,7 @@
               showMessage(BANNER_TONE.NONE, t('uploading', { pct: 100 }));
             } else {
               for (let seq = 0; seq < totalChunks; seq++) {
+                if (myContextSeq !== state.contextSeq) return;
                 const start = seq * chunkBytes;
                 const len = Math.min(chunkBytes, file.size - start);
                 const view = new Uint8Array(buf, start, len);
@@ -1054,6 +1111,7 @@
                   sequence: seq,
                   data: btoa(parts.join('')),
                 });
+                if (myContextSeq !== state.contextSeq) return;
                 const pct = Math.round(((seq + 1) / totalChunks) * 100);
                 updateUploadProgress(true, pct);
                 showMessage(BANNER_TONE.NONE, t('uploading', { pct }));
@@ -1061,10 +1119,13 @@
             }
 
             const finished = await callTool('ui-upload-finish', { id: transferId, ticket: uploadTicket });
-            showMessage(BANNER_TONE.OK, t('uploadDone'));
+            if (myContextSeq !== state.contextSeq) return;
             applyToolResult(finished);
+            showMessage(BANNER_TONE.OK, t('uploadDone'));
           } finally {
-            updateUploadProgress(false, 0);
+            if (myContextSeq === state.contextSeq) {
+              updateUploadProgress(false, 0);
+            }
           }
         });
       }

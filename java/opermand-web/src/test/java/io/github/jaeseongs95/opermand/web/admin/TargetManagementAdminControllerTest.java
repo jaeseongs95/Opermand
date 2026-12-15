@@ -276,9 +276,9 @@ class TargetManagementAdminControllerTest {
         assertThat(lastAttach.get().os()).isEqualTo(io.github.jaeseongs95.opermand.domain.target.TargetOs.WINDOWS);
         assertThat(lastAttach.get().profileMode()).isEqualTo(io.github.jaeseongs95.opermand.app.target.ProfileMode.EXISTING_PROFILES);
 
-        for (String authMethod : List.of("agent", "key", "keychain")) {
+        for (String authMethod : List.of("agent", "key", "keychain", " AGENT ", "Key", "PASSWORD", " KeyChain ")) {
             mvc.perform(put("/api/targets/manage/win1").principal(sessionAuth).session(freshSession).contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"expectedVersion\":2,\"os\":\"linux\",\"auth\":\"" + authMethod + "\",\"passwordAction\":\"replace\",\"passphraseAction\":\"clear\"}"))
+                    .content("{\"expectedVersion\":2,\"os\":\"linux\",\"auth\":\"" + authMethod + "\",\"passwordAction\":\" REPLACE \",\"passphraseAction\":\" CLEAR \"}"))
                 .andExpect(status().isOk());
         }
         assertThat(lastUpdate.get().passwordAction()).isEqualTo(io.github.jaeseongs95.opermand.app.target.SecretUpdateAction.REPLACE);
@@ -426,7 +426,11 @@ class TargetManagementAdminControllerTest {
         "{\"expectedVersion\":1,\"targetId\":\"n1\",\"os\":\"linux\",\"desktop\":{\"backend\":\"spice\"}}",
         "{\"expectedVersion\":1,\"targetId\":\"n1\",\"os\":\"linux\",\"desktop\":{\"backend\":\"xvnc\",\"width\":100,\"height\":100}}",
         "{\"expectedVersion\":null,\"targetId\":\"n1\",\"os\":\"linux\"}",
+        "{\"expectedVersion\":1.0,\"targetId\":\"n1\",\"os\":\"linux\"}",
+        "{\"expectedVersion\":1e2,\"targetId\":\"n1\",\"os\":\"linux\"}",
+        "{\"expectedVersion\":1.5,\"targetId\":\"n1\",\"os\":\"linux\"}",
         "{\"expectedVersion\":999999999999999999999999,\"targetId\":\"n1\",\"os\":\"linux\"}",
+        "{\"expectedVersion\":1,\"targetId\":\"n1\",\"os\":\"linux\",\"port\":1.0}",
         "{\"expectedVersion\":1,\"targetId\":\"n1\",\"os\":\"linux\",\"port\":3000000000}"
     })
     void rejectsInvalidDesktopAndNumericBoundaries(String payload) throws Exception {

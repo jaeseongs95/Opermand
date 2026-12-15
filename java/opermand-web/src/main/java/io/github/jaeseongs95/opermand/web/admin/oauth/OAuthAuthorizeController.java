@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.web.admin.oauth;
 
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Objects;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -80,6 +81,15 @@ public final class OAuthAuthorizeController {
             );
         }
 
+        if (hasDuplicateParam(params)) {
+            return htmlErrorResponse(
+                HttpStatus.BAD_REQUEST,
+                "Authorization Request Rejected (" + OAuthProtocolError.INVALID_REQUEST.wire() + ")",
+                "Duplicate query parameters are not permitted.",
+                0L
+            );
+        }
+
         HandoffResult result = consentService.createHandoff(new AuthorizeRequest(
             firstParam(params, "client_id"),
             firstParam(params, "redirect_uri"),
@@ -121,6 +131,18 @@ public final class OAuthAuthorizeController {
             builder.header(HttpHeaders.RETRY_AFTER, Long.toString(retryAfterSeconds));
         }
         return builder.body(errorHtml(title, detail));
+    }
+
+    private static boolean hasDuplicateParam(MultiValueMap<String, String> params) {
+        if (params == null || params.isEmpty()) {
+            return false;
+        }
+        for (List<String> values : params.values()) {
+            if (values != null && values.size() > 1) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String firstParam(MultiValueMap<String, String> params, String name) {

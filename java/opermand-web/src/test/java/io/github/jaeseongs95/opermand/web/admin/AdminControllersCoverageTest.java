@@ -383,16 +383,20 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.status").value("up_to_date"));
         mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":false}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":true,\"expectedTag\":123}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":true,\"expectedTag\":\"  \"}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":true,\"expectedTag\":\"v3.4.0\"}"))
-            .andExpect(status().isServiceUnavailable());
+            .andExpect(status().isServiceUnavailable())
+            .andExpect(jsonPath("$.code").value("SELF_UPDATE_UNAVAILABLE"));
 
         // Capacity valid & invalid branches
         mvc.perform(get("/api/capacity")).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
@@ -403,36 +407,41 @@ class AdminControllersCoverageTest {
             .content("{\"expectedVersion\":2,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"default\",\"queueCapacity\":10,\"maxConcurrency\":null}]}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.version").value(3));
 
-        for (String badCap : List.of(
-            "{\"queueCapacity\":50,\"maxConcurrency\":4}",
-            "{\"version\":\"bad\",\"queueCapacity\":50,\"maxConcurrency\":4}",
-            "{\"version\":0,\"queueCapacity\":50,\"maxConcurrency\":4}",
-            "{\"version\":3,\"queueCapacity\":\"bad\",\"maxConcurrency\":4}",
-            "{\"version\":3,\"queueCapacity\":0,\"maxConcurrency\":4}",
-            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":{}}",
-            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[\"not-obj\"]}",
-            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":123}]}",
-            "{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"BAD TARGET!\"}]}",
-            "{\"version\":3,\"queueCapacity\":4294967297,\"maxConcurrency\":4}",
-            "{\"version\":3,\"queueCapacity\":-2147483649,\"maxConcurrency\":4}",
-            "{\"version\":18446744073709551617,\"queueCapacity\":50,\"maxConcurrency\":4}",
-            "{\"version\":-18446744073709551617,\"queueCapacity\":50,\"maxConcurrency\":4}",
-            "{\"version\":3,\"queueCapacity\":1.5,\"maxConcurrency\":4}",
-            "{\"version\":1e30,\"queueCapacity\":50,\"maxConcurrency\":4}"
+        for (Map.Entry<String, String> badCap : List.of(
+            Map.entry("{\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":\"bad\",\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":0,\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":3,\"queueCapacity\":\"bad\",\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":3,\"queueCapacity\":0,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":{}}", "INVALID_CAPACITY_TARGETS"),
+            Map.entry("{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[\"not-obj\"]}", "INVALID_CAPACITY_TARGET"),
+            Map.entry("{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":123}]}", "INVALID_CAPACITY_TARGET"),
+            Map.entry("{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{\"targetId\":\"BAD TARGET!\"}]}", "INVALID_CAPACITY_TARGET"),
+            Map.entry("{\"version\":3,\"queueCapacity\":4294967297,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":3,\"queueCapacity\":-2147483649,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":18446744073709551617,\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":-18446744073709551617,\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":3,\"queueCapacity\":1.5,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE"),
+            Map.entry("{\"version\":1e30,\"queueCapacity\":50,\"maxConcurrency\":4}", "INVALID_CAPACITY_STATE")
         )) {
-            mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON).content(badCap))
-                .andExpect(status().isBadRequest());
+            mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON).content(badCap.getKey()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(badCap.getValue()));
         }
 
         // Command policy review & set reject wrong Content-Type / Content-Encoding with 415
         mvc.perform(post("/api/command-policy/review").contentType(MediaType.TEXT_PLAIN).content("{}"))
-            .andExpect(status().isUnsupportedMediaType());
+            .andExpect(status().isUnsupportedMediaType())
+            .andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
         mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON).header("Content-Encoding", "gzip").content("{}"))
-            .andExpect(status().isUnsupportedMediaType());
+            .andExpect(status().isUnsupportedMediaType())
+            .andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
         mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.TEXT_PLAIN).content("{}"))
-            .andExpect(status().isUnsupportedMediaType());
+            .andExpect(status().isUnsupportedMediaType())
+            .andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
         mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON).header("Content-Encoding", "gzip").content("{}"))
-            .andExpect(status().isUnsupportedMediaType());
+            .andExpect(status().isUnsupportedMediaType())
+            .andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
 
         // Command policy review & set: valid (explicit Linux & Windows rules, omitted connection fallback, null/explicit toggles & source contracts)
         mvc.perform(get("/api/command-policy")).andExpect(status().isOk());
@@ -480,7 +489,8 @@ class AdminControllersCoverageTest {
             "{\"policy\":{},\"expectedRevision\":1,\"reviewToken\":\"t\",\"acknowledged\":\"yes\"}"
         )) {
             mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON).content(badSet))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         }
         // Invalid policy payloads covering all parse errors (including overlapping commands/deniedCommands -> TargetRule IAE)
         for (String badReview : List.of(
@@ -501,7 +511,8 @@ class AdminControllersCoverageTest {
             "{\"policy\":{\"targets\":[{\"targetId\":\"default\"},{\"targetId\":\"default\"}]},\"expectedRevision\":1}"
         )) {
             mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON).content(badReview))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         }
 
         // Maintenance lifecycle + invalid X-Maintenance-Compare-Required header
@@ -511,7 +522,8 @@ class AdminControllersCoverageTest {
         mvc.perform(post("/api/maintenance/preservation/capture").header("X-Maintenance-Owner", "op-1")).andExpect(status().isOk());
         mvc.perform(get("/api/maintenance/preservation/compare").header("X-Maintenance-Owner", "op-1").header("X-Maintenance-Preservation-Contract", "durable-v1")).andExpect(status().isOk());
         mvc.perform(post("/api/maintenance/release").header("X-Maintenance-Owner", "op-1").header("X-Maintenance-Compare-Required", "0"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         mvc.perform(post("/api/maintenance/release").header("X-Maintenance-Owner", "op-1").header("X-Maintenance-Compare-Required", "1").header("X-Maintenance-Preservation-Contract", "durable-v1"))
             .andExpect(status().isOk());
 
@@ -689,20 +701,21 @@ class AdminControllersCoverageTest {
             .andExpect(status().isInsufficientStorage());
         refuseDirectBegin.set(false);
 
-        for (String badUpload : List.of(
-            "{\"fileName\":123,\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
-            "{\"fileName\":\"a.txt\",\"size\":-1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
-            "{\"fileName\":\"a.txt\",\"size\":\"bad\",\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
-            "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"target\":123}",
-            "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"overwrite\":\"yes\"}",
-            "{\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
-            "{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"bad-sha\",\"remotePath\":\"/tmp/a.txt\"}",
-            "{\"fileName\":\"a.txt\",\"size\":18446744073709551617,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}",
-            "{\"fileName\":\"a.txt\",\"size\":-18446744073709551617,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}"
+        for (Map.Entry<String, String> badUpload : List.of(
+            Map.entry("{\"fileName\":123,\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_OPERATION_INPUT"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":-1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_FILE_SIZE"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":\"bad\",\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_FILE_SIZE"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"target\":123}", "INVALID_OPERATION_INPUT"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"overwrite\":\"yes\"}", "INVALID_FILE_FLAG"),
+            Map.entry("{\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_FILE_NAME"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":1,\"sha256\":\"bad-sha\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_FILE_HASH"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":18446744073709551617,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_FILE_SIZE"),
+            Map.entry("{\"fileName\":\"a.txt\",\"size\":-18446744073709551617,\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\"}", "INVALID_FILE_SIZE")
         )) {
             mvc.perform(post("/api/files/uploads").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
-                .contentType(MediaType.APPLICATION_JSON).content(badUpload))
-                .andExpect(status().isBadRequest());
+                .contentType(MediaType.APPLICATION_JSON).content(badUpload.getKey()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(badUpload.getValue()));
         }
 
         String begunJson = mvc.perform(post("/api/files/uploads").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
@@ -747,7 +760,8 @@ class AdminControllersCoverageTest {
         )) {
             mvc.perform(post("/api/files/uploads/" + transferId + "/chunks").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON).content(badChunk))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_ARTIFACT_CHUNK"));
         }
         mvc.perform(post("/api/files/uploads/" + transferId + "/chunks").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_JSON).content("{\"sequence\":0,\"data\":\"" + b64 + "\"}"))
@@ -769,10 +783,10 @@ class AdminControllersCoverageTest {
         // DownloadCapabilityController: valid HEAD, valid GET, invalid ticket (403), unassigned (409), close IOException
         mvc.perform(head(dlUrl)).andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"));
         mvc.perform(get(dlUrl)).andExpect(status().isOk());
-        mvc.perform(get(dlUrl)).andExpect(status().isForbidden());
+        mvc.perform(get(dlUrl)).andExpect(status().isForbidden()).andExpect(jsonPath("$.code").value("FORBIDDEN"));
 
         returnUnassignedDownload.set(true);
-        mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth)).andExpect(status().isConflict());
+        mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth)).andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("ARTIFACT_NOT_READY"));
         mvc.perform(head(dlUrl)).andExpect(status().isForbidden());
         int lookupsBeforePrecheck = verifiedDownloadLookupCalls.get();
         String dlPath = "/downloads/" + dlOpId + "/" + "a".repeat(32);
@@ -839,18 +853,19 @@ class AdminControllersCoverageTest {
             .andExpect(status().isInsufficientStorage());
         refuseStagedBegin.set(false);
 
-        for (String badArt : List.of(
-            "{\"operationKey\":123,\"fileName\":\"s.bin\",\"size\":1,\"sha256\":\"" + shaHex + "\"}",
-            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":-1,\"sha256\":\"" + shaHex + "\"}",
-            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":\"x\",\"sha256\":\"" + shaHex + "\"}",
-            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + shaHex + "\"}",
-            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":1,\"sha256\":\"bad\"}",
-            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":18446744073709551617,\"sha256\":\"" + shaHex + "\"}",
-            "{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":-18446744073709551617,\"sha256\":\"" + shaHex + "\"}"
+        for (Map.Entry<String, String> badArt : List.of(
+            Map.entry("{\"operationKey\":123,\"fileName\":\"s.bin\",\"size\":1,\"sha256\":\"" + shaHex + "\"}", "INVALID_ARTIFACT_FIELDS"),
+            Map.entry("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":-1,\"sha256\":\"" + shaHex + "\"}", "INVALID_FILE_SIZE"),
+            Map.entry("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":\"x\",\"sha256\":\"" + shaHex + "\"}", "INVALID_FILE_SIZE"),
+            Map.entry("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"../bad\",\"size\":1,\"sha256\":\"" + shaHex + "\"}", "INVALID_FILE_NAME"),
+            Map.entry("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":1,\"sha256\":\"bad\"}", "INVALID_FILE_HASH"),
+            Map.entry("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":18446744073709551617,\"sha256\":\"" + shaHex + "\"}", "INVALID_FILE_SIZE"),
+            Map.entry("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":-18446744073709551617,\"sha256\":\"" + shaHex + "\"}", "INVALID_FILE_SIZE")
         )) {
             mvc.perform(post("/api/artifacts").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
-                .contentType(MediaType.APPLICATION_JSON).content(badArt))
-                .andExpect(status().isBadRequest());
+                .contentType(MediaType.APPLICATION_JSON).content(badArt.getKey()))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value(badArt.getValue()));
         }
 
         String stagedResp = mvc.perform(post("/api/artifacts").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
@@ -863,16 +878,20 @@ class AdminControllersCoverageTest {
         // putChunk: seq overflow, bad sha header, empty bytes, valid chunk, complete
         mvc.perform(put("/api/artifacts/" + uuid + "/chunks/999999999999999999999999").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", shaHex).content(data))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_ARTIFACT_CHUNK"));
         mvc.perform(put("/api/artifacts/" + uuid + "/chunks/99999999999").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", shaHex).content(data))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_ARTIFACT_CHUNK"));
         mvc.perform(put("/api/artifacts/" + uuid + "/chunks/0").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", "not-hex").content(data))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_ARTIFACT_CHUNK"));
         mvc.perform(put("/api/artifacts/" + uuid + "/chunks/0").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", shaHex).content(new byte[0]))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_ARTIFACT_CHUNK"));
         mvc.perform(put("/api/artifacts/" + uuid + "/chunks/0").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_OCTET_STREAM).header("X-Chunk-Sha256", shaHex).content(data))
             .andExpect(status().isOk());
@@ -1090,20 +1109,30 @@ class AdminControllersCoverageTest {
         // OperationAdminController
         mvc.perform(get("/api/pending?target=")).andExpect(status().isOk());
         mvc.perform(get("/api/requests?target=default")).andExpect(status().isOk());
-        mvc.perform(get("/api/operations/by-key?operationKey=short").principal(ownerAuth)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/operations/by-key?operationKey=short").principal(ownerAuth))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         performAsync(mvc, get("/api/operations/by-key?operationKey=op_cmd_key_000000001&waitMs=1").principal(ownerAuth)
             .header("Authorization", "Bearer " + ADMIN_TOKEN)).andExpect(status().isOk());
-        mvc.perform(get("/api/" + opCmdId.value() + "?observe=0").principal(ownerAuth)).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/" + opCmdId.value() + "?observe=0").principal(ownerAuth))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
 
         nextObserveFail.set(new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
-        performAsync(mvc, get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth)).andExpect(status().isNotFound());
+        performAsync(mvc, get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         nextObserveFail.set(new IllegalStateException("non-portal"));
-        performAsync(mvc, get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth)).andExpect(status().isConflict());
+        performAsync(mvc, get("/api/" + opCmdId.value() + "?observe=1").principal(ownerAuth))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OPERATION_OBSERVATION_FAILED"));
         nextObserveFail.set(null);
 
         // OperationAdminController POST /api/operations/watch validation, capacity, and immediate response contracts
         mvc.perform(post("/api/operations/watch?extra=1").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}],\"waitMs\":0}")).andExpect(status().isBadRequest());
+            .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}],\"waitMs\":0}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         for (String badWatchBody : List.of(
             "{}",
             "{\"items\":[],\"waitMs\":0}",
@@ -1117,7 +1146,8 @@ class AdminControllersCoverageTest {
             "{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}],\"waitMs\":999999}"
         )) {
             mvc.perform(post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content(badWatchBody))
-                .andExpect(status().isBadRequest());
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         }
         // Batch exceeding MAX_WATCH_BATCH_ITEMS (64) rejected with 400; omitted waitMs defaults to 0
         StringBuilder tooManyItems = new StringBuilder("{\"items\":[");
@@ -1129,7 +1159,8 @@ class AdminControllersCoverageTest {
         }
         tooManyItems.append("],\"waitMs\":0}");
         mvc.perform(post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content(tooManyItems.toString()))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
             .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\"}]}"))
             .andExpect(status().isOk())
@@ -1189,14 +1220,16 @@ class AdminControllersCoverageTest {
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
             .header("Authorization", "Bearer " + ADMIN_TOKEN)
             .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"afterVersion\":" + cmdVer + "}],\"waitMs\":500}"))
-            .andExpect(status().isNotFound());
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         assertThat(opController.trackedWatchPrincipalCount()).isZero();
 
         nextAwaitAny.set(() -> CompletableFuture.failedFuture(new IllegalStateException("unexpected-watch-failure")));
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON)
             .header("Authorization", "Bearer " + ADMIN_TOKEN)
             .content("{\"items\":[{\"id\":\"" + opCmdId.value() + "\",\"afterVersion\":" + cmdVer + "}],\"waitMs\":500}"))
-            .andExpect(status().isConflict());
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OPERATION_OBSERVATION_FAILED"));
         assertThat(opController.trackedWatchPrincipalCount()).isZero();
 
         // Device token principal cannot observe another device's private operation (returns NOT_FOUND)
@@ -1238,12 +1271,16 @@ class AdminControllersCoverageTest {
         assertThat(opController.trackedWatchPrincipalCount()).isZero();
 
         // /api/{id}/source on missing ID returns 404
-        mvc.perform(get("/api/" + "9".repeat(48) + "/source").principal(ownerAuth)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/" + "9".repeat(48) + "/source").principal(ownerAuth))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
 
         mvc.perform(get("/api/" + opSrcId.value() + "/source")).andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(true));
         sourcePlans.remove(opSrcId);
         mvc.perform(get("/api/" + opSrcId.value() + "/source")).andExpect(status().isOk()).andExpect(jsonPath("$.sourceAvailable").value(false));
-        mvc.perform(get("/api/" + opCmdId.value() + "/source")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/" + opCmdId.value() + "/source"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
 
         // Approve with non-async Prefer, without Prefer (200), and with respond-async (202)
         mvc.perform(post("/api/" + opCmdId.value() + "/approve").header("Prefer", "wait=5")).andExpect(status().isOk());
@@ -1256,9 +1293,11 @@ class AdminControllersCoverageTest {
         // ReconciliationAdminController
         mvc.perform(get("/api/operations/reconciliation")).andExpect(status().isOk());
         mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":123}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"bogus\"}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         for (String outcome : List.of("completed", "failed", "never_ran")) {
             assertThat(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.fromWire(outcome))
                 .isPresent()
@@ -1283,25 +1322,28 @@ class AdminControllersCoverageTest {
         )).isEqualTo(io.github.jaeseongs95.opermand.web.presentation.ReconciliationOutcomeWire.NEVER_RAN);
         nextReconcile.set(new ReconcileOutcome.NotFound(opUnkId));
         mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
-            .andExpect(status().isNotFound());
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         nextReconcile.set(new ReconcileOutcome.NotWaiting(opSrc));
         mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
-            .andExpect(status().isConflict());
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_TRANSITION"));
         nextReconcile.set(new ReconcileOutcome.Conflicted(opSrc));
         mvc.perform(post("/api/operations/" + opUnkId.value() + "/reconcile").contentType(MediaType.APPLICATION_JSON).content("{\"outcome\":\"failed\"}"))
-            .andExpect(status().isConflict());
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OPERATION_VERSION_CONFLICT"));
 
         // OutputAdminController
         mvc.perform(get("/api/outputs/" + opCmdId.value())).andExpect(status().isOk());
         mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=text&offset=0&limit=10")).andExpect(status().isOk());
         mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=json")).andExpect(status().isOk());
-        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=xml")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=JSON")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?offset=abc")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?offset=-1")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?limit=abc")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?limit=0")).andExpect(status().isBadRequest());
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=xml")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=JSON")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?format=")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?offset=abc")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?offset=-1")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?limit=abc")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
+        mvc.perform(get("/api/outputs/" + opCmdId.value() + "?limit=0")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("ARTIFACT_INVALID_RANGE"));
 
         // DeviceTokenAdminController
         TestingAuthenticationToken staleDeviceOwnerSession = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("stale-owner"), null, "ROLE_OWNER");
@@ -1314,17 +1356,22 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
         mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":123}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"   \"}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + "x".repeat(200) + "\"}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         String issuedResp = mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"laptop\"}"))
             .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         String devId = JSON.readTree(issuedResp).path("id").asString();
         mvc.perform(get("/api/devices")).andExpect(status().isOk()).andExpect(jsonPath("$.devices.length()").value(1));
         mvc.perform(post("/api/devices/" + devId + "/revoke").principal(ownerAuth)).andExpect(status().isOk());
-        mvc.perform(post("/api/devices/" + "A".repeat(22) + "/revoke").principal(ownerAuth)).andExpect(status().isNotFound());
+        mvc.perform(post("/api/devices/" + "A".repeat(22) + "/revoke").principal(ownerAuth))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
 
         // HistoryAdminController search, range, filter, cursor, and empty param branches
         mvc.perform(get("/api/history?target=&from=&to=&state=&cursor=&q=")).andExpect(status().isOk());
@@ -1370,13 +1417,13 @@ class AdminControllersCoverageTest {
         mvc.perform(get("/api/history?target=default&from=" + (NOW.toEpochMilli() + 1000L))).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(0));
         mvc.perform(get("/api/history?to=" + (NOW.toEpochMilli() - 1000L))).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(0));
         mvc.perform(get("/api/history?cursor=" + NOW.toEpochMilli() + ":" + opCmdId.value())).andExpect(status().isOk());
-        mvc.perform(get("/api/history?from=200&to=100")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/history?from=-1")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/history?from=notnum")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/history?target=BAD!")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/history?state=UNKNOWN_STATE")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/history?cursor=bad-cursor")).andExpect(status().isBadRequest());
-        mvc.perform(get("/api/history?q=" + "a".repeat(257))).andExpect(status().is(413));
+        mvc.perform(get("/api/history?from=200&to=100")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HISTORY_INVALID_RANGE"));
+        mvc.perform(get("/api/history?from=-1")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HISTORY_INVALID_RANGE"));
+        mvc.perform(get("/api/history?from=notnum")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HISTORY_INVALID_RANGE"));
+        mvc.perform(get("/api/history?target=BAD!")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HISTORY_INVALID_FILTER"));
+        mvc.perform(get("/api/history?state=UNKNOWN_STATE")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HISTORY_INVALID_FILTER"));
+        mvc.perform(get("/api/history?cursor=bad-cursor")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("HISTORY_INVALID_CURSOR"));
+        mvc.perform(get("/api/history?q=" + "a".repeat(257))).andExpect(status().is(413)).andExpect(jsonPath("$.code").value("HISTORY_SEARCH_TOO_LARGE"));
 
         // OperationAdminController: GET /api/{id}, POST /api/{id}/deny, approve without Prefer, and device-scoped observe/get
         mvc.perform(get("/api/" + opSrcId.value()).principal(ownerAuth)).andExpect(status().isOk());
@@ -1395,7 +1442,7 @@ class AdminControllersCoverageTest {
         // Device can observe owner/MCP operation metadata via observe=1 (no command/output payload),
         // but CANNOT read full AdminOperationView (without observe=1) containing raw command text.
         performAsync(mvc, get("/api/" + opSrcId.value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
-        mvc.perform(get("/api/" + opSrcId.value()).principal(devAuth)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/" + opSrcId.value()).principal(devAuth)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         Operation mcpScopedOp = Operation.restore(new OperationSnapshot(
             new OperationId("b".repeat(48)), new RequestKey("op_mcp_agent_0000001"), new OwnerId("mcp:agent-1"),
             defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
@@ -1407,7 +1454,7 @@ class AdminControllersCoverageTest {
         journal.put(mcpScopedOp);
         performAsync(mvc, get("/api/" + mcpScopedOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
         performAsync(mvc, get("/api/operations/by-key?operationKey=op_mcp_agent_0000001").principal(devAuth)).andExpect(status().isOk());
-        mvc.perform(get("/api/" + mcpScopedOp.id().value()).principal(devAuth)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/" + mcpScopedOp.id().value()).principal(devAuth)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         // Device can observe OAuth 2.1 MCP operation metadata via observe=1/by-key/watch, but CANNOT read full AdminOperationView
         Operation oauthScopedOp = Operation.restore(new OperationSnapshot(
             new OperationId("c".repeat(48)), new RequestKey("op_oauth_agent_00001"), new OwnerId("oauth:remote-agent"),
@@ -1420,7 +1467,7 @@ class AdminControllersCoverageTest {
         journal.put(oauthScopedOp);
         performAsync(mvc, get("/api/" + oauthScopedOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isOk());
         performAsync(mvc, get("/api/operations/by-key?operationKey=op_oauth_agent_00001").principal(devAuth)).andExpect(status().isOk());
-        mvc.perform(get("/api/" + oauthScopedOp.id().value()).principal(devAuth)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/" + oauthScopedOp.id().value()).principal(devAuth)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         // Device CANNOT observe another device's operation
         var otherDev = deviceService.issue("other-cli", "owner");
         Operation otherDevOp = Operation.restore(new OperationSnapshot(
@@ -1432,9 +1479,9 @@ class AdminControllersCoverageTest {
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
         ));
         journal.put(otherDevOp);
-        mvc.perform(get("/api/" + otherDevOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isNotFound());
-        mvc.perform(get("/api/operations/by-key?operationKey=op_other_dev_0000001").principal(devAuth)).andExpect(status().isNotFound());
-        mvc.perform(get("/api/" + otherDevOp.id().value()).principal(devAuth)).andExpect(status().isNotFound());
+        mvc.perform(get("/api/" + otherDevOp.id().value() + "?observe=1").principal(devAuth)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
+        mvc.perform(get("/api/operations/by-key?operationKey=op_other_dev_0000001").principal(devAuth)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
+        mvc.perform(get("/api/" + otherDevOp.id().value()).principal(devAuth)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         // Device CAN access its own operation
         Operation devOp = Operation.restore(new OperationSnapshot(
             new OperationId("9".repeat(48)), new RequestKey("op_dev_own_000000001"), new OwnerId("device:" + issuedDev.id().value()),
@@ -1468,26 +1515,26 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.data.items[2].status").value("CHANGED"))
             .andExpect(jsonPath("$.data.items[3].status").value("NOT_FOUND"))
             .andExpect(jsonPath("$.data.items[4].status").value("NOT_FOUND"));
-        // Invalid watch batches rejected with 400
+        // Invalid watch batches rejected with exact error codes
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"items\":[],\"waitMs\":0}")).andExpect(status().isBadRequest());
+            .content("{\"items\":[],\"waitMs\":0}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"items\":[{\"id\":\"bad\"}],\"waitMs\":0}")).andExpect(status().isBadRequest());
+            .content("{\"items\":[{\"id\":\"bad\"}],\"waitMs\":0}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":-1}],\"waitMs\":0}")).andExpect(status().isBadRequest());
+            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":-1}],\"waitMs\":0}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.TEXT_PLAIN)
-            .content("{\"items\":[]}")).andExpect(status().isUnsupportedMediaType());
+            .content("{\"items\":[]}")).andExpect(status().isUnsupportedMediaType()).andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .header("Content-Encoding", "gzip").content("{\"items\":[]}")).andExpect(status().isUnsupportedMediaType());
+            .header("Content-Encoding", "gzip").content("{\"items\":[]}")).andExpect(status().isUnsupportedMediaType()).andExpect(jsonPath("$.code").value("JSON_REQUIRED"));
         String hugeWatchBody = "{\"items\":[{\"operationKey\":\"" + "k".repeat(17_000) + "\"}]}";
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .content(hugeWatchBody)).andExpect(status().isContentTooLarge());
+            .content(hugeWatchBody)).andExpect(status().isContentTooLarge()).andExpect(jsonPath("$.code").value("OPERATION_TOO_LARGE"));
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\"}],\"waitMs\":70000}")).andExpect(status().isBadRequest());
+            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\"}],\"waitMs\":70000}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\"}],\"waitMs\":18446744073709551617}")).andExpect(status().isBadRequest());
+            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\"}],\"waitMs\":18446744073709551617}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
         mvc.perform(post("/api/operations/watch").principal(devAuth).contentType(MediaType.APPLICATION_JSON)
-            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":18446744073709551617}],\"waitMs\":0}")).andExpect(status().isBadRequest());
+            .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":18446744073709551617}],\"waitMs\":0}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
     }
 
     @Test
@@ -1601,10 +1648,12 @@ class AdminControllersCoverageTest {
         // Self-update rejects non-boolean acknowledged and >64 char expectedTag, accepts omitted/null/trimmed tag
         mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":\"yes\"}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":true,\"expectedTag\":\"v" + "1".repeat(64) + "\"}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
 
         mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":true}"))
@@ -1635,37 +1684,47 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.version").value(3));
         mvc.perform(post("/api/capacity").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"version\":3,\"queueCapacity\":50,\"maxConcurrency\":4,\"targets\":[{}]}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_CAPACITY_TARGET"));
 
-        // Policy review accepts empty policy object, explicit null commands/sourceContract, and partial connection/profile/os fallback combinations
+        // Policy review accepts empty policy object and omitted/null explicit connection fields, while rejecting non-string or partial explicit overrides
         String connHex = defTarget.connection().hex();
         mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{},\"expectedRevision\":0}"))
             .andExpect(status().isOk());
-        for (String fallbackRule : List.of(
+        mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":null,\"profile\":null,\"os\":null,\"commands\":null,\"sourceExecutionContract\":null}]},\"expectedRevision\":0}"))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.policy.targets[0].targetId").value("default"));
+        for (String invalidOrPartialRule : List.of(
             "{\"targetId\":\"default\",\"targetConnection\":123,\"commands\":null,\"sourceExecutionContract\":null}",
             "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\"}",
             "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":123}",
             "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\"}",
-            "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":123}"
+            "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":123}",
+            "{\"targetId\":\"default\",\"os\":\"linux\"}"
         )) {
             mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"policy\":{\"targets\":[" + fallbackRule + "]},\"expectedRevision\":0}"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.policy.targets[0].targetId").value("default"));
+                    .content("{\"policy\":{\"targets\":[" + invalidOrPartialRule + "]},\"expectedRevision\":0}"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         }
         mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{\"targets\":[{}]},\"expectedRevision\":0}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"commands\":[null]}]},\"expectedRevision\":0}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{\"targets\":[]},\"expectedRevision\":18446744073709551617}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
                 .content("{\"policy\":{\"targets\":[{\"targetId\":\"default\",\"sourceExecutionContract\":\"unknown-contract\"}]},\"expectedRevision\":0}"))
-            .andExpect(status().isBadRequest());
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
 
         // Maintenance release without X-Maintenance-Compare-Required header succeeds with compareRequired=false
         mvc.perform(post("/api/maintenance/reserve").header("X-Maintenance-Owner", "op-2")).andExpect(status().isOk());
@@ -1926,10 +1985,12 @@ class AdminControllersCoverageTest {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
         }));
         performAsync(mvc, get("/api/" + opPendingId.value() + "?observe=1").principal(ownerAuth))
-            .andExpect(status().isNotFound());
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.code").value("OPERATION_NOT_FOUND"));
         nextObserve.set(() -> CompletableFuture.failedFuture(new CompletionException("no-cause", null)));
         performAsync(mvc, get("/api/" + opPendingId.value() + "?observe=1").principal(ownerAuth))
-            .andExpect(status().isConflict());
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.code").value("OPERATION_OBSERVATION_FAILED"));
 
         // Direct unit verification: watchBatch & observeById preserve original cause on OPERATION_OBSERVATION_FAILED AdminApiException
         IllegalStateException watchCause = new IllegalStateException("watch-boom-cause");

@@ -391,16 +391,22 @@ public class AdminSystemController {
         } catch (IllegalArgumentException ex) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name(), ex);
         }
+        String rawConnection = optionalStrictString(item, "targetConnection");
+        String rawProfile = optionalStrictString(item, "profile");
+        String rawOs = optionalStrictString(item, "os");
+        boolean hasAnyExplicit = rawConnection != null || rawProfile != null || rawOs != null;
+        boolean hasAllExplicit = rawConnection != null && rawProfile != null && rawOs != null;
+        if (hasAnyExplicit && !hasAllExplicit) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+        }
         TargetConnection connection;
         ProfileAlias profile;
         TargetOs os;
-        if (item.has("targetConnection") && item.get("targetConnection").isString()
-            && item.has("profile") && item.get("profile").isString()
-            && item.has("os") && item.get("os").isString()) {
+        if (hasAllExplicit) {
             try {
-                connection = TargetConnection.of(item.get("targetConnection").asString());
-                profile = new ProfileAlias(item.get("profile").asString());
-                os = parseOs(item.get("os").asString());
+                connection = TargetConnection.of(rawConnection);
+                profile = new ProfileAlias(rawProfile);
+                os = parseOs(rawOs);
             } catch (IllegalArgumentException ex) {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name(), ex);
             }
@@ -422,6 +428,20 @@ public class AdminSystemController {
         } catch (IllegalArgumentException ex) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name(), ex);
         }
+    }
+
+    private static String optionalStrictString(JsonNode item, String field) {
+        if (!item.has(field)) {
+            return null;
+        }
+        JsonNode node = item.get(field);
+        if (node == null || node.isNull()) {
+            return null;
+        }
+        if (!node.isString()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+        }
+        return node.asString();
     }
 
     private static TargetOs parseOs(String raw) {

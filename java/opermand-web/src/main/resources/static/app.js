@@ -309,6 +309,7 @@ async function refreshReconciliationBanner(isStale = () => false, signal = undef
     renderReconciliationBanner(rec);
   } catch (err) {
     if (err?.name === 'AbortError' || isStale() || seq !== recBannerSeq) return;
+    console.warn?.('Failed to refresh reconciliation banner:', err);
     lastReconciliationData = null;
     reconciliationBanner.hidden = true;
     updateUnknownBadge(null);

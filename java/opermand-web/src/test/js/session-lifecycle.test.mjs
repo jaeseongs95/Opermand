@@ -455,9 +455,9 @@ test('app routes directly to /oauth and post-login onAuthenticated redirects to 
       if (url === '/api/oauth/consent/current') return jsonResponse({ pending: false });
       if (url === '/api/oauth/policy') {
         return jsonResponse({
-          oauthEnabled: true, adminOAuthEnabled: true,
-          issuer: 'https://mcp.example', authorizationEndpoint: 'https://admin.example/oauth/authorize',
-          mcpResourceUrl: 'https://mcp.example/mcp',
+          mcpOAuthEnabled: true, adminOAuthEnabled: true,
+          publicUrl: 'https://mcp.example/mcp', authorizationUrl: 'https://admin.example/oauth/authorize',
+          adminMcpResourceUrl: 'https://mcp.example/mcp',
           accessTokenTtlSeconds: 900, refreshTokenTtlSeconds: 604800, authCodeTtlSeconds: 60,
           handoffTtlSeconds: 300, dcrEnabled: false, dcrMaxClients: 32, pruneRetentionSeconds: 604800,
         });
@@ -612,16 +612,15 @@ test('app chrome routes all SPA pages, updates badges/banners/language/theme, an
       return jsonResponse({ unknownCount: 0, budget: 32, saturated: false, operations: [] });
     }
     if (url === '/api/targets') return jsonResponse({ targets: [] });
-    if (url === '/api/targets/manage') return jsonResponse({ revision: 1, profiles: [], targets: [] });
-    if (url === '/api/capacity') return jsonResponse({ globalMaxConcurrency: 4, globalQueueCapacity: 20, targets: [] });
-    if (url === '/api/command-policy') return jsonResponse({ revision: 1, rules: [] });
+    if (url === '/api/targets/manage') return jsonResponse({ version: 1, profiles: [], targets: [] });
+    if (url === '/api/capacity') return jsonResponse({ version: 1, maxConcurrency: 4, queueCapacity: 20, targets: [] });
+    if (url === '/api/command-policy') return jsonResponse({ version: 1, policy: { targets: [] } });
     if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 3 });
-    if (url.startsWith('/api/pending')) return jsonResponse([{ id: 'a'.repeat(48), kind: 'command', command: 'ls', target: 't1', status: 'pending', createdAt: '2026-12-01T00:00:00Z' }]);
-    if (url.startsWith('/api/history')) return jsonResponse({ items: [], total: 0 });
+    if (url.startsWith('/api/pending')) return jsonResponse([{ id: 'a'.repeat(48), kind: 'command', command: 'ls', targetId: 't1', state: 'pending', createdAt: '2026-12-01T00:00:00Z' }]);
+    if (url.startsWith('/api/history')) return jsonResponse({ entries: [], nextCursor: null });
     if (url === '/api/devices') return jsonResponse({ devices: [] });
     if (url === '/api/session/policy') return jsonResponse({ ttlMinutes: 1440, minTtlMinutes: 60, maxTtlMinutes: 43200, defaultTtlMinutes: 1440, activeSessions: [] });
     if (url === '/api/environment') return jsonResponse({ revision: 'rev1', entries: [] });
-    if (url === '/api/updates/status') return jsonResponse({ supported: false });
     return jsonResponse({});
   };
 

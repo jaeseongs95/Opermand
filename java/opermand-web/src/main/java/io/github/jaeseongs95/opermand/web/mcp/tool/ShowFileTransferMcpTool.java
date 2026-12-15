@@ -70,9 +70,10 @@ public final class ShowFileTransferMcpTool implements McpTool {
                 support.requireString(args, "direction", RequestErrorCode.INVALID_OPERATION_INPUT)
             ).orElseThrow(() -> new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT));
             String remotePath = support.requireString(args, "remotePath", RequestErrorCode.INVALID_OPERATION_INPUT);
-            boolean elevate = Boolean.TRUE.equals(args.get("elevate"));
-            boolean overwrite = Boolean.TRUE.equals(args.get("overwrite"));
-            String targetName = args.get("target") instanceof String s && !s.isBlank() ? s : null;
+            boolean elevate = support.optBoolean(args, "elevate", false);
+            boolean overwrite = support.optBoolean(args, "overwrite", false);
+            String rawTarget = support.optString(args, "target", null);
+            String targetName = rawTarget != null && !rawTarget.isBlank() ? rawTarget : null;
             if (targetName != null) {
                 ResolvedTarget resolved = currentTargets.require(new TargetId(targetName));
                 directTransfers.parseRemotePath(resolved, remotePath);

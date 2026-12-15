@@ -94,9 +94,10 @@ public final class UiUploadBeginMcpTool implements McpTool {
             }
             String ticket = support.requireString(args, "ticket", RequestErrorCode.INVALID_OPERATION_INPUT);
             String remotePathRaw = support.requireString(transfer, "remotePath", RequestErrorCode.INVALID_OPERATION_INPUT);
-            boolean elevate = Boolean.TRUE.equals(transfer.get("elevate"));
-            boolean overwrite = Boolean.TRUE.equals(transfer.get("overwrite"));
-            String targetName = transfer.get("target") instanceof String s && !s.isBlank() ? s : null;
+            boolean elevate = support.optBoolean(transfer, "elevate", false);
+            boolean overwrite = support.optBoolean(transfer, "overwrite", false);
+            String rawTarget = support.optString(transfer, "target", null);
+            String targetName = rawTarget != null && !rawTarget.isBlank() ? rawTarget : null;
             String subject = jobPresenter.transferSubject(TransferDirection.UPLOAD, remotePathRaw, elevate, overwrite, targetName);
             if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.TRANSFER, subject)) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);

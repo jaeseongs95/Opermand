@@ -1210,3 +1210,77 @@ test('renderOAuthView preserves disabled mode buttons after error, resists proto
     console.warn = origWarn;
   }
 });
+
+test('renderOAuthView mode switch step-up Verify & Retry succeeds even when current mode button is disabled', async () => {
+  toastRegion.replaceChildren();
+  setCsrfToken('oauth-csrf-mode-stepup');
+  let control = baseControl('ON');
+  let modePutCalls = 0;
+  let reauthCalls = 0;
+  let failReauthOnce = true;
+
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/oauth/control' && method === 'GET') return jsonResponse(control);
+    if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
+    if (url === '/api/oauth/consent/current' && method === 'GET') return jsonResponse({ pending: false });
+    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
+    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
+    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    if (url === '/api/session' && method === 'GET') return jsonResponse({ authenticated: true, mode: 'token' });
+    if (url === '/api/session/reauth' && method === 'POST') {
+      reauthCalls += 1;
+      if (failReauthOnce) {
+        failReauthOnce = false;
+        return jsonResponse({ code: 'INVALID_TOKEN', message: 'Invalid token' }, 403);
+      }
+      return jsonResponse({ authenticated: true, mode: 'token' });
+    }
+    if (url === '/api/oauth/control/mode' && method === 'PUT') {
+      modePutCalls += 1;
+      if (modePutCalls === 1) {
+        return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED', message: 'Step-up required' }, 403);
+      }
+      const mode = JSON.parse(opts.body).mode;
+      control = baseControl(mode);
+      return jsonResponse({ control, changed: true, persistedToEnv: true });
+    }
+    throw new Error(`Unexpected fetch: ${method} ${url}`);
+  };
+
+  const root = new FakeElement('div');
+  await renderOAuthView(root, { session: { authenticated: true, mode: 'token' } });
+
+  const card = () => root.querySelector('section[data-oauth-section="control"]');
+  const modeOnBtn = card().queryAll(n => n.getAttribute('data-oauth-control-action') === 'mode-ON')[0];
+  const modePausedBtn = card().queryAll(n => n.getAttribute('data-oauth-control-action') === 'mode-PAUSED')[0];
+  assert.equal(modeOnBtn.disabled, true, 'current mode button must start disabled');
+  assert.equal(modePausedBtn.disabled, false);
+
+  await modePausedBtn.click();
+  await flush();
+  await flush();
+
+  const tokenInput = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0];
+  const verifyBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0];
+  assert.ok(tokenInput && verifyBtn, 'step-up prompt must be rendered');
+
+  // First verify fails -> mode-ON must remain disabled, mode-PAUSED remains enabled
+  tokenInput.value = 'wrong-token';
+  await verifyBtn.click();
+  await flush();
+  await flush();
+  assert.equal(reauthCalls, 1);
+  assert.equal(modePutCalls, 1);
+  assert.equal(modeOnBtn.disabled, true, 'mode-ON must stay disabled after failed step-up');
+  assert.equal(modePausedBtn.disabled, false);
+
+  // Second verify succeeds -> retries PUT /api/oauth/control/mode and switches to PAUSED
+  tokenInput.value = 'good-token';
+  await verifyBtn.click();
+  await flush();
+  await flush();
+  assert.equal(reauthCalls, 2);
+  assert.equal(modePutCalls, 2);
+  assert.equal(control.mode, 'PAUSED');
+});

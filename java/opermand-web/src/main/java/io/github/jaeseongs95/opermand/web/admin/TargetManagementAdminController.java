@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.web.admin;
 
-import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
@@ -291,11 +290,8 @@ public class TargetManagementAdminController {
     }
 
     private static long requireLong(JsonNode body, String field) {
-        JsonNode node = body.get(field);
-        if (node == null || !node.canConvertToLong() || node.isBoolean() || node.isString()) {
-            throw invalidConfig(field + " must be an integer");
-        }
-        return node.asLong();
+        return AdminRequestHelper.exactLong(body.get(field))
+            .orElseThrow(() -> invalidConfig(field + " must be an integer"));
     }
 
     private static String requireString(JsonNode body, String field) {
@@ -407,10 +403,8 @@ public class TargetManagementAdminController {
         if (node == null || node.isNull()) {
             return null;
         }
-        if (!node.isIntegralNumber() || !node.canConvertToInt()) {
-            throw invalidConfig(field + " must be an integer");
-        }
-        return node.asInt();
+        return AdminRequestHelper.exactInt(node)
+            .orElseThrow(() -> invalidConfig(field + " must be an integer"));
     }
 
     private static SecretValue optionalSecret(JsonNode body, String field) {
@@ -437,36 +431,24 @@ public class TargetManagementAdminController {
         if (raw == null || raw.isBlank()) {
             return null;
         }
-        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
-            case "direct" -> ProfileMode.DIRECT;
-            case "existing", "existing_profiles" -> ProfileMode.EXISTING_PROFILES;
-            default -> throw invalidConfig("profileMode must be direct or existing");
-        };
+        return ProfileMode.fromWire(raw)
+            .orElseThrow(() -> invalidConfig("profileMode must be direct or existing"));
     }
 
     private static AuthMethod parseAuthMethod(String raw) {
         if (raw == null || raw.isBlank()) {
             return AuthMethod.KEY;
         }
-        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
-            case "agent" -> AuthMethod.AGENT;
-            case "key" -> AuthMethod.KEY;
-            case "password" -> AuthMethod.PASSWORD;
-            case "keychain" -> AuthMethod.KEYCHAIN;
-            default -> throw invalidConfig("auth must be agent, key, password, or keychain");
-        };
+        return AuthMethod.fromWireIgnoreCase(raw)
+            .orElseThrow(() -> invalidConfig("auth must be agent, key, password, or keychain"));
     }
 
     private static SecretUpdateAction parseSecretAction(String raw) {
         if (raw == null || raw.isBlank()) {
             return SecretUpdateAction.KEEP;
         }
-        return switch (raw.trim().toLowerCase(Locale.ROOT)) {
-            case "keep" -> SecretUpdateAction.KEEP;
-            case "replace" -> SecretUpdateAction.REPLACE;
-            case "clear" -> SecretUpdateAction.CLEAR;
-            default -> throw invalidConfig("secret action must be keep, replace, or clear");
-        };
+        return SecretUpdateAction.fromWire(raw)
+            .orElseThrow(() -> invalidConfig("secret action must be keep, replace, or clear"));
     }
 
     private static AdminApiException invalidConfig(String detail) {

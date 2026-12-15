@@ -7,13 +7,19 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URI;
+import java.net.URLDecoder;
 import java.nio.charset.Charset;
 import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
 import java.time.Clock;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -212,13 +218,31 @@ public class McpSecurityConfiguration {
     }
 
     private static boolean isAllowedOrigin(HttpServletRequest request, WebSecuritySettings settings) {
-        String origin = request.getHeader(HttpHeaders.ORIGIN);
-        if (origin != null) {
-            String configuredOrigin = settings.adminOrigin();
-            return configuredOrigin != null && !configuredOrigin.isEmpty() && configuredOrigin.equals(origin);
+        return switch (AdminRequestPolicy.readOriginHeader(request)) {
+            case AdminRequestPolicy.OriginHeader.Invalid ignored -> false;
+            case AdminRequestPolicy.OriginHeader.Single single -> {
+                String configuredOrigin = settings.adminOrigin();
+                yield configuredOrigin != null && !configuredOrigin.isEmpty() && configuredOrigin.equals(single.value());
+            }
+            case AdminRequestPolicy.OriginHeader.Absent ignored -> !isCrossSiteFetch(request);
+        };
+    }
+
+    private static boolean isCrossSiteFetch(HttpServletRequest request) {
+        Enumeration<String> headers = request.getHeaders(HEADER_SEC_FETCH_SITE);
+        if (headers == null) {
+            String single = request.getHeader(HEADER_SEC_FETCH_SITE);
+            return single != null && "cross-site".equalsIgnoreCase(single.trim());
         }
-        String secFetchSite = request.getHeader(HEADER_SEC_FETCH_SITE);
-        return secFetchSite == null || !"cross-site".equalsIgnoreCase(secFetchSite.trim());
+        int count = 0;
+        while (headers.hasMoreElements()) {
+            String value = headers.nextElement();
+            count++;
+            if (count > 1 || (value != null && "cross-site".equalsIgnoreCase(value.trim()))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String extractHostOnly(String rawHost) {
@@ -339,7 +363,7 @@ public class McpSecurityConfiguration {
             boolean isReadMethod = "GET".equalsIgnoreCase(method)
                 || "HEAD".equalsIgnoreCase(method)
                 || "OPTIONS".equalsIgnoreCase(method);
-            if (!isReadMethod && request.getHeader(HttpHeaders.ORIGIN) != null) {
+            if (!isReadMethod && !(AdminRequestPolicy.readOriginHeader(request) instanceof AdminRequestPolicy.OriginHeader.Absent)) {
                 sendOriginRejected(response);
                 return;
             }
@@ -604,7 +628,10 @@ public class McpSecurityConfiguration {
     }
 
     private static final class BoundedBodyHttpServletRequest extends HttpServletRequestWrapper {
+        private static final String FORM_URLENCODED = "application/x-www-form-urlencoded";
+
         private final byte[] body;
+        private Map<String, String[]> cachedParameters;
 
         private BoundedBodyHttpServletRequest(HttpServletRequest request, byte[] body) {
             super(request);
@@ -629,6 +656,99 @@ public class McpSecurityConfiguration {
         @Override
         public BufferedReader getReader() {
             return new BufferedReader(new InputStreamReader(getInputStream(), resolveCharset()));
+        }
+
+        @Override
+        public String getParameter(String name) {
+            String[] values = parameters().get(name);
+            return values != null && values.length > 0 ? values[0] : null;
+        }
+
+        @Override
+        public String[] getParameterValues(String name) {
+            String[] values = parameters().get(name);
+            return values != null ? values.clone() : null;
+        }
+
+        @Override
+        public Enumeration<String> getParameterNames() {
+            return Collections.enumeration(parameters().keySet());
+        }
+
+        @Override
+        public Map<String, String[]> getParameterMap() {
+            Map<String, String[]> params = parameters();
+            Map<String, String[]> copy = new LinkedHashMap<>(params.size());
+            for (Map.Entry<String, String[]> entry : params.entrySet()) {
+                copy.put(entry.getKey(), entry.getValue().clone());
+            }
+            return Collections.unmodifiableMap(copy);
+        }
+
+        private Map<String, String[]> parameters() {
+            if (cachedParameters != null) {
+                return cachedParameters;
+            }
+            Map<String, List<String>> merged = new LinkedHashMap<>();
+            Map<String, String[]> parentParams = super.getParameterMap();
+            if (parentParams != null) {
+                for (Map.Entry<String, String[]> entry : parentParams.entrySet()) {
+                    if (entry.getKey() != null && entry.getValue() != null) {
+                        List<String> list = merged.computeIfAbsent(entry.getKey(), k -> new ArrayList<>());
+                        Collections.addAll(list, entry.getValue());
+                    }
+                }
+            }
+            if (body.length > 0 && isFormUrlEncoded(getContentType())) {
+                Charset charset = resolveCharset();
+                parseFormBody(new String(body, charset), charset, merged);
+            }
+            Map<String, String[]> built = new LinkedHashMap<>(merged.size());
+            for (Map.Entry<String, List<String>> entry : merged.entrySet()) {
+                built.put(entry.getKey(), entry.getValue().toArray(String[]::new));
+            }
+            cachedParameters = Collections.unmodifiableMap(built);
+            return cachedParameters;
+        }
+
+        private static boolean isFormUrlEncoded(String contentType) {
+            if (contentType == null) {
+                return false;
+            }
+            int semi = contentType.indexOf(';');
+            String mediaType = (semi >= 0 ? contentType.substring(0, semi) : contentType).trim();
+            return FORM_URLENCODED.equalsIgnoreCase(mediaType);
+        }
+
+        private static void parseFormBody(String encoded, Charset charset, Map<String, List<String>> target) {
+            int start = 0;
+            int len = encoded.length();
+            while (start <= len) {
+                int amp = encoded.indexOf('&', start);
+                String pair = amp >= 0 ? encoded.substring(start, amp) : encoded.substring(start);
+                if (!pair.isEmpty()) {
+                    int eq = pair.indexOf('=');
+                    String rawKey = eq >= 0 ? pair.substring(0, eq) : pair;
+                    String rawVal = eq >= 0 ? pair.substring(eq + 1) : "";
+                    String key = decodeFormComponent(rawKey, charset);
+                    String val = decodeFormComponent(rawVal, charset);
+                    if (key != null && val != null) {
+                        target.computeIfAbsent(key, k -> new ArrayList<>()).add(val);
+                    }
+                }
+                if (amp < 0) {
+                    break;
+                }
+                start = amp + 1;
+            }
+        }
+
+        private static String decodeFormComponent(String raw, Charset charset) {
+            try {
+                return URLDecoder.decode(raw, charset);
+            } catch (IllegalArgumentException ex) {
+                return null;
+            }
         }
 
         private Charset resolveCharset() {

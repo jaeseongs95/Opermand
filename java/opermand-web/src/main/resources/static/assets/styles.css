@@ -726,7 +726,8 @@ textarea:disabled {
 }
 
 pre,
-code {
+code,
+.mono {
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
 }
 

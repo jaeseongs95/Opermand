@@ -148,6 +148,15 @@ class PortalReleaseCheckerTest {
                 "https://evil.example/releases/tag/v3.2.0",
                 "https://github.com/attacker/Opermand/releases/tag/v3.2.0",
                 "https://github.com/jaeseongs95/Opermand/releases/../../attacker/repo",
+                "https://github.com/jaeseongs95/Opermand/releases/%2e%2e/%2e%2e/attacker/evil",
+                "https://github.com/jaeseongs95/Opermand/releases/%2E%2E/%2E%2E/attacker/evil",
+                "https://github.com/jaeseongs95/Opermand/releases/tag/v3.2.0%2f..%2f..%2fattacker",
+                "https://github.com/jaeseongs95/Opermand/releases/tag/v3.2.0%5c..",
+                "https://github.com/jaeseongs95/Opermand/releases/tag/..",
+                "https://github.com/jaeseongs95/Opermand/releases/tag/.",
+                "https://github.com/jaeseongs95/Opermand/releases/tag/v3.2.0?redirect=https://evil.example",
+                "https://github.com/jaeseongs95/Opermand/releases/tag/v3.2.0#frag",
+                "https://github.com/jaeseongs95/Opermand/releases/other/path",
                 "https://user@github.com/jaeseongs95/Opermand/releases/tag/v3.2.0",
                 "https://github.com:8443/jaeseongs95/Opermand/releases/tag/v3.2.0"
             )) {
@@ -156,6 +165,10 @@ class PortalReleaseCheckerTest {
                     .as("untrusted release url %s", untrustedUrl)
                     .isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
             }
+            assertThat(PortalReleaseChecker.sanitizeReleaseUrl(ReleaseCheckPort.DEFAULT_RELEASE_URL))
+                .isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
+            assertThat(PortalReleaseChecker.sanitizeReleaseUrl("https://github.com/jaeseongs95/Opermand/releases/tag/v4.5.4"))
+                .isEqualTo("https://github.com/jaeseongs95/Opermand/releases/tag/v4.5.4");
 
             // Default constructor owns an HttpClient closed cleanly via AutoCloseable / DisposableBean
             try (PortalReleaseChecker owned = new PortalReleaseChecker(RestClient.builder(), clock)) {
@@ -330,11 +343,12 @@ class PortalReleaseCheckerTest {
         assertThat(PortalReleaseChecker.sanitizeReleaseUrl("")).isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
         assertThat(PortalReleaseChecker.sanitizeReleaseUrl("   \t\n ")).isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
 
-        // Exact repository releases root URL and a path normalizing back to that exact root are accepted.
+        // Exact repository releases root URL is accepted, while dot-dot segments fall back to DEFAULT_RELEASE_URL.
         assertThat(PortalReleaseChecker.sanitizeReleaseUrl(ReleaseCheckPort.DEFAULT_RELEASE_URL))
             .isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
         String normalizesToRoot = ReleaseCheckPort.DEFAULT_RELEASE_URL + "/tag/..";
-        assertThat(PortalReleaseChecker.sanitizeReleaseUrl(normalizesToRoot)).isEqualTo(normalizesToRoot);
+        assertThat(PortalReleaseChecker.sanitizeReleaseUrl(normalizesToRoot))
+            .isEqualTo(ReleaseCheckPort.DEFAULT_RELEASE_URL);
 
         // Valid tag release URL under the repository prefix is preserved verbatim.
         String validTagUrl = ReleaseCheckPort.DEFAULT_RELEASE_URL + "/tag/v4.5.3";

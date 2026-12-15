@@ -479,10 +479,12 @@ export function mountStepUpPrompt(feedbackSlot, {
   const cancelBtn = makeCancelBtn();
 
   const extraButtons = Array.isArray(lockButtons) ? lockButtons.filter(Boolean) : [];
+  let verifyInFlight = false;
   const runVerify = () => void (async () => {
-    if (verifyBtn.disabled || extraButtons.some(btn => btn.disabled)) {
+    if (verifyInFlight || verifyBtn.disabled) {
       return;
     }
+    verifyInFlight = true;
     const prevDisabled = extraButtons.map(btn => btn.disabled);
     for (const btn of extraButtons) {
       btn.disabled = true;
@@ -561,6 +563,7 @@ export function mountStepUpPrompt(feedbackSlot, {
         }
       });
     } finally {
+      verifyInFlight = false;
       if (cancelBtn && cancelBtn.isConnected) {
         cancelBtn.disabled = false;
       }
@@ -738,9 +741,24 @@ export function createReadinessPoller({
             }
           }
           stop();
+          const onlineSeq = pollSeq;
           feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, onlineMessage));
           showToast(onlineMessage, ALERT_TONE.SUCCESS);
-          await onOnline?.();
+          try {
+            await onOnline?.();
+          } catch (onlineErr) {
+            if (onlineSeq !== pollSeq || !root.isConnected || isStale()) return;
+            const errMsg = onlineErr?.message || String(onlineErr);
+            if (typeof onError === 'function') {
+              onError(errMsg);
+            } else {
+              feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, errMsg));
+              showToast(errMsg, ALERT_TONE.ERROR, 4500);
+            }
+            onPollError?.(onlineErr);
+            console.warn?.('Readiness onOnline handler failed:', onlineErr);
+          }
+          return;
         }
       } catch (err) {
         if (mySeq === pollSeq) {

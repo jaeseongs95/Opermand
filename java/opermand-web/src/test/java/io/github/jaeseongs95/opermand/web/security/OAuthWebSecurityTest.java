@@ -187,7 +187,7 @@ class OAuthWebSecurityTest {
         runChain(enabledChain, dcrEnabledReq, dcrEnabledRes);
         assertThat(dcrEnabledRes.getStatus()).isEqualTo(200);
 
-        // Cross-origin POST to /oauth/token is rejected, while GET/HEAD/OPTIONS with Origin is permitted
+        // Cross-origin POST to /oauth/token is rejected (including multiple or blank Origin headers), while GET/HEAD/OPTIONS with Origin is permitted
         MockHttpServletRequest postWithOrigin = new MockHttpServletRequest("POST", "/oauth/token");
         postWithOrigin.setServletPath("/oauth/token");
         postWithOrigin.addHeader("Host", "mcp.example");
@@ -195,6 +195,17 @@ class OAuthWebSecurityTest {
         MockHttpServletResponse postOriginRes = new MockHttpServletResponse();
         runChain(enabledChain, postWithOrigin, postOriginRes);
         assertThat(postOriginRes.getStatus()).isEqualTo(403);
+        assertThat(postOriginRes.getContentAsString()).contains("ORIGIN_REJECTED");
+
+        MockHttpServletRequest postWithDualOrigin = new MockHttpServletRequest("POST", "/oauth/token");
+        postWithDualOrigin.setServletPath("/oauth/token");
+        postWithDualOrigin.addHeader("Host", "mcp.example");
+        postWithDualOrigin.addHeader("Origin", "https://admin.example");
+        postWithDualOrigin.addHeader("Origin", "https://evil.example");
+        MockHttpServletResponse dualOriginRes = new MockHttpServletResponse();
+        runChain(enabledChain, postWithDualOrigin, dualOriginRes);
+        assertThat(dualOriginRes.getStatus()).isEqualTo(403);
+        assertThat(dualOriginRes.getContentAsString()).contains("ORIGIN_REJECTED");
 
         for (String readMethod : List.of("GET", "HEAD", "OPTIONS")) {
             MockHttpServletRequest readWithOrigin = new MockHttpServletRequest(readMethod, "/.well-known/jwks.json");

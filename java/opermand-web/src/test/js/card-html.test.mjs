@@ -108,6 +108,7 @@ function harness() {
     btoa: globalThis.btoa,
     URL,
     URLSearchParams,
+    TextEncoder,
     setTimeout: () => 1,
     clearTimeout: () => {},
     setInterval: fn => {
@@ -365,10 +366,10 @@ test('card.html resists Object.prototype keys for state and kind without throwin
   assert.ok(dds.includes('constructor'));
 });
 
-test('card.html resets job-scoped tickets and output buffer when switching to another job', async () => {
+test('card.html resets job-scoped tickets, output buffer, and message banner when switching jobs or transfers', async () => {
   const { onMessage, parentWin, parentMessages, elements } = harness();
 
-  // Receive Job A with decisionTicket and outputTicket, then read its output
+  // Receive Job A with decisionTicket and outputTicket, then read its output (including multi-byte UTF-8)
   onMessage({
     source: parentWin,
     data: {
@@ -388,41 +389,205 @@ test('card.html resets job-scoped tickets and output buffer when switching to an
   });
   const readOutBtn = elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Read Output')[0];
   assert.ok(readOutBtn);
-  const readPromise = readOutBtn.trigger('click');
+  readOutBtn.trigger('click');
   await new Promise(r => setTimeout(r, 10));
   const outCall = parentMessages.find(m => m.msg?.params?.name === 'ui-read-command-output');
   assert.ok(outCall);
+  const sampleOut = 'SECRET_JOB_A_OUT_한글';
   onMessage({
     source: parentWin,
     data: {
       jsonrpc: '2.0',
       id: outCall.msg.id,
       result: {
-        structuredContent: { eof: true, nextOffset: 16 },
-        _meta: { sshOutput: { text: 'SECRET_JOB_A_OUT' } },
+        structuredContent: { eof: true, nextOffset: 23 },
+        _meta: { sshOutput: { text: sampleOut } },
       },
     },
   });
-  await readPromise;
+  await new Promise(r => setTimeout(r, 20));
   assert.equal(elements.get('output-panel').hidden, false);
+  const jobAPre = elements.get('output-panel').queryAll(n => n.tagName === 'PRE');
+  assert.equal(jobAPre.length, 1, 'Job A output <pre> must actually render before switching');
+  assert.equal(jobAPre[0].textContent, sampleOut);
+  const sectionLabel = elements.get('output-panel').queryAll(n => n.className === 'section-label')[0];
+  assert.match(sectionLabel.textContent, /23 bytes/, 'UTF-8 byte length must count multi-byte characters accurately');
 
-  // Switch to Job B without tickets or output
+  // Switch to Job B WITHOUT _meta (must clear Job A tickets and output buffer via isJobSwitch)
   onMessage({
     source: parentWin,
     data: {
       jsonrpc: '2.0',
       method: 'ui/notifications/tool-result',
       params: {
-        structuredContent: { id: 'job-B', kind: 'command', state: 'pending', target: 'alpha' },
-        _meta: { sshApproval: {} },
+        structuredContent: {
+          id: 'job-B',
+          kind: 'command',
+          state: 'pending',
+          target: 'alpha',
+          result: { structuredContent: { output: { id: 'out-B' } } },
+        },
       },
     },
   });
   const jobBButtons = elements.get('controls').queryAll(n => n.tagName === 'BUTTON');
-  assert.equal(jobBButtons.length, 0, 'Job B must not inherit Job A decision or output buttons');
-  assert.equal(elements.get('output-panel').hidden, true, 'Job B must hide Job A output panel');
+  assert.equal(jobBButtons.length, 0, 'Job B without _meta must not inherit Job A decision or output tickets');
   const leakedPre = elements.get('output-panel').queryAll(n => n.tagName === 'PRE');
-  assert.equal(leakedPre.length, 0, 'Job B must not leak Job A output text');
+  assert.equal(leakedPre.length, 0, 'Job B must not leak Job A output text even when Job B has an output ref');
+
+  // Switch to Job C without output ref -> panel must hide completely
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: { id: 'job-C', kind: 'command', state: 'pending', target: 'alpha' },
+        _meta: { sshApproval: {} },
+      },
+    },
+  });
+  assert.equal(elements.get('output-panel').hidden, true, 'Job C must hide output panel');
+  assert.equal(elements.get('output-panel').queryAll(n => n.tagName === 'PRE').length, 0);
+
+  // Transfer mode localizes direction and clears bootstrapTicket when switching transfers without _meta
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 1024,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/a.txt', elevate: false, overwrite: true },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-a' } },
+      },
+    },
+  });
+  const ddsEn = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
+  assert.ok(ddsEn.includes('Upload'), 'Transfer direction must be localized in English');
+  await elements.get('lang-toggle').trigger('click');
+  const ddsKo = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
+  assert.ok(ddsKo.includes('업로드'), 'Transfer direction must be localized in Korean');
+});
+
+test('card.html isolates stale async poll errors, stale output reads, download banners, and ABA poll responses across job switches', async () => {
+  // 1. Job A delayed poll error must not stop Job B polling or pollute Job B banner
+  const h1 = harness();
+  h1.onMessage({
+    source: h1.parentWin,
+    data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: { id: 'job-A', kind: 'command', state: 'running', target: 'alpha' }, _meta: { sshApproval: {} } } },
+  });
+  const tickA = [...h1.intervals.values()][0];
+  const tickAPromise = tickA();
+  const pollCallA = h1.parentMessages.find(m => m.msg?.params?.name === 'show-approval' && m.msg?.params?.arguments?.id === 'job-A');
+  assert.ok(pollCallA);
+
+  h1.onMessage({
+    source: h1.parentWin,
+    data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: { id: 'job-B', kind: 'command', state: 'running', target: 'alpha' }, _meta: { sshApproval: {} } } },
+  });
+  assert.equal(h1.intervals.size, 1);
+
+  h1.onMessage({ source: h1.parentWin, data: { jsonrpc: '2.0', id: pollCallA.msg.id, error: { message: 'job-A ticket expired' } } });
+  await tickAPromise;
+  assert.equal(h1.intervals.size, 1, 'Job A delayed poll error must not stop Job B polling');
+  assert.equal(h1.elements.get('message').hidden, true, 'Job A poll error must not pollute Job B banner');
+
+  // 2. Job A delayed output read must not leak into Job B output panel
+  const h2 = harness();
+  h2.onMessage({
+    source: h2.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: { id: 'job-A', kind: 'command', state: 'completed', target: 'alpha', result: { structuredContent: { output: { id: 'out-A' } } } },
+        _meta: { sshApproval: { outputTicket: 'tk-A' } },
+      },
+    },
+  });
+  const readBtn = h2.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Read Output')[0];
+  readBtn.trigger('click');
+  await new Promise(r => setTimeout(r, 10));
+  const outReqA = h2.parentMessages.find(m => m.msg?.params?.name === 'ui-read-command-output');
+  assert.ok(outReqA);
+
+  h2.onMessage({
+    source: h2.parentWin,
+    data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: { id: 'job-B', kind: 'command', state: 'pending', target: 'alpha' }, _meta: { sshApproval: {} } } },
+  });
+  h2.onMessage({
+    source: h2.parentWin,
+    data: { jsonrpc: '2.0', id: outReqA.msg.id, result: { structuredContent: { eof: true, nextOffset: 16 }, _meta: { sshOutput: { text: 'SECRET_JOB_A_OUT' } } } },
+  });
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(h2.elements.get('output-panel').hidden, true);
+  assert.equal(h2.elements.get('output-panel').queryAll(n => n.tagName === 'PRE').length, 0);
+
+  // 3. Job A download URL banner must clear on Job B switch
+  const h3 = harness();
+  h3.onMessage({
+    source: h3.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: { structuredContent: { id: 'job-dl', kind: 'download', state: 'completed', target: 'alpha' }, _meta: { sshApproval: { downloadTicket: 'dl-1' } } },
+    },
+  });
+  const dlBtn = h3.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Prepare Download')[0];
+  dlBtn.trigger('click');
+  await new Promise(r => setTimeout(r, 10));
+  const dlReq = h3.parentMessages.find(m => m.msg?.params?.name === 'ui-download-link');
+  h3.onMessage({ source: h3.parentWin, data: { jsonrpc: '2.0', id: dlReq.msg.id, result: { _meta: { sshApproval: { downloadUrl: 'https://admin.example/downloads/secret' } } } } });
+  await new Promise(r => setTimeout(r, 10));
+  const openReq = h3.parentMessages.find(m => m.msg?.method === 'ui/open-link');
+  h3.onMessage({ source: h3.parentWin, data: { jsonrpc: '2.0', id: openReq.msg.id, result: {} } });
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(h3.elements.get('message').hidden, false);
+  assert.match(h3.elements.get('message').textContent, /secret/);
+
+  h3.onMessage({
+    source: h3.parentWin,
+    data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: { id: 'job-next', kind: 'command', state: 'pending', target: 'alpha' }, _meta: { sshApproval: {} } } },
+  });
+  assert.equal(h3.elements.get('message').hidden, true, 'Switching jobs must clear prior download URL banner');
+  assert.equal(h3.elements.get('message').textContent, '');
+
+  // 4. ABA job switch (A -> B -> A terminating) must ignore stale pending poll response from first A
+  const h4 = harness();
+  h4.onMessage({
+    source: h4.parentWin,
+    data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: { id: 'job-A', kind: 'command', state: 'pending', target: 'alpha' }, _meta: { sshApproval: { decisionTicket: 'old-tk' } } } },
+  });
+  const firstTickA = [...h4.intervals.values()][0];
+  const firstTickPromise = firstTickA();
+  const firstPollA = h4.parentMessages.find(m => m.msg?.params?.name === 'show-approval');
+  assert.ok(firstPollA);
+
+  h4.onMessage({
+    source: h4.parentWin,
+    data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: { id: 'job-B', kind: 'command', state: 'completed', target: 'alpha' }, _meta: { sshApproval: {} } } },
+  });
+  h4.onMessage({
+    source: h4.parentWin,
+    data: { jsonrpc: '2.0', method: 'ui/notifications/tool-result', params: { structuredContent: { id: 'job-A', kind: 'command', state: 'terminating', target: 'alpha' }, _meta: { sshApproval: {} } } },
+  });
+  assert.equal(h4.elements.get('status').getAttribute('data-state'), 'terminating');
+
+  h4.onMessage({
+    source: h4.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      id: firstPollA.msg.id,
+      result: { structuredContent: { id: 'job-A', kind: 'command', state: 'pending', target: 'alpha' }, _meta: { sshApproval: { decisionTicket: 'stale-tk' } } },
+    },
+  });
+  await firstTickPromise;
+  assert.equal(h4.elements.get('status').getAttribute('data-state'), 'terminating', 'Stale ABA poll response must not revert terminating back to pending');
+  assert.equal(h4.elements.get('controls').queryAll(n => n.tagName === 'BUTTON').length, 0);
 });
 
 test('card.html keeps live progress bar visible and updated across multi-chunk uploads', async () => {

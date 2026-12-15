@@ -15,6 +15,7 @@ import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
 
@@ -671,6 +672,49 @@ class SecurityUnitsTest {
         assertThat(CardTicketScope.fromWireValue("")).isEmpty();
         assertThat(CardTicketScope.fromWireValue("approval")).isEmpty();
         assertThat(CardTicketScope.fromWireValue("TRANSFER")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("AdminRequestPolicy rejects multiple, comma-delimited, whitespace-containing, or blank Origin headers fail-closed")
+    void adminRequestPolicyRejectsMultipleOrAmbiguousOriginHeaders() {
+        WebSecuritySettings settings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN, null, SecretValue.of("admin-secret-token-012345"), "https://127.0.0.1",
+            "", "", null, "", null, "", "", false
+        );
+        AdminRequestPolicy policy = new AdminRequestPolicy(settings);
+
+        MockHttpServletRequest singleAllowed = new MockHttpServletRequest("POST", "/api/test");
+        singleAllowed.addHeader(HttpHeaders.ORIGIN, "https://127.0.0.1");
+        assertThat(policy.hasMatchingRequiredOrigin(singleAllowed)).isTrue();
+        assertThat(policy.isOptionalOriginAllowed(singleAllowed)).isTrue();
+
+        MockHttpServletRequest absentOrigin = new MockHttpServletRequest("GET", "/api/test");
+        assertThat(policy.hasMatchingRequiredOrigin(absentOrigin)).isFalse();
+        assertThat(policy.isOptionalOriginAllowed(absentOrigin)).isTrue();
+
+        MockHttpServletRequest dualOrigin = new MockHttpServletRequest("POST", "/api/test");
+        dualOrigin.addHeader(HttpHeaders.ORIGIN, "https://127.0.0.1");
+        dualOrigin.addHeader(HttpHeaders.ORIGIN, "https://evil.example");
+        assertThat(policy.hasMatchingRequiredOrigin(dualOrigin)).isFalse();
+        assertThat(policy.isOptionalOriginAllowed(dualOrigin)).isFalse();
+
+        MockHttpServletRequest duplicateSameOrigin = new MockHttpServletRequest("POST", "/api/test");
+        duplicateSameOrigin.addHeader(HttpHeaders.ORIGIN, "https://127.0.0.1");
+        duplicateSameOrigin.addHeader(HttpHeaders.ORIGIN, "https://127.0.0.1");
+        assertThat(policy.hasMatchingRequiredOrigin(duplicateSameOrigin)).isFalse();
+        assertThat(policy.isOptionalOriginAllowed(duplicateSameOrigin)).isFalse();
+
+        for (String ambiguous : List.of(
+            "https://127.0.0.1, https://evil.example",
+            "https://127.0.0.1 https://evil.example",
+            "   ",
+            ""
+        )) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/test");
+            req.addHeader(HttpHeaders.ORIGIN, ambiguous);
+            assertThat(policy.hasMatchingRequiredOrigin(req)).as("required origin: %s", ambiguous).isFalse();
+            assertThat(policy.isOptionalOriginAllowed(req)).as("optional origin: %s", ambiguous).isFalse();
+        }
     }
 
     private static final class MutableClock extends Clock {

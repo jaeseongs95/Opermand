@@ -10,6 +10,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.Objects;
 
@@ -26,6 +27,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -53,7 +56,10 @@ public final class OAuthTokenController {
     private static final String PARAM_CLIENT_ID = "client_id";
     private static final String PARAM_CLIENT_SECRET = "client_secret";
     private static final int MAX_DCR_BODY_BYTES = 65_536;
-    private static final JsonMapper JSON_MAPPER = JsonMapper.shared();
+    private static final JsonMapper JSON_MAPPER = JsonMapper.shared().rebuild()
+        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+        .build();
 
     private final OAuthTokenService tokenService;
     private final WebSecuritySettings securitySettings;
@@ -112,7 +118,7 @@ public final class OAuthTokenController {
         if (retryAfter > 0) {
             return rateLimitedResponse(retryAfter);
         }
-        if (hasQueryString(request)) {
+        if (hasQueryString(request) || hasDuplicateParam(form)) {
             return errorResponse(OAuthProtocolError.INVALID_REQUEST);
         }
 
@@ -162,7 +168,7 @@ public final class OAuthTokenController {
         if (retryAfter > 0) {
             return rateLimitedResponse(retryAfter);
         }
-        if (hasQueryString(request)) {
+        if (hasQueryString(request) || hasDuplicateParam(form)) {
             return errorResponse(OAuthProtocolError.INVALID_REQUEST);
         }
 
@@ -349,6 +355,18 @@ public final class OAuthTokenController {
             .body(new OAuthErrorBody(error.wire(), errorDescription));
     }
 
+    private static boolean hasDuplicateParam(MultiValueMap<String, String> form) {
+        if (form == null || form.isEmpty()) {
+            return false;
+        }
+        for (List<String> values : form.values()) {
+            if (values != null && values.size() > 1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static String firstParam(MultiValueMap<String, String> form, String name) {
         return form == null ? null : form.getFirst(name);
     }
@@ -357,7 +375,20 @@ public final class OAuthTokenController {
     }
 
     private static ClientCreds extractClientCreds(HttpServletRequest request, String formClientId, String formClientSecret) {
-        String authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
+        Enumeration<String> authHeaders = request.getHeaders(HttpHeaders.AUTHORIZATION);
+        String authHeader = null;
+        if (authHeaders != null) {
+            int count = 0;
+            while (authHeaders.hasMoreElements()) {
+                authHeader = authHeaders.nextElement();
+                count++;
+                if (count > 1) {
+                    return null;
+                }
+            }
+        } else {
+            authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
+        }
         boolean hasBasic = authHeader != null && authHeader.regionMatches(true, 0, "Basic ", 0, 6);
         boolean hasFormSecret = formClientSecret != null && !formClientSecret.isBlank();
         if (hasBasic && hasFormSecret) {

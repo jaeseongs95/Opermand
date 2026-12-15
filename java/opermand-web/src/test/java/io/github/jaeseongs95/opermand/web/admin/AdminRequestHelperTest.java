@@ -667,6 +667,67 @@ class AdminRequestHelperTest {
             .isInstanceOf(AdminApiException.class);
     }
 
+    @Test
+    @DisplayName("exactInt and exactLong accept exact integral bounds and reject overflow, floats, NaN/Infinity, and non-numeric nodes")
+    void exactIntAndExactLongEnforceStrictIntegralBounds() {
+        assertThat(AdminRequestHelper.exactInt(null)).isEmpty();
+        assertThat(AdminRequestHelper.exactLong(null)).isEmpty();
+
+        assertThat(AdminRequestHelper.exactInt(mapper.readTree("0"))).hasValue(0);
+        assertThat(AdminRequestHelper.exactInt(mapper.readTree(String.valueOf(Integer.MIN_VALUE)))).hasValue(Integer.MIN_VALUE);
+        assertThat(AdminRequestHelper.exactInt(mapper.readTree(String.valueOf(Integer.MAX_VALUE)))).hasValue(Integer.MAX_VALUE);
+
+        assertThat(AdminRequestHelper.exactLong(mapper.readTree("0"))).hasValue(0L);
+        assertThat(AdminRequestHelper.exactLong(mapper.readTree(String.valueOf(Long.MIN_VALUE)))).hasValue(Long.MIN_VALUE);
+        assertThat(AdminRequestHelper.exactLong(mapper.readTree(String.valueOf(Long.MAX_VALUE)))).hasValue(Long.MAX_VALUE);
+
+        for (String outOfIntRange : List.of(
+            "2147483648",
+            "-2147483649",
+            "4294967297",
+            "9223372036854775807",
+            "18446744073709551617",
+            "-18446744073709551617",
+            "1.0",
+            "1.5",
+            "1e2",
+            "1e30",
+            "\"1\"",
+            "true",
+            "null",
+            "{}",
+            "[]"
+        )) {
+            assertThat(AdminRequestHelper.exactInt(mapper.readTree(outOfIntRange)))
+                .as("exactInt should reject %s", outOfIntRange)
+                .isEmpty();
+        }
+        assertThat(AdminRequestHelper.exactInt(mapper.valueToTree(Double.NaN))).isEmpty();
+        assertThat(AdminRequestHelper.exactInt(mapper.valueToTree(Double.POSITIVE_INFINITY))).isEmpty();
+
+        for (String outOfLongRange : List.of(
+            "9223372036854775808",
+            "-9223372036854775809",
+            "18446744073709551617",
+            "-18446744073709551617",
+            "1.0",
+            "1.5",
+            "1e2",
+            "1e30",
+            "\"1\"",
+            "false",
+            "null",
+            "{}",
+            "[]"
+        )) {
+            assertThat(AdminRequestHelper.exactLong(mapper.readTree(outOfLongRange)))
+                .as("exactLong should reject %s", outOfLongRange)
+                .isEmpty();
+        }
+        assertThat(AdminRequestHelper.exactLong(mapper.valueToTree(Double.NaN))).isEmpty();
+        assertThat(AdminRequestHelper.exactLong(mapper.valueToTree(Double.NEGATIVE_INFINITY))).isEmpty();
+    }
+
     private AdminRequestHelper defaultHelper(List<Target> targets, TargetSource source) {
         return helperWith(targets, source, new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, digester, clock), new BrowserSessionAdapter(clock));
     }

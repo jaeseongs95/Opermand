@@ -14,9 +14,13 @@ import {
   formatOpKind,
   formatOpState,
   getFormatLocale,
+  getLang,
+  getLangPreference,
   getThemePreference,
+  setLangPreference,
   setThemePreference,
   t,
+  UI_LOCALE,
 } from '../../main/resources/static/assets/i18n.js';
 
 function placeholders(str) {
@@ -64,6 +68,9 @@ test('t() resists Object.prototype lookup tricks', () => {
   assert.equal(t('__proto__', {}, 'en'), '__proto__');
   assert.equal(t('constructor', {}, 'en'), 'constructor');
   assert.equal(t('toString', {}, 'ko'), 'toString');
+  assert.equal(t('toString', {}, '__proto__'), 'toString');
+  assert.equal(t('length', {}, 'toString'), 'length');
+  assert.equal(t('name', {}, 'constructor'), 'name');
   assert.equal(t('connectedMode', Object.create({ mode: 'polluted' }), 'en'), 'Connected ({mode})');
 });
 
@@ -107,4 +114,30 @@ test('theme storage helpers handle SecurityError safely and use THEME_STORAGE_KE
   assert.equal(getThemePreference(mem), UI_THEME.DARK);
   setThemePreference('invalid', mem);
   assert.equal(getThemePreference(mem), UI_THEME.SYSTEM);
+});
+
+test('storage helpers survive globalThis.localStorage getter throwing SecurityError', () => {
+  const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    get() {
+      const err = new Error('Storage access denied');
+      err.name = 'SecurityError';
+      throw err;
+    },
+  });
+  try {
+    assert.equal(getLangPreference(), UI_LOCALE.AUTO);
+    assert.equal(getThemePreference(), UI_THEME.SYSTEM);
+    assert.ok(getLang() === UI_LOCALE.EN || getLang() === UI_LOCALE.KO);
+    assert.doesNotThrow(() => setLangPreference(UI_LOCALE.KO));
+    assert.doesNotThrow(() => setThemePreference(UI_THEME.DARK));
+    assert.ok(t('appTitle').length > 0);
+  } finally {
+    if (prevDesc) {
+      Object.defineProperty(globalThis, 'localStorage', prevDesc);
+    } else {
+      delete globalThis.localStorage;
+    }
+  }
 });
