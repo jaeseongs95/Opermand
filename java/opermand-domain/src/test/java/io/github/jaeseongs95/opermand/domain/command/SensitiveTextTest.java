@@ -781,12 +781,25 @@ class SensitiveTextTest {
             "cat ~+/../secret.txt",
             "cat ~-/../secret.txt",
             "cat ~root/../../etc/hosts",
-            "cat ~alice/sub/../../bob/dump.txt"
+            "cat ~alice/sub/../../bob/dump.txt",
+            "cat $HOME/../bob/dump.txt",
+            "cat ${HOME}/../bob/dump.txt",
+            "cat $PWD/../bob/dump.txt",
+            "cat %USERPROFILE%/../bob/dump.txt",
+            "cat %USERPROFILE%/sub/../../bob/dump.txt",
+            "cat $env:USERPROFILE/../bob/dump.txt",
+            "cat !USERPROFILE!/../bob/dump.txt",
+            "cat */../bob/dump.txt",
+            "cat {a,b}/../bob/dump.txt",
+            "cat $(pwd)/../bob/dump.txt",
+            "cat `pwd`/../bob/dump.txt"
         )) {
             assertThat(new SensitiveText(traversal).isSensitive()).as(traversal).isTrue();
         }
         assertThat(new SensitiveText("cat ~alice/notes.txt").isSensitive()).isFalse();
         assertThat(new SensitiveText("cat ~alice/sub/../notes.txt").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat $HOME/sub/../readme.txt").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat %USERPROFILE%/sub/../notes.txt").isSensitive()).isFalse();
 
         for (String wildcardOption : List.of(
             "id_rs?",

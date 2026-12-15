@@ -2,9 +2,12 @@ package io.github.jaeseongs95.opermand.domain.classify;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import io.github.jaeseongs95.opermand.domain.text.CommandText;
+import java.time.Duration;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 class ClassifierBoundaryUnitTest {
 
@@ -167,10 +170,34 @@ class ClassifierBoundaryUnitTest {
 
         // NestedCommands: arithmetic $((1+2)) skipped, find -exec at end with no arg, find -exec without ; or +, find -exec with +
         assertThat(nested.of("echo $((1+2))", false, Dialect.POSIX)).isEmpty();
+        assertThat(nested.of("echo $((1 + $(id)))", false, Dialect.POSIX)).containsExactly("id");
+        assertThat(nested.of("echo $(echo $(id)) $(whoami)", false, Dialect.POSIX)).containsExactly("echo $(id)", "whoami");
+        assertThat(nested.of("echo $(unclosed $(echo a) $(echo b)", false, Dialect.POSIX)).containsExactly("echo a", "echo b");
+        assertThat(nested.of("diff <(cat a) >(tee b)", false, Dialect.POSIX)).containsExactly("cat a", "tee b");
+        assertThat(nested.of("echo $(a (b) c) $() (plain)", false, Dialect.POSIX)).containsExactly("a (b) c");
+        assertThat(nested.of("(echo $(id))", false, Dialect.POSIX)).containsExactly("id");
+        assertThat(nested.of("$(echo a)".repeat(20), false, Dialect.POSIX)).hasSize(20);
         assertThat(nested.of("find . -exec", false, Dialect.POSIX)).isEmpty();
         assertThat(nested.of("find . -exec echo hi", false, Dialect.POSIX)).containsExactly("echo hi");
         assertThat(nested.of("find . -exec echo hi +", false, Dialect.POSIX)).containsExactly("echo hi");
         assertThat(nested.of("custom -c sh -c 'echo hi'", false, Dialect.POSIX)).isEmpty();
         assertThat(nested.of("custom -x sh -c 'echo hi'", false, Dialect.POSIX)).contains("echo hi");
+    }
+
+    @Test
+    @Timeout(5)
+    @DisplayName("NestedCommands and VendorCommandClassifier handle 32 KiB repeated unclosed substitutions in linear time")
+    void repeatedUnclosedSubstitutionsStayLinearTime() {
+        String maxUnclosed = "$(".repeat(CommandText.MAX_BYTES / 2);
+        String withBackslash = "\\$(" + "$(".repeat((CommandText.MAX_BYTES / 2) - 2);
+        String trailingClosed = "$(".repeat(1000) + "id)";
+        VendorCommandClassifier classifier = new VendorCommandClassifier();
+
+        long start = System.nanoTime();
+        assertThat(nested.of(maxUnclosed, false, Dialect.POSIX)).isEmpty();
+        assertThat(classifier.classify(new CommandText(maxUnclosed)).commandClass()).isEqualTo(CommandClass.DESTRUCTIVE);
+        assertThat(classifier.classify(new CommandText(withBackslash)).commandClass()).isEqualTo(CommandClass.DESTRUCTIVE);
+        assertThat(nested.of(trailingClosed, false, Dialect.POSIX)).containsExactly("id");
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(1));
     }
 }

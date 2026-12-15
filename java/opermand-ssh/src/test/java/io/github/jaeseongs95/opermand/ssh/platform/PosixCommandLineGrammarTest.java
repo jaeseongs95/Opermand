@@ -660,15 +660,20 @@ class PosixCommandLineGrammarTest {
             reads("sed -- --expression 's/a/b/g' /etc/hosts", "sed"),
             reads("sed --expression='s/a/b/g' --posix /etc/hosts", "sed"),
             reads("sed -l 80 -n 'p' /etc/hosts", "sed"),
+            reads("sed -l 0 -n 'p' /etc/hosts", "sed"),
             reads("sed -e", "sed"),
-            reads("sed -l /etc/hosts", "sed"),
             reads("sed 'y/abc/xyz/; # comment\n1,5p' /etc/hosts".replace("\n", " ; "), "sed"),
             reads("sed '/[:alpha:][^]]/p' /etc/hosts", "sed"),
             reads("sed '/[[:digit:]]/p' /etc/hosts", "sed"),
             reads("sed '\\#abc#p' /etc/hosts", "sed"),
             reads("awk -- --posix '{print $1}' /etc/hosts", "awk"),
             reads("awk --assign=x=1 -v y=2 -F: '{print $1}' /etc/hosts", "awk"),
-            reads("tar -- --verbose -tf a.tar", "tar"),
+            reads("tar -t -- --verbose a.tar", "tar"),
+            reads("tar --version", "tar"),
+            reads("tar --help", "tar"),
+            reads("tar -tzvf a.tar.gz", "tar"),
+            reads("tar -tjf a.tar.bz2", "tar"),
+            reads("tar -tJf a.tar.xz", "tar"),
             reads("git diff -- --version", "git"),
             reads("git log --format=%H", "git"),
             reads("git --version", "git"),
@@ -1022,7 +1027,6 @@ class PosixCommandLineGrammarTest {
             reads("sh +o errexit -c 'ls'", "sh", "ls"),
             reads("bash -O extglob -c 'ls'", "bash", "ls"),
             reads("tar -t -", "tar"),
-            reads("tar -", "tar"),
             reads("tar tv", "tar"),
             reads("tar tvf a.tar member:1", "tar"),
             reads("tar --list --file a.tar", "tar"),
@@ -1067,6 +1071,19 @@ class PosixCommandLineGrammarTest {
             "bash -O",
             "bash -ec -c 'ls'",
             "tar --list --file attacker.example:a.tar",
+            "tar -",
+            "tar -- --verbose -tf a.tar",
+            "tar -f a.tar",
+            "tar -t -C",
+            "tar -L -c -L --use-compress-program=sh -f a.tar src",
+            "tar -Lcf a.tar src",
+            "tar -Hcf a.tar src",
+            "tar -b -c -f a.tar src",
+            "tar -bcf 20 a.tar src",
+            "tar Lcf a.tar src",
+            "tar Hcf a.tar src",
+            "tar -t -L -f a.tar",
+            "tar -t -H -f a.tar",
             "tar -tfhost:a.tgz",
             "tar Ftf a.tar",
             "tar Ttf a.tar",
@@ -1163,7 +1180,17 @@ class PosixCommandLineGrammarTest {
         for (String dynamicExecSudo : List.of(
             "find . -exec $(echo sudo) id \\;",
             "find . -exec $CMD id \\;",
-            "find . -exec sh -c $(echo 'sudo id') \\;"
+            "find . -exec sh -c $(echo 'sudo id') \\;",
+            "find . $(echo -exec) sudo id \\;",
+            "find . $FLAG sudo id \\;",
+            "find . -exec busybox $CMD \\;",
+            "find . -exec /bin/busybox $CMD \\;",
+            "tar -t --to-command='sudo id' -f a.tar",
+            "tar -t --checkpoint-action=exec='sudo id' -f a.tar",
+            "git -c core.sshCommand='sudo id' status",
+            "rsync --rsh='sudo ssh' /src /dst",
+            "sed -l -f sudo /etc/hosts",
+            "sed -e $(echo '1p') sudo /etc/hosts"
         )) {
             CommandText text = new CommandText(dynamicExecSudo);
             CommandLineAnalysis analysis = grammar.analyze(text);
@@ -1173,11 +1200,21 @@ class PosixCommandLineGrammarTest {
             assertThat(reason).as(dynamicExecSudo).isEqualTo(DecisionReason.SUDO_NOT_ENABLED);
         }
 
-        // sed -l consumes the remainder of the same short-flag token, so -l0e must not set hasExplicitExpression and skip positional script inspection.
-        CommandText sedLFlagOrdering = new CommandText("sed -l0e '1e id' /etc/passwd");
-        CommandLineAnalysis sedAnalysis = grammar.analyze(sedLFlagOrdering);
-        assertThat(sedAnalysis.isComplete()).isFalse();
-        assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(sedLFlagOrdering, sedAnalysis), false, false))
-            .isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        // sed -l rejects non-numeric lengths (inline or next token) and preserves positional script inspection.
+        for (String badSedL : List.of(
+            "sed -l0e '1e id' /etc/passwd",
+            "sed -l /etc/hosts",
+            "sed -l -i 's/a/b/' /etc/hosts",
+            "sed -l '' 'p' /etc/hosts"
+        )) {
+            CommandText sedLine = new CommandText(badSedL);
+            CommandLineAnalysis sedAnalysis = grammar.analyze(sedLine);
+            assertThat(sedAnalysis.isComplete()).as(badSedL).isFalse();
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(sedLine, sedAnalysis), false, false))
+                .as(badSedL)
+                .isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        }
+        assertThat(grammar.analyze(new CommandText("tar -tf sudo.tar")).usesSudo()).isFalse();
+        assertThat(grammar.analyze(new CommandText("find . -name sudo")).usesSudo()).isFalse();
     }
 }

@@ -136,10 +136,14 @@ class PythonSourceReceiverTest {
     }
 
     @Test
-    @DisplayName("작업 폴더 거절: 상대 경로·빈 값·줄바꿈·제어 문자·513바이트. 512바이트 절대 경로는 받는다")
+    @DisplayName("작업 폴더 거절: 상대 경로·빈 값·줄바꿈·제어 문자·숨겨진 유니코드(BiDi/ZWSP/필러)·513바이트. 512바이트 절대 경로는 받는다")
     void posixDirectoryLimits() {
         SourceText source = new SourceText("pass\n");
-        for (String bad : List.of("relative", "", "x/y", "/x\ny", "/x\ry", "/x\u0001y", "/x\0y", "/" + "a".repeat(512), "/\uD800")) {
+        for (String bad : List.of(
+            "relative", "", "x/y", "/x\ny", "/x\ry", "/x\u0001y", "/x\0y", "/" + "a".repeat(512), "/\uD800",
+            "/tmp/\u202Eevil", "/tmp/\u2066evil", "/tmp/\u200Bevil", "/tmp/\u3164evil",
+            "/tmp/\u034Fevil", "/tmp/\uFFA0evil", "/tmp/\u0085evil", "/tmp/" + new String(Character.toChars(0xE0001))
+        )) {
             assertRefused(() -> receiver.prepareLinux(source, SourceArguments.none(), bad, false));
         }
         String longest = "/" + "a".repeat(511);

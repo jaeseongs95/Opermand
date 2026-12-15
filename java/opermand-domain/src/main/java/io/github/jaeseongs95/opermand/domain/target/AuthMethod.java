@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.domain.target;
 
+import java.util.Locale;
 import java.util.Optional;
 
 /** How a connection profile proves itself to the target (vendor profile schema, config/schema.js:2): by the SSH agent, a key, a password, or the system keychain. */
@@ -31,5 +32,17 @@ public enum AuthMethod {
             }
         }
         return Optional.empty();
+    }
+
+    /** Parses a wire value after trimming surrounding whitespace and folding ASCII case, or empty when unrecognized. */
+    public static Optional<AuthMethod> fromWireIgnoreCase(String raw) {
+        if (raw == null) {
+            return Optional.empty();
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty()) {
+            return Optional.empty();
+        }
+        return fromWire(trimmed.toLowerCase(Locale.ROOT));
     }
 }

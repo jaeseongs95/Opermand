@@ -14,22 +14,25 @@ import java.util.Set;
  */
 final class SharedCommandUtilityRules {
 
-    private static final Set<String> TAR_UNSAFE_FLAGS = Set.of(
-        "--to-command", "--checkpoint-action", "--use-compress-program", "--rsh-command",
-        "--new-volume-script", "--info-script", "--files-from",
-        "--extract", "--get", "--create", "--append", "--update", "--catenate", "--concatenate", "--delete",
-        "-I", "-F", "-T", "-x", "-c", "-r", "-u", "-A", "-W"
-    );
     private static final Set<String> TAR_SAFE_LONG_FLAGS = Set.of(
         "--list", "--verbose", "--gzip", "--bzip2", "--xz", "--zstd", "--file", "--directory",
         "--numeric-owner", "--utc", "--full-time", "--force-local", "--version", "--help"
     );
     private static final Set<String> TAR_SAFE_LONG_VALUE_PREFIXES = Set.of("--file=", "--directory=");
-    private static final Set<Character> TAR_VALUE_SHORT_FLAGS = Set.of('C', 'b', 'g', 'H', 'K', 'L', 'N', 'V', 'X');
+    private static final Set<Character> TAR_SAFE_BOOLEAN_SHORT_FLAGS = Set.of('v', 'z', 'j', 'J');
 
     private enum TarArgKind {
         ARCHIVE,
         VALUE
+    }
+
+    private static final class TarScanState {
+        boolean explicitReadOnly;
+        boolean forceLocal;
+        boolean sawRemoteColonSpec;
+        boolean optionsEnded;
+        boolean sawOldCluster;
+        final Deque<TarArgKind> pendingArgs = new ArrayDeque<>();
     }
 
     private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o", "--compress-program");
@@ -99,109 +102,107 @@ final class SharedCommandUtilityRules {
     }
 
     boolean isUnsafeTarArgs(List<String> args, boolean allowWindowsDrive) {
-        boolean forceLocal = false;
-        boolean sawRemoteColonSpec = false;
-        boolean optionsEnded = false;
-        boolean sawOldCluster = false;
-        Deque<TarArgKind> pendingArgs = new ArrayDeque<>();
-
+        if (args.isEmpty()) {
+            return false;
+        }
+        TarScanState state = new TarScanState();
         for (int i = 0; i < args.size(); i++) {
-            String arg = args.get(i);
-            if (!pendingArgs.isEmpty()) {
-                TarArgKind expected = pendingArgs.pollFirst();
-                if (expected == TarArgKind.ARCHIVE && hasRemoteColonSpec(arg, allowWindowsDrive)) {
-                    sawRemoteColonSpec = true;
-                }
-                continue;
-            }
-            if (!optionsEnded && "--".equals(arg)) {
-                optionsEnded = true;
-                continue;
-            }
-            if (!optionsEnded && arg.startsWith("-") && arg.length() > 1) {
-                if (arg.startsWith("--")) {
-                    if (matchesPosixFlag(arg, TAR_UNSAFE_FLAGS) || !isAllowedLongFlag(arg, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_VALUE_PREFIXES)) {
-                        return true;
-                    }
-                    if ("--force-local".equals(arg)) {
-                        forceLocal = true;
-                    } else if ("--file".equals(arg)) {
-                        pendingArgs.addLast(TarArgKind.ARCHIVE);
-                    } else if ("--directory".equals(arg)) {
-                        pendingArgs.addLast(TarArgKind.VALUE);
-                    } else if (arg.startsWith("--file=") && hasRemoteColonSpec(arg.substring("--file=".length()), allowWindowsDrive)) {
-                        sawRemoteColonSpec = true;
-                    }
-                    continue;
-                }
-                TarShortClusterResult cluster = inspectTarShortCluster(arg, allowWindowsDrive, pendingArgs);
-                if (cluster == TarShortClusterResult.UNSAFE) {
-                    return true;
-                }
-                if (cluster == TarShortClusterResult.REMOTE_SPEC) {
-                    sawRemoteColonSpec = true;
-                }
-                continue;
-            }
-            if (i == 0 && !arg.startsWith("-")) {
-                sawOldCluster = true;
-                if (isUnsafeTarOldCluster(arg, pendingArgs)) {
-                    return true;
-                }
-                continue;
-            }
-            if (!sawOldCluster && hasRemoteColonSpec(arg, allowWindowsDrive)) {
-                sawRemoteColonSpec = true;
+            if (isUnsafeTarToken(i, args.get(i), allowWindowsDrive, state)) {
+                return true;
             }
         }
-        return sawRemoteColonSpec && !forceLocal;
+        return !state.explicitReadOnly || !state.pendingArgs.isEmpty() || (state.sawRemoteColonSpec && !state.forceLocal);
     }
 
-    private enum TarShortClusterResult {
-        SAFE,
-        REMOTE_SPEC,
-        UNSAFE
+    private boolean isUnsafeTarToken(int index, String arg, boolean allowWindowsDrive, TarScanState state) {
+        if (!state.pendingArgs.isEmpty()) {
+            consumeTarPendingArg(arg, allowWindowsDrive, state);
+            return false;
+        }
+        if (!state.optionsEnded && "--".equals(arg)) {
+            state.optionsEnded = true;
+            return false;
+        }
+        if (!state.optionsEnded && arg.startsWith("-") && arg.length() > 1) {
+            return arg.startsWith("--")
+                ? isUnsafeTarLongFlag(arg, allowWindowsDrive, state)
+                : isUnsafeTarShortCluster(arg, allowWindowsDrive, state);
+        }
+        if (index == 0 && !arg.startsWith("-")) {
+            state.sawOldCluster = true;
+            return isUnsafeTarOldCluster(arg, state);
+        }
+        if (!state.sawOldCluster && hasRemoteColonSpec(arg, allowWindowsDrive)) {
+            state.sawRemoteColonSpec = true;
+        }
+        return false;
     }
 
-    private static TarShortClusterResult inspectTarShortCluster(String arg, boolean allowWindowsDrive, Deque<TarArgKind> pendingArgs) {
+    private static void consumeTarPendingArg(String arg, boolean allowWindowsDrive, TarScanState state) {
+        TarArgKind expected = state.pendingArgs.pollFirst();
+        if (expected == TarArgKind.ARCHIVE && hasRemoteColonSpec(arg, allowWindowsDrive)) {
+            state.sawRemoteColonSpec = true;
+        }
+    }
+
+    private boolean isUnsafeTarLongFlag(String arg, boolean allowWindowsDrive, TarScanState state) {
+        if (!isAllowedLongFlag(arg, TAR_SAFE_LONG_FLAGS, TAR_SAFE_LONG_VALUE_PREFIXES)) {
+            return true;
+        }
+        if ("--list".equals(arg) || "--version".equals(arg) || "--help".equals(arg)) {
+            state.explicitReadOnly = true;
+        } else if ("--force-local".equals(arg)) {
+            state.forceLocal = true;
+        } else if ("--file".equals(arg)) {
+            state.pendingArgs.addLast(TarArgKind.ARCHIVE);
+        } else if ("--directory".equals(arg)) {
+            state.pendingArgs.addLast(TarArgKind.VALUE);
+        } else if (arg.startsWith("--file=") && hasRemoteColonSpec(arg.substring("--file=".length()), allowWindowsDrive)) {
+            state.sawRemoteColonSpec = true;
+        }
+        return false;
+    }
+
+    private static boolean isUnsafeTarShortCluster(String arg, boolean allowWindowsDrive, TarScanState state) {
         for (int k = 1; k < arg.length(); k++) {
             char ch = arg.charAt(k);
-            if (isUnsafeTarShortFlag(ch)) {
-                return TarShortClusterResult.UNSAFE;
+            if (ch == 't') {
+                state.explicitReadOnly = true;
+                continue;
+            }
+            if (TAR_SAFE_BOOLEAN_SHORT_FLAGS.contains(ch)) {
+                continue;
             }
             if (ch == 'f') {
                 if (k + 1 < arg.length()) {
-                    return hasRemoteColonSpec(arg.substring(k + 1), allowWindowsDrive)
-                        ? TarShortClusterResult.REMOTE_SPEC
-                        : TarShortClusterResult.SAFE;
+                    state.sawRemoteColonSpec |= hasRemoteColonSpec(arg.substring(k + 1), allowWindowsDrive);
+                } else {
+                    state.pendingArgs.addLast(TarArgKind.ARCHIVE);
                 }
-                pendingArgs.addLast(TarArgKind.ARCHIVE);
-                return TarShortClusterResult.SAFE;
+                return false;
             }
-            if (TAR_VALUE_SHORT_FLAGS.contains(ch)) {
+            if (ch == 'C') {
                 if (k + 1 == arg.length()) {
-                    pendingArgs.addLast(TarArgKind.VALUE);
+                    state.pendingArgs.addLast(TarArgKind.VALUE);
                 }
-                return TarShortClusterResult.SAFE;
+                return false;
             }
+            return true;
         }
-        return TarShortClusterResult.SAFE;
+        return false;
     }
 
-    private static boolean isUnsafeTarShortFlag(char ch) {
-        return ch == 'I' || ch == 'F' || ch == 'T' || ch == 'x' || ch == 'c' || ch == 'r' || ch == 'u' || ch == 'A' || ch == 'W';
-    }
-
-    private static boolean isUnsafeTarOldCluster(String cluster, Deque<TarArgKind> pendingArgs) {
+    private static boolean isUnsafeTarOldCluster(String cluster, TarScanState state) {
         for (int k = 0; k < cluster.length(); k++) {
             char ch = cluster.charAt(k);
-            if (isUnsafeTarShortFlag(ch)) {
+            if (ch == 't') {
+                state.explicitReadOnly = true;
+            } else if (ch == 'f') {
+                state.pendingArgs.addLast(TarArgKind.ARCHIVE);
+            } else if (ch == 'C') {
+                state.pendingArgs.addLast(TarArgKind.VALUE);
+            } else if (!TAR_SAFE_BOOLEAN_SHORT_FLAGS.contains(ch)) {
                 return true;
-            }
-            if (ch == 'f') {
-                pendingArgs.addLast(TarArgKind.ARCHIVE);
-            } else if (TAR_VALUE_SHORT_FLAGS.contains(ch)) {
-                pendingArgs.addLast(TarArgKind.VALUE);
             }
         }
         return false;

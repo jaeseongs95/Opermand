@@ -25,10 +25,13 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
                          Toggle automaticUploads, Toggle automaticDownloads, Toggle automaticSudo, Toggle testServer, SourceContract sourceExecutionContract) {
 
     private static final String SUDO = "sudo";
+    private static final List<String> WINDOWS_EXECUTABLE_EXTENSIONS = List.of(".exe", ".com", ".cmd", ".bat", ".ps1");
     /** What splits a command line into the words a denied name is looked for in (command-policy.mjs:98): everything that cannot be part of a program name. */
     private static final Pattern NOT_A_NAME_CHARACTER = Pattern.compile("[^A-Za-z0-9_.+-]+");
     private static final Pattern POSIX_OBFUSCATION = Pattern.compile("['\"\\\\]+");
-    private static final Pattern WINDOWS_OBFUSCATION = Pattern.compile("[`'^\"\\u2018-\\u201e]+");
+    private static final Pattern WINDOWS_ESCAPE = Pattern.compile("[`^]+");
+    private static final Pattern WINDOWS_CONCAT = Pattern.compile("['\"\\u2018-\\u201e]\\s*+(?:\\)\\s*+)*+\\+\\s*+(?:\\(\\s*+)*+['\"\\u2018-\\u201e]");
+    private static final Pattern WINDOWS_QUOTES = Pattern.compile("['\"\\u2018-\\u201e]+");
     private static final Pattern PATH_SEPARATOR = Pattern.compile("[\\\\/]");
 
     public TargetRule {
@@ -73,32 +76,113 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
         if (deniedCommands.isEmpty()) {
             return false;
         }
-        Set<String> words = new HashSet<>();
         if (os == TargetOs.WINDOWS) {
-            String lower = text.toLowerCase(Locale.ROOT);
-            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(lower)));
-            String stripped = WINDOWS_OBFUSCATION.matcher(lower).replaceAll("");
-            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(stripped)));
-            for (String analyzed : analysis.names()) {
-                words.add(analyzed.toLowerCase(Locale.ROOT));
-            }
-            for (String key : deniedCommands.keys()) {
-                String lowerKey = key.toLowerCase(Locale.ROOT);
-                if (words.contains(lowerKey)) {
-                    return true;
-                }
-                String[] segments = PATH_SEPARATOR.split(lowerKey);
-                if (words.contains(segments[segments.length - 1])) {
-                    return true;
-                }
-            }
-            return false;
+            return deniesWindowsWords(analysis, text);
         }
+        Set<String> words = new HashSet<>();
         words.addAll(List.of(NOT_A_NAME_CHARACTER.split(text)));
         String stripped = POSIX_OBFUSCATION.matcher(text).replaceAll("");
         words.addAll(List.of(NOT_A_NAME_CHARACTER.split(stripped)));
         words.addAll(analysis.names());
         return deniedCommands.keys().stream().anyMatch(words::contains);
+    }
+
+    private boolean deniesWindowsWords(CommandLineAnalysis analysis, String text) {
+        String lower = text.toLowerCase(Locale.ROOT);
+        String noEscapes = WINDOWS_ESCAPE.matcher(lower).replaceAll("");
+        String concatJoined = WINDOWS_CONCAT.matcher(noEscapes).replaceAll("");
+        String deobfuscated = WINDOWS_QUOTES.matcher(concatJoined).replaceAll("");
+        Set<String> words = new HashSet<>();
+        words.addAll(List.of(NOT_A_NAME_CHARACTER.split(lower)));
+        words.addAll(List.of(NOT_A_NAME_CHARACTER.split(deobfuscated)));
+        for (String analyzed : analysis.names()) {
+            words.add(analyzed.toLowerCase(Locale.ROOT));
+        }
+        String lowerNormalized = collapsePathSeparators(lower);
+        String deobfuscatedNormalized = collapsePathSeparators(deobfuscated);
+        for (String key : deniedCommands.keys()) {
+            String lowerKey = key.toLowerCase(Locale.ROOT);
+            if (matchesWindowsDeniedKey(lowerKey, words, lowerNormalized, deobfuscatedNormalized)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesWindowsDeniedKey(String lowerKey, Set<String> words, String lowerNormalized, String deobfuscatedNormalized) {
+        String keyStem = stripWindowsExecutableExtension(lowerKey);
+        if (matchesWindowsCandidate(lowerKey, words, lowerNormalized, deobfuscatedNormalized)
+            || (!keyStem.equals(lowerKey) && matchesWindowsCandidate(keyStem, words, lowerNormalized, deobfuscatedNormalized))) {
+            return true;
+        }
+        String[] segments = PATH_SEPARATOR.split(lowerKey);
+        String basename = segments[segments.length - 1];
+        if (basename.equals(lowerKey)) {
+            return false;
+        }
+        String baseStem = stripWindowsExecutableExtension(basename);
+        return matchesWindowsCandidate(basename, words, lowerNormalized, deobfuscatedNormalized)
+            || (!baseStem.equals(basename) && matchesWindowsCandidate(baseStem, words, lowerNormalized, deobfuscatedNormalized));
+    }
+
+    private static boolean matchesWindowsCandidate(String candidate, Set<String> words, String lowerNormalized, String deobfuscatedNormalized) {
+        if (words.contains(candidate)) {
+            return true;
+        }
+        if (candidate.indexOf(' ') >= 0 || candidate.indexOf('\\') >= 0) {
+            return containsAtWordBoundary(lowerNormalized, candidate) || containsAtWordBoundary(deobfuscatedNormalized, candidate);
+        }
+        return false;
+    }
+
+    private static String stripWindowsExecutableExtension(String lower) {
+        for (String ext : WINDOWS_EXECUTABLE_EXTENSIONS) {
+            if (lower.endsWith(ext) && lower.length() > ext.length()) {
+                return lower.substring(0, lower.length() - ext.length());
+            }
+        }
+        return lower;
+    }
+
+    private static String collapsePathSeparators(String text) {
+        StringBuilder out = new StringBuilder(text.length());
+        boolean prevSep = false;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '/' || c == '\\') {
+                if (!prevSep) {
+                    out.append('\\');
+                    prevSep = true;
+                }
+            } else {
+                out.append(c);
+                prevSep = false;
+            }
+        }
+        return out.toString();
+    }
+
+    private static boolean containsAtWordBoundary(String haystack, String needle) {
+        int from = 0;
+        int needleLen = needle.length();
+        int hayLen = haystack.length();
+        while (from <= hayLen - needleLen) {
+            int pos = haystack.indexOf(needle, from);
+            if (pos < 0) {
+                return false;
+            }
+            boolean leftOk = pos == 0 || !isLowerNameCharacter(haystack.charAt(pos - 1));
+            boolean rightOk = pos + needleLen == hayLen || !isLowerNameCharacter(haystack.charAt(pos + needleLen));
+            if (leftOk && rightOk) {
+                return true;
+            }
+            from = pos + 1;
+        }
+        return false;
+    }
+
+    private static boolean isLowerNameCharacter(char c) {
+        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '+' || c == '-';
     }
 
     /**

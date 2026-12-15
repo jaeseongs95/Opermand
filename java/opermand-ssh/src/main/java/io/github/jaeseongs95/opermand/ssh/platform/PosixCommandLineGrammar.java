@@ -236,10 +236,39 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 return index;
             }
             if (flag == 'l') {
-                return (k + 1 == arg.length() && index + 1 < args.size()) ? index + 1 : index;
+                return scanSedLineLengthFlag(args, index, arg, k, state);
             }
         }
         return index;
+    }
+
+    private static int scanSedLineLengthFlag(List<String> args, int index, String arg, int flagPos, SedScanState state) {
+        if (flagPos + 1 < arg.length()) {
+            if (!isAsciiDigits(arg.substring(flagPos + 1))) {
+                state.unsafe = true;
+            }
+            return index;
+        }
+        if (index + 1 < args.size()) {
+            if (isAsciiDigits(args.get(index + 1))) {
+                return index + 1;
+            }
+            state.unsafe = true;
+        }
+        return index;
+    }
+
+    private static boolean isAsciiDigits(String value) {
+        if (value.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static final class SedScanState {
@@ -699,7 +728,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         }
 
         private static boolean isWrapperDelimiter(char c) {
-            return Character.isWhitespace(c) || c == ';' || c == '&' || c == '|' || c == '(' || c == ')' || c == '<' || c == '>' || c == '\'' || c == '"' || c == '`';
+            return Character.isWhitespace(c) || c == ';' || c == '&' || c == '|' || c == '(' || c == ')'
+                || c == '<' || c == '>' || c == '\'' || c == '"' || c == '`' || c == '=';
         }
 
         private boolean privilegeWrapper(String wrapper, List<Word> words, int depth) {
@@ -1051,91 +1081,87 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             if (words.size() <= 1 || !isFlagMonitoredUtility(headText)) {
                 return;
             }
-            if (hasDynamicArgument(words)) {
+            boolean hasDynamic = hasDynamicArgument(words);
+            if (hasDynamic) {
                 unsafeEffect = true;
             }
             if ("find".equals(headText)) {
-                for (int i = 1; i < words.size(); i++) {
-                    String arg = words.get(i).text();
-                    if (FIND_MUTATING_FLAGS.contains(arg)) {
-                        unsafeEffect = true;
-                    } else if (FIND_EXEC_FLAGS.contains(arg)) {
-                        unsafeEffect = true;
-                        int next = i + 1;
-                        if (next < words.size()) {
-                            Word execHead = words.get(next);
-                            String execText = execHead.text();
-                            if (execHead.dynamic() || containsPrivilegeWrapper(execText)) {
-                                usesSudo = true;
-                            }
-                            if (!execHead.dynamic() && PROGRAM_NAME.matcher(execText).matches() && !RESERVED.contains(execText)) {
-                                names.add(execText);
-                            }
-                            String execBase = basename(execText);
-                            boolean indirectLauncher = SHELLS.contains(execBase) || PREFIX_WRAPPERS.contains(execBase) || OPAQUE_WRAPPERS.contains(execBase);
-                            // Also scan remaining tokens in the -exec block up to `;` or `+` (including quoted shell -c payloads) for privilege wrappers.
-                            for (int j = next + 1; j < words.size(); j++) {
-                                Word argWord = words.get(j);
-                                String tok = argWord.text();
-                                if (";".equals(tok) || "+".equals(tok)) {
-                                    break;
-                                }
-                                if (containsPrivilegeWrapper(tok) || (indirectLauncher && argWord.dynamic() && !"{}".equals(tok))) {
-                                    usesSudo = true;
-                                }
-                            }
-                        }
-                    }
-                }
+                inspectFindFlags(words, hasDynamic);
                 return;
             }
             if ("sed".equals(headText)) {
-                inspectSedFlags(words);
+                inspectSedFlags(words, hasDynamic);
                 return;
             }
             if (AWK_NAMES.contains(headText)) {
                 inspectAwkFlags(words);
                 return;
             }
-            if ("tar".equals(headText)) {
-                if (UTILITY_RULES.isUnsafeTarArgs(extractArgTexts(words), false)) {
-                    unsafeEffect = true;
-                }
-                return;
+            boolean unsafeArgs = isUnsafeMonitoredUtilityArgs(headText, extractArgTexts(words));
+            if (unsafeArgs) {
+                unsafeEffect = true;
             }
-            if ("git".equals(headText)) {
-                if (isUnsafeGitArgs(extractArgTexts(words))) {
-                    unsafeEffect = true;
-                }
-                return;
+            if (hasDynamic || unsafeArgs) {
+                scanForPrivilegeWrappers(words, 1);
             }
-            if ("curl".equals(headText)) {
-                if (isUnsafeCurlArgs(extractArgTexts(words))) {
-                    unsafeEffect = true;
-                }
-                return;
+        }
+
+        private void inspectFindFlags(List<Word> words, boolean hasDynamic) {
+            if (hasDynamic) {
+                scanForPrivilegeWrappers(words, 1);
             }
-            if ("wget".equals(headText)) {
-                inspectWgetFlags(words);
-                return;
-            }
-            if ("sort".equals(headText)) {
-                if (UTILITY_RULES.isUnsafeSortArgs(extractArgTexts(words), false)) {
+            for (int i = 1; i < words.size(); i++) {
+                String arg = words.get(i).text();
+                if (FIND_MUTATING_FLAGS.contains(arg)) {
                     unsafeEffect = true;
-                }
-                return;
-            }
-            if ("uniq".equals(headText)) {
-                if (isUnsafeUniqArgs(extractArgTexts(words))) {
+                } else if (FIND_EXEC_FLAGS.contains(arg)) {
                     unsafeEffect = true;
-                }
-                return;
-            }
-            if ("rsync".equals(headText)) {
-                if (isUnsafeRsyncArgs(extractArgTexts(words))) {
-                    unsafeEffect = true;
+                    inspectFindExecBlock(words, i + 1);
                 }
             }
+        }
+
+        private void inspectFindExecBlock(List<Word> words, int next) {
+            if (next >= words.size()) {
+                return;
+            }
+            Word execHead = words.get(next);
+            String execText = execHead.text();
+            if (execHead.dynamic() || containsPrivilegeWrapper(execText)) {
+                usesSudo = true;
+            }
+            if (!execHead.dynamic() && PROGRAM_NAME.matcher(execText).matches() && !RESERVED.contains(execText)) {
+                names.add(execText);
+            }
+            boolean indirectLauncher = isIndirectFindLauncher(basename(execText));
+            // Also scan remaining tokens in the -exec block up to `;` or `+` (including quoted shell -c payloads) for privilege wrappers.
+            for (int j = next + 1; j < words.size(); j++) {
+                Word argWord = words.get(j);
+                String tok = argWord.text();
+                if (";".equals(tok) || "+".equals(tok)) {
+                    break;
+                }
+                if (containsPrivilegeWrapper(tok) || (indirectLauncher && argWord.dynamic() && !"{}".equals(tok))) {
+                    usesSudo = true;
+                }
+            }
+        }
+
+        private static boolean isIndirectFindLauncher(String execBase) {
+            return SHELLS.contains(execBase) || PREFIX_WRAPPERS.contains(execBase)
+                || OPAQUE_WRAPPERS.contains(execBase) || "busybox".equals(execBase);
+        }
+
+        private static boolean isUnsafeMonitoredUtilityArgs(String headText, List<String> args) {
+            return switch (headText) {
+                case "tar" -> UTILITY_RULES.isUnsafeTarArgs(args, false);
+                case "git" -> isUnsafeGitArgs(args);
+                case "curl" -> isUnsafeCurlArgs(args);
+                case "wget" -> isUnsafeWgetArgs(args);
+                case "sort" -> UTILITY_RULES.isUnsafeSortArgs(args, false);
+                case "uniq" -> isUnsafeUniqArgs(args);
+                default -> isUnsafeRsyncArgs(args);
+            };
         }
 
         private static boolean isFlagMonitoredUtility(String headText) {
@@ -1168,22 +1194,19 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             return args;
         }
 
-        private void inspectSedFlags(List<Word> words) {
+        private void inspectSedFlags(List<Word> words, boolean hasDynamic) {
             ArgCheck result = evaluateSedArgs(extractArgTexts(words));
             unsafeEffect |= result.unsafeEffect();
             usesSudo |= result.usesSudo();
+            if (hasDynamic) {
+                scanForPrivilegeWrappers(words, 1);
+            }
         }
 
         private void inspectAwkFlags(List<Word> words) {
             ArgCheck result = evaluateAwkArgs(extractArgTexts(words));
             unsafeEffect |= result.unsafeEffect();
             usesSudo |= result.usesSudo();
-        }
-
-        private void inspectWgetFlags(List<Word> words) {
-            if (isUnsafeWgetArgs(extractArgTexts(words))) {
-                unsafeEffect = true;
-            }
         }
 
         private static boolean isDangerousSedScript(String script) {

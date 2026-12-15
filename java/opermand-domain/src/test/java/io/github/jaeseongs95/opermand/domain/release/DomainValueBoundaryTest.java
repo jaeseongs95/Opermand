@@ -108,6 +108,14 @@ class DomainValueBoundaryTest {
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DeviceToken(id, "ok", digest, created, "a".repeat(129), null, null))
             .isInstanceOf(IllegalArgumentException.class);
+        for (String hiddenActor : List.of("own\u202Eer", "own\u200Ber", "own\u3164er", "own\u034Fer", "own\uFFA0er", "own\u0085er")) {
+            assertThatThrownBy(() -> new DeviceToken(id, "ok", digest, created, hiddenActor, null, null))
+                .as("createdBy %s", hiddenActor)
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new DeviceToken(id, "ok", digest, created, "owner", created, hiddenActor))
+                .as("revokedBy %s", hiddenActor)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
         assertThatThrownBy(() -> new DeviceToken(id, "ok", digest, created, "owner", created, null))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DeviceToken(id, "ok", digest, created, "owner", null, "owner"))

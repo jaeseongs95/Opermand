@@ -239,6 +239,17 @@ class TargetTest {
         assertThat(AuthMethod.fromWire("KEY")).isEmpty();
         assertThat(AuthMethod.fromWire(" key ")).isEmpty();
         assertThat(AuthMethod.fromWire("token")).isEmpty();
+        assertThat(AuthMethod.fromWireIgnoreCase("agent")).contains(AuthMethod.AGENT);
+        assertThat(AuthMethod.fromWireIgnoreCase("AGENT")).contains(AuthMethod.AGENT);
+        assertThat(AuthMethod.fromWireIgnoreCase("  Agent  ")).contains(AuthMethod.AGENT);
+        assertThat(AuthMethod.fromWireIgnoreCase("KEY")).contains(AuthMethod.KEY);
+        assertThat(AuthMethod.fromWireIgnoreCase("\tKey\n")).contains(AuthMethod.KEY);
+        assertThat(AuthMethod.fromWireIgnoreCase("Password")).contains(AuthMethod.PASSWORD);
+        assertThat(AuthMethod.fromWireIgnoreCase(" KEYCHAIN ")).contains(AuthMethod.KEYCHAIN);
+        assertThat(AuthMethod.fromWireIgnoreCase(null)).isEmpty();
+        assertThat(AuthMethod.fromWireIgnoreCase("")).isEmpty();
+        assertThat(AuthMethod.fromWireIgnoreCase("   ")).isEmpty();
+        assertThat(AuthMethod.fromWireIgnoreCase("token")).isEmpty();
     }
 
     @Test

@@ -54,12 +54,15 @@ class IdentifierTest {
     }
 
     @Test
-    @DisplayName("S2-VA-01 OwnerId: 1 to 512 characters without a control character")
+    @DisplayName("S2-VA-01 OwnerId: 1 to 512 characters without a control or hidden Unicode character")
     void ownerIdShape() {
         assertThat(new OwnerId("fixture-owner").value()).isEqualTo("fixture-owner");
         assertThat(new OwnerId("x".repeat(512)).value()).hasSize(512);
-        for (String bad : new String[] {"", "x".repeat(513), "a\nb", "a" + (char) 0x7f, "a" + (char) 0}) {
-            assertThatThrownBy(() -> new OwnerId(bad)).isInstanceOf(IllegalArgumentException.class);
+        for (String bad : new String[] {
+            "", "x".repeat(513), "a\nb", "a" + (char) 0x7f, "a" + (char) 0,
+            "owner\u202Eid", "owner\u200Bid", "owner\u3164id", "owner\u034Fid", "owner\uFFA0id", "owner\u0085id", "owner\uD800id"
+        }) {
+            assertThatThrownBy(() -> new OwnerId(bad)).as("owner %s", bad).isInstanceOf(IllegalArgumentException.class);
         }
     }
 

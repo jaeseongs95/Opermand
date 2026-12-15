@@ -57,13 +57,20 @@ class CommandTextTest {
     }
 
     @Test
-    @DisplayName("S2-VA-02 a SourceText is 1 to 16384 UTF-8 bytes without a NUL")
+    @DisplayName("S2-VA-02 a SourceText is 1 to 16384 UTF-8 bytes without NUL or hidden characters besides layout")
     void sourceTextBoundary() {
         assertThat(new SourceText("x".repeat(SourceText.MAX_BYTES)).byteLength()).isEqualTo(16384);
         assertThatThrownBy(() -> new SourceText("x".repeat(SourceText.MAX_BYTES + 1))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new SourceText("")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new SourceText("a\0b")).isInstanceOf(IllegalArgumentException.class);
-        assertThat(new SourceText("print('ä')\n").value()).contains("\n");
+        assertThat(new SourceText("print('ä')\r\n\t# ok\n").value()).contains("\r\n\t");
+        for (int code : new int[] {'\r', 0x1b, 0x7f, 0x85, 0x034f, 0x200b, 0x202e, 0x2066, 0x3164, 0xfeff, 0xffa0}) {
+            String bad = "print('a')\n# " + (char) code + "hidden\n";
+            assertThatThrownBy(() -> new SourceText(bad)).as("code point %04x", code).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> new SourceText("print(1)\n# " + new String(Character.toChars(0xE0001))))
+            .as("Unicode Tag character U+E0001")
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     @Test

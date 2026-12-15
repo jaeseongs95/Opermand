@@ -3,10 +3,23 @@ package io.github.jaeseongs95.opermand.ssh.platform;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 
+import io.github.jaeseongs95.opermand.domain.command.ApprovalSubject;
 import io.github.jaeseongs95.opermand.domain.command.CommandLineAnalysis;
+import io.github.jaeseongs95.opermand.domain.command.CommandNames;
 import io.github.jaeseongs95.opermand.domain.command.Completeness;
 import io.github.jaeseongs95.opermand.domain.command.NormalizedName;
+import io.github.jaeseongs95.opermand.domain.command.RuleApprovalPolicy;
+import io.github.jaeseongs95.opermand.domain.command.RuleLookup;
+import io.github.jaeseongs95.opermand.domain.command.SourceContract;
 import io.github.jaeseongs95.opermand.domain.command.SudoUse;
+import io.github.jaeseongs95.opermand.domain.command.TargetRule;
+import io.github.jaeseongs95.opermand.domain.command.WindowsPolicyName;
+import io.github.jaeseongs95.opermand.domain.id.TargetId;
+import io.github.jaeseongs95.opermand.domain.operation.DecisionReason;
+import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
+import io.github.jaeseongs95.opermand.domain.target.TargetConnection;
+import io.github.jaeseongs95.opermand.domain.target.TargetOs;
+import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
@@ -642,7 +655,55 @@ class WindowsCommandLineGrammarTest {
             reads("findstr.exe /D: foo a.txt", "findstr.exe"),
             reads("Microsoft.PowerShell.Management\\Test-Path ''", "microsoft.powershell.management\\test-path"),
             reads("Microsoft.PowerShell.Management\\Test-Path ';C:\\temp;'", "microsoft.powershell.management\\test-path"),
-            reads("tar.exe -tfC:\\pkg\\a.tgz", "tar.exe")
+            reads("tar.exe -tfC:\\pkg\\a.tgz", "tar.exe"),
+            reads("tar.exe --version", "tar.exe"),
+            reads("tar.exe --help", "tar.exe"),
+            reads("tar.exe -tzvf C:\\pkg\\a.tgz", "tar.exe")
         ));
+    }
+
+    @Test
+    @DisplayName("Windows tar.exe requires explicit read-only mode and rejects cross-implementation short flags so bsdtar flags cannot bypass COMMAND_SET")
+    void windowsTarStrictReadOnlyAllowlistBlocksBsdtarFlagArityBypass() {
+        RuleApprovalPolicy policy = new RuleApprovalPolicy();
+        TargetRule rule = new TargetRule(
+            new TargetId("win"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.WINDOWS,
+            new CommandNames(List.of(new WindowsPolicyName("tar.exe"))), CommandNames.none(),
+            Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE
+        );
+        RuleLookup lookup = new RuleLookup.Rule(rule);
+
+        for (String unsafeTar : List.of(
+            "tar.exe -L -c -L --use-compress-program=whoami.exe -f C:\\temp\\rce.tar -C C:\\temp src.txt",
+            "tar.exe -H -c -H --use-compress-program=whoami.exe -f C:\\temp\\rce.tar -C C:\\temp src.txt",
+            "tar.exe -Lcf C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -Hcf C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -L --create -f C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -L -r -f C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -L -u -f C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -b -c -f C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -bcf 20 C:\\temp\\victim.txt -C C:\\temp src.txt",
+            "tar.exe -Ccf C:\\temp\\victim.txt src.txt",
+            "tar.exe Lcf C:\\temp\\victim.txt src.txt",
+            "tar.exe -f C:\\temp\\a.tar",
+            "tar.exe -t -C",
+            "tar.exe -t -f",
+            "tar.exe -tL -f C:\\temp\\a.tar",
+            "tar.exe -tH -f C:\\temp\\a.tar"
+        )) {
+            CommandText text = new CommandText(unsafeTar);
+            CommandLineAnalysis analysis = grammar.analyze(text);
+            assertThat(analysis.isComplete()).as(unsafeTar).isFalse();
+            assertThat(rule.approves(analysis)).as(unsafeTar).isFalse();
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false))
+                .as(unsafeTar)
+                .isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        }
+
+        CommandText safeTar = new CommandText("tar.exe -tf C:\\temp\\a.tar");
+        CommandLineAnalysis safeAnalysis = grammar.analyze(safeTar);
+        assertThat(safeAnalysis.isComplete()).isTrue();
+        assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(safeTar, safeAnalysis), false, false))
+            .isEqualTo(DecisionReason.COMMAND_SET);
     }
 }

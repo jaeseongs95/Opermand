@@ -123,8 +123,12 @@ class RuleApprovalPolicyTest {
             .sudo()
             .denied(
                 "C:\\Windows\\System32\\cmd.exe",
+                "powershell.exe",
+                "C:\\Program Files\\My App\\bad tool.exe",
                 "Microsoft.PowerShell.Utility\\Invoke-Expression",
-                "Microsoft.PowerShell.Management\\Remove-Item"
+                "Microsoft.PowerShell.Management\\Remove-Item",
+                "C:\\scripts\\evil.ps1",
+                "danger.bat"
             )
             .build();
         RuleLookup lookup = new RuleLookup.Rule(windowsRule);
@@ -133,6 +137,19 @@ class RuleApprovalPolicyTest {
         for (String deniedShell : List.of(
             "powershell.exe -Command \"C:\\Windows\\System32\\cmd.exe /c whoami\"",
             "C:/Windows/System32/cm^d.exe /c whoami",
+            "cmd /c echo ok",
+            "C:\\Windows\\System32\\cmd /c echo ok",
+            "C:cmd /c whoami",
+            "powershell -c whoami",
+            "C:\\scripts\\evil arg",
+            "danger arg",
+            "& ('cm'+'d.exe') /c echo ok",
+            "& ('cm' + 'd') /c echo ok",
+            "& (('Rem') + ('ove-Item')) C:\\temp\\x",
+            "& ('Rem'+'ove-Item') C:\\temp\\x",
+            "& \"C:\\Program Files\\My App\\bad tool.exe\" arg",
+            "& \"C:/Program Files/My App/bad tool\" arg",
+            "& ('C:\\Program ' + 'Files\\My App\\bad tool.exe') arg",
             "remove-item C:\\temp\\x",
             "REMOVE-ITEM C:\\temp\\x",
             "Re`move-I`tem C:\\temp\\x",
@@ -149,6 +166,9 @@ class RuleApprovalPolicyTest {
         for (String deniedSourcePayload : List.of(
             "C:\\Python312\\python.exe -I - [\"C:\\Windows\\System32\\cmd.exe\", \"/c\", \"whoami\"]",
             "C:\\Python312\\python.exe -I - [\"C:/Windows/System32/cm^d.exe\"]",
+            "C:\\Python312\\python.exe -I - [\"cmd\", \"/c\", \"whoami\"]",
+            "C:\\Python312\\python.exe -I - [\"C:\\\\Program Files\\\\My App\\\\bad tool.exe\"]",
+            "C:\\Python312\\python.exe -I - [\"& ('cm'+'d.exe') /c whoami\"]",
             "C:\\Python312\\python.exe -I - [\"Microsoft.PowerShell.Utility\\Invoke-Expression\"]",
             "C:\\Python312\\python.exe -I - [\"Re`move-I`tem\"]",
             "C:\\Python312\\python.exe -I - [\"remove\u2019-item\"]"
@@ -165,6 +185,9 @@ class RuleApprovalPolicyTest {
 
         assertThat(windowsRule.denies(complete("microsoft.powershell.utility\\get-date"), new CommandText("Microsoft.PowerShell.Utility\\Get-Date")))
             .isFalse();
+        assertThat(windowsRule.denies(incomplete, new CommandText("mycmd /c echo ok"))).isFalse();
+        assertThat(windowsRule.denies(incomplete, new CommandText("\"C:\\Program Files\\My App\\bad tooling.exe\" arg"))).isFalse();
+        assertThat(windowsRule.denies(incomplete, new CommandText("C:\\Program Files\\My App\\mybad tool.exe arg"))).isFalse();
         assertThat(SourceContract.NONE.wire()).isEqualTo("none");
         assertThat(SourceContract.PYTHON_SOURCE_V1.wire()).isEqualTo("python-source-v1");
         assertThat(SourceContract.fromWire("none")).contains(SourceContract.NONE);

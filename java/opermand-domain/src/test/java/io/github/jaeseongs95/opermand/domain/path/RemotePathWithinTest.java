@@ -31,11 +31,16 @@ class RemotePathWithinTest {
     @DisplayName("S3-SF-15 a POSIX path is within its root part by part, case matters, empty parts name the same directory")
     void posixContainmentIsExactPartByPart() {
         RemotePath root = new PosixRemotePath("/srv/data");
+        assertThat(new PosixRemotePath("/srv/data").isWithin(root)).as("the root itself").isTrue();
+        assertThat(new PosixRemotePath("/srv//data/").isWithin(root)).as("the root itself with repeated and trailing slashes").isTrue();
+        assertThat(new PosixRemotePath("/srv").isWithin(new PosixRemotePath("/srv"))).as("a single-segment root is within itself").isTrue();
         assertThat(new PosixRemotePath("/srv/data/a.bin").isWithin(root)).isTrue();
         assertThat(new PosixRemotePath("/srv//data///a/b.bin").isWithin(root)).isTrue();
+        assertThat(new PosixRemotePath("/srv/data2").isWithin(root)).isFalse();
         assertThat(new PosixRemotePath("/srv/database/a.bin").isWithin(root)).isFalse();
         assertThat(new PosixRemotePath("/srv/Data/a.bin").isWithin(root)).isFalse();
         assertThat(new PosixRemotePath("/srv/a.bin").isWithin(root)).isFalse();
+        assertThat(new PosixRemotePath("/srv").isWithin(root)).isFalse();
     }
 
     @Test

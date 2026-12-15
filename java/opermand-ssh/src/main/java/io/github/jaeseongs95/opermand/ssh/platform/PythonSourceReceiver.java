@@ -224,9 +224,11 @@ public final class PythonSourceReceiver {
     }
 
     private void requirePosixDirectory(String cwd) {
-        boolean valid = cwd.startsWith("/") && Utf8Text.isWellFormed(cwd) && new Utf8Text(cwd).byteLength() <= MAX_CWD_BYTES
-            && cwd.chars().noneMatch(Character::isISOControl);
-        if (!valid) {
+        if (!cwd.startsWith("/") || !Utf8Text.isWellFormed(cwd)) {
+            throw refused();
+        }
+        Utf8Text text = new Utf8Text(cwd);
+        if (text.byteLength() > MAX_CWD_BYTES || text.hasHiddenCharacters()) {
             throw refused();
         }
     }

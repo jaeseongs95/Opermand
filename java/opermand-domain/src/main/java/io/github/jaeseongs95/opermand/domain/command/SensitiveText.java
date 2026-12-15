@@ -829,7 +829,7 @@ public record SensitiveText(String value) {
         while (i < path.length()) {
             int slash = path.indexOf('/', i);
             String seg = slash < 0 ? path.substring(i) : path.substring(i, slash);
-            applySegment(segments, seg, absolute);
+            applySegment(segments, seg);
             if (slash < 0) {
                 break;
             }
@@ -842,7 +842,7 @@ public record SensitiveText(String value) {
         return absolute ? "/" + joined : joined;
     }
 
-    private static void applySegment(List<String> segments, String seg, boolean absolute) {
+    private static void applySegment(List<String> segments, String seg) {
         if (seg.isEmpty() || ".".equals(seg)) {
             return;
         }
@@ -852,16 +852,32 @@ public record SensitiveText(String value) {
         }
         if (!segments.isEmpty() && canPopSegment(segments.getLast())) {
             segments.removeLast();
-        } else if (!absolute) {
+        } else {
             segments.add("..");
         }
     }
 
     private static boolean canPopSegment(String segment) {
-        if ("..".equals(segment) || segment.startsWith("~")) {
+        if ("..".equals(segment) || segment.startsWith("~") || hasDynamicSegmentSyntax(segment)) {
             return false;
         }
         return !(segment.length() == 2 && Character.isLetter(segment.charAt(0)) && segment.charAt(1) == ':');
+    }
+
+    private static boolean hasDynamicSegmentSyntax(String segment) {
+        if (segment.indexOf('$') >= 0
+            || segment.indexOf('`') >= 0
+            || segment.indexOf('{') >= 0
+            || segment.indexOf('}') >= 0
+            || hasGlobWildcard(segment)) {
+            return true;
+        }
+        return hasWrappedToken(segment, '%') || hasWrappedToken(segment, '!');
+    }
+
+    private static boolean hasWrappedToken(String segment, char delimiter) {
+        int first = segment.indexOf(delimiter);
+        return first >= 0 && segment.indexOf(delimiter, first + 1) > first + 1;
     }
 
     private static boolean isSensitiveNormalizedPath(String normalized, boolean hasSlash) {

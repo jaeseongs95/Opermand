@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.domain.classify;
 
 import io.github.jaeseongs95.opermand.domain.classify.ProgramCarriers.ProgramRef;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
@@ -59,35 +60,91 @@ final class NestedCommands {
         return found.stream().filter(inner -> !text.trim(inner).isEmpty()).toList();
     }
 
-    /** {@code $(...)}, {@code <(...)}, {@code >(...)}: the text between the parentheses, counting nested ones. {@code $((} is arithmetic and is skipped; an unclosed one gives nothing (CL-N01). */
+    /** {@code $(...)}, {@code <(...)}, {@code >(...)}: the text between the parentheses, counting nested ones in linear time. {@code $((} is arithmetic and is skipped; an unclosed one gives nothing (CL-N01). */
     private void addSubstitutions(String command, List<String> found) {
         int length = command.length();
-        for (int i = 0; i < length; i++) {
-            char c = command.charAt(i);
-            boolean opensParenthesis = i + 1 < length && command.charAt(i + 1) == '(';
-            boolean opensSubstitution = c == '$' && opensParenthesis;
-            boolean opensProcess = (c == '<' || c == '>') && opensParenthesis;
-            if (!opensSubstitution && !opensProcess) {
-                continue;
-            }
-            if (opensSubstitution && i + 2 < length && command.charAt(i + 2) == '(') {
-                continue;
-            }
-            int depth = 0;
-            for (int j = i + 1; j < length; j++) {
-                char d = command.charAt(j);
-                if (d == '(') {
-                    depth++;
-                } else if (d == ')') {
-                    depth--;
-                    if (depth == 0) {
-                        found.add(command.substring(i + 2, j));
-                        i = j;
-                        break;
-                    }
-                }
+        if (!hasSubstitutionOpener(command, length)) {
+            return;
+        }
+        SubstitutionBuffer buffer = new SubstitutionBuffer(length);
+        for (int k = 0; k < length; k++) {
+            char c = command.charAt(k);
+            if (c == '(') {
+                buffer.pushOpen(isSubstitutionParen(command, k, length) ? k : -1);
+            } else if (c == ')') {
+                buffer.closeAt(k);
             }
         }
+        buffer.copyTo(command, found);
+    }
+
+    private static final class SubstitutionBuffer {
+        private int[] openStack;
+        private int top;
+        private int[] resultStarts;
+        private int[] resultEnds;
+        private int resultCount;
+
+        SubstitutionBuffer(int length) {
+            this.openStack = new int[Math.min(length, 32)];
+            this.resultStarts = new int[Math.min(length, 16)];
+            this.resultEnds = new int[Math.min(length, 16)];
+        }
+
+        void pushOpen(int openPos) {
+            if (top == openStack.length) {
+                openStack = Arrays.copyOf(openStack, openStack.length * 2);
+            }
+            openStack[top++] = openPos;
+        }
+
+        void closeAt(int closePos) {
+            if (top == 0) {
+                return;
+            }
+            int openPos = openStack[--top];
+            if (openPos < 0) {
+                return;
+            }
+            while (resultCount > 0 && resultStarts[resultCount - 1] >= openPos) {
+                resultCount--;
+            }
+            if (resultCount == resultStarts.length) {
+                int grown = resultStarts.length * 2;
+                resultStarts = Arrays.copyOf(resultStarts, grown);
+                resultEnds = Arrays.copyOf(resultEnds, grown);
+            }
+            resultStarts[resultCount] = openPos + 1;
+            resultEnds[resultCount] = closePos;
+            resultCount++;
+        }
+
+        void copyTo(String command, List<String> found) {
+            for (int i = 0; i < resultCount; i++) {
+                found.add(command.substring(resultStarts[i], resultEnds[i]));
+            }
+        }
+    }
+
+    private static boolean hasSubstitutionOpener(String command, int length) {
+        for (int i = 0; i + 1 < length; i++) {
+            char c = command.charAt(i);
+            if ((c == '$' || c == '<' || c == '>') && command.charAt(i + 1) == '(') {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSubstitutionParen(String command, int parenIndex, int length) {
+        if (parenIndex == 0) {
+            return false;
+        }
+        char prev = command.charAt(parenIndex - 1);
+        if (prev == '<' || prev == '>') {
+            return true;
+        }
+        return prev == '$' && !(parenIndex + 1 < length && command.charAt(parenIndex + 1) == '(');
     }
 
     private void addSegmentCommands(List<String> words, boolean speculativeOperands, List<String> found) {

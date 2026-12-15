@@ -33,8 +33,8 @@ public record DeviceToken(
             throw new IllegalArgumentException("Device token name must be 1.." + MAX_NAME_CHARS + " visible characters");
         }
         name = trimmed;
-        if (createdBy.isBlank() || createdBy.length() > MAX_ACTOR_CHARS) {
-            throw new IllegalArgumentException("createdBy must be 1.." + MAX_ACTOR_CHARS + " characters");
+        if (createdBy.isBlank() || createdBy.length() > MAX_ACTOR_CHARS || new Utf8Text(createdBy).hasHiddenCharacters()) {
+            throw new IllegalArgumentException("createdBy must be 1.." + MAX_ACTOR_CHARS + " visible characters");
         }
         if ((revokedAt == null) != (revokedBy == null)) {
             throw new IllegalArgumentException("revokedAt and revokedBy must either both be set or both be null");
@@ -43,8 +43,8 @@ public record DeviceToken(
             if (revokedAt.isBefore(createdAt)) {
                 throw new IllegalArgumentException("revokedAt must not precede createdAt");
             }
-            if (revokedBy.isBlank() || revokedBy.length() > MAX_ACTOR_CHARS) {
-                throw new IllegalArgumentException("revokedBy must be 1.." + MAX_ACTOR_CHARS + " characters");
+            if (revokedBy.isBlank() || revokedBy.length() > MAX_ACTOR_CHARS || new Utf8Text(revokedBy).hasHiddenCharacters()) {
+                throw new IllegalArgumentException("revokedBy must be 1.." + MAX_ACTOR_CHARS + " visible characters");
             }
         }
     }

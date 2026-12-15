@@ -14,6 +14,8 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -30,6 +32,25 @@ class ArchitectureRulesTest {
 
     private static final ModuleTable TABLE = ModuleTable.product();
     private static final SourceRules SOURCES = new SourceRules(TABLE);
+    private static final String QUALIFIED_AUDIT_RECORD = "(?:[\\w\"`\\[\\]]++\\s*+\\.\\s*+){0,2}[\"`\\[]?audit_record\\b[\"`\\]]?";
+    private static final String PRECEDING_TABLE_LIST = "(?:(?:ONLY\\s++)?(?!" + QUALIFIED_AUDIT_RECORD
+        + ")(?:[\\w\"`\\[\\]]++\\s*+\\.\\s*+){0,2}[\\w\"`\\[\\]]++(?:\\s*+\\*)?\\s*+,\\s*+)*+";
+    private static final Pattern DIRECT_AUDIT_MUTATION = Pattern.compile(
+        "(?i)\\b(?:UPDATE|DELETE(?:\\s++FROM)?|MERGE(?:\\s++INTO)?)"
+            + "\\s++(?:ONLY\\s++)?" + QUALIFIED_AUDIT_RECORD
+            + "|\\b(?:TRUNCATE(?:\\s++TABLE)?|DROP\\s++TABLE(?:\\s++IF\\s++EXISTS)?)"
+            + "\\s++" + PRECEDING_TABLE_LIST + "(?:ONLY\\s++)?" + QUALIFIED_AUDIT_RECORD
+            + "|\\b(?:DROP|ALTER)\\s++(?:TRIGGER|RULE)(?:\\s++IF\\s++EXISTS)?\\s++[\\w\"`\\[\\]]++\\s++ON\\s++" + QUALIFIED_AUDIT_RECORD
+    );
+    private static final Pattern ALTER_AUDIT_TABLE = Pattern.compile(
+        "(?i)\\bALTER\\s++TABLE(?:\\s++IF\\s++EXISTS)?\\s++(ONLY\\s++)?" + QUALIFIED_AUDIT_RECORD
+    );
+    private static final Pattern ALLOWED_DROP_CHECK = Pattern.compile(
+        "(?i)\\s*+DROP\\s++CONSTRAINT\\s++(?:IF\\s++EXISTS\\s++)?[\"`\\[]?ck_audit_record_\\w++[\"`\\]]?\\s*+(?:;|$)"
+    );
+    private static final Pattern ALLOWED_ADD_CHECK_PREFIX = Pattern.compile(
+        "(?i)\\s*+ADD\\s++CONSTRAINT\\s++[\"`\\[]?ck_\\w*+[\"`\\]]?\\s++CHECK\\s*+\\("
+    );
 
     // One import for the whole class (PER_CLASS lifecycle): instance fields, not static state.
     private JavaClasses product;
@@ -372,28 +393,126 @@ class ArchitectureRulesTest {
     }
 
     static boolean hasAuditRecordMutation(String text) {
-        String stripped = text
-            .replaceAll("--[^\\r\\n]*", " ")
-            .replaceAll("(?s)/\\*.*?\\*/", " ");
-        java.util.regex.Pattern mutation = java.util.regex.Pattern.compile(
-            "(?i)\\b(?:UPDATE|DELETE(?:\\s+FROM)?|MERGE(?:\\s+INTO)?|TRUNCATE(?:\\s+TABLE)?)"
-                + "\\s+(?:ONLY\\s+)?(?:[\\w\"`\\[\\]]+\\s*\\.\\s*)?[\"`\\[]?audit_record[\"`\\]]?\\b"
-                + "|\\bDROP\\s+TABLE(?:\\s+IF\\s+EXISTS)?\\s+(?:[\\w\"`\\[\\]]+\\s*\\.\\s*)?[\"`\\[]?audit_record[\"`\\]]?\\b"
-                + "|\\bALTER\\s+TABLE(?:\\s+IF\\s+EXISTS)?\\s+ONLY\\s+(?:[\\w\"`\\[\\]]+\\s*\\.\\s*)?[\"`\\[]?audit_record[\"`\\]]?\\b"
-                + "|\\bALTER\\s+TABLE(?:\\s+IF\\s+EXISTS)?\\s+(?:[\\w\"`\\[\\]]+\\s*\\.\\s*)?[\"`\\[]?audit_record[\"`\\]]?\\b"
-                + "(?!\\s+(?:ADD\\s+CONSTRAINT\\s+[\"`\\[]?ck_\\w*[\"`\\]]?\\s+CHECK\\b"
-                + "|DROP\\s+CONSTRAINT\\s+(?:IF\\s+EXISTS\\s+)?[\"`\\[]?ck_audit_record_\\w+[\"`\\]]?\\s*(?:;|$)))"
-        );
-        return mutation.matcher(stripped).find();
+        String stripped = stripSqlComments(text);
+        if (DIRECT_AUDIT_MUTATION.matcher(stripped).find()) {
+            return true;
+        }
+        Matcher alter = ALTER_AUDIT_TABLE.matcher(stripped);
+        while (alter.find()) {
+            if (alter.group(1) != null || !isAllowedAuditRecordAlter(stripped, alter.end())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String stripSqlComments(String text) {
+        StringBuilder out = new StringBuilder(text.length());
+        int blockDepth = 0;
+        int len = text.length();
+        for (int i = 0; i < len; i++) {
+            char c = text.charAt(i);
+            char next = i + 1 < len ? text.charAt(i + 1) : 0;
+            if (blockDepth > 0) {
+                int delta = blockCommentDelta(c, next);
+                if (delta != 0) {
+                    blockDepth += delta;
+                    i++;
+                }
+                continue;
+            }
+            if (c == '/' && next == '*') {
+                blockDepth = 1;
+                out.append(' ');
+                i++;
+            } else if (c == '-' && next == '-') {
+                out.append(' ');
+                i = advanceToLineBreak(text, i + 2, out);
+            } else {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    private static int blockCommentDelta(char c, char next) {
+        if (c == '/' && next == '*') {
+            return 1;
+        }
+        return (c == '*' && next == '/') ? -1 : 0;
+    }
+
+    private static int advanceToLineBreak(String text, int start, StringBuilder out) {
+        int i = start;
+        while (i < text.length() && text.charAt(i) != '\n' && text.charAt(i) != '\r') {
+            i++;
+        }
+        if (i < text.length()) {
+            out.append(text.charAt(i));
+        }
+        return i;
+    }
+
+    private static boolean isAllowedAuditRecordAlter(String stripped, int pos) {
+        if (ALLOWED_DROP_CHECK.matcher(stripped).region(pos, stripped.length()).lookingAt()) {
+            return true;
+        }
+        Matcher addCheck = ALLOWED_ADD_CHECK_PREFIX.matcher(stripped).region(pos, stripped.length());
+        if (!addCheck.lookingAt()) {
+            return false;
+        }
+        int afterCloseParen = findMatchingCloseParen(stripped, addCheck.end());
+        if (afterCloseParen < 0) {
+            return false;
+        }
+        int idx = afterCloseParen;
+        while (idx < stripped.length() && Character.isWhitespace(stripped.charAt(idx))) {
+            idx++;
+        }
+        return idx == stripped.length() || stripped.charAt(idx) == ';';
+    }
+
+    private static int findMatchingCloseParen(String sql, int startAfterOpenParen) {
+        int depth = 1;
+        for (int i = startAfterOpenParen; i < sql.length(); i++) {
+            char c = sql.charAt(i);
+            if (c == '\'') {
+                i = advanceSqlSingleQuoted(sql, i + 1);
+            } else if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+                if (depth == 0) {
+                    return i + 1;
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static int advanceSqlSingleQuoted(String sql, int start) {
+        for (int i = start; i < sql.length(); i++) {
+            if (sql.charAt(i) == '\'') {
+                if (i + 1 < sql.length() && sql.charAt(i + 1) == '\'') {
+                    i++;
+                } else {
+                    return i;
+                }
+            }
+        }
+        return sql.length() - 1;
     }
 
     @Test
-    @DisplayName("hasAuditRecordMutation catches schema-qualified, quoted, comment-obfuscated, FROM-less, ONLY, and DDL mutations while sparing append-only SQL")
+    @DisplayName("hasAuditRecordMutation catches schema-qualified, 3-part, quoted, nested-comment, multi-table, trigger, ONLY, and chained DDL mutations while sparing append-only SQL")
     void s4_as_02_auditRecordMutationDetectorCatchesEvasions() {
         assertThat(hasAuditRecordMutation("DELETE audit_record WHERE id = 1")).isTrue();
         assertThat(hasAuditRecordMutation("DELETE FROM ONLY audit_record WHERE id = '1'")).isTrue();
         assertThat(hasAuditRecordMutation("DELETE FROM ONLY public.audit_record WHERE id = '1'")).isTrue();
+        assertThat(hasAuditRecordMutation("DELETE FROM db.public.audit_record WHERE id = 1;")).isTrue();
+        assertThat(hasAuditRecordMutation("DELETE FROM \"db\".\"public\".\"audit_record\" WHERE id = 1;")).isTrue();
         assertThat(hasAuditRecordMutation("DELETE /* bypass */ FROM ONLY \"audit_record\" WHERE id = '1'")).isTrue();
+        assertThat(hasAuditRecordMutation("DELETE /* a /* b */ c */ FROM audit_record WHERE id = 1;")).isTrue();
         assertThat(hasAuditRecordMutation("UPDATE public.audit_record SET action = 'x'")).isTrue();
         assertThat(hasAuditRecordMutation("UPDATE ONLY audit_record SET note = 'tampered'")).isTrue();
         assertThat(hasAuditRecordMutation("UPDATE \"audit_record\" SET action = 'x'")).isTrue();
@@ -402,19 +521,35 @@ class ArchitectureRulesTest {
         assertThat(hasAuditRecordMutation("MERGE INTO ONLY audit_record USING src ON (1=0) WHEN MATCHED THEN DELETE")).isTrue();
         assertThat(hasAuditRecordMutation("TRUNCATE ONLY audit_record")).isTrue();
         assertThat(hasAuditRecordMutation("TRUNCATE TABLE ONLY audit_record")).isTrue();
+        assertThat(hasAuditRecordMutation("TRUNCATE other_table, audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("TRUNCATE TABLE other_table, audit_record CASCADE;")).isTrue();
+        assertThat(hasAuditRecordMutation("TRUNCATE TABLE ONLY other_table, ONLY public.audit_record CASCADE;")).isTrue();
         assertThat(hasAuditRecordMutation("DROP TABLE IF EXISTS audit_record")).isTrue();
+        assertThat(hasAuditRecordMutation("DROP TABLE IF EXISTS other_table, audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("DROP TABLE IF EXISTS audit_record, other_table;")).isTrue();
+        assertThat(hasAuditRecordMutation("DROP TRIGGER trg_audit_record ON audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("DROP TRIGGER IF EXISTS trg_audit_record ON db.public.audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TRIGGER trg_audit_record ON audit_record RENAME TO trg_other;")).isTrue();
+        assertThat(hasAuditRecordMutation("DROP RULE protect_audit ON audit_record;")).isTrue();
         assertThat(hasAuditRecordMutation("ALTER TABLE public.\"audit_record\" DROP COLUMN action")).isTrue();
         assertThat(hasAuditRecordMutation("ALTER TABLE ONLY audit_record DROP COLUMN note")).isTrue();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record DISABLE TRIGGER ALL")).isTrue();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record DROP CONSTRAINT pk_audit_record")).isTrue();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record DROP CONSTRAINT IF EXISTS pk_audit_record")).isTrue();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record DROP CONSTRAINT ck_audit_record_action, DROP COLUMN note")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_bypass CHECK (true), DROP COLUMN note;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_bypass CHECK (true), DISABLE TRIGGER ALL;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_bypass CHECK (1=1), RENAME TO audit_record_bak;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_bypass CHECK (action <> ')'), DROP COLUMN note;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_unclosed CHECK (true")).isTrue();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record RENAME TO x")).isTrue();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record DROP CONSTRAINT ck_audit_record_action;")).isFalse();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_audit_record_action CHECK (action IN ('a'))")).isFalse();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_x CHECK (1=1)")).isFalse();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_audit_record_action CHECK (CASE action WHEN 'A''B' THEN 1 ELSE 0 END = 1);")).isFalse();
         assertThat(hasAuditRecordMutation("INSERT INTO audit_record (id, action) VALUES (1, 'ok')")).isFalse();
         assertThat(hasAuditRecordMutation("SELECT * FROM audit_record ORDER BY id")).isFalse();
+        assertThat(hasAuditRecordMutation("DROP TABLE IF EXISTS other_table;\nSELECT * FROM audit_record;")).isFalse();
     }
 
     private void check(List<ArchRule> rules) {
