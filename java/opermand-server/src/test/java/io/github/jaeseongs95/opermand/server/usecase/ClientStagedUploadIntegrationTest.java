@@ -80,84 +80,85 @@ class ClientStagedUploadIntegrationTest {
             byte[] payload = "Opermand-real-http-staged-artifact-payload-0123456789".repeat(25).getBytes(StandardCharsets.UTF_8);
             Sha256Digester digester = new Sha256Digester();
             String totalSha256 = digester.digest(payload).hex();
-            HttpClient http = HttpClient.newHttpClient();
             JsonMapper json = JsonMapper.builder().build();
             String auth = "Bearer " + rawDeviceToken;
             URI origin = URI.create("http://127.0.0.1:" + portal.adminPort());
 
-            // 1. POST /api/artifacts (begin)
-            String beginBody = json.writeValueAsString(Map.of(
-                "operationKey", "client-it-upload-key-01",
-                "fileName", "artifact.tar",
-                "size", payload.length,
-                "sha256", totalSha256
-            ));
-            var beginRes = http.send(
-                java.net.http.HttpRequest.newBuilder(origin.resolve("/api/artifacts"))
-                    .header("Authorization", auth)
-                    .header("Content-Type", "application/json")
-                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString(beginBody, StandardCharsets.UTF_8))
-                    .build(),
-                java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
-            );
-            assertThat(beginRes.statusCode()).isBetween(200, 299);
-            JsonNode beginJson = json.readTree(beginRes.body());
-            String uuid = beginJson.path("uuid").asString();
-            assertThat(uuid).isNotBlank();
-
-            // 2. PUT /api/artifacts/{uuid}/chunks/{sequence} (multi-chunk using exact X-Chunk-SHA256 & response keys)
-            int chunkSize = 256;
-            long totalReceived = 0L;
-            int seq = 0;
-            for (int offset = 0; offset < payload.length; offset += chunkSize) {
-                int end = Math.min(payload.length, offset + chunkSize);
-                byte[] chunk = Arrays.copyOfRange(payload, offset, end);
-                String chunkHash = digester.digest(chunk).hex();
-                var chunkRes = http.send(
-                    java.net.http.HttpRequest.newBuilder(origin.resolve("/api/artifacts/" + uuid + "/chunks/" + seq))
+            try (HttpClient http = HttpClient.newHttpClient()) {
+                // 1. POST /api/artifacts (begin)
+                String beginBody = json.writeValueAsString(Map.of(
+                    "operationKey", "client-it-upload-key-01",
+                    "fileName", "artifact.tar",
+                    "size", payload.length,
+                    "sha256", totalSha256
+                ));
+                var beginRes = http.send(
+                    java.net.http.HttpRequest.newBuilder(origin.resolve("/api/artifacts"))
                         .header("Authorization", auth)
-                        .header("Content-Type", "application/octet-stream")
-                        .header("X-Chunk-SHA256", chunkHash)
-                        .PUT(java.net.http.HttpRequest.BodyPublishers.ofByteArray(chunk))
+                        .header("Content-Type", "application/json")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString(beginBody, StandardCharsets.UTF_8))
                         .build(),
                     java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
                 );
-                assertThat(chunkRes.statusCode()).isBetween(200, 299);
-                JsonNode chunkJson = json.readTree(chunkRes.body());
-                totalReceived += chunk.length;
-                assertThat(chunkJson.path("uuid").asString()).isEqualTo(uuid);
-                assertThat(chunkJson.path("sequence").asInt()).isEqualTo(seq + 1);
-                assertThat(chunkJson.path("received").asLong()).isEqualTo(totalReceived);
-                seq++;
+                assertThat(beginRes.statusCode()).isBetween(200, 299);
+                JsonNode beginJson = json.readTree(beginRes.body());
+                String uuid = beginJson.path("uuid").asString();
+                assertThat(uuid).isNotBlank();
+
+                // 2. PUT /api/artifacts/{uuid}/chunks/{sequence} (multi-chunk using exact X-Chunk-SHA256 & response keys)
+                int chunkSize = 256;
+                long totalReceived = 0L;
+                int seq = 0;
+                for (int offset = 0; offset < payload.length; offset += chunkSize) {
+                    int end = Math.min(payload.length, offset + chunkSize);
+                    byte[] chunk = Arrays.copyOfRange(payload, offset, end);
+                    String chunkHash = digester.digest(chunk).hex();
+                    var chunkRes = http.send(
+                        java.net.http.HttpRequest.newBuilder(origin.resolve("/api/artifacts/" + uuid + "/chunks/" + seq))
+                            .header("Authorization", auth)
+                            .header("Content-Type", "application/octet-stream")
+                            .header("X-Chunk-SHA256", chunkHash)
+                            .PUT(java.net.http.HttpRequest.BodyPublishers.ofByteArray(chunk))
+                            .build(),
+                        java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
+                    );
+                    assertThat(chunkRes.statusCode()).isBetween(200, 299);
+                    JsonNode chunkJson = json.readTree(chunkRes.body());
+                    totalReceived += chunk.length;
+                    assertThat(chunkJson.path("uuid").asString()).isEqualTo(uuid);
+                    assertThat(chunkJson.path("sequence").asInt()).isEqualTo(seq + 1);
+                    assertThat(chunkJson.path("received").asLong()).isEqualTo(totalReceived);
+                    seq++;
+                }
+
+                // 3. POST /api/artifacts/{uuid}/complete
+                var completeRes = http.send(
+                    java.net.http.HttpRequest.newBuilder(origin.resolve("/api/artifacts/" + uuid + "/complete"))
+                        .header("Authorization", auth)
+                        .header("Content-Type", "application/json")
+                        .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{}", StandardCharsets.UTF_8))
+                        .build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
+                );
+                assertThat(completeRes.statusCode()).isBetween(200, 299);
+                assertThat(json.readTree(completeRes.body()).path("uuid").asString()).isEqualTo(uuid);
+
+                // 4. GET /api/artifacts/{uuid} (stat)
+                var statRes = http.send(
+                    java.net.http.HttpRequest.newBuilder(origin.resolve("/api/artifacts/" + uuid))
+                        .header("Authorization", auth)
+                        .GET()
+                        .build(),
+                    java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
+                );
+                assertThat(statRes.statusCode()).isEqualTo(200);
+                JsonNode statJson = json.readTree(statRes.body());
+                assertThat(statJson.path("uuid").asString()).isEqualTo(uuid);
+                assertThat(statJson.path("state").asString()).isEqualTo("ready");
+                assertThat(statJson.path("size").asLong()).isEqualTo(payload.length);
+                assertThat(statJson.path("received").asLong()).isEqualTo(payload.length);
+                assertThat(statJson.path("sha256").asString()).isEqualTo(totalSha256);
             }
-
-            // 3. POST /api/artifacts/{uuid}/complete
-            var completeRes = http.send(
-                java.net.http.HttpRequest.newBuilder(origin.resolve("/api/artifacts/" + uuid + "/complete"))
-                    .header("Authorization", auth)
-                    .header("Content-Type", "application/json")
-                    .POST(java.net.http.HttpRequest.BodyPublishers.ofString("{}", StandardCharsets.UTF_8))
-                    .build(),
-                java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
-            );
-            assertThat(completeRes.statusCode()).isBetween(200, 299);
-            assertThat(json.readTree(completeRes.body()).path("uuid").asString()).isEqualTo(uuid);
-
-            // 4. GET /api/artifacts/{uuid} (stat)
-            var statRes = http.send(
-                java.net.http.HttpRequest.newBuilder(origin.resolve("/api/artifacts/" + uuid))
-                    .header("Authorization", auth)
-                    .GET()
-                    .build(),
-                java.net.http.HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
-            );
-            assertThat(statRes.statusCode()).isEqualTo(200);
-            JsonNode statJson = json.readTree(statRes.body());
-            assertThat(statJson.path("uuid").asString()).isEqualTo(uuid);
-            assertThat(statJson.path("state").asString()).isEqualTo("ready");
-            assertThat(statJson.path("size").asLong()).isEqualTo(payload.length);
-            assertThat(statJson.path("received").asLong()).isEqualTo(payload.length);
-            assertThat(statJson.path("sha256").asString()).isEqualTo(totalSha256);
         }
     }
 }

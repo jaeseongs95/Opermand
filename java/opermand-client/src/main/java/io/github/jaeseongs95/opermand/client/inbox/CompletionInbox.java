@@ -52,7 +52,8 @@ public final class CompletionInbox {
     public static final int MAX_INBOX_BYTES = 512 * 1024;
     static final int COMPACT_RETAIN_ENTRIES = 448;
     static final int COMPACT_AFTER_APPENDS = 64;
-    static final int COMPACT_TRIGGER_BYTES = 128 * 1024;
+    static final int COMPACT_RETAIN_BYTES = 384 * 1024;
+    static final int COMPACT_TRIGGER_BYTES = 512 * 1024;
     static final int MAX_READ_BYTES = 1_048_576;
     static final int MAX_READ_LINES = 4_096;
     static final Duration ACKED_RETENTION = Duration.ofDays(7);
@@ -66,6 +67,7 @@ public final class CompletionInbox {
     private final SafeFilesystem fs;
     private final LongSupplier nanoClock;
     private final AtomicInteger appendsSinceCompact = new AtomicInteger(0);
+    private final AtomicInteger compactionCount = new AtomicInteger(0);
 
     public CompletionInbox(Path inboxFile, JsonMapper jsonMapper, Clock clock) {
         this(inboxFile, jsonMapper, clock, new SafeFilesystem(), System::nanoTime);
@@ -83,6 +85,10 @@ public final class CompletionInbox {
         return inboxFile;
     }
 
+    int compactionCount() {
+        return compactionCount.get();
+    }
+
     public void record(CompletionNotice notice) {
         Objects.requireNonNull(notice, "notice");
         ensureParentDirectory();
@@ -90,7 +96,7 @@ public final class CompletionInbox {
             String serializedLine = serializeNoticeLine(notice);
             byte[] lineBytes = serializedLine.getBytes(StandardCharsets.UTF_8);
             if (!Files.exists(inboxFile, LinkOption.NOFOLLOW_LINKS)) {
-                writeAll(List.of(notice));
+                fs.writeAtomicFsync(inboxFile, serializedLine);
                 appendsSinceCompact.set(0);
                 return null;
             }
@@ -100,8 +106,9 @@ public final class CompletionInbox {
             if (currentSize + lineBytes.length > COMPACT_TRIGGER_BYTES || pendingAppends >= COMPACT_AFTER_APPENDS) {
                 List<CompletionNotice> entries = new ArrayList<>(readAll());
                 upsertEntry(entries, notice);
-                writeAll(pruneForCompaction(entries));
+                compactAndWrite(entries);
                 appendsSinceCompact.set(0);
+                compactionCount.incrementAndGet();
             } else {
                 appendLine(lineBytes);
             }
@@ -154,11 +161,12 @@ public final class CompletionInbox {
                 byte[] lineBytes = serializeNoticeLine(acknowledged).getBytes(StandardCharsets.UTF_8);
                 long currentSize = currentFileSize();
                 int pendingAppends = appendsSinceCompact.incrementAndGet();
-                if (entries.size() > COMPACT_RETAIN_ENTRIES
+                if (entries.size() > MAX_ENTRIES
                     || currentSize + lineBytes.length > COMPACT_TRIGGER_BYTES
                     || pendingAppends >= COMPACT_AFTER_APPENDS) {
-                    writeAll(pruneForCompaction(entries));
+                    compactAndWrite(entries);
                     appendsSinceCompact.set(0);
+                    compactionCount.incrementAndGet();
                 } else {
                     appendLine(lineBytes);
                 }
@@ -328,38 +336,46 @@ public final class CompletionInbox {
         entries.add(notice);
     }
 
-    private List<CompletionNotice> pruneForCompaction(List<CompletionNotice> entries) {
+    private void compactAndWrite(List<CompletionNotice> entries) {
         Instant cutoff = Instant.now(clock).minus(ACKED_RETENTION);
-        List<CompletionNotice> retained = new ArrayList<>(entries.size());
+        List<SerializedNotice> items = new ArrayList<>(entries.size());
+        java.util.ArrayDeque<Integer> ackedIndices = new java.util.ArrayDeque<>();
+        java.util.ArrayDeque<Integer> pendingIndices = new java.util.ArrayDeque<>();
+        int totalBytes = 0;
         for (CompletionNotice entry : entries) {
             if (!entry.isPending() && isOlderThan(entry, cutoff)) {
                 continue;
             }
-            retained.add(entry);
-        }
-        while (retained.size() > COMPACT_RETAIN_ENTRIES) {
-            if (!removeOldestAcked(retained)) {
-                retained.removeFirst();
+            String line = serializeNoticeLine(entry);
+            int byteLen = line.getBytes(StandardCharsets.UTF_8).length;
+            int idx = items.size();
+            items.add(new SerializedNotice(line, byteLen));
+            totalBytes += byteLen;
+            if (entry.isPending()) {
+                pendingIndices.addLast(idx);
+            } else {
+                ackedIndices.addLast(idx);
             }
         }
-        int totalBytes = measureSerializedBytes(retained);
-        while (totalBytes > MAX_INBOX_BYTES && retained.size() > 1) {
-            if (!removeOldestAcked(retained)) {
-                retained.removeFirst();
-            }
-            totalBytes = measureSerializedBytes(retained);
+        boolean[] dropped = new boolean[items.size()];
+        int kept = items.size();
+        while (kept > COMPACT_RETAIN_ENTRIES || (totalBytes > COMPACT_RETAIN_BYTES && kept > 1)) {
+            int dropIdx = !ackedIndices.isEmpty() ? ackedIndices.removeFirst() : pendingIndices.removeFirst();
+            dropped[dropIdx] = true;
+            totalBytes -= items.get(dropIdx).byteLength();
+            kept--;
         }
-        return retained;
+        StringBuilder sb = new StringBuilder(Math.max(0, totalBytes));
+        for (int i = 0; i < items.size(); i++) {
+            if (!dropped[i]) {
+                sb.append(items.get(i).line());
+            }
+        }
+        ensureParentDirectory();
+        fs.writeAtomicFsync(inboxFile, sb.toString());
     }
 
-    private static boolean removeOldestAcked(List<CompletionNotice> list) {
-        for (int i = 0; i < list.size(); i++) {
-            if (!list.get(i).isPending()) {
-                list.remove(i);
-                return true;
-            }
-        }
-        return false;
+    private record SerializedNotice(String line, int byteLength) {
     }
 
     private static boolean isOlderThan(CompletionNotice notice, Instant cutoff) {
@@ -373,29 +389,12 @@ public final class CompletionInbox {
         }
     }
 
-    private int measureSerializedBytes(List<CompletionNotice> notices) {
-        int sum = 0;
-        for (CompletionNotice notice : notices) {
-            sum += serializeNoticeLine(notice).getBytes(StandardCharsets.UTF_8).length;
-        }
-        return sum;
-    }
-
     private String serializeNoticeLine(CompletionNotice notice) {
         try {
             return jsonMapper.writeValueAsString(toSafeMap(notice)) + '\n';
         } catch (JacksonException ex) {
             throw new IllegalStateException("Failed serializing completion inbox", ex);
         }
-    }
-
-    private void writeAll(List<CompletionNotice> notices) {
-        ensureParentDirectory();
-        StringBuilder sb = new StringBuilder();
-        for (CompletionNotice notice : notices) {
-            sb.append(serializeNoticeLine(notice));
-        }
-        fs.writeAtomicFsync(inboxFile, sb.toString());
     }
 
     private static Map<String, Object> toSafeMap(CompletionNotice notice) {

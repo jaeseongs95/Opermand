@@ -376,6 +376,44 @@ class DaemonStateStoreBoundaryTest {
         DaemonStateStore.closeHandles(null, null, null);
     }
 
+    @Test
+    @DisplayName("DaemonStateStore compaction enforces deterministic notice/watch count caps and snapshot byte ceiling within retention window")
+    void compactionEnforcesEntryCountAndSnapshotByteCaps(@TempDir Path dir) throws Exception {
+        Path capDir = dir.resolve("compaction-caps");
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(capDir, json, fixedClock, fs).orElseThrow()) {
+            // Register 6 watches (3 terminal + 3 active) and 8 notices (4 acked + 4 pending), all fresh within 7 days
+            for (int i = 0; i < 6; i++) {
+                String reqId = String.format("%048x", i + 1);
+                DaemonStateStore.WatchEntry w = store.registerWatch("prod", "codex", SESSION_A, reqId, null, "srv-" + i);
+                if (i < 3) {
+                    store.updateWatchProgress(w.watchId(), reqId, null, "srv-" + i, 2L, WatchState.TERMINAL_RECORDED);
+                }
+            }
+            for (int i = 0; i < 8; i++) {
+                String reqId = String.format("%048x", 100 + i);
+                DaemonStateStore.RecordOutcome rec = store.recordTerminalNotice("prod", "codex", SESSION_A, reqId, null, "srv-" + i, "COMPLETED", 0);
+                if (i < 4) {
+                    store.ack("codex", SESSION_A, rec.notice().receipt(), rec.notice().claim());
+                }
+            }
+
+            // Entry-count cap: retain at most 3 notices (all 4 acked pruned first, plus oldest pending -> 3 newest pending survive)
+            // and at most 2 watches (all 3 inactive pruned first, plus oldest active -> 2 newest active survive)
+            store.setCompactionLimitsForTest(3, 2, 16 * 1024 * 1024);
+            store.compactNow();
+            assertThat(store.listPending("codex", SESSION_A, 0L)).hasSize(3);
+            assertThat(store.activeWatches()).hasSize(2);
+
+            // Byte-budget cap: tighten maxSnapshotBytes so compaction shrinks snapshot below budget while keeping at least 1 entry
+            store.setCompactionLimitsForTest(10, 10, 900);
+            store.compactNow();
+            Path snapFile = capDir.resolve("state.3.snap");
+            assertThat(Files.isRegularFile(snapFile)).isTrue();
+            assertThat(Files.size(snapFile)).isLessThanOrEqualTo(900L);
+            assertThat(store.listPending("codex", SESSION_A, 0L).size() + store.activeWatches().size()).isGreaterThanOrEqualTo(1);
+        }
+    }
+
     private static final class FaultInjectingFileChannel extends FileChannel {
         private final FileChannel delegate;
         private final boolean failWrite;

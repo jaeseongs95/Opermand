@@ -14,6 +14,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 
@@ -93,7 +94,9 @@ public final class WatchRouteConfig {
                     CompletionInbox.validateSafePath(tokenFile);
                 }
                 String tokenEnv = textOrNull(item, "tokenEnv");
-                if (tokenEnv != null && !SAFE_ENV_NAME.matcher(tokenEnv).matches()) {
+                if (tokenEnv != null && (!SAFE_ENV_NAME.matcher(tokenEnv).matches()
+                    || ProcessCommandRunner.isForbiddenPreservedEnvKey(tokenEnv)
+                    || "PATH".equalsIgnoreCase(tokenEnv))) {
                     throw new IllegalArgumentException("Invalid tokenEnv name in watch route '" + name + "': " + tokenEnv);
                 }
                 String routeCloudflared = textOrNull(item, "cloudflared");

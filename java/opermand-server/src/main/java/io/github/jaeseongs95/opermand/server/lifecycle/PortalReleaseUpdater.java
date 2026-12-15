@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.server.lifecycle;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.UncheckedIOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -294,7 +295,11 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             );
         } catch (AdminApiException ex) {
             throw ex;
-        } catch (IOException ex) {
+        } catch (UnsafeStorageException ex) {
+            String reason = mapUnsafeStorageReason(ex);
+            LOG.warn("Self-update storage safety failure ({})", reason, ex);
+            throw new AdminApiException(HttpStatus.CONFLICT, reason, ex);
+        } catch (IOException | UncheckedIOException ex) {
             LOG.warn("Self-update I/O failure", ex);
             throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code(), ex);
         } finally {
@@ -326,12 +331,9 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             vault.requireDirectoryNonLink(jarDir);
             vault.requireRegularNonLink(jarPath);
         } catch (UnsafeStorageException ex) {
-            if (ex.reasonKind() == UnsafeStorageException.Reason.LINK_OR_REPARSE) {
-                LOG.debug("Target JAR '{}' rejected by link safety check", jarPath, ex);
-                return new JarResolution.Unavailable(SelfUpdateReason.SYMLINK_NOT_ALLOWED.code());
-            }
-            LOG.debug("Target JAR '{}' could not be resolved ({})", jarPath, ex.reasonKind(), ex);
-            return new JarResolution.Unavailable(SelfUpdateReason.TARGET_JAR_NOT_RESOLVED.code());
+            String reason = mapUnsafeStorageReason(ex);
+            LOG.debug("Target JAR '{}' rejected by storage safety check ({})", jarPath, ex.reasonKind(), ex);
+            return new JarResolution.Unavailable(reason);
         } catch (IOException ex) {
             LOG.debug("Target JAR '{}' could not be resolved", jarPath, ex);
             return new JarResolution.Unavailable(SelfUpdateReason.TARGET_JAR_NOT_RESOLVED.code());
@@ -343,6 +345,12 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             return new JarResolution.Unavailable(SelfUpdateReason.TARGET_JAR_NOT_WRITABLE.code());
         }
         return new JarResolution.Ready(jarPath, jarDir);
+    }
+
+    private static String mapUnsafeStorageReason(UnsafeStorageException ex) {
+        return ex.reasonKind() == UnsafeStorageException.Reason.LINK_OR_REPARSE
+            ? SelfUpdateReason.SYMLINK_NOT_ALLOWED.code()
+            : SelfUpdateReason.TARGET_JAR_NOT_RESOLVED.code();
     }
 
     private static Path resolveRunningJarPath() {
@@ -669,7 +677,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                     && Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)) {
                     try {
                         PrivateFileVault.requireNotLinkOrReparse(entry);
-                    } catch (IOException unsafe) {
+                    } catch (IOException | UnsafeStorageException unsafe) {
                         LOG.debug("Skipping unsafe JAR backup candidate '{}'", entry, unsafe);
                         continue;
                     }

@@ -212,7 +212,8 @@ class PackagingDeliverablesTest {
             .doesNotContain("SYSTEM:")
             .doesNotContain("Administrators:")
             .doesNotContain("Users:")
-            .doesNotContain("Everyone:");
+            .doesNotContain("Everyone:")
+            .contains("[#;\\x00-\\x1F\\x7F]");
 
         String uninstallPs1 = readRepoFile("packaging/windows/uninstall-service.ps1");
         assertThat(uninstallPs1).contains("//SS//");
@@ -223,7 +224,7 @@ class PackagingDeliverablesTest {
         assertThat(uninstallPs1).doesNotContain("if (Test-Path -LiteralPath $current)");
         assertThat(uninstallPs1).contains("Assert-SafePurgeTarget");
         assertThat(uninstallPs1).contains("Assert-NoNestedReparsePoints");
-        assertThat(uninstallPs1).contains("[#;\\r\\n\\0]");
+        assertThat(uninstallPs1).contains("[#;\\x00-\\x1F\\x7F]");
 
         String installSh = readRepoFile("packaging/linux/install-server.sh");
         assertThat(installSh).startsWith("#!/usr/bin/env bash\n");

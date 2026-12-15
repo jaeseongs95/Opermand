@@ -936,9 +936,14 @@ class McpAndAdminEdgeIntegrationTest {
         assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
             "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"alpha_rw\",\"os\":\"linux\",\"commands\":[\"ls\"],\"deniedCommands\":[\"rm\"],\"automaticUploads\":true,\"automaticDownloads\":false,\"automaticSudo\":false,\"testServer\":false,\"sourceExecutionContract\":\"python-source-v1\"}]}}")
             .status()).isEqualTo(200);
-        assertThat(adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
-            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"alpha_rw\",\"os\":\"windows\",\"commands\":[\"dir\"],\"sourceExecutionContract\":\"none\"}]}}")
-            .status()).isIn(200, 400);
+        Reply bareWindowsCmd = adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"alpha_rw\",\"os\":\"windows\",\"commands\":[\"dir\"],\"sourceExecutionContract\":\"none\"}]}}");
+        assertThat(bareWindowsCmd.status()).isEqualTo(400);
+        assertThat(bareWindowsCmd.body()).contains("INVALID_OPERATION_INPUT");
+        Reply validWindowsCmd = adminPost(adminHttp, "/api/command-policy/review", ownerAuth,
+            "{\"expectedRevision\":0,\"policy\":{\"targets\":[{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"alpha_rw\",\"os\":\"windows\",\"commands\":[\"cmd.exe\"],\"sourceExecutionContract\":\"none\"}]}}");
+        assertThat(validWindowsCmd.status()).isEqualTo(200);
+        assertThat(validWindowsCmd.body()).contains("\"reviewToken\"", "\"cmd.exe\"", "\"os\":\"windows\"");
 
         // Maintenance release invalid X-Maintenance-Compare-Required header -> 400
         Reply badCompare = adminHttp.post().uri("/api/maintenance/release")

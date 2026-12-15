@@ -50,6 +50,8 @@ public final class DaemonStateStore implements Closeable {
     private static final int COMPACT_AFTER_WAL_RECORDS = 200;
     private static final int MAX_WAL_RECORD_BYTES = 262_144;
     private static final int MAX_SNAPSHOT_BYTES = 16 * 1024 * 1024;
+    static final int MAX_RETAINED_NOTICES = 4_096;
+    static final int MAX_RETAINED_WATCHES = 2_048;
     private static final long ACKED_RETENTION_SECONDS = 7L * 24L * 3600L;
     private static final long DEFAULT_WATCH_TTL_SECONDS = 24L * 3600L;
 
@@ -74,6 +76,9 @@ public final class DaemonStateStore implements Closeable {
     private int walRecordsSinceSnapshot;
     private long nextSeq;
     private boolean closed;
+    private int maxRetainedNotices = MAX_RETAINED_NOTICES;
+    private int maxRetainedWatches = MAX_RETAINED_WATCHES;
+    private int maxSnapshotBytes = MAX_SNAPSHOT_BYTES;
 
     private final Map<String, WatchEntry> watchesById = new LinkedHashMap<>();
     private final Map<String, NoticeEntry> noticesByReceipt = new LinkedHashMap<>();
@@ -106,6 +111,15 @@ public final class DaemonStateStore implements Closeable {
     void wrapWalChannelForTest(java.util.function.UnaryOperator<FileChannel> wrapper) {
         synchronized (monitor) {
             this.walChannel = wrapper.apply(this.walChannel);
+        }
+    }
+
+    /** Test seam allowing fast verification of entry-count and byte-budget compaction bounds. */
+    void setCompactionLimitsForTest(int maxNotices, int maxWatches, int maxSnapBytes) {
+        synchronized (monitor) {
+            this.maxRetainedNotices = Math.max(1, maxNotices);
+            this.maxRetainedWatches = Math.max(1, maxWatches);
+            this.maxSnapshotBytes = Math.max(128, maxSnapBytes);
         }
     }
 
@@ -818,21 +832,14 @@ public final class DaemonStateStore implements Closeable {
     private void compactLocked() {
         Instant cutoff = clock.instant().minusSeconds(ACKED_RETENTION_SECONDS);
         noticesByReceipt.values().removeIf(n -> n.ackedAt() != null && parseInstantOrNull(n.ackedAt(), cutoff).isBefore(cutoff));
-        naturalNoticeKeyToReceipt.clear();
-        for (NoticeEntry n : noticesByReceipt.values()) {
-            naturalNoticeKeyToReceipt.put(naturalNoticeKey(n.host(), n.sessionId(), n.routeName(), n.requestId(), n.outcome()), n.receipt());
-        }
         watchesById.values().removeIf(w -> !isActiveWatch(w) && parseInstantOrNull(w.updatedAt(), cutoff).isBefore(cutoff));
+        pruneNoticesToLimit(maxRetainedNotices);
+        pruneWatchesToLimit(maxRetainedWatches);
 
         long nextGen = generation + 1L;
         Path nextSnap = stateDir.resolve("state." + nextGen + ".snap");
-        Map<String, Object> snap = new LinkedHashMap<>();
-        snap.put("schemaVersion", 1);
-        snap.put("generation", nextGen);
-        snap.put("nextSeq", nextSeq);
-        snap.put("watches", new ArrayList<>(watchesById.values()));
-        snap.put("notices", new ArrayList<>(noticesByReceipt.values()));
-        fs.writeAtomicFsync(nextSnap, jsonMapper.writeValueAsString(snap) + "\n");
+        String snapJson = buildBoundedSnapshotJson(nextGen);
+        fs.writeAtomicFsync(nextSnap, snapJson);
 
         long prevGen = generation;
         try {
@@ -849,6 +856,75 @@ public final class DaemonStateStore implements Closeable {
             Files.deleteIfExists(stateDir.resolve("state." + prevGen + ".snap"));
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed rotating daemon WAL generation " + nextGen, ex);
+        }
+    }
+
+    private void pruneNoticesToLimit(int limit) {
+        if (noticesByReceipt.size() <= limit) {
+            return;
+        }
+        int toRemove = noticesByReceipt.size() - limit;
+        toRemove = removeMatchingEntries(noticesByReceipt, toRemove, n -> n.ackedAt() != null);
+        removeMatchingEntries(noticesByReceipt, toRemove, n -> true);
+    }
+
+    private void pruneWatchesToLimit(int limit) {
+        if (watchesById.size() <= limit) {
+            return;
+        }
+        int toRemove = watchesById.size() - limit;
+        toRemove = removeMatchingEntries(watchesById, toRemove, w -> !isActiveWatch(w));
+        removeMatchingEntries(watchesById, toRemove, w -> true);
+    }
+
+    private static <K, V> int removeMatchingEntries(Map<K, V> map, int remaining, java.util.function.Predicate<V> predicate) {
+        if (remaining <= 0) {
+            return 0;
+        }
+        int left = remaining;
+        java.util.Iterator<Map.Entry<K, V>> it = map.entrySet().iterator();
+        while (left > 0 && it.hasNext()) {
+            if (predicate.test(it.next().getValue())) {
+                it.remove();
+                left--;
+            }
+        }
+        return left;
+    }
+
+    private String buildBoundedSnapshotJson(long nextGen) {
+        String snapJson = serializeSnapshot(nextGen);
+        while (snapJson.getBytes(StandardCharsets.UTF_8).length > maxSnapshotBytes
+            && (noticesByReceipt.size() + watchesById.size() > 1)) {
+            int total = noticesByReceipt.size() + watchesById.size();
+            int dropBudget = Math.min(total - 1, Math.max(1, total / 4));
+            dropBudget = removeMatchingEntries(noticesByReceipt, dropBudget, n -> n.ackedAt() != null);
+            dropBudget = removeMatchingEntries(watchesById, dropBudget, w -> !isActiveWatch(w));
+            dropBudget = removeMatchingEntries(noticesByReceipt, dropBudget, n -> true);
+            removeMatchingEntries(watchesById, dropBudget, w -> true);
+            snapJson = serializeSnapshot(nextGen);
+        }
+        rebuildNaturalNoticeIndex();
+        return snapJson;
+    }
+
+    private String serializeSnapshot(long nextGen) {
+        Map<String, Object> snap = new LinkedHashMap<>();
+        snap.put("schemaVersion", 1);
+        snap.put("generation", nextGen);
+        snap.put("nextSeq", nextSeq);
+        snap.put("watches", new ArrayList<>(watchesById.values()));
+        snap.put("notices", new ArrayList<>(noticesByReceipt.values()));
+        return jsonMapper.writeValueAsString(snap) + "\n";
+    }
+
+    private void rebuildNaturalNoticeIndex() {
+        naturalNoticeKeyToReceipt.clear();
+        for (NoticeEntry n : noticesByReceipt.values()) {
+            naturalNoticeKeyToReceipt.put(
+                naturalNoticeKey(n.host(), n.sessionId(), n.routeName(), n.requestId(), n.outcome()),
+                n.receipt()
+            );
         }
     }
 

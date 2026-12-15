@@ -165,10 +165,20 @@ public final class ClientAutostartManager {
         }
     }
 
-    private static String formatSystemdWorkingDirectory(Path workingDirectory) {
+    static String formatSystemdWorkingDirectory(Path workingDirectory) {
         String raw = Objects.requireNonNull(workingDirectory, "workingDirectory").toString();
         if (raw.isEmpty()) {
             throw new IllegalArgumentException("Systemd WorkingDirectory must not be empty");
+        }
+        if (Character.isWhitespace(raw.charAt(0)) || Character.isWhitespace(raw.charAt(raw.length() - 1))) {
+            throw new IllegalArgumentException("Systemd WorkingDirectory must not have leading or trailing whitespace");
+        }
+        char first = raw.charAt(0);
+        if (first == '-' || first == '~') {
+            throw new IllegalArgumentException("Systemd WorkingDirectory must not start with systemd prefix characters");
+        }
+        if (raw.endsWith("\\")) {
+            throw new IllegalArgumentException("Systemd WorkingDirectory must not end with a backslash");
         }
         StringBuilder sb = new StringBuilder(raw.length());
         for (int i = 0; i < raw.length(); i++) {

@@ -942,6 +942,215 @@ class ClientCommandBoundaryTest {
             .hasMessageNotContaining("keep-alive-secret-val");
     }
 
+    @Test
+    @DisplayName("Sanitizes all writeError paths, rejects NUL-wrapped tokens, prevents LD_PRELOAD tokenEnv injection, trims custom tokenEnv, and maps UncheckedIOException to IO_ERROR")
+    void sanitizesErrorsBlocksNulTokensPreventsInjectionTrimsTokenEnvAndHandlesUncheckedIo(@TempDir Path dir) throws Exception {
+        Path inboxFile = dir.resolve("sec-inbox.jsonl");
+        Path fakeJar = Files.writeString(dir.resolve("opermand-client.jar"), "jar", StandardCharsets.UTF_8);
+        Path validTokFile = Files.writeString(dir.resolve("valid.tok"), "valid-token-value\r\n", StandardCharsets.UTF_8);
+
+        // 1. Sibling writeError path (WATCH_LAUNCH_FAILED) redacts Bearer/Authorization secrets from thrown exception message
+        CommandRunner secretThrowingRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) {
+                throw new IllegalStateException("spawn failed: Authorization: Bearer SECRET_WATCH_LEAK_662");
+            }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory, java.util.Set<String> preserveEnvKeys) {
+                throw new IllegalStateException("spawn failed: Authorization: Bearer SECRET_WATCH_LEAK_662");
+            }
+        };
+        String pendingHook = "{\"session_id\":\"s-sec\",\"hook_event_name\":\"PostToolUse\",\"tool_name\":\"mcp__ssh__submit\","
+            + "\"tool_response\":{\"ok\":true,\"data\":{\"id\":\"" + "a".repeat(48) + "\",\"state\":\"pending\"}}}";
+        CliResult watchFail = runWith(
+            envOf(Map.of(
+                "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+                "BRIDGE_ORIGIN", "https://portal.example.test",
+                "OPERMAND_DEVICE_TOKEN", "dev-tok"
+            )),
+            streamOf(pendingHook),
+            noopObserver(),
+            secretThrowingRunner,
+            "--host", "codex",
+            "--inbox", inboxFile.toString()
+        );
+        assertThat(watchFail.exitCode()).isZero();
+        assertThat(watchFail.err())
+            .contains("\"error\":\"WATCH_LAUNCH_FAILED\"")
+            .contains("Authentication or HTTP header validation failed")
+            .doesNotContain("SECRET_WATCH_LEAK_662");
+
+        // 2. Leading/trailing NUL, BEL, and ESC control characters in token file, stdin, or env are rejected without echoing token
+        Path nulTokFile = Files.writeString(dir.resolve("nul-byte.tok"), "\u0000SUPER_SECRET_NUL_FILE\u0000\n", StandardCharsets.UTF_8);
+        CliResult nulFileRes = runWith(
+            envOf(Map.of()),
+            InputStream.nullInputStream(),
+            noopObserver(),
+            noopRunner(),
+            "status", "--origin", "https://portal.example.test", "--token-file", nulTokFile.toString(),
+            "--uuid", "12345678-1234-4234-8234-123456789abc"
+        );
+        assertThat(nulFileRes.exitCode()).isEqualTo(1);
+        assertThat(nulFileRes.err())
+            .contains("Authentication token contains invalid characters")
+            .doesNotContain("SUPER_SECRET_NUL_FILE");
+
+        CliResult nulEnvRes = runWith(
+            envOf(Map.of("OPERMAND_DEVICE_TOKEN", "\u0007SUPER_SECRET_BEL_ENV\u001B")),
+            InputStream.nullInputStream(),
+            noopObserver(),
+            noopRunner(),
+            "status", "--origin", "https://portal.example.test",
+            "--uuid", "12345678-1234-4234-8234-123456789abc"
+        );
+        assertThat(nulEnvRes.exitCode()).isEqualTo(1);
+        assertThat(nulEnvRes.err())
+            .contains("Authentication token contains invalid characters")
+            .doesNotContain("SUPER_SECRET_BEL_ENV");
+
+        // Malformed URI with embedded password in --origin never echoes password
+        CliResult malformedOrigin = runWith(
+            envOf(Map.of()),
+            InputStream.nullInputStream(),
+            noopObserver(),
+            noopRunner(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "https://user:SECRET_BAD_URI_PASS@bad host"
+        );
+        assertThat(malformedOrigin.exitCode()).isEqualTo(1);
+        assertThat(malformedOrigin.err())
+            .contains("Origin is not a valid URI")
+            .doesNotContain("SECRET_BAD_URI_PASS");
+
+        // 3. --token-file + --token-env LD_PRELOAD never injects LD_PRELOAD into child watcher preservedEnv,
+        //    and --token-env " MY_CUSTOM_AUTH_TOKEN " is trimmed so it survives ProcessCommandRunner scrubbing
+        List<java.util.Set<String>> capturedEnvSets = new ArrayList<>();
+        CommandRunner envCapturingRunner = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) {
+                return spawnDetached(command, workingDirectory, java.util.Set.of());
+            }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory, java.util.Set<String> preserveEnvKeys) {
+                capturedEnvSets.add(java.util.Set.copyOf(preserveEnvKeys));
+                return 9001L;
+            }
+        };
+        CliResult ldPreloadAttempt = runWith(
+            envOf(Map.of("OPERMAND_CLIENT_JAR", fakeJar.toString(), "BRIDGE_ORIGIN", "https://portal.example.test")),
+            streamOf(pendingHook),
+            noopObserver(),
+            envCapturingRunner,
+            "--host", "codex",
+            "--inbox", inboxFile.toString(),
+            "--token-file", validTokFile.toString(),
+            "--token-env", "LD_PRELOAD"
+        );
+        assertThat(ldPreloadAttempt.exitCode()).isZero();
+        assertThat(ldPreloadAttempt.err()).contains("WATCH_LAUNCH_FAILED").contains("Invalid --token-env variable name");
+        assertThat(capturedEnvSets).isEmpty();
+
+        // --token-file with valid unrelated --token-env does NOT forward unrelated tokenEnv to child watcher
+        CliResult tokenFileWins = runWith(
+            envOf(Map.of("OPERMAND_CLIENT_JAR", fakeJar.toString(), "BRIDGE_ORIGIN", "https://portal.example.test")),
+            streamOf(pendingHook),
+            noopObserver(),
+            envCapturingRunner,
+            "--host", "codex",
+            "--inbox", dir.resolve("file-wins.jsonl").toString(),
+            "--token-file", validTokFile.toString(),
+            "--token-env", "MY_UNUSED_ROUTE_TOKEN"
+        );
+        assertThat(tokenFileWins.exitCode()).isZero();
+        assertThat(capturedEnvSets).hasSize(1);
+        assertThat(capturedEnvSets.getFirst()).doesNotContain("MY_UNUSED_ROUTE_TOKEN", "LD_PRELOAD");
+
+        // Whitespace-padded --token-env is trimmed before preserving into child watcher env
+        CliResult paddedTokenEnv = runWith(
+            envOf(Map.of(
+                "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+                "BRIDGE_ORIGIN", "https://portal.example.test",
+                "MY_CUSTOM_AUTH_TOKEN", "custom-tok-ok"
+            )),
+            streamOf(pendingHook),
+            noopObserver(),
+            envCapturingRunner,
+            "--host", "codex",
+            "--inbox", dir.resolve("padded-env.jsonl").toString(),
+            "--token-env", " MY_CUSTOM_AUTH_TOKEN "
+        );
+        assertThat(paddedTokenEnv.exitCode()).isZero();
+        assertThat(capturedEnvSets).hasSize(2);
+        assertThat(capturedEnvSets.get(1)).contains("MY_CUSTOM_AUTH_TOKEN").doesNotContain(" MY_CUSTOM_AUTH_TOKEN ");
+
+        // Direct buildPreservedDaemonEnvKeys validation: trims valid custom keys, ignores null/blank/unsafe/forbidden keys
+        List<String> mixedExtra = new ArrayList<>();
+        mixedExtra.add(null);
+        mixedExtra.add("   ");
+        mixedExtra.add("bad-name");
+        mixedExtra.add("LD_PRELOAD");
+        mixedExtra.add("JAVA_TOOL_OPTIONS");
+        mixedExtra.add("BRIDGE_ADMIN_TOKEN");
+        mixedExtra.add("PATH");
+        mixedExtra.add("ANTIGRAVITY_CSRF_TOKEN");
+        mixedExtra.add(" CUSTOM_SAFE_TOKEN ");
+        java.util.Set<String> built = ClientCommand.buildPreservedDaemonEnvKeys(mixedExtra);
+        assertThat(built)
+            .contains("CUSTOM_SAFE_TOKEN", "OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET")
+            .doesNotContain("LD_PRELOAD", "JAVA_TOOL_OPTIONS", "BRIDGE_ADMIN_TOKEN", "PATH", "ANTIGRAVITY_CSRF_TOKEN", "bad-name");
+        assertThat(ClientCommand.buildPreservedDaemonEnvKeys(null))
+            .containsExactlyInAnyOrder("OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET");
+
+        // WatchRouteConfig rejects forbidden tokenEnv names in route JSON
+        for (String forbiddenEnv : List.of("LD_PRELOAD", "BRIDGE_ADMIN_TOKEN", "PATH")) {
+            Path badRouteCfg = Files.writeString(
+                dir.resolve("bad-route-" + forbiddenEnv + ".json"),
+                "{\"routes\":[{\"name\":\"bad\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"" + forbiddenEnv + "\"}]}",
+                StandardCharsets.UTF_8
+            );
+            org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+                io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig.load(badRouteCfg, JSON)
+            ).isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid tokenEnv name");
+        }
+
+        // 4. UncheckedIOException during command execution is caught by ClientCommand.run() and emits sanitized IO_ERROR JSON
+        UploadTransport ioFailingTransport = new UploadTransport() {
+            @Override public ArtifactUuid begin(URI origin, String auth, RequestKey key, FileName name, long size, Digest sha256) {
+                throw new java.io.UncheckedIOException("disk error Bearer SECRET_UIO_LEAK", new IOException("io"));
+            }
+            @Override public ChunkAck putChunk(URI origin, String auth, ArtifactUuid uuid, int seq, byte[] bytes, Digest chunkSha256) {
+                throw new AssertionError();
+            }
+            @Override public ArtifactUuid complete(URI origin, String auth, ArtifactUuid uuid) {
+                throw new AssertionError();
+            }
+            @Override public StagedStatus stat(URI origin, String auth, ArtifactUuid uuid) {
+                throw new java.io.UncheckedIOException("stat failed Bearer SECRET_UIO_LEAK", new IOException("io"));
+            }
+        };
+        ByteArrayOutputStream uioOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream uioErr = new ByteArrayOutputStream();
+        ClientCommand uioCmd = new ClientCommand(
+            envOf(Map.of("OPERMAND_DEVICE_TOKEN", "valid-tok")),
+            JSON,
+            FIXED_CLOCK,
+            new PrintStream(uioOut, true, StandardCharsets.UTF_8),
+            new PrintStream(uioErr, true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream(),
+            ioFailingTransport,
+            noopObserver(),
+            new Sha256Digester(),
+            noopRunner(),
+            ms -> {}
+        );
+        int uioExit = uioCmd.run(new String[]{
+            "status", "--origin", "https://portal.example.test", "--uuid", "12345678-1234-4234-8234-123456789abc"
+        });
+        assertThat(uioExit).isEqualTo(1);
+        assertThat(uioErr.toString(StandardCharsets.UTF_8))
+            .contains("\"error\":\"IO_ERROR\"")
+            .contains("Authentication or HTTP header validation failed")
+            .doesNotContain("SECRET_UIO_LEAK");
+    }
+
     private static JsonNode awaitDaemonStatus(DaemonIpcClient ipc) throws InterruptedException {
         for (int i = 0; i < 150; i++) {
             Optional<JsonNode> status = ipc.send("status", Map.of());

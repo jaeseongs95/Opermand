@@ -52,9 +52,14 @@ class BearerTokensTest {
         "SECRET_TOK\tvalue",
         "SECRET_TOK\u0000null",
         "SECRET_TOK\u007Fdel",
-        "SECRET_TOK\u0080nonascii"
+        "SECRET_TOK\u0080nonascii",
+        "\u0000SECRET_TOK\u0000",
+        "\u0007SECRET_TOK\u001B",
+        "\r\nSECRET_TOK\r\n",
+        "\tSECRET_TOK\t",
+        "\u0000"
     })
-    @DisplayName("requireValidToken and formatBearerHeader reject whitespace, control chars, and non-ASCII without echoing token")
+    @DisplayName("requireValidToken and formatBearerHeader reject whitespace, leading/trailing control chars, and non-ASCII without echoing token")
     void rejectsInvalidTokenCharactersWithoutEchoing(String rawToken) {
         assertThatThrownBy(() -> BearerTokens.requireValidToken(rawToken))
             .isInstanceOf(IllegalArgumentException.class)
@@ -66,6 +71,22 @@ class BearerTokensTest {
         assertThatThrownBy(() -> new BearerTokens(rawToken))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageNotContaining("SECRET_TOK");
+    }
+
+    @Test
+    @DisplayName("stripTrailingLineEndings removes only a single trailing newline while preserving leading newlines and other control chars")
+    void stripTrailingLineEndingsBoundaries() {
+        assertThat(BearerTokens.stripTrailingLineEndings(null)).isEmpty();
+        assertThat(BearerTokens.stripTrailingLineEndings("")).isEmpty();
+        assertThat(BearerTokens.stripTrailingLineEndings("tok")).isEqualTo("tok");
+        assertThat(BearerTokens.stripTrailingLineEndings("tok\n")).isEqualTo("tok");
+        assertThat(BearerTokens.stripTrailingLineEndings("tok\r\n")).isEqualTo("tok");
+        assertThat(BearerTokens.stripTrailingLineEndings("tok\r")).isEqualTo("tok");
+        assertThat(BearerTokens.stripTrailingLineEndings("\n")).isEmpty();
+        assertThat(BearerTokens.stripTrailingLineEndings("\r\n")).isEmpty();
+        assertThat(BearerTokens.stripTrailingLineEndings("\u0000tok\u0000\n")).isEqualTo("\u0000tok\u0000");
+        assertThat(BearerTokens.stripTrailingLineEndings("\r\ntok\r\n")).isEqualTo("\r\ntok");
+        assertThat(BearerTokens.stripTrailingLineEndings("tok\n\n")).isEqualTo("tok\n");
     }
 
     @Test

@@ -341,7 +341,10 @@ public final class ClientCommand {
                 }
             };
         } catch (IllegalArgumentException | IllegalStateException ex) {
-            writeError("INVALID_REQUEST", BearerTokens.sanitizeExceptionMessage(ex.getMessage()));
+            writeError("INVALID_REQUEST", ex.getMessage());
+            return 1;
+        } catch (UncheckedIOException ex) {
+            writeError("IO_ERROR", ex.getMessage());
             return 1;
         }
     }
@@ -686,7 +689,7 @@ public final class ClientCommand {
             return null;
         }
         String cfPath = resolveCloudflaredPathRaw(parsed, routeConfig != null ? routeConfig.defaultCloudflared() : null);
-        return new ResolvedWatchEndpoint(rawOrigin, parsed.tokenFile, parsed.tokenEnv, cfPath, false);
+        return buildFallbackWatchEndpoint(rawOrigin, parsed, cfPath);
     }
 
     private ResolvedWatchEndpoint resolveEndpointFromRoute(WatchRouteConfig.Route route, ParsedArgs parsed) {
@@ -700,9 +703,10 @@ public final class ClientCommand {
             }
         }
         if (route.tokenEnv() != null && !route.tokenEnv().isBlank()) {
-            String fromEnv = environment.getProperty(route.tokenEnv());
+            String envName = validateTokenEnvName(route.tokenEnv(), "tokenEnv");
+            String fromEnv = environment.getProperty(envName);
             if (fromEnv != null && !fromEnv.isBlank()) {
-                return new ResolvedWatchEndpoint(route.origin(), null, route.tokenEnv(), cfPath, true);
+                return new ResolvedWatchEndpoint(route.origin(), null, envName, cfPath, true);
             }
         }
         if (hasExplicitTokenSource) {
@@ -712,9 +716,19 @@ public final class ClientCommand {
         }
         String fallback = resolveOptionalToken(parsed);
         if (fallback != null && !fallback.isBlank()) {
-            return new ResolvedWatchEndpoint(route.origin(), parsed.tokenFile, parsed.tokenEnv, cfPath, false);
+            return buildFallbackWatchEndpoint(route.origin(), parsed, cfPath);
         }
         return null;
+    }
+
+    private static ResolvedWatchEndpoint buildFallbackWatchEndpoint(String origin, ParsedArgs parsed, String cfPath) {
+        if (parsed.tokenFile != null && !parsed.tokenFile.isBlank()) {
+            return new ResolvedWatchEndpoint(origin, parsed.tokenFile.trim(), null, cfPath, false);
+        }
+        String normalizedTokenEnv = (parsed.tokenEnv != null && !parsed.tokenEnv.isBlank())
+            ? validateTokenEnvName(parsed.tokenEnv, "--token-env")
+            : null;
+        return new ResolvedWatchEndpoint(origin, null, normalizedTokenEnv, cfPath, false);
     }
 
     private String resolveCloudflaredPathRaw(ParsedArgs parsed, String routeCloudflared) {
@@ -784,8 +798,10 @@ public final class ClientCommand {
             return null;
         }
         try {
-            String content = SHARED_SAFE_FS.readBoundedUtf8File(tokenPath, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
-            if (content.isEmpty()) {
+            String content = BearerTokens.stripTrailingLineEndings(
+                SHARED_SAFE_FS.readBoundedUtf8File(tokenPath, SafeFilesystem.MAX_TOKEN_FILE_BYTES)
+            );
+            if (content.isBlank()) {
                 return null;
             }
             return BearerTokens.requireValidToken(content);
@@ -952,17 +968,41 @@ public final class ClientCommand {
             // eliminating OS PID-reuse lockout while still absorbing concurrent startup races safely.
             commandRunner.spawnDetached(List.copyOf(cmd), stateDir, buildPreservedDaemonEnvKeys(routeTokenEnvs));
         } catch (RuntimeException ex) {
-            writeError("DAEMON_AUTOSTART_FAILED", BearerTokens.sanitizeExceptionMessage(ex.getMessage()));
+            writeError("DAEMON_AUTOSTART_FAILED", ex.getMessage());
         }
     }
 
-    private static Set<String> buildPreservedDaemonEnvKeys(List<String> extraTokenEnvs) {
-        if (extraTokenEnvs.isEmpty()) {
+    static Set<String> buildPreservedDaemonEnvKeys(List<String> extraTokenEnvs) {
+        if (extraTokenEnvs == null || extraTokenEnvs.isEmpty()) {
             return CLIENT_DAEMON_PRESERVED_ENV_KEYS;
         }
         java.util.LinkedHashSet<String> merged = new java.util.LinkedHashSet<>(CLIENT_DAEMON_PRESERVED_ENV_KEYS);
-        merged.addAll(extraTokenEnvs);
+        for (String rawKey : extraTokenEnvs) {
+            if (rawKey == null || rawKey.isBlank()) {
+                continue;
+            }
+            String trimmed = rawKey.trim();
+            if (WatchRouteConfig.isSafeEnvName(trimmed) && !isForbiddenTokenEnvKey(trimmed)) {
+                merged.add(trimmed);
+            }
+        }
         return Set.copyOf(merged);
+    }
+
+    private static String validateTokenEnvName(String rawName, String sourceLabel) {
+        String envName = rawName.trim();
+        if (!WatchRouteConfig.isSafeEnvName(envName) || isForbiddenTokenEnvKey(envName)) {
+            throw new IllegalArgumentException("Invalid " + sourceLabel + " variable name: " + envName);
+        }
+        return envName;
+    }
+
+    static boolean isForbiddenTokenEnvKey(String envName) {
+        if (ProcessCommandRunner.isForbiddenPreservedEnvKey(envName)) {
+            return true;
+        }
+        String upper = envName.trim().toUpperCase(Locale.ROOT);
+        return "PATH".equals(upper) || upper.startsWith("ANTIGRAVITY_");
     }
 
     private int runDoctor(ParsedArgs parsed) {
@@ -1652,10 +1692,7 @@ public final class ClientCommand {
     }
 
     private int runAutostart(ParsedArgs parsed) {
-        String action = parsed.positional.isEmpty() ? null : parsed.positional.getFirst();
-        if (!"register".equals(action) && !"unregister".equals(action)) {
-            throw new IllegalArgumentException("autostart requires action 'register' or 'unregister'");
-        }
+        AutostartAction action = AutostartAction.parse(parsed.positional.isEmpty() ? null : parsed.positional.getFirst());
         String rawPlatform = requireOption(parsed.platform, "--platform").toLowerCase(Locale.ROOT);
         ClientPlatform platform = switch (rawPlatform) {
             case "windows" -> ClientPlatform.WINDOWS;
@@ -1678,10 +1715,10 @@ public final class ClientCommand {
         AutostartConfig config = new AutostartConfig(entryName, exePath, parsed.autostartArgs, homeDir, workDir);
         ClientAutostartManager manager = new ClientAutostartManager(commandRunner, environment.getProperty("SystemRoot"));
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("action", action);
+        body.put("action", action.wire());
         body.put("platform", platform.name().toLowerCase(Locale.ROOT));
         body.put("name", config.entryName());
-        if ("register".equals(action)) {
+        if (action == AutostartAction.REGISTER) {
             ClientAutostartManager.Registration reg = manager.register(platform, config);
             body.put("location", reg.location());
             body.put("registered", true);
@@ -1691,6 +1728,31 @@ public final class ClientCommand {
         }
         out.println(writeJson(body));
         return 0;
+    }
+
+    private enum AutostartAction {
+        REGISTER("register"),
+        UNREGISTER("unregister");
+
+        private final String wire;
+
+        AutostartAction(String wire) {
+            this.wire = wire;
+        }
+
+        String wire() {
+            return wire;
+        }
+
+        static AutostartAction parse(String raw) {
+            if (REGISTER.wire.equals(raw)) {
+                return REGISTER;
+            }
+            if (UNREGISTER.wire.equals(raw)) {
+                return UNREGISTER;
+            }
+            throw new IllegalArgumentException("autostart requires action 'register' or 'unregister'");
+        }
     }
 
     private CompletionInbox openInbox(String explicitInbox) {
@@ -2075,14 +2137,19 @@ public final class ClientCommand {
     }
 
     private static URI parseOrigin(String rawOrigin) {
-        URI uri = URI.create(rawOrigin.trim());
+        URI uri;
+        try {
+            uri = URI.create(rawOrigin.trim());
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Origin is not a valid URI");
+        }
         String scheme = uri.getScheme();
         if (uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null) {
-            throw new IllegalArgumentException("Origin must not contain userinfo, query, or fragment: " + rawOrigin);
+            throw new IllegalArgumentException("Origin must not contain userinfo, query, or fragment");
         }
         if ("https".equalsIgnoreCase(scheme)) {
             if (uri.getHost() == null || uri.getHost().isBlank()) {
-                throw new IllegalArgumentException("Origin must include a host: " + rawOrigin);
+                throw new IllegalArgumentException("Origin must include a host");
             }
             return uri;
         }
@@ -2091,9 +2158,9 @@ public final class ClientCommand {
             if (isLoopbackHost(host)) {
                 return uri;
             }
-            throw new IllegalArgumentException("Non-loopback origins must use https: " + rawOrigin);
+            throw new IllegalArgumentException("Non-loopback origins must use https");
         }
-        throw new IllegalArgumentException("Origin must use https (or http for loopback): " + rawOrigin);
+        throw new IllegalArgumentException("Origin must use https (or http for loopback)");
     }
 
     private static boolean isLoopbackHost(String host) {
@@ -2117,11 +2184,16 @@ public final class ClientCommand {
     }
 
     private String resolveOptionalToken(ParsedArgs parsed) {
+        String validatedTokenEnv = (parsed.tokenEnv != null && !parsed.tokenEnv.isBlank())
+            ? validateTokenEnvName(parsed.tokenEnv, "--token-env")
+            : null;
         if (parsed.tokenFile != null && !parsed.tokenFile.isBlank()) {
             Path tokenPath = safeFs.validateSafePath(parsed.tokenFile.trim());
             try {
-                String content = safeFs.readBoundedUtf8File(tokenPath, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
-                if (content.isEmpty()) {
+                String content = BearerTokens.stripTrailingLineEndings(
+                    safeFs.readBoundedUtf8File(tokenPath, SafeFilesystem.MAX_TOKEN_FILE_BYTES)
+                );
+                if (content.isBlank()) {
                     throw new IllegalArgumentException("Token file is empty: " + tokenPath);
                 }
                 return BearerTokens.requireValidToken(content);
@@ -2131,8 +2203,10 @@ public final class ClientCommand {
         }
         if (parsed.tokenStdin) {
             try {
-                String content = new String(in.readNBytes(MAX_STDIN_BYTES), StandardCharsets.UTF_8).trim();
-                if (content.isEmpty()) {
+                String content = BearerTokens.stripTrailingLineEndings(
+                    new String(in.readNBytes(MAX_STDIN_BYTES), StandardCharsets.UTF_8)
+                );
+                if (content.isBlank()) {
                     throw new IllegalArgumentException("No token received on stdin (--token-stdin)");
                 }
                 return BearerTokens.requireValidToken(content);
@@ -2140,22 +2214,22 @@ public final class ClientCommand {
                 throw new IllegalStateException("Failed reading token from stdin", ex);
             }
         }
-        if (parsed.tokenEnv != null && !parsed.tokenEnv.isBlank()) {
-            String envName = parsed.tokenEnv.trim();
-            if (!WatchRouteConfig.isSafeEnvName(envName)) {
-                throw new IllegalArgumentException("Invalid --token-env variable name: " + envName);
-            }
-            String fromNamedEnv = environment.getProperty(envName);
+        if (validatedTokenEnv != null) {
+            String fromNamedEnv = environment.getProperty(validatedTokenEnv);
             if (fromNamedEnv != null && !fromNamedEnv.isBlank()) {
                 return BearerTokens.requireValidToken(fromNamedEnv);
             }
             return null;
         }
-        String fallback = firstNonBlank(
-            environment.getProperty("OPERMAND_DEVICE_TOKEN"),
-            environment.getProperty("BRIDGE_DEVICE_TOKEN")
-        );
-        return fallback != null ? BearerTokens.requireValidToken(fallback) : null;
+        String devToken = environment.getProperty("OPERMAND_DEVICE_TOKEN");
+        if (devToken != null && !devToken.isBlank()) {
+            return BearerTokens.requireValidToken(devToken);
+        }
+        String legacyToken = environment.getProperty("BRIDGE_DEVICE_TOKEN");
+        if (legacyToken != null && !legacyToken.isBlank()) {
+            return BearerTokens.requireValidToken(legacyToken);
+        }
+        return null;
     }
 
     private String resolveTokenForEndpoint(ResolvedWatchEndpoint ep, ParsedArgs parsed) {
@@ -2169,10 +2243,7 @@ public final class ClientCommand {
             }
         }
         if (ep.tokenEnv() != null && !ep.tokenEnv().isBlank()) {
-            String envName = ep.tokenEnv().trim();
-            if (!WatchRouteConfig.isSafeEnvName(envName)) {
-                throw new IllegalArgumentException("Invalid tokenEnv variable name: " + envName);
-            }
+            String envName = validateTokenEnvName(ep.tokenEnv(), "tokenEnv");
             String fromEnv = environment.getProperty(envName);
             if (fromEnv != null && !fromEnv.isBlank()) {
                 return BearerTokens.requireValidToken(fromEnv);
@@ -2206,9 +2277,10 @@ public final class ClientCommand {
     }
 
     private void writeError(String code, String message) {
+        String sanitized = BearerTokens.sanitizeExceptionMessage(message);
         Map<String, String> errBody = new LinkedHashMap<>();
         errBody.put("error", code);
-        errBody.put("message", message == null ? code : message);
+        errBody.put("message", (sanitized == null || sanitized.isBlank()) ? code : sanitized);
         err.println(writeJson(errBody));
     }
 

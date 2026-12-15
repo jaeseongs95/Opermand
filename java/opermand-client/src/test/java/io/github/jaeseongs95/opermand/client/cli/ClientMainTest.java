@@ -166,11 +166,30 @@ class ClientMainTest {
         assertThat(noArgs.exitCode).isEqualTo(1);
         assertThat(noArgs.out).contains("Usage: opermand-client");
 
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "bogus").exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "--unknown-flag").exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "--host").exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "doctor", "--origin", "ftp://bad").exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(), "doctor", "--origin", "https://user@host/path?q=1").exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(), "bogus"),
+            "UNKNOWN_SUBCOMMAND",
+            "Unsupported subcommand: bogus"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(), "--unknown-flag"),
+            "INVALID_REQUEST",
+            "Unknown flag: --unknown-flag"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(), "--host"),
+            "INVALID_REQUEST",
+            "Missing value for --host"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(), "doctor", "--origin", "ftp://bad"),
+            "INVALID_REQUEST",
+            "Origin must use https"
+        );
+        InvocationResult userinfoDoc = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--origin", "https://user:SECRET_DOC_PASS@host/path?token=SECRET_DOC_QUERY");
+        assertCliError(userinfoDoc, "INVALID_REQUEST", "Origin must not contain userinfo, query, or fragment");
+        assertThat(userinfoDoc.err).doesNotContain("SECRET_DOC_PASS").doesNotContain("SECRET_DOC_QUERY");
 
         StandardEnvironment xdgEnv = testEnv(Map.of("XDG_STATE_HOME", tempDir.resolve("xdg").toString()));
         InvocationResult xdgDoctor = invoke(xdgEnv, InputStream.nullInputStream(), new StubTransport(), "doctor");
@@ -181,7 +200,11 @@ class ClientMainTest {
         assertThat(invoke(homeEnv, InputStream.nullInputStream(), new StubTransport(), "doctor").exitCode).isZero();
 
         StandardEnvironment emptyEnv = testEnv(Map.of());
-        assertThat(invoke(emptyEnv, InputStream.nullInputStream(), new StubTransport(), "doctor").exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(emptyEnv, InputStream.nullInputStream(), new StubTransport(), "doctor"),
+            "INVALID_REQUEST",
+            "Unable to determine default completion inbox location"
+        );
 
         Path inboxFile = tempDir.resolve("eq-inbox.jsonl");
         InvocationResult recEq = invoke(env, InputStream.nullInputStream(), new StubTransport(),
@@ -333,10 +356,14 @@ class ClientMainTest {
         assertThat(uncStateDir.exitCode).isEqualTo(1);
         assertThat(uncStateDir.err).contains("INVALID_REQUEST");
 
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "status", "--origin=http://approve.example.test",
-            "--uuid=12345678-1234-4234-8234-123456789abc"
-        ).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(testEnv(Map.of("OPERMAND_DEVICE_TOKEN", "valid-status-token")), InputStream.nullInputStream(), new StubTransport(),
+                "status", "--origin=http://approve.example.test",
+                "--uuid=12345678-1234-4234-8234-123456789abc"
+            ),
+            "INVALID_REQUEST",
+            "Non-loopback origins must use https"
+        );
 
         Path tokenFile = tempDir.resolve("device.tok");
         Files.writeString(tokenFile, "file-token-0123456789abcdef\n", StandardCharsets.UTF_8);
@@ -355,9 +382,13 @@ class ClientMainTest {
         assertThat(statStdin.exitCode).isZero();
 
         // Missing required option, null array elements in args, watch without --wait, and IOException from stdin
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "--inbox=" + inboxFile, "record", "--host=codex"
-        ).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "--inbox=" + inboxFile, "record", "--host=codex"
+            ),
+            "INVALID_REQUEST",
+            "Missing required option: --session"
+        );
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             null, "--help"
         ).exitCode).isZero();
@@ -398,32 +429,63 @@ class ClientMainTest {
         assertThat(unregAuto.exitCode).isZero();
         assertThat(unregAuto.out).contains("\"unregistered\":true", "\"platform\":\"linux\"");
 
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "autostart", "badaction", "--platform", "windows", "--executable", exePath.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "autostart", "register", "--platform", "darwin", "--executable", exePath.toString()).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "autostart", "badaction", "--platform", "windows", "--executable", exePath.toString()),
+            "INVALID_REQUEST",
+            "autostart requires action 'register' or 'unregister'"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "autostart", "register", "--platform", "darwin", "--executable", exePath.toString()),
+            "INVALID_REQUEST",
+            "Unsupported --platform"
+        );
 
-        // Origin & token resolution boundary checks on upload
+        // Origin & token resolution boundary checks on upload (provide valid token for origin checks so origin guards run directly)
         Path sampleUpload = tempDir.resolve("sample.bin");
         java.nio.file.Files.writeString(sampleUpload, "payload");
         Path emptyTokFile = tempDir.resolve("empty.tok");
         java.nio.file.Files.writeString(emptyTokFile, "  \n");
         Environment bareEnv = testEnv(Map.of());
-        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
-            "upload", "--origin", "https://example.com", "--operation-key", "k1", "--file", sampleUpload.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
-            "upload", "--origin", "https://user:pass@example.com", "--operation-key", "k1", "--file", sampleUpload.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
-            "upload", "--origin", "ftp://example.com", "--operation-key", "k1", "--file", sampleUpload.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
-            "upload", "--origin", "http://[::1]:8080", "--operation-key", "k1", "--file", sampleUpload.toString(),
-            "--token-file", emptyTokFile.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
-            "upload", "--origin", "http://[::1]:8080", "--operation-key", "k1", "--file", sampleUpload.toString(),
-            "--token-file", tempDir.resolve("missing.tok").toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(bareEnv, new ByteArrayInputStream("  ".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
-            "upload", "--origin", "https://bridge.internal", "--operation-key", "k1", "--file", sampleUpload.toString(),
-            "--token-stdin").exitCode).isEqualTo(1);
+        Environment tokenEnv = testEnv(Map.of("OPERMAND_DEVICE_TOKEN", "valid-upload-token-123"));
+        assertCliError(
+            invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+                "upload", "--origin", "https://example.com", "--operation-key", "k1", "--file", sampleUpload.toString()),
+            "INVALID_REQUEST",
+            "Missing authentication token"
+        );
+        InvocationResult uploadUserinfo = invoke(tokenEnv, InputStream.nullInputStream(), new StubTransport(),
+            "upload", "--origin", "https://user:SECRET_UPLOAD_PASS@example.com", "--operation-key", "k1", "--file", sampleUpload.toString());
+        assertCliError(uploadUserinfo, "INVALID_REQUEST", "Origin must not contain userinfo, query, or fragment");
+        assertThat(uploadUserinfo.err).doesNotContain("SECRET_UPLOAD_PASS");
+        assertCliError(
+            invoke(tokenEnv, InputStream.nullInputStream(), new StubTransport(),
+                "upload", "--origin", "ftp://example.com", "--operation-key", "k1", "--file", sampleUpload.toString()),
+            "INVALID_REQUEST",
+            "Origin must use https"
+        );
+        assertCliError(
+            invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+                "upload", "--origin", "http://[::1]:8080", "--operation-key", "k1", "--file", sampleUpload.toString(),
+                "--token-file", emptyTokFile.toString()),
+            "INVALID_REQUEST",
+            "Token file is empty"
+        );
+        assertCliError(
+            invoke(bareEnv, InputStream.nullInputStream(), new StubTransport(),
+                "upload", "--origin", "http://[::1]:8080", "--operation-key", "k1", "--file", sampleUpload.toString(),
+                "--token-file", tempDir.resolve("missing.tok").toString()),
+            "INVALID_REQUEST",
+            "Expected existing regular file"
+        );
+        assertCliError(
+            invoke(bareEnv, new ByteArrayInputStream("  ".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
+                "upload", "--origin", "https://bridge.internal", "--operation-key", "k1", "--file", sampleUpload.toString(),
+                "--token-stdin"),
+            "INVALID_REQUEST",
+            "No token received on stdin"
+        );
 
         // LOCALAPPDATA default inbox path resolution
         Environment localAppDataEnv = testEnv(Map.of("LOCALAPPDATA", tempDir.resolve("localappdata").toString()));
@@ -889,20 +951,32 @@ class ClientMainTest {
         ));
 
         // 1. watch --route error boundaries
-        assertThat(invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
-            "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(), "--route", "prod"
-        ).exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(),
-            "--watch-config", watchCfg.toString(), "--route", "unknown"
-        ).exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(),
-            "--watch-config", watchCfg.toString(), "--route", "missing-tok"
-        ).exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "watch", "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString()
-        ).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
+                "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(), "--route", "prod"),
+            "INVALID_REQUEST",
+            "--route requires --watch-config"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(),
+                "--watch-config", watchCfg.toString(), "--route", "unknown"),
+            "INVALID_REQUEST",
+            "Unknown watch route: unknown"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "watch", "a".repeat(48), "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString(),
+                "--watch-config", watchCfg.toString(), "--route", "missing-tok"),
+            "INVALID_REQUEST",
+            "Missing authentication token for watch route: missing-tok"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "watch", "--host", "codex", "--session", "s1", "--inbox", inboxFile.toString()),
+            "INVALID_REQUEST",
+            "Missing required option: <requestId> or --operation-key"
+        );
 
         // 2. autostart register & unregister on windows/linux and invalid action/platform refusals
         java.util.List<java.util.List<String>> cmds = new java.util.ArrayList<>();
@@ -928,12 +1002,18 @@ class ClientMainTest {
         assertThat(invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
             "autostart", "register", "--platform", "linux", "--executable", fakeJar.toString(), "--workdir", tempDir.toString()
         ).exitCode).isZero();
-        assertThat(invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
-            "autostart", "invalid", "--platform", "windows", "--executable", fakeJar.toString()
-        ).exitCode).isEqualTo(1);
-        assertThat(invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
-            "autostart", "register", "--platform", "beos", "--executable", fakeJar.toString()
-        ).exitCode).isEqualTo(1);
+        assertCliError(
+            invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
+                "autostart", "invalid", "--platform", "windows", "--executable", fakeJar.toString()),
+            "INVALID_REQUEST",
+            "autostart requires action 'register' or 'unregister'"
+        );
+        assertCliError(
+            invokeWithRunner(env, InputStream.nullInputStream(), new StubTransport(), mockRunner,
+                "autostart", "register", "--platform", "beos", "--executable", fakeJar.toString()),
+            "INVALID_REQUEST",
+            "Unsupported --platform"
+        );
 
         // 3. SessionStart skips launch cleanly when running unpacked classes (no JAR), auto-launches when JAR exists, and skips when daemon is running
         String sessStart = "{\"session_id\":\"s-auto\",\"hook_event_name\":\"SessionStart\"}";
@@ -1029,32 +1109,60 @@ class ClientMainTest {
         ));
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--token-file", goodTok.toString()).out).contains("\"tokenConfigured\":true");
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-file", emptyTok.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-file", tempDir.resolve("missing.tok").toString()).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--token-file", emptyTok.toString()),
+            "INVALID_REQUEST",
+            "Token file is empty"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--token-file", tempDir.resolve("missing.tok").toString()),
+            "INVALID_REQUEST",
+            "Expected existing regular file"
+        );
         assertThat(invoke(env, new ByteArrayInputStream("stdin-tok-1\n".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--token-stdin").out).contains("\"tokenConfigured\":true");
-        assertThat(invoke(env, new ByteArrayInputStream("  \n".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-stdin").exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, new ByteArrayInputStream("  \n".getBytes(StandardCharsets.UTF_8)), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--token-stdin"),
+            "INVALID_REQUEST",
+            "No token received on stdin"
+        );
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--token-env", "MY_CUSTOM_TOK").out).contains("\"tokenConfigured\":true");
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--token-env", "UNSET_VAR").out).contains("\"tokenConfigured\":false");
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-env", "bad-var-name").exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--token-env", "bad-var-name"),
+            "INVALID_REQUEST",
+            "Invalid --token-env variable name"
+        );
 
         // 2. Origin boundaries: localhost, [::1], remote http rejected, https missing host rejected, fragment rejected
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--origin", "http://localhost:8080").exitCode).isZero();
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--origin", "http://[::1]:8080").exitCode).isZero();
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--origin", "http://remote.example.test").exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--origin", "https:///no-host").exitCode).isEqualTo(1);
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--origin", "https://portal.example.test#frag").exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--origin", "http://remote.example.test"),
+            "INVALID_REQUEST",
+            "Non-loopback origins must use https"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--origin", "https:///no-host"),
+            "INVALID_REQUEST",
+            "Origin must include a host"
+        );
+        assertCliError(
+            invoke(env, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--origin", "https://portal.example.test#frag"),
+            "INVALID_REQUEST",
+            "Origin must not contain userinfo, query, or fragment"
+        );
 
         // 3. Hook tool_response envelope variants: stringified JSON, structuredContent.data.request, content[].text, and ignored non-pending/invalid shapes
         String id1 = "1".repeat(48);
@@ -1153,39 +1261,81 @@ class ClientMainTest {
             .contains("Passing --token via process arguments is forbidden")
             .doesNotContain("leaked-token-secret-xyz");
         assertThat(tokenSpaceRejected.out).doesNotContain("leaked-token-secret-xyz");
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--no-such-flag").exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--origin").exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "--host", "codex", "--token-stdin", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--no-such-flag"),
+            "INVALID_REQUEST",
+            "Unknown flag: --no-such-flag"
+        );
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--origin"),
+            "INVALID_REQUEST",
+            "Missing value for --origin"
+        );
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "--host", "codex", "--token-stdin", "--inbox", inboxFile.toString()),
+            "INVALID_REQUEST",
+            "--token-stdin cannot be combined with hook mode stdin"
+        );
         assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
             "--host", "claude-code", "--wait", "--wait-timeout-ms", "10", "--inbox", inboxFile.toString()).exitCode).isZero();
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "relay", "--host", "codex", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "autostart", "badaction", "--platform", "linux", "--executable", fakeJar.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "autostart", "register", "--platform", "solaris", "--executable", fakeJar.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "watch", id1, "--host", "codex", "--session", "s-r", "--route", "prod", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "relay", "--host", "codex", "--inbox", inboxFile.toString()),
+            "INVALID_REQUEST",
+            "relay currently supports --host antigravity only"
+        );
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "autostart", "badaction", "--platform", "linux", "--executable", fakeJar.toString()),
+            "INVALID_REQUEST",
+            "autostart requires action 'register' or 'unregister'"
+        );
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "autostart", "register", "--platform", "solaris", "--executable", fakeJar.toString()),
+            "INVALID_REQUEST",
+            "Unsupported --platform"
+        );
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "watch", id1, "--host", "codex", "--session", "s-r", "--route", "prod", "--inbox", inboxFile.toString()),
+            "INVALID_REQUEST",
+            "--route requires --watch-config"
+        );
 
         Path cfgFile = tempDir.resolve("routes-bound.json");
         Files.writeString(cfgFile, "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"MISSING_PROD_TOK\"}]}", StandardCharsets.UTF_8);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "unknown", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "prod", "--inbox", inboxFile.toString()).exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "unknown", "--inbox", inboxFile.toString()),
+            "INVALID_REQUEST",
+            "Unknown watch route: unknown"
+        );
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "prod", "--inbox", inboxFile.toString()),
+            "INVALID_REQUEST",
+            "Missing authentication token for watch route: prod"
+        );
 
-        // Origin rejections: userinfo, query string, non-http scheme
-        for (String badOrigin : java.util.List.of(
-            "https://user:pass@portal.example.test",
-            "https://portal.example.test?a=1",
-            "ftp://127.0.0.1:21"
-        )) {
-            assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-                "doctor", "--inbox", inboxFile.toString(), "--origin", badOrigin).exitCode).isEqualTo(1);
-        }
+        // Origin rejections: userinfo, query string, non-http scheme (and never echo credentials)
+        InvocationResult badUserinfoOrigin = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "https://user:SECRET_PASS_99@portal.example.test");
+        assertCliError(badUserinfoOrigin, "INVALID_REQUEST", "Origin must not contain userinfo, query, or fragment");
+        assertThat(badUserinfoOrigin.err).doesNotContain("SECRET_PASS_99");
+        InvocationResult badQueryOrigin = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--inbox", inboxFile.toString(), "--origin", "https://portal.example.test?token=SECRET_Q_99");
+        assertCliError(badQueryOrigin, "INVALID_REQUEST", "Origin must not contain userinfo, query, or fragment");
+        assertThat(badQueryOrigin.err).doesNotContain("SECRET_Q_99");
+        assertCliError(
+            invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+                "doctor", "--inbox", inboxFile.toString(), "--origin", "ftp://127.0.0.1:21"),
+            "INVALID_REQUEST",
+            "Origin must use https"
+        );
 
         // Default inbox path fallback order: LOCALAPPDATA -> XDG_STATE_HOME -> HOME -> error when all absent
         assertThat(invoke(testEnv(Map.of("LOCALAPPDATA", tempDir.resolve("lad").toString())), InputStream.nullInputStream(), new StubTransport(),
@@ -1194,8 +1344,11 @@ class ClientMainTest {
             "doctor").out).contains("opermand-client");
         assertThat(invoke(testEnv(Map.of("HOME", tempDir.resolve("home").toString())), InputStream.nullInputStream(), new StubTransport(),
             "doctor").out).contains("opermand-client");
-        assertThat(invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(),
-            "doctor").exitCode).isEqualTo(1);
+        assertCliError(
+            invoke(testEnv(Map.of()), InputStream.nullInputStream(), new StubTransport(), "doctor"),
+            "INVALID_REQUEST",
+            "Unable to determine default completion inbox location"
+        );
     }
 
     private static StandardEnvironment testEnv(Map<String, Object> properties) {
@@ -1422,6 +1575,9 @@ class ClientMainTest {
                     "daemon", "--stop", "--state-dir", stateDir.toString(), "--inbox", inboxFile.toString()
                 })).isEqualTo(1);
                 assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                JsonNode intStopJson = JSON.readTree(intOut.toString(StandardCharsets.UTF_8));
+                assertThat(intStopJson.path("ok").asBoolean()).isFalse();
+                assertThat(intStopJson.path("timedOut").asBoolean()).isTrue();
             } finally {
                 Thread.interrupted();
             }
@@ -1611,9 +1767,10 @@ class ClientMainTest {
             });
         dirLockSrvRef.set(dirLockSrv);
         java.util.concurrent.atomic.AtomicLong dirLockNanos = new java.util.concurrent.atomic.AtomicLong(0L);
+        ByteArrayOutputStream dirLockOut = new ByteArrayOutputStream();
         ClientCommand dirLockCmd = new ClientCommand(
             testEnv(Map.of()), JSON, FIXED_CLOCK,
-            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            new PrintStream(dirLockOut, true, StandardCharsets.UTF_8),
             new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
             InputStream.nullInputStream(), new StubTransport(),
             new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
@@ -1626,6 +1783,9 @@ class ClientMainTest {
         assertThat(dirLockCmd.run(new String[]{
             "daemon", "--stop", "--state-dir", dirLockStop.toString(), "--inbox", dirLockStop.resolve("inbox.jsonl").toString()
         })).isEqualTo(1);
+        JsonNode dirLockJson = JSON.readTree(dirLockOut.toString(StandardCharsets.UTF_8));
+        assertThat(dirLockJson.path("ok").asBoolean()).isFalse();
+        assertThat(dirLockJson.path("timedOut").asBoolean()).isTrue();
     }
 
     @Test
@@ -1714,6 +1874,13 @@ class ClientMainTest {
             lock.close();
         }
         locks.clear();
+    }
+
+    private static void assertCliError(InvocationResult result, String expectedErrorCode, String expectedMessageFragment) {
+        assertThat(result.exitCode).isEqualTo(1);
+        assertThat(result.err)
+            .contains("\"error\":\"" + expectedErrorCode + "\"")
+            .contains(expectedMessageFragment);
     }
 
     private record InvocationResult(int exitCode, String out, String err) {

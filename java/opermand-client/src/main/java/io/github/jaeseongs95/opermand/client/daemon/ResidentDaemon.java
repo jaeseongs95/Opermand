@@ -663,8 +663,8 @@ public final class ResidentDaemon implements Closeable {
         if (route.tokenFile() != null && !route.tokenFile().isBlank()) {
             try {
                 Path p = fs.validateSafePath(route.tokenFile().trim());
-                String raw = fs.readBoundedUtf8File(p, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
-                if (!raw.isEmpty()) {
+                String raw = BearerTokens.stripTrailingLineEndings(fs.readBoundedUtf8File(p, SafeFilesystem.MAX_TOKEN_FILE_BYTES));
+                if (!raw.isBlank()) {
                     return validateRouteTokenOrWarn(route.name(), raw);
                 }
             } catch (IllegalArgumentException | UncheckedIOException ex) {
@@ -674,7 +674,7 @@ public final class ResidentDaemon implements Closeable {
         if (route.tokenEnv() != null && !route.tokenEnv().isBlank()) {
             String envVal = environment.getProperty(route.tokenEnv());
             if (envVal != null && !envVal.isBlank()) {
-                return validateRouteTokenOrWarn(route.name(), envVal.trim());
+                return validateRouteTokenOrWarn(route.name(), envVal);
             }
         }
         if (hasExplicitTokenSource) {
@@ -684,20 +684,21 @@ public final class ResidentDaemon implements Closeable {
         }
         String devToken = environment.getProperty("OPERMAND_DEVICE_TOKEN");
         if (devToken != null && !devToken.isBlank()) {
-            return validateRouteTokenOrWarn(route.name(), devToken.trim());
+            return validateRouteTokenOrWarn(route.name(), devToken);
         }
         String legacyDevToken = environment.getProperty("BRIDGE_DEVICE_TOKEN");
         return legacyDevToken != null && !legacyDevToken.isBlank()
-            ? validateRouteTokenOrWarn(route.name(), legacyDevToken.trim())
+            ? validateRouteTokenOrWarn(route.name(), legacyDevToken)
             : null;
     }
 
     private static String validateRouteTokenOrWarn(String routeName, String candidate) {
-        if (!BearerTokens.isValidTokenValue(candidate)) {
+        try {
+            return BearerTokens.requireValidToken(candidate);
+        } catch (IllegalArgumentException ex) {
             LOG.warn("Ignoring invalid authentication token for route '{}' (contains disallowed characters)", routeName);
             return null;
         }
-        return candidate;
     }
 
     private boolean isExpired(DaemonStateStore.WatchEntry w) {

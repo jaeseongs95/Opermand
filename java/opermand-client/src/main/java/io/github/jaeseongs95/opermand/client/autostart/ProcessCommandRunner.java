@@ -33,51 +33,99 @@ public final class ProcessCommandRunner implements CommandRunner {
     private static final int MAX_CAPTURE_BYTES = 1_048_576;
 
     /**
-     * Sensitive environment variable names (upper-cased for Windows case-insensitivity) that must never
-     * leak into unrelated child processes unless explicitly preserved for a trusted host binary.
+     * Minimal OS and non-secret runtime environment allowlist preserved by default for child processes.
+     * Everything outside this allowlist (and outside {@link #ALLOWED_BASE_ENV_PREFIXES}) is stripped
+     * unless explicitly requested via {@code preserveEnvKeys} and not forbidden.
      */
-    private static final Set<String> SCRUBBED_ENV_KEYS = Set.of(
+    private static final Set<String> ALLOWED_BASE_ENV_KEYS = Set.of(
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "USERPROFILE",
+        "HOMEDRIVE",
+        "HOMEPATH",
+        "SYSTEMROOT",
+        "WINDIR",
+        "SYSTEMDRIVE",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        "LOCALAPPDATA",
+        "APPDATA",
+        "PROGRAMDATA",
+        "PROGRAMFILES",
+        "PROGRAMFILES(X86)",
+        "COMMONPROGRAMFILES",
+        "NUMBER_OF_PROCESSORS",
+        "PROCESSOR_ARCHITECTURE",
+        "OS",
+        "COMPUTERNAME",
+        "USERNAME",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "DBUS_SESSION_BUS_ADDRESS",
+        "LANG",
+        "TZ",
+        "TERM",
+        "OPERMAND_STATE_DIR",
+        "OPERMAND_CLIENT_INBOX",
+        "OPERMAND_WATCH_CONFIG",
+        "OPERMAND_CLIENT_JAR",
+        "OPERMAND_CLOUDFLARED",
+        "PORTAL_CLOUDFLARED",
+        "BRIDGE_ORIGIN",
+        "CF_ACCESS_CLIENT_ID"
+    );
+
+    private static final List<String> ALLOWED_BASE_ENV_PREFIXES = List.of("LC_", "XDG_");
+
+    /**
+     * Interpreter/loader injection variables and privileged server tokens that are unconditionally
+     * removed from child environments and can never be re-enabled through {@code preserveEnvKeys}.
+     */
+    private static final Set<String> FORBIDDEN_PRESERVED_ENV_KEYS = Set.of(
         "BRIDGE_ADMIN_TOKEN",
         "BRIDGE_OPERATOR_TOKEN",
         "BRIDGE_VIEWER_TOKEN",
         "BRIDGE_MCP_TOKEN",
         "BRIDGE_MCP_AGENT_TOKENS",
-        "OPERMAND_DEVICE_TOKEN",
-        "BRIDGE_DEVICE_TOKEN",
-        "CF_ACCESS_CLIENT_SECRET",
-        "ANTIGRAVITY_CSRF_TOKEN",
-        "ANTIGRAVITY_LS_ADDRESS",
-        "ANTIGRAVITY_SIDECAR_UI_TOKEN",
         "NODE_OPTIONS",
+        "NODE_EXTRA_CA_CERTS",
         "JAVA_TOOL_OPTIONS",
         "JDK_JAVA_OPTIONS",
         "_JAVA_OPTIONS",
-        "LD_PRELOAD",
-        "LD_LIBRARY_PATH",
-        "DYLD_INSERT_LIBRARIES",
-        "DYLD_LIBRARY_PATH",
+        "JAVA_OPTS",
+        "IBM_JAVA_OPTIONS",
         "ELECTRON_RUN_AS_NODE",
         "GIT_SSH_COMMAND",
+        "GIT_EXEC_PATH",
+        "GIT_TEMPLATE_DIR",
+        "GIT_PROXY_COMMAND",
+        "GIT_ASKPASS",
+        "SSH_ASKPASS",
         "COMSPEC",
         "PATHEXT",
         "SSL_CERT_FILE",
+        "SSL_CERT_DIR",
+        "CURL_CA_BUNDLE",
+        "REQUESTS_CA_BUNDLE",
         "BASH_ENV",
-        "ENV"
+        "ENV",
+        "PROMPT_COMMAND",
+        "IFS",
+        "CDPATH",
+        "ZDOTDIR",
+        "FPATH"
     );
 
-    private static final List<String> SENSITIVE_ENV_PREFIXES = List.of("OPERMAND_", "BRIDGE_");
-    private static final List<String> SENSITIVE_ENV_FRAGMENTS = List.of(
-        "TOKEN",
-        "SECRET",
-        "PASSWORD",
-        "PASSWD",
-        "CREDENTIAL",
-        "COOKIE",
-        "PRIVATE",
-        "SIGNING",
-        "HMAC",
-        "AUTH",
-        "KEY"
+    private static final List<String> FORBIDDEN_PRESERVED_ENV_PREFIXES = List.of(
+        "LD_",
+        "DYLD_",
+        "PERL",
+        "PYTHON",
+        "RUBY",
+        "BASH_FUNC_"
     );
 
     private final TaskExecutor streamExecutor;
@@ -155,7 +203,7 @@ public final class ProcessCommandRunner implements CommandRunner {
                 stderrFuture.cancel(true);
             }
             if (process != null) {
-                if (process.isAlive()) {
+                if (process.isAlive() || hasAliveDescendant(process)) {
                     destroyAndAwaitTermination(process);
                 }
                 closeQuietly(process.getOutputStream());
@@ -165,11 +213,27 @@ public final class ProcessCommandRunner implements CommandRunner {
         }
     }
 
+    private static boolean hasAliveDescendant(Process process) {
+        return process.descendants().anyMatch(ProcessHandle::isAlive);
+    }
+
     private static void destroyAndAwaitTermination(Process process) {
+        List<ProcessHandle> descendants = process.descendants().toList();
+        for (int i = descendants.size() - 1; i >= 0; i--) {
+            descendants.get(i).destroyForcibly();
+        }
         process.destroyForcibly();
         boolean interrupted = Thread.interrupted();
         try {
             process.waitFor(2, TimeUnit.SECONDS);
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
+            for (ProcessHandle handle : descendants) {
+                long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+                if (handle.isAlive() && remainingMs > 0L) {
+                    handle.onExit().orTimeout(remainingMs, TimeUnit.MILLISECONDS).exceptionally(ignored -> handle).join();
+                }
+            }
         } catch (InterruptedException ex) {
             interrupted = true;
         } finally {
@@ -218,31 +282,57 @@ public final class ProcessCommandRunner implements CommandRunner {
         }
     }
 
+    /**
+     * Returns {@code true} when {@code key} is blank or identifies a dangerous runtime-injection variable
+     * or privileged server token that must never be preserved into child process environments.
+     */
+    public static boolean isForbiddenPreservedEnvKey(String key) {
+        if (key == null) {
+            return true;
+        }
+        String trimmed = key.trim();
+        if (trimmed.isEmpty()) {
+            return true;
+        }
+        String upper = trimmed.toUpperCase(Locale.ROOT);
+        if (FORBIDDEN_PRESERVED_ENV_KEYS.contains(upper)) {
+            return true;
+        }
+        for (String prefix : FORBIDDEN_PRESERVED_ENV_PREFIXES) {
+            if (upper.startsWith(prefix)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static void scrubEnvironment(Map<String, String> env, Set<String> preserveEnvKeys) {
-        Set<String> preservedUpper = preserveEnvKeys.stream()
-            .filter(Objects::nonNull)
-            .map(k -> k.toUpperCase(Locale.ROOT))
-            .collect(java.util.stream.Collectors.toSet());
+        Set<String> preservedUpper = new java.util.HashSet<>();
+        for (String rawKey : preserveEnvKeys) {
+            if (rawKey == null || rawKey.isBlank()) {
+                continue;
+            }
+            String upper = rawKey.trim().toUpperCase(Locale.ROOT);
+            if (!isForbiddenPreservedEnvKey(upper)) {
+                preservedUpper.add(upper);
+            }
+        }
         env.keySet().removeIf(key -> {
             String upper = key.toUpperCase(Locale.ROOT);
-            if (preservedUpper.contains(upper)) {
-                return false;
+            if (isForbiddenPreservedEnvKey(upper)) {
+                return true;
             }
-            return SCRUBBED_ENV_KEYS.contains(upper) || isDynamicSensitiveEnvKey(upper);
+            return !isAllowedBaseEnvKey(upper) && !preservedUpper.contains(upper);
         });
     }
 
-    private static boolean isDynamicSensitiveEnvKey(String upperKey) {
-        if (upperKey.endsWith("_DEVICE_TOKEN") || upperKey.endsWith("_AUTH_TOKEN")) {
+    private static boolean isAllowedBaseEnvKey(String upperKey) {
+        if (ALLOWED_BASE_ENV_KEYS.contains(upperKey)) {
             return true;
         }
-        for (String prefix : SENSITIVE_ENV_PREFIXES) {
+        for (String prefix : ALLOWED_BASE_ENV_PREFIXES) {
             if (upperKey.startsWith(prefix)) {
-                for (String fragment : SENSITIVE_ENV_FRAGMENTS) {
-                    if (upperKey.contains(fragment)) {
-                        return true;
-                    }
-                }
+                return true;
             }
         }
         return false;

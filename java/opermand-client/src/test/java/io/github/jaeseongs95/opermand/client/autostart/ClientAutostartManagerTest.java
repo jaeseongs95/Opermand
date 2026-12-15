@@ -274,6 +274,62 @@ class ClientAutostartManagerTest {
             .hasMessageContaining("control characters");
     }
 
+    @Test
+    @DisplayName("renderSystemdUserUnit rejects WorkingDirectory with trailing backslash, outer whitespace, systemd prefix chars, empty, or control chars")
+    void renderSystemdUserUnitRejectsLineContinuationAndUnsafeWorkingDirectories(@TempDir Path tempDir) {
+        RecordingRunner runner = new RecordingRunner();
+        ClientAutostartManager manager = new ClientAutostartManager(runner);
+        Path exe = tempDir.resolve("bin/opermand").toAbsolutePath();
+        Path home = tempDir.toAbsolutePath();
+
+        // Trailing backslash would trigger systemd.syntax(7) line continuation and merge ExecStart= into WorkingDirectory=
+        Path trailingBackslashDir = absoluteSyntheticPath("/opt/opermand\\");
+        AutostartConfig trailingBackslashCfg = new AutostartConfig("opermand-watch", exe, List.of("--daemon"), home, trailingBackslashDir);
+        assertThatThrownBy(() -> manager.renderSystemdUserUnit(trailingBackslashCfg))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("backslash");
+
+        // Leading or trailing whitespace would be silently truncated by systemd unit parser
+        Path leadingSpaceDir = absoluteSyntheticPath(" /opt/opermand");
+        AutostartConfig leadingSpaceCfg = new AutostartConfig("opermand-watch", exe, List.of(), home, leadingSpaceDir);
+        assertThatThrownBy(() -> manager.renderSystemdUserUnit(leadingSpaceCfg))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("whitespace");
+
+        Path trailingSpaceDir = absoluteSyntheticPath("/opt/opermand ");
+        AutostartConfig trailingSpaceCfg = new AutostartConfig("opermand-watch", exe, List.of(), home, trailingSpaceDir);
+        assertThatThrownBy(() -> manager.renderSystemdUserUnit(trailingSpaceCfg))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("whitespace");
+
+        // Systemd WorkingDirectory directive prefixes ('-' optional dir, '~' home dir) must be rejected
+        assertThatThrownBy(() -> new AutostartConfig("opermand-watch", exe, List.of(), home, absoluteSyntheticPath("-/opt/opermand")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("dash");
+        AutostartConfig tildeCfg = new AutostartConfig("opermand-watch", exe, List.of(), home, absoluteSyntheticPath("~/opermand"));
+        assertThatThrownBy(() -> manager.renderSystemdUserUnit(tildeCfg))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("systemd prefix");
+        for (String prefixed : List.of("-/opt/opermand", "~/opermand")) {
+            assertThatThrownBy(() -> ClientAutostartManager.formatSystemdWorkingDirectory(absoluteSyntheticPath(prefixed)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("systemd prefix");
+        }
+
+        // Direct boundary checks on formatSystemdWorkingDirectory
+        assertThatThrownBy(() -> ClientAutostartManager.formatSystemdWorkingDirectory(absoluteSyntheticPath("")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("empty");
+        assertThatThrownBy(() -> ClientAutostartManager.formatSystemdWorkingDirectory(absoluteSyntheticPath("/opt/\u0007dir")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("control characters");
+        assertThatThrownBy(() -> ClientAutostartManager.formatSystemdWorkingDirectory(absoluteSyntheticPath("/opt/\u007Fdir")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("control characters");
+        assertThat(ClientAutostartManager.formatSystemdWorkingDirectory(absoluteSyntheticPath("/opt/app 100% dir")))
+            .isEqualTo("/opt/app 100%% dir");
+    }
+
     private static Path absoluteSyntheticPath(String rawPath) {
         return (Path) java.lang.reflect.Proxy.newProxyInstance(
             Path.class.getClassLoader(),

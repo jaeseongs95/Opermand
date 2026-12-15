@@ -31,21 +31,52 @@ public record BearerTokens(String value) {
     }
 
     /**
-     * Trims and validates a raw bearer token, rejecting control characters, whitespace, or non-ASCII
-     * bytes without ever echoing the token value in the thrown exception message.
+     * Strips surrounding ASCII spaces and validates a raw bearer token, rejecting all control
+     * characters (including leading or trailing NUL, BEL, ESC, CR, LF, and TAB), internal spaces,
+     * and non-ASCII bytes without ever echoing the token value in the thrown exception message.
      */
     public static String requireValidToken(String rawToken) {
-        if (rawToken == null) {
+        if (rawToken == null || rawToken.isBlank()) {
             throw new IllegalArgumentException("Authentication token must not be blank");
         }
-        String trimmed = rawToken.trim();
-        if (trimmed.isEmpty()) {
-            throw new IllegalArgumentException("Authentication token must not be blank");
-        }
-        if (!isValidTokenValue(trimmed)) {
+        String stripped = stripAsciiSpaces(rawToken);
+        if (!isValidTokenValue(stripped)) {
             throw new IllegalArgumentException(INVALID_TOKEN_MESSAGE);
         }
-        return trimmed;
+        return stripped;
+    }
+
+    /**
+     * Removes a single trailing line ending ({@code \r\n}, {@code \n}, or {@code \r}) from text
+     * read from a token file or stdin without stripping leading newlines or other control characters
+     * such as NUL, BEL, or ESC.
+     */
+    public static String stripTrailingLineEndings(String raw) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        int end = raw.length();
+        if (raw.charAt(end - 1) == '\n') {
+            end--;
+            if (end > 0 && raw.charAt(end - 1) == '\r') {
+                end--;
+            }
+        } else if (raw.charAt(end - 1) == '\r') {
+            end--;
+        }
+        return raw.substring(0, end);
+    }
+
+    private static String stripAsciiSpaces(String text) {
+        int start = 0;
+        int end = text.length();
+        while (start < end && text.charAt(start) == ' ') {
+            start++;
+        }
+        while (end > start && text.charAt(end - 1) == ' ') {
+            end--;
+        }
+        return text.substring(start, end);
     }
 
     /** Returns {@code true} when {@code token} consists solely of visible ASCII characters ({@code 0x21..0x7E}). */

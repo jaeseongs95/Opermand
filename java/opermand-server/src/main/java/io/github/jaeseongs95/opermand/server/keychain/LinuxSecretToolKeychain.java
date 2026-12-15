@@ -214,7 +214,7 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
     }
 
     static BoundedOutput readBoundedOutput(InputStream in) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        WipeableByteArrayOutputStream out = new WipeableByteArrayOutputStream();
         byte[] buf = new byte[4096];
         boolean truncated = false;
         try {
@@ -242,7 +242,15 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
                 Arrays.fill(captured, (byte) 0);
             }
         } finally {
+            out.wipe();
             Arrays.fill(buf, (byte) 0);
+        }
+    }
+
+    private static final class WipeableByteArrayOutputStream extends ByteArrayOutputStream {
+        void wipe() {
+            Arrays.fill(buf, (byte) 0);
+            count = 0;
         }
     }
 

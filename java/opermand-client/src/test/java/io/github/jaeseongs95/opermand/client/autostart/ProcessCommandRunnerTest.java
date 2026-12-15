@@ -72,19 +72,57 @@ class ProcessCommandRunnerTest {
         defaultEnv.put("CUSTOM_AUTH_TOKEN", "custom-auth-tok");
         defaultEnv.put("OPERMAND_STATE_DIR", "/tmp/opermand-state");
         defaultEnv.put("PATH", "/usr/bin");
+        defaultEnv.put("LC_ALL", "C.UTF-8");
+        defaultEnv.put("XDG_RUNTIME_DIR", "/run/user/1000");
+        defaultEnv.put("AWS_SECRET_ACCESS_KEY", "aws-secret");
+        defaultEnv.put("GITHUB_TOKEN", "ghp_secret");
+        defaultEnv.put("GH_TOKEN", "gho_secret");
+        defaultEnv.put("OPENAI_API_KEY", "sk-openai-secret");
+        defaultEnv.put("ANTHROPIC_API_KEY", "sk-ant-secret");
+        defaultEnv.put("NPM_TOKEN", "npm_secret");
+        defaultEnv.put("CLOUDFLARE_API_TOKEN", "cf-api-secret");
+        defaultEnv.put("DATABASE_URL", "postgres://user:pass@host/db");
+        defaultEnv.put("MY_PROD_TOKEN", "my-prod-secret");
+        defaultEnv.put("PYTHONPATH", "/tmp/py");
+        defaultEnv.put("PERL5OPT", "-Mevil");
+        defaultEnv.put("RUBYOPT", "-revil");
+        defaultEnv.put("BASH_ENV", "/tmp/evil.sh");
+        defaultEnv.put("ENV", "/tmp/evil-sh");
+        defaultEnv.put("IFS", "/");
+        defaultEnv.put("PROMPT_COMMAND", "evil");
 
-        // Default scrub removes ALL sensitive variables including dynamic route tokens while keeping non-sensitive config
+        // Default allowlist scrub removes ALL non-allowlisted secrets and injection vars while keeping OS/runtime base keys
         java.util.Map<String, String> scrubbedAll = new java.util.LinkedHashMap<>(defaultEnv);
         ProcessCommandRunner.scrubEnvironment(scrubbedAll, java.util.Set.of());
-        assertThat(scrubbedAll).containsOnlyKeys("PATH", "OPERMAND_STATE_DIR");
+        assertThat(scrubbedAll).containsOnlyKeys("PATH", "OPERMAND_STATE_DIR", "LC_ALL", "XDG_RUNTIME_DIR");
 
-        // Selective preserve keeps ONLY requested client auth keys (case-insensitive) while still scrubbing other dynamic route tokens
+        // Selective preserve keeps ONLY non-forbidden requested keys (trimmed, case-insensitive) and NEVER allows forbidden injection or admin keys
         java.util.Map<String, String> preservedDaemon = new java.util.LinkedHashMap<>(defaultEnv);
         preservedDaemon.put("opermand_device_token", "lower-dev-tok");
-        ProcessCommandRunner.scrubEnvironment(
-            preservedDaemon,
-            java.util.Set.of("OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET", "OPERMAND_PROD_DEVICE_TOKEN")
-        );
+        java.util.Set<String> requestedPreserve = new java.util.HashSet<>();
+        requestedPreserve.add(null);
+        requestedPreserve.add("   ");
+        requestedPreserve.add("OPERMAND_DEVICE_TOKEN");
+        requestedPreserve.add("BRIDGE_DEVICE_TOKEN");
+        requestedPreserve.add("CF_ACCESS_CLIENT_SECRET");
+        requestedPreserve.add(" OPERMAND_PROD_DEVICE_TOKEN ");
+        requestedPreserve.add("LD_PRELOAD");
+        requestedPreserve.add("DYLD_INSERT_LIBRARIES");
+        requestedPreserve.add("JAVA_TOOL_OPTIONS");
+        requestedPreserve.add("_JAVA_OPTIONS");
+        requestedPreserve.add("JDK_JAVA_OPTIONS");
+        requestedPreserve.add("NODE_OPTIONS");
+        requestedPreserve.add("PYTHONPATH");
+        requestedPreserve.add("PERL5OPT");
+        requestedPreserve.add("RUBYOPT");
+        requestedPreserve.add("BASH_ENV");
+        requestedPreserve.add("ENV");
+        requestedPreserve.add("IFS");
+        requestedPreserve.add("PROMPT_COMMAND");
+        requestedPreserve.add("COMSPEC");
+        requestedPreserve.add("PATHEXT");
+        requestedPreserve.add("BRIDGE_ADMIN_TOKEN");
+        ProcessCommandRunner.scrubEnvironment(preservedDaemon, requestedPreserve);
         assertThat(preservedDaemon).containsOnlyKeys(
             "OPERMAND_DEVICE_TOKEN",
             "opermand_device_token",
@@ -92,8 +130,21 @@ class ProcessCommandRunnerTest {
             "CF_ACCESS_CLIENT_SECRET",
             "OPERMAND_PROD_DEVICE_TOKEN",
             "OPERMAND_STATE_DIR",
-            "PATH"
+            "PATH",
+            "LC_ALL",
+            "XDG_RUNTIME_DIR"
         );
+
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey(null)).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("   ")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("LD_PRELOAD")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("dyld_library_path")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("PYTHONSTARTUP")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("PERL5LIB")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("RUBYLIB")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("JAVA_TOOL_OPTIONS")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("BRIDGE_ADMIN_TOKEN")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("MY_CUSTOM_AUTH_TOKEN")).isFalse();
 
         // Real spawnDetached overload with preserveEnvKeys runs cleanly
         ProcessCommandRunner runner = new ProcessCommandRunner();
@@ -230,6 +281,40 @@ class ProcessCommandRunnerTest {
             ph.onExit().orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join()
         );
         assertThat(ProcessHandle.of(childPid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
+    }
+
+    @Test
+    @DisplayName("run timeout forcibly destroys descendant process tree so grandchildren holding pipes never block cleanup")
+    void runTimeoutDestroysDescendantProcessTreePromptly(@TempDir Path workDir) throws Exception {
+        String javaExe = ProcessHandle.current().info().command().orElseThrow();
+        String classpath = System.getProperty("java.class.path");
+        Path grandchildPidFile = workDir.resolve("grandchild.pid");
+        ProcessCommandRunner shortRunner = new ProcessCommandRunner(r -> Thread.ofVirtual().start(r), 2_500L);
+
+        long startNanos = System.nanoTime();
+        assertThatThrownBy(() -> shortRunner.run(List.of(
+            javaExe, "-cp", classpath, SpawningGrandchildParent.class.getName(), javaExe, classpath, grandchildPidFile.toString()
+        )))
+            .isInstanceOf(CommandTimeoutException.class)
+            .hasMessageContaining("Command timed out after 2500ms");
+        long elapsedMs = java.util.concurrent.TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startNanos);
+        assertThat(elapsedMs).isLessThan(10_000L);
+
+        assertThat(java.nio.file.Files.exists(grandchildPidFile)).isTrue();
+        long grandchildPid = Long.parseLong(java.nio.file.Files.readString(grandchildPidFile).trim());
+        ProcessHandle.of(grandchildPid).ifPresent(ph ->
+            ph.onExit().orTimeout(3, java.util.concurrent.TimeUnit.SECONDS).join()
+        );
+        assertThat(ProcessHandle.of(grandchildPid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
+    }
+
+    public static final class SpawningGrandchildParent {
+        public static void main(String[] args) throws Exception {
+            ProcessBuilder grandchild = new ProcessBuilder(args[0], "-cp", args[1], HangingChildWithPid.class.getName(), args[2]);
+            grandchild.inheritIO();
+            Process started = grandchild.start();
+            started.waitFor();
+        }
     }
 
     public static final class HangingChild {

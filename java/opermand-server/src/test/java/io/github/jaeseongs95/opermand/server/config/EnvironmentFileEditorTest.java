@@ -720,7 +720,12 @@ class EnvironmentFileEditorTest {
         String failRev = failingWithExistingPending.get().revision();
         assertThatThrownBy(() -> failingWithExistingPending.save(
             "{\"expectedRevision\":\"" + failRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Nope\"}}"
-        )).isInstanceOf(UncheckedIOException.class);
+        ))
+            .isInstanceOf(UncheckedIOException.class)
+            .satisfies(ex -> {
+                assertThat(ex.getSuppressed()).hasSize(1);
+                assertThat(ex.getSuppressed()[0]).isInstanceOf(IOException.class);
+            });
         assertThat(guard.hasPending()).isTrue();
         assertThat(Files.readString(guard.markerPath(), StandardCharsets.UTF_8)).isEqualTo(markerBefore);
     }
@@ -1046,5 +1051,166 @@ class EnvironmentFileEditorTest {
         Map<String, String> copy = new LinkedHashMap<>(original);
         copy.put(key, value);
         return copy;
+    }
+
+    @Test
+    @DisplayName("Failed saves and partial backup writes leave zero orphaned plaintext secret backups and protect link/junction backup entries")
+    void failedSavesPartialBackupWriteAndJunctionDefenses(@TempDir Path root) throws Exception {
+        // 1. Repeated save failures (writeEnvAtomically failure & writePending failure) leave ZERO orphaned plaintext backups
+        Path envFile1 = root.resolve("repeat-fail.env");
+        Path backupDir1 = root.resolve("repeat-fail-backups");
+        Path guardDir1 = root.resolve("repeat-fail-guard");
+        writePrivateEnvFile(envFile1, "BRIDGE_ADMIN_TOKEN=plaintext-secret-must-not-leak\nBRIDGE_DISPLAY_NAME=Init\n");
+
+        StartupFailureGuard guard1 = new StartupFailureGuard(guardDir1);
+        EnvironmentFileEditor replaceFailEditor = newEditorWithReplacer(
+            envFile1,
+            backupDir1,
+            guard1,
+            (src, dst) -> {
+                throw new IOException("simulated atomic replace failure");
+            }
+        );
+        String rev1 = replaceFailEditor.get().revision();
+        for (int i = 0; i < EnvironmentFileEditor.MAX_RETAINED_BACKUPS + 3; i++) {
+            assertThatThrownBy(() -> replaceFailEditor.save(
+                "{\"expectedRevision\":\"" + rev1 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Fail\"}}"
+            )).isInstanceOf(UncheckedIOException.class);
+        }
+        assertThat(guard1.hasPending()).isFalse();
+        try (var stream = Files.list(backupDir1)) {
+            assertThat(stream.toList()).isEmpty();
+        }
+
+        // writePending failure (marker path occupied by directory) also deletes unused backup immediately
+        Path guardDirPendingFail = Files.createDirectories(root.resolve("pending-fail-guard"));
+        Files.createDirectories(guardDirPendingFail.resolve("environment-change.pending"));
+        EnvironmentFileEditor pendingFailEditor = newEditor(envFile1, backupDir1, new StartupFailureGuard(guardDirPendingFail));
+        String pendingFailRev = pendingFailEditor.get().revision();
+        assertThatThrownBy(() -> pendingFailEditor.save(
+            "{\"expectedRevision\":\"" + pendingFailRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"PendingFail\"}}"
+        )).isInstanceOf(UncheckedIOException.class);
+        try (var stream = Files.list(backupDir1)) {
+            assertThat(stream.toList()).isEmpty();
+        }
+
+        // 2. Partial write IOException inside writeOwnerOnlyBackup cleans up the truncated plaintext secret file
+        Path envFile2 = root.resolve("partial-write.env");
+        Path backupDir2 = root.resolve("partial-write-backups");
+        writePrivateEnvFile(envFile2, "BRIDGE_ADMIN_TOKEN=partial-write-secret-0123456789abcdef\nBRIDGE_DISPLAY_NAME=Init\n");
+        PrivateStorages partialFailStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage())) {
+            @Override
+            public FileChannel open(Path file, Set<? extends java.nio.file.OpenOption> options) throws IOException {
+                FileChannel real = super.open(file, options);
+                if (file.getFileName() != null && file.getFileName().toString().startsWith("backup-")) {
+                    return new PartialWriteFailingChannel(real, 24);
+                }
+                return real;
+            }
+        };
+        EnvironmentFileEditor partialFailEditor = new EnvironmentFileEditor(
+            new EnvironmentFileEditor.StorageLocations(envFile2, backupDir2, SettingsKeys.loadDefault(), partialFailStorages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                new StartupFailureGuard(root.resolve("partial-guard")),
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                CLOCK,
+                MESSAGES
+            )
+        );
+        String rev2 = partialFailEditor.get().revision();
+        assertThatThrownBy(() -> partialFailEditor.save(
+            "{\"expectedRevision\":\"" + rev2 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Partial\"}}"
+        )).isInstanceOf(UncheckedIOException.class);
+        try (var stream = Files.list(backupDir2)) {
+            assertThat(stream.toList()).isEmpty();
+        }
+
+        // 3. Symlink / NTFS junction entry inside backupDir is never followed or deleted, while regular backups prune to cap
+        Path envFile3 = root.resolve("link-entry.env");
+        Path backupDir3 = root.resolve("link-entry-backups");
+        PRIVATE_STORAGES.createFolder(backupDir3);
+        writePrivateEnvFile(envFile3, "BRIDGE_DISPLAY_NAME=Init\n");
+        Path outsideCanaryDir = Files.createDirectories(root.resolve("outside-backup-canary"));
+        Path canary = Files.writeString(outsideCanaryDir.resolve("canary.txt"), "do-not-touch", StandardCharsets.UTF_8);
+        Path linkEntry = backupDir3.resolve("backup-1000000000000-abcdef123456.env");
+        io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createDirectoryLink(linkEntry, outsideCanaryDir);
+
+        EnvironmentFileEditor linkEntryEditor = newEditor(envFile3, backupDir3, new StartupFailureGuard(root.resolve("link-entry-guard")));
+        for (int i = 0; i < EnvironmentFileEditor.MAX_RETAINED_BACKUPS + 2; i++) {
+            String r = linkEntryEditor.get().revision();
+            assertThat(linkEntryEditor.save(
+                "{\"expectedRevision\":\"" + r + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Save-" + i + "\"}}"
+            ).saved()).isTrue();
+        }
+        try (var stream = Files.list(backupDir3)) {
+            List<Path> regularBackups = stream
+                .filter(p -> Files.isRegularFile(p, java.nio.file.LinkOption.NOFOLLOW_LINKS))
+                .toList();
+            assertThat(regularBackups).hasSizeLessThanOrEqualTo(EnvironmentFileEditor.MAX_RETAINED_BACKUPS);
+        }
+        assertThat(Files.readString(canary, StandardCharsets.UTF_8)).isEqualTo("do-not-touch");
+
+        // 4. Symlink / NTFS junction backupDir itself fails closed without writing into link target
+        Path envFile4 = root.resolve("link-dir.env");
+        writePrivateEnvFile(envFile4, "BRIDGE_DISPLAY_NAME=Init\n");
+        Path outsideBackupTarget = Files.createDirectories(root.resolve("outside-backup-target"));
+        Path linkedBackupDir = root.resolve("linked-backup-dir");
+        io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createDirectoryLink(linkedBackupDir, outsideBackupTarget);
+
+        EnvironmentFileEditor linkedDirEditor = newEditor(envFile4, linkedBackupDir, new StartupFailureGuard(root.resolve("link-dir-guard")));
+        String rev4 = linkedDirEditor.get().revision();
+        assertThatThrownBy(() -> linkedDirEditor.save(
+            "{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Blocked\"}}"
+        )).isInstanceOf(UncheckedIOException.class);
+        try (var stream = Files.list(outsideBackupTarget)) {
+            assertThat(stream.toList()).isEmpty();
+        }
+    }
+
+    private static final class PartialWriteFailingChannel extends FileChannel {
+        private final FileChannel delegate;
+        private final int maxBytesBeforeError;
+        private int written;
+
+        PartialWriteFailingChannel(FileChannel delegate, int maxBytesBeforeError) {
+            this.delegate = delegate;
+            this.maxBytesBeforeError = maxBytesBeforeError;
+        }
+
+        @Override public int read(ByteBuffer dst) throws IOException { return delegate.read(dst); }
+        @Override public long read(ByteBuffer[] dsts, int offset, int length) throws IOException { return delegate.read(dsts, offset, length); }
+        @Override public int read(ByteBuffer dst, long position) throws IOException { return delegate.read(dst, position); }
+
+        @Override
+        public int write(ByteBuffer src) throws IOException {
+            if (written >= maxBytesBeforeError) {
+                throw new IOException("simulated disk full mid-backup");
+            }
+            int remaining = maxBytesBeforeError - written;
+            int toWrite = Math.min(remaining, src.remaining());
+            ByteBuffer slice = src.slice(src.position(), toWrite);
+            int n = delegate.write(slice);
+            src.position(src.position() + n);
+            written += n;
+            return n;
+        }
+
+        @Override public long write(ByteBuffer[] srcs, int offset, int length) throws IOException { return delegate.write(srcs, offset, length); }
+        @Override public int write(ByteBuffer src, long position) throws IOException { return delegate.write(src, position); }
+        @Override public long position() throws IOException { return delegate.position(); }
+        @Override public FileChannel position(long newPosition) throws IOException { delegate.position(newPosition); return this; }
+        @Override public long size() throws IOException { return delegate.size(); }
+        @Override public FileChannel truncate(long size) throws IOException { delegate.truncate(size); return this; }
+        @Override public void force(boolean metaData) throws IOException { delegate.force(metaData); }
+        @Override public long transferTo(long position, long count, java.nio.channels.WritableByteChannel target) throws IOException { return delegate.transferTo(position, count, target); }
+        @Override public long transferFrom(java.nio.channels.ReadableByteChannel src, long position, long count) throws IOException { return delegate.transferFrom(src, position, count); }
+        @Override public java.nio.MappedByteBuffer map(MapMode mode, long position, long size) throws IOException { return delegate.map(mode, position, size); }
+        @Override public java.nio.channels.FileLock lock(long position, long size, boolean shared) throws IOException { return delegate.lock(position, size, shared); }
+        @Override public java.nio.channels.FileLock tryLock(long position, long size, boolean shared) throws IOException { return delegate.tryLock(position, size, shared); }
+
+        @Override
+        protected void implCloseChannel() throws IOException {
+            delegate.close();
+        }
     }
 }

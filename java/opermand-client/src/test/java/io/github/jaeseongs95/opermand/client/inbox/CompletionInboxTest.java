@@ -312,18 +312,22 @@ class CompletionInboxTest {
     @DisplayName("Compacts on byte-size trigger for record/ack, upserts existing receipts in place, and prunes by byte budget")
     void sizeTriggeredCompactionUpsertByteBudgetAndUnparseableAckedAt(@TempDir Path tempDir) throws Exception {
         JsonMapper mapper = new JsonMapper();
-        String bigPayload = "p".repeat(16_000);
 
-        // 1. Pre-seed > COMPACT_TRIGGER_BYTES (128 KiB) with 10 entries, then record an update to an EXISTING receipt
-        // on a fresh CompletionInbox (pendingAppends == 1 < COMPACT_AFTER_APPENDS) -> triggers size-based compaction + upsertEntry replace
+        // 1. Pre-seed > COMPACT_TRIGGER_BYTES (512 KiB) via appended duplicates whose deduplicated size stays below
+        // COMPACT_RETAIN_BYTES (384 KiB), then record an update to an EXISTING receipt on a fresh CompletionInbox
+        // (pendingAppends == 1 < COMPACT_AFTER_APPENDS) -> triggers size-based compaction + upsertEntry replace
+        String mediumPayload = "p".repeat(30_000);
         Path sizeCompactFile = tempDir.resolve("size-compact.jsonl");
-        CompletionInbox seeder = new CompletionInbox(sizeCompactFile, mapper, FIXED_CLOCK);
-        for (int i = 0; i < 10; i++) {
-            seeder.record(new CompletionNotice(
-                "sz-" + i, "c-" + i, "codex", "s-sz", "req-" + i, bigPayload, "srv",
-                "RUNNING", 0, false, "2026-12-02T02:59:00Z", null
-            ));
+        StringBuilder oversizedSeed = new StringBuilder();
+        for (int round = 0; round < 2; round++) {
+            for (int i = 0; i < 10; i++) {
+                oversizedSeed.append(mapper.writeValueAsString(new CompletionNotice(
+                    "sz-" + i, "c-" + i, "codex", "s-sz", "req-" + i, mediumPayload, "srv",
+                    "RUNNING", 0, false, "2026-12-02T02:59:00Z", null
+                ))).append('\n');
+            }
         }
+        java.nio.file.Files.writeString(sizeCompactFile, oversizedSeed.toString());
         assertThat(java.nio.file.Files.size(sizeCompactFile)).isGreaterThan(CompletionInbox.COMPACT_TRIGGER_BYTES);
 
         CompletionInbox freshForRecord = new CompletionInbox(sizeCompactFile, mapper, FIXED_CLOCK);
@@ -332,14 +336,20 @@ class CompletionInboxTest {
             "COMPLETED", 0, true, "2026-12-02T02:59:30Z", null
         );
         freshForRecord.record(updatedSz0);
+        assertThat(freshForRecord.compactionCount()).isEqualTo(1);
+        assertThat(java.nio.file.Files.size(sizeCompactFile)).isLessThanOrEqualTo(CompletionInbox.COMPACT_RETAIN_BYTES);
         List<CompletionNotice> afterUpsert = freshForRecord.listPending("codex", "s-sz");
         assertThat(afterUpsert).hasSize(10);
         assertThat(afterUpsert.getFirst()).isEqualTo(updatedSz0);
 
-        // 2. Fresh CompletionInbox acks on a file > COMPACT_TRIGGER_BYTES with entries <= COMPACT_RETAIN_ENTRIES -> triggers size-based ack compaction
-        CompletionInbox freshForAck = new CompletionInbox(sizeCompactFile, mapper, FIXED_CLOCK);
+        // 2. Fresh CompletionInbox acks on a file > COMPACT_TRIGGER_BYTES with entries <= MAX_ENTRIES -> triggers size-based ack compaction
+        Path sizeAckFile = tempDir.resolve("size-ack-compact.jsonl");
+        java.nio.file.Files.writeString(sizeAckFile, oversizedSeed.toString());
+        assertThat(java.nio.file.Files.size(sizeAckFile)).isGreaterThan(CompletionInbox.COMPACT_TRIGGER_BYTES);
+        CompletionInbox freshForAck = new CompletionInbox(sizeAckFile, mapper, FIXED_CLOCK);
         CompletionNotice ackedSz1 = freshForAck.ack("codex", "s-sz", "sz-1", "c-1");
         assertThat(ackedSz1.ackedAt()).isEqualTo("2026-12-02T03:00:00Z");
+        assertThat(freshForAck.compactionCount()).isEqualTo(1);
         assertThat(freshForAck.listPending("codex", "s-sz")).hasSize(9);
 
         // 3. Append-count-triggered compaction specifically on ack() (63 records + 1 ack hits COMPACT_AFTER_APPENDS)
@@ -477,5 +487,90 @@ class CompletionInboxTest {
                 dos.setReadOnly(false);
             }
         }
+    }
+
+    @Test
+    @DisplayName("Steady-state realistic notice writes, acks, and duplicate records preserve append-only fast path without per-write compaction thrashing")
+    void steadyStateRealisticWorkloadAvoidsCompactionThrashing(@TempDir Path tempDir) throws Exception {
+        Path inboxFile = tempDir.resolve("steady-state.jsonl");
+        CompletionInbox inbox = new CompletionInbox(inboxFile, new JsonMapper(), FIXED_CLOCK);
+        String realisticOpKey = "opermand-production-operation-key-0123456789abcdef";
+        String realisticReqId = "a".repeat(48);
+        String realisticSession = "11111111-2222-4333-8444-555555555555";
+
+        // Phase 1: reach steady state (~448 realistic ~410B notices)
+        for (int i = 0; i < 450; i++) {
+            inbox.record(new CompletionNotice(
+                "rcpt-steady-" + String.format("%04d", i),
+                "claim-steady-" + String.format("%04d", i),
+                "claude-code",
+                realisticSession,
+                realisticReqId,
+                realisticOpKey + "-" + i,
+                "prod-cluster-alpha",
+                "COMPLETED",
+                0,
+                true,
+                "2026-12-02T02:59:00Z",
+                null
+            ));
+        }
+
+        // Phase 2: 550 steady-state record() calls must compact at most once per COMPACT_AFTER_APPENDS (never 550/550)
+        int compactionsBeforeRecords = inbox.compactionCount();
+        for (int i = 450; i < 1_000; i++) {
+            inbox.record(new CompletionNotice(
+                "rcpt-steady-" + String.format("%04d", i),
+                "claim-steady-" + String.format("%04d", i),
+                "claude-code",
+                realisticSession,
+                realisticReqId,
+                realisticOpKey + "-" + i,
+                "prod-cluster-alpha",
+                "COMPLETED",
+                0,
+                true,
+                "2026-12-02T02:59:30Z",
+                null
+            ));
+        }
+        int steadyRecordCompactions = inbox.compactionCount() - compactionsBeforeRecords;
+        assertThat(steadyRecordCompactions).isLessThanOrEqualTo((550 / CompletionInbox.COMPACT_AFTER_APPENDS) + 1);
+
+        // Phase 3: 50 steady-state ack() calls must NOT compact on every ack
+        int compactionsBeforeAcks = inbox.compactionCount();
+        for (int i = 950; i < 1_000; i++) {
+            inbox.ack(
+                "claude-code",
+                realisticSession,
+                "rcpt-steady-" + String.format("%04d", i),
+                "claim-steady-" + String.format("%04d", i)
+            );
+        }
+        int steadyAckCompactions = inbox.compactionCount() - compactionsBeforeAcks;
+        assertThat(steadyAckCompactions).isLessThanOrEqualTo(2);
+
+        // Phase 4: 10 duplicate record() calls at steady state must NOT trigger per-write compaction
+        int compactionsBeforeDups = inbox.compactionCount();
+        CompletionNotice dup = new CompletionNotice(
+            "rcpt-steady-0999",
+            "claim-steady-0999",
+            "claude-code",
+            realisticSession,
+            realisticReqId,
+            realisticOpKey + "-999",
+            "prod-cluster-alpha",
+            "COMPLETED",
+            0,
+            true,
+            "2026-12-02T02:59:55Z",
+            null
+        );
+        for (int i = 0; i < 10; i++) {
+            inbox.record(dup);
+        }
+        int steadyDupCompactions = inbox.compactionCount() - compactionsBeforeDups;
+        assertThat(steadyDupCompactions).isLessThanOrEqualTo(1);
+        assertThat(java.nio.file.Files.size(inboxFile)).isLessThanOrEqualTo(CompletionInbox.MAX_INBOX_BYTES);
     }
 }

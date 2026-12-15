@@ -1427,6 +1427,88 @@ class PortalReleaseUpdaterTest {
         }
     }
 
+    @Test
+    @DisplayName("backupJar link/junction, pending marker write failure, and unsafe backup candidate in pruneOldBackups map cleanly without HTTP 500 leaks")
+    void backupLinkMarkerFailureAndPruneLinkMapToAdminApiExceptions(@TempDir Path root) throws Exception {
+        byte[] newJarBytes = buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication");
+        String newSha = StreamDigest.sha256().update(newJarBytes).finishSha256().hex();
+        String checksums = newSha + "  opermand-server.jar\n";
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/dl/v3.4.0/SHA256SUMS.txt", ex -> respond(ex, 200, checksums.getBytes(StandardCharsets.UTF_8)));
+        server.createContext("/dl/v3.4.0/opermand-server.jar", ex -> respond(ex, 200, newJarBytes));
+        server.start();
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/dl/";
+
+            // 1. Pre-existing symlink/NTFS junction at backupJar location maps to 409 SYMLINK_NOT_ALLOWED (never raw UnsafeStorageException / 500)
+            Path case1Dir = Files.createDirectories(root.resolve("case1-lib"));
+            Path currentJar1 = Files.write(case1Dir.resolve("opermand-server.jar"), buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication"));
+            Path outsideCanaryDir = Files.createDirectories(root.resolve("outside-canary"));
+            Path canaryFile = Files.writeString(outsideCanaryDir.resolve("canary.txt"), "intact", StandardCharsets.UTF_8);
+            Path backupLink = case1Dir.resolve("opermand-server.jar.bak." + FIXED_CLOCK.instant().getEpochSecond());
+            io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createDirectoryLink(backupLink, outsideCanaryDir);
+
+            PortalReleaseUpdater updater1 = updater(
+                refresh -> available("3.3.0", "3.4.0"),
+                List.of(),
+                SupervisorKind.SYSTEMD,
+                new StartupFailureGuard(root.resolve("case1-data")),
+                currentJar1,
+                baseUrl
+            );
+            assertThatThrownBy(() -> updater1.triggerUpdate("v3.4.0"))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> {
+                    AdminApiException apiEx = (AdminApiException) ex;
+                    assertThat(apiEx.status()).isEqualTo(HttpStatus.CONFLICT);
+                    assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.SYMLINK_NOT_ALLOWED.code());
+                });
+            assertThat(Files.readString(canaryFile, StandardCharsets.UTF_8)).isEqualTo("intact");
+
+            // 2. StartupFailureGuard.writePending failure (directory occupying marker path) maps to 502 RELEASE_DOWNLOAD_FAILED (never UncheckedIOException / 500)
+            Path case2Dir = Files.createDirectories(root.resolve("case2-lib"));
+            Path currentJar2 = Files.write(case2Dir.resolve("opermand-server.jar"), buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication"));
+            Path case2Data = Files.createDirectories(root.resolve("case2-data"));
+            Files.createDirectories(case2Data.resolve("environment-change.pending"));
+
+            PortalReleaseUpdater updater2 = updater(
+                refresh -> available("3.3.0", "3.4.0"),
+                List.of(),
+                SupervisorKind.SYSTEMD,
+                new StartupFailureGuard(case2Data),
+                currentJar2,
+                baseUrl
+            );
+            assertThatThrownBy(() -> updater2.triggerUpdate("v3.4.0"))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> {
+                    AdminApiException apiEx = (AdminApiException) ex;
+                    assertThat(apiEx.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                    assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
+                });
+
+            // 3. pruneOldBackups skips link/junction candidates without throwing and still prunes excess regular backups
+            Path case3Dir = Files.createDirectories(root.resolve("case3-lib"));
+            Path outsidePruneDir = Files.createDirectories(root.resolve("outside-prune"));
+            Path pruneCanary = Files.writeString(outsidePruneDir.resolve("stay.txt"), "safe", StandardCharsets.UTF_8);
+            Path linkCandidate = case3Dir.resolve("opermand-server.jar.bak.9999999999");
+            io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createDirectoryLink(linkCandidate, outsidePruneDir);
+            Files.writeString(case3Dir.resolve("opermand-server.jar.bak.1000"), "b1", StandardCharsets.UTF_8);
+            Files.writeString(case3Dir.resolve("opermand-server.jar.bak.2000"), "b2", StandardCharsets.UTF_8);
+            Files.writeString(case3Dir.resolve("opermand-server.jar.bak.3000"), "b3", StandardCharsets.UTF_8);
+
+            PortalReleaseUpdater.pruneOldBackups(case3Dir, "opermand-server.jar", 1);
+
+            assertThat(Files.exists(case3Dir.resolve("opermand-server.jar.bak.1000"))).isFalse();
+            assertThat(Files.exists(case3Dir.resolve("opermand-server.jar.bak.2000"))).isFalse();
+            assertThat(Files.isRegularFile(case3Dir.resolve("opermand-server.jar.bak.3000"))).isTrue();
+            assertThat(Files.readString(pruneCanary, StandardCharsets.UTF_8)).isEqualTo("safe");
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static TaskScheduler immediateScheduler() {
         return schedulerFor(true, false);
     }

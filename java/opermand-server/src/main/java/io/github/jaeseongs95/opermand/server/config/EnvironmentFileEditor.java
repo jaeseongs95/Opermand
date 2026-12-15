@@ -558,17 +558,25 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     private void writeWithBackupAndRollbackGuard(byte[] currentBytes, String currentRevision, byte[] nextBytes) {
         Path backupFile = writeOwnerOnlyBackup(currentBytes, currentRevision);
         boolean wroteNewPending = false;
-        if (!startupFailureGuard.hasPending()) {
-            startupFailureGuard.writePending(envFile, backupFile);
-            wroteNewPending = true;
-        }
+        boolean committed = false;
+        Throwable primaryFailure = null;
         try {
-            writeEnvAtomically(nextBytes);
-        } catch (RuntimeException ex) {
-            if (wroteNewPending) {
-                startupFailureGuard.clearPendingOnHealthyStartup();
+            if (!startupFailureGuard.hasPending()) {
+                startupFailureGuard.writePending(envFile, backupFile);
+                wroteNewPending = true;
             }
+            writeEnvAtomically(nextBytes);
+            committed = true;
+        } catch (RuntimeException ex) {
+            primaryFailure = ex;
             throw ex;
+        } finally {
+            if (!committed) {
+                if (wroteNewPending) {
+                    startupFailureGuard.clearPendingOnHealthyStartup();
+                }
+                cleanupFileQuietly(backupFile, primaryFailure, "unused environment backup");
+            }
         }
         pruneOldBackups(backupFile);
     }
@@ -705,13 +713,17 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     }
 
     private Path writeOwnerOnlyBackup(byte[] originalBytes, String revision) {
+        Path backupFile = null;
+        boolean created = false;
+        boolean completed = false;
+        Throwable primaryFailure = null;
         try {
             PrivateFileVault vault = new PrivateFileVault(privateStorages);
             vault.requireDirectoryNonLink(backupDir);
             privateStorages.createFolder(backupDir);
             String shortRev = revision.length() >= 12 ? revision.substring(0, 12) : revision;
             String baseName = "backup-" + clock.instant().toEpochMilli() + "-" + shortRev;
-            Path backupFile = backupDir.resolve(baseName + ".env");
+            backupFile = backupDir.resolve(baseName + ".env");
             int suffix = 0;
             while (Files.exists(backupFile, LinkOption.NOFOLLOW_LINKS)) {
                 suffix++;
@@ -721,12 +733,23 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
                 backupFile,
                 Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)
             )) {
+                created = true;
                 writeAll(channel, originalBytes);
                 channel.force(true);
             }
+            completed = true;
             return backupFile;
         } catch (IOException | UnsafeStorageException ex) {
-            throw new UncheckedIOException("Failed to create environment backup", new IOException(ex.getMessage(), ex));
+            UncheckedIOException wrapped = new UncheckedIOException(
+                "Failed to create environment backup",
+                new IOException(ex.getMessage(), ex)
+            );
+            primaryFailure = wrapped;
+            throw wrapped;
+        } finally {
+            if (created && !completed && backupFile != null) {
+                cleanupFileQuietly(backupFile, primaryFailure, "partial environment backup");
+            }
         }
     }
 
@@ -832,6 +855,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         Path parent = envFile.getParent();
         Path tempFile = parent.resolve(envFile.getFileName() + ".tmp-" + randomHex16());
         boolean moved = false;
+        Throwable primaryFailure = null;
         try {
             PrivateFileVault vault = new PrivateFileVault(privateStorages);
             vault.requireDirectoryNonLink(parent);
@@ -850,15 +874,27 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             fileReplacer.replace(tempFile, envFile);
             moved = true;
         } catch (IOException | UnsafeStorageException ex) {
-            throw new UncheckedIOException("Failed to write environment file atomically", new IOException(ex.getMessage(), ex));
+            UncheckedIOException wrapped = new UncheckedIOException(
+                "Failed to write environment file atomically",
+                new IOException(ex.getMessage(), ex)
+            );
+            primaryFailure = wrapped;
+            throw wrapped;
         } finally {
             if (!moved) {
-                try {
-                    Files.deleteIfExists(tempFile);
-                } catch (IOException ex) {
-                    LOG.debug("Best-effort temp file cleanup failed: {}", tempFile.getFileName(), ex);
-                }
+                cleanupFileQuietly(tempFile, primaryFailure, "temporary environment file");
             }
+        }
+    }
+
+    private static void cleanupFileQuietly(Path file, Throwable primaryFailure, String description) {
+        try {
+            Files.deleteIfExists(file);
+        } catch (IOException cleanupEx) {
+            if (primaryFailure != null) {
+                primaryFailure.addSuppressed(cleanupEx);
+            }
+            LOG.debug("Best-effort {} cleanup failed: {}", description, file.getFileName(), cleanupEx);
         }
     }
 
