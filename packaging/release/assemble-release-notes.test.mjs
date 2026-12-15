@@ -210,6 +210,9 @@ test('rejects public security hygiene leaks in release notes and spares benign p
         'Verified in ' + 'R' + '3 review',
         'Verified in ' + 'R' + '12 review',
         'Verified in ' + 'R' + '19 review',
+        'Verified in ' + 'R' + '20 review',
+        'Fixed ' + 'R' + '25 regression',
+        'Gate ' + 'R' + '100 passed',
         'Completed in ' + 'Wav' + 'e 2',
         'Renamed binds' + 'Wav' + 'e2Keys',
         'Note: ' + 're-' + 'aud' + 'it C2, ' + 'R' + '3',
@@ -252,7 +255,7 @@ test('rejects public security hygiene leaks in release notes and spares benign p
     for (const benign of [
         'Opermand v4.5.2 supports RFC-9728, SHA-256, Java 25, and C:\\Users\\operator\\.ssh\\id_ed25519.\n',
         'Spring Data R2DBC driver, RFC 6143 RFB 3.8, F12 shortcut key, and reworking configuration defaults.\n',
-        'Local variables r8, r12, R2D2, 0xb8a1, cases S-01 .. S-10, and C0/C1 control ranges.\n'
+        'Local variables r8, r12, r20, R0, R2D2, 0xb8a1, cases S-01 .. S-10, and C0/C1 control ranges.\n'
     ]) {
         assert.doesNotThrow(
             () => assertPublicReleaseHygiene(benign, 'benign'),

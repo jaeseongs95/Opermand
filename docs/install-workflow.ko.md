@@ -2,7 +2,7 @@
 
 [English](install-workflow.md) | **한국어** · [README](../README.ko.md)
 
-Opermand 3.x는 Java 25 기반 실행 JAR, Debian/Ubuntu(`.deb`), RPM(`.rpm`) 패키지 및 systemd 서비스를 통해 설치할 수 있습니다.
+Opermand 4.x는 Java 25 기반 실행 JAR, Debian/Ubuntu(`.deb`), RPM(`.rpm`) 패키지 및 systemd 서비스를 통해 설치할 수 있습니다.
 
 ## 1. 사전 요구 사항
 

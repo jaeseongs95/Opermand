@@ -10,8 +10,8 @@
     "files": [
       {
         "path": "native/freerdp-input/agni.c",
-        "digest": "sha256:6500be4d09c6a64b656452b7ea6e490f20d1a3c89c85d72fc4201e1c9faee519",
-        "size": 19704,
+        "digest": "sha256:31c62e3c6be2e1fa53e24ca1d815bf1df1ffac6195d027a9eb100eec964ea855",
+        "size": 19715,
         "lineCount": 672
       },
       {
@@ -22,16 +22,16 @@
       },
       {
         "path": "native/freerdp-input/test_agni.c",
-        "digest": "sha256:6b0071c9d56fdf91b6baa09eede029fcf0ec02d560e79c1239dea2d090dbf8d9",
-        "size": 12560,
-        "lineCount": 455
+        "digest": "sha256:4055c2f1382c4da36978ecf4bd9197ad4e542e34b929df213e05186726fba7e7",
+        "size": 13261,
+        "lineCount": 478
       }
     ],
-    "digest": "sha256:808212ec5eb9ff2085abe70af9f9da489c66261737002348f3722cf82a38c5c1"
+    "digest": "sha256:a4e7bbd33dce7f113086ab028ab614d284c5f77ad317c187afd85c0d50be977b"
   },
-  "afterDigest": "sha256:808212ec5eb9ff2085abe70af9f9da489c66261737002348f3722cf82a38c5c1",
-  "startedAt": "2026-12-13T22:41:00.469Z",
-  "finishedAt": "2026-12-13T22:41:00.622Z",
+  "afterDigest": "sha256:a4e7bbd33dce7f113086ab028ab614d284c5f77ad317c187afd85c0d50be977b",
+  "startedAt": "2026-12-15T12:44:43.635Z",
+  "finishedAt": "2026-12-15T12:44:44.621Z",
   "status": "FAIL",
   "exitCode": -6,
   "signal": null,
@@ -44,5 +44,5 @@
   "nodeVersion": "native-C11-GCC13",
   "platform": "linux",
   "environmentNote": "TEST Ubuntu24.04 pinned Docker, ASan+UBSan, CPU1 RAM2GiB",
-  "digest": "sha256:1b19412f9b4bf9f7220a71d61a53f5e8f526e29bb5f7eac0b9f2374cd3d628a5"
+  "digest": "sha256:ae0f18b0003066eef7142e37666bb8385eb6009eb46793090d7ca1ae685f065d"
 }

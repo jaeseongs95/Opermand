@@ -75,7 +75,7 @@ function Resolve-SafeLocalPath {
         throw "$Label must not be empty."
     }
     $trimmed = $InputPath.Trim()
-    if ($trimmed -match '[#;\r\n\0]') {
+    if ($InputPath -match '[#;\x00-\x1F\x7F]') {
         throw "$Label must not contain '#', ';', or control characters: $InputPath"
     }
     if ($trimmed.StartsWith('-') -or $trimmed -match '^[\u2013-\u2015]') {

@@ -436,6 +436,28 @@ static void cancellation_and_guards(void)
     finish(a, c);
     tests++;
 }
+static void constructor_guards(void)
+{
+    int sv[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, sv) == 0);
+    fixture f = {0};
+    agni_ops ops = {&f, guard, sender, map, geom, pointer};
+    uint8_t digest[32];
+    memset(digest, 0x42, 32);
+    assert(agni_new(sv[0], &ops, NULL) == NULL);
+    tests++;
+    assert(agni_new(sv[0], NULL, digest) == NULL);
+    tests++;
+    assert(agni_new(2, &ops, digest) == NULL);
+    tests++;
+    agni_ops missing_guard = ops;
+    missing_guard.guard = NULL;
+    assert(agni_new(sv[0], &missing_guard, digest) == NULL);
+    tests++;
+    assert(f.calls == 0);
+    assert(close(sv[0]) == 0);
+    assert(close(sv[1]) == 0);
+}
 int main(void)
 {
     partial_oracle();
@@ -445,11 +467,12 @@ int main(void)
     sequence_and_eof();
     modifier_limits();
     cancellation_and_guards();
+    constructor_guards();
     short_io = 1;
     partial_oracle();
     unicode_and_order();
     printf("AGNI native protocol: %u cases passed; partial header/body, UTF8, BE oracle, "
-           "short/EAGAIN ACK, guards, failed native sends, order, release, noReplay, EOF\n",
+           "short/EAGAIN ACK, guards, failed native sends, order, release, noReplay, EOF, nullGuards\n",
            tests);
     return 0;
 }

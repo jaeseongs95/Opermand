@@ -26,7 +26,7 @@ const PUBLIC_HYGIENE_CHECKS = [
     },
     {
         name: 'internal review round or camelCase phase identifier',
-        pattern: new RegExp('(?:(?<=[a-z])' + 'Wav' + 'e\\d+(?=$|[^a-z0-9]|[A-Z])|\\b' + 'R' + '(?:[1-9]|1\\d)\\b)')
+        pattern: new RegExp('(?:(?<=[a-z])' + 'Wav' + 'e\\d+(?=$|[^a-z0-9]|[A-Z])|\\b' + 'R' + '[1-9]\\d*\\b)')
     },
     {
         name: 'internal ledger identifier',
