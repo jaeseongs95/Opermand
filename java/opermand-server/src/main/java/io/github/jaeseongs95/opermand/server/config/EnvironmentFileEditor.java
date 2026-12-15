@@ -732,7 +732,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
 
     private void pruneOldBackups(Path newestBackup) {
         Path pinnedBackup = startupFailureGuard.pendingBackupPath().orElse(null);
-        Path normalizedNewest = newestBackup != null ? newestBackup.toAbsolutePath().normalize() : null;
+        Path normalizedNewest = newestBackup.toAbsolutePath().normalize();
         try {
             PrivateFileVault vault = new PrivateFileVault(privateStorages);
             vault.requireDirectoryNonLink(backupDir);
@@ -775,7 +775,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             if (pinnedBackup != null && Objects.equals(pinnedBackup.getParent(), backupDir)) {
                 keep.add(pinnedBackup);
             }
-            if (normalizedNewest != null && Objects.equals(normalizedNewest.getParent(), backupDir)) {
+            if (Objects.equals(normalizedNewest.getParent(), backupDir)) {
                 keep.add(normalizedNewest);
             }
             for (BackupCandidate candidate : candidates) {
@@ -799,9 +799,6 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     }
 
     private static long parseBackupEpochMillis(String fileName) {
-        if (!fileName.startsWith("backup-")) {
-            return 0L;
-        }
         int end = fileName.indexOf('-', "backup-".length());
         if (end <= "backup-".length()) {
             return 0L;
@@ -814,9 +811,6 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     }
 
     private static int parseBackupSuffix(String fileName) {
-        if (!fileName.endsWith(".env")) {
-            return 0;
-        }
         String stem = fileName.substring(0, fileName.length() - ".env".length());
         int firstDash = stem.indexOf('-');
         int secondDash = firstDash >= 0 ? stem.indexOf('-', firstDash + 1) : -1;

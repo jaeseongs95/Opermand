@@ -366,9 +366,6 @@ public final class CompletionInbox {
         String timestamp = notice.ackedAt() != null && !notice.ackedAt().isBlank()
             ? notice.ackedAt()
             : notice.createdAt();
-        if (timestamp == null || timestamp.isBlank()) {
-            return false;
-        }
         try {
             return Instant.parse(timestamp).isBefore(cutoff);
         } catch (DateTimeParseException ex) {
@@ -458,13 +455,8 @@ public final class CompletionInbox {
 
         @Override
         public int read() throws IOException {
-            int b = super.read();
-            if (b >= 0 && ++totalRead > maxBytes) {
-                throw new IllegalStateException(
-                    "Completion inbox exceeds maximum allowed size of " + maxBytes + " bytes: " + file
-                );
-            }
-            return b;
+            byte[] one = new byte[1];
+            return read(one, 0, 1) < 0 ? -1 : (one[0] & 0xFF);
         }
 
         @Override

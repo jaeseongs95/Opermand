@@ -370,7 +370,7 @@ public final class ClientCommand {
         if (!parsed.wait && hookEvent == HookEvent.SESSION_START && routeConfig != null && !routeConfig.routes().isEmpty()) {
             String watchConfigRaw = firstNonBlank(parsed.watchConfig, environment.getProperty("OPERMAND_WATCH_CONFIG"));
             if (watchConfigRaw != null) {
-                maybeEnsureBackgroundDaemon(parsed, watchConfigRaw, inbox);
+                maybeEnsureBackgroundDaemon(parsed, watchConfigRaw, inbox, routeConfig);
             }
         }
         if (!parsed.wait && hookEvent == HookEvent.POST_TOOL_USE && context.pendingOperation != null
@@ -904,7 +904,7 @@ public final class ClientCommand {
         }
     }
 
-    private void maybeEnsureBackgroundDaemon(ParsedArgs parsed, String watchConfigRaw, CompletionInbox inbox) {
+    private void maybeEnsureBackgroundDaemon(ParsedArgs parsed, String watchConfigRaw, CompletionInbox inbox, WatchRouteConfig routeConfig) {
         try {
             Path safeWatchConfig = CompletionInbox.validateSafePath(watchConfigRaw);
             Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
@@ -943,15 +943,10 @@ public final class ClientCommand {
             cmd.add("daemon");
             fs.ensureOwnerDirectory(stateDir);
             List<String> routeTokenEnvs = new ArrayList<>();
-            try {
-                WatchRouteConfig cfg = WatchRouteConfig.load(safeWatchConfig, jsonMapper);
-                for (WatchRouteConfig.Route route : cfg.routes()) {
-                    if (route.tokenEnv() != null && !route.tokenEnv().isBlank()) {
-                        routeTokenEnvs.add(route.tokenEnv().trim());
-                    }
+            for (WatchRouteConfig.Route route : routeConfig.routes()) {
+                if (route.tokenEnv() != null && !route.tokenEnv().isBlank()) {
+                    routeTokenEnvs.add(route.tokenEnv().trim());
                 }
-            } catch (RuntimeException ignored) {
-                LOG.debug("Skipping route tokenEnv extraction from watch config '{}'", safeWatchConfig, ignored);
             }
             // Rely on IPC probe + ResidentDaemon OS FileLock (daemon.lock) rather than a PID file,
             // eliminating OS PID-reuse lockout while still absorbing concurrent startup races safely.
@@ -962,15 +957,11 @@ public final class ClientCommand {
     }
 
     private static Set<String> buildPreservedDaemonEnvKeys(List<String> extraTokenEnvs) {
-        if (extraTokenEnvs == null || extraTokenEnvs.isEmpty()) {
+        if (extraTokenEnvs.isEmpty()) {
             return CLIENT_DAEMON_PRESERVED_ENV_KEYS;
         }
         java.util.LinkedHashSet<String> merged = new java.util.LinkedHashSet<>(CLIENT_DAEMON_PRESERVED_ENV_KEYS);
-        for (String key : extraTokenEnvs) {
-            if (key != null && !key.isBlank() && WatchRouteConfig.isSafeEnvName(key.trim())) {
-                merged.add(key.trim());
-            }
-        }
+        merged.addAll(extraTokenEnvs);
         return Set.copyOf(merged);
     }
 

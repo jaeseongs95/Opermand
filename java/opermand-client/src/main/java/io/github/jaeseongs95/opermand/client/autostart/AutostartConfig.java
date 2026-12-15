@@ -42,9 +42,6 @@ public record AutostartConfig(
         requireNoControlChars(workingDirectory.toString(), "workingDirectory");
         arguments = List.copyOf(arguments);
         for (String arg : arguments) {
-            if (arg == null) {
-                throw new IllegalArgumentException("Autostart arguments must not be null");
-            }
             requireNoControlChars(arg, "arguments");
         }
     }

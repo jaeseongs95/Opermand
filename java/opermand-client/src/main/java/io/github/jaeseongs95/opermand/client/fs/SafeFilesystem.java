@@ -24,6 +24,7 @@ import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.UserPrincipal;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -40,8 +41,11 @@ public final class SafeFilesystem {
     public static final int MAX_TOKEN_FILE_BYTES = 65_536;
     private static final int ATOMIC_MOVE_MAX_ATTEMPTS = 5;
     private static final long ATOMIC_MOVE_RETRY_BASE_MS = 25L;
-    private static final Pattern RESERVED_WINDOWS_NAME = Pattern.compile(
-        "^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]|CONIN\\$|CONOUT\\$)[ .]*(?:\\..*)?$"
+    private static final Set<String> RESERVED_WINDOWS_STEMS = Set.of(
+        "CON", "PRN", "AUX", "NUL",
+        "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "CONIN$", "CONOUT$"
     );
     private static final Pattern DRIVE_RELATIVE_PATH = Pattern.compile("^[A-Za-z]:(?![\\\\/]).*");
     private static final Pattern FORBIDDEN_SCRIPT_EXT = Pattern.compile(
@@ -176,13 +180,22 @@ public final class SafeFilesystem {
                 if (!isDriveRoot && segment.indexOf(':') >= 0) {
                     throw new IllegalArgumentException("NTFS alternate data stream or colon in path segment is forbidden: " + segment);
                 }
-                if (RESERVED_WINDOWS_NAME.matcher(segment).matches()) {
+                if (isReservedWindowsName(segment)) {
                     throw new IllegalArgumentException("Reserved Windows device name is forbidden in path: " + segment);
                 }
                 firstSegment = false;
             }
             start = sep + 1;
         }
+    }
+
+    private static boolean isReservedWindowsName(String segment) {
+        int dot = segment.indexOf('.');
+        int end = dot >= 0 ? dot : segment.length();
+        while (end > 0 && segment.charAt(end - 1) == ' ') {
+            end--;
+        }
+        return end > 0 && RESERVED_WINDOWS_STEMS.contains(segment.substring(0, end).toUpperCase(Locale.ROOT));
     }
 
     /**
@@ -335,8 +348,6 @@ public final class SafeFilesystem {
         byte[] bytes = Objects.requireNonNull(content, "content").getBytes(StandardCharsets.UTF_8);
         try {
             Path temp = Files.createTempFile(parent, normalized.getFileName().toString() + ".", ".tmp");
-            boolean moved = false;
-            Throwable primaryFailure = null;
             try {
                 applyOwnerFilePermissions(temp);
                 try (FileChannel ch = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS)) {
@@ -348,22 +359,13 @@ public final class SafeFilesystem {
                 }
                 applyOwnerFilePermissions(temp);
                 atomicMoveWithRetry(temp, normalized);
-                moved = true;
             } catch (IOException | RuntimeException | Error ex) {
-                primaryFailure = ex;
-                throw ex;
-            } finally {
-                if (!moved) {
-                    try {
-                        Files.deleteIfExists(temp);
-                    } catch (IOException cleanupEx) {
-                        if (primaryFailure != null) {
-                            primaryFailure.addSuppressed(cleanupEx);
-                        } else {
-                            throw cleanupEx;
-                        }
-                    }
+                try {
+                    Files.deleteIfExists(temp);
+                } catch (IOException cleanupEx) {
+                    ex.addSuppressed(cleanupEx);
                 }
+                throw ex;
             }
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed atomic fsync write to: " + normalized, ex);
