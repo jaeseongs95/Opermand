@@ -40,7 +40,9 @@ public final class SafeFilesystem {
     public static final int MAX_TOKEN_FILE_BYTES = 65_536;
     private static final int ATOMIC_MOVE_MAX_ATTEMPTS = 5;
     private static final long ATOMIC_MOVE_RETRY_BASE_MS = 25L;
-    private static final Pattern RESERVED_WINDOWS_NAME = Pattern.compile("^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])[ ]*(?:\\..*)?$");
+    private static final Pattern RESERVED_WINDOWS_NAME = Pattern.compile(
+        "^(?i)(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9]|CONIN\\$|CONOUT\\$)[ .]*(?:\\..*)?$"
+    );
     private static final Pattern DRIVE_RELATIVE_PATH = Pattern.compile("^[A-Za-z]:(?![\\\\/]).*");
     private static final Pattern FORBIDDEN_SCRIPT_EXT = Pattern.compile(
         ".*\\.(?:cmd|bat|ps1|vbs|js|wsf|hta|com|scr)$",
@@ -66,7 +68,12 @@ public final class SafeFilesystem {
         return validateSafePath(Path.of(trimmed));
     }
 
-    public Path validateSafePath(Path path) {
+    /**
+     * Validates path syntax (NUL, leading dashes, UNC/mixed-slash/extended prefixes, drive-relative paths,
+     * NTFS alternate data streams, reserved Windows device names, and parent traversal) without performing
+     * any filesystem I/O.
+     */
+    public void validatePathSyntax(Path path) {
         Objects.requireNonNull(path, "path");
         String raw = path.toString();
         if (raw.isBlank()) {
@@ -79,8 +86,20 @@ public final class SafeFilesystem {
                 throw new IllegalArgumentException("Relative parent traversal is forbidden in path: " + raw);
             }
         }
+        Path root = path.getRoot();
+        if (root != null && isUnsafeUncOrDriveRelative(root.toString())) {
+            throw new IllegalArgumentException("UNC or device paths are forbidden: " + raw);
+        }
+    }
+
+    public Path validateSafePath(Path path) {
+        validatePathSyntax(path);
         Path normalized = path.toAbsolutePath().normalize();
         rejectUnsafeRawPrefix(normalized.toString());
+        Path normalizedRoot = normalized.getRoot();
+        if (normalizedRoot != null && isUnsafeUncOrDriveRelative(normalizedRoot.toString())) {
+            throw new IllegalArgumentException("UNC or device paths are forbidden: " + normalized);
+        }
         rejectSymlinkChain(normalized);
         return normalized;
     }
@@ -141,6 +160,7 @@ public final class SafeFilesystem {
     private static void rejectReservedWindowsSegments(String raw) {
         int start = 0;
         int len = raw.length();
+        boolean firstSegment = true;
         while (start < len) {
             int sep = start;
             while (sep < len && raw.charAt(sep) != '\\' && raw.charAt(sep) != '/') {
@@ -148,9 +168,18 @@ public final class SafeFilesystem {
             }
             if (sep > start) {
                 String segment = raw.substring(start, sep);
+                boolean isDriveRoot = firstSegment
+                    && start == 0
+                    && segment.length() == 2
+                    && Character.isLetter(segment.charAt(0))
+                    && segment.charAt(1) == ':';
+                if (!isDriveRoot && segment.indexOf(':') >= 0) {
+                    throw new IllegalArgumentException("NTFS alternate data stream or colon in path segment is forbidden: " + segment);
+                }
                 if (RESERVED_WINDOWS_NAME.matcher(segment).matches()) {
                     throw new IllegalArgumentException("Reserved Windows device name is forbidden in path: " + segment);
                 }
+                firstSegment = false;
             }
             start = sep + 1;
         }
@@ -199,8 +228,7 @@ public final class SafeFilesystem {
     }
 
     public Path ensureOwnerDirectory(Path dir) {
-        Path normalized = Objects.requireNonNull(dir, "dir").toAbsolutePath().normalize();
-        rejectSymlinkChain(normalized);
+        Path normalized = validateSafePath(Objects.requireNonNull(dir, "dir"));
         try {
             Files.createDirectories(normalized);
             rejectReparsePoint(normalized, true);
@@ -216,6 +244,7 @@ public final class SafeFilesystem {
      * without calling {@code Files.exists()} first (closing dangling symlink bypasses).
      */
     public void rejectReparsePoint(Path path, boolean expectDirectory) {
+        validatePathSyntax(path);
         try {
             BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (attrs.isSymbolicLink() || attrs.isOther()) {
@@ -236,7 +265,9 @@ public final class SafeFilesystem {
     }
 
     public void rejectSymlinkChain(Path path) {
-        Path normalized = Objects.requireNonNull(path, "path").toAbsolutePath().normalize();
+        validatePathSyntax(path);
+        Path normalized = path.toAbsolutePath().normalize();
+        rejectUnsafeRawPrefix(normalized.toString());
         Path cursor = normalized.getRoot();
         for (Path segment : normalized) {
             cursor = cursor == null ? segment : cursor.resolve(segment);
@@ -259,17 +290,10 @@ public final class SafeFilesystem {
             posix.setPermissions(OWNER_DIR_PERMS);
             return;
         }
-        AclFileAttributeView acl = Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-        if (acl != null) {
-            UserPrincipal owner = acl.getOwner();
-            AclEntry entry = AclEntry.newBuilder()
-                .setType(AclEntryType.ALLOW)
-                .setPrincipal(owner)
-                .setPermissions(EnumSet.allOf(AclEntryPermission.class))
-                .setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT)
-                .build();
-            acl.setAcl(List.of(entry));
-        }
+        applyAclOwnerPermissions(
+            Files.getFileAttributeView(dir, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS),
+            true
+        );
     }
 
     public void applyOwnerFilePermissions(Path file) throws IOException {
@@ -278,16 +302,25 @@ public final class SafeFilesystem {
             posix.setPermissions(OWNER_FILE_PERMS);
             return;
         }
-        AclFileAttributeView acl = Files.getFileAttributeView(file, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-        if (acl != null) {
-            UserPrincipal owner = acl.getOwner();
-            AclEntry entry = AclEntry.newBuilder()
-                .setType(AclEntryType.ALLOW)
-                .setPrincipal(owner)
-                .setPermissions(EnumSet.allOf(AclEntryPermission.class))
-                .build();
-            acl.setAcl(List.of(entry));
+        applyAclOwnerPermissions(
+            Files.getFileAttributeView(file, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS),
+            false
+        );
+    }
+
+    static void applyAclOwnerPermissions(AclFileAttributeView acl, boolean directory) throws IOException {
+        if (acl == null) {
+            return;
         }
+        UserPrincipal owner = acl.getOwner();
+        AclEntry.Builder builder = AclEntry.newBuilder()
+            .setType(AclEntryType.ALLOW)
+            .setPrincipal(owner)
+            .setPermissions(EnumSet.allOf(AclEntryPermission.class));
+        if (directory) {
+            builder.setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT);
+        }
+        acl.setAcl(List.of(builder.build()));
     }
 
     /**
@@ -295,13 +328,15 @@ public final class SafeFilesystem {
      * bounded retry on {@code ATOMIC_MOVE} to absorb transient Windows AV/indexer locks.
      */
     public void writeAtomicFsync(Path target, String content) {
-        Path normalized = Objects.requireNonNull(target, "target").toAbsolutePath().normalize();
+        Path normalized = validateSafePath(Objects.requireNonNull(target, "target"));
         Path parent = Objects.requireNonNull(normalized.getParent(), "target parent");
         ensureOwnerDirectory(parent);
         rejectReparsePoint(normalized, false);
         byte[] bytes = Objects.requireNonNull(content, "content").getBytes(StandardCharsets.UTF_8);
         try {
             Path temp = Files.createTempFile(parent, normalized.getFileName().toString() + ".", ".tmp");
+            boolean moved = false;
+            Throwable primaryFailure = null;
             try {
                 applyOwnerFilePermissions(temp);
                 try (FileChannel ch = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS)) {
@@ -313,8 +348,22 @@ public final class SafeFilesystem {
                 }
                 applyOwnerFilePermissions(temp);
                 atomicMoveWithRetry(temp, normalized);
+                moved = true;
+            } catch (IOException | RuntimeException | Error ex) {
+                primaryFailure = ex;
+                throw ex;
             } finally {
-                Files.deleteIfExists(temp);
+                if (!moved) {
+                    try {
+                        Files.deleteIfExists(temp);
+                    } catch (IOException cleanupEx) {
+                        if (primaryFailure != null) {
+                            primaryFailure.addSuppressed(cleanupEx);
+                        } else {
+                            throw cleanupEx;
+                        }
+                    }
+                }
             }
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed atomic fsync write to: " + normalized, ex);
@@ -344,6 +393,7 @@ public final class SafeFilesystem {
     }
 
     public boolean isSafeRegularFile(Path file) {
+        validatePathSyntax(file);
         try {
             BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             return attrs.isRegularFile() && !attrs.isSymbolicLink() && !attrs.isOther();

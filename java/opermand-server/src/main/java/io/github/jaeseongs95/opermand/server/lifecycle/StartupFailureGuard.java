@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 import org.slf4j.Logger;
@@ -70,6 +71,19 @@ public class StartupFailureGuard {
         } catch (IOException | UnsafeStorageException ex) {
             LOG.warn("Refusing unsafe pending marker path '{}'", markerPath, ex);
             return false;
+        }
+    }
+
+    /** Returns the normalized backup path referenced by the active pending marker, or empty if none is active/readable. */
+    public Optional<Path> pendingBackupPath() {
+        if (!hasPending()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(readMarker().backup().toAbsolutePath().normalize());
+        } catch (IOException | IllegalArgumentException | UnsafeStorageException ex) {
+            LOG.debug("Could not read pending backup path from marker '{}'", markerPath, ex);
+            return Optional.empty();
         }
     }
 
@@ -189,14 +203,30 @@ public class StartupFailureGuard {
                 vault.requireRegularNonLink(markerPath);
             }
             Path tmp = markerPath.resolveSibling(PENDING_FILE_NAME + ".tmp-" + randomHex16());
-            try (FileChannel ch = privateStorages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                writeAll(ch, content.getBytes(StandardCharsets.UTF_8));
-                ch.force(true);
-            }
+            boolean moved = false;
+            Throwable primaryFailure = null;
             try {
+                try (FileChannel ch = privateStorages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                    writeAll(ch, content.getBytes(StandardCharsets.UTF_8));
+                    ch.force(true);
+                }
                 atomicMove(tmp, markerPath);
+                moved = true;
+            } catch (IOException | RuntimeException | Error ex) {
+                primaryFailure = ex;
+                throw ex;
             } finally {
-                Files.deleteIfExists(tmp);
+                if (!moved) {
+                    try {
+                        Files.deleteIfExists(tmp);
+                    } catch (IOException cleanupEx) {
+                        if (primaryFailure != null) {
+                            primaryFailure.addSuppressed(cleanupEx);
+                        } else {
+                            LOG.debug("Best-effort marker temp cleanup failed for '{}'", tmp.getFileName(), cleanupEx);
+                        }
+                    }
+                }
             }
         } catch (IOException | UnsafeStorageException ex) {
             IOException io = ex instanceof IOException ioEx ? ioEx : new IOException(ex.getMessage(), ex);

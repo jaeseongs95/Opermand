@@ -155,6 +155,27 @@ class UseCaseWiring {
     }
 
     @Bean
+    org.springframework.beans.factory.DisposableBean storageRootsCleanup(StorageRoots roots) {
+        Path base = roots.artifacts().getParent();
+        return () -> {
+            if (base == null || !Files.exists(base)) {
+                return;
+            }
+            try (java.util.stream.Stream<Path> walk = Files.walk(base)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (IOException ignored) {
+                        // Best-effort test temp directory cleanup.
+                    }
+                });
+            } catch (IOException ignored) {
+                // Best-effort test temp directory cleanup.
+            }
+        };
+    }
+
+    @Bean
     RecordingAudit audit() {
         return new RecordingAudit();
     }

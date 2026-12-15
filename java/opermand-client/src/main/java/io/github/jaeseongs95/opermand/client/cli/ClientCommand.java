@@ -43,6 +43,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.BearerTokens;
 import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
 import io.github.jaeseongs95.opermand.client.autostart.AutostartConfig;
@@ -67,10 +68,12 @@ import io.github.jaeseongs95.opermand.client.watch.HttpOperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.OperationWatcher;
 import io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig;
+import io.github.jaeseongs95.opermand.client.watch.WatchStopReason;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 
 /**
  * Command and hook dispatcher for the Opermand 3.x PC client CLI.
@@ -338,7 +341,7 @@ public final class ClientCommand {
                 }
             };
         } catch (IllegalArgumentException | IllegalStateException ex) {
-            writeError("INVALID_REQUEST", ex.getMessage());
+            writeError("INVALID_REQUEST", BearerTokens.sanitizeExceptionMessage(ex.getMessage()));
             return 1;
         }
     }
@@ -352,24 +355,25 @@ public final class ClientCommand {
         HookContext context = readHookContext();
         String sessionId = firstNonBlank(parsed.sessionId, context.sessionId);
         String event = firstNonBlank(parsed.event, context.event);
-        WatchRouteConfig routeConfig = ("PostToolUse".equals(event) || "SessionStart".equals(event))
+        HookEvent hookEvent = HookEvent.fromWire(event).orElse(null);
+        WatchRouteConfig routeConfig = (hookEvent == HookEvent.POST_TOOL_USE || hookEvent == HookEvent.SESSION_START)
             ? loadOptionalWatchConfigSafely(parsed)
             : null;
         boolean matchedOpermandTool = isOpermandToolName(context.toolName, context.mcpServerName, context.mcpToolName)
             || (routeConfig != null && routeConfig.matchTool(context.toolName, context.mcpServerName, context.mcpToolName).isPresent());
-        if (hostKind == HostKind.CLAUDE_CODE && "PostToolUse".equals(event)
+        if (hostKind == HostKind.CLAUDE_CODE && hookEvent == HookEvent.POST_TOOL_USE
             && context.toolName != null && !matchedOpermandTool) {
             return 0;
         }
 
         CompletionInbox inbox = openInbox(parsed.inbox);
-        if (!parsed.wait && "SessionStart".equals(event) && routeConfig != null && !routeConfig.routes().isEmpty()) {
+        if (!parsed.wait && hookEvent == HookEvent.SESSION_START && routeConfig != null && !routeConfig.routes().isEmpty()) {
             String watchConfigRaw = firstNonBlank(parsed.watchConfig, environment.getProperty("OPERMAND_WATCH_CONFIG"));
             if (watchConfigRaw != null) {
                 maybeEnsureBackgroundDaemon(parsed, watchConfigRaw, inbox);
             }
         }
-        if (!parsed.wait && "PostToolUse".equals(event) && context.pendingOperation != null
+        if (!parsed.wait && hookEvent == HookEvent.POST_TOOL_USE && context.pendingOperation != null
             && (context.toolName == null || matchedOpermandTool)) {
             maybeSpawnBackgroundWatcher(parsed, host, sessionId, inbox, context, routeConfig);
         }
@@ -511,7 +515,8 @@ public final class ClientCommand {
     }
 
     private void writeStandardHostHookOutput(String host, String event, boolean stopBlocked, List<CompletionNotice> pending) {
-        if ("Stop".equals(event)) {
+        HookEvent hookEvent = HookEvent.fromWire(event).orElse(null);
+        if (hookEvent == HookEvent.STOP) {
             if (stopBlocked) {
                 return;
             }
@@ -521,9 +526,11 @@ public final class ClientCommand {
             out.println(writeJson(stopPayload));
             return;
         }
-        if ("SessionStart".equals(event) || "UserPromptSubmit".equals(event) || "PostToolUse".equals(event)) {
+        if (hookEvent == HookEvent.SESSION_START
+            || hookEvent == HookEvent.USER_PROMPT_SUBMIT
+            || hookEvent == HookEvent.POST_TOOL_USE) {
             Map<String, Object> specific = new LinkedHashMap<>();
-            specific.put("hookEventName", event);
+            specific.put("hookEventName", hookEvent.wire());
             specific.put("additionalContext", formatHostNoticeMessage(pending));
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("hookSpecificOutput", specific);
@@ -540,11 +547,12 @@ public final class ClientCommand {
     }
 
     private void writeAntigravityHookOutput(String event, boolean stopBlocked, List<CompletionNotice> pending) {
-        if ("PostToolUse".equals(event) || "PostInvocation".equals(event) || pending.isEmpty()) {
+        HookEvent hookEvent = HookEvent.fromWire(event).orElse(null);
+        if (hookEvent == HookEvent.POST_TOOL_USE || hookEvent == HookEvent.POST_INVOCATION || pending.isEmpty()) {
             out.println("{}");
             return;
         }
-        if ("Stop".equals(event)) {
+        if (hookEvent == HookEvent.STOP) {
             if (stopBlocked) {
                 out.println("{}");
                 return;
@@ -648,7 +656,8 @@ public final class ClientCommand {
             args.add("--watcher-lock");
             args.add(aliveLock.toString());
             AutostartConfig config = new AutostartConfig("opermand-watch-" + pidHash, javaExe, List.copyOf(args), workDir, workDir);
-            new HookLauncher(commandRunner).ensureResident(config, pidFile, CLIENT_DAEMON_PRESERVED_ENV_KEYS);
+            Set<String> preservedEnv = buildPreservedDaemonEnvKeys(endpoint.tokenEnv() != null ? List.of(endpoint.tokenEnv()) : List.of());
+            new HookLauncher(commandRunner).ensureResident(config, pidFile, preservedEnv);
         } catch (RuntimeException ex) {
             writeError("WATCH_LAUNCH_FAILED", ex.getMessage());
         }
@@ -767,7 +776,7 @@ public final class ClientCommand {
         if (rawPath == null) {
             return null;
         }
-        return WatchRouteConfig.load(Path.of(rawPath), jsonMapper);
+        return WatchRouteConfig.load(safeFs.validateSafePath(rawPath), jsonMapper);
     }
 
     private static String readOptionalTokenFile(Path tokenPath) {
@@ -776,7 +785,10 @@ public final class ClientCommand {
         }
         try {
             String content = SHARED_SAFE_FS.readBoundedUtf8File(tokenPath, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
-            return content.isEmpty() ? null : content;
+            if (content.isEmpty()) {
+                return null;
+            }
+            return BearerTokens.requireValidToken(content);
         } catch (IllegalArgumentException | UncheckedIOException ex) {
             LOG.debug("Optional token file '{}' unavailable", tokenPath, ex);
             return null;
@@ -811,11 +823,16 @@ public final class ClientCommand {
     }
 
     static Path validateRegularJarCandidate(Path candidate) {
-        Path normalized = candidate.toAbsolutePath().normalize();
-        if (Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) {
-            return CompletionInbox.validateSafePath(normalized);
+        try {
+            Path normalized = SHARED_SAFE_FS.validateSafePath(candidate);
+            if (Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) {
+                return normalized;
+            }
+            return null;
+        } catch (IllegalArgumentException | UncheckedIOException ex) {
+            LOG.debug("Ignoring unsafe client JAR candidate: {}", candidate, ex);
+            return null;
         }
-        return null;
     }
 
     private static Path resolveJarFromApplicationHome() {
@@ -925,12 +942,36 @@ public final class ClientCommand {
             }
             cmd.add("daemon");
             fs.ensureOwnerDirectory(stateDir);
+            List<String> routeTokenEnvs = new ArrayList<>();
+            try {
+                WatchRouteConfig cfg = WatchRouteConfig.load(safeWatchConfig, jsonMapper);
+                for (WatchRouteConfig.Route route : cfg.routes()) {
+                    if (route.tokenEnv() != null && !route.tokenEnv().isBlank()) {
+                        routeTokenEnvs.add(route.tokenEnv().trim());
+                    }
+                }
+            } catch (RuntimeException ignored) {
+                LOG.debug("Skipping route tokenEnv extraction from watch config '{}'", safeWatchConfig, ignored);
+            }
             // Rely on IPC probe + ResidentDaemon OS FileLock (daemon.lock) rather than a PID file,
             // eliminating OS PID-reuse lockout while still absorbing concurrent startup races safely.
-            commandRunner.spawnDetached(List.copyOf(cmd), stateDir, CLIENT_DAEMON_PRESERVED_ENV_KEYS);
+            commandRunner.spawnDetached(List.copyOf(cmd), stateDir, buildPreservedDaemonEnvKeys(routeTokenEnvs));
         } catch (RuntimeException ex) {
-            writeError("DAEMON_AUTOSTART_FAILED", ex.getMessage());
+            writeError("DAEMON_AUTOSTART_FAILED", BearerTokens.sanitizeExceptionMessage(ex.getMessage()));
         }
+    }
+
+    private static Set<String> buildPreservedDaemonEnvKeys(List<String> extraTokenEnvs) {
+        if (extraTokenEnvs == null || extraTokenEnvs.isEmpty()) {
+            return CLIENT_DAEMON_PRESERVED_ENV_KEYS;
+        }
+        java.util.LinkedHashSet<String> merged = new java.util.LinkedHashSet<>(CLIENT_DAEMON_PRESERVED_ENV_KEYS);
+        for (String key : extraTokenEnvs) {
+            if (key != null && !key.isBlank() && WatchRouteConfig.isSafeEnvName(key.trim())) {
+                merged.add(key.trim());
+            }
+        }
+        return Set.copyOf(merged);
     }
 
     private int runDoctor(ParsedArgs parsed) {
@@ -1297,7 +1338,7 @@ public final class ClientCommand {
                 item.path("requestId").asString(""),
                 textField(item, "operationKey"),
                 textField(item, "target"),
-                item.path("outcome").asString("COMPLETED"),
+                item.path("outcome").asString(OperationState.COMPLETED.name()),
                 item.path("exitCode").asInt(0),
                 item.path("terminal").asBoolean(true),
                 item.path("createdAt").asString(""),
@@ -1354,10 +1395,11 @@ public final class ClientCommand {
     private Path resolveStateDir(ParsedArgs parsed, Path inboxPath) {
         String raw = firstNonBlank(parsed.stateDir, environment.getProperty("OPERMAND_STATE_DIR"));
         if (raw != null) {
-            return CompletionInbox.validateSafePath(raw);
+            return safeFs.validateSafePath(raw);
         }
         Path parent = inboxPath.getParent();
-        return parent != null ? parent : Path.of(".").toAbsolutePath().normalize();
+        Path fallback = parent != null ? parent : Path.of(".").toAbsolutePath().normalize();
+        return safeFs.validateSafePath(fallback);
     }
 
     private int runUpload(ParsedArgs parsed) {
@@ -1400,7 +1442,7 @@ public final class ClientCommand {
         String requestId = requireOption(parsed.requestId, "--request-id");
         String receipt = firstNonBlank(parsed.receipt, UUID.randomUUID().toString());
         String claim = firstNonBlank(parsed.claim, UUID.randomUUID().toString());
-        String outcome = firstNonBlank(parsed.outcome, "COMPLETED");
+        String outcome = firstNonBlank(parsed.outcome, OperationState.COMPLETED.name());
         int exitCode = parsed.exitCode != null ? parsed.exitCode : 0;
         boolean terminal = parsed.terminal != null ? parsed.terminal : terminalStates.isTerminalWire(outcome);
 
@@ -1496,7 +1538,7 @@ public final class ClientCommand {
             OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
                 new OperationWatcher.WatchRequest(
                     origin,
-                    "Bearer " + token,
+                    BearerTokens.formatBearerHeader(token),
                     host,
                     sessionId,
                     requestId,
@@ -1540,11 +1582,12 @@ public final class ClientCommand {
             result.put("pendingCount", pending.size());
             result.put("notices", summarizeNotices(pending));
             out.println(writeJson(result));
-            return (outcome.reachedTerminal() || "TIMEOUT".equals(outcome.stopReason())) ? 0 : 1;
+            return (outcome.reachedTerminal()
+                || WatchStopReason.fromWire(outcome.stopReason()).orElse(null) == WatchStopReason.TIMEOUT) ? 0 : 1;
         }
 
         requestId = requireOption(requestId, "<requestId>");
-        String outcome = firstNonBlank(parsed.outcome, "COMPLETED");
+        String outcome = firstNonBlank(parsed.outcome, OperationState.COMPLETED.name());
         if (syntheticLocalRecord) {
             CompletionNotice notice = new CompletionNotice(
                 firstNonBlank(parsed.receipt, UUID.randomUUID().toString()),
@@ -1666,19 +1709,19 @@ public final class ClientCommand {
     private Path resolveInboxPath(String explicitInbox) {
         String candidate = firstNonBlank(explicitInbox, environment.getProperty("OPERMAND_CLIENT_INBOX"));
         if (candidate != null) {
-            return CompletionInbox.validateSafePath(candidate);
+            return safeFs.validateSafePath(candidate);
         }
         String localAppData = environment.getProperty("LOCALAPPDATA");
         if (localAppData != null && !localAppData.isBlank()) {
-            return Path.of(localAppData, "opermand-client", "completion-inbox.jsonl");
+            return safeFs.validateSafePath(Path.of(localAppData, "opermand-client", "completion-inbox.jsonl"));
         }
         String xdgState = environment.getProperty("XDG_STATE_HOME");
         if (xdgState != null && !xdgState.isBlank()) {
-            return Path.of(xdgState, "opermand-client", "completion-inbox.jsonl");
+            return safeFs.validateSafePath(Path.of(xdgState, "opermand-client", "completion-inbox.jsonl"));
         }
         String home = firstNonBlank(environment.getProperty("HOME"), environment.getProperty("USERPROFILE"));
         if (home != null) {
-            return Path.of(home, ".local", "state", "opermand-client", "completion-inbox.jsonl");
+            return safeFs.validateSafePath(Path.of(home, ".local", "state", "opermand-client", "completion-inbox.jsonl"));
         }
         throw new IllegalStateException("Unable to determine default completion inbox location; pass --inbox <path>");
     }
@@ -2079,7 +2122,7 @@ public final class ClientCommand {
                 "Missing authentication token; use --token-file, --token-stdin, OPERMAND_DEVICE_TOKEN, or BRIDGE_DEVICE_TOKEN"
             );
         }
-        return "Bearer " + token;
+        return BearerTokens.formatBearerHeader(token);
     }
 
     private String resolveOptionalToken(ParsedArgs parsed) {
@@ -2090,7 +2133,7 @@ public final class ClientCommand {
                 if (content.isEmpty()) {
                     throw new IllegalArgumentException("Token file is empty: " + tokenPath);
                 }
-                return content;
+                return BearerTokens.requireValidToken(content);
             } catch (UncheckedIOException ex) {
                 throw new IllegalStateException("Failed reading token file: " + tokenPath, ex.getCause());
             }
@@ -2101,7 +2144,7 @@ public final class ClientCommand {
                 if (content.isEmpty()) {
                     throw new IllegalArgumentException("No token received on stdin (--token-stdin)");
                 }
-                return content;
+                return BearerTokens.requireValidToken(content);
             } catch (IOException ex) {
                 throw new IllegalStateException("Failed reading token from stdin", ex);
             }
@@ -2113,14 +2156,15 @@ public final class ClientCommand {
             }
             String fromNamedEnv = environment.getProperty(envName);
             if (fromNamedEnv != null && !fromNamedEnv.isBlank()) {
-                return fromNamedEnv.trim();
+                return BearerTokens.requireValidToken(fromNamedEnv);
             }
             return null;
         }
-        return firstNonBlank(
+        String fallback = firstNonBlank(
             environment.getProperty("OPERMAND_DEVICE_TOKEN"),
             environment.getProperty("BRIDGE_DEVICE_TOKEN")
         );
+        return fallback != null ? BearerTokens.requireValidToken(fallback) : null;
     }
 
     private String resolveTokenForEndpoint(ResolvedWatchEndpoint ep, ParsedArgs parsed) {
@@ -2140,7 +2184,7 @@ public final class ClientCommand {
             }
             String fromEnv = environment.getProperty(envName);
             if (fromEnv != null && !fromEnv.isBlank()) {
-                return fromEnv.trim();
+                return BearerTokens.requireValidToken(fromEnv);
             }
         }
         if (ep.strictTokenSource()) {
@@ -2251,7 +2295,7 @@ public final class ClientCommand {
                 continue;
             }
             if (token.startsWith("-")) {
-                throw new IllegalArgumentException("Unknown flag: " + token);
+                throw new IllegalArgumentException("Unknown flag: " + stripFlagValue(token));
             }
             if (parsed.subcommand == null) {
                 parsed.subcommand = token;
@@ -2286,7 +2330,7 @@ public final class ClientCommand {
             case "--target" -> parsed.target = value;
             case "--outcome" -> parsed.outcome = value;
             case "--exit-code" -> parsed.exitCode = Integer.parseInt(value);
-            case "--terminal" -> parsed.terminal = Boolean.parseBoolean(value);
+            case "--terminal" -> parsed.terminal = parseStrictBoolean("--terminal", value);
             case "--platform" -> parsed.platform = value;
             case "--name" -> parsed.autostartName = value;
             case "--executable" -> parsed.executable = value;
@@ -2295,8 +2339,23 @@ public final class ClientCommand {
             case "--arg" -> parsed.autostartArgs.add(value);
             case "--wake-executable" -> parsed.wakeExecutable = value;
             case "--watcher-lock" -> parsed.watcherLock = value;
-            default -> throw new IllegalArgumentException("Unknown flag: " + flag);
+            default -> throw new IllegalArgumentException("Unknown flag: " + stripFlagValue(flag));
         }
+    }
+
+    private static String stripFlagValue(String rawFlag) {
+        int eq = rawFlag.indexOf('=');
+        return eq > 0 ? rawFlag.substring(0, eq) : rawFlag;
+    }
+
+    private static boolean parseStrictBoolean(String flagName, String value) {
+        if ("true".equalsIgnoreCase(value)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(value)) {
+            return false;
+        }
+        throw new IllegalArgumentException("Invalid boolean value for " + flagName + " (expected true or false): " + value);
     }
 
     private record PendingOperation(String id, String operationKey, String targetId, String state) {

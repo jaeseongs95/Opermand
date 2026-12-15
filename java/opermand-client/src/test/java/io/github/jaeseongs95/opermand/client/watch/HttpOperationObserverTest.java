@@ -70,6 +70,19 @@ class HttpOperationObserverTest {
             .isEqualTo(new BatchWatchResult(true, List.of(), false));
         assertThat(observer.watchBatch(URI.create("http://[::1]:8080"), "Bearer tok", List.of(), 100L))
             .isEqualTo(new BatchWatchResult(true, List.of(), false));
+
+        // Control characters in Authorization header are rejected without ever echoing the secret token
+        String badAuth = "Bearer SECRET_OBS_TOKEN_42\r\nX-Injected: 1";
+        assertThatThrownBy(() -> observer.observeById(URI.create("https://portal.example.test"), badAuth, OP_ID, 0L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageNotContaining("SECRET_OBS_TOKEN_42")
+            .hasMessageNotContaining("X-Injected");
+        assertThatThrownBy(() -> observer.observeByKey(URI.create("https://portal.example.test"), badAuth, OP_KEY, 0L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageNotContaining("SECRET_OBS_TOKEN_42");
+        assertThatThrownBy(() -> observer.watchBatch(URI.create("https://portal.example.test"), badAuth, List.of(new BatchWatchTarget(OP_ID, null, 0L)), 0L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageNotContaining("SECRET_OBS_TOKEN_42");
     }
 
     @Test

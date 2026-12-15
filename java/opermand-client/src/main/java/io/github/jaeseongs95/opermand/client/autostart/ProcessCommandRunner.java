@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.client.autostart;
 
 import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
@@ -64,6 +65,21 @@ public final class ProcessCommandRunner implements CommandRunner {
         "ENV"
     );
 
+    private static final List<String> SENSITIVE_ENV_PREFIXES = List.of("OPERMAND_", "BRIDGE_");
+    private static final List<String> SENSITIVE_ENV_FRAGMENTS = List.of(
+        "TOKEN",
+        "SECRET",
+        "PASSWORD",
+        "PASSWD",
+        "CREDENTIAL",
+        "COOKIE",
+        "PRIVATE",
+        "SIGNING",
+        "HMAC",
+        "AUTH",
+        "KEY"
+    );
+
     private final TaskExecutor streamExecutor;
     private final long timeoutMillis;
 
@@ -95,24 +111,32 @@ public final class ProcessCommandRunner implements CommandRunner {
         if (command.isEmpty()) {
             throw new IllegalArgumentException("command must not be empty");
         }
+        Process process = null;
+        CompletableFuture<String> stdoutFuture = null;
+        CompletableFuture<String> stderrFuture = null;
         try {
             ProcessBuilder pb = new ProcessBuilder(command);
             scrubEnvironment(pb.environment(), preserveEnvKeys);
-            Process process = pb.start();
+            process = pb.start();
+            closeQuietly(process.getOutputStream());
 
-            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(
-                () -> readBoundedUtf8(process.getInputStream()),
+            Process started = process;
+            stdoutFuture = CompletableFuture.supplyAsync(
+                () -> readBoundedUtf8(started.getInputStream()),
                 streamExecutor
             );
-            CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(
-                () -> readBoundedUtf8(process.getErrorStream()),
+            stderrFuture = CompletableFuture.supplyAsync(
+                () -> readBoundedUtf8(started.getErrorStream()),
                 streamExecutor
             );
 
             boolean finished = process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS);
             if (!finished) {
-                process.destroyForcibly();
-                process.waitFor(2, TimeUnit.SECONDS);
+                destroyAndAwaitTermination(process);
+                stdoutFuture.cancel(true);
+                stderrFuture.cancel(true);
+                closeQuietly(process.getInputStream());
+                closeQuietly(process.getErrorStream());
                 throw new CommandTimeoutException("Command timed out after " + timeoutMillis + "ms: " + command.getFirst());
             }
             String stdout = awaitStream(stdoutFuture, "stdout");
@@ -123,6 +147,46 @@ public final class ProcessCommandRunner implements CommandRunner {
         } catch (InterruptedException ex) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted running command: " + command.getFirst(), ex);
+        } finally {
+            if (stdoutFuture != null && !stdoutFuture.isDone()) {
+                stdoutFuture.cancel(true);
+            }
+            if (stderrFuture != null && !stderrFuture.isDone()) {
+                stderrFuture.cancel(true);
+            }
+            if (process != null) {
+                if (process.isAlive()) {
+                    destroyAndAwaitTermination(process);
+                }
+                closeQuietly(process.getOutputStream());
+                closeQuietly(process.getInputStream());
+                closeQuietly(process.getErrorStream());
+            }
+        }
+    }
+
+    private static void destroyAndAwaitTermination(Process process) {
+        process.destroyForcibly();
+        boolean interrupted = Thread.interrupted();
+        try {
+            process.waitFor(2, TimeUnit.SECONDS);
+        } catch (InterruptedException ex) {
+            interrupted = true;
+        } finally {
+            if (interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    private static void closeQuietly(Closeable closeable) {
+        if (closeable == null) {
+            return;
+        }
+        try {
+            closeable.close();
+        } catch (IOException ex) {
+            LOG.debug("Ignoring child process stream close error", ex);
         }
     }
 
@@ -161,8 +225,27 @@ public final class ProcessCommandRunner implements CommandRunner {
             .collect(java.util.stream.Collectors.toSet());
         env.keySet().removeIf(key -> {
             String upper = key.toUpperCase(Locale.ROOT);
-            return SCRUBBED_ENV_KEYS.contains(upper) && !preservedUpper.contains(upper);
+            if (preservedUpper.contains(upper)) {
+                return false;
+            }
+            return SCRUBBED_ENV_KEYS.contains(upper) || isDynamicSensitiveEnvKey(upper);
         });
+    }
+
+    private static boolean isDynamicSensitiveEnvKey(String upperKey) {
+        if (upperKey.endsWith("_DEVICE_TOKEN") || upperKey.endsWith("_AUTH_TOKEN")) {
+            return true;
+        }
+        for (String prefix : SENSITIVE_ENV_PREFIXES) {
+            if (upperKey.startsWith(prefix)) {
+                for (String fragment : SENSITIVE_ENV_FRAGMENTS) {
+                    if (upperKey.contains(fragment)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     static String readBoundedUtf8(InputStream in) {

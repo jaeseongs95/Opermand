@@ -479,7 +479,7 @@ agni *agni_new(int fd, const agni_ops *ops, const uint8_t digest[32])
     socklen_t len = sizeof(type);
     struct sockaddr_storage addr;
     socklen_t alen = sizeof(addr);
-    if (fd < 3 || !ops || !ops->guard || !ops->send || !ops->map_key || !ops->geometry ||
+    if (fd < 3 || !ops || !digest || !ops->guard || !ops->send || !ops->map_key || !ops->geometry ||
         !ops->pointer_supported || getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) ||
         type != SOCK_STREAM || getsockname(fd, (struct sockaddr *)&addr, &alen) ||
         addr.ss_family != AF_UNIX)

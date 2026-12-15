@@ -12,19 +12,12 @@ import java.nio.channels.FileLock;
 import java.nio.channels.ReadableByteChannel;
 import java.nio.channels.WritableByteChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.AclEntry;
-import java.nio.file.attribute.AclEntryFlag;
-import java.nio.file.attribute.AclEntryPermission;
-import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
-import java.nio.file.attribute.UserPrincipal;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
@@ -32,9 +25,8 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
+import io.github.jaeseongs95.opermand.client.TestClientFsLinks;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -233,12 +225,27 @@ class HookLauncherTest {
         try {
             assertThatThrownBy(() -> launcher.ensureResident(config, linkDir.resolve("resident.pid")))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("junction");
+                .hasMessageContaining("Symbolic link or reparse point");
             assertThatThrownBy(() -> HookLauncher.tryAcquireWatcherAliveLock(linkDir))
                 .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("junction");
+                .hasMessageContaining("Symbolic link or reparse point");
         } finally {
             Files.deleteIfExists(linkDir);
+        }
+
+        // UNC, mixed-slash UNC, reserved device names, and ADS paths are rejected upfront before any OS I/O
+        for (Path candidate : List.of(
+            Path.of("\\\\127.0.0.1\\share\\watcher.pid"),
+            TestClientFsLinks.syntheticPath("//127.0.0.1/share/watcher.pid"),
+            Path.of("\\/127.0.0.1/share/watcher.pid"),
+            tempDir.resolve("CON"),
+            tempDir.resolve("NUL"),
+            TestClientFsLinks.syntheticPath(tempDir.toAbsolutePath() + "\\watcher.pid:ads")
+        )) {
+            assertThatThrownBy(() -> launcher.ensureResident(config, candidate))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> HookLauncher.tryAcquireWatcherAliveLock(candidate))
+                .isInstanceOf(IllegalArgumentException.class);
         }
 
         // ResidentRecord.parse rejects malformed, negative, and missing-field records fail-closed
@@ -268,7 +275,7 @@ class HookLauncherTest {
         Files.createDirectories(dirAsAliveLock);
         assertThatThrownBy(() -> HookLauncher.tryAcquireWatcherAliveLock(dirAsAliveLock))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("non-regular");
+            .hasMessageContaining("Expected regular file");
 
         // Regular file occupying parent directory fails cleanly with UncheckedIOException
         Path fileAsParent = tempDir.resolve("file-as-parent");
@@ -311,8 +318,8 @@ class HookLauncherTest {
     }
 
     @Test
-    @DisplayName("closeLockQuietly always closes FileChannel when FileLock.release fails, and ACL/atomic-move retry helpers cover all paths")
-    void closeLockQuietlyAclAndAtomicMoveRetryBoundaries(@TempDir Path tempDir) throws Exception {
+    @DisplayName("closeLockQuietly always closes FileChannel when FileLock.release fails, and lock files receive owner-only ACLs")
+    void closeLockQuietlyAndOwnerAclBoundaries(@TempDir Path tempDir) throws Exception {
         // 1. closeLockQuietly closes FileChannel even when FileLock.release throws IOException
         Path lockFile = tempDir.resolve("close-check.lock");
         FileChannel realChannel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
@@ -353,29 +360,6 @@ class HookLauncherTest {
         HookLauncher.closeLockQuietly(null, failingCloseChannel);
         HookLauncher.closeLockQuietly(null, null);
 
-        // 2. applyAclOwnerPermissions configures owner-only ALLOW ACL for files and inheritable ACL for directories
-        HookLauncher.applyAclOwnerPermissions(null, false);
-        UserPrincipal principal = () -> "opermand-owner";
-        AtomicReference<List<AclEntry>> capturedAcl = new AtomicReference<>();
-        AclFileAttributeView stubAcl = new AclFileAttributeView() {
-            @Override public String name() { return "acl"; }
-            @Override public UserPrincipal getOwner() { return principal; }
-            @Override public void setOwner(UserPrincipal owner) { /* no-op */ }
-            @Override public List<AclEntry> getAcl() { return capturedAcl.get(); }
-            @Override public void setAcl(List<AclEntry> acl) { capturedAcl.set(List.copyOf(acl)); }
-        };
-        HookLauncher.applyAclOwnerPermissions(stubAcl, false);
-        assertThat(capturedAcl.get()).hasSize(1);
-        AclEntry fileEntry = capturedAcl.get().get(0);
-        assertThat(fileEntry.type()).isEqualTo(AclEntryType.ALLOW);
-        assertThat(fileEntry.principal()).isEqualTo(principal);
-        assertThat(fileEntry.permissions()).containsExactlyInAnyOrderElementsOf(EnumSet.allOf(AclEntryPermission.class));
-        assertThat(fileEntry.flags()).isEmpty();
-
-        HookLauncher.applyAclOwnerPermissions(stubAcl, true);
-        assertThat(capturedAcl.get()).hasSize(1);
-        assertThat(capturedAcl.get().get(0).flags()).containsExactlyInAnyOrder(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT);
-
         // On Windows filesystems, real created lock/PID files receive single owner-only NTFS ACL entry
         Path realAlive = tempDir.resolve("acl-real/watch.alive");
         try (HookLauncher.WatcherLock wl = HookLauncher.tryAcquireWatcherAliveLock(realAlive).orElseThrow()) {
@@ -385,47 +369,6 @@ class HookLauncherTest {
                 assertThat(realAcl.getAcl()).hasSize(1);
                 assertThat(realAcl.getAcl().get(0).principal()).isEqualTo(realAcl.getOwner());
             }
-        }
-
-        // 3. moveAtomicallyWithRetry handles transient retry, AtomicMoveNotSupportedException fallback, exhaustion, and interruption
-        Path src = tempDir.resolve("move-src.tmp");
-        Path dst = tempDir.resolve("move-dst.pid");
-        Files.writeString(src, "payload", StandardCharsets.UTF_8);
-        HookLauncher.performMove(src, dst, false);
-        assertThat(Files.readString(dst, StandardCharsets.UTF_8)).isEqualTo("payload");
-
-        AtomicInteger transientAttempts = new AtomicInteger();
-        HookLauncher.moveAtomicallyWithRetry(src, dst, (s, t, atomic) -> {
-            if (transientAttempts.incrementAndGet() == 1) {
-                throw new IOException("transient AV lock");
-            }
-        });
-        assertThat(transientAttempts.get()).isEqualTo(2);
-
-        AtomicBoolean usedNonAtomicFallback = new AtomicBoolean();
-        HookLauncher.moveAtomicallyWithRetry(src, dst, (s, t, atomic) -> {
-            if (atomic) {
-                throw new AtomicMoveNotSupportedException(s.toString(), t.toString(), "unsupported");
-            }
-            usedNonAtomicFallback.set(true);
-        });
-        assertThat(usedNonAtomicFallback.get()).isTrue();
-
-        AtomicInteger exhaustedAttempts = new AtomicInteger();
-        assertThatThrownBy(() -> HookLauncher.moveAtomicallyWithRetry(src, dst, (s, t, atomic) -> {
-            exhaustedAttempts.incrementAndGet();
-            throw new IOException("persistent lock");
-        })).isInstanceOf(IOException.class).hasMessageContaining("persistent lock");
-        assertThat(exhaustedAttempts.get()).isEqualTo(5);
-
-        Thread.currentThread().interrupt();
-        try {
-            assertThatThrownBy(() -> HookLauncher.moveAtomicallyWithRetry(src, dst, (s, t, atomic) -> {
-                throw new IOException("trigger backoff while interrupted");
-            })).isInstanceOf(IOException.class).hasMessageContaining("Interrupted");
-            assertThat(Thread.currentThread().isInterrupted()).isTrue();
-        } finally {
-            Thread.interrupted();
         }
     }
 

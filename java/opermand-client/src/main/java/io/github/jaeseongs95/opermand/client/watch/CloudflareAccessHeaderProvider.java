@@ -14,6 +14,9 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Function;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 
@@ -24,6 +27,7 @@ import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
  */
 public final class CloudflareAccessHeaderProvider implements Function<URI, Map<String, String>> {
 
+    private static final Logger LOG = LoggerFactory.getLogger(CloudflareAccessHeaderProvider.class);
     public static final int MAX_TOKEN_BYTES = 16_386;
     public static final Duration CACHE_TTL = Duration.ofMinutes(5);
 
@@ -98,21 +102,26 @@ public final class CloudflareAccessHeaderProvider implements Function<URI, Map<S
                 key
             ));
         } catch (UncheckedIOException | IllegalStateException ex) {
+            LOG.debug("Failed acquiring Cloudflare Access token for origin '{}': {}", key, ex.getClass().getSimpleName());
             return null;
         }
         if (result.exitCode() != 0) {
+            LOG.debug("cloudflared access token exited with status {} for origin '{}'", result.exitCode(), key);
             return null;
         }
         String raw = result.stdout();
         if (raw == null) {
+            LOG.debug("cloudflared access token returned null output for origin '{}'", key);
             return null;
         }
         String trimmed = raw.trim();
         if (trimmed.isEmpty() || trimmed.getBytes(StandardCharsets.UTF_8).length > MAX_TOKEN_BYTES) {
+            LOG.debug("cloudflared access token output was empty or exceeded size limit for origin '{}'", key);
             return null;
         }
         String safe = sanitizeHeaderValue(trimmed);
         if (safe == null) {
+            LOG.debug("cloudflared access token output contained disallowed header characters for origin '{}'", key);
             return null;
         }
         cache.put(key, new CachedToken(safe, now.plus(CACHE_TTL)));

@@ -2,7 +2,9 @@ package io.github.jaeseongs95.opermand.server;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.Closeable;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -11,6 +13,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -136,6 +139,7 @@ class PackagingDeliverablesTest {
         assertThat(buildDeb).contains("dpkg-deb --build");
         assertThat(buildDeb).contains("opermand-server.jar");
         assertThat(buildDeb).contains("opermand-server-*-exec.jar");
+        assertThat(buildDeb).contains("chmod 0755 \"$STAGE_DIR\"");
         assertThat(buildDeb).contains("0755");
         assertThat(buildDeb).contains("0640");
         assertThat(buildDeb).contains("install -m 0640 \"$BUILT_JAR\" \"$STAGE_DIR/usr/lib/opermand/opermand.jar\"");
@@ -219,21 +223,23 @@ class PackagingDeliverablesTest {
         assertThat(uninstallPs1).doesNotContain("if (Test-Path -LiteralPath $current)");
         assertThat(uninstallPs1).contains("Assert-SafePurgeTarget");
         assertThat(uninstallPs1).contains("Assert-NoNestedReparsePoints");
+        assertThat(uninstallPs1).contains("[#;\\r\\n\\0]");
 
         String installSh = readRepoFile("packaging/linux/install-server.sh");
         assertThat(installSh).startsWith("#!/usr/bin/env bash\n");
         assertThat(installSh).contains("umask 077");
         assertThat(installSh).contains("refuse_symlink()");
         assertThat(installSh).contains("[[ -L \"$1\" ]]");
+        assertThat(installSh).contains("[[ -d \"$INSTALL_JAR\" ]]");
         assertThat(installSh).contains("install -d -m 0750 -o root -g \"$SERVICE_GROUP\" \"$ENV_DIR\"");
         assertThat(installSh).contains("chown -h root:root \"$ENV_FILE\"");
         assertThat(installSh).contains("JAR_STAGE_DIR=$(mktemp -d /usr/lib/.opermand-stage.XXXXXX)");
         assertThat(installSh).contains("install -m 0640 -o \"$SERVICE_USER\" -g \"$SERVICE_GROUP\" -- \"$JAR_SRC\" \"$JAR_STAGE_DIR/opermand.jar\"");
         assertThat(installSh).contains("sha256sum -- \"$JAR_STAGE_DIR/opermand.jar\"");
-        assertThat(installSh).contains("mv -f -- \"$JAR_STAGE_DIR/opermand.jar\" \"$INSTALL_JAR\"");
+        assertThat(installSh).contains("mv -fT -- \"$JAR_STAGE_DIR/opermand.jar\" \"$INSTALL_JAR\"");
         int stageIdx = installSh.indexOf("install -m 0640 -o \"$SERVICE_USER\" -g \"$SERVICE_GROUP\" -- \"$JAR_SRC\" \"$JAR_STAGE_DIR/opermand.jar\"");
         int shaIdx = installSh.indexOf("sha256sum -- \"$JAR_STAGE_DIR/opermand.jar\"");
-        int mvIdx = installSh.indexOf("mv -f -- \"$JAR_STAGE_DIR/opermand.jar\" \"$INSTALL_JAR\"");
+        int mvIdx = installSh.indexOf("mv -fT -- \"$JAR_STAGE_DIR/opermand.jar\" \"$INSTALL_JAR\"");
         assertThat(stageIdx).isPositive();
         assertThat(shaIdx).isGreaterThan(stageIdx);
         assertThat(mvIdx).isGreaterThan(shaIdx);
@@ -245,6 +251,8 @@ class PackagingDeliverablesTest {
         String dockerfileJava = readRepoFile("docker/Dockerfile.java");
         assertThat(dockerfileJava).contains("eclipse-temurin:25-jdk-jammy@sha256:");
         assertThat(dockerfileJava).contains("eclipse-temurin:25-jre-jammy@sha256:");
+        assertThat(dockerfileJava).contains("chmod +x ./gradlew");
+        assertThat(dockerfileJava).contains("chmod 0700 /var/lib/opermand");
         assertThat(dockerfileJava).contains("--chown=0:0 --chmod=0444");
     }
 
@@ -342,6 +350,11 @@ class PackagingDeliverablesTest {
         assertThat(uninstallDriveRoot.exitCode()).isNotZero();
         assertThat(uninstallDriveRoot.output()).contains("drive root");
 
+        CommandResult uninstallHashDelim = runPowershell("& '%s' -PrunsrvPath '%s' -DataRoot '%s'"
+            .formatted(psLiteral(uninstallScript.toString()), psLiteral(dummyPrunsrv), psLiteral(tempDir.resolve("bad#dir").toString())));
+        assertThat(uninstallHashDelim.exitCode()).isNotZero();
+        assertThat(uninstallHashDelim.output()).contains("must not contain '#'");
+
         Path purgeRoot = Files.createDirectory(tempDir.resolve("purge-root"));
         Path realPurgeTarget = Files.createDirectory(tempDir.resolve("keep-me-intact"));
         Path sentinelFile = Files.writeString(realPurgeTarget.resolve("keep.txt"), "safe", StandardCharsets.UTF_8);
@@ -362,9 +375,45 @@ class PackagingDeliverablesTest {
         Process process = new ProcessBuilder("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
             .redirectErrorStream(true)
             .start();
-        String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(process.waitFor(20, TimeUnit.SECONDS)).isTrue();
-        return new CommandResult(process.exitValue(), output);
+        AtomicReference<String> outRef = new AtomicReference<>("");
+        Thread drainer = Thread.ofVirtual().start(() -> {
+            try (InputStream in = process.getInputStream()) {
+                outRef.set(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            } catch (IOException ignored) {
+                // Pipe closed during forced termination.
+            }
+        });
+        try {
+            process.getOutputStream().close();
+            boolean finished = process.waitFor(20, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                process.waitFor(2, TimeUnit.SECONDS);
+            }
+            drainer.join(2_000L);
+            String output = outRef.get();
+            assertThat(finished).as("PowerShell command timed out; output: %s", output).isTrue();
+            return new CommandResult(process.exitValue(), output);
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw ex;
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+            drainer.interrupt();
+            closeQuietly(process.getOutputStream());
+            closeQuietly(process.getInputStream());
+            closeQuietly(process.getErrorStream());
+        }
+    }
+
+    private static void closeQuietly(Closeable closeable) {
+        try {
+            closeable.close();
+        } catch (IOException ignored) {
+            // Best-effort test helper stream cleanup.
+        }
     }
 
     private record CommandResult(int exitCode, String output) {

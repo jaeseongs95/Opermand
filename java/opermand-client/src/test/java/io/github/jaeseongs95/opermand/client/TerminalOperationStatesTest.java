@@ -25,5 +25,23 @@ class TerminalOperationStatesTest {
 
         assertThatThrownBy(() -> states.isTerminal(null)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> states.isTerminalWire("not-a-state")).isInstanceOf(IllegalArgumentException.class);
+        assertThat(states.parseWire("completed")).isEqualTo(OperationState.COMPLETED);
+        assertThat(TerminalOperationStates.requireTerminalState("failed")).isEqualTo(OperationState.FAILED);
+        assertThatThrownBy(() -> TerminalOperationStates.requireTerminalState("running"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> TerminalOperationStates.requireTerminalState(" "))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        for (io.github.jaeseongs95.opermand.client.cli.HookEvent event : io.github.jaeseongs95.opermand.client.cli.HookEvent.values()) {
+            assertThat(io.github.jaeseongs95.opermand.client.cli.HookEvent.fromWire(event.wire())).contains(event);
+        }
+        assertThat(io.github.jaeseongs95.opermand.client.cli.HookEvent.fromWire("UnknownEvent")).isEmpty();
+        assertThat(io.github.jaeseongs95.opermand.client.cli.HookEvent.fromWire(null)).isEmpty();
+
+        for (io.github.jaeseongs95.opermand.client.watch.WatchStopReason reason : io.github.jaeseongs95.opermand.client.watch.WatchStopReason.values()) {
+            assertThat(io.github.jaeseongs95.opermand.client.watch.WatchStopReason.fromWire(reason.wire())).contains(reason);
+        }
+        assertThat(io.github.jaeseongs95.opermand.client.watch.WatchStopReason.fromWire("UNAUTHENTICATED")).isEmpty();
+        assertThat(io.github.jaeseongs95.opermand.client.watch.WatchStopReason.fromWire(null)).isEmpty();
     }
 }

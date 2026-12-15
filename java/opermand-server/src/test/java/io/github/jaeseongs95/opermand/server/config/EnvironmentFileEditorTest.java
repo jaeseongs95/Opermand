@@ -857,4 +857,51 @@ class EnvironmentFileEditorTest {
             assertThat(entries.getFirst().principal()).isEqualTo(acl.getOwner());
         }
     }
+
+    @Test
+    @DisplayName("Prunes old env backups to MAX_RETAINED_BACKUPS while preserving active pending rollback backup, and rejects control chars in persistControl")
+    void prunesOldEnvBackupsPreservingPendingMarkerAndRejectsControlCharsInPersistControl(@TempDir Path root) throws IOException {
+        Path envFile = root.resolve("opermand.env");
+        Path backupDir = root.resolve("env-backups");
+        StartupFailureGuard guard = new StartupFailureGuard(root.resolve("guard-data"));
+        writePrivateEnvFile(envFile, "BRIDGE_DISPLAY_NAME=Initial\n");
+
+        EnvironmentFileEditor editor = newEditor(envFile, backupDir, guard);
+
+        int totalSaves = EnvironmentFileEditor.MAX_RETAINED_BACKUPS + 6;
+        Path pinnedBackup = null;
+        for (int i = 0; i < totalSaves; i++) {
+            String rev = editor.get().revision();
+            var saved = editor.save(
+                "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Display-" + i + "\"}}"
+            );
+            assertThat(saved.saved()).isTrue();
+            if (i == 0) {
+                pinnedBackup = guard.pendingBackupPath().orElseThrow();
+            }
+        }
+
+        assertThat(pinnedBackup).isNotNull();
+        assertThat(Files.isRegularFile(pinnedBackup)).isTrue();
+        try (var stream = Files.list(backupDir)) {
+            List<Path> backups = stream
+                .filter(p -> p.getFileName().toString().startsWith("backup-") && p.getFileName().toString().endsWith(".env"))
+                .toList();
+            assertThat(backups).hasSizeLessThanOrEqualTo(EnvironmentFileEditor.MAX_RETAINED_BACKUPS);
+            assertThat(backups).contains(pinnedBackup);
+        }
+
+        // persistControl must reject disallowed control characters in URL fields
+        var badControl = new io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings.Snapshot(
+            true,
+            false,
+            false,
+            "https://mcp.example/mcp\nINJECTED=1",
+            "https://admin.example/oauth/authorize",
+            ""
+        );
+        assertThatThrownBy(() -> editor.persistControl(badControl))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("cannot be stored");
+    }
 }

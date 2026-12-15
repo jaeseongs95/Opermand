@@ -65,25 +65,33 @@ class ProcessCommandRunnerTest {
         defaultEnv.put("PATHEXT", ".COM;.EXE");
         defaultEnv.put("SSL_CERT_FILE", "/tmp/cert.pem");
         defaultEnv.put("BRIDGE_VIEWER_TOKEN", "viewer-tok");
+        defaultEnv.put("OPERMAND_PROD_DEVICE_TOKEN", "prod-route-tok");
+        defaultEnv.put("OPERMAND_TEST_DEVICE_TOKEN", "test-route-tok");
+        defaultEnv.put("BRIDGE_CUSTOM_TOKEN", "bridge-custom-tok");
+        defaultEnv.put("OPERMAND_SIGNING_SECRET", "signing-secret");
+        defaultEnv.put("CUSTOM_AUTH_TOKEN", "custom-auth-tok");
+        defaultEnv.put("OPERMAND_STATE_DIR", "/tmp/opermand-state");
         defaultEnv.put("PATH", "/usr/bin");
 
-        // Default scrub removes ALL sensitive variables including device/CF secrets
+        // Default scrub removes ALL sensitive variables including dynamic route tokens while keeping non-sensitive config
         java.util.Map<String, String> scrubbedAll = new java.util.LinkedHashMap<>(defaultEnv);
         ProcessCommandRunner.scrubEnvironment(scrubbedAll, java.util.Set.of());
-        assertThat(scrubbedAll).containsOnlyKeys("PATH");
+        assertThat(scrubbedAll).containsOnlyKeys("PATH", "OPERMAND_STATE_DIR");
 
-        // Selective preserve keeps ONLY requested client auth keys (case-insensitive) while still scrubbing admin/MCP/injection vars
+        // Selective preserve keeps ONLY requested client auth keys (case-insensitive) while still scrubbing other dynamic route tokens
         java.util.Map<String, String> preservedDaemon = new java.util.LinkedHashMap<>(defaultEnv);
         preservedDaemon.put("opermand_device_token", "lower-dev-tok");
         ProcessCommandRunner.scrubEnvironment(
             preservedDaemon,
-            java.util.Set.of("OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET")
+            java.util.Set.of("OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET", "OPERMAND_PROD_DEVICE_TOKEN")
         );
         assertThat(preservedDaemon).containsOnlyKeys(
             "OPERMAND_DEVICE_TOKEN",
             "opermand_device_token",
             "BRIDGE_DEVICE_TOKEN",
             "CF_ACCESS_CLIENT_SECRET",
+            "OPERMAND_PROD_DEVICE_TOKEN",
+            "OPERMAND_STATE_DIR",
             "PATH"
         );
 
@@ -156,9 +164,75 @@ class ProcessCommandRunnerTest {
             .hasMessageContaining("Command timed out after 100ms");
     }
 
+    @Test
+    @DisplayName("run closes child stdin immediately and forcibly destroys child process while preserving interrupt flag on interruption")
+    void runClosesStdinAndCleansUpChildOnInterrupt(@TempDir Path workDir) throws Exception {
+        String javaExe = ProcessHandle.current().info().command().orElseThrow();
+        String classpath = System.getProperty("java.class.path");
+
+        // 1. Child reading stdin until EOF completes promptly because runner closes stdin right after start
+        ProcessCommandRunner eofRunner = new ProcessCommandRunner(r -> Thread.ofVirtual().start(r), 5_000L);
+        CommandRunner.CommandResult eofResult = eofRunner.run(List.of(javaExe, "-cp", classpath, StdinEofChild.class.getName()));
+        assertThat(eofResult.exitCode()).isZero();
+        assertThat(eofResult.stdout().trim()).isEqualTo("EOF");
+
+        // 2. Interrupting caller while child is running kills child process and preserves interrupt flag
+        Path pidMarker = workDir.resolve("child.pid");
+        ProcessCommandRunner longRunner = new ProcessCommandRunner(r -> Thread.ofVirtual().start(r), 10_000L);
+        java.util.concurrent.atomic.AtomicBoolean wasInterrupted = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicReference<Throwable> thrown = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread caller = new Thread(() -> {
+            try {
+                longRunner.run(List.of(javaExe, "-cp", classpath, HangingChildWithPid.class.getName(), pidMarker.toString()));
+            } catch (Throwable ex) {
+                thrown.set(ex);
+                wasInterrupted.set(Thread.currentThread().isInterrupted());
+            }
+        });
+        caller.start();
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        String pidText = "";
+        while (pidText.isEmpty() && System.nanoTime() < deadline) {
+            if (java.nio.file.Files.exists(pidMarker)) {
+                pidText = java.nio.file.Files.readString(pidMarker).trim();
+            }
+            if (pidText.isEmpty()) {
+                Thread.sleep(20L);
+            }
+        }
+        assertThat(pidText).isNotEmpty();
+        long childPid = Long.parseLong(pidText);
+        caller.interrupt();
+        caller.join(5_000L);
+
+        assertThat(caller.isAlive()).isFalse();
+        assertThat(thrown.get()).isInstanceOf(IllegalStateException.class);
+        assertThat(wasInterrupted.get()).isTrue();
+        ProcessHandle.of(childPid).ifPresent(ph ->
+            ph.onExit().orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join()
+        );
+        assertThat(ProcessHandle.of(childPid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
+    }
+
     public static final class HangingChild {
         public static void main(String[] args) throws InterruptedException {
             new java.util.concurrent.CountDownLatch(1).await();
+        }
+    }
+
+    public static final class HangingChildWithPid {
+        public static void main(String[] args) throws Exception {
+            java.nio.file.Files.writeString(Path.of(args[0]), Long.toString(ProcessHandle.current().pid()));
+            new java.util.concurrent.CountDownLatch(1).await();
+        }
+    }
+
+    public static final class StdinEofChild {
+        public static void main(String[] args) throws IOException {
+            byte[] data = System.in.readAllBytes();
+            if (data.length == 0) {
+                System.out.println("EOF");
+            }
         }
     }
 }

@@ -255,11 +255,84 @@ class ClientMainTest {
         assertThat(zeroAvailHook.exitCode).isZero();
         assertThat(zeroAvailHook.out).contains("\"decision\":\"block\"", "rcpt-eq");
 
-        // --token in argv is forbidden; --token-file and --token-stdin work; non-loopback http is rejected
-        assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
+        // --token in argv is forbidden and must never echo the secret value; --token-file and --token-stdin work; non-loopback http is rejected
+        InvocationResult tokenEqRejected = invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "status", "--origin=https://approve.example.test", "--token=tok-1234567890123456",
             "--uuid=12345678-1234-4234-8234-123456789abc"
-        ).exitCode).isEqualTo(1);
+        );
+        assertThat(tokenEqRejected.exitCode).isEqualTo(1);
+        assertThat(tokenEqRejected.err)
+            .contains("INVALID_REQUEST")
+            .contains("Passing --token via process arguments is forbidden")
+            .doesNotContain("tok-1234567890123456");
+        assertThat(tokenEqRejected.out).doesNotContain("tok-1234567890123456");
+
+        // Unknown --flag=SECRET must strip the value before reporting the unknown flag
+        InvocationResult unknownFlagSecret = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--unknown-secret=SUPER_SECRET_NEVER_ECHO_999"
+        );
+        assertThat(unknownFlagSecret.exitCode).isEqualTo(1);
+        assertThat(unknownFlagSecret.err)
+            .contains("Unknown flag: --unknown-secret")
+            .doesNotContain("SUPER_SECRET_NEVER_ECHO_999");
+
+        // Control characters in Bearer token (file, stdin, or env) are rejected without echoing the token
+        String secretWithCrlf = "SUPER_SECRET_BEARER_CRLF_777\r\nX-Injected: 1";
+        Path badTokenFile = tempDir.resolve("bad-crlf.tok");
+        Files.writeString(badTokenFile, secretWithCrlf, StandardCharsets.UTF_8);
+        InvocationResult badFileTok = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "status", "--origin=https://approve.example.test", "--token-file=" + badTokenFile,
+            "--uuid=12345678-1234-4234-8234-123456789abc"
+        );
+        assertThat(badFileTok.exitCode).isEqualTo(1);
+        assertThat(badFileTok.err)
+            .contains("INVALID_REQUEST")
+            .contains("Authentication token contains invalid characters")
+            .doesNotContain("SUPER_SECRET_BEARER_CRLF_777")
+            .doesNotContain("X-Injected");
+        assertThat(badFileTok.out).doesNotContain("SUPER_SECRET_BEARER_CRLF_777");
+
+        InvocationResult badStdinTok = invoke(env,
+            new ByteArrayInputStream(secretWithCrlf.getBytes(StandardCharsets.UTF_8)),
+            new StubTransport(),
+            "status", "--origin=https://approve.example.test", "--token-stdin",
+            "--uuid=12345678-1234-4234-8234-123456789abc"
+        );
+        assertThat(badStdinTok.exitCode).isEqualTo(1);
+        assertThat(badStdinTok.err)
+            .contains("Authentication token contains invalid characters")
+            .doesNotContain("SUPER_SECRET_BEARER_CRLF_777");
+
+        StandardEnvironment badEnvTok = testEnv(Map.of("OPERMAND_DEVICE_TOKEN", secretWithCrlf));
+        InvocationResult badEnvRes = invoke(badEnvTok, InputStream.nullInputStream(), new StubTransport(),
+            "status", "--origin=https://approve.example.test",
+            "--uuid=12345678-1234-4234-8234-123456789abc"
+        );
+        assertThat(badEnvRes.exitCode).isEqualTo(1);
+        assertThat(badEnvRes.err)
+            .contains("Authentication token contains invalid characters")
+            .doesNotContain("SUPER_SECRET_BEARER_CRLF_777");
+
+        // Strict boolean flag parsing rejects non-boolean --terminal values
+        InvocationResult badTerminalFlag = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox=" + inboxFile, "record", "--host=codex", "--session=s1", "--request-id=req-1", "--terminal=invalid"
+        );
+        assertThat(badTerminalFlag.exitCode).isEqualTo(1);
+        assertThat(badTerminalFlag.err).contains("Invalid boolean value for --terminal");
+
+        // UNC paths in LOCALAPPDATA / XDG_STATE_HOME / HOME / --state-dir are rejected fail-closed
+        for (String envVar : java.util.List.of("LOCALAPPDATA", "XDG_STATE_HOME", "HOME")) {
+            StandardEnvironment uncEnv = testEnv(Map.of(envVar, "\\\\127.0.0.1\\share\\evil"));
+            InvocationResult uncRes = invoke(uncEnv, InputStream.nullInputStream(), new StubTransport(), "doctor");
+            assertThat(uncRes.exitCode).isEqualTo(1);
+            assertThat(uncRes.err).contains("INVALID_REQUEST");
+        }
+        InvocationResult uncStateDir = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "daemon", "--stop", "--inbox=" + inboxFile, "--state-dir=\\/127.0.0.1/share/state"
+        );
+        assertThat(uncStateDir.exitCode).isEqualTo(1);
+        assertThat(uncStateDir.err).contains("INVALID_REQUEST");
+
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "status", "--origin=http://approve.example.test",
             "--uuid=12345678-1234-4234-8234-123456789abc"
@@ -1072,8 +1145,14 @@ class ClientMainTest {
         // 5. CLI/flag/subcommand error boundaries: --token forbidden, unknown flag, missing flag value,
         // --token-stdin in hook mode, --wait without session, relay unsupported host, autostart validation,
         // watch --route without config / unknown route, and default inbox env resolution order.
-        assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--token", "leaked").exitCode).isEqualTo(1);
+        InvocationResult tokenSpaceRejected = invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
+            "doctor", "--token", "leaked-token-secret-xyz");
+        assertThat(tokenSpaceRejected.exitCode).isEqualTo(1);
+        assertThat(tokenSpaceRejected.err)
+            .contains("INVALID_REQUEST")
+            .contains("Passing --token via process arguments is forbidden")
+            .doesNotContain("leaked-token-secret-xyz");
+        assertThat(tokenSpaceRejected.out).doesNotContain("leaked-token-secret-xyz");
         assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
             "doctor", "--no-such-flag").exitCode).isEqualTo(1);
         assertThat(invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),

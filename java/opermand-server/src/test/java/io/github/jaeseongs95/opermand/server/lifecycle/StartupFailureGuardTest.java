@@ -189,4 +189,38 @@ class StartupFailureGuardTest {
             }
         }
     }
+
+    @Test
+    @DisplayName("writePending preserves primary atomicMove IOException and attaches cleanup IOException as suppressed")
+    void writeMarkerPreservesPrimaryExceptionWhenCleanupAlsoFails(@TempDir Path dir) throws Exception {
+        Path target = Files.writeString(dir.resolve("opermand.env"), "A=1\n", StandardCharsets.UTF_8);
+        Path backup = Files.writeString(dir.resolve("opermand.env.bak"), "A=0\n", StandardCharsets.UTF_8);
+        java.util.List<Path> blockedTemps = new java.util.ArrayList<>();
+        StartupFailureGuard guard = new StartupFailureGuard(dir.resolve("marker-suppressed")) {
+            @Override
+            void atomicMove(Path source, Path destination) throws IOException {
+                Files.delete(source);
+                Files.createDirectory(source);
+                Files.writeString(source.resolve("blocker"), "keep", StandardCharsets.UTF_8);
+                blockedTemps.add(source);
+                throw new IOException("simulated marker atomicMove failure");
+            }
+        };
+        try {
+            assertThatThrownBy(() -> guard.writePending(target, backup))
+                .isInstanceOf(UncheckedIOException.class)
+                .cause()
+                .isInstanceOf(IOException.class)
+                .hasMessage("simulated marker atomicMove failure")
+                .satisfies(cause -> {
+                    assertThat(cause.getSuppressed()).hasSize(1);
+                    assertThat(cause.getSuppressed()[0]).isInstanceOf(java.nio.file.DirectoryNotEmptyException.class);
+                });
+        } finally {
+            for (Path blocked : blockedTemps) {
+                Files.deleteIfExists(blocked.resolve("blocker"));
+                Files.deleteIfExists(blocked);
+            }
+        }
+    }
 }

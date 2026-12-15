@@ -260,4 +260,51 @@ class CompletionInboxTest {
         );
         assertThat(monoInbox.waitForPending("codex", "sess-mono", 25L)).isEmpty();
     }
+
+    @Test
+    @DisplayName("Enforces bounded retention and file size across 1,100+ writes, prunes expired ACKs, and rejects oversized files")
+    void boundsGrowthPrunesExpiredAcksAndRejectsOversizedReads(@TempDir Path tempDir) throws Exception {
+        Path inboxFile = tempDir.resolve("bounded-inbox.jsonl");
+        CompletionInbox inbox = new CompletionInbox(inboxFile, new JsonMapper(), FIXED_CLOCK);
+
+        // 1. High-volume sequential record + ack load converges below MAX_ENTRIES and MAX_INBOX_BYTES
+        for (int i = 0; i < 1_100; i++) {
+            String id = "r-" + i;
+            String claim = "c-" + i;
+            inbox.record(new CompletionNotice(
+                id, claim, "codex", "sess-load", "req-" + i, "key-" + i, "prod",
+                "COMPLETED", 0, true, "2026-12-02T02:59:00Z", null
+            ));
+            if (i % 2 == 0) {
+                inbox.ack("codex", "sess-load", id, claim);
+            }
+        }
+        assertThat(java.nio.file.Files.size(inboxFile)).isLessThanOrEqualTo(CompletionInbox.MAX_INBOX_BYTES);
+        List<CompletionNotice> remainingPending = inbox.listPending("codex", "sess-load");
+        assertThat(remainingPending.size()).isLessThanOrEqualTo(CompletionInbox.MAX_ENTRIES);
+        assertThat(remainingPending).isNotEmpty();
+
+        // 2. Expired ACKed notices older than 7 days are pruned during compaction
+        Path pruneFile = tempDir.resolve("prune-inbox.jsonl");
+        CompletionInbox pruneInbox = new CompletionInbox(pruneFile, new JsonMapper(), FIXED_CLOCK);
+        pruneInbox.record(new CompletionNotice(
+            "old-acked", "c-old", "codex", "s-prune", "req-old", null, null,
+            "COMPLETED", 0, true, "2026-11-01T00:00:00Z", "2026-11-01T00:01:00Z"
+        ));
+        for (int i = 0; i < CompletionInbox.COMPACT_AFTER_APPENDS; i++) {
+            pruneInbox.record(new CompletionNotice(
+                "fresh-" + i, "c-f-" + i, "codex", "s-prune", "req-f-" + i, null, null,
+                "COMPLETED", 0, true, "2026-12-02T02:59:00Z", null
+            ));
+        }
+        assertThat(java.nio.file.Files.readString(pruneFile)).doesNotContain("old-acked");
+
+        // 3. Oversized file is rejected fail-closed without unbounded memory allocation
+        Path oversizedFile = tempDir.resolve("oversized-inbox.jsonl");
+        java.nio.file.Files.writeString(oversizedFile, "x".repeat(CompletionInbox.MAX_READ_BYTES + 128));
+        CompletionInbox oversizedInbox = new CompletionInbox(oversizedFile, new JsonMapper(), FIXED_CLOCK);
+        assertThatThrownBy(() -> oversizedInbox.listPending(null, null))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("exceeds maximum allowed size");
+    }
 }

@@ -184,6 +184,24 @@ class LinuxSecretToolKeychainTest {
         assertThat(result).isNotInstanceOf(KeychainLookupResult.Found.class);
     }
 
+    @Test
+    @DisplayName("scrubChildEnvironment strips server secrets and loader injection variables while preserving D-Bus and safe locale keys")
+    void scrubChildEnvironmentRemovesSecretsAndPreservesSafeKeys() {
+        java.util.Map<String, String> env = new java.util.LinkedHashMap<>();
+        env.put("PATH", "/usr/bin");
+        env.put("HOME", "/home/opermand");
+        env.put("LC_ALL", "C.UTF-8");
+        env.put("BRIDGE_ADMIN_TOKEN", "secret-admin");
+        env.put("OPERMAND_DEVICE_TOKEN", "secret-dev");
+        env.put("LD_PRELOAD", "/tmp/evil.so");
+        env.put("JAVA_TOOL_OPTIONS", "-agentlib:jdwp");
+
+        LinuxSecretToolKeychain.scrubChildEnvironment(env, "unix:path=/run/user/1000/bus");
+
+        assertThat(env).containsOnlyKeys("PATH", "HOME", "LC_ALL", "DBUS_SESSION_BUS_ADDRESS");
+        assertThat(env.get("DBUS_SESSION_BUS_ADDRESS")).isEqualTo("unix:path=/run/user/1000/bus");
+    }
+
     public static final class EchoDbusMain {
         public static void main(String[] args) {
             System.out.println(System.getenv("DBUS_SESSION_BUS_ADDRESS"));

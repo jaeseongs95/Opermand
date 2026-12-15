@@ -16,6 +16,7 @@ import java.util.Objects;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
+import io.github.jaeseongs95.opermand.client.BearerTokens;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -53,26 +54,26 @@ public final class HttpOperationObserver implements OperationObserver {
     @Override
     public ObservedOperation observeById(URI adminOrigin, String authorizationHeader, String requestId, long waitMs) {
         requireHttpOrigin(adminOrigin);
-        Objects.requireNonNull(authorizationHeader, "authorizationHeader");
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
         if (requestId == null || !HEX48.matcher(requestId).matches()) {
             throw new IllegalArgumentException("Operation id must be 48 lowercase hex characters: " + requestId);
         }
         long clampedWait = Math.clamp(waitMs, 0L, MAX_SERVER_WAIT_MS);
         URI uri = resolveEndpoint(adminOrigin, "/api/" + requestId + "?observe=1&waitMs=" + clampedWait);
-        return executeObserve(adminOrigin, uri, authorizationHeader, clampedWait);
+        return executeObserve(adminOrigin, uri, validAuth, clampedWait);
     }
 
     @Override
     public ObservedOperation observeByKey(URI adminOrigin, String authorizationHeader, String operationKey, long waitMs) {
         requireHttpOrigin(adminOrigin);
-        Objects.requireNonNull(authorizationHeader, "authorizationHeader");
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
         if (operationKey == null || !OPERATION_KEY.matcher(operationKey).matches()) {
             throw new IllegalArgumentException("Invalid operationKey format: " + operationKey);
         }
         long clampedWait = Math.clamp(waitMs, 0L, MAX_SERVER_WAIT_MS);
         String encodedKey = URLEncoder.encode(operationKey, StandardCharsets.UTF_8);
         URI uri = resolveEndpoint(adminOrigin, "/api/operations/by-key?operationKey=" + encodedKey + "&waitMs=" + clampedWait);
-        return executeObserve(adminOrigin, uri, authorizationHeader, clampedWait);
+        return executeObserve(adminOrigin, uri, validAuth, clampedWait);
     }
 
     @Override
@@ -83,7 +84,7 @@ public final class HttpOperationObserver implements OperationObserver {
         long waitMs
     ) {
         requireHttpOrigin(adminOrigin);
-        Objects.requireNonNull(authorizationHeader, "authorizationHeader");
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
         Objects.requireNonNull(targets, "targets");
         if (targets.isEmpty()) {
             return new BatchWatchResult(true, List.of(), false);
@@ -106,7 +107,7 @@ public final class HttpOperationObserver implements OperationObserver {
         body.put("waitMs", clampedWait);
         String jsonBody = jsonMapper.writeValueAsString(body);
 
-        HttpResponse<String> response = sendRequestWithCfRefresh(adminOrigin, uri, authorizationHeader, clampedWait, jsonBody);
+        HttpResponse<String> response = sendRequestWithCfRefresh(adminOrigin, uri, validAuth, clampedWait, jsonBody);
         int status = response.statusCode();
         if (status == 404 || status == 405) {
             return new BatchWatchResult(false, List.of(), false);
@@ -218,14 +219,24 @@ public final class HttpOperationObserver implements OperationObserver {
         long waitMs,
         String postJsonBody
     ) {
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
-            .header("Authorization", authorizationHeader)
             .header("Accept", "application/json")
             .timeout(Duration.ofMillis(waitMs + REQUEST_TIMEOUT_BUFFER_MS));
+        try {
+            builder.header("Authorization", validAuth);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Invalid Authorization header");
+        }
         Map<String, String> extraHeaders = extraHeadersProvider.apply(adminOrigin);
         if (extraHeaders != null) {
             for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
-                builder.header(entry.getKey(), entry.getValue());
+                BearerTokens.requireValidHeader(entry.getKey(), entry.getValue());
+                try {
+                    builder.header(entry.getKey(), entry.getValue());
+                } catch (IllegalArgumentException ex) {
+                    throw new IllegalArgumentException("Invalid HTTP header: " + entry.getKey());
+                }
             }
         }
         if (postJsonBody != null) {

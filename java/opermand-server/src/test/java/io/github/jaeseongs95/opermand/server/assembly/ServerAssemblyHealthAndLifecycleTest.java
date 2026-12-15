@@ -134,7 +134,7 @@ class ServerAssemblyHealthAndLifecycleTest {
 
     @Test
     @DisplayName("SettingsAssembly covers null dataDir fallbacks, EmptyPolicyStore, forward-headers proxy trust, and ShutdownHandler")
-    void settingsAssemblyFallbackBranches(@TempDir Path tempDir) {
+    void settingsAssemblyFallbackBranches(@TempDir Path tempDir) throws Exception {
         SettingsAssembly assembly = new SettingsAssembly();
         Path configPath = tempDir.resolve("ssh-config.toml");
         BridgeProperties propsNoData = new BridgeProperties(
@@ -184,7 +184,7 @@ class ServerAssemblyHealthAndLifecycleTest {
         assertThat(assembly.filePathPolicy(TargetLookup.NotRegistered::new, emptyPolicies)).isNotNull();
         assertThat(providerCalled.get()).isTrue();
 
-        // ShutdownHandler closes context
+        // ShutdownHandler closes context asynchronously
         GenericApplicationContext ctx = new GenericApplicationContext();
         ctx.refresh();
         assembly.shutdownHandler(
@@ -192,6 +192,10 @@ class ServerAssemblyHealthAndLifecycleTest {
             java.time.Clock.systemUTC(),
             new MockEnvironment()
         ).shutdown(75);
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (ctx.isActive() && System.nanoTime() < deadline) {
+            Thread.sleep(10L);
+        }
         assertThat(ctx.isActive()).isFalse();
 
         // WindowsServiceEntry interrupted while awaiting stop with null handle

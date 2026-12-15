@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
+import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
+
 /** Immutable configuration describing the client binary/script entry to register for OS autostart or resident launch. */
 public record AutostartConfig(
     String entryName,
@@ -15,6 +17,7 @@ public record AutostartConfig(
 ) {
 
     private static final Pattern ENTRY_NAME_PATTERN = Pattern.compile("[A-Za-z0-9._-]{1,64}");
+    private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
 
     public AutostartConfig {
         Objects.requireNonNull(entryName, "entryName");
@@ -25,6 +28,9 @@ public record AutostartConfig(
         if (!ENTRY_NAME_PATTERN.matcher(entryName).matches() || entryName.contains("..")) {
             throw new IllegalArgumentException("Invalid autostart entry name");
         }
+        SAFE_FS.validatePathSyntax(executablePath);
+        SAFE_FS.validatePathSyntax(userHomeDir);
+        SAFE_FS.validatePathSyntax(workingDirectory);
         if (!executablePath.isAbsolute()) {
             throw new IllegalArgumentException("executablePath must be absolute");
         }

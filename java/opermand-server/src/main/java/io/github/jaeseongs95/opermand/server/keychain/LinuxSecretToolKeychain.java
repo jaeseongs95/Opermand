@@ -5,8 +5,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutionException;
@@ -30,6 +34,23 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
     private static final long TIMEOUT_SECONDS = 5L;
     private static final int MAX_STDOUT_BYTES = 128 * 1024;
     private static final String DBUS_ENV = "DBUS_SESSION_BUS_ADDRESS";
+    private static final Set<String> ALLOWED_CHILD_ENV_KEYS = Set.of(
+        "PATH",
+        "HOME",
+        "USER",
+        "LOGNAME",
+        "XDG_RUNTIME_DIR",
+        "XDG_DATA_DIRS",
+        "XDG_CONFIG_HOME",
+        "LANG",
+        "DISPLAY",
+        "WAYLAND_DISPLAY",
+        "SYSTEMROOT",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+        DBUS_ENV
+    );
 
     @FunctionalInterface
     interface CommandRunner {
@@ -135,9 +156,7 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
     static CommandOutput runProcess(List<String> command, long timeoutSeconds, String dbusSessionBusAddress)
             throws IOException, InterruptedException {
         ProcessBuilder pb = new ProcessBuilder(command);
-        if (dbusSessionBusAddress != null && !dbusSessionBusAddress.isBlank()) {
-            pb.environment().put(DBUS_ENV, dbusSessionBusAddress);
-        }
+        scrubChildEnvironment(pb.environment(), dbusSessionBusAddress);
         pb.redirectError(ProcessBuilder.Redirect.DISCARD);
         Process process = pb.start();
         SimpleAsyncTaskExecutor drainExecutor = new SimpleAsyncTaskExecutor("secret-tool-");
@@ -184,28 +203,47 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         return readBoundedOutput(in).text();
     }
 
+    static void scrubChildEnvironment(Map<String, String> env, String dbusSessionBusAddress) {
+        env.keySet().removeIf(key -> {
+            String upper = key.toUpperCase(Locale.ROOT);
+            return !ALLOWED_CHILD_ENV_KEYS.contains(upper) && !upper.startsWith("LC_");
+        });
+        if (dbusSessionBusAddress != null && !dbusSessionBusAddress.isBlank()) {
+            env.put(DBUS_ENV, dbusSessionBusAddress);
+        }
+    }
+
     static BoundedOutput readBoundedOutput(InputStream in) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         byte[] buf = new byte[4096];
         boolean truncated = false;
-        while (true) {
-            int n = in.read(buf);
-            if (n < 0) {
-                break;
-            }
-            int remaining = MAX_STDOUT_BYTES - out.size();
-            if (remaining > 0) {
-                int toWrite = Math.min(n, remaining);
-                out.write(buf, 0, toWrite);
-                if (n > remaining) {
+        try {
+            while (true) {
+                int n = in.read(buf);
+                if (n < 0) {
+                    break;
+                }
+                int remaining = MAX_STDOUT_BYTES - out.size();
+                if (remaining > 0) {
+                    int toWrite = Math.min(n, remaining);
+                    out.write(buf, 0, toWrite);
+                    if (n > remaining) {
+                        truncated = true;
+                    }
+                } else if (n > 0) {
                     truncated = true;
                 }
-            } else if (n > 0) {
-                truncated = true;
+                // Keep draining beyond MAX_STDOUT_BYTES until EOF so the child process cannot block on a full pipe.
             }
-            // Keep draining beyond MAX_STDOUT_BYTES until EOF so the child process cannot block on a full pipe.
+            byte[] captured = out.toByteArray();
+            try {
+                return new BoundedOutput(new String(captured, StandardCharsets.UTF_8), truncated);
+            } finally {
+                Arrays.fill(captured, (byte) 0);
+            }
+        } finally {
+            Arrays.fill(buf, (byte) 0);
         }
-        return new BoundedOutput(out.toString(StandardCharsets.UTF_8), truncated);
     }
 
     private static String stripTrailingNewlines(String value) {

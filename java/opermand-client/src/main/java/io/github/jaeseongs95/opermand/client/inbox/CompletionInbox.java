@@ -1,10 +1,12 @@
 package io.github.jaeseongs95.opermand.client.inbox;
 
 import java.io.BufferedReader;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.CodingErrorAction;
@@ -18,32 +20,52 @@ import java.nio.file.WatchEvent;
 import java.nio.file.WatchKey;
 import java.nio.file.WatchService;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
 
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.fs.PathLockTable;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 
 /**
  * Durable metadata-only local completion inbox for hook delivery and explicit ACK handling.
+ *
+ * <p>Uses append-only NDJSON writes with periodic atomic compaction and deterministic retention
+ * pruning so long-running daemons stay bounded in disk size, entry count, and memory usage
+ * without incurring {@code O(N^2)} full-file rewrites on every notice.
  */
 public final class CompletionInbox {
 
+    public static final int MAX_ENTRIES = 512;
+    public static final int MAX_INBOX_BYTES = 512 * 1024;
+    static final int COMPACT_RETAIN_ENTRIES = 448;
+    static final int COMPACT_AFTER_APPENDS = 64;
+    static final int COMPACT_TRIGGER_BYTES = 128 * 1024;
+    static final int MAX_READ_BYTES = 1_048_576;
+    static final int MAX_READ_LINES = 4_096;
+    static final Duration ACKED_RETENTION = Duration.ofDays(7);
+
     private static final SafeFilesystem SHARED_FS = new SafeFilesystem();
+    private static final PathLockTable JVM_LOCKS = new PathLockTable();
 
     private final Path inboxFile;
     private final JsonMapper jsonMapper;
     private final Clock clock;
     private final SafeFilesystem fs;
     private final LongSupplier nanoClock;
+    private final AtomicInteger appendsSinceCompact = new AtomicInteger(0);
 
     public CompletionInbox(Path inboxFile, JsonMapper jsonMapper, Clock clock) {
         this(inboxFile, jsonMapper, clock, new SafeFilesystem(), System::nanoTime);
@@ -65,19 +87,24 @@ public final class CompletionInbox {
         Objects.requireNonNull(notice, "notice");
         ensureParentDirectory();
         withInboxLock(() -> {
-            List<CompletionNotice> entries = new ArrayList<>(readAll());
-            boolean updated = false;
-            for (int i = 0; i < entries.size(); i++) {
-                if (entries.get(i).receipt().equals(notice.receipt())) {
-                    entries.set(i, notice);
-                    updated = true;
-                    break;
-                }
+            String serializedLine = serializeNoticeLine(notice);
+            byte[] lineBytes = serializedLine.getBytes(StandardCharsets.UTF_8);
+            if (!Files.exists(inboxFile, LinkOption.NOFOLLOW_LINKS)) {
+                writeAll(List.of(notice));
+                appendsSinceCompact.set(0);
+                return null;
             }
-            if (!updated) {
-                entries.add(notice);
+            fs.rejectReparsePoint(inboxFile, false);
+            long currentSize = currentFileSize();
+            int pendingAppends = appendsSinceCompact.incrementAndGet();
+            if (currentSize + lineBytes.length > COMPACT_TRIGGER_BYTES || pendingAppends >= COMPACT_AFTER_APPENDS) {
+                List<CompletionNotice> entries = new ArrayList<>(readAll());
+                upsertEntry(entries, notice);
+                writeAll(pruneForCompaction(entries));
+                appendsSinceCompact.set(0);
+            } else {
+                appendLine(lineBytes);
             }
-            writeAll(entries);
             return null;
         });
     }
@@ -124,19 +151,28 @@ public final class CompletionInbox {
                 }
                 CompletionNotice acknowledged = current.acknowledge(now);
                 entries.set(i, acknowledged);
-                writeAll(entries);
+                byte[] lineBytes = serializeNoticeLine(acknowledged).getBytes(StandardCharsets.UTF_8);
+                long currentSize = currentFileSize();
+                int pendingAppends = appendsSinceCompact.incrementAndGet();
+                if (entries.size() > COMPACT_RETAIN_ENTRIES
+                    || currentSize + lineBytes.length > COMPACT_TRIGGER_BYTES
+                    || pendingAppends >= COMPACT_AFTER_APPENDS) {
+                    writeAll(pruneForCompaction(entries));
+                    appendsSinceCompact.set(0);
+                } else {
+                    appendLine(lineBytes);
+                }
                 return acknowledged;
             }
             throw new IllegalArgumentException("Receipt not found in inbox: " + receipt);
         });
     }
 
-    private static final java.util.concurrent.ConcurrentHashMap<Path, Object> JVM_LOCKS = new java.util.concurrent.ConcurrentHashMap<>();
-
     private <T> T withInboxLock(java.util.function.Supplier<T> action) {
         Path lockFile = validateSafePath(inboxFile.resolveSibling(inboxFile.getFileName().toString() + ".lock"));
-        Object jvmLock = JVM_LOCKS.computeIfAbsent(lockFile, ignored -> new Object());
-        synchronized (jvmLock) {
+        ReentrantLock jvmLock = JVM_LOCKS.get(lockFile);
+        jvmLock.lock();
+        try {
             fs.rejectSymlinkChain(lockFile);
             fs.rejectReparsePoint(lockFile, false);
             try (FileChannel channel = FileChannel.open(lockFile, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
@@ -149,6 +185,8 @@ public final class CompletionInbox {
             } catch (IOException ex) {
                 throw new UncheckedIOException("Failed locking completion inbox: " + lockFile, ex);
             }
+        } finally {
+            jvmLock.unlock();
         }
     }
 
@@ -211,24 +249,43 @@ public final class CompletionInbox {
         if (!Files.isRegularFile(inboxFile, LinkOption.NOFOLLOW_LINKS)) {
             throw new IllegalStateException("Inbox path is not a regular file: " + inboxFile);
         }
-        try (InputStream in = Files.newInputStream(inboxFile, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+        try {
+            long size = Files.size(inboxFile);
+            if (size > MAX_READ_BYTES) {
+                throw new IllegalStateException(
+                    "Completion inbox exceeds maximum allowed size of " + MAX_READ_BYTES + " bytes: " + inboxFile
+                );
+            }
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed inspecting completion inbox size: " + inboxFile, ex);
+        }
+        try (InputStream rawIn = Files.newInputStream(inboxFile, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+             InputStream boundedIn = new BoundedInputStream(rawIn, MAX_READ_BYTES, inboxFile);
              BufferedReader reader = new BufferedReader(
                  new InputStreamReader(
-                     in,
+                     boundedIn,
                      StandardCharsets.UTF_8.newDecoder()
                          .onMalformedInput(CodingErrorAction.REPORT)
                          .onUnmappableCharacter(CodingErrorAction.REPORT)
                  )
              )) {
-            List<CompletionNotice> notices = new ArrayList<>();
+            Map<String, CompletionNotice> byReceipt = new LinkedHashMap<>();
+            int linesRead = 0;
             String line;
             while ((line = reader.readLine()) != null) {
                 if (line.isBlank()) {
                     continue;
                 }
-                notices.add(jsonMapper.readValue(line, CompletionNotice.class));
+                linesRead++;
+                if (linesRead > MAX_READ_LINES) {
+                    throw new IllegalStateException(
+                        "Completion inbox exceeds maximum allowed line count of " + MAX_READ_LINES + ": " + inboxFile
+                    );
+                }
+                CompletionNotice parsed = jsonMapper.readValue(line, CompletionNotice.class);
+                byReceipt.put(parsed.receipt(), parsed);
             }
-            return notices;
+            return List.copyOf(byReceipt.values());
         } catch (JacksonException ex) {
             throw new IllegalStateException("Corrupted completion inbox JSON in " + inboxFile, ex);
         } catch (IOException ex) {
@@ -236,15 +293,110 @@ public final class CompletionInbox {
         }
     }
 
+    private void appendLine(byte[] lineBytes) {
+        try (FileChannel ch = FileChannel.open(
+            inboxFile,
+            StandardOpenOption.WRITE,
+            StandardOpenOption.APPEND,
+            LinkOption.NOFOLLOW_LINKS
+        )) {
+            ByteBuffer buf = ByteBuffer.wrap(lineBytes);
+            while (buf.hasRemaining()) {
+                ch.write(buf);
+            }
+            ch.force(true);
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed appending to completion inbox: " + inboxFile, ex);
+        }
+    }
+
+    private long currentFileSize() {
+        try {
+            return Files.size(inboxFile);
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed reading completion inbox size: " + inboxFile, ex);
+        }
+    }
+
+    private static void upsertEntry(List<CompletionNotice> entries, CompletionNotice notice) {
+        for (int i = 0; i < entries.size(); i++) {
+            if (entries.get(i).receipt().equals(notice.receipt())) {
+                entries.set(i, notice);
+                return;
+            }
+        }
+        entries.add(notice);
+    }
+
+    private List<CompletionNotice> pruneForCompaction(List<CompletionNotice> entries) {
+        Instant cutoff = Instant.now(clock).minus(ACKED_RETENTION);
+        List<CompletionNotice> retained = new ArrayList<>(entries.size());
+        for (CompletionNotice entry : entries) {
+            if (!entry.isPending() && isOlderThan(entry, cutoff)) {
+                continue;
+            }
+            retained.add(entry);
+        }
+        while (retained.size() > COMPACT_RETAIN_ENTRIES) {
+            if (!removeOldestAcked(retained)) {
+                retained.removeFirst();
+            }
+        }
+        int totalBytes = measureSerializedBytes(retained);
+        while (totalBytes > MAX_INBOX_BYTES && retained.size() > 1) {
+            if (!removeOldestAcked(retained)) {
+                retained.removeFirst();
+            }
+            totalBytes = measureSerializedBytes(retained);
+        }
+        return retained;
+    }
+
+    private static boolean removeOldestAcked(List<CompletionNotice> list) {
+        for (int i = 0; i < list.size(); i++) {
+            if (!list.get(i).isPending()) {
+                list.remove(i);
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isOlderThan(CompletionNotice notice, Instant cutoff) {
+        String timestamp = notice.ackedAt() != null && !notice.ackedAt().isBlank()
+            ? notice.ackedAt()
+            : notice.createdAt();
+        if (timestamp == null || timestamp.isBlank()) {
+            return false;
+        }
+        try {
+            return Instant.parse(timestamp).isBefore(cutoff);
+        } catch (DateTimeParseException ex) {
+            return false;
+        }
+    }
+
+    private int measureSerializedBytes(List<CompletionNotice> notices) {
+        int sum = 0;
+        for (CompletionNotice notice : notices) {
+            sum += serializeNoticeLine(notice).getBytes(StandardCharsets.UTF_8).length;
+        }
+        return sum;
+    }
+
+    private String serializeNoticeLine(CompletionNotice notice) {
+        try {
+            return jsonMapper.writeValueAsString(toSafeMap(notice)) + '\n';
+        } catch (JacksonException ex) {
+            throw new IllegalStateException("Failed serializing completion inbox", ex);
+        }
+    }
+
     private void writeAll(List<CompletionNotice> notices) {
         ensureParentDirectory();
         StringBuilder sb = new StringBuilder();
-        try {
-            for (CompletionNotice notice : notices) {
-                sb.append(jsonMapper.writeValueAsString(toSafeMap(notice))).append('\n');
-            }
-        } catch (JacksonException ex) {
-            throw new IllegalStateException("Failed serializing completion inbox", ex);
+        for (CompletionNotice notice : notices) {
+            sb.append(serializeNoticeLine(notice));
         }
         fs.writeAtomicFsync(inboxFile, sb.toString());
     }
@@ -290,5 +442,43 @@ public final class CompletionInbox {
 
     public static boolean isUnsafeUncOrDriveRelative(String raw) {
         return SHARED_FS.isUnsafeUncOrDriveRelative(raw);
+    }
+
+    private static final class BoundedInputStream extends FilterInputStream {
+
+        private final int maxBytes;
+        private final Path file;
+        private int totalRead;
+
+        private BoundedInputStream(InputStream in, int maxBytes, Path file) {
+            super(in);
+            this.maxBytes = maxBytes;
+            this.file = file;
+        }
+
+        @Override
+        public int read() throws IOException {
+            int b = super.read();
+            if (b >= 0 && ++totalRead > maxBytes) {
+                throw new IllegalStateException(
+                    "Completion inbox exceeds maximum allowed size of " + maxBytes + " bytes: " + file
+                );
+            }
+            return b;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int n = super.read(b, off, len);
+            if (n > 0) {
+                totalRead += n;
+                if (totalRead > maxBytes) {
+                    throw new IllegalStateException(
+                        "Completion inbox exceeds maximum allowed size of " + maxBytes + " bytes: " + file
+                    );
+                }
+            }
+            return n;
+        }
     }
 }

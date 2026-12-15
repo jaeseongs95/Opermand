@@ -75,7 +75,7 @@ public final class ClientAutostartManager {
             WantedBy=default.target
             """.formatted(
             config.entryName(),
-            quoteSystemdToken(config.workingDirectory().toString()),
+            formatSystemdWorkingDirectory(config.workingDirectory()),
             String.join(" ", tokens)
         );
     }
@@ -165,9 +165,32 @@ public final class ClientAutostartManager {
         }
     }
 
+    private static String formatSystemdWorkingDirectory(Path workingDirectory) {
+        String raw = Objects.requireNonNull(workingDirectory, "workingDirectory").toString();
+        if (raw.isEmpty()) {
+            throw new IllegalArgumentException("Systemd WorkingDirectory must not be empty");
+        }
+        StringBuilder sb = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char ch = raw.charAt(i);
+            if (ch < 0x20 || ch == 0x7F) {
+                throw new IllegalArgumentException("Systemd WorkingDirectory must not contain control characters");
+            }
+            if (ch == '%') {
+                sb.append("%%");
+            } else {
+                sb.append(ch);
+            }
+        }
+        return sb.toString();
+    }
+
     private static String quoteToken(String value) {
         if (value.contains("\"") || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("Autostart token must not contain embedded double quotes or control characters");
+        }
+        if (value.isEmpty()) {
+            return "\"\"";
         }
         if (value.indexOf(' ') >= 0 || value.indexOf('\t') >= 0) {
             int trailingBackslashes = 0;
@@ -182,6 +205,9 @@ public final class ClientAutostartManager {
     private static String quoteSystemdToken(String value) {
         if (value.contains("\"") || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("Systemd unit token must not contain embedded double quotes or control characters");
+        }
+        if (value.isEmpty()) {
+            return "\"\"";
         }
         StringBuilder escaped = new StringBuilder(value.length());
         boolean needsQuotes = false;

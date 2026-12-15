@@ -92,7 +92,7 @@ class ServerConfigCoverageTest {
         Files.writeString(envFile, """
             # comment
             export\tbridge.key-1_aZ0 = "line1\\nline2\\r\\t\\"\\\\\\q\\"end"
-            export SPACE_EXPORT = "trailing-backslash\\"
+            export SPACE_EXPORT = "trailing-backslash\\\\"
             SINGLE_KEY = 'single-val'
             SHORT_VAL = x
             EMPTY_VAL =
@@ -103,6 +103,12 @@ class ServerConfigCoverageTest {
         assertThat(parsed.get("SINGLE_KEY")).isEqualTo("single-val");
         assertThat(parsed.get("SHORT_VAL")).isEqualTo("x");
         assertThat(parsed.get("EMPTY_VAL")).isEqualTo("");
+
+        Path escapedClosingQuote = tempDir.resolve("bad-escaped-closing-quote.env");
+        Files.writeString(escapedClosingQuote, "KEY=\"trailing-backslash\\\"\n", StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> loader.parseFile(escapedClosingQuote))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Unterminated");
 
         Path unterminatedSingle = tempDir.resolve("bad-single.env");
         Files.writeString(unterminatedSingle, "KEY='unterminated\n", StandardCharsets.UTF_8);

@@ -17,18 +17,45 @@ public final class TerminalOperationStates {
         return state.isTerminal();
     }
 
+    /** Parses a wire state name (case-insensitive) into an {@link OperationState}, rejecting unknown values. */
+    public OperationState parseWire(String wireState) {
+        return parseState(wireState);
+    }
+
     /**
      * Parses a wire state name (case-insensitive) into an {@link OperationState} and returns whether it is terminal.
      * Rejects null or unrecognized state names rather than silently continuing to poll.
      */
     public boolean isTerminalWire(String wireState) {
+        return parseState(wireState).isTerminal();
+    }
+
+    /** Parses a wire state name (case-insensitive) into an {@link OperationState}. */
+    public static OperationState parseState(String wireState) {
         Objects.requireNonNull(wireState, "wireState");
         String normalized = wireState.trim().toUpperCase(Locale.ROOT);
         for (OperationState candidate : OperationState.values()) {
             if (candidate.name().equals(normalized)) {
-                return candidate.isTerminal();
+                return candidate;
             }
         }
         throw new IllegalArgumentException("Unrecognized operation state: " + wireState);
+    }
+
+    /** Parses a wire state name and requires it to be a terminal {@link OperationState}. */
+    public static OperationState requireTerminalState(String wireState) {
+        if (wireState == null || wireState.isBlank()) {
+            throw new IllegalArgumentException("Terminal outcome is required");
+        }
+        OperationState parsed;
+        try {
+            parsed = parseState(wireState);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Unsupported terminal outcome: " + wireState, ex);
+        }
+        if (!parsed.isTerminal()) {
+            throw new IllegalArgumentException("Unsupported terminal outcome: " + wireState);
+        }
+        return parsed;
     }
 }

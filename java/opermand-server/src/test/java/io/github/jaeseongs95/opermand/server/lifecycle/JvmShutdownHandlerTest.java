@@ -116,14 +116,26 @@ class JvmShutdownHandlerTest {
     }
 
     @Test
-    @DisplayName("when exitJvmOnShutdown is false closes synchronously without calling jvmExiter")
-    void closesSynchronouslyWithoutJvmExitWhenDisabled() {
+    @DisplayName("when exitJvmOnShutdown is false closes asynchronously off the caller thread without calling jvmExiter")
+    void closesAsynchronouslyWithoutJvmExitWhenDisabled() throws Exception {
         GenericApplicationContext ctx = new GenericApplicationContext();
+        CountDownLatch closed = new CountDownLatch(1);
+        AtomicReference<String> closeThreadName = new AtomicReference<>();
+        ctx.addApplicationListener((ApplicationListener<ContextClosedEvent>) event -> {
+            closeThreadName.set(Thread.currentThread().getName());
+            closed.countDown();
+        });
         ctx.refresh();
         List<Integer> codes = new CopyOnWriteArrayList<>();
-        JvmShutdownHandler handler = new JvmShutdownHandler(ctx, Clock.systemUTC(), false, 0L, codes::add);
+        JvmShutdownHandler handler = new JvmShutdownHandler(ctx, Clock.systemUTC(), false, 15L, codes::add);
 
         handler.shutdown(0);
+        assertThat(closed.await(5, TimeUnit.SECONDS)).isTrue();
+        assertThat(closeThreadName.get()).startsWith(JvmShutdownHandler.THREAD_NAME_PREFIX);
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (ctx.isActive() && System.nanoTime() < deadline) {
+            Thread.sleep(10L);
+        }
         assertThat(ctx.isActive()).isFalse();
         assertThat(codes).isEmpty();
     }

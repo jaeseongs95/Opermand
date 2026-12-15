@@ -27,7 +27,7 @@ class PublicRepositoryHygieneTest {
         "(?i:(?:^|[^a-z0-9])b8[a-z](?:_[a-z0-9]+)?(?=$|[^a-z0-9]))"
             + "|(?i:(?:^|[^a-z0-9])wave\\s*\\d+(?=$|[^a-z0-9]))"
             + "|(?<=[a-z])Wave\\d+(?=$|[^a-z0-9]|[A-Z])"
-            + "|\\bR(?:[1-9]|1\\d)\\b"
+            + "|\\bR[1-9]\\d*\\b"
     );
     private static final Pattern INTERNAL_LEDGER_OR_AUDIT_TOKEN = Pattern.compile(
         "\\b(?:SSH_" + "PORTAL(?:-[A-Z]+-\\d+)?|ADR-\\d{4}|VER-\\d{4}|[ISTCD]-\\d{4})\\b"
@@ -167,8 +167,16 @@ class PublicRepositoryHygieneTest {
             assertThat(enNamed).isEmpty();
         }
 
-        assertParityInDirectory(docsRoot, Set.of());
-        assertParityInDirectory(docsRoot.resolve("releases"), Set.of("v3.0.0-github-release.md"));
+        Path releasesDir = docsRoot.resolve("releases");
+        try (Stream<Path> walk = Files.walk(docsRoot)) {
+            List<Path> directories = walk.filter(Files::isDirectory).sorted().toList();
+            for (Path directory : directories) {
+                Set<String> allowedStandalone = directory.equals(releasesDir)
+                    ? Set.of("v3.0.0-github-release.md")
+                    : Set.of();
+                assertParityInDirectory(directory, allowedStandalone);
+            }
+        }
     }
 
     @Test
@@ -216,6 +224,8 @@ class PublicRepositoryHygieneTest {
         assertThat(INTERNAL_PHASE_TOKEN.matcher("round " + "R" + "3 review").find()).isTrue();
         assertThat(INTERNAL_PHASE_TOKEN.matcher("round " + "R" + "8 review").find()).isTrue();
         assertThat(INTERNAL_PHASE_TOKEN.matcher("round " + "R" + "15 gate").find()).isTrue();
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("round " + "R" + "20 gate").find()).isTrue();
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("round " + "R" + "100 gate").find()).isTrue();
         assertThat(INTERNAL_PHASE_TOKEN.matcher("phase " + "Wave" + "2 fix").find()).isTrue();
         assertThat(INTERNAL_PHASE_TOKEN.matcher("binds" + "Wave" + "2SecurityKeys").find()).isTrue();
         assertThat(INTERNAL_PHASE_TOKEN.matcher("mem:" + "b8" + "d_cov_1").find()).isTrue();

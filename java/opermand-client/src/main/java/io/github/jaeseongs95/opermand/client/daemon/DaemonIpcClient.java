@@ -40,9 +40,12 @@ public final class DaemonIpcClient {
     }
 
     DaemonIpcClient(Path stateDir, JsonMapper jsonMapper, SafeFilesystem fs, long readTimeoutBufferMs) {
-        this.stateDir = Objects.requireNonNull(stateDir, "stateDir").toAbsolutePath().normalize();
-        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.fs = Objects.requireNonNull(fs, "fs");
+        Objects.requireNonNull(stateDir, "stateDir");
+        this.fs.validatePathSyntax(stateDir);
+        this.stateDir = stateDir.toAbsolutePath().normalize();
+        this.fs.validatePathSyntax(this.stateDir);
+        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.readTimeoutBufferMs = Math.clamp(readTimeoutBufferMs, 50L, 30_000L);
     }
 
@@ -115,7 +118,9 @@ public final class DaemonIpcClient {
                 if (pathStr.isBlank()) {
                     throw new IOException("Missing unix socket path in daemon.endpoint");
                 }
-                Path sockPath = Path.of(pathStr).toAbsolutePath().normalize();
+                Path rawSock = Path.of(pathStr);
+                fs.validatePathSyntax(rawSock);
+                Path sockPath = rawSock.toAbsolutePath().normalize();
                 if (!Objects.equals(sockPath.getParent(), stateDir)) {
                     throw new IOException("Unix socket path escapes daemon state directory: " + sockPath);
                 }

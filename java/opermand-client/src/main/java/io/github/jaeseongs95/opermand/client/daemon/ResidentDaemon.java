@@ -11,7 +11,6 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,8 +28,10 @@ import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.BearerTokens;
 import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
+import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
 import io.github.jaeseongs95.opermand.client.watch.CompletionWaker;
@@ -203,7 +204,12 @@ public final class ResidentDaemon implements Closeable {
             } catch (RuntimeException ex) {
                 // Isolate per-route failures (e.g. bad token file/reparse point or transient observer crash)
                 // so sibling healthy routes continue polling in the same cycle.
-                LOG.warn("Polling route '{}' failed; continuing with remaining routes", entry.getKey(), ex);
+                LOG.warn(
+                    "Polling route '{}' failed ({}): {}; continuing with remaining routes",
+                    entry.getKey(),
+                    ex.getClass().getSimpleName(),
+                    BearerTokens.sanitizeExceptionMessage(ex.getMessage())
+                );
             }
         }
     }
@@ -222,7 +228,12 @@ public final class ResidentDaemon implements Closeable {
                     pollOnce(DEFAULT_BATCH_WAIT_MS);
                     backoffMs = 1_000L;
                 } catch (RuntimeException ex) {
-                    LOG.warn("Daemon watch loop iteration failed; backing off {}ms", backoffMs, ex);
+                    LOG.warn(
+                        "Daemon watch loop iteration failed ({}): {}; backing off {}ms",
+                        ex.getClass().getSimpleName(),
+                        BearerTokens.sanitizeExceptionMessage(ex.getMessage()),
+                        backoffMs
+                    );
                     awaitSignal(backoffMs);
                     backoffMs = Math.min(backoffMs * 2L, 30_000L);
                 }
@@ -242,7 +253,7 @@ public final class ResidentDaemon implements Closeable {
             return;
         }
         OperationObserver routeObserver = resolveRouteObserver(route);
-        String authHeader = "Bearer " + token;
+        String authHeader = BearerTokens.formatBearerHeader(token);
         URI origin = URI.create(route.origin().trim());
         boolean useBatch = routeBatchSupported.getOrDefault(routeName, Boolean.TRUE);
         if (useBatch) {
@@ -381,18 +392,21 @@ public final class ResidentDaemon implements Closeable {
         OperationObserver.ObservedOperation obs,
         long version
     ) {
-        boolean isTerminal = terminalStates.isTerminalWire(obs.state());
-        WatchState nextStatus = isTerminal && !"UNKNOWN".equalsIgnoreCase(obs.state()) ? WatchState.TERMINAL_RECORDED : WatchState.ACTIVE;
+        OperationState observedState = terminalStates.parseWire(obs.state());
+        boolean isTerminal = terminalStates.isTerminal(observedState);
+        WatchState nextStatus = isTerminal && observedState != OperationState.UNKNOWN
+            ? WatchState.TERMINAL_RECORDED
+            : WatchState.ACTIVE;
         DaemonStateStore.WatchEntry updated = store.updateWatchProgress(
             watch.watchId(), obs.id(), obs.operationKey(), obs.targetId(), version, nextStatus
         );
         if (!isTerminal) {
             return;
         }
-        String outcome = obs.state().trim().toUpperCase(Locale.ROOT);
+        String outcome = observedState.name();
         int exitCode = obs.exitCode() != null
             ? obs.exitCode()
-            : ("COMPLETED".equals(outcome) && !Boolean.TRUE.equals(obs.failed()) ? 0 : -1);
+            : (observedState == OperationState.COMPLETED && !Boolean.TRUE.equals(obs.failed()) ? 0 : -1);
         DaemonStateStore.RecordOutcome recorded = store.recordTerminalNotice(
             routeName,
             watch.host(),
@@ -453,7 +467,13 @@ public final class ResidentDaemon implements Closeable {
                 return;
             }
             DaemonStateStore.NoticeEntry target = claimed.orElseThrow();
-            executor.execute(() -> executeCodexWake(target));
+            try {
+                executor.execute(() -> executeCodexWake(target));
+            } catch (RuntimeException ex) {
+                store.releaseWakeLease(target.receipt(), CODEX_RETRY_DELAY_MS, "EXECUTOR_REJECTED");
+                LOG.warn("Failed scheduling Codex wake for receipt '{}'; released lease for retry", target.receipt(), ex);
+                return;
+            }
         }
     }
 
@@ -645,7 +665,7 @@ public final class ResidentDaemon implements Closeable {
                 Path p = fs.validateSafePath(route.tokenFile().trim());
                 String raw = fs.readBoundedUtf8File(p, SafeFilesystem.MAX_TOKEN_FILE_BYTES).trim();
                 if (!raw.isEmpty()) {
-                    return raw;
+                    return validateRouteTokenOrWarn(route.name(), raw);
                 }
             } catch (IllegalArgumentException | UncheckedIOException ex) {
                 return null;
@@ -654,7 +674,7 @@ public final class ResidentDaemon implements Closeable {
         if (route.tokenEnv() != null && !route.tokenEnv().isBlank()) {
             String envVal = environment.getProperty(route.tokenEnv());
             if (envVal != null && !envVal.isBlank()) {
-                return envVal.trim();
+                return validateRouteTokenOrWarn(route.name(), envVal.trim());
             }
         }
         if (hasExplicitTokenSource) {
@@ -664,10 +684,20 @@ public final class ResidentDaemon implements Closeable {
         }
         String devToken = environment.getProperty("OPERMAND_DEVICE_TOKEN");
         if (devToken != null && !devToken.isBlank()) {
-            return devToken.trim();
+            return validateRouteTokenOrWarn(route.name(), devToken.trim());
         }
         String legacyDevToken = environment.getProperty("BRIDGE_DEVICE_TOKEN");
-        return legacyDevToken != null && !legacyDevToken.isBlank() ? legacyDevToken.trim() : null;
+        return legacyDevToken != null && !legacyDevToken.isBlank()
+            ? validateRouteTokenOrWarn(route.name(), legacyDevToken.trim())
+            : null;
+    }
+
+    private static String validateRouteTokenOrWarn(String routeName, String candidate) {
+        if (!BearerTokens.isValidTokenValue(candidate)) {
+            LOG.warn("Ignoring invalid authentication token for route '{}' (contains disallowed characters)", routeName);
+            return null;
+        }
+        return candidate;
     }
 
     private boolean isExpired(DaemonStateStore.WatchEntry w) {

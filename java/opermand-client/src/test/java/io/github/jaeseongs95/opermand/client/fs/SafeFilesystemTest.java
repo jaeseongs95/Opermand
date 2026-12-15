@@ -9,7 +9,19 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryFlag;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
+import java.nio.file.attribute.AclFileAttributeView;
+import java.nio.file.attribute.UserPrincipal;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
+import io.github.jaeseongs95.opermand.client.BearerTokens;
+import io.github.jaeseongs95.opermand.client.TestClientFsLinks;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -253,6 +265,71 @@ class SafeFilesystemTest {
         } finally {
             Thread.interrupted();
         }
+    }
+
+    @Test
+    @DisplayName("Every SafeFilesystem entry point blocks UNC, extended device, ADS, and reserved device names before OS I/O, and PathLockTable deduplicates live locks")
+    void allEntryPointsRejectUncAdsAndReservedBeforeIoAndPathLockTableSharesLiveLocks(@TempDir Path tempDir) throws IOException {
+        for (Path bad : List.of(
+            Path.of("\\\\127.0.0.1\\share\\file.txt"),
+            TestClientFsLinks.syntheticPath("//127.0.0.1/share/file.txt"),
+            Path.of("\\/127.0.0.1/share/file.txt"),
+            Path.of("/\\127.0.0.1/share/file.txt"),
+            TestClientFsLinks.syntheticPath("\\\\?\\C:\\file.txt"),
+            TestClientFsLinks.syntheticPath("\\\\.\\pipe\\opermand"),
+            tempDir.resolve("CON"),
+            tempDir.resolve("NUL"),
+            tempDir.resolve("CONIN$"),
+            tempDir.resolve("CONOUT$"),
+            TestClientFsLinks.syntheticPath(tempDir.toAbsolutePath() + "\\state.json:ads")
+        )) {
+            assertThatThrownBy(() -> fs.ensureOwnerDirectory(bad)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> fs.rejectSymlinkChain(bad)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> fs.rejectReparsePoint(bad, false)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> fs.writeAtomicFsync(bad, "x")).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> fs.isSafeRegularFile(bad)).isInstanceOf(IllegalArgumentException.class);
+        }
+
+        // applyAclOwnerPermissions builds single owner-only ALLOW entry for files and inheritable entry for directories
+        SafeFilesystem.applyAclOwnerPermissions(null, false);
+        UserPrincipal owner = () -> "opermand-owner";
+        AtomicReference<List<AclEntry>> capturedAcl = new AtomicReference<>();
+        AclFileAttributeView stubAcl = new AclFileAttributeView() {
+            @Override public String name() { return "acl"; }
+            @Override public UserPrincipal getOwner() { return owner; }
+            @Override public void setOwner(UserPrincipal p) { /* no-op */ }
+            @Override public List<AclEntry> getAcl() { return capturedAcl.get(); }
+            @Override public void setAcl(List<AclEntry> acl) { capturedAcl.set(List.copyOf(acl)); }
+        };
+        SafeFilesystem.applyAclOwnerPermissions(stubAcl, false);
+        assertThat(capturedAcl.get()).hasSize(1);
+        assertThat(capturedAcl.get().getFirst().type()).isEqualTo(AclEntryType.ALLOW);
+        assertThat(capturedAcl.get().getFirst().principal()).isEqualTo(owner);
+        assertThat(capturedAcl.get().getFirst().permissions()).containsExactlyInAnyOrderElementsOf(EnumSet.allOf(AclEntryPermission.class));
+        assertThat(capturedAcl.get().getFirst().flags()).isEmpty();
+
+        SafeFilesystem.applyAclOwnerPermissions(stubAcl, true);
+        assertThat(capturedAcl.get().getFirst().flags())
+            .containsExactlyInAnyOrder(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT);
+
+        // BearerTokens value record validates token, masks toString, and sanitizes exception messages without losing non-auth text
+        BearerTokens token = new BearerTokens("tok-valid-123");
+        assertThat(token.authorizationHeader()).isEqualTo("Bearer tok-valid-123");
+        assertThat(token.toString()).isEqualTo("BearerTokens[REDACTED]").doesNotContain("tok-valid-123");
+        assertThat(BearerTokens.sanitizeExceptionMessage("invalid header value: \"Bearer secret\""))
+            .isEqualTo("Authentication or HTTP header validation failed");
+        assertThat(BearerTokens.sanitizeExceptionMessage("Parse failed\n at line 1\r\t"))
+            .isEqualTo("Parse failed  at line 1  ")
+            .doesNotContain("\n", "\r", "\t");
+        assertThat(BearerTokens.sanitizeExceptionMessage("plain message")).isEqualTo("plain message");
+
+        // PathLockTable returns the same lock instance while strongly held
+        PathLockTable table = new PathLockTable();
+        Path key = tempDir.resolve("lock-key");
+        ReentrantLock first = table.get(key);
+        ReentrantLock second = table.get(key);
+        assertThat(first).isSameAs(second);
+        assertThat(table.approximateSize()).isEqualTo(1);
     }
 
     private static void createDirectoryLinkCrossPlatform(Path linkDir, Path targetDir) throws IOException, InterruptedException {

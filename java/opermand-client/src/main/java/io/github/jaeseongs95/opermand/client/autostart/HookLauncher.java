@@ -2,38 +2,20 @@ package io.github.jaeseongs95.opermand.client.autostart;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
-import java.nio.file.attribute.AclEntry;
-import java.nio.file.attribute.AclEntryFlag;
-import java.nio.file.attribute.AclEntryPermission;
-import java.nio.file.attribute.AclEntryType;
-import java.nio.file.attribute.AclFileAttributeView;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.PosixFileAttributeView;
-import java.nio.file.attribute.PosixFilePermission;
-import java.nio.file.attribute.UserPrincipal;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.EnumSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.BiPredicate;
 import java.util.function.LongUnaryOperator;
@@ -41,6 +23,7 @@ import java.util.function.LongUnaryOperator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import io.github.jaeseongs95.opermand.client.fs.PathLockTable;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 
 /**
@@ -61,23 +44,7 @@ public final class HookLauncher {
     private static final Logger LOG = LoggerFactory.getLogger(HookLauncher.class);
     private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
     private static final int MAX_PID_FILE_BYTES = 4_096;
-    private static final ConcurrentHashMap<Path, ReentrantLock> IN_PROCESS_LOCKS = new ConcurrentHashMap<>();
-    private static final int ATOMIC_MOVE_MAX_ATTEMPTS = 5;
-    private static final long ATOMIC_MOVE_RETRY_BASE_MS = 25L;
-    private static final Set<PosixFilePermission> OWNER_DIR_PERMS = EnumSet.of(
-        PosixFilePermission.OWNER_READ,
-        PosixFilePermission.OWNER_WRITE,
-        PosixFilePermission.OWNER_EXECUTE
-    );
-    private static final Set<PosixFilePermission> OWNER_FILE_PERMS = EnumSet.of(
-        PosixFilePermission.OWNER_READ,
-        PosixFilePermission.OWNER_WRITE
-    );
-
-    @FunctionalInterface
-    interface MoveOperation {
-        void move(Path source, Path target, boolean atomic) throws IOException;
-    }
+    private static final PathLockTable IN_PROCESS_LOCKS = new PathLockTable();
 
     private final CommandRunner runner;
     private final BiPredicate<ResidentRecord, AutostartConfig> residentAliveCheck;
@@ -106,7 +73,9 @@ public final class HookLauncher {
 
     /** Returns the sibling kernel alive-lock file path associated with {@code pidFile}. */
     public static Path aliveLockPath(Path pidFile) {
-        Path normalized = Objects.requireNonNull(pidFile, "pidFile").toAbsolutePath().normalize();
+        Objects.requireNonNull(pidFile, "pidFile");
+        SAFE_FS.validatePathSyntax(pidFile);
+        Path normalized = pidFile.toAbsolutePath().normalize();
         Path parent = Objects.requireNonNull(normalized.getParent(), "PID file parent");
         return parent.resolve(normalized.getFileName().toString() + ".alive");
     }
@@ -122,17 +91,15 @@ public final class HookLauncher {
      * when another live watcher already holds the lock.
      */
     public static Optional<WatcherLock> tryAcquireWatcherAliveLock(Path aliveLockFile) {
-        Path normalized = Objects.requireNonNull(aliveLockFile, "aliveLockFile").toAbsolutePath().normalize();
+        Path normalized = SAFE_FS.validateSafePath(Objects.requireNonNull(aliveLockFile, "aliveLockFile"));
         Path parent = Objects.requireNonNull(normalized.getParent(), "aliveLockFile parent");
         FileChannel channel = null;
         FileLock lock = null;
         try {
-            rejectSymlinkChain(normalized);
-            Files.createDirectories(parent);
-            applyOwnerPermissions(parent, true);
-            rejectLinkOrDirectory(normalized);
+            SAFE_FS.ensureOwnerDirectory(parent);
+            SAFE_FS.rejectReparsePoint(normalized, false);
             channel = FileChannel.open(normalized, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
-            applyOwnerPermissions(normalized, false);
+            SAFE_FS.applyOwnerFilePermissions(normalized);
             lock = channel.tryLock();
             if (lock == null) {
                 closeLockQuietly(null, channel);
@@ -163,10 +130,10 @@ public final class HookLauncher {
         Objects.requireNonNull(config, "config");
         Objects.requireNonNull(pidFile, "pidFile");
         Objects.requireNonNull(preserveEnvKeys, "preserveEnvKeys");
-        Path safePidFile = pidFile.toAbsolutePath().normalize();
-        Path safeWorkDir = config.workingDirectory().toAbsolutePath().normalize();
-        Path aliveLock = aliveLockPath(safePidFile);
-        Path spawnLock = spawnLockPath(safePidFile);
+        Path safePidFile = SAFE_FS.validateSafePath(pidFile);
+        Path safeWorkDir = SAFE_FS.validateSafePath(config.workingDirectory());
+        Path aliveLock = SAFE_FS.validateSafePath(aliveLockPath(safePidFile));
+        Path spawnLock = SAFE_FS.validateSafePath(spawnLockPath(safePidFile));
         Path parent = Objects.requireNonNull(safePidFile.getParent(), "PID file parent");
 
         if (Files.isDirectory(safePidFile, LinkOption.NOFOLLOW_LINKS)) {
@@ -176,19 +143,16 @@ public final class HookLauncher {
             );
         }
 
-        ReentrantLock inProcessLock = IN_PROCESS_LOCKS.computeIfAbsent(spawnLock, ignored -> new ReentrantLock());
+        ReentrantLock inProcessLock = IN_PROCESS_LOCKS.get(spawnLock);
         inProcessLock.lock();
         try {
-            rejectSymlinkChain(safePidFile);
-            rejectSymlinkChain(safeWorkDir);
-            Files.createDirectories(parent);
-            applyOwnerPermissions(parent, true);
-            rejectLinkOrDirectory(aliveLock);
-            rejectLinkOrDirectory(spawnLock);
+            SAFE_FS.ensureOwnerDirectory(parent);
+            SAFE_FS.rejectReparsePoint(aliveLock, false);
+            SAFE_FS.rejectReparsePoint(spawnLock, false);
             try (FileChannel spawnChannel = FileChannel.open(spawnLock, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS)) {
                 FileLock spawnFileLock = spawnChannel.lock();
                 try {
-                    applyOwnerPermissions(spawnLock, false);
+                    SAFE_FS.applyOwnerFilePermissions(spawnLock);
                     ResidentRecord existing = readResidentRecord(safePidFile);
                     if (isAliveLockHeld(aliveLock)) {
                         return new LaunchOutcome(false, existing != null ? existing.pid() : -1L);
@@ -201,9 +165,10 @@ public final class HookLauncher {
                     command.add(config.executablePath().toString());
                     command.addAll(config.arguments());
                     try {
-                        Files.createDirectories(safeWorkDir);
-                    } catch (IOException ex) {
-                        throw new UncheckedIOException("Failed creating resident working directory: " + safeWorkDir, ex);
+                        SAFE_FS.ensureOwnerDirectory(safeWorkDir);
+                    } catch (UncheckedIOException ex) {
+                        IOException cause = ex.getCause() != null ? ex.getCause() : new IOException(ex);
+                        throw new UncheckedIOException("Failed creating resident working directory: " + safeWorkDir, cause);
                     }
                     long newPid = runner.spawnDetached(List.copyOf(command), safeWorkDir, preserveEnvKeys);
                     if (newPid <= 0) {
@@ -211,7 +176,7 @@ public final class HookLauncher {
                     }
                     long startEpochMillis = startTimeResolver.applyAsLong(newPid);
                     String execName = executableFileName(config.executablePath());
-                    writeRecordAtomically(safePidFile, new ResidentRecord(newPid, startEpochMillis, execName));
+                    SAFE_FS.writeAtomicFsync(safePidFile, new ResidentRecord(newPid, startEpochMillis, execName).serialize() + "\n");
                     return new LaunchOutcome(true, newPid);
                 } finally {
                     spawnFileLock.release();
@@ -225,7 +190,7 @@ public final class HookLauncher {
     }
 
     private static boolean isAliveLockHeld(Path aliveLock) throws IOException {
-        rejectLinkOrDirectory(aliveLock);
+        SAFE_FS.rejectReparsePoint(aliveLock, false);
         if (Files.notExists(aliveLock, LinkOption.NOFOLLOW_LINKS)) {
             return false;
         }
@@ -241,119 +206,8 @@ public final class HookLauncher {
         }
     }
 
-    private static void writeRecordAtomically(Path safePidFile, ResidentRecord record) throws IOException {
-        Path parent = Objects.requireNonNull(safePidFile.getParent(), "PID file parent");
-        rejectLinkOrDirectory(safePidFile);
-        byte[] bytes = (record.serialize() + "\n").getBytes(StandardCharsets.UTF_8);
-        Path temp = Files.createTempFile(parent, safePidFile.getFileName().toString() + ".", ".tmp");
-        try {
-            applyOwnerPermissions(temp, false);
-            try (FileChannel ch = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS)) {
-                ByteBuffer buf = ByteBuffer.wrap(bytes);
-                while (buf.hasRemaining()) {
-                    ch.write(buf);
-                }
-                ch.force(true);
-            }
-            applyOwnerPermissions(temp, false);
-            moveAtomicallyWithRetry(temp, safePidFile, HookLauncher::performMove);
-        } finally {
-            Files.deleteIfExists(temp);
-        }
-    }
-
-    static void performMove(Path source, Path target, boolean atomic) throws IOException {
-        if (atomic) {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-        } else {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
-        }
-    }
-
-    static void moveAtomicallyWithRetry(Path source, Path target, MoveOperation mover) throws IOException {
-        IOException lastError = null;
-        for (int attempt = 1; attempt <= ATOMIC_MOVE_MAX_ATTEMPTS; attempt++) {
-            try {
-                mover.move(source, target, true);
-                return;
-            } catch (AtomicMoveNotSupportedException unsupported) {
-                mover.move(source, target, false);
-                return;
-            } catch (IOException ex) {
-                lastError = ex;
-                if (attempt == ATOMIC_MOVE_MAX_ATTEMPTS) {
-                    break;
-                }
-                awaitMoveBackoff(attempt);
-            }
-        }
-        throw lastError;
-    }
-
-    private static void awaitMoveBackoff(int attempt) throws IOException {
-        try {
-            new CountDownLatch(1).await(ATOMIC_MOVE_RETRY_BASE_MS * attempt, TimeUnit.MILLISECONDS);
-        } catch (InterruptedException ie) {
-            Thread.currentThread().interrupt();
-            throw new IOException("Interrupted while retrying atomic move", ie);
-        }
-    }
-
-    private static void rejectLinkOrDirectory(Path path) throws IOException {
-        try {
-            BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isRegularFile()) {
-                throw new IllegalArgumentException("Symlink, junction, or non-regular file rejected: " + path);
-            }
-        } catch (NoSuchFileException missing) {
-            LOG.trace("Launcher state path does not yet exist: {}", path);
-        }
-    }
-
-    private static void rejectSymlinkChain(Path path) throws IOException {
-        Path cursor = path.getRoot();
-        for (Path segment : path) {
-            cursor = cursor == null ? segment : cursor.resolve(segment);
-            try {
-                BasicFileAttributes attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                if (attrs.isSymbolicLink() || attrs.isOther()) {
-                    throw new IllegalArgumentException("Symlink or junction in path chain rejected: " + cursor);
-                }
-            } catch (NoSuchFileException missing) {
-                break;
-            }
-        }
-    }
-
-    private static void applyOwnerPermissions(Path path, boolean directory) throws IOException {
-        PosixFileAttributeView posix = Files.getFileAttributeView(path, PosixFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
-        if (posix != null) {
-            posix.setPermissions(directory ? OWNER_DIR_PERMS : OWNER_FILE_PERMS);
-            return;
-        }
-        applyAclOwnerPermissions(
-            Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS),
-            directory
-        );
-    }
-
-    static void applyAclOwnerPermissions(AclFileAttributeView acl, boolean directory) throws IOException {
-        if (acl == null) {
-            return;
-        }
-        UserPrincipal owner = acl.getOwner();
-        AclEntry.Builder builder = AclEntry.newBuilder()
-            .setType(AclEntryType.ALLOW)
-            .setPrincipal(owner)
-            .setPermissions(EnumSet.allOf(AclEntryPermission.class));
-        if (directory) {
-            builder.setFlags(AclEntryFlag.FILE_INHERIT, AclEntryFlag.DIRECTORY_INHERIT);
-        }
-        acl.setAcl(List.of(builder.build()));
-    }
-
     private static ResidentRecord readResidentRecord(Path pidFile) {
-        if (!Files.isRegularFile(pidFile, LinkOption.NOFOLLOW_LINKS)) {
+        if (!SAFE_FS.isSafeRegularFile(pidFile)) {
             return null;
         }
         return ResidentRecord.parse(SAFE_FS.readBoundedUtf8File(pidFile, MAX_PID_FILE_BYTES).trim());

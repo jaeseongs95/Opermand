@@ -3,13 +3,13 @@ package io.github.jaeseongs95.opermand.client.watch;
 import java.net.URI;
 import java.time.Clock;
 import java.time.Instant;
-import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
 import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
+import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 
 /**
  * Long-polls the Opermand server until an operation reaches a terminal state (after owner approval and execution,
@@ -57,7 +57,7 @@ public final class OperationWatcher {
             long remainingMs = deadlineMs - clock.millis();
             if (remainingMs < 0L) {
                 if (finalProbeDone) {
-                    return new WatchOutcome(false, null, "TIMEOUT", lastState);
+                    return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
                 }
                 // Always perform one immediate post-sleep / post-deadline probe (waitMs=0) so completions
                 // that occurred during PC sleep are never silently dropped.
@@ -75,14 +75,15 @@ public final class OperationWatcher {
                     currentId = obs.id();
                 }
                 lastState = obs.state();
-                if (terminalStates.isTerminalWire(obs.state())) {
-                    CompletionNotice notice = buildTerminalNotice(request, obs);
+                OperationState observedState = terminalStates.parseWire(obs.state());
+                if (terminalStates.isTerminal(observedState)) {
+                    CompletionNotice notice = buildTerminalNotice(request, obs, observedState);
                     inbox.record(notice);
-                    return new WatchOutcome(true, notice, "TERMINAL", obs.state());
+                    return new WatchOutcome(true, notice, WatchStopReason.TERMINAL.wire(), obs.state());
                 }
                 long afterMs = clock.millis();
                 if (afterMs >= deadlineMs) {
-                    return new WatchOutcome(false, null, "TIMEOUT", lastState);
+                    return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
                 }
                 long elapsedMs = Math.max(0L, afterMs - cycleStartedMs);
                 if (elapsedMs < MIN_POLL_INTERVAL_MS) {
@@ -97,7 +98,7 @@ public final class OperationWatcher {
                 }
                 long nowMs = clock.millis();
                 if (nowMs >= deadlineMs) {
-                    return new WatchOutcome(false, null, "TIMEOUT", lastState);
+                    return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
                 }
                 long sleepMs = Math.min(backoffMs, Math.max(0L, deadlineMs - nowMs));
                 backoffMs = Math.min(backoffMs * 2L, MAX_BACKOFF_MS);
@@ -107,20 +108,24 @@ public final class OperationWatcher {
                     }
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
-                    return new WatchOutcome(false, null, "INTERRUPTED", lastState);
+                    return new WatchOutcome(false, null, WatchStopReason.INTERRUPTED.wire(), lastState);
                 }
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
-                return new WatchOutcome(false, null, "INTERRUPTED", lastState);
+                return new WatchOutcome(false, null, WatchStopReason.INTERRUPTED.wire(), lastState);
             }
         }
     }
 
-    private CompletionNotice buildTerminalNotice(WatchRequest request, OperationObserver.ObservedOperation obs) {
-        String outcome = obs.state().trim().toUpperCase(Locale.ROOT);
+    private CompletionNotice buildTerminalNotice(
+        WatchRequest request,
+        OperationObserver.ObservedOperation obs,
+        OperationState observedState
+    ) {
+        String outcome = observedState.name();
         int exitCode = obs.exitCode() != null
             ? obs.exitCode()
-            : ("COMPLETED".equals(outcome) && !Boolean.TRUE.equals(obs.failed()) ? 0 : -1);
+            : (observedState == OperationState.COMPLETED && !Boolean.TRUE.equals(obs.failed()) ? 0 : -1);
         String receipt = request.receipt() != null && !request.receipt().isBlank()
             ? request.receipt()
             : UUID.randomUUID().toString();

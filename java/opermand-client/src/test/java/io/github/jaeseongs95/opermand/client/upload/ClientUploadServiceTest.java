@@ -366,6 +366,19 @@ class ClientUploadServiceTest {
         HttpUploadTransport okHttps = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 200, "{\"uuid\":\"" + UUID_TEXT + "\"}")), mapper);
         assertThat(okHttps.complete(httpsOrigin, "Bearer tok", uuid)).isEqualTo(uuid);
 
+        // Control characters in Authorization header are rejected without echoing the token value
+        String badAuth = "Bearer SECRET_UPLOAD_TOKEN_42\r\nX-Evil: 1";
+        assertThatThrownBy(() -> okHttps.complete(httpsOrigin, badAuth, uuid))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageNotContaining("SECRET_UPLOAD_TOKEN_42")
+            .hasMessageNotContaining("X-Evil");
+        assertThatThrownBy(() -> okHttps.stat(httpsOrigin, badAuth, uuid))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageNotContaining("SECRET_UPLOAD_TOKEN_42");
+        assertThatThrownBy(() -> okHttps.putChunk(httpsOrigin, badAuth, uuid, 0, chunk, chunkDigest))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageNotContaining("SECRET_UPLOAD_TOKEN_42");
+
         HttpUploadTransport ioFail = new HttpUploadTransport(new StubHttpClient((req) -> {
             throw new IOException("connection reset");
         }), mapper);

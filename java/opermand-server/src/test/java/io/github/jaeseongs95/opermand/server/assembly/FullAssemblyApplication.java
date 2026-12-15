@@ -5,7 +5,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Comparator;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.stream.Stream;
 
+import org.springframework.beans.factory.DisposableBean;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -42,17 +47,50 @@ class FullAssemblyApplication {
     static final String COMMAND_OUTPUT = "ok\n";
 
     @Configuration(proxyBeanMethods = false)
-    static class TestEnvironmentBeans {
+    static class TestEnvironmentBeans implements DisposableBean {
+
+        private final List<Path> tempDirs = new CopyOnWriteArrayList<>();
+
+        private Path createManagedTempDir(String prefix) throws IOException {
+            Path dir = Files.createTempDirectory(prefix);
+            tempDirs.add(dir);
+            return dir;
+        }
+
+        @Override
+        public void destroy() {
+            for (Path dir : tempDirs) {
+                deleteRecursivelyQuietly(dir);
+            }
+            tempDirs.clear();
+        }
+
+        private static void deleteRecursivelyQuietly(Path root) {
+            if (!Files.exists(root)) {
+                return;
+            }
+            try (Stream<Path> walk = Files.walk(root)) {
+                walk.sorted(Comparator.reverseOrder()).forEach(path -> {
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (IOException ignored) {
+                        // Best-effort test temp directory cleanup.
+                    }
+                });
+            } catch (IOException ignored) {
+                // Best-effort test temp directory cleanup.
+            }
+        }
 
         @Bean
         EmbeddedSshServer sshServer() throws IOException {
-            Path root = Files.createTempDirectory("portal-full-sftp");
+            Path root = createManagedTempDir("portal-full-sftp");
             return EmbeddedSshServer.builder().password(USER, PASSWORD).script(COMMAND, new ScriptedCommand.Exits(0, COMMAND_OUTPUT, "")).sftp(root).start();
         }
 
         @Bean
         StorageSettings testStorageSettings() throws IOException {
-            Path base = Files.createTempDirectory("portal-full");
+            Path base = createManagedTempDir("portal-full");
             return new StorageSettings(base.resolve("artifacts"), base.resolve("outputs"),
                 new ArtifactLimits(100_000L, 10_000L, ArtifactLimits.CHUNK_BYTES, ArtifactLimits.UPLOAD_TTL, 0L), new StagingTimes(Duration.ofMinutes(10), Duration.ofHours(1)));
         }
@@ -62,7 +100,7 @@ class FullAssemblyApplication {
          */
         @Bean
         ConnectionFiles testConnectionFiles(EmbeddedSshServer server) throws IOException {
-            Path folder = Files.createTempDirectory("portal-full-config");
+            Path folder = createManagedTempDir("portal-full-config");
             Path profiles = Files.writeString(folder.resolve("profiles.toml"), profileFile(server), StandardCharsets.UTF_8);
             return new ConnectionFiles(profiles, folder.resolve("known_hosts"));
         }

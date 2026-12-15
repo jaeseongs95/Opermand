@@ -11,11 +11,13 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.InvalidKeyException;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -23,6 +25,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.stream.Stream;
 
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
@@ -108,6 +111,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     );
 
     static final int MAX_ENV_FILE_BYTES = 262_144;
+    static final int MAX_RETAINED_BACKUPS = 5;
     private static final int MAX_VALUE_BYTES = 8192;
     private static final Set<String> SAVE_REQUEST_KEYS = Set.of("expectedRevision", "acknowledged", "changes");
     private static final Set<String> RESTART_REQUEST_KEYS = Set.of("expectedRevision", "acknowledged");
@@ -478,7 +482,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         }
         String idleRaw = effectiveCombinationValue(env, "BRIDGE_ADMIN_SESSION_IDLE_SECONDS", baseEnvironment);
         String sessionMaxRaw = effectiveCombinationValue(env, "BRIDGE_ADMIN_SESSION_MAX_SECONDS", baseEnvironment);
-        if (!idleRaw.isEmpty() && !sessionMaxRaw.isEmpty()) {
+        if (idleRaw != null && !idleRaw.isEmpty() && sessionMaxRaw != null && !sessionMaxRaw.isEmpty()) {
             long idleSeconds = parseBoundedLong(idleRaw, 900L, 2_592_000L);
             long maxSeconds = parseBoundedLong(sessionMaxRaw, 900L, 2_592_000L);
             if (idleSeconds > maxSeconds) {
@@ -532,7 +536,9 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         changes.put("BRIDGE_OAUTH_AUTHORIZATION_URL", snapshot.authorizationUrl());
         changes.put("BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL", snapshot.adminMcpResourceUrl());
         for (String value : changes.values()) {
-            if (containsDisallowedPlaceholder(value) || value.getBytes(StandardCharsets.UTF_8).length > MAX_VALUE_BYTES) {
+            if (containsDisallowedControlChar(value)
+                || containsDisallowedPlaceholder(value)
+                || value.getBytes(StandardCharsets.UTF_8).length > MAX_VALUE_BYTES) {
                 throw new IllegalArgumentException("OAuth setting value cannot be stored in the env file");
             }
         }
@@ -564,6 +570,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             }
             throw ex;
         }
+        pruneOldBackups(backupFile);
     }
 
     private static Set<String> unionOf(Set<String> first, Set<String> second) {
@@ -721,6 +728,110 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         } catch (IOException | UnsafeStorageException ex) {
             throw new UncheckedIOException("Failed to create environment backup", new IOException(ex.getMessage(), ex));
         }
+    }
+
+    private void pruneOldBackups(Path newestBackup) {
+        Path pinnedBackup = startupFailureGuard.pendingBackupPath().orElse(null);
+        Path normalizedNewest = newestBackup != null ? newestBackup.toAbsolutePath().normalize() : null;
+        try {
+            PrivateFileVault vault = new PrivateFileVault(privateStorages);
+            vault.requireDirectoryNonLink(backupDir);
+            List<BackupCandidate> candidates = new ArrayList<>();
+            try (Stream<Path> entries = Files.list(backupDir)) {
+                for (Path entry : entries.toList()) {
+                    String name = entry.getFileName() != null ? entry.getFileName().toString() : "";
+                    if (!name.startsWith("backup-") || !name.endsWith(".env")) {
+                        continue;
+                    }
+                    try {
+                        BasicFileAttributes attrs = Files.readAttributes(entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                        if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()) {
+                            continue;
+                        }
+                        Path normalized = entry.toAbsolutePath().normalize();
+                        candidates.add(new BackupCandidate(
+                            normalized,
+                            attrs.lastModifiedTime().toMillis(),
+                            parseBackupEpochMillis(name),
+                            parseBackupSuffix(name),
+                            name
+                        ));
+                    } catch (IOException ex) {
+                        LOG.debug("Skipping unreadable env backup candidate '{}'", name, ex);
+                    }
+                }
+            }
+            if (candidates.size() <= MAX_RETAINED_BACKUPS) {
+                return;
+            }
+            candidates.sort(
+                Comparator.comparingLong(BackupCandidate::epochMillis)
+                    .thenComparingInt(BackupCandidate::suffix)
+                    .thenComparingLong(BackupCandidate::lastModifiedMillis)
+                    .thenComparing(BackupCandidate::fileName)
+                    .reversed()
+            );
+            java.util.Set<Path> keep = new java.util.LinkedHashSet<>();
+            if (pinnedBackup != null && Objects.equals(pinnedBackup.getParent(), backupDir)) {
+                keep.add(pinnedBackup);
+            }
+            if (normalizedNewest != null && Objects.equals(normalizedNewest.getParent(), backupDir)) {
+                keep.add(normalizedNewest);
+            }
+            for (BackupCandidate candidate : candidates) {
+                if (keep.size() >= MAX_RETAINED_BACKUPS) {
+                    break;
+                }
+                keep.add(candidate.path());
+            }
+            for (BackupCandidate candidate : candidates) {
+                if (!keep.contains(candidate.path())) {
+                    try {
+                        Files.deleteIfExists(candidate.path());
+                    } catch (IOException ex) {
+                        LOG.debug("Best-effort old env backup cleanup failed for '{}'", candidate.fileName(), ex);
+                    }
+                }
+            }
+        } catch (IOException | UnsafeStorageException ex) {
+            LOG.debug("Best-effort env backup pruning skipped for '{}'", backupDir, ex);
+        }
+    }
+
+    private static long parseBackupEpochMillis(String fileName) {
+        if (!fileName.startsWith("backup-")) {
+            return 0L;
+        }
+        int end = fileName.indexOf('-', "backup-".length());
+        if (end <= "backup-".length()) {
+            return 0L;
+        }
+        try {
+            return Long.parseLong(fileName.substring("backup-".length(), end));
+        } catch (NumberFormatException ex) {
+            return 0L;
+        }
+    }
+
+    private static int parseBackupSuffix(String fileName) {
+        if (!fileName.endsWith(".env")) {
+            return 0;
+        }
+        String stem = fileName.substring(0, fileName.length() - ".env".length());
+        int firstDash = stem.indexOf('-');
+        int secondDash = firstDash >= 0 ? stem.indexOf('-', firstDash + 1) : -1;
+        int thirdDash = secondDash >= 0 ? stem.indexOf('-', secondDash + 1) : -1;
+        if (thirdDash < 0 || thirdDash + 1 >= stem.length()) {
+            return 0;
+        }
+        try {
+            return Integer.parseInt(stem.substring(thirdDash + 1));
+        } catch (NumberFormatException ex) {
+            return 0;
+        }
+    }
+
+    private record BackupCandidate(Path path, long lastModifiedMillis, long epochMillis, int suffix, String fileName) {
     }
 
     private void writeEnvAtomically(byte[] content) {

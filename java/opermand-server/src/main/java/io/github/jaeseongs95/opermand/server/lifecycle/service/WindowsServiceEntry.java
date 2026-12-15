@@ -27,11 +27,24 @@ public class WindowsServiceEntry {
         AutoCloseable start(String[] args) throws Exception;
     }
 
+    @FunctionalInterface
+    interface PortalStarter {
+        AutoCloseable start(
+            String[] args,
+            Map<String, Object> parentProperties,
+            Map<String, Object> mcpOverrides,
+            Map<String, Object> adminOverrides
+        );
+    }
+
     private static final Logger LOG = LoggerFactory.getLogger(WindowsServiceEntry.class);
 
     private static final AtomicReference<WindowsServiceEntry> ACTIVE = new AtomicReference<>();
     private static final AtomicBoolean SERVICE_MODE = new AtomicBoolean(false);
     private static final AtomicReference<ServiceRunner> DEFAULT_RUNNER = new AtomicReference<>(WindowsServiceEntry::startDefaultPortal);
+    private static final AtomicReference<PortalStarter> PORTAL_STARTER =
+        new AtomicReference<>((args, parentProps, mcpProps, adminProps) ->
+            new PortalServerApplication().start(args, parentProps, mcpProps, adminProps));
 
     private final ServiceRunner runner;
     private final CountDownLatch startedLatch = new CountDownLatch(1);
@@ -76,10 +89,17 @@ public class WindowsServiceEntry {
         DEFAULT_RUNNER.set(runner != null ? runner : WindowsServiceEntry::startDefaultPortal);
     }
 
+    static void setPortalStarterForTest(PortalStarter starter) {
+        PORTAL_STARTER.set(starter != null
+            ? starter
+            : (args, parentProps, mcpProps, adminProps) ->
+                new PortalServerApplication().start(args, parentProps, mcpProps, adminProps));
+    }
+
     private static AutoCloseable startDefaultPortal(String[] args) {
-        return new PortalServerApplication().start(
+        return PORTAL_STARTER.get().start(
             args,
-            Map.of("opermand.lifecycle.exit-jvm-on-shutdown", "false"),
+            Map.of("opermand.lifecycle.exit-jvm-on-shutdown", "true"),
             Map.of(),
             Map.of()
         );

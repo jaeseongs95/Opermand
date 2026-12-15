@@ -169,6 +169,40 @@ class ClientAutostartManagerTest {
 
         String unit = manager.renderSystemdUserUnit(cfg);
         assertThat(unit).contains("arg$$val\\;semi\\'q\\\\tail%%1");
+        // WorkingDirectory must NOT be double-quoted and must only escape % -> %%
+        assertThat(unit).contains("WorkingDirectory=" + workDir + "\n");
+        assertThat(unit).doesNotContain("WorkingDirectory=\"");
+
+        // WorkingDirectory with % and shell characters escapes % -> %% without ExecStart quoting
+        Path specialWorkDir = tempDir.resolve("app 100% dir's;home").toAbsolutePath();
+        AutostartConfig specialCfg = new AutostartConfig(
+            "opermand-watch",
+            exe,
+            List.of("", "--flag", ""),
+            tempDir.toAbsolutePath(),
+            specialWorkDir
+        );
+        String specialUnit = manager.renderSystemdUserUnit(specialCfg);
+        assertThat(specialUnit).contains("WorkingDirectory=" + specialWorkDir.toString().replace("%", "%%") + "\n");
+        assertThat(specialUnit).doesNotContain("WorkingDirectory=\"");
+        // Empty arguments are preserved as explicit "" tokens in both Windows Run and systemd ExecStart
+        assertThat(specialUnit).contains("ExecStart=\"" + exe.toString().replace("\\", "\\\\") + "\" \"\" --flag \"\"\n");
+        assertThat(manager.buildWindowsRunCommand(specialCfg)).contains("\"" + exe + "\" \"\" --flag \"\"");
+
+        // AutostartConfig rejects UNC, mixed-slash UNC, extended device paths, ADS, and reserved device names
+        for (Path bad : List.of(
+            Path.of("\\\\127.0.0.1\\share\\app.exe"),
+            io.github.jaeseongs95.opermand.client.TestClientFsLinks.syntheticPath("//127.0.0.1/share/app.exe"),
+            Path.of("\\/127.0.0.1/share/app.exe"),
+            io.github.jaeseongs95.opermand.client.TestClientFsLinks.syntheticPath("\\\\?\\C:\\app.exe"),
+            tempDir.resolve("CON").toAbsolutePath(),
+            io.github.jaeseongs95.opermand.client.TestClientFsLinks.syntheticPath(tempDir.toAbsolutePath() + "\\app.exe:ads")
+        )) {
+            assertThatThrownBy(() -> new AutostartConfig("good", bad, List.of(), tempDir.toAbsolutePath(), tempDir.toAbsolutePath()))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new AutostartConfig("good", exe, List.of(), tempDir.toAbsolutePath(), bad))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test

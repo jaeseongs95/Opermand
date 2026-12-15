@@ -17,6 +17,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.BearerTokens;
 import io.github.jaeseongs95.opermand.domain.file.FileName;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
@@ -68,7 +69,7 @@ public final class HttpUploadTransport implements UploadTransport {
     @Override
     public ArtifactUuid begin(URI adminOrigin, String authorizationHeader, RequestKey operationKey, FileName fileName, long size, Digest sha256) {
         requireHttpOrigin(adminOrigin);
-        Objects.requireNonNull(authorizationHeader, "authorizationHeader");
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
         Objects.requireNonNull(operationKey, "operationKey");
         Objects.requireNonNull(fileName, "fileName");
         Objects.requireNonNull(sha256, "sha256");
@@ -79,14 +80,14 @@ public final class HttpUploadTransport implements UploadTransport {
         bodyMap.put("size", size);
         bodyMap.put("sha256", sha256.hex());
 
-        JsonNode json = sendJson(adminOrigin, "POST", resolveEndpoint(adminOrigin, "/api/artifacts"), authorizationHeader, serialize(bodyMap));
+        JsonNode json = sendJson(adminOrigin, "POST", resolveEndpoint(adminOrigin, "/api/artifacts"), validAuth, serialize(bodyMap));
         return ArtifactUuid.parse(requireString(json, "uuid"));
     }
 
     @Override
     public ChunkAck putChunk(URI adminOrigin, String authorizationHeader, ArtifactUuid uuid, int sequence, byte[] bytes, Digest chunkSha256) {
         requireHttpOrigin(adminOrigin);
-        Objects.requireNonNull(authorizationHeader, "authorizationHeader");
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
         Objects.requireNonNull(uuid, "uuid");
         Objects.requireNonNull(bytes, "bytes");
         Objects.requireNonNull(chunkSha256, "chunkSha256");
@@ -94,9 +95,9 @@ public final class HttpUploadTransport implements UploadTransport {
         URI uri = resolveEndpoint(adminOrigin, "/api/artifacts/" + uuid.text() + "/chunks/" + sequence);
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
             .timeout(requestTimeout)
-            .header("Authorization", authorizationHeader)
             .header("Content-Type", "application/octet-stream")
             .header(HEADER_CHUNK_SHA256, chunkSha256.hex());
+        applyAuthorizationHeader(builder, validAuth);
         applyExtraHeaders(builder, adminOrigin);
         HttpRequest request = builder.PUT(HttpRequest.BodyPublishers.ofByteArray(bytes)).build();
         JsonNode json = executeAndParse(request);
@@ -109,24 +110,24 @@ public final class HttpUploadTransport implements UploadTransport {
     @Override
     public ArtifactUuid complete(URI adminOrigin, String authorizationHeader, ArtifactUuid uuid) {
         requireHttpOrigin(adminOrigin);
-        Objects.requireNonNull(authorizationHeader, "authorizationHeader");
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
         Objects.requireNonNull(uuid, "uuid");
 
         URI uri = resolveEndpoint(adminOrigin, "/api/artifacts/" + uuid.text() + "/complete");
-        JsonNode json = sendJson(adminOrigin, "POST", uri, authorizationHeader, "{}");
+        JsonNode json = sendJson(adminOrigin, "POST", uri, validAuth, "{}");
         return ArtifactUuid.parse(requireString(json, "uuid"));
     }
 
     @Override
     public StagedStatus stat(URI adminOrigin, String authorizationHeader, ArtifactUuid uuid) {
         requireHttpOrigin(adminOrigin);
-        Objects.requireNonNull(authorizationHeader, "authorizationHeader");
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
         Objects.requireNonNull(uuid, "uuid");
 
         URI uri = resolveEndpoint(adminOrigin, "/api/artifacts/" + uuid.text());
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
-            .timeout(requestTimeout)
-            .header("Authorization", authorizationHeader);
+            .timeout(requestTimeout);
+        applyAuthorizationHeader(builder, validAuth);
         applyExtraHeaders(builder, adminOrigin);
         HttpRequest request = builder.GET().build();
         JsonNode json = executeAndParse(request);
@@ -141,18 +142,32 @@ public final class HttpUploadTransport implements UploadTransport {
     private JsonNode sendJson(URI adminOrigin, String method, URI uri, String authorizationHeader, String body) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
             .timeout(requestTimeout)
-            .header("Authorization", authorizationHeader)
             .header("Content-Type", "application/json");
+        applyAuthorizationHeader(builder, authorizationHeader);
         applyExtraHeaders(builder, adminOrigin);
         HttpRequest request = builder.method(method, HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build();
         return executeAndParse(request);
+    }
+
+    private static void applyAuthorizationHeader(HttpRequest.Builder builder, String authorizationHeader) {
+        String validAuth = BearerTokens.requireValidAuthorizationHeader(authorizationHeader);
+        try {
+            builder.header("Authorization", validAuth);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Invalid Authorization header");
+        }
     }
 
     private void applyExtraHeaders(HttpRequest.Builder builder, URI adminOrigin) {
         Map<String, String> extraHeaders = extraHeadersProvider.apply(adminOrigin);
         if (extraHeaders != null) {
             for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
-                builder.header(entry.getKey(), entry.getValue());
+                BearerTokens.requireValidHeader(entry.getKey(), entry.getValue());
+                try {
+                    builder.header(entry.getKey(), entry.getValue());
+                } catch (IllegalArgumentException ex) {
+                    throw new IllegalArgumentException("Invalid HTTP header: " + entry.getKey());
+                }
             }
         }
     }

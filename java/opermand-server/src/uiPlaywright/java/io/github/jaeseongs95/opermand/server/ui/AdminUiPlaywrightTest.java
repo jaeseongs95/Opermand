@@ -1327,10 +1327,49 @@ class AdminUiPlaywrightTest {
                 "-dname", "CN=localhost",
                 "-ext", "SAN=IP:127.0.0.1,DNS:localhost"
             ).redirectErrorStream(true).start();
-            String output = new String(proc.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-            int code = proc.waitFor();
-            if (code != 0) {
-                throw new IllegalStateException("keytool failed with exit " + code + ": " + output);
+            java.util.concurrent.atomic.AtomicReference<String> outRef = new java.util.concurrent.atomic.AtomicReference<>("");
+            Thread drainer = Thread.ofVirtual().start(() -> {
+                try (java.io.InputStream in = proc.getInputStream()) {
+                    outRef.set(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+                } catch (IOException ignored) {
+                    // Pipe closed during forced termination.
+                }
+            });
+            try {
+                proc.getOutputStream().close();
+                boolean finished = proc.waitFor(30, java.util.concurrent.TimeUnit.SECONDS);
+                if (!finished) {
+                    proc.destroyForcibly();
+                    proc.waitFor(2, java.util.concurrent.TimeUnit.SECONDS);
+                }
+                drainer.join(2_000L);
+                String output = outRef.get();
+                if (!finished) {
+                    throw new IllegalStateException("keytool timed out: " + output);
+                }
+                int code = proc.exitValue();
+                if (code != 0) {
+                    throw new IllegalStateException("keytool failed with exit " + code + ": " + output);
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                throw ex;
+            } finally {
+                if (proc.isAlive()) {
+                    proc.destroyForcibly();
+                }
+                drainer.interrupt();
+                closeQuietly(proc.getOutputStream());
+                closeQuietly(proc.getInputStream());
+                closeQuietly(proc.getErrorStream());
+            }
+        }
+
+        private static void closeQuietly(java.io.Closeable closeable) {
+            try {
+                closeable.close();
+            } catch (IOException ignored) {
+                // Best-effort test helper stream cleanup.
             }
         }
 

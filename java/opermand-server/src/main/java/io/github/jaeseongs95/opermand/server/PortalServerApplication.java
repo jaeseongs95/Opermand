@@ -203,6 +203,7 @@ public final class PortalServerApplication {
         boolean started = false;
         ConfigurableApplicationContext mcp = null;
         ConfigurableApplicationContext admin = null;
+        Throwable startupFailure = null;
         try {
             Map<String, Object> mcpProps = new LinkedHashMap<>();
             mcpProps.put("spring.main.banner-mode", "off");
@@ -255,11 +256,14 @@ public final class PortalServerApplication {
             parent.publishEvent(new PortalLifecycle.ReadyEvent());
             started = true;
             return new RunningPortal(parent, mcp, admin);
+        } catch (RuntimeException | Error ex) {
+            startupFailure = ex;
+            throw ex;
         } finally {
             if (!started) {
-                closeQuietly(admin);
-                closeQuietly(mcp);
-                closeQuietly(parent);
+                closeQuietly(admin, startupFailure);
+                closeQuietly(mcp, startupFailure);
+                closeQuietly(parent, startupFailure);
             }
         }
     }
@@ -278,12 +282,20 @@ public final class PortalServerApplication {
     }
 
     static String resolveVersion(String implementationVersion) {
-        return (implementationVersion == null || implementationVersion.isBlank()) ? "4.5.3" : implementationVersion.trim();
+        return (implementationVersion == null || implementationVersion.isBlank()) ? "4.5.4" : implementationVersion.trim();
     }
 
-    private void closeQuietly(ConfigurableApplicationContext ctx) {
-        if (ctx != null && ctx.isActive()) {
+    static void closeQuietly(ConfigurableApplicationContext ctx, Throwable primaryFailure) {
+        if (ctx == null || !ctx.isActive()) {
+            return;
+        }
+        try {
             ctx.close();
+        } catch (RuntimeException | Error ex) {
+            if (primaryFailure != null) {
+                primaryFailure.addSuppressed(ex);
+            }
+            LOG.warn("Failed closing application context during startup failure cleanup", ex);
         }
     }
 

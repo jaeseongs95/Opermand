@@ -13,6 +13,8 @@ import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -31,6 +33,7 @@ import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
  */
 public final class CompletionWaker {
 
+    private static final Logger LOG = LoggerFactory.getLogger(CompletionWaker.class);
     private static final Pattern UUID_PATTERN = Pattern.compile(
         "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-8][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$"
     );
@@ -211,7 +214,10 @@ public final class CompletionWaker {
 
     private static Path tryResolveBinary(String entry, String binaryName) {
         try {
-            Path candidate = Path.of(entry).resolve(binaryName).toAbsolutePath().normalize();
+            Path entryPath = Path.of(entry);
+            SAFE_FS.validatePathSyntax(entryPath);
+            Path candidate = entryPath.resolve(binaryName).toAbsolutePath().normalize();
+            SAFE_FS.validatePathSyntax(candidate);
             if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
                 return null;
             }
@@ -234,8 +240,10 @@ public final class CompletionWaker {
 
     private static WakeResult classifyRuntimeFailure(RuntimeException ex, String prefix) {
         if (hasTimeoutCause(ex)) {
+            LOG.debug("Completion wake '{}' timed out: {}", prefix, ex.getClass().getSimpleName(), ex);
             return WakeResult.unknown(prefix + "_TIMEOUT");
         }
+        LOG.debug("Completion wake '{}' failed with {}: {}", prefix, ex.getClass().getSimpleName(), ex.getMessage(), ex);
         return WakeResult.unknown(prefix + "_EXEC_FAILED");
     }
 

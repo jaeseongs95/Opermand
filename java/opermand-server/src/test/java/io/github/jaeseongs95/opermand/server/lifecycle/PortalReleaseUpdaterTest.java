@@ -762,7 +762,14 @@ class PortalReleaseUpdaterTest {
             refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, jarDir.resolve("absent.jar"), "http://127.0.0.1:8080/dl/"
         );
         assertThat(missingJar.capability().supported()).isFalse();
-        assertThat(missingJar.capability().reason()).isEqualTo(SelfUpdateReason.SYMLINK_NOT_ALLOWED.code());
+        assertThat(missingJar.capability().reason()).isEqualTo(SelfUpdateReason.TARGET_JAR_NOT_RESOLVED.code());
+
+        Path dirAsJar = Files.createDirectories(jarDir.resolve("dir-as.jar"));
+        PortalReleaseUpdater dirJar = updater(
+            refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, dirAsJar, "http://127.0.0.1:8080/dl/"
+        );
+        assertThat(dirJar.capability().supported()).isFalse();
+        assertThat(dirJar.capability().reason()).isEqualTo(SelfUpdateReason.TARGET_JAR_NOT_RESOLVED.code());
 
         // 3. Invalid currentVersion -> NO_UPDATE_AVAILABLE; non-semver expectedTag -> RELEASE_VERSION_CHANGED
         PortalReleaseUpdater badCurrent = updater(refresh -> available("not-semver", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, "http://127.0.0.1:8080/dl/");
@@ -1382,6 +1389,41 @@ class PortalReleaseUpdaterTest {
         ex.sendResponseHeaders(status, body.length);
         try (OutputStream out = ex.getResponseBody()) {
             out.write(body);
+        }
+    }
+
+    @Test
+    @DisplayName("malformed redirect Location URI maps to 502 RELEASE_DOWNLOAD_FAILED instead of leaking HTTP 500")
+    void malformedRedirectLocationMapsToBadGatewayDownloadFailed(@TempDir Path root) throws Exception {
+        Path jarDir = Files.createDirectories(root.resolve("lib"));
+        Path currentJar = Files.write(jarDir.resolve("opermand-server.jar"), buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication"));
+        StartupFailureGuard guard = new StartupFailureGuard(root.resolve("data"));
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/dl/", ex -> {
+            ex.getResponseHeaders().set("Location", "http://bad host/%ZZ");
+            respond(ex, 302, new byte[0]);
+        });
+        server.start();
+        try {
+            String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/dl/";
+            PortalReleaseUpdater updater = updater(
+                refresh -> available("3.3.0", "3.4.0"),
+                List.of(),
+                SupervisorKind.SYSTEMD,
+                guard,
+                currentJar,
+                baseUrl
+            );
+            assertThatThrownBy(() -> updater.triggerUpdate("v3.4.0"))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> {
+                    AdminApiException apiEx = (AdminApiException) ex;
+                    assertThat(apiEx.status()).isEqualTo(org.springframework.http.HttpStatus.BAD_GATEWAY);
+                    assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
+                });
+        } finally {
+            server.stop(0);
         }
     }
 

@@ -2,6 +2,10 @@ package io.github.jaeseongs95.opermand.server.lifecycle.service;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.time.Clock;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -13,6 +17,17 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.context.support.GenericApplicationContext;
+import org.springframework.mock.env.MockEnvironment;
+
+import io.github.jaeseongs95.opermand.server.assembly.SettingsAssembly;
+import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
+import io.github.jaeseongs95.opermand.server.lifecycle.JvmShutdownHandler;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartGate;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartOutcome;
+import io.github.jaeseongs95.opermand.server.lifecycle.RestartReason;
+import io.github.jaeseongs95.opermand.server.lifecycle.ShutdownHandler;
+import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
 
 class WindowsServiceEntryTest {
 
@@ -102,5 +117,93 @@ class WindowsServiceEntryTest {
         failingClose.signalStop();
         failingClose.startBlocking(null);
         assertThat(failingClose.isRunning()).isFalse();
+    }
+
+    @Test
+    @DisplayName("default Windows service portal startup enables exit-jvm-on-shutdown, executes restart off caller thread, and releases service stop latch with exit code 75")
+    void defaultPortalStartupWiresAsyncRestartAndReleasesStopLatch() throws Exception {
+        WindowsServiceEntry.registerActive(null);
+        CountDownLatch portalStarted = new CountDownLatch(1);
+        AtomicReference<Map<String, Object>> capturedParentProps = new AtomicReference<>();
+        AtomicBoolean handleClosed = new AtomicBoolean(false);
+        WindowsServiceEntry.setPortalStarterForTest((args, parentProps, mcpProps, adminProps) -> {
+            capturedParentProps.set(Map.copyOf(parentProps));
+            portalStarted.countDown();
+            return () -> handleClosed.set(true);
+        });
+
+        GenericApplicationContext ctx = new GenericApplicationContext();
+        ctx.refresh();
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<?> serviceFuture = pool.submit(() -> {
+                try {
+                    WindowsServiceEntry.start(new String[0]);
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+            });
+
+            assertThat(portalStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(WindowsServiceEntry.isWindowsServiceActive()).isTrue();
+            assertThat(capturedParentProps.get())
+                .containsEntry("opermand.lifecycle.exit-jvm-on-shutdown", "true");
+
+            // Wire real SettingsAssembly beans using the exact parent properties emitted by startDefaultPortal
+            MockEnvironment env = new MockEnvironment();
+            capturedParentProps.get().forEach((k, v) -> env.setProperty(k, String.valueOf(v)));
+            SettingsAssembly assembly = new SettingsAssembly();
+            ShutdownHandler wiredHandler = assembly.shutdownHandler(ctx, Clock.systemUTC(), env);
+            assertThat(wiredHandler).isInstanceOf(JvmShutdownHandler.class);
+            assertThat(((JvmShutdownHandler) wiredHandler).isExitJvmOnShutdown()).isTrue();
+
+            // Run actual ExitCodeRestartRequester + JvmShutdownHandler (with stubbed jvmExiter) to verify
+            // non-blocking off-thread shutdown, stopLatch release, and exit code 75 propagation.
+            CountDownLatch exited = new CountDownLatch(1);
+            List<Integer> exitCodes = new CopyOnWriteArrayList<>();
+            AtomicReference<String> shutdownThread = new AtomicReference<>();
+            JvmShutdownHandler observableHandler = new JvmShutdownHandler(
+                ctx,
+                Clock.systemUTC(),
+                ((JvmShutdownHandler) wiredHandler).isExitJvmOnShutdown(),
+                25L,
+                code -> {
+                    shutdownThread.set(Thread.currentThread().getName());
+                    exitCodes.add(code);
+                    exited.countDown();
+                }
+            );
+            ExitCodeRestartRequester requester = (ExitCodeRestartRequester) assembly.restartRequester(
+                new RestartGate(List.of()),
+                new SystemdEntry(),
+                env,
+                observableHandler
+            );
+            assertThat(requester.supervisor()).isEqualTo(SupervisorKind.WINDOWS_SERVICE);
+
+            RestartOutcome outcome = requester.requestRestart(RestartReason.ENVIRONMENT_CHANGE);
+            assertThat(outcome).isInstanceOf(RestartOutcome.Accepted.class);
+            assertThat(((RestartOutcome.Accepted) outcome).exitStatus())
+                .isEqualTo(ExitCodeRestartRequester.RESTART_EXIT_STATUS);
+            // Must NOT have closed synchronously on the caller (HTTP request) thread
+            assertThat(ctx.isActive()).isTrue();
+
+            assertThat(exited.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(shutdownThread.get()).startsWith(JvmShutdownHandler.THREAD_NAME_PREFIX);
+            assertThat(exitCodes).containsExactly(ExitCodeRestartRequester.RESTART_EXIT_STATUS);
+            assertThat(ctx.isActive()).isFalse();
+
+            // Service main thread stopLatch must have been released without zombie hang
+            serviceFuture.get(5, TimeUnit.SECONDS);
+            assertThat(WindowsServiceEntry.isWindowsServiceActive()).isFalse();
+            assertThat(handleClosed.get()).isTrue();
+        } finally {
+            WindowsServiceEntry.setPortalStarterForTest(null);
+            WindowsServiceEntry.stop(new String[0]);
+            if (ctx.isActive()) {
+                ctx.close();
+            }
+            pool.shutdownNow();
+        }
     }
 }

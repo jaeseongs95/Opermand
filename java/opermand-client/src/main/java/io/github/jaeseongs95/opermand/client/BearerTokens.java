@@ -1,0 +1,153 @@
+package io.github.jaeseongs95.opermand.client;
+
+import java.util.Locale;
+
+/**
+ * Validates HTTP Bearer tokens and {@code Authorization} header values before they reach
+ * {@code java.net.http.HttpRequest.Builder}, and sanitizes exception messages so raw tokens
+ * are never echoed into CLI error JSON or daemon logs.
+ */
+public record BearerTokens(String value) {
+
+    private static final String INVALID_TOKEN_MESSAGE =
+        "Authentication token contains invalid characters (whitespace or control characters are forbidden)";
+    private static final String INVALID_AUTH_HEADER_MESSAGE =
+        "Authorization header contains invalid characters";
+    private static final String REDACTED_MESSAGE =
+        "Authentication or HTTP header validation failed";
+
+    public BearerTokens {
+        value = requireValidToken(value);
+    }
+
+    /** Formats this validated token as an HTTP {@code Authorization} header value. */
+    public String authorizationHeader() {
+        return "Bearer " + value;
+    }
+
+    @Override
+    public String toString() {
+        return "BearerTokens[REDACTED]";
+    }
+
+    /**
+     * Trims and validates a raw bearer token, rejecting control characters, whitespace, or non-ASCII
+     * bytes without ever echoing the token value in the thrown exception message.
+     */
+    public static String requireValidToken(String rawToken) {
+        if (rawToken == null) {
+            throw new IllegalArgumentException("Authentication token must not be blank");
+        }
+        String trimmed = rawToken.trim();
+        if (trimmed.isEmpty()) {
+            throw new IllegalArgumentException("Authentication token must not be blank");
+        }
+        if (!isValidTokenValue(trimmed)) {
+            throw new IllegalArgumentException(INVALID_TOKEN_MESSAGE);
+        }
+        return trimmed;
+    }
+
+    /** Returns {@code true} when {@code token} consists solely of visible ASCII characters ({@code 0x21..0x7E}). */
+    public static boolean isValidTokenValue(String token) {
+        if (token == null || token.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < token.length(); i++) {
+            char c = token.charAt(i);
+            if (c < 0x21 || c > 0x7E) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Formats a validated {@code Authorization: Bearer <token>} header value. */
+    public static String formatBearerHeader(String rawToken) {
+        return "Bearer " + requireValidToken(rawToken);
+    }
+
+    /**
+     * Validates an HTTP {@code Authorization} header value before passing it to {@link java.net.http.HttpRequest.Builder},
+     * rejecting control characters, non-ASCII characters, and malformed Bearer tokens without echoing the header.
+     */
+    public static String requireValidAuthorizationHeader(String authorizationHeader) {
+        if (authorizationHeader == null || authorizationHeader.isBlank()) {
+            throw new IllegalArgumentException("Authorization header must not be blank");
+        }
+        for (int i = 0; i < authorizationHeader.length(); i++) {
+            char c = authorizationHeader.charAt(i);
+            if (c < 0x20 || c > 0x7E) {
+                throw new IllegalArgumentException(INVALID_AUTH_HEADER_MESSAGE);
+            }
+        }
+        String lower = authorizationHeader.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("bearer ")) {
+            String tokenPart = authorizationHeader.substring(7);
+            if (tokenPart.isEmpty() || !isValidTokenValue(tokenPart)) {
+                throw new IllegalArgumentException(INVALID_TOKEN_MESSAGE);
+            }
+        }
+        return authorizationHeader;
+    }
+
+    /**
+     * Validates an arbitrary HTTP header name and value so JDK {@code HttpRequest.Builder} never
+     * throws an exception echoing a sensitive header value.
+     */
+    public static void requireValidHeader(String name, String value) {
+        if (name == null || name.isBlank() || value == null) {
+            throw new IllegalArgumentException("HTTP header name and value must not be null or blank");
+        }
+        for (int i = 0; i < name.length(); i++) {
+            char c = name.charAt(i);
+            if (c < 0x21 || c > 0x7E) {
+                throw new IllegalArgumentException("HTTP header name contains invalid characters");
+            }
+        }
+        if ("authorization".equalsIgnoreCase(name)) {
+            requireValidAuthorizationHeader(value);
+            return;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if ((c < 0x20 && c != '\t') || c > 0x7E) {
+                throw new IllegalArgumentException("HTTP header '" + name + "' contains invalid characters");
+            }
+        }
+    }
+
+    /**
+     * Sanitizes an exception message before external output or logging so accidental JDK header
+     * validation messages containing raw Bearer credentials are never emitted.
+     */
+    public static String sanitizeExceptionMessage(String message) {
+        if (message == null || message.isBlank()) {
+            return message;
+        }
+        String lower = message.toLowerCase(Locale.ROOT);
+        if (lower.contains("bearer ")
+            || lower.contains("invalid header value")
+            || lower.contains("authorization:")) {
+            return REDACTED_MESSAGE;
+        }
+        return stripControlChars(message);
+    }
+
+    private static String stripControlChars(String text) {
+        StringBuilder cleaned = null;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < 0x20 || c == 0x7F) {
+                if (cleaned == null) {
+                    cleaned = new StringBuilder(text.length());
+                    cleaned.append(text, 0, i);
+                }
+                cleaned.append(' ');
+            } else if (cleaned != null) {
+                cleaned.append(c);
+            }
+        }
+        return cleaned == null ? text : cleaned.toString();
+    }
+}

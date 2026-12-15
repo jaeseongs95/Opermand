@@ -21,6 +21,7 @@ import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
@@ -33,6 +34,7 @@ import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
 import io.github.jaeseongs95.opermand.client.cli.ClientCommand;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
@@ -181,6 +183,7 @@ class ResidentDaemonAndRelayTest {
             // Wait briefly for daemon watchLoop or drive synchronously via pollOnce.
             daemon.pollOnce(100L);
             assertThat(batchCalls.get()).isGreaterThanOrEqualTo(1);
+            awaitCondition(() -> !daemon.store().listPending("antigravity", AGY_SESSION, 0L).isEmpty());
             List<DaemonStateStore.NoticeEntry> pending = daemon.store().listPending("antigravity", AGY_SESSION, 0L);
             assertThat(pending).hasSize(1);
             String receipt = pending.getFirst().receipt();
@@ -1246,9 +1249,11 @@ class ResidentDaemonAndRelayTest {
         };
 
         StandardEnvironment env = new StandardEnvironment();
+        env.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
         env.getPropertySources().addFirst(new MapPropertySource("test-global-tok", Map.of(
             "BRIDGE_DEVICE_TOKEN", "legacy-global-dev-tok",
-            "OPERMAND_CODEX_BIN", fakeCodex.toString()
+            "OPERMAND_WAKE_EXECUTABLE", fakeCodex.toString()
         )));
         java.util.concurrent.atomic.AtomicReference<Instant> clockRef =
             new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-06T01:00:00Z"));
@@ -2291,6 +2296,111 @@ class ResidentDaemonAndRelayTest {
             assertThat(notices.getFirst().exitCode()).isEqualTo(2);
             assertThat(daemon.store().activeWatches()).extracting(DaemonStateStore.WatchEntry::requestId)
                 .containsExactlyInAnyOrder(id1, "3".repeat(48));
+        }
+    }
+
+    @Test
+    @DisplayName("ResidentDaemon blocks control-char route tokens, releases Codex wake leases on executor rejection, and daemon entrypoints reject UNC paths")
+    void rejectsControlCharTokensReleasesLeaseOnExecutorRejectionAndBlocksUnc(@TempDir Path dir) throws Exception {
+        // 1. UNC paths rejected upfront at DaemonIpcClient, DaemonStateStore, and DaemonIpcServer without OS I/O
+        SafeFilesystem fs = new SafeFilesystem();
+        for (Path bad : List.of(
+            Path.of("\\\\127.0.0.1\\share\\state"),
+            io.github.jaeseongs95.opermand.client.TestClientFsLinks.syntheticPath("//127.0.0.1/share/state"),
+            Path.of("\\/127.0.0.1/share/state")
+        )) {
+            assertThatThrownBy(() -> new DaemonIpcClient(bad, JSON, fs)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> DaemonStateStore.tryOpen(bad, JSON, Clock.systemUTC(), fs)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new DaemonIpcServer(bad, JSON, fs, Runnable::run, req -> Map.of("ok", true)))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        // 2. Route token containing CR/LF never reaches observer
+        Path stateDir = dir.resolve("bad-tok-state");
+        Path badTokFile = Files.writeString(dir.resolve("bad.tok"), "SECRET_DAEMON_TOK_999\r\nX-Evil: 1", StandardCharsets.UTF_8);
+        WatchRouteConfig routeCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", badTokFile.toString(), null, null, List.of(), List.of())
+        ), null);
+        AtomicInteger observerCalls = new AtomicInteger();
+        OperationObserver failIfCalled = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI origin, String authHeader, String id, long waitMs) {
+                observerCalls.incrementAndGet();
+                throw new AssertionError("Observer must not be called with invalid token");
+            }
+            @Override
+            public ObservedOperation observeByKey(URI origin, String authHeader, String key, long waitMs) {
+                observerCalls.incrementAndGet();
+                throw new AssertionError("Observer must not be called with invalid token");
+            }
+            @Override
+            public BatchWatchResult watchBatch(URI origin, String authHeader, List<BatchWatchTarget> targets, long waitMs) {
+                observerCalls.incrementAndGet();
+                throw new AssertionError("Observer must not be called with invalid token");
+            }
+        };
+        StandardEnvironment isolatedEnv = new StandardEnvironment();
+        isolatedEnv.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
+        isolatedEnv.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir, routeCfg, failIfCalled,
+            new CompletionWaker(isolatedEnv, JSON, new CommandRunner() {
+                @Override public CommandResult run(List<String> cmd) { return new CommandResult(0, "", ""); }
+                @Override public long spawnDetached(List<String> cmd, Path wd) { return 1L; }
+            }),
+            null, isolatedEnv, Clock.systemUTC(), fs, pool::execute, JSON
+        ).orElseThrow()) {
+            daemon.store().registerWatch("prod", "codex", "s1", "a".repeat(48), null, "t1");
+            daemon.pollOnce(10L);
+            assertThat(observerCalls.get()).isZero();
+        } finally {
+            pool.shutdownNow();
+        }
+
+        // 3. RejectedExecutionException during drainPendingCodexWakes immediately releases wake lease for fast retry
+        Path rejectDir = dir.resolve("reject-lease-state");
+        AtomicBoolean rejectWakes = new AtomicBoolean(false);
+        AtomicInteger rejectedCount = new AtomicInteger(0);
+        AtomicInteger executedCount = new AtomicInteger(0);
+        java.util.concurrent.ExecutorService backing = java.util.concurrent.Executors.newCachedThreadPool();
+        org.springframework.core.task.TaskExecutor flakyExecutor = task -> {
+            if (rejectWakes.get()) {
+                rejectedCount.incrementAndGet();
+                throw new java.util.concurrent.RejectedExecutionException("saturated");
+            }
+            executedCount.incrementAndGet();
+            backing.execute(task);
+        };
+        java.util.concurrent.atomic.AtomicReference<Instant> clockRef =
+            new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-06T02:00:00Z"));
+        Clock mutableClock = new Clock() {
+            @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return clockRef.get(); }
+        };
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            rejectDir, new WatchRouteConfig(List.of(), null), failIfCalled,
+            new CompletionWaker(isolatedEnv, JSON, new CommandRunner() {
+                @Override public CommandResult run(List<String> cmd) { return new CommandResult(0, "", ""); }
+                @Override public long spawnDetached(List<String> cmd, Path wd) { return 1L; }
+            }),
+            null, isolatedEnv, mutableClock, fs, flakyExecutor, JSON
+        ).orElseThrow()) {
+            rejectWakes.set(true);
+            int executedBefore = executedCount.get();
+            daemon.store().recordTerminalNotice("prod", "codex", "sess-rej", "b".repeat(48), null, "t1", "COMPLETED", 0);
+            daemon.drainPendingCodexWakes();
+            assertThat(rejectedCount.get()).isGreaterThanOrEqualTo(1);
+            assertThat(executedCount.get()).isEqualTo(executedBefore);
+            // Advance only 2 seconds (well below 30s CODEX_LEASE_MS): released lease must be retried immediately once executor recovers
+            rejectWakes.set(false);
+            clockRef.set(clockRef.get().plusSeconds(2));
+            daemon.drainPendingCodexWakes();
+            assertThat(executedCount.get()).isGreaterThan(executedBefore);
+        } finally {
+            rejectWakes.set(false);
+            backing.shutdownNow();
         }
     }
 

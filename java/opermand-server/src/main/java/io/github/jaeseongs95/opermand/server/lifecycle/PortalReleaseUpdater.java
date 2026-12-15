@@ -326,8 +326,12 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             vault.requireDirectoryNonLink(jarDir);
             vault.requireRegularNonLink(jarPath);
         } catch (UnsafeStorageException ex) {
-            LOG.debug("Target JAR '{}' rejected by link safety check", jarPath, ex);
-            return new JarResolution.Unavailable(SelfUpdateReason.SYMLINK_NOT_ALLOWED.code());
+            if (ex.reasonKind() == UnsafeStorageException.Reason.LINK_OR_REPARSE) {
+                LOG.debug("Target JAR '{}' rejected by link safety check", jarPath, ex);
+                return new JarResolution.Unavailable(SelfUpdateReason.SYMLINK_NOT_ALLOWED.code());
+            }
+            LOG.debug("Target JAR '{}' could not be resolved ({})", jarPath, ex.reasonKind(), ex);
+            return new JarResolution.Unavailable(SelfUpdateReason.TARGET_JAR_NOT_RESOLVED.code());
         } catch (IOException ex) {
             LOG.debug("Target JAR '{}' could not be resolved", jarPath, ex);
             return new JarResolution.Unavailable(SelfUpdateReason.TARGET_JAR_NOT_RESOLVED.code());
@@ -494,7 +498,11 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 if (location == null || location.isBlank()) {
                     throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
                 }
-                current = current.resolve(location.trim());
+                try {
+                    current = current.resolve(location.trim());
+                } catch (IllegalArgumentException ex) {
+                    throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code(), ex);
+                }
                 continue;
             }
             throw new AdminApiException(HttpStatus.BAD_GATEWAY, SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());

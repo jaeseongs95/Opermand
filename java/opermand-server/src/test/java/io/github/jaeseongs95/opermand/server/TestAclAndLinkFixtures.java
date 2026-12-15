@@ -2,7 +2,9 @@ package io.github.jaeseongs95.opermand.server;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.Closeable;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -18,6 +20,7 @@ import java.nio.file.attribute.UserPrincipal;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * OS-neutral filesystem test fixtures for {@code opermand-server} using standard Java NIO views and EAFP link creation.
@@ -81,9 +84,45 @@ public final class TestAclAndLinkFixtures {
         Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
             .redirectErrorStream(true)
             .start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(p.waitFor(10, TimeUnit.SECONDS)).isTrue();
-        assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
-        return link;
+        AtomicReference<String> outRef = new AtomicReference<>("");
+        Thread drainer = Thread.ofVirtual().start(() -> {
+            try (InputStream in = p.getInputStream()) {
+                outRef.set(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            } catch (IOException ignored) {
+                // Pipe closed during forced termination.
+            }
+        });
+        try {
+            p.getOutputStream().close();
+            boolean finished = p.waitFor(10, TimeUnit.SECONDS);
+            if (!finished) {
+                p.destroyForcibly();
+                p.waitFor(2, TimeUnit.SECONDS);
+            }
+            drainer.join(2_000L);
+            String out = outRef.get();
+            assertThat(finished).as("mklink /J timed out; output: %s", out).isTrue();
+            assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
+            return link;
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+            throw ex;
+        } finally {
+            if (p.isAlive()) {
+                p.destroyForcibly();
+            }
+            drainer.interrupt();
+            closeQuietly(p.getOutputStream());
+            closeQuietly(p.getInputStream());
+            closeQuietly(p.getErrorStream());
+        }
+    }
+
+    private static void closeQuietly(Closeable closeable) {
+        try {
+            closeable.close();
+        } catch (IOException ignored) {
+            // Best-effort test helper stream cleanup.
+        }
     }
 }

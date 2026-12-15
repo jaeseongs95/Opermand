@@ -19,11 +19,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,6 +31,7 @@ import java.util.zip.CRC32C;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import io.github.jaeseongs95.opermand.client.HostKind;
+import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -60,7 +59,6 @@ public final class DaemonStateStore implements Closeable {
     private static final Pattern TARGET_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]{1,64}$");
     private static final Pattern ROUTE_PATTERN = Pattern.compile("^[a-zA-Z0-9._-]{1,64}$");
     private static final Pattern SESSION_PATTERN = Pattern.compile("^[A-Za-z0-9._:-]{1,128}$");
-    private static final Set<String> TERMINAL_OUTCOMES = Set.of("COMPLETED", "FAILED", "DENIED", "CANCELLED", "EXPIRED", "UNKNOWN");
 
     private final Path stateDir;
     private final JsonMapper jsonMapper;
@@ -978,14 +976,7 @@ public final class DaemonStateStore implements Closeable {
     }
 
     private static String requireTerminalOutcome(String outcome) {
-        if (outcome == null || outcome.isBlank()) {
-            throw new IllegalArgumentException("Terminal outcome is required");
-        }
-        String upper = outcome.trim().toUpperCase(Locale.ROOT);
-        if (!TERMINAL_OUTCOMES.contains(upper)) {
-            throw new IllegalArgumentException("Unsupported terminal outcome: " + outcome);
-        }
-        return upper;
+        return TerminalOperationStates.requireTerminalState(outcome).name();
     }
 
     public record WatchEntry(
