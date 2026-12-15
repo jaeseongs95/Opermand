@@ -79,7 +79,7 @@ class OpenOutputTest {
     @Test
     @DisplayName("accept spools stdout and stderr frames and returns SinkResult.Failed when payload spooling throws")
     void acceptHandlesStdoutStderrAndSpoolError() {
-        OpenOutput output = new OpenOutput(OUTPUT_ID, 1024L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        OpenOutput output = new OpenOutput(OUTPUT_ID, 1024L, payloads, manifests, redactor, json, CLOCK);
 
         assertThat(output.accept(new StreamFrame(StreamKind.STDOUT, "out".getBytes(StandardCharsets.UTF_8))))
             .isInstanceOf(SinkResult.Accepted.class);
@@ -100,7 +100,7 @@ class OpenOutputTest {
             io.github.jaeseongs95.opermand.app.output.OutputFormat.TEXT, new FormatSpan(5, 5, DUMMY_DIGEST, List.of(DUMMY_DIGEST))));
         when(payloads.finish(eq(OUTPUT_ID), any(), any())).thenReturn(formats);
 
-        OpenOutput out1 = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        OpenOutput out1 = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests, redactor, json, CLOCK);
         out1.accept(new StreamFrame(StreamKind.STDOUT, "hello".getBytes(StandardCharsets.UTF_8)));
         ExecutionOutcome truncatedStdout = outcome(RemoteState.EXITED, new ExecutionFailure.Unclassified(),
             new StreamCapture.Captured(5L, 5L, 5L, Truncation.TRUNCATED), new StreamCapture.Captured(0L, 0L, 0L, Truncation.COMPLETE));
@@ -111,7 +111,7 @@ class OpenOutputTest {
         assertThat(captor.getValue().truncation()).isEqualTo(StreamInfo.Truncation.TRUNCATED);
 
         OutputManifestStore manifests2 = mock(OutputManifestStore.class);
-        OpenOutput out2 = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests2, redactor, json, DIGESTER, CLOCK);
+        OpenOutput out2 = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests2, redactor, json, CLOCK);
         out2.accept(new StreamFrame(StreamKind.STDERR, "err".getBytes(StandardCharsets.UTF_8)));
         ExecutionOutcome truncatedStderr = outcome(RemoteState.EXITED, new ExecutionFailure.Unclassified(),
             new StreamCapture.Captured(0L, 0L, 0L, Truncation.COMPLETE), new StreamCapture.Captured(3L, 3L, 3L, Truncation.TRUNCATED));
@@ -127,7 +127,7 @@ class OpenOutputTest {
     void finishConvertsReservationOverflowIntoCaptureFailedAcrossRemoteStates() {
         when(payloads.retainedBytes(OUTPUT_ID)).thenReturn(42L);
 
-        OpenOutput tiny = new OpenOutput(OUTPUT_ID, 1L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        OpenOutput tiny = new OpenOutput(OUTPUT_ID, 1L, payloads, manifests, redactor, json, CLOCK);
         tiny.accept(new StreamFrame(StreamKind.STDOUT, "too large for 1 byte".getBytes(StandardCharsets.UTF_8)));
 
         ExecutionOutcome notDispatched = tiny.finish(outcome(RemoteState.NOT_DISPATCHED, new ExecutionFailure.Unclassified(),
@@ -157,7 +157,7 @@ class OpenOutputTest {
     @DisplayName("abandon falls back to Unmeasured on RequestRefusedException and swallows manifest persistence errors")
     void abandonHandlesMeasurementRefusalAndManifestFailure() {
         when(payloads.retainedBytes(OUTPUT_ID)).thenThrow(new RequestRefusedException(RequestErrorCode.OPERATIONS_UNAVAILABLE));
-        OpenOutput output = new OpenOutput(OUTPUT_ID, 1024L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        OpenOutput output = new OpenOutput(OUTPUT_ID, 1024L, payloads, manifests, redactor, json, CLOCK);
 
         output.abandon();
         verify(manifests).markUnavailable(eq(OUTPUT_ID), eq(NOW.plusSeconds(3600)), eq(new RetainedBytes.Unmeasured()));
@@ -175,7 +175,7 @@ class OpenOutputTest {
         when(payloads.finish(eq(OUTPUT_ID), any(), any())).thenReturn(formats);
         when(payloads.retainedBytes(OUTPUT_ID)).thenReturn(0L);
 
-        OpenOutput capped = new OpenOutput(OUTPUT_ID, 4L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        OpenOutput capped = new OpenOutput(OUTPUT_ID, 4L, payloads, manifests, redactor, json, CLOCK);
         assertThat(capped.accept(new StreamFrame(StreamKind.STDOUT, "abcdefgh".getBytes(StandardCharsets.UTF_8))))
             .isInstanceOf(SinkResult.Failed.class);
         ExecutionOutcome out = capped.finish(outcome(RemoteState.EXITED, new ExecutionFailure.Unclassified(),
@@ -185,7 +185,7 @@ class OpenOutputTest {
         byte[] part1 = "hello ".getBytes(StandardCharsets.UTF_8);
         byte[] part2 = "world".getBytes(StandardCharsets.UTF_8);
         byte[] whole = "hello world".getBytes(StandardCharsets.UTF_8);
-        OpenOutput normal = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests, redactor, json, DIGESTER, CLOCK);
+        OpenOutput normal = new OpenOutput(OUTPUT_ID, 4096L, payloads, manifests, redactor, json, CLOCK);
         normal.accept(new StreamFrame(StreamKind.STDOUT, part1));
         normal.accept(new StreamFrame(StreamKind.STDERR, part2));
         normal.finish(outcome(RemoteState.EXITED, new ExecutionFailure.Unclassified(),

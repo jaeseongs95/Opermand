@@ -259,18 +259,8 @@ class ImportRunnerUnitTest {
             restricted.addAll(original);
             aclView.setAcl(restricted);
             try {
-                boolean accessDeniedEnforced = false;
-                try (var probe = Files.newDirectoryStream(unreadable)) {
-                    probe.iterator().hasNext();
-                } catch (IOException expected) {
-                    accessDeniedEnforced = true;
-                }
-                if (accessDeniedEnforced) {
-                    unreadableRunner.run(new DefaultApplicationArguments());
-                    assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
-                } else {
-                    assertThat(aclView.getAcl()).isNotEmpty();
-                }
+                unreadableRunner.run(new DefaultApplicationArguments());
+                assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
             } finally {
                 aclView.setAcl(original);
             }

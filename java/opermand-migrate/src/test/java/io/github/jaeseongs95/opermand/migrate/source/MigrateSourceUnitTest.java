@@ -167,5 +167,27 @@ class MigrateSourceUnitTest {
         assertThatThrownBy(() -> new OperationsTableSource(emptySchemaDb).forEachRow(r -> { }))
             .isInstanceOf(SourceUnusableException.class)
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNSUPPORTED_SCHEMA));
+
+        // LegacyDirectory.fingerprints rejects non-regular directory entries masquerading as a journal file
+        Path badDir = Files.createDirectories(tempDir.resolve("bad-journal-dir"));
+        Files.createDirectory(badDir.resolve("operations.sqlite"));
+        LegacyDirectory legacyDir = new LegacyDirectory(badDir);
+        assertThatThrownBy(legacyDir::fingerprints)
+            .isInstanceOf(SourceUnusableException.class)
+            .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNREADABLE));
+    }
+
+    @Test
+    @org.junit.jupiter.api.Tag("fs-links")
+    @DisplayName("LegacyDirectory.fingerprints refuses symbolic-link journal files before hashing")
+    void legacyDirectoryFingerprintsRefusesSymlinkedJournalFile(@TempDir Path tempDir) throws Exception {
+        Path externalSecret = Files.writeString(tempDir.resolve("outside.sqlite"), "external-bytes");
+        Path legacyDirPath = Files.createDirectories(tempDir.resolve("linked-journal-dir"));
+        Files.createSymbolicLink(legacyDirPath.resolve("operations.sqlite"), externalSecret);
+
+        LegacyDirectory legacyDir = new LegacyDirectory(legacyDirPath);
+        assertThatThrownBy(legacyDir::fingerprints)
+            .isInstanceOf(SourceUnusableException.class)
+            .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNREADABLE));
     }
 }

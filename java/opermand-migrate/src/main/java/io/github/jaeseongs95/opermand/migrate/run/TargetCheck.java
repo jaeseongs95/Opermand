@@ -1,9 +1,13 @@
 package io.github.jaeseongs95.opermand.migrate.run;
 
 import java.util.HashSet;
-import java.util.Optional;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
+import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.migrate.report.MigrationReport;
 import io.github.jaeseongs95.opermand.migrate.target.ExistingHistory;
@@ -27,12 +31,30 @@ public final class TargetCheck {
 
     /** The ids of the operations the store already holds as moved by an earlier run. */
     public Set<String> check(MigrationInput input) {
+        List<PlannedRow> planned = input.planned();
+        Set<RequestKey> allKeys = new LinkedHashSet<>(planned.size() * 2);
+        for (PlannedRow row : planned) {
+            allKeys.add(row.key());
+        }
+        Map<RequestKey, OperationMetadataLookup.Entry> byKey = allKeys.isEmpty()
+            ? Map.of()
+            : existing.byRequestKeys(allKeys);
+
+        Set<OperationId> unmatchedIds = new LinkedHashSet<>();
+        for (PlannedRow row : planned) {
+            if (!byKey.containsKey(row.key())) {
+                unmatchedIds.add(row.id());
+            }
+        }
+        Map<OperationId, OperationMetadataLookup.Entry> byId = unmatchedIds.isEmpty()
+            ? Map.of()
+            : existing.byIds(unmatchedIds);
+
         Set<String> alreadyMoved = new HashSet<>();
         int pendingUnknown = 0;
-        for (PlannedRow row : input.planned()) {
-            Optional<OperationMetadataLookup.Entry> sameKey = existing.byRequestKey(row.key());
-            if (sameKey.isPresent()) {
-                OperationMetadataLookup.Entry found = sameKey.orElseThrow();
+        for (PlannedRow row : planned) {
+            OperationMetadataLookup.Entry found = byKey.get(row.key());
+            if (found != null) {
                 if (found.id().equals(row.id()) && found.hasContract(row.contract())) {
                     alreadyMoved.add(row.id().value());
                 } else {
@@ -41,7 +63,7 @@ public final class TargetCheck {
                 }
                 continue;
             }
-            if (existing.byId(row.id()).isPresent()) {
+            if (byId.containsKey(row.id())) {
                 report.issue("ID_IN_TARGET", row.reference(), "operation id " + row.id().value() + " is already in the 3.0 store under another request key");
                 continue;
             }

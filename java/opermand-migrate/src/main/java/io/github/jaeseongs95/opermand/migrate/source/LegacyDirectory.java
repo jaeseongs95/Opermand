@@ -31,15 +31,18 @@ public final class LegacyDirectory {
     private final Path root;
 
     public LegacyDirectory(Path root) {
+        Path safeRoot;
         try {
-            PrivateFileVault.defaultVault().requireDirectoryNonLinkIo(root);
+            PrivateFileVault vault = PrivateFileVault.defaultVault();
+            safeRoot = vault.validateNoLinkOrReparseInChainIo(root);
+            vault.requireDirectoryNonLinkIo(safeRoot);
         } catch (IOException e) {
             throw new SourceUnusableException(Problem.NOT_A_DIRECTORY, "The 2.x data folder " + root + " is not a folder (or it is a link); it is not read", e);
         }
-        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+        if (!Files.isDirectory(safeRoot, LinkOption.NOFOLLOW_LINKS)) {
             throw new SourceUnusableException(Problem.NOT_A_DIRECTORY, "The 2.x data folder " + root + " is not a folder (or it is a link); it is not read");
         }
-        this.root = root;
+        this.root = safeRoot;
     }
 
     /** The journals that are moved, in the order they are read: the formal journal first, then the two older request journals. Only the files that exist. */
@@ -98,7 +101,10 @@ public final class LegacyDirectory {
 
     private static String sha256(Path file) {
         try {
-            return io.github.jaeseongs95.opermand.domain.id.StreamDigest.sha256().updateFile(file).finishHex();
+            PrivateFileVault vault = PrivateFileVault.defaultVault();
+            Path safeFile = vault.validateNoLinkOrReparseInChainIo(file);
+            vault.requireRegularNonLinkIo(safeFile);
+            return io.github.jaeseongs95.opermand.domain.id.StreamDigest.sha256().updateFile(safeFile).finishHex();
         } catch (IOException e) {
             throw new SourceUnusableException(Problem.UNREADABLE, file.getFileName() + " cannot be read for its fingerprint: " + e.getMessage(), e);
         }

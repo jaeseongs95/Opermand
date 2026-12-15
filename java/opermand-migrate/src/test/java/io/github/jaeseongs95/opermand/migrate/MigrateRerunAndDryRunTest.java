@@ -143,8 +143,12 @@ class MigrateRerunAndDryRunTest {
         Path keyFile = keyringDir.resolve("attachment.keys");
         assertThat(keyFile).as("real import creates the attachment keyring").isRegularFile();
 
-        // Remove the keyring completely; a metadata-only dry-run must neither need nor recreate it.
-        Files.delete(keyFile);
+        // Remove the keyring directory completely (including any persistent lock file); a metadata-only dry-run must neither need nor recreate it.
+        try (var entries = Files.list(keyringDir)) {
+            for (Path entry : entries.toList()) {
+                Files.delete(entry);
+            }
+        }
         Files.delete(keyringDir);
         assertThat(keyringDir).doesNotExist();
 

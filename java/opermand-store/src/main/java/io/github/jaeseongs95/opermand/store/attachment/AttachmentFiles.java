@@ -86,15 +86,16 @@ public class AttachmentFiles {
         Path file = pathOf(id);
         Path bucket = file.getParent();
         try {
-            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
-                throw new AttachmentUnreadableException(id, role, AttachmentUnreadableException.Reason.MISSING_FILE,
-                    "Attachment file is missing: " + id.value());
-            }
             if (bucket != null) {
                 vault.requireDirectoryNonLink(bucket);
             }
-            vault.requireRegularNonLink(file);
-            return vault.readBoundedRegularFile(file, MAX_ATTACHMENT_BLOB_BYTES);
+            Path safeFile = PrivateFileVault.validateNoLinkOrReparseInChain(file);
+            if (!Files.exists(safeFile, LinkOption.NOFOLLOW_LINKS)) {
+                throw new AttachmentUnreadableException(id, role, AttachmentUnreadableException.Reason.MISSING_FILE,
+                    "Attachment file is missing: " + id.value());
+            }
+            vault.requireRegularNonLink(safeFile);
+            return vault.readBoundedRegularFile(safeFile, MAX_ATTACHMENT_BLOB_BYTES);
         } catch (NoSuchFileException e) {
             throw new AttachmentUnreadableException(id, role, AttachmentUnreadableException.Reason.MISSING_FILE,
                 "Attachment file is missing: " + id.value(), e);
@@ -118,12 +119,13 @@ public class AttachmentFiles {
     public Set<AttachmentId> storedFilesOlderThan(Instant cutoff) {
         Objects.requireNonNull(cutoff, "cutoff");
         Path root = roots.attachments();
+        Path safeRoot;
         try {
-            PrivateFileVault.requireNoLinkOrReparseInChain(root);
-            if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) {
+            safeRoot = PrivateFileVault.validateNoLinkOrReparseInChain(root);
+            if (!Files.exists(safeRoot, LinkOption.NOFOLLOW_LINKS)) {
                 return Set.of();
             }
-            BasicFileAttributes rootAttrs = PrivateFileVault.requireNotLinkOrReparse(root);
+            BasicFileAttributes rootAttrs = PrivateFileVault.requireNotLinkOrReparse(safeRoot);
             if (!rootAttrs.isDirectory()) {
                 return Set.of();
             }
@@ -131,7 +133,7 @@ public class AttachmentFiles {
             throw new UncheckedIOException("Failed to inspect attachment directory " + root, e);
         }
         Set<AttachmentId> found = new HashSet<>();
-        try (Stream<Path> buckets = Files.list(root)) {
+        try (Stream<Path> buckets = Files.list(safeRoot)) {
             for (Path bucket : buckets.toList()) {
                 Path bucketName = bucket.getFileName();
                 if (bucketName == null || !BUCKET_NAME.matcher(bucketName.toString()).matches()) {
@@ -170,12 +172,12 @@ public class AttachmentFiles {
         Path source = pathOf(id);
         Path quarantineDir = roots.attachments().resolve(QUARANTINE_FOLDER);
         try {
-            PrivateFileVault.requireNoLinkOrReparseInChain(source);
-            if (!Files.exists(source, LinkOption.NOFOLLOW_LINKS)) {
+            Path safeSource = PrivateFileVault.validateNoLinkOrReparseInChain(source);
+            if (!Files.exists(safeSource, LinkOption.NOFOLLOW_LINKS)) {
                 return;
             }
-            vault.requireRegularNonLink(source);
-            vault.quarantineUnique(source, quarantineDir, id.value());
+            vault.requireRegularNonLink(safeSource);
+            vault.quarantineUnique(safeSource, quarantineDir, id.value());
         } catch (NoSuchFileException ex) {
             LOG.debug("Orphan attachment {} already absent before quarantine move", id.value(), ex);
         } catch (IOException e) {

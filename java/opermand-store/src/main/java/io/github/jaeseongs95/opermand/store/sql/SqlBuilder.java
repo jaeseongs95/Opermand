@@ -181,6 +181,34 @@ public class SqlBuilder {
     }
 
     /**
+     * Catalog query returning 1+ when a column (lower-cased table {@code ?}, lower-cased column name {@code ?}) exists in the current default schema.
+     */
+    public static String generateColumnExistsQuery(Database database) {
+        return switch (database) {
+            case ORACLE -> "SELECT COUNT(*) FROM user_tab_columns WHERE LOWER(table_name) = ? AND LOWER(column_name) = ?";
+            case DB2 -> "SELECT COUNT(*) FROM syscat.columns WHERE tabschema = CURRENT SCHEMA AND LOWER(tabname) = ? AND LOWER(colname) = ?";
+            case H2 -> "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = CURRENT_SCHEMA AND LOWER(table_name) = ? AND LOWER(column_name) = ?";
+            case POSTGRESQL -> "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = CURRENT_SCHEMA() AND LOWER(table_name) = ? AND LOWER(column_name) = ?";
+            case MARIADB, MYSQL -> "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = DATABASE() AND LOWER(table_name) = ? AND LOWER(column_name) = ?";
+            case SQLSERVER -> "SELECT COUNT(*) FROM information_schema.columns WHERE table_schema = SCHEMA_NAME() AND LOWER(table_name) = ? AND LOWER(column_name) = ?";
+        };
+    }
+
+    /**
+     * Catalog query returning 1+ when a table constraint (lower-cased table {@code ?}, lower-cased constraint name {@code ?}) exists in the current default schema.
+     */
+    public static String generateConstraintExistsQuery(Database database) {
+        return switch (database) {
+            case ORACLE -> "SELECT COUNT(*) FROM user_constraints WHERE LOWER(table_name) = ? AND LOWER(constraint_name) = ?";
+            case DB2 -> "SELECT COUNT(*) FROM syscat.tabconst WHERE tabschema = CURRENT SCHEMA AND LOWER(tabname) = ? AND LOWER(constname) = ?";
+            case H2 -> "SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = CURRENT_SCHEMA AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?";
+            case POSTGRESQL -> "SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = CURRENT_SCHEMA() AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?";
+            case MARIADB, MYSQL -> "SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = DATABASE() AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?";
+            case SQLSERVER -> "SELECT COUNT(*) FROM information_schema.table_constraints WHERE table_schema = SCHEMA_NAME() AND LOWER(table_name) = ? AND LOWER(constraint_name) = ?";
+        };
+    }
+
+    /**
      * Timestamp column declaration for migration history tables.
      * MariaDB and MySQL default the first {@code TIMESTAMP NOT NULL} column to {@code ON UPDATE CURRENT_TIMESTAMP} when {@code explicit_defaults_for_timestamp=OFF},
      * silently corrupting {@code applied_at} when {@code outcome} is updated; {@code DATETIME(6)} stores exact UTC without auto-update or 2038 truncation.

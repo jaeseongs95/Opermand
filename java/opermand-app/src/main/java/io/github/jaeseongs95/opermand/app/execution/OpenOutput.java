@@ -25,7 +25,6 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionFailure;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionStage;
 import io.github.jaeseongs95.opermand.domain.error.RemoteOutcome;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
-import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.domain.operation.CaptureState;
 import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
@@ -54,7 +53,6 @@ public final class OpenOutput implements OutputSink {
     private final OutputPayloadStore payloads;
     private final OutputManifestStore manifests;
     private final OutputRendering rendering;
-    private final Digester digester;
     private final Clock clock;
     private final TransactionOperations writeTx;
     private final ByteArrayOutputStream stdout = new ByteArrayOutputStream();
@@ -63,19 +61,18 @@ public final class OpenOutput implements OutputSink {
     private long arrivalBytes;
     private boolean reservationExceeded;
 
-    OpenOutput(OutputId id, long reservedBytes, OutputPayloadStore payloads, OutputManifestStore manifests, OutputRedactor redactor, JsonMapper json, Digester digester,
+    OpenOutput(OutputId id, long reservedBytes, OutputPayloadStore payloads, OutputManifestStore manifests, OutputRedactor redactor, JsonMapper json,
                Clock clock) {
-        this(id, reservedBytes, payloads, manifests, redactor, json, digester, clock, TransactionOperations.withoutTransaction());
+        this(id, reservedBytes, payloads, manifests, redactor, json, clock, TransactionOperations.withoutTransaction());
     }
 
-    OpenOutput(OutputId id, long reservedBytes, OutputPayloadStore payloads, OutputManifestStore manifests, OutputRedactor redactor, JsonMapper json, Digester digester,
+    OpenOutput(OutputId id, long reservedBytes, OutputPayloadStore payloads, OutputManifestStore manifests, OutputRedactor redactor, JsonMapper json,
                Clock clock, TransactionOperations writeTx) {
         this.id = id;
         this.reservedBytes = reservedBytes;
         this.payloads = payloads;
         this.manifests = manifests;
         this.rendering = new OutputRendering(redactor, json);
-        this.digester = Objects.requireNonNull(digester, "digester");
         this.clock = clock;
         this.writeTx = Objects.requireNonNull(writeTx, "writeTx");
     }

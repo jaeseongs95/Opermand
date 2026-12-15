@@ -464,7 +464,7 @@ class SourceOperationRunnerTest {
     }
 
     private CommandOutputWriter outputWriter(FakeManifestStore manifests, FakePayloadStore payloads) {
-        return new CommandOutputWriter(manifests, payloads, io.github.jaeseongs95.opermand.domain.redact.RedactedText::new, json, digester, CLOCK);
+        return new CommandOutputWriter(manifests, payloads, io.github.jaeseongs95.opermand.domain.redact.RedactedText::new, json, CLOCK);
     }
 
     private Operation pendingSourceOperation(OperationId id, ResolvedTarget resolved, SourceText source, String argvJson, String cwd, Elevation elevation) {

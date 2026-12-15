@@ -112,6 +112,8 @@ final class MigrationRunner {
 
     private static final Pattern CREATE_TABLE = Pattern.compile("^\\s*CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?([A-Za-z0-9_.\"]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern CREATE_INDEX = Pattern.compile("^\\s*CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?([A-Za-z0-9_.\"]+)\\s+ON\\s+([A-Za-z0-9_.\"]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ALTER_ADD_COLUMN = Pattern.compile("^\\s*ALTER\\s+TABLE\\s+([A-Za-z0-9_.\"`\\[\\]]+)\\s+ADD\\s+(?:COLUMN\\s+)?(?:\\(\\s*)?([A-Za-z0-9_.\"`\\[\\]]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ALTER_DROP_CONSTRAINT = Pattern.compile("^\\s*ALTER\\s+TABLE\\s+([A-Za-z0-9_.\"`\\[\\]]+)\\s+DROP\\s+CONSTRAINT\\s+(?:IF\\s+EXISTS\\s+)?([A-Za-z0-9_.\"`\\[\\]]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern INSERT_INTO = Pattern.compile("^\\s*INSERT\\s+INTO\\s+", Pattern.CASE_INSENSITIVE);
 
     private enum ObjectKind { TABLE, INDEX }
@@ -262,6 +264,14 @@ final class MigrationRunner {
         return queryLong(connection, SqlBuilder.generateIndexExistsQuery(database), bareIdentifier(tableName), bareIdentifier(indexName)) > 0;
     }
 
+    private static boolean currentSchemaColumnExists(Connection connection, SqlBuilder.Database database, String tableName, String columnName) throws SQLException {
+        return queryLong(connection, SqlBuilder.generateColumnExistsQuery(database), bareIdentifier(tableName), bareIdentifier(columnName)) > 0;
+    }
+
+    private static boolean currentSchemaConstraintExists(Connection connection, SqlBuilder.Database database, String tableName, String constraintName) throws SQLException {
+        return queryLong(connection, SqlBuilder.generateConstraintExistsQuery(database), bareIdentifier(tableName), bareIdentifier(constraintName)) > 0;
+    }
+
     private static String bareIdentifier(String raw) {
         String bare = raw.replace("\"", "").replace("`", "").replace("[", "").replace("]", "");
         int dot = bare.lastIndexOf('.');
@@ -398,15 +408,18 @@ final class MigrationRunner {
                 }
                 for (String translated : SqlBuilder.translateMigrationStatements(database, trimmed)) {
                     CreatedObject declared = parseCreatedObject(translated);
-                    if (!transactionalDdl && hadPriorFailure && declared != null) {
-                        if (declared.kind() == ObjectKind.TABLE && currentSchemaTableExists(connection, database, declared.name())) {
+                    if (!transactionalDdl && hadPriorFailure) {
+                        if (declared != null && declared.kind() == ObjectKind.TABLE && currentSchemaTableExists(connection, database, declared.name())) {
                             LOG.warn("Resuming migration {} attempt {}: table {} already exists from a prior failed attempt; skipping statement.",
                                 script.file(), attempt, declared.name());
                             continue;
                         }
-                        if (declared.kind() == ObjectKind.INDEX && currentSchemaIndexExists(connection, database, declared.tableName(), declared.name())) {
+                        if (declared != null && declared.kind() == ObjectKind.INDEX && currentSchemaIndexExists(connection, database, declared.tableName(), declared.name())) {
                             LOG.warn("Resuming migration {} attempt {}: index {} already exists from a prior failed attempt; skipping statement.",
                                 script.file(), attempt, declared.name());
+                            continue;
+                        }
+                        if (shouldSkipAlreadyAppliedAlterOnResume(connection, database, script, attempt, translated)) {
                             continue;
                         }
                     }
@@ -525,6 +538,38 @@ final class MigrationRunner {
             statements.add(tail);
         }
         return statements;
+    }
+
+    private static boolean shouldSkipAlreadyAppliedAlterOnResume(
+        Connection connection,
+        SqlBuilder.Database database,
+        MigrationScript script,
+        int attempt,
+        String translated
+    ) throws SQLException {
+        String stripped = translated.stripLeading();
+        Matcher addCol = ALTER_ADD_COLUMN.matcher(stripped);
+        if (addCol.find()) {
+            String table = addCol.group(1);
+            String column = addCol.group(2);
+            if (!"CONSTRAINT".equalsIgnoreCase(bareIdentifier(column))
+                && currentSchemaColumnExists(connection, database, table, column)) {
+                LOG.warn("Resuming migration {} attempt {}: column {}.{} already exists from a prior failed attempt; skipping statement.",
+                    script.file(), attempt, table, column);
+                return true;
+            }
+        }
+        Matcher dropConstraint = ALTER_DROP_CONSTRAINT.matcher(stripped);
+        if (dropConstraint.find()) {
+            String table = dropConstraint.group(1);
+            String constraint = dropConstraint.group(2);
+            if (!currentSchemaConstraintExists(connection, database, table, constraint)) {
+                LOG.warn("Resuming migration {} attempt {}: constraint {} on {} is already absent from a prior failed attempt; skipping statement.",
+                    script.file(), attempt, constraint, table);
+                return true;
+            }
+        }
+        return false;
     }
 
     private static CreatedObject parseCreatedObject(String statement) {

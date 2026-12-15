@@ -42,7 +42,20 @@ public final class OwnerOnlyFile {
      * @throws IOException when the file cannot be made private or written; nothing newly created is left behind
      */
     public void createNew(Path file, byte[] content) throws IOException {
-        Path absolute = file.toAbsolutePath();
+        vault.requireLocalPathIo(file);
+        Path rawAbsolute = file.toAbsolutePath();
+        vault.requireLocalPathIo(rawAbsolute);
+        Path rawParent = rawAbsolute.getParent();
+        if (rawParent != null) {
+            vault.validateNoLinkOrReparseInChainIo(rawParent);
+        }
+        Path absolute = rawAbsolute.normalize();
+        vault.requireLocalPathIo(absolute);
+        Path normalizedParent = absolute.getParent();
+        if (normalizedParent != null) {
+            vault.validateNoLinkOrReparseInChainIo(normalizedParent);
+            vault.requireDirectoryNonLinkIo(normalizedParent);
+        }
         if (Files.exists(absolute, LinkOption.NOFOLLOW_LINKS)) {
             throw new FileAlreadyExistsException(absolute.toString());
         }
@@ -54,7 +67,7 @@ public final class OwnerOnlyFile {
             if (folder != null) {
                 vault.requireDirectoryNonLinkIo(folder);
             }
-            Path baseDir = folder == null ? Path.of(".") : folder;
+            Path baseDir = folder == null ? Path.of(".").toAbsolutePath().normalize() : folder;
             staging = freshStagingPath(baseDir);
             try (FileChannel channel = vault.openPrivateIo(staging, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
                 ByteBuffer rest = ByteBuffer.wrap(content);

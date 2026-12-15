@@ -46,10 +46,15 @@ public final class SettingsWriter {
 
     /** What {@link #write} would do, without writing: a dry run says what a real run would find. */
     public Result probe(SettingsPlan plan) throws IOException {
-        if (!Files.exists(plan.out(), LinkOption.NOFOLLOW_LINKS)) {
+        Path safeOut = vault.validateNoLinkOrReparseInChainIo(plan.out());
+        Path parent = safeOut.getParent();
+        if (parent != null) {
+            vault.requireDirectoryNonLinkIo(parent);
+        }
+        if (!Files.exists(safeOut, LinkOption.NOFOLLOW_LINKS)) {
             return Result.WRITTEN;
         }
-        return Arrays.equals(readExistingBounded(plan.out()), plan.text().getBytes(StandardCharsets.UTF_8))
+        return Arrays.equals(readExistingBounded(safeOut), plan.text().getBytes(StandardCharsets.UTF_8))
             ? Result.ALREADY_THERE
             : Result.LEFT_AS_IT_IS;
     }

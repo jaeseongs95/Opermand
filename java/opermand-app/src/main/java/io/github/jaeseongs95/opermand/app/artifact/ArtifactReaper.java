@@ -2,7 +2,9 @@ package io.github.jaeseongs95.opermand.app.artifact;
 
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import org.slf4j.Logger;
@@ -17,6 +19,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.github.jaeseongs95.opermand.app.storage.ReapGate;
 import io.github.jaeseongs95.opermand.app.storage.ReapPermission;
 import io.github.jaeseongs95.opermand.app.storage.ReapReport;
+import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 
 /**
  * Removes the artifacts whose time has come: the bytes, the row and the charge of each (2.x {@code reap}). It asks the {@link ReapGate} before every run, so a
@@ -77,10 +80,17 @@ public class ArtifactReaper {
         int removed = 0;
         int failed = 0;
         List<ArtifactRecord> due = Objects.requireNonNull(readTx.execute(status -> {
-            List<ArtifactRecord> items = new ArrayList<>(registry.deleting());
-            items.addAll(registry.consuming());
-            items.addAll(registry.expired(clock.instant()));
-            return items;
+            Map<ArtifactId, ArtifactRecord> unique = new LinkedHashMap<>();
+            for (ArtifactRecord record : registry.deleting()) {
+                unique.putIfAbsent(record.id(), record);
+            }
+            for (ArtifactRecord record : registry.consuming()) {
+                unique.putIfAbsent(record.id(), record);
+            }
+            for (ArtifactRecord record : registry.expired(clock.instant())) {
+                unique.putIfAbsent(record.id(), record);
+            }
+            return new ArrayList<>(unique.values());
         }), "due");
         for (ArtifactRecord artifact : due) {
             try {

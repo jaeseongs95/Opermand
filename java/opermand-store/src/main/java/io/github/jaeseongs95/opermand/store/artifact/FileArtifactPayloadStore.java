@@ -222,10 +222,12 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         Path folder = preparedRoot();
         Path file = fileOf(folder, id);
         try {
-            if (!vault.exists(file)) {
+            Path safeFile = PrivateFileVault.validateNoLinkOrReparseInChain(file);
+            if (!vault.exists(safeFile)) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
             }
-            vault.quarantineUnique(file, folder.resolve(QUARANTINE_FOLDER), id.value());
+            vault.requireRegularNonLink(safeFile);
+            vault.quarantineUnique(safeFile, folder.resolve(QUARANTINE_FOLDER), id.value());
         } catch (UnsafeStorageException e) {
             throw unsafe(e);
         } catch (IOException e) {

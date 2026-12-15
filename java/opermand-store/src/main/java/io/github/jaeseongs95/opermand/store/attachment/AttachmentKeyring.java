@@ -5,6 +5,7 @@ import java.io.UncheckedIOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -22,6 +23,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 
 import javax.crypto.SecretKey;
@@ -56,6 +58,26 @@ public class AttachmentKeyring {
     private static final int KEY_ID_RANDOM_BYTES = 8;
     private static final int MAX_KEYRING_BYTES = 1024 * 1024;
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    private static final int JVM_LOCK_STRIPES = 64;
+    private static final ReentrantLock[] JVM_FILE_LOCKS = createLockStripes();
+
+    private static ReentrantLock[] createLockStripes() {
+        ReentrantLock[] stripes = new ReentrantLock[JVM_LOCK_STRIPES];
+        for (int i = 0; i < stripes.length; i++) {
+            stripes[i] = new ReentrantLock();
+        }
+        return stripes;
+    }
+
+    private static ReentrantLock jvmLockFor(Path lockFile) {
+        int stripe = Math.floorMod(lockFile.toAbsolutePath().normalize().hashCode(), JVM_LOCK_STRIPES);
+        return JVM_FILE_LOCKS[stripe];
+    }
+
+    @FunctionalInterface
+    private interface LockedAction<T> {
+        T run() throws IOException;
+    }
 
     private final Path keyFile;
     private final PrivateStorages storages;
@@ -77,7 +99,11 @@ public class AttachmentKeyring {
     }
 
     AttachmentKeyring(Path keyFile, PrivateStorages storages, PrivateFileVault vault, SecureRandom random, Clock clock) {
-        this.keyFile = Objects.requireNonNull(keyFile, "keyFile").toAbsolutePath();
+        Objects.requireNonNull(keyFile, "keyFile");
+        PrivateFileVault.requireLocalPath(keyFile);
+        this.keyFile = keyFile.toAbsolutePath();
+        PrivateFileVault.requireLocalPath(this.keyFile);
+        PrivateFileVault.requireLocalPath(this.keyFile.normalize());
         this.storages = Objects.requireNonNull(storages, "storages");
         this.vault = Objects.requireNonNull(vault, "vault");
         this.random = Objects.requireNonNull(random, "random");
@@ -108,8 +134,9 @@ public class AttachmentKeyring {
         if (found != null) {
             return Optional.of(found.secretKey());
         }
-        if (Files.exists(keyFile, LinkOption.NOFOLLOW_LINKS)) {
-            reloadFromDisk();
+        Path safeKeyFile = validateKeyFileChain();
+        if (Files.exists(safeKeyFile, LinkOption.NOFOLLOW_LINKS)) {
+            reloadFromDisk(safeKeyFile);
             found = keys.get(keyId);
             if (found != null) {
                 return Optional.of(found.secretKey());
@@ -121,8 +148,72 @@ public class AttachmentKeyring {
     /** Rotates to a fresh active AES-256 key while permanently keeping all existing keys as {@code RETIRED}. */
     public synchronized KeyEntry rotate() {
         ensureLoaded(true);
-        Path parent = keyFile.getParent() != null ? keyFile.getParent() : Path.of(".");
-        Path lockFile = parent.resolve("." + keyFile.getFileName().toString() + ".lock");
+        Path safeKeyFile = validateKeyFileChain();
+        try {
+            return withKeyringLock(safeKeyFile, () -> {
+                if (Files.exists(safeKeyFile, LinkOption.NOFOLLOW_LINKS)) {
+                    reloadFromDisk(safeKeyFile);
+                }
+                List<KeyRecord> updated = new ArrayList<>(keys.size() + 1);
+                for (KeyRecord existing : keys.values()) {
+                    updated.add(existing.status() == KeyStatus.ACTIVE
+                        ? new KeyRecord(existing.keyId(), KeyStatus.RETIRED, existing.createdAt(), existing.rawKey().clone())
+                        : new KeyRecord(existing.keyId(), existing.status(), existing.createdAt(), existing.rawKey().clone()));
+                }
+                KeyRecord fresh = generateActive();
+                updated.add(fresh);
+                persist(safeKeyFile, updated, false);
+                applyLoaded(updated);
+                return new KeyEntry(fresh.keyId(), fresh.secretKey());
+            });
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to rotate attachment keyring " + keyFile, e);
+        }
+    }
+
+    private void ensureLoaded(boolean createIfMissing) {
+        if (loaded) {
+            return;
+        }
+        Path safeKeyFile = validateKeyFileChain();
+        if (Files.exists(safeKeyFile, LinkOption.NOFOLLOW_LINKS)) {
+            reloadFromDisk(safeKeyFile);
+            return;
+        }
+        if (!createIfMissing) {
+            return;
+        }
+        try {
+            withKeyringLock(safeKeyFile, () -> {
+                if (Files.exists(safeKeyFile, LinkOption.NOFOLLOW_LINKS)) {
+                    reloadFromDisk(safeKeyFile);
+                    return null;
+                }
+                KeyRecord initial = generateActive();
+                try {
+                    persist(safeKeyFile, List.of(initial), true);
+                } catch (UncheckedIOException wrapped) {
+                    if (wrapped.getCause() instanceof FileAlreadyExistsException) {
+                        Arrays.fill(initial.rawKey(), (byte) 0);
+                        reloadFromDisk(safeKeyFile);
+                        return null;
+                    }
+                    Arrays.fill(initial.rawKey(), (byte) 0);
+                    throw wrapped;
+                }
+                applyLoaded(List.of(initial));
+                return null;
+            });
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to initialize attachment keyring " + keyFile, e);
+        }
+    }
+
+    private <T> T withKeyringLock(Path safeKeyFile, LockedAction<T> action) throws IOException {
+        Path parent = safeKeyFile.getParent() != null ? safeKeyFile.getParent() : Path.of(".").toAbsolutePath().normalize();
+        Path lockFile = parent.resolve("." + safeKeyFile.getFileName().toString() + ".lock");
+        ReentrantLock jvmLock = jvmLockFor(lockFile);
+        jvmLock.lock();
         try {
             vault.ensureDirectory(parent);
             if (Files.exists(lockFile, LinkOption.NOFOLLOW_LINKS)) {
@@ -133,52 +224,36 @@ public class AttachmentKeyring {
                 if (!lock.isValid()) {
                     throw new IOException("Failed to acquire valid lock on " + lockFile);
                 }
-                if (Files.exists(keyFile, LinkOption.NOFOLLOW_LINKS)) {
-                    reloadFromDisk();
-                }
-                List<KeyRecord> updated = new ArrayList<>(keys.size() + 1);
-                for (KeyRecord existing : keys.values()) {
-                    updated.add(existing.status() == KeyStatus.ACTIVE
-                        ? new KeyRecord(existing.keyId(), KeyStatus.RETIRED, existing.createdAt(), existing.rawKey().clone())
-                        : new KeyRecord(existing.keyId(), existing.status(), existing.createdAt(), existing.rawKey().clone()));
-                }
-                KeyRecord fresh = generateActive();
-                updated.add(fresh);
-                persist(updated);
-                applyLoaded(updated);
-                return new KeyEntry(fresh.keyId(), fresh.secretKey());
+                return action.run();
             }
-        } catch (IOException e) {
-            throw new UncheckedIOException("Failed to rotate attachment keyring " + keyFile, e);
+        } finally {
+            jvmLock.unlock();
         }
     }
 
-    private void ensureLoaded(boolean createIfMissing) {
-        if (loaded) {
-            return;
-        }
-        if (Files.exists(keyFile, LinkOption.NOFOLLOW_LINKS)) {
-            reloadFromDisk();
-            return;
-        }
-        if (!createIfMissing) {
-            return;
-        }
-        KeyRecord initial = generateActive();
-        persist(List.of(initial));
-        applyLoaded(List.of(initial));
-    }
-
-    private void reloadFromDisk() {
-        byte[] raw = null;
+    private Path validateKeyFileChain() {
         try {
-            Path parent = keyFile.getParent();
+            Path safeKeyFile = PrivateFileVault.validateNoLinkOrReparseInChain(keyFile);
+            Path parent = safeKeyFile.getParent();
             if (parent != null) {
                 vault.requireDirectoryNonLink(parent);
             }
-            vault.requireRegularNonLink(keyFile);
-            storages.requireOwnerOnlyFile(keyFile);
-            raw = vault.readBoundedRegularFile(keyFile, MAX_KEYRING_BYTES);
+            return safeKeyFile;
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to inspect attachment keyring path " + keyFile, e);
+        }
+    }
+
+    private void reloadFromDisk(Path safeKeyFile) {
+        byte[] raw = null;
+        try {
+            Path parent = safeKeyFile.getParent();
+            if (parent != null) {
+                vault.requireDirectoryNonLink(parent);
+            }
+            vault.requireRegularNonLink(safeKeyFile);
+            storages.requireOwnerOnlyFile(safeKeyFile);
+            raw = vault.readBoundedRegularFile(safeKeyFile, MAX_KEYRING_BYTES);
             String text = new String(raw, StandardCharsets.UTF_8);
             List<KeyRecord> parsed = parse(text.lines().toList());
             applyLoaded(parsed);
@@ -233,22 +308,35 @@ public class AttachmentKeyring {
     }
 
     private void applyLoaded(List<KeyRecord> records) {
+        Map<String, KeyRecord> nextKeys = new LinkedHashMap<>();
+        KeyRecord nextActive = null;
+        try {
+            for (KeyRecord record : records) {
+                if (nextKeys.put(record.keyId(), record) != null) {
+                    throw new IllegalStateException("Duplicate key id " + record.keyId() + " in " + keyFile);
+                }
+                if (record.status() == KeyStatus.ACTIVE) {
+                    if (nextActive != null) {
+                        throw new IllegalStateException("Multiple ACTIVE keys in " + keyFile);
+                    }
+                    nextActive = record;
+                }
+            }
+            if (nextActive == null) {
+                throw new IllegalStateException("Attachment keyring has no ACTIVE key");
+            }
+        } catch (RuntimeException ex) {
+            for (KeyRecord incoming : records) {
+                Arrays.fill(incoming.rawKey(), (byte) 0);
+            }
+            throw ex;
+        }
         for (KeyRecord old : keys.values()) {
             Arrays.fill(old.rawKey(), (byte) 0);
         }
         keys.clear();
-        active = null;
-        for (KeyRecord record : records) {
-            if (keys.put(record.keyId(), record) != null) {
-                throw new IllegalStateException("Duplicate key id " + record.keyId() + " in " + keyFile);
-            }
-            if (record.status() == KeyStatus.ACTIVE) {
-                active = record;
-            }
-        }
-        if (active == null) {
-            throw new IllegalStateException("Attachment keyring has no ACTIVE key");
-        }
+        keys.putAll(nextKeys);
+        active = nextActive;
         loaded = true;
     }
 
@@ -261,7 +349,7 @@ public class AttachmentKeyring {
         return new KeyRecord(keyId, KeyStatus.ACTIVE, clock.instant(), rawKey);
     }
 
-    private void persist(List<KeyRecord> records) {
+    private void persist(Path safeKeyFile, List<KeyRecord> records, boolean createNewOnly) {
         StringBuilder sb = new StringBuilder();
         sb.append(HEADER).append('\n');
         for (KeyRecord record : records) {
@@ -271,10 +359,14 @@ public class AttachmentKeyring {
                 .append(Base64.getEncoder().encodeToString(record.rawKey())).append('\n');
         }
         byte[] payload = sb.toString().getBytes(StandardCharsets.UTF_8);
-        Path parent = keyFile.getParent();
+        Path parent = safeKeyFile.getParent();
         try {
-            Path targetDir = parent != null ? parent : Path.of(".");
-            vault.writePrivateTempAndReplace(targetDir, "keyring", keyFile, payload, random);
+            Path targetDir = parent != null ? parent : Path.of(".").toAbsolutePath().normalize();
+            if (createNewOnly) {
+                vault.writePrivateTempCreateNew(targetDir, "keyring", safeKeyFile, payload, random);
+            } else {
+                vault.writePrivateTempAndReplace(targetDir, "keyring", safeKeyFile, payload, random);
+            }
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to persist attachment keyring " + keyFile, e);
         } finally {

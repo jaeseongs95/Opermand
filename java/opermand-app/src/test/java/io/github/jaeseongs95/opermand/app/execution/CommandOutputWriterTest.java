@@ -53,7 +53,7 @@ class CommandOutputWriterTest {
         OutputPayloadStore payloads = mock(OutputPayloadStore.class);
         when(payloads.usable()).thenReturn(new DiskSpace(1024L * 1024L));
 
-        CommandOutputWriter writer = new CommandOutputWriter(manifests, payloads, RedactedText::new, JsonMapper.builder().build(), DIGESTER, CLOCK);
+        CommandOutputWriter writer = new CommandOutputWriter(manifests, payloads, RedactedText::new, JsonMapper.builder().build(), CLOCK);
         NewOperation spec = NewOperation.of(DIGESTER, new RequestKey("out-writer-key-12345"), new OwnerId("owner"),
             new TargetId("linux-1"), new TargetRevision(DIGESTER.digestUtf8("rev")), new ProfileAlias("rw"),
             new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text("")), new ConflictKey.None(), new Deadline.None());

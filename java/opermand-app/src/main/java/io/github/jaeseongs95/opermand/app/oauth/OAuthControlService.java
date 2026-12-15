@@ -17,6 +17,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
 import io.github.jaeseongs95.opermand.app.audit.AuditActorKind;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
+import io.github.jaeseongs95.opermand.app.audit.AuditFailedException;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
@@ -183,7 +184,7 @@ public final class OAuthControlService {
             }
             boolean persisted = persist(next);
             settings.publish(next);
-            appendAudit(AuditAction.OAUTH_STATE_CHANGED, SUBJECT_STATE,
+            appendAuditSafely(AuditAction.OAUTH_STATE_CHANGED, SUBJECT_STATE,
                 "OAuth operating state changed from " + from + " to " + target + " by " + changedBy + savedWhere(persisted));
             LOG.info("OAuth operating state changed from {} to {}", from, target);
             return new ChangeResult(status(), true, persisted);
@@ -210,7 +211,7 @@ public final class OAuthControlService {
             }
             boolean persisted = persist(next);
             settings.publish(next);
-            appendAudit(AuditAction.OAUTH_STATE_CHANGED, SUBJECT_STATE,
+            appendAuditSafely(AuditAction.OAUTH_STATE_CHANGED, SUBJECT_STATE,
                 "OAuth addresses changed by " + changedBy
                     + " (public=" + next.publicUrl()
                     + ", authorization=" + next.authorizationUrl()
@@ -308,5 +309,13 @@ public final class OAuthControlService {
 
     private void appendAudit(AuditAction action, String subjectId, String note) {
         auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(subjectId), AuditActorKind.OWNER, null, AuditEvent.truncateNote(note)));
+    }
+
+    private void appendAuditSafely(AuditAction action, String subjectId, String note) {
+        try {
+            appendAudit(action, subjectId, note);
+        } catch (AuditFailedException | DataAccessException e) {
+            LOG.warn("Failed to record OAuth control audit event {} for {}", action, subjectId, e);
+        }
     }
 }

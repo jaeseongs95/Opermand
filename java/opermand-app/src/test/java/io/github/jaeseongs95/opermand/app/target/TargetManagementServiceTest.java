@@ -1453,4 +1453,163 @@ class TargetManagementServiceTest {
                 assertThat(ex.getCause()).isInstanceOf(IllegalArgumentException.class);
             });
     }
+
+    @Test
+    @DisplayName("preserves committed secrets on post-commit failures, isolates eviction errors, exposes enum wire values, and truncates surrogate actor keys safely")
+    void preservesCommittedSecretsOnPostCommitFailureAndIsolatesEviction() {
+        assertThat(TargetOrigin.BOOTSTRAP.wire()).isEqualTo("bootstrap");
+        assertThat(TargetOrigin.MANAGED.wire()).isEqualTo("managed");
+        assertThat(ProfileMode.DIRECT.wire()).isEqualTo("direct");
+        assertThat(ProfileMode.EXISTING_PROFILES.wire()).isEqualTo("existing");
+
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        MemorySecretStore secrets = new MemorySecretStore();
+        List<AuditEvent> audits = new ArrayList<>();
+        AtomicBoolean failEvict = new AtomicBoolean();
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(1L, NOW, List.of(), List.of());
+
+        TargetManagementService svc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()),
+            store,
+            secrets,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            alias -> {
+                if (failEvict.get()) {
+                    throw new IllegalStateException("evict boom for " + alias.value());
+                }
+            },
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(2L),
+            audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        svc.run();
+
+        // 1. Surrogate pair at char index 127 in actor correlation key must not produce a broken lone high surrogate
+        String actorWithBoundaryEmoji = "a".repeat(AuditEvent.MAX_CORRELATION_KEY_CHARS - 1) + "\uD83D\uDE00";
+        var attached = svc.attach(directAttach(1L, "postok", "ok.internal", null, SecretValue.of("pw-initial")), actorWithBoundaryEmoji);
+        assertThat(attached.version()).isEqualTo(2L);
+        assertThat(audits.getLast().correlationKey()).hasSize(AuditEvent.MAX_CORRELATION_KEY_CHARS - 1);
+        assertThat(secrets.stored).hasSize(2);
+
+        // 2. Post-commit eviction failure during update is isolated: obsolete secrets are cleaned and new secrets remain intact
+        failEvict.set(true);
+        java.util.Set<String> beforeUpdateSecretIds = java.util.Set.copyOf(secrets.stored.keySet());
+        var updated = svc.update(new TargetId("postok"), new TargetManagementPort.UpdateTargetCommand(
+            2L, "Post OK", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "ok.internal", 22, "ops", PIN, null, AuthMethod.PASSWORD,
+            null, "/srv", false, null, false,
+            SecretUpdateAction.KEEP, null,
+            SecretUpdateAction.REPLACE, SecretValue.of("pw-rotated"),
+            SecretUpdateAction.KEEP, null,
+            null, null, "/srv", "/usr/bin/python3", null, null, 12, 4
+        ), "owner");
+        assertThat(updated.version()).isEqualTo(3L);
+        assertThat(secrets.stored).hasSize(2);
+        assertThat(secrets.stored.keySet()).doesNotContainAnyElementsOf(beforeUpdateSecretIds);
+        assertThat(secrets.stored.values()).containsExactlyInAnyOrder("postok_ro:PASSWORD", "postok_rw:PASSWORD");
+
+        // 3. Post-commit eviction failure during detach is isolated: owned secrets are still deleted
+        var detached = svc.detach(new TargetId("postok"), 3L, "owner");
+        assertThat(detached.version()).isEqualTo(4L);
+        assertThat(secrets.stored).isEmpty();
+        failEvict.set(false);
+
+        // 4. Post-commit failure on attach (snapshot omits target after commit) must NEVER delete committed createdSecrets
+        ManagedTargetStore postCommitDroppingAttachStore = new ManagedTargetStore() {
+            private boolean committedWrite;
+            @Override public boolean isInitialized() { return store.isInitialized(); }
+            @Override public ManagedTargetSnapshot loadAll() {
+                ManagedTargetSnapshot snap = store.loadAll();
+                if (!committedWrite) {
+                    return snap;
+                }
+                return new ManagedTargetSnapshot(snap.version(), snap.updatedAt(), snap.profiles(),
+                    snap.targets().stream().filter(t -> !t.target().id().equals(new TargetId("keepsec"))).toList());
+            }
+            @Override public void initializeSeed(ManagedTargetSnapshot initial) { store.initializeSeed(initial); }
+            @Override public boolean advanceVersion(long expectedVersion, Instant at) { return store.advanceVersion(expectedVersion, at); }
+            @Override public void upsertProfile(ManagedProfileRecord profile) { store.upsertProfile(profile); }
+            @Override public void upsertTarget(ManagedTargetRecord target) {
+                store.upsertTarget(target);
+                committedWrite = true;
+            }
+            @Override public void deleteTarget(TargetId id) { store.deleteTarget(id); }
+            @Override public void deleteProfile(ProfileAlias alias) { store.deleteProfile(alias); }
+        };
+        TargetManagementService attachPostFailSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()),
+            postCommitDroppingAttachStore,
+            secrets,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        attachPostFailSvc.run();
+        assertThatThrownBy(() -> attachPostFailSvc.attach(
+            directAttach(4L, "keepsec", "keep.internal", null, SecretValue.of("pw-committed-attach")), "owner"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("missing after commit");
+        assertThat(secrets.stored).hasSize(2);
+        assertThat(secrets.stored.values()).containsExactlyInAnyOrder("keepsec_ro:PASSWORD", "keepsec_rw:PASSWORD");
+        java.util.Set<String> keepSecAttachIds = java.util.Set.copyOf(secrets.stored.keySet());
+
+        // 5. Post-commit failure on update (after obsolete secrets cleanup) must NEVER delete committed createdSecrets
+        ManagedTargetStore postCommitDroppingUpdateStore = new ManagedTargetStore() {
+            private boolean committedUpdate;
+            @Override public boolean isInitialized() { return store.isInitialized(); }
+            @Override public ManagedTargetSnapshot loadAll() {
+                ManagedTargetSnapshot snap = store.loadAll();
+                if (!committedUpdate) {
+                    return snap;
+                }
+                return new ManagedTargetSnapshot(snap.version(), snap.updatedAt(), snap.profiles(),
+                    snap.targets().stream().filter(t -> !t.target().id().equals(new TargetId("keepsec"))).toList());
+            }
+            @Override public void initializeSeed(ManagedTargetSnapshot initial) { store.initializeSeed(initial); }
+            @Override public boolean advanceVersion(long expectedVersion, Instant at) { return store.advanceVersion(expectedVersion, at); }
+            @Override public void upsertProfile(ManagedProfileRecord profile) { store.upsertProfile(profile); }
+            @Override public void upsertTarget(ManagedTargetRecord target) {
+                store.upsertTarget(target);
+                committedUpdate = true;
+            }
+            @Override public void deleteTarget(TargetId id) { store.deleteTarget(id); }
+            @Override public void deleteProfile(ProfileAlias alias) { store.deleteProfile(alias); }
+        };
+        TargetManagementService updatePostFailSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()),
+            postCommitDroppingUpdateStore,
+            secrets,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        updatePostFailSvc.run();
+        assertThatThrownBy(() -> updatePostFailSvc.update(new TargetId("keepsec"), new TargetManagementPort.UpdateTargetCommand(
+            5L, "Keep Sec Updated", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "keep.internal", 22, "ops", PIN, null, AuthMethod.PASSWORD,
+            null, "/srv", false, null, false,
+            SecretUpdateAction.KEEP, null,
+            SecretUpdateAction.REPLACE, SecretValue.of("pw-committed-update"),
+            SecretUpdateAction.KEEP, null,
+            null, null, "/srv", "/usr/bin/python3", null, null, 12, 4
+        ), "owner"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("missing after commit");
+        assertThat(secrets.stored).hasSize(2);
+        assertThat(secrets.stored.keySet()).doesNotContainAnyElementsOf(keepSecAttachIds);
+        assertThat(secrets.stored.values()).containsExactlyInAnyOrder("keepsec_ro:PASSWORD", "keepsec_rw:PASSWORD");
+    }
 }

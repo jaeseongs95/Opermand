@@ -437,14 +437,38 @@ public final class TestStorage {
         Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
             .redirectErrorStream(true)
             .start();
-        String out = readStreamUtf8(p.getInputStream());
-        if (!p.waitFor(10, TimeUnit.SECONDS)) {
+        CompletableFuture<String> outFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(p.getInputStream()));
+        boolean finished = false;
+        try {
+            finished = p.waitFor(10, TimeUnit.SECONDS);
+            if (!finished) {
+                p.destroyForcibly();
+                throw new IOException("mklink /J timed out after 10s: " + readBoundedOutput(outFuture));
+            }
+            String out = outFuture.join();
+            if (p.exitValue() != 0) {
+                throw new IOException("mklink /J failed (exit=" + p.exitValue() + "): " + out);
+            }
+            return link;
+        } catch (InterruptedException e) {
             p.destroyForcibly();
-            throw new IOException("mklink /J timed out after 10s: " + out);
+            Thread.currentThread().interrupt();
+            throw e;
+        } finally {
+            if (!finished) {
+                p.destroyForcibly();
+            }
         }
-        if (p.exitValue() != 0) {
-            throw new IOException("mklink /J failed (exit=" + p.exitValue() + "): " + out);
+    }
+
+    private static String readBoundedOutput(CompletableFuture<String> future) {
+        try {
+            return future.get(2, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "<interrupted>";
+        } catch (Exception e) {
+            return "<unavailable: " + e.getClass().getSimpleName() + ">";
         }
-        return link;
     }
 }

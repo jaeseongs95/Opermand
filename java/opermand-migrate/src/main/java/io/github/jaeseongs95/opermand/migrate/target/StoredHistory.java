@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.migrate.target;
 
+import java.util.Collection;
+import java.util.Map;
 import java.util.Optional;
 
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
@@ -23,6 +25,16 @@ final class StoredHistory implements ExistingHistory {
     @Override
     public Optional<OperationMetadataLookup.Entry> byId(OperationId id) {
         return lookup.findById(id);
+    }
+
+    @Override
+    public Map<RequestKey, OperationMetadataLookup.Entry> byRequestKeys(Collection<RequestKey> keys) {
+        return lookup.findByRequestKeys(keys);
+    }
+
+    @Override
+    public Map<OperationId, OperationMetadataLookup.Entry> byIds(Collection<OperationId> ids) {
+        return lookup.findByIds(ids);
     }
 
     @Override

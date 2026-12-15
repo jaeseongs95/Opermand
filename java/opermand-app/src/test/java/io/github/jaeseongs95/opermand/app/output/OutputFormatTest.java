@@ -17,6 +17,15 @@ class OutputFormatTest {
         assertThat(OutputFormat.fromWire("json")).contains(OutputFormat.JSON);
         assertThat(OutputFormat.fromWire(null)).isEmpty();
         assertThat(OutputFormat.fromWire("")).isEmpty();
+        assertThat(OutputFormat.fromWire("   ")).isEmpty();
+        assertThat(OutputFormat.fromWire(" text")).isEmpty();
+        assertThat(OutputFormat.fromWire("text ")).isEmpty();
+        assertThat(OutputFormat.fromWire(" text ")).isEmpty();
+        assertThat(OutputFormat.fromWire(" json")).isEmpty();
+        assertThat(OutputFormat.fromWire("json ")).isEmpty();
+        assertThat(OutputFormat.fromWire("\ttext")).isEmpty();
+        assertThat(OutputFormat.fromWire("json\n")).isEmpty();
+        assertThat(OutputFormat.fromWire("\u3000text")).isEmpty();
         assertThat(OutputFormat.fromWire("TEXT")).isEmpty();
         assertThat(OutputFormat.fromWire("JSON")).isEmpty();
         assertThat(OutputFormat.fromWire("xml")).isEmpty();

@@ -132,8 +132,15 @@ class OwnerOnlyFileTest {
         Path junction = TestMigrateFsLinks.createNtfsJunction(root.resolve("junction-parent"), target);
         try {
             assertThatThrownBy(() -> files.createNew(junction.resolve("settings.env"), CONTENT))
-                .isInstanceOf(IOException.class);
+                .isInstanceOf(IOException.class)
+                .isNotInstanceOf(FileAlreadyExistsException.class);
             assertThat(Files.exists(target.resolve("settings.env"), LinkOption.NOFOLLOW_LINKS)).isFalse();
+
+            // Even when a file already exists inside the junction target, parent link check precedes Files.exists
+            Files.write(target.resolve("existing.env"), CONTENT);
+            assertThatThrownBy(() -> files.createNew(junction.resolve("existing.env"), CONTENT))
+                .isInstanceOf(IOException.class)
+                .isNotInstanceOf(FileAlreadyExistsException.class);
         } finally {
             Files.deleteIfExists(junction);
         }

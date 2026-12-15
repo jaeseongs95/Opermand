@@ -17,9 +17,17 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.Base64;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -182,7 +190,8 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         assertThat(deletedRing.findKey(beforeDelete.keyId())).isPresent();
         assertThat(deletedRing.findKey(afterRotate.keyId())).isPresent();
 
-        // Invalid FileLock during rotate throws IOException wrapped in UncheckedIOException
+        // Invalid FileLock during initialization and rotate throws IOException wrapped in UncheckedIOException
+        Path invalidInitKeys = dir.resolve("invalid-init-lock.keys");
         Path invalidLockKeys = dir.resolve("invalid-lock.keys");
         PrivateStorages realStorages = TestStorage.rules();
         FileChannel invalidLockChannel = Mockito.mock(FileChannel.class);
@@ -213,6 +222,15 @@ class Pat1EnvelopeAndKeyringEdgeTest {
                 realStorages.requireOwnerOnlyFile(file);
             }
         };
+        AttachmentKeyring invalidInitRing = new AttachmentKeyring(
+            invalidInitKeys, new PrivateStorages(List.of(interceptLockRule)), new SecureRandom(), CLOCK);
+        assertThatThrownBy(invalidInitRing::activeKey)
+            .isInstanceOf(UncheckedIOException.class)
+            .hasCauseInstanceOf(IOException.class)
+            .hasMessageContaining("Failed to initialize");
+
+        // Pre-initialize with realStorages, then verify rotate fails on invalid FileLock
+        new AttachmentKeyring(invalidLockKeys, realStorages, new SecureRandom(), CLOCK).activeKey();
         AttachmentKeyring invalidLockRing = new AttachmentKeyring(
             invalidLockKeys, new PrivateStorages(List.of(interceptLockRule)), new SecureRandom(), CLOCK);
         invalidLockRing.activeKey();
@@ -315,6 +333,76 @@ class Pat1EnvelopeAndKeyringEdgeTest {
                 prepared.metadata().sha256(), T0);
 
         assertUnreadable(() -> store.decrypt(wrongSizeMeta, AttachmentRole.COMMAND_TEXT), Reason.SIZE_MISMATCH);
+    }
+
+    @Test
+    @DisplayName("AttachmentKeyring serializes concurrent initial creation and preserves prior in-memory keys when disk reload fails")
+    void attachmentKeyringConcurrentInitAndAtomicReload(@TempDir Path dir) throws Exception {
+        // 1. Concurrent first-time initialization across 6 independent keyring instances must never crash or overwrite keys
+        Path sharedKeyFile = dir.resolve("concurrent-init").resolve("attachment.keys");
+        int threads = 6;
+        CyclicBarrier startGate = new CyclicBarrier(threads);
+        List<Future<String>> futures = new ArrayList<>();
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            for (int i = 0; i < threads; i++) {
+                futures.add(pool.submit(() -> {
+                    AttachmentKeyring ring = new AttachmentKeyring(sharedKeyFile, TestStorage.rules(), new SecureRandom(), CLOCK);
+                    startGate.await(5, TimeUnit.SECONDS);
+                    return ring.activeKey().keyId();
+                }));
+            }
+            Set<String> observedIds = new HashSet<>();
+            for (Future<String> future : futures) {
+                observedIds.add(future.get(10, TimeUnit.SECONDS));
+            }
+            assertThat(observedIds).hasSize(1);
+        }
+
+        // 2. Corrupt disk reload (duplicate key id) throws IllegalStateException without destroying loaded activeKey()
+        Path atomicKeyFile = dir.resolve("atomic-reload").resolve("attachment.keys");
+        AttachmentKeyring ring = new AttachmentKeyring(atomicKeyFile, TestStorage.rules(), new SecureRandom(), CLOCK);
+        AttachmentKeyring.KeyEntry originalActive = ring.activeKey();
+        String validB64 = Base64.getEncoder().encodeToString(new byte[32]);
+        String corruptedContent = "# PAT1-KEYRING v1\n"
+            + "k-dup RETIRED " + T0 + " " + validB64 + "\n"
+            + "k-dup RETIRED " + T0 + " " + validB64 + "\n"
+            + originalActive.keyId() + " ACTIVE " + T0 + " " + validB64 + "\n";
+        Files.writeString(atomicKeyFile, corruptedContent, StandardCharsets.UTF_8);
+
+        assertThatThrownBy(() -> ring.findKey("k-trigger-reload"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Duplicate key id");
+        AttachmentKeyring.KeyEntry afterFailedReload = ring.activeKey();
+        assertThat(afterFailedReload.keyId()).isEqualTo(originalActive.keyId());
+        assertThat(afterFailedReload.secretKey().getEncoded()).isEqualTo(originalActive.secretKey().getEncoded());
+
+        // 3. Constructor proactively rejects UNC and reserved device paths before any OS I/O
+        assertThatThrownBy(() -> new AttachmentKeyring(Path.of("\\\\127.0.0.1\\share\\attachment.keys"),
+            TestStorage.rules(), new SecureRandom(), CLOCK))
+            .isInstanceOf(UnsafeStorageException.class);
+        assertThatThrownBy(() -> new AttachmentKeyring(dir.resolve("CON"),
+            TestStorage.rules(), new SecureRandom(), CLOCK))
+            .isInstanceOf(UnsafeStorageException.class);
+    }
+
+    @Test
+    @DisplayName("AttachmentFiles.read rejects linked buckets before checking file existence so missing and present files yield IO_ERROR uniformly")
+    void attachmentFilesReadRejectsLinkedBucketBeforeExistenceCheck(@TempDir Path dir) throws Exception {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        AttachmentFiles files = new AttachmentFiles(roots, TestStorage.rules(), new SecureRandom());
+        Path externalDir = Files.createDirectories(dir.resolve("external-bucket"));
+        AttachmentId presentId = new AttachmentId("ab" + "1".repeat(46));
+        AttachmentId absentId = new AttachmentId("ab" + "2".repeat(46));
+        Files.writeString(externalDir.resolve(presentId.value()), "outside-data", StandardCharsets.UTF_8);
+
+        Files.createDirectories(roots.attachments());
+        Path linkedBucket = TestStorage.createDirectoryLink(roots.attachments().resolve("ab"), externalDir);
+        try {
+            assertUnreadable(() -> files.read(presentId, AttachmentRole.COMMAND_TEXT), Reason.IO_ERROR);
+            assertUnreadable(() -> files.read(absentId, AttachmentRole.COMMAND_TEXT), Reason.IO_ERROR);
+        } finally {
+            Files.deleteIfExists(linkedBucket);
+        }
     }
 
     private AttachmentKeyring stubKeyring(Path dir, String keyId, SecretKey key) {

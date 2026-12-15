@@ -3,10 +3,13 @@ package io.github.jaeseongs95.opermand.migrate;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -35,13 +38,44 @@ public final class TestMigrateFsLinks {
         Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
             .redirectErrorStream(true)
             .start();
-        String out = new String(p.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        boolean finished = p.waitFor(10, TimeUnit.SECONDS);
-        if (!finished) {
+        CompletableFuture<String> outFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(p.getInputStream()));
+        boolean finished = false;
+        try {
+            finished = p.waitFor(10, TimeUnit.SECONDS);
+            if (!finished) {
+                p.destroyForcibly();
+                throw new IOException("mklink /J timed out after 10s: " + readBoundedOutput(outFuture));
+            }
+            String out = outFuture.join();
+            assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
+            return link;
+        } catch (InterruptedException e) {
             p.destroyForcibly();
+            Thread.currentThread().interrupt();
+            throw e;
+        } finally {
+            if (!finished) {
+                p.destroyForcibly();
+            }
         }
-        assertThat(finished).as("mklink /J completed within timeout: %s", out).isTrue();
-        assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
-        return link;
+    }
+
+    private static String readStreamUtf8(InputStream in) {
+        try (in) {
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        } catch (IOException e) {
+            throw new UncheckedIOException("Failed to read helper process stream", e);
+        }
+    }
+
+    private static String readBoundedOutput(CompletableFuture<String> future) {
+        try {
+            return future.get(2, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "<interrupted>";
+        } catch (Exception e) {
+            return "<unavailable: " + e.getClass().getSimpleName() + ">";
+        }
     }
 }

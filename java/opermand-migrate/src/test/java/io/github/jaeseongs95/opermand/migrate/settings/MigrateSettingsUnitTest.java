@@ -125,4 +125,31 @@ class MigrateSettingsUnitTest {
             .isInstanceOf(java.io.IOException.class);
         assertThat(Files.exists(dirRollbackRoot)).isFalse();
     }
+
+    @Test
+    @DisplayName("SettingsWriter.probe and OwnerOnlyFile.createNew reject linked parent directories before existence checks")
+    void settingsWriterProbeAndOwnerOnlyFileRejectLinkedParentsBeforeExistenceChecks(@TempDir Path tempDir) throws Exception {
+        Path externalDir = Files.createDirectories(tempDir.resolve("external-target"));
+        Files.writeString(externalDir.resolve("existing.env"), "EXISTING=1\n", StandardCharsets.UTF_8);
+        Path linkedDir = io.github.jaeseongs95.opermand.migrate.TestMigrateFsLinks.createDirectoryLink(
+            tempDir.resolve("linked-out"), externalDir
+        );
+        try {
+            SettingsWriter writer = new SettingsWriter();
+            SettingsPlan missingUnderLink = new SettingsPlan(linkedDir.resolve("missing.env"), "KEY=val\n", List.of(), List.of(), List.of());
+            assertThatThrownBy(() -> writer.probe(missingUnderLink))
+                .isInstanceOf(java.io.IOException.class);
+
+            SettingsPlan existingUnderLink = new SettingsPlan(linkedDir.resolve("existing.env"), "KEY=val\n", List.of(), List.of(), List.of());
+            assertThatThrownBy(() -> writer.probe(existingUnderLink))
+                .isInstanceOf(java.io.IOException.class);
+
+            OwnerOnlyFile ownerOnlyFile = new OwnerOnlyFile();
+            assertThatThrownBy(() -> ownerOnlyFile.createNew(linkedDir.resolve("existing.env"), "KEY=val\n".getBytes(StandardCharsets.UTF_8)))
+                .isInstanceOf(java.io.IOException.class)
+                .isNotInstanceOf(FileAlreadyExistsException.class);
+        } finally {
+            Files.deleteIfExists(linkedDir);
+        }
+    }
 }

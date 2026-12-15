@@ -104,13 +104,14 @@ public final class ImportRunner implements ApplicationRunner {
 
     private Set<Path> snapshotAttachmentFiles() {
         Path attachments = roots.attachments();
-        if (!Files.exists(attachments, LinkOption.NOFOLLOW_LINKS)) {
-            return Set.of();
-        }
         Set<Path> files = new HashSet<>();
         try {
-            io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.defaultVault().requireDirectoryNonLink(attachments);
-            Files.walkFileTree(attachments, new SimpleFileVisitor<>() {
+            Path safeAttachments = io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.validateNoLinkOrReparseInChain(attachments);
+            if (!Files.exists(safeAttachments, LinkOption.NOFOLLOW_LINKS)) {
+                return Set.of();
+            }
+            io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.defaultVault().requireDirectoryNonLink(safeAttachments);
+            Files.walkFileTree(safeAttachments, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
                     if (attrs.isSymbolicLink() || attrs.isOther()) {
@@ -140,12 +141,13 @@ public final class ImportRunner implements ApplicationRunner {
 
     private void cleanupNewAttachments(Set<Path> before) {
         Path attachments = roots.attachments();
-        if (!Files.exists(attachments, LinkOption.NOFOLLOW_LINKS)) {
-            return;
-        }
         try {
-            io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.defaultVault().requireDirectoryNonLink(attachments);
-            Files.walkFileTree(attachments, new SimpleFileVisitor<>() {
+            Path safeAttachments = io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.validateNoLinkOrReparseInChain(attachments);
+            if (!Files.exists(safeAttachments, LinkOption.NOFOLLOW_LINKS)) {
+                return;
+            }
+            io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.defaultVault().requireDirectoryNonLink(safeAttachments);
+            Files.walkFileTree(safeAttachments, new SimpleFileVisitor<>() {
                 @Override
                 public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
                     if (attrs.isSymbolicLink() || attrs.isOther()) {

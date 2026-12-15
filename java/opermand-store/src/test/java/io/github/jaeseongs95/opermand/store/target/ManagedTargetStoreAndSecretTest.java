@@ -774,6 +774,54 @@ class ManagedTargetStoreAndSecretTest {
         assertThat(Files.isRegularFile(realSecretFile)).isTrue();
     }
 
+    @Test
+    @DisplayName("FileTargetSecretStore rejects unnormalized traversal through directory links, retries transient move AccessDeniedException, and handles tampered AEAD payloads")
+    void rejectsTraversalThroughDirectoryLinksAndRetriesTransientMoveErrors(@TempDir Path dir) throws Exception {
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        SecureRandom random = new SecureRandom();
+        ProfileAlias alias = new ProfileAlias("retry_rw");
+
+        // 1. Transient AccessDeniedException during move is retried via shared PrivateFileVault move policy
+        StorageRoots retryRoots = new StorageRoots(dir.resolve("retry-data").resolve("artifacts"), dir.resolve("retry-data").resolve("outputs"));
+        AttachmentKeyring keyring = new AttachmentKeyring(retryRoots, storages, random, Clock.fixed(NOW, ZoneOffset.UTC), null);
+        java.util.concurrent.atomic.AtomicInteger moveAttempts = new java.util.concurrent.atomic.AtomicInteger();
+        FileTargetSecretStore retryingStore = new FileTargetSecretStore(retryRoots, keyring, storages, random, (src, dst, opts) -> {
+            if (moveAttempts.incrementAndGet() <= 2) {
+                throw new java.nio.file.AccessDeniedException(src.toString(), dst.toString(), "transient antivirus lock");
+            }
+            Files.move(src, dst, opts);
+        });
+        String storedId = retryingStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("retried-secret"));
+        assertThat(moveAttempts.get()).isEqualTo(3);
+        assertThat(retryingStore.resolve(storedId, alias, TargetSecretKind.PASSWORD))
+            .isEqualTo(new TargetSecretStore.SecretResolution.Found(SecretValue.of("retried-secret")));
+
+        // 2. Tampering ciphertext triggers AEADBadTagException handling and returns Missing
+        Path encFile = retryRoots.targetSecrets().resolve(storedId + ".enc");
+        byte[] tampered = Files.readAllBytes(encFile);
+        tampered[tampered.length - 1] ^= 0x01;
+        Files.write(encFile, tampered);
+        assertThat(retryingStore.resolve(storedId, alias, TargetSecretKind.PASSWORD))
+            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+
+        // 3. Unnormalized root path traversing through a directory link (base/linked/../retry-data/...) is rejected
+        Path externalDir = Files.createDirectories(dir.resolve("external-link-target"));
+        Path linked = TestStorage.createDirectoryLink(dir.resolve("linked-hop"), externalDir);
+        try {
+            Path traversalBase = dir.resolve("linked-hop").resolve("..").resolve("retry-data");
+            StorageRoots traversalRoots = new StorageRoots(traversalBase.resolve("artifacts"), traversalBase.resolve("outputs"));
+            FileTargetSecretStore traversalStore = new FileTargetSecretStore(traversalRoots, keyring, storages, random);
+            assertThatThrownBy(() -> traversalStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
+                .isInstanceOf(UncheckedIOException.class);
+            assertThat(traversalStore.resolve(storedId, alias, TargetSecretKind.PASSWORD))
+                .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+            traversalStore.deleteIfExists(storedId);
+            assertThat(Files.isRegularFile(encFile)).isTrue();
+        } finally {
+            Files.deleteIfExists(linked);
+        }
+    }
+
     private static final class SimpleProvider<T> implements org.springframework.beans.factory.ObjectProvider<T> {
         private final T instance;
 

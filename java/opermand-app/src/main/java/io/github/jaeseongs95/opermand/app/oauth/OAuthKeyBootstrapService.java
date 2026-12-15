@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.app.oauth;
 
+import java.io.UncheckedIOException;
 import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Clock;
@@ -9,6 +10,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -19,6 +21,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import io.github.jaeseongs95.opermand.app.lifecycle.StartupStep;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.SigningKeyRow;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
 
@@ -41,6 +44,7 @@ public final class OAuthKeyBootstrapService implements StartupStep {
     private final TransactionTemplate tx;
     private final Clock clock;
     private final SecureRandom random;
+    private final ReentrantLock keyRingLock = new ReentrantLock();
 
     public OAuthKeyBootstrapService(
         OAuthServerSettings settings,
@@ -62,11 +66,16 @@ public final class OAuthKeyBootstrapService implements StartupStep {
 
     @Override
     public void run() {
-        if (!settings.mcpOAuthEnabled()) {
-            keyRingHolder.publish(OAuthKeyRingSnapshot.EMPTY);
-            return;
+        keyRingLock.lock();
+        try {
+            if (!settings.mcpOAuthEnabled()) {
+                keyRingHolder.publish(OAuthKeyRingSnapshot.EMPTY);
+                return;
+            }
+            loadOrCreateKeyRingLocked();
+        } finally {
+            keyRingLock.unlock();
         }
-        loadOrCreateKeyRing();
     }
 
     /**
@@ -74,14 +83,41 @@ public final class OAuthKeyBootstrapService implements StartupStep {
      * Does nothing when a key ring with an active key is already published; otherwise loads the keys on disk and
      * creates the first active key when none is registered.
      */
-    public synchronized void ensureKeyRing() {
-        if (keyRingHolder.current().activeKey().isPresent()) {
-            return;
+    public void ensureKeyRing() {
+        keyRingLock.lock();
+        try {
+            if (keyRingHolder.current().activeKey().isPresent()) {
+                return;
+            }
+            loadOrCreateKeyRingLocked();
+        } finally {
+            keyRingLock.unlock();
         }
-        loadOrCreateKeyRing();
     }
 
-    private void loadOrCreateKeyRing() {
+    /**
+     * Reloads committed signing key metadata from the database and key files from disk under a single serialization
+     * lock, publishing an atomic snapshot so older snapshots can never overwrite a newer key retirement or rotation.
+     */
+    void reloadAndPublishKeyRing() {
+        keyRingLock.lock();
+        try {
+            Path keyDir = settings.keyDirectory();
+            if (keyDir == null) {
+                return;
+            }
+            // Read latest committed DB state first, then load disk keys outside any DB transaction.
+            // Because replacement keys are persisted before DB commit and retired key files are removed only after
+            // publication, DB-then-disk under keyRingLock keeps active keys present and prevents retired key resurrection.
+            List<SigningKeyRow> latestRows = tx.execute(status -> repository.listSigningKeys());
+            Map<String, LoadedSigningKey> onDisk = keyStore.loadAllKeys(keyDir);
+            publishSnapshotLocked(latestRows == null ? List.of() : latestRows, onDisk);
+        } finally {
+            keyRingLock.unlock();
+        }
+    }
+
+    private void loadOrCreateKeyRingLocked() {
         Path keyDir = Objects.requireNonNull(settings.keyDirectory(), "BRIDGE_OAUTH_KEY_DIRECTORY must be configured when OAuth is enabled");
         // Phase 1 (file I/O outside any DB transaction): verify directory & load existing key files.
         Map<String, LoadedSigningKey> onDisk = new LinkedHashMap<>(keyStore.loadAllKeys(keyDir));
@@ -106,17 +142,25 @@ public final class OAuthKeyBootstrapService implements StartupStep {
 
         // Phase 3 (short write DB tx): register newly generated key if needed, then reload rows.
         LoadedSigningKey toInsert = newlyGenerated;
-        List<SigningKeyRow> finalRows = tx.execute(status -> {
+        List<SigningKeyRow> finalRows;
+        try {
+            finalRows = tx.execute(status -> {
+                if (toInsert != null) {
+                    Instant now = clock.instant();
+                    repository.insertSigningKey(new SigningKeyRow(
+                        toInsert.keyId(), toInsert.rawPublicKeyBase64Url(), OAuthKeyState.ACTIVE, now, null, null
+                    ));
+                }
+                return repository.listSigningKeys();
+            });
+        } catch (RuntimeException e) {
             if (toInsert != null) {
-                Instant now = clock.instant();
-                repository.insertSigningKey(new SigningKeyRow(
-                    toInsert.keyId(), toInsert.rawPublicKeyBase64Url(), OAuthKeyState.ACTIVE, now, null, null
-                ));
+                deleteKeyFileSafely(keyDir, toInsert.keyId());
             }
-            return repository.listSigningKeys();
-        });
+            throw e;
+        }
 
-        publishSnapshot(finalRows == null ? List.of() : finalRows, onDisk);
+        publishSnapshotLocked(finalRows == null ? List.of() : finalRows, onDisk);
         LOG.info("OAuth 2.1 Ed25519 signing key ring initialized ({} active/verify keys).", keyRingHolder.current().jwksKeys().size());
     }
 
@@ -126,7 +170,7 @@ public final class OAuthKeyBootstrapService implements StartupStep {
         return new OAuthKeyId("k_" + HEX.formatHex(bytes));
     }
 
-    void publishSnapshot(List<SigningKeyRow> dbRows, Map<String, LoadedSigningKey> onDisk) {
+    private void publishSnapshotLocked(List<SigningKeyRow> dbRows, Map<String, LoadedSigningKey> onDisk) {
         LoadedSigningKey active = null;
         Map<String, LoadedSigningKey> verifyMap = new LinkedHashMap<>();
         for (SigningKeyRow row : dbRows) {
@@ -146,5 +190,13 @@ public final class OAuthKeyBootstrapService implements StartupStep {
             }
         }
         keyRingHolder.publish(new OAuthKeyRingSnapshot(active, verifyMap));
+    }
+
+    private void deleteKeyFileSafely(Path keyDir, OAuthKeyId keyId) {
+        try {
+            keyStore.deleteKeyFileIfExists(keyDir, keyId);
+        } catch (UncheckedIOException | UnsafeStorageException e) {
+            LOG.warn("Failed to clean up unregistered OAuth signing key file {}", keyId.value(), e);
+        }
     }
 }

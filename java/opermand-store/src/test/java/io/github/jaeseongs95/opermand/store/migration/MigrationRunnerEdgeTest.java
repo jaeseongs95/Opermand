@@ -184,6 +184,38 @@ class MigrationRunnerEdgeTest {
     }
 
     @Test
+    @DisplayName("Resumes already-applied ALTER TABLE ADD COLUMN and DROP CONSTRAINT statements after a prior non-transactional failure")
+    void resumesAlterTableAddColumnAndDropConstraintAfterPriorFailure() throws Exception {
+        try (HikariDataSource real = freshH2()) {
+            MigrationRunner runner = new MigrationRunner(CLOCK, real);
+            MigrationScript v1 = MigrationScript.of(1L, "V1__base.sql",
+                "CREATE TABLE alter_tbl (id INT PRIMARY KEY, code VARCHAR(16) NOT NULL, CONSTRAINT uq_alter_code UNIQUE (code));"
+                    .getBytes(StandardCharsets.UTF_8));
+            assertThat(runner.run(Phase.EXPAND, List.of(v1))).isEqualTo(1);
+
+            // Attempt 1 applies ALTER TABLE ADD COLUMN and DROP CONSTRAINT (both auto-committed in H2), then fails on broken SQL
+            MigrationScript v2Fail = MigrationScript.of(2L, "V2__alter_resume.sql",
+                ("ALTER TABLE alter_tbl ADD COLUMN extra_label VARCHAR(32);"
+                    + "ALTER TABLE alter_tbl DROP CONSTRAINT uq_alter_code;"
+                    + "BROKEN SQL SYNTAX;").getBytes(StandardCharsets.UTF_8));
+            assertThatThrownBy(() -> runner.run(Phase.EXPAND, List.of(v1, v2Fail)))
+                .isInstanceOfSatisfying(MigrationException.class, e -> assertThat(e.reason()).isEqualTo(Reason.MIGRATION_FAILED));
+
+            // Attempt 2 resumes idempotently: skips already-added column & already-dropped constraint, and adds the second column
+            MigrationScript v2Fixed = MigrationScript.of(2L, "V2__alter_resume.sql",
+                ("ALTER TABLE alter_tbl ADD COLUMN extra_label VARCHAR(32);"
+                    + "ALTER TABLE alter_tbl DROP CONSTRAINT uq_alter_code;"
+                    + "ALTER TABLE alter_tbl ADD COLUMN second_label VARCHAR(32);").getBytes(StandardCharsets.UTF_8));
+            assertThat(runner.run(Phase.EXPAND, List.of(v1, v2Fixed))).isEqualTo(1);
+
+            try (Connection c = real.getConnection(); Statement s = c.createStatement()) {
+                s.execute("INSERT INTO alter_tbl (id, code, extra_label, second_label) VALUES (1, 'dup', 'a', 'b')");
+                s.execute("INSERT INTO alter_tbl (id, code, extra_label, second_label) VALUES (2, 'dup', 'c', 'd')");
+            }
+        }
+    }
+
+    @Test
     @DisplayName("Transactional-DDL dialect skips non-transactional object tracking, resume skips, and compensating DROP statements")
     void transactionalDdlDialectSkipsNonTransactionalTrackingAndCompensation() throws Exception {
         try (HikariDataSource real = freshH2()) {

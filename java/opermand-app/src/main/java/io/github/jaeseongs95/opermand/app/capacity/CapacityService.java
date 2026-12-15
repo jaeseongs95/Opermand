@@ -88,7 +88,7 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     @Override
     public void run() {
         CapacityState persisted = readTx.execute(status -> store.read().orElse(null));
-        cachedRuntimeState.set(cacheEntry(persisted));
+        updateCacheMonotonically(cacheEntry(persisted));
     }
 
     /** Binds startup defaults (observer/unknown budget and bootstrap fallback) before serving requests. */
@@ -105,8 +105,7 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
         CachedRuntime cached = cachedRuntimeState.get();
         if (cached == null) {
             CapacityState loaded = readTx.execute(status -> store.read().orElse(null));
-            CachedRuntime candidate = cacheEntry(loaded);
-            cached = cachedRuntimeState.compareAndSet(null, candidate) ? candidate : cachedRuntimeState.get();
+            cached = updateCacheMonotonically(cacheEntry(loaded));
         }
         return buildEffectiveLimits(baseLimits, configuredTargets.entries(), cached.state());
     }
@@ -151,13 +150,13 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     public CapacityState current() {
         CapacityState existing = readTx.execute(status -> store.read().orElse(null));
         if (existing != null) {
-            cachedRuntimeState.set(cacheEntry(existing));
+            updateCacheMonotonically(cacheEntry(existing));
             return existing;
         }
         CapacityState initial = defaults();
         try {
             CapacityState created = Objects.requireNonNull(writeTx.execute(status -> store.initialize(initial)), "capacity");
-            cachedRuntimeState.set(cacheEntry(created));
+            updateCacheMonotonically(cacheEntry(created));
             return created;
         } catch (DuplicateKeyException e) {
             LOG.info("Another writer initialized the runtime capacity first; reading the stored state in a fresh transaction", e);
@@ -165,7 +164,7 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
             if (winner == null) {
                 throw new IllegalStateException("The runtime capacity row vanished after a duplicate insert", e);
             }
-            cachedRuntimeState.set(cacheEntry(winner));
+            updateCacheMonotonically(cacheEntry(winner));
             return winner;
         }
     }
@@ -205,12 +204,29 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
             TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
                 @Override
                 public void afterCommit() {
-                    cachedRuntimeState.set(next);
+                    updateCacheMonotonically(next);
                 }
             });
         } else {
-            cachedRuntimeState.set(next);
+            updateCacheMonotonically(next);
         }
+    }
+
+    private CachedRuntime updateCacheMonotonically(CachedRuntime candidate) {
+        return cachedRuntimeState.updateAndGet(current -> shouldReplace(current, candidate) ? candidate : current);
+    }
+
+    private static boolean shouldReplace(CachedRuntime current, CachedRuntime candidate) {
+        if (current == null) {
+            return true;
+        }
+        if (candidate.state() == null) {
+            return current.state() == null;
+        }
+        if (current.state() == null) {
+            return true;
+        }
+        return candidate.state().version() > current.state().version();
     }
 
     private static CachedRuntime cacheEntry(CapacityState state) {

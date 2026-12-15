@@ -180,6 +180,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
             List<String> createdSecrets = new ArrayList<>();
             ProfileAlias readAlias;
             ProfileAlias writeAlias;
+            ManagedTargetSnapshot committed;
             try {
                 if (mode == ProfileMode.DIRECT) {
                     if (id.value().length() > DIRECT_ID_MAX_CHARS) {
@@ -249,7 +250,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 validateResolvedTarget(target, profileMap);
 
                 ManagedTargetRecord targetRecord = new ManagedTargetRecord(target, TargetOrigin.MANAGED, now);
-                ManagedTargetSnapshot committed = persistMutation(
+                committed = persistMutation(
                     command.expectedVersion(),
                     now,
                     () -> {
@@ -272,12 +273,12 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                         ));
                     }
                 );
-                registry.publish(committed);
-                return new ManagedTargetMutationResult(committed.version(), presentTargetView(committed, findTargetRequired(committed, id)));
             } catch (RuntimeException ex) {
                 deleteSecretsBestEffort(createdSecrets);
                 throw ex;
             }
+            registry.publish(committed);
+            return new ManagedTargetMutationResult(committed.version(), presentTargetView(committed, findTargetRequired(committed, id)));
         } finally {
             mutationLock.unlock();
         }
@@ -309,6 +310,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
             List<String> obsoleteSecrets = new ArrayList<>();
             Set<ProfileAlias> aliasesToEvict = new LinkedHashSet<>();
 
+            ManagedTargetSnapshot committed;
             try {
                 ProfileAlias nextReadAlias;
                 ProfileAlias nextWriteAlias;
@@ -380,6 +382,8 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                         || existingRw == null
                         || !existingRo.connection().equals(nextRo.connection())
                         || !existingRw.connection().equals(nextRw.connection())
+                        || existingRo.cert() != nextRo.cert()
+                        || !existingRo.keychainEntry().equals(nextRo.keychainEntry())
                         || existingRw.cert() != nextRw.cert()
                         || !existingRw.keychainEntry().equals(nextRw.keychainEntry())
                         || !nextReadAlias.equals(existingTarget.readProfile())
@@ -440,7 +444,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 validateAllTargetsAfterUpdate(current, updatedTarget, profileMap);
 
                 ManagedTargetRecord updatedRecord = new ManagedTargetRecord(updatedTarget, existingRecord.origin(), now);
-                ManagedTargetSnapshot committed = persistMutation(
+                committed = persistMutation(
                     command.expectedVersion(),
                     now,
                     () -> {
@@ -460,14 +464,14 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                         ));
                     }
                 );
-                registry.publish(committed);
-                evictAll(aliasesToEvict);
-                deleteSecretsBestEffort(obsoleteSecrets);
-                return new ManagedTargetMutationResult(committed.version(), presentTargetView(committed, findTargetRequired(committed, id)));
             } catch (RuntimeException ex) {
                 deleteSecretsBestEffort(createdSecrets);
                 throw ex;
             }
+            registry.publish(committed);
+            evictAll(aliasesToEvict);
+            deleteSecretsBestEffort(obsoleteSecrets);
+            return new ManagedTargetMutationResult(committed.version(), presentTargetView(committed, findTargetRequired(committed, id)));
         } finally {
             mutationLock.unlock();
         }
@@ -541,6 +545,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     @Override
     public TargetConnectionTestView testConnection(TargetId id, String actor) {
         Objects.requireNonNull(id, "id");
+        String sanitizedActor = sanitizeCorrelationKey(actor);
         ManagedTargetSnapshot snapshot = initialized ? loadCurrentLocked() : ensureInitialized();
         ManagedTargetRecord existing = findTarget(snapshot, id);
         if (existing == null) {
@@ -549,20 +554,24 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         Target target = existing.target();
         SshConnectionTester.ConnectionTestResult writeResult = connectionTester.test(target.writeProfile());
         if (writeResult instanceof SshConnectionTester.ConnectionTestResult.Unreachable unreachable) {
+            LOG.debug("Connection test for target {} by {} failed on write profile ({})", id.value(), sanitizedActor, unreachable.causeCode());
             return new TargetConnectionTestView(id.value(), false, unreachable.causeCode(), unreachable.summary(), 0L);
         }
         long writeLatency = ((SshConnectionTester.ConnectionTestResult.Reachable) writeResult).latencyMs();
         SshConnectionTester.ConnectionTestResult readResult = connectionTester.test(target.readProfile());
         if (readResult instanceof SshConnectionTester.ConnectionTestResult.Unreachable unreachable) {
+            LOG.debug("Connection test for target {} by {} failed on read profile ({})", id.value(), sanitizedActor, unreachable.causeCode());
             return new TargetConnectionTestView(id.value(), false, unreachable.causeCode(), unreachable.summary(), 0L);
         }
         long readLatency = ((SshConnectionTester.ConnectionTestResult.Reachable) readResult).latencyMs();
+        long latencyMs = Math.max(writeLatency, readLatency);
+        LOG.debug("Connection test for target {} by {} succeeded ({} ms)", id.value(), sanitizedActor, latencyMs);
         return new TargetConnectionTestView(
             id.value(),
             true,
             "REACHABLE",
             "SSH authentication succeeded",
-            Math.max(writeLatency, readLatency)
+            latencyMs
         );
     }
 
@@ -801,7 +810,11 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
 
     private void evictAll(Set<ProfileAlias> aliases) {
         for (ProfileAlias alias : aliases) {
-            sessionPoolControl.evict(alias);
+            try {
+                sessionPoolControl.evict(alias);
+            } catch (RuntimeException ex) {
+                LOG.warn("Best-effort SSH session eviction failed for profile {}; continuing", alias.value(), ex);
+            }
         }
     }
 
@@ -1061,8 +1074,8 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 p.connection().port(),
                 p.connection().user(),
                 p.connection().auth().name().toLowerCase(Locale.ROOT),
-                p.connection().access() == AccessMode.READ_ONLY ? "read_only" : "read_write",
-                p.origin() == TargetOrigin.BOOTSTRAP ? "bootstrap" : "managed",
+                accessModeWire(p.connection().access()),
+                p.origin().wire(),
                 p.ownerTargetId() != null ? p.ownerTargetId().value() : null
             ));
         }
@@ -1105,10 +1118,10 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         return new ManagedTargetView(
             t.id().value(),
             t.displayName().value(),
-            rec.origin() == TargetOrigin.BOOTSTRAP ? "bootstrap" : "managed",
-            mode == ProfileMode.DIRECT ? "direct" : "existing",
+            rec.origin().wire(),
+            mode.wire(),
             t.isEnabled(),
-            t.os() == TargetOs.WINDOWS ? "windows" : "linux",
+            t.os().wire(),
             t.readProfile().value(),
             t.writeProfile().value(),
             t.credentialRevision().value(),
@@ -1241,6 +1254,13 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         }
     }
 
+    private static String accessModeWire(AccessMode access) {
+        return switch (access) {
+            case READ_ONLY -> "read_only";
+            case READ_WRITE -> "read_write";
+        };
+    }
+
     private static String sanitizeCorrelationKey(String actor) {
         if (actor == null || actor.isBlank()) {
             return null;
@@ -1249,9 +1269,8 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         if (CONTROL_OR_FORMAT.matcher(trimmed).find()) {
             return null;
         }
-        return trimmed.length() > AuditEvent.MAX_CORRELATION_KEY_CHARS
-            ? trimmed.substring(0, AuditEvent.MAX_CORRELATION_KEY_CHARS)
-            : trimmed;
+        String truncated = AuditEvent.truncateNote(trimmed, AuditEvent.MAX_CORRELATION_KEY_CHARS);
+        return truncated.isEmpty() ? null : truncated;
     }
 
     private static TargetManagementException invalidConfig(String message) {

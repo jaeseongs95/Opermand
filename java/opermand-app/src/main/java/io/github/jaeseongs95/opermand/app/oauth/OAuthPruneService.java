@@ -6,7 +6,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 import org.slf4j.Logger;
@@ -17,7 +16,6 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.SigningKeyRow;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
@@ -74,9 +72,6 @@ public final class OAuthPruneService {
     ) {
     }
 
-    private record KeyRetirementOutcome(List<OAuthKeyId> retiredKeyIds, List<SigningKeyRow> allRows) {
-    }
-
     public PruneSummary pruneOnce(OAuthRuntimePolicy policy) {
         Instant now = clock.instant();
         Instant cutoff = now.minus(policy.pruneRetention());
@@ -127,7 +122,7 @@ public final class OAuthPruneService {
     }
 
     private int retireEligibleVerifyOnlyKeys(Instant retireRequestedBefore, Instant now) {
-        KeyRetirementOutcome outcome = tx.execute(status -> {
+        List<OAuthKeyId> retiredKeyIds = tx.execute(status -> {
             List<OAuthKeyId> ready = repository.findVerifyOnlyKeysReadyToRetire(retireRequestedBefore, BATCH_SIZE);
             List<OAuthKeyId> retired = new ArrayList<>();
             for (OAuthKeyId keyId : ready) {
@@ -135,26 +130,22 @@ public final class OAuthPruneService {
                     retired.add(keyId);
                 }
             }
-            if (retired.isEmpty()) {
-                return new KeyRetirementOutcome(List.of(), List.of());
-            }
-            return new KeyRetirementOutcome(retired, repository.listSigningKeys());
+            return retired;
         });
-        if (outcome == null || outcome.retiredKeyIds().isEmpty()) {
+        if (retiredKeyIds == null || retiredKeyIds.isEmpty()) {
             return 0;
         }
-        refreshKeyRingAndDeleteRetiredFiles(outcome);
-        return outcome.retiredKeyIds().size();
+        refreshKeyRingAndDeleteRetiredFiles(retiredKeyIds);
+        return retiredKeyIds.size();
     }
 
-    private void refreshKeyRingAndDeleteRetiredFiles(KeyRetirementOutcome outcome) {
+    private void refreshKeyRingAndDeleteRetiredFiles(List<OAuthKeyId> retiredKeyIds) {
         Path keyDir = settings.keyDirectory();
         if (keyDir == null) {
             return;
         }
-        Map<String, LoadedSigningKey> onDisk = keyStore.loadAllKeys(keyDir);
-        bootstrapService.publishSnapshot(outcome.allRows(), onDisk);
-        for (OAuthKeyId retiredKeyId : outcome.retiredKeyIds()) {
+        bootstrapService.reloadAndPublishKeyRing();
+        for (OAuthKeyId retiredKeyId : retiredKeyIds) {
             try {
                 keyStore.deleteKeyFileIfExists(keyDir, retiredKeyId);
             } catch (UncheckedIOException | UnsafeStorageException e) {

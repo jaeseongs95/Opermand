@@ -5,7 +5,6 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 import org.slf4j.Logger;
@@ -98,8 +97,7 @@ public final class OAuthKeyAdminService {
             throw e;
         }
         List<SigningKeyRow> safeRows = updatedRows == null ? List.of() : updatedRows;
-        Map<String, LoadedSigningKey> onDisk = keyStore.loadAllKeys(keyDir);
-        bootstrapService.publishSnapshot(safeRows, onDisk);
+        bootstrapService.reloadAndPublishKeyRing();
         appendAuditSafely(AuditAction.OAUTH_KEY_RETIRED, keyId.value(), "Retired OAuth signing key to VERIFY_ONLY; activated " + nextId.value() + " by " + actor);
         return safeRows.stream().filter(r -> r.keyId().equals(keyId)).findFirst().orElseThrow();
     }
@@ -135,8 +133,7 @@ public final class OAuthKeyAdminService {
             deleteKeyFileSafely(keyDir, replacement.keyId());
         }
         List<SigningKeyRow> safeRows = outcome == null ? List.of() : outcome.rows();
-        Map<String, LoadedSigningKey> onDisk = keyStore.loadAllKeys(keyDir);
-        bootstrapService.publishSnapshot(safeRows, onDisk);
+        bootstrapService.reloadAndPublishKeyRing();
         deleteKeyFileSafely(keyDir, keyId);
         appendAuditSafely(AuditAction.OAUTH_KEY_FORCE_RETIRED, keyId.value(), "Emergency force-retired OAuth signing key by " + actor);
         return safeRows.stream().filter(r -> r.keyId().equals(keyId)).findFirst().orElseThrow();

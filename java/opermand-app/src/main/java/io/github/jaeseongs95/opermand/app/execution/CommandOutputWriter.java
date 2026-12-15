@@ -22,7 +22,6 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionFailure;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionStage;
 import io.github.jaeseongs95.opermand.domain.error.RemoteOutcome;
-import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.redact.OutputRedactor;
 
@@ -41,27 +40,25 @@ public class CommandOutputWriter {
     private final OutputPayloadStore payloads;
     private final OutputRedactor redactor;
     private final JsonMapper json;
-    private final Digester digester;
     private final Clock clock;
     private final TransactionOperations writeTx;
 
     @Autowired
-    public CommandOutputWriter(OutputManifestStore manifests, OutputPayloadStore payloads, OutputRedactor redactor, JsonMapper json, Digester digester, Clock clock,
+    public CommandOutputWriter(OutputManifestStore manifests, OutputPayloadStore payloads, OutputRedactor redactor, JsonMapper json, Clock clock,
                                PlatformTransactionManager transactionManager) {
-        this(manifests, payloads, redactor, json, digester, clock, new TransactionTemplate(transactionManager));
+        this(manifests, payloads, redactor, json, clock, new TransactionTemplate(transactionManager));
     }
 
-    public CommandOutputWriter(OutputManifestStore manifests, OutputPayloadStore payloads, OutputRedactor redactor, JsonMapper json, Digester digester, Clock clock) {
-        this(manifests, payloads, redactor, json, digester, clock, TransactionOperations.withoutTransaction());
+    public CommandOutputWriter(OutputManifestStore manifests, OutputPayloadStore payloads, OutputRedactor redactor, JsonMapper json, Clock clock) {
+        this(manifests, payloads, redactor, json, clock, TransactionOperations.withoutTransaction());
     }
 
-    private CommandOutputWriter(OutputManifestStore manifests, OutputPayloadStore payloads, OutputRedactor redactor, JsonMapper json, Digester digester, Clock clock,
+    private CommandOutputWriter(OutputManifestStore manifests, OutputPayloadStore payloads, OutputRedactor redactor, JsonMapper json, Clock clock,
                                 TransactionOperations writeTx) {
         this.manifests = manifests;
         this.payloads = payloads;
         this.redactor = redactor;
         this.json = json;
-        this.digester = digester;
         this.clock = clock;
         this.writeTx = writeTx;
     }
@@ -73,7 +70,7 @@ public class CommandOutputWriter {
         DiskSpace disk = payloads.usable();
         OutputReservation reservation = Objects.requireNonNull(writeTx.execute(status -> manifests.reserve(binding, reserved, clock.instant(), disk)), "reservation");
         return switch (reservation) {
-            case OutputReservation.Reserved ok -> new OutputOpening.Opened(new OpenOutput(ok.id(), reserved, payloads, manifests, redactor, json, digester, clock, writeTx));
+            case OutputReservation.Reserved ok -> new OutputOpening.Opened(new OpenOutput(ok.id(), reserved, payloads, manifests, redactor, json, clock, writeTx));
             case OutputReservation.TooLarge tooLarge -> refused(ExecutionErrorCode.OUTPUT_CAPACITY);
             case OutputReservation.CountExceeded countExceeded -> refused(ExecutionErrorCode.OUTPUT_CAPACITY);
             case OutputReservation.BudgetExceeded budgetExceeded -> refused(ExecutionErrorCode.ARTIFACT_QUOTA);

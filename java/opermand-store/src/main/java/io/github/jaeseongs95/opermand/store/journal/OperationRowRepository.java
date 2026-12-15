@@ -22,6 +22,8 @@ interface OperationRowRepository extends CrudRepository<OperationRow, String> {
 
     Optional<OperationRow> findByRequestKey(String requestKey);
 
+    List<OperationRow> findByRequestKeyIn(Collection<String> requestKeys);
+
     long countByState(OperationState state);
 
     long countByStateIn(Collection<OperationState> states);

@@ -406,6 +406,47 @@ class PrivateFileVaultTest {
         }
     }
 
+    @Test
+    @DisplayName("rejects unnormalized parent traversal through directory links before lexical normalization collapses segments")
+    void rejectsParentTraversalThroughDirectoryLinks(@TempDir Path dir) throws Exception {
+        PrivateFileVault vault = new PrivateFileVault(TestStorage.rules());
+        Path base = Files.createDirectories(dir.resolve("base"));
+        Path nestedA = Files.createDirectories(base.resolve("a").resolve("b"));
+        assertThat(Files.isDirectory(nestedA)).isTrue();
+        Path benign = Files.writeString(base.resolve("benign.txt"), "safe-content", StandardCharsets.UTF_8);
+        Path externalDir = Files.createDirectories(dir.resolve("external"));
+        Path linked = createDirectoryLink(base.resolve("linked"), externalDir);
+        try {
+            List<Path> traversalPaths = List.of(
+                base.resolve("linked").resolve("..").resolve("benign.txt"),
+                base.resolve("a").resolve("b").resolve("..").resolve("..").resolve("linked").resolve("..").resolve("benign.txt"),
+                base.resolve("missing").resolve("..").resolve("linked").resolve("..").resolve("benign.txt")
+            );
+            for (Path candidate : traversalPaths) {
+                assertThatThrownBy(() -> PrivateFileVault.requireNoLinkOrReparseInChain(candidate))
+                    .as("requireNoLinkOrReparseInChain(%s)", candidate)
+                    .isInstanceOfSatisfying(UnsafeStorageException.class,
+                        ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.LINK_OR_REPARSE));
+                assertThatThrownBy(() -> vault.readBoundedRegularFile(candidate, 1024))
+                    .as("readBoundedRegularFile(%s)", candidate)
+                    .isInstanceOf(UnsafeStorageException.class);
+                assertThatThrownBy(() -> vault.deleteIfExists(candidate))
+                    .as("deleteIfExists(%s)", candidate)
+                    .isInstanceOf(UnsafeStorageException.class);
+                assertThatThrownBy(() -> vault.writePrivateTempAndReplace(base, "trav", candidate,
+                    "overwrite".getBytes(StandardCharsets.UTF_8), new java.security.SecureRandom()))
+                    .as("writePrivateTempAndReplace(%s)", candidate)
+                    .isInstanceOf(UnsafeStorageException.class);
+            }
+            Path traversalDir = base.resolve("linked").resolve("..").resolve("sub");
+            assertThatThrownBy(() -> vault.ensureDirectory(traversalDir))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.readString(benign, StandardCharsets.UTF_8)).isEqualTo("safe-content");
+        } finally {
+            Files.deleteIfExists(linked);
+        }
+    }
+
     private static Path createDirectoryLink(Path link, Path target) throws Exception {
         return io.github.jaeseongs95.opermand.store.TestStorage.createDirectoryLink(link, target);
     }

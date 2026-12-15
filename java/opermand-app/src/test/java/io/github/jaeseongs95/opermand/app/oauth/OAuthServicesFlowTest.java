@@ -20,6 +20,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -1399,6 +1404,146 @@ class OAuthServicesFlowTest {
         // Null control reason rejected cleanly
         assertThatThrownBy(() -> OAuthControlService.requireValidReason(null))
             .isInstanceOf(OAuthControlService.ControlRefusedException.class);
+    }
+
+    @Test
+    void concurrentKeyRingReloadNeverResurrectsForceRetiredKey() throws Exception {
+        OAuthSigningKeyStore syncKeyStore = new OAuthSigningKeyStore() {
+            @Override public synchronized void ensureSafeDirectory(Path directory) { keyStore.ensureSafeDirectory(directory); }
+            @Override public synchronized LoadedSigningKey generateAndSaveKey(Path keyDirectory, OAuthKeyId keyId) {
+                return keyStore.generateAndSaveKey(keyDirectory, keyId);
+            }
+            @Override public synchronized Map<String, LoadedSigningKey> loadAllKeys(Path keyDirectory) {
+                return keyStore.loadAllKeys(keyDirectory);
+            }
+            @Override public synchronized void deleteKeyFileIfExists(Path keyDirectory, OAuthKeyId keyId) {
+                keyStore.deleteKeyFileIfExists(keyDirectory, keyId);
+            }
+        };
+        OAuthRepository syncRepo = new InMemoryOAuthRepository() {
+            @Override public synchronized List<SigningKeyRow> listSigningKeys() { return repo.listSigningKeys(); }
+            @Override public synchronized Optional<SigningKeyRow> findSigningKey(OAuthKeyId keyId) { return repo.findSigningKey(keyId); }
+            @Override public synchronized void insertSigningKey(SigningKeyRow row) { repo.insertSigningKey(row); }
+            @Override public synchronized int markSigningKeyVerifyOnly(OAuthKeyId keyId, Instant retireRequestedAt) {
+                return repo.markSigningKeyVerifyOnly(keyId, retireRequestedAt);
+            }
+            @Override public synchronized int markSigningKeyRetired(OAuthKeyId keyId, Instant retiredAt) {
+                return repo.markSigningKeyRetired(keyId, retiredAt);
+            }
+            @Override public synchronized int markSigningKeyForceRetired(OAuthKeyId keyId, Instant retiredAt) {
+                return repo.markSigningKeyForceRetired(keyId, retiredAt);
+            }
+            @Override public synchronized List<OAuthKeyId> findVerifyOnlyKeysReadyToRetire(Instant before, int limit) {
+                return repo.findVerifyOnlyKeysReadyToRetire(before, limit);
+            }
+        };
+
+        OAuthKeyBootstrapService sharedBootstrap = new OAuthKeyBootstrapService(
+            settings, syncKeyStore, syncRepo, keyRingHolder, txManager, clock, new SecureRandom()
+        );
+        OAuthKeyAdminService forceRetireAdmin = new OAuthKeyAdminService(
+            settings, syncKeyStore, syncRepo, sharedBootstrap, auditEvents::add, txManager, clock
+        );
+
+        // Deterministic interleaving: pause Thread A right after retireKey commits activeBeforeRace -> VERIFY_ONLY,
+        // before it runs reloadAndPublishKeyRing(). While paused, Thread B force-retires activeBeforeRace -> RETIRED.
+        OAuthKeyId activeBeforeRace = keyRingHolder.current().activeKey().orElseThrow().keyId();
+        CountDownLatch writeTxDone = new CountDownLatch(1);
+        CountDownLatch allowPublish = new CountDownLatch(1);
+        AtomicBoolean pauseAfterWriteCommit = new AtomicBoolean(false);
+        OAuthRepository markingRepo = new InMemoryOAuthRepository() {
+            @Override public synchronized List<SigningKeyRow> listSigningKeys() { return repo.listSigningKeys(); }
+            @Override public synchronized Optional<SigningKeyRow> findSigningKey(OAuthKeyId keyId) { return repo.findSigningKey(keyId); }
+            @Override public synchronized void insertSigningKey(SigningKeyRow row) { repo.insertSigningKey(row); }
+            @Override public synchronized int markSigningKeyVerifyOnly(OAuthKeyId keyId, Instant retireRequestedAt) {
+                int changed = repo.markSigningKeyVerifyOnly(keyId, retireRequestedAt);
+                if (changed == 1) {
+                    pauseAfterWriteCommit.set(true);
+                }
+                return changed;
+            }
+            @Override public synchronized int markSigningKeyRetired(OAuthKeyId keyId, Instant retiredAt) {
+                return repo.markSigningKeyRetired(keyId, retiredAt);
+            }
+            @Override public synchronized int markSigningKeyForceRetired(OAuthKeyId keyId, Instant retiredAt) {
+                return repo.markSigningKeyForceRetired(keyId, retiredAt);
+            }
+        };
+        PlatformTransactionManager barrierTx = new PlatformTransactionManager() {
+            @Override public TransactionStatus getTransaction(TransactionDefinition definition) {
+                return new SimpleTransactionStatus();
+            }
+            @Override public void commit(TransactionStatus status) {
+                if (pauseAfterWriteCommit.compareAndSet(true, false)) {
+                    writeTxDone.countDown();
+                    try {
+                        assertThat(allowPublish.await(5, TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(e);
+                    }
+                }
+            }
+            @Override public void rollback(TransactionStatus status) {}
+        };
+        OAuthKeyAdminService delayedRetireAdmin = new OAuthKeyAdminService(
+            settings, syncKeyStore, markingRepo, sharedBootstrap, auditEvents::add, barrierTx, clock
+        );
+
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            Future<SigningKeyRow> delayedRetire = pool.submit(() -> delayedRetireAdmin.retireKey(activeBeforeRace, "owner-a"));
+            assertThat(writeTxDone.await(5, TimeUnit.SECONDS)).isTrue();
+
+            forceRetireAdmin.forceRetireKey(activeBeforeRace, "owner-emergency");
+            assertThat(keyRingHolder.current().verificationKey(activeBeforeRace.value())).isEmpty();
+            assertThat(keyRingHolder.current().containsKey(activeBeforeRace)).isFalse();
+
+            allowPublish.countDown();
+            delayedRetire.get(5, TimeUnit.SECONDS);
+        }
+
+        assertThat(keyRingHolder.current().verificationKey(activeBeforeRace.value())).isEmpty();
+        assertThat(keyRingHolder.current().containsKey(activeBeforeRace)).isFalse();
+        assertThat(keyRingHolder.current().activeKey()).isPresent();
+        assertThat(keyRingHolder.current().activeKey().orElseThrow().keyId()).isNotEqualTo(activeBeforeRace);
+    }
+
+    @Test
+    void bootstrapCleansUpGeneratedKeyOnDbFailureAndControlIsolatesAuditFailure(@TempDir Path tempDir) {
+        // 1. Bootstrap Phase 3 DB insert failure deletes the newly generated key file on disk
+        InMemoryKeyStore failingBootstrapStore = new InMemoryKeyStore();
+        OAuthRepository failingInsertRepo = new InMemoryOAuthRepository() {
+            @Override public void insertSigningKey(SigningKeyRow row) {
+                throw new IllegalStateException("db insert boom");
+            }
+        };
+        OAuthServerSettings freshSettings = new OAuthServerSettings(
+            true, true, PUBLIC_URL, AUTH_URL, PUBLIC_URL, tempDir.resolve("orphan-check")
+        );
+        OAuthKeyBootstrapService failingBootstrap = new OAuthKeyBootstrapService(
+            freshSettings, failingBootstrapStore, failingInsertRepo, new OAuthServerSettings.KeyRingHolder(),
+            txManager, clock, new SecureRandom()
+        );
+        assertThatThrownBy(failingBootstrap::run)
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("db insert boom");
+        assertThat(failingBootstrapStore.keys).isEmpty();
+
+        // 2. OAuthControlService.changeMode and updateUrls succeed even if auditLog fails after commit
+        AtomicReference<OAuthServerSettings.Snapshot> saved = new AtomicReference<>();
+        OAuthControlService control = controlService(saved);
+        failAudit.set(true);
+        try {
+            ChangeResult off = control.changeMode(OAuthOperatingMode.OFF, "owner");
+            assertThat(off.changed()).isTrue();
+            assertThat(off.status().mode()).isEqualTo(OAuthOperatingMode.OFF);
+
+            ChangeResult updated = control.updateUrls("https://mcp3.example/mcp", AUTH_URL, "https://mcp3.example/mcp", "owner");
+            assertThat(updated.changed()).isTrue();
+            assertThat(updated.status().publicUrl()).isEqualTo("https://mcp3.example/mcp");
+        } finally {
+            failAudit.set(false);
+        }
     }
 
     private List<TokenFamilyRow> families() {

@@ -39,6 +39,7 @@ import io.github.jaeseongs95.opermand.domain.operation.RecordedResult;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
 import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
+import tools.jackson.core.JacksonException;
 
 /**
  * The reading and writing of one operation across the tables of the journal and its encrypted body attachments (stage 4 design B-15).
@@ -333,9 +334,10 @@ class OperationStorage {
         if (rawJson == null) {
             return mapper.result(row, MASKED_RESULT_TEXTS);
         }
+        List<String> parsedTexts;
         try {
-            return mapper.result(row, mapper.parseResultTexts(rawJson));
-        } catch (RuntimeException e) {
+            parsedTexts = mapper.parseResultTexts(rawJson);
+        } catch (JacksonException e) {
             if (maskUnreadable) {
                 LOG.warn("History read masked malformed RESULT_TEXTS JSON for attachment {}", row.resultTextsAttachmentId(), e);
                 return mapper.result(row, MASKED_RESULT_TEXTS);
@@ -343,6 +345,15 @@ class OperationStorage {
             throw new AttachmentUnreadableException(new AttachmentId(row.resultTextsAttachmentId()), AttachmentRole.RESULT_TEXTS,
                 AttachmentUnreadableException.Reason.CORRUPTED_ENVELOPE, "Result texts JSON could not be parsed", e);
         }
+        if (parsedTexts == null) {
+            if (maskUnreadable) {
+                LOG.warn("History read masked null RESULT_TEXTS JSON for attachment {}", row.resultTextsAttachmentId());
+                return mapper.result(row, MASKED_RESULT_TEXTS);
+            }
+            throw new AttachmentUnreadableException(new AttachmentId(row.resultTextsAttachmentId()), AttachmentRole.RESULT_TEXTS,
+                AttachmentUnreadableException.Reason.CORRUPTED_ENVELOPE, "Result texts JSON decoded to null");
+        }
+        return mapper.result(row, parsedTexts);
     }
 
     private String readBody(String rawId, AttachmentRole role, Map<AttachmentId, AttachmentMetadata> metadata, boolean maskUnreadable, String maskedFallback) {

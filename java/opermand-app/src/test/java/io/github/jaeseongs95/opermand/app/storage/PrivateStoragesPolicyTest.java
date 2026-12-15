@@ -239,6 +239,17 @@ class PrivateStoragesPolicyTest {
 
         PrivateStorages enforcedPosix = new PrivateStorages(List.of(wideGroup), p -> fakeStore("ext4", true, false));
         assertThatThrownBy(() -> enforcedPosix.requireOwnerOnlyFile(key)).isInstanceOf(UnsafeStorageException.class);
+
+        // Minimal PrivateStorage implementation must fail closed (UnsafeStorageException) if verify methods are not overridden
+        PrivateStorage incomplete = new PrivateStorage() {
+            @Override public boolean supports(FileStore store) { return true; }
+            @Override public void createFolder(Path folder) {}
+            @Override public java.nio.channels.FileChannel open(Path file, Set<? extends java.nio.file.OpenOption> options) {
+                throw new IllegalStateException("open not expected");
+            }
+        };
+        assertThatThrownBy(() -> incomplete.verifyOwnerOnly(key)).isInstanceOf(UnsafeStorageException.class);
+        assertThatThrownBy(() -> incomplete.verifyOwnerOnlyDirectory(dir)).isInstanceOf(UnsafeStorageException.class);
     }
 
     private static AclFileAttributeView fakeAclView(UserPrincipal owner, List<AclEntry> entries) {
