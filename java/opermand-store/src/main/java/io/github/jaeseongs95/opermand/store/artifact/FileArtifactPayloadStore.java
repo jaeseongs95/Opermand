@@ -259,12 +259,13 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     @Override
     public Held held() {
         Path quarantine = root.resolve(QUARANTINE_FOLDER);
+        Path safeQuarantine;
         try {
-            PrivateFileVault.requireNoLinkOrReparseInChain(quarantine);
-            if (!Files.exists(quarantine, LinkOption.NOFOLLOW_LINKS)) {
+            safeQuarantine = PrivateFileVault.validateNoLinkOrReparseInChain(quarantine);
+            if (!Files.exists(safeQuarantine, LinkOption.NOFOLLOW_LINKS)) {
                 return new Held(0L, 0L);
             }
-            BasicFileAttributes dirAttrs = PrivateFileVault.requireNotLinkOrReparse(quarantine);
+            BasicFileAttributes dirAttrs = PrivateFileVault.requireNotLinkOrReparse(safeQuarantine);
             if (!dirAttrs.isDirectory()) {
                 return new Held(0L, 0L);
             }
@@ -275,7 +276,7 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
         }
         long files = 0L;
         long total = 0L;
-        try (DirectoryStream<Path> entries = Files.newDirectoryStream(quarantine)) {
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(safeQuarantine)) {
             for (Path entry : entries) {
                 String name = entry.getFileName().toString();
                 if (!QUARANTINED_NAME.matcher(name).matches()) {

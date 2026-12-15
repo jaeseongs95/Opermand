@@ -19,12 +19,8 @@ import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.AclEntry;
-import java.nio.file.attribute.AclEntryPermission;
-import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.nio.file.attribute.UserPrincipal;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -240,8 +236,17 @@ class ImportRunnerUnitTest {
         if (store.supportsFileAttributeView("posix")) {
             Files.setPosixFilePermissions(unreadable, PosixFilePermissions.fromString("---------"));
             try {
-                unreadableRunner.run(new DefaultApplicationArguments());
-                assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
+                boolean osEnforcedDeny;
+                try (var stream = Files.newDirectoryStream(unreadable)) {
+                    stream.iterator().hasNext();
+                    osEnforcedDeny = false;
+                } catch (IOException denied) {
+                    osEnforcedDeny = true;
+                }
+                if (osEnforcedDeny) {
+                    unreadableRunner.run(new DefaultApplicationArguments());
+                    assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
+                }
             } finally {
                 Files.setPosixFilePermissions(unreadable, PosixFilePermissions.fromString("rwx------"));
             }

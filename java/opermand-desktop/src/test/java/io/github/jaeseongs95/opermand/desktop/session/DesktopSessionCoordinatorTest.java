@@ -452,15 +452,17 @@ class DesktopSessionCoordinatorTest {
 
         coordinator.open(OWNER_1, targetA.target().id(), targetA.revision(), new RequestKey("op-a-000000000000001"));
 
-        // Different owner on same targetA -> DESKTOP_RESOURCE_BUSY
+        // Different owner on same targetA -> DESKTOP_RESOURCE_BUSY (must not leak an OPEN DB lease)
         assertThatThrownBy(() -> coordinator.open(OWNER_2, targetA.target().id(), targetA.revision(), new RequestKey("op-a-000000000000002")))
             .isInstanceOf(DesktopFailureException.class)
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_RESOURCE_BUSY));
+        assertThat(leaseStore.countOpen()).isEqualTo(1L);
 
-        // Same owner on targetB exceeds maxPerOwner=1 -> DESKTOP_CAPACITY
+        // Same owner on targetB exceeds maxPerOwner=1 -> DESKTOP_CAPACITY (must not leak an OPEN DB lease)
         assertThatThrownBy(() -> coordinator.open(OWNER_1, targetB.target().id(), targetB.revision(), new RequestKey("op-b-000000000000001")))
             .isInstanceOf(DesktopFailureException.class)
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CAPACITY));
+        assertThat(leaseStore.countOpen()).isEqualTo(1L);
 
         // Invalid owner / missing session / wrong epoch / closed lease / shutdown
         assertThatThrownBy(() -> coordinator.open("", targetA.target().id(), targetA.revision(), new RequestKey("op-bad-owner-0000001")))
@@ -1457,6 +1459,7 @@ class DesktopSessionCoordinatorTest {
         assertThatThrownBy(() -> shutdownRaceCoord.open(OWNER_1, rfbA.target().id(), rfbA.revision(), new RequestKey("op-shut-race-0000001")))
             .isInstanceOf(DesktopFailureException.class)
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+        assertThat(shutdownOnInsertStore.countOpen()).isZero();
 
         // 7. Global maxSessions capacity, observe non-timeout failure, observe lease-expired failure,
         //    input validation edges, private-to-normal sequence conflict, same-key different-digest conflict,
@@ -3058,6 +3061,165 @@ class DesktopSessionCoordinatorTest {
             syncLogger.detachAppender(appender);
             syncLogger.setLevel(previousLevel);
             appender.stop();
+        }
+    }
+
+    @Test
+    @DisplayName("open cleans up unreserved leases on admission refusal or immediate expiration and joins concurrent same-key opens")
+    void openCleansUpUnreservedLeasesAndJoinsConcurrentSameOperationKey(@TempDir Path tmpDir) throws Exception {
+        MutableClock clock = new MutableClock(T0);
+        ResolvedTarget targetA = resolvedRfbTarget("linux-clean-a", 5901, Toggle.ON);
+        ResolvedTarget targetB = resolvedRfbTarget("linux-clean-b", 5902, Toggle.ON);
+        Map<TargetId, TargetLookup> targets = Map.of(
+            targetA.target().id(), new TargetLookup.Found(targetA),
+            targetB.target().id(), new TargetLookup.Found(targetB)
+        );
+        TargetSource targetSource = id -> targets.getOrDefault(id, new TargetLookup.NotRegistered(id));
+
+        // 1. Pre-reserve lease expiration (clock advances right after lease insert) transitions DB lease to EXPIRED with 0 OPEN rows
+        InMemoryLeaseStore expiryBackingStore = new InMemoryLeaseStore();
+        DesktopLeaseStore expireAfterInsertStore = new DesktopLeaseStore() {
+            @Override public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) { return expiryBackingStore.findByOperationKey(operationKey); }
+            @Override public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) { return expiryBackingStore.findBySessionId(sessionId); }
+            @Override public void insert(DesktopLeaseRecord record) {
+                expiryBackingStore.insert(record);
+                clock.advance(Duration.ofHours(2));
+            }
+            @Override public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) { return expiryBackingStore.closeIfOpen(sessionId, expectedVersion, closedAt); }
+            @Override public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) { return expiryBackingStore.expireIfOpen(sessionId, expectedVersion, expiredAt); }
+            @Override public int expireAllOpen(Instant expiredAt) { return expiryBackingStore.expireAllOpen(expiredAt); }
+            @Override public List<DesktopLeaseRecord> listOpen() { return expiryBackingStore.listOpen(); }
+            @Override public long countOpen() { return expiryBackingStore.countOpen(); }
+        };
+        DesktopSessionCoordinator expiryCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(expireAfterInsertStore, digester, clock),
+            targetSource,
+            simpleForwarder(43101),
+            (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            clock,
+            testSettings(tmpDir)
+        );
+        RequestKey expiredOpenKey = new RequestKey("op-pre-reserve-exp-1");
+        assertDesktopError(
+            () -> expiryCoord.open(OWNER_1, targetA.target().id(), targetA.revision(), expiredOpenKey),
+            DesktopErrorCode.DESKTOP_EXPIRED
+        );
+        assertThat(expiryBackingStore.countOpen()).isZero();
+        assertThat(expiryBackingStore.findByOperationKey(expiredOpenKey))
+            .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED));
+
+        // 2. Concurrent open() with the same operationKey racing between sessions.get() and reserveLiveSlotOrJoin()
+        //    must join the winner inside admissionLock without throwing DESKTOP_RESOURCE_BUSY or closing the DB lease
+        clock.advance(Duration.ofMinutes(1));
+        InMemoryLeaseStore raceBackingStore = new InMemoryLeaseStore();
+        CountDownLatch threadOnePastSessionsGet = new CountDownLatch(1);
+        CountDownLatch allowThreadOneToReserve = new CountDownLatch(1);
+        CountDownLatch threadTwoPastSessionsGet = new CountDownLatch(1);
+        CountDownLatch allowThreadTwoToReserve = new CountDownLatch(1);
+        CountDownLatch threadOneInTransport = new CountDownLatch(1);
+        CountDownLatch allowTransportFinish = new CountDownLatch(1);
+        AtomicReference<Thread> threadOneRef = new AtomicReference<>();
+        AtomicReference<Thread> threadTwoRef = new AtomicReference<>();
+        AtomicBoolean threadOneInserted = new AtomicBoolean();
+        AtomicBoolean threadTwoFound = new AtomicBoolean();
+        AtomicInteger threadOnePostInsertClockCalls = new AtomicInteger();
+        AtomicInteger threadTwoPostFindClockCalls = new AtomicInteger();
+
+        Clock raceClock = new Clock() {
+            @Override public ZoneId getZone() { return clock.getZone(); }
+            @Override public Clock withZone(ZoneId zone) { return this; }
+            @Override public Instant instant() {
+                Instant now = clock.instant();
+                Thread current = Thread.currentThread();
+                if (current == threadOneRef.get() && threadOneInserted.get() && threadOnePostInsertClockCalls.incrementAndGet() == 1) {
+                    threadOnePastSessionsGet.countDown();
+                    awaitLatch(allowThreadOneToReserve);
+                } else if (current == threadTwoRef.get() && threadTwoFound.get() && threadTwoPostFindClockCalls.incrementAndGet() == 2) {
+                    threadTwoPastSessionsGet.countDown();
+                    awaitLatch(allowThreadTwoToReserve);
+                }
+                return now;
+            }
+        };
+        DesktopLeaseStore sameKeyRaceStore = new DesktopLeaseStore() {
+            @Override public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
+                Optional<DesktopLeaseRecord> found = raceBackingStore.findByOperationKey(operationKey);
+                if (found.isPresent() && Thread.currentThread() == threadTwoRef.get()) {
+                    threadTwoFound.set(true);
+                }
+                return found;
+            }
+            @Override public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) { return raceBackingStore.findBySessionId(sessionId); }
+            @Override public void insert(DesktopLeaseRecord record) {
+                raceBackingStore.insert(record);
+                if (Thread.currentThread() == threadOneRef.get()) {
+                    threadOneInserted.set(true);
+                }
+            }
+            @Override public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) { return raceBackingStore.closeIfOpen(sessionId, expectedVersion, closedAt); }
+            @Override public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) { return raceBackingStore.expireIfOpen(sessionId, expectedVersion, expiredAt); }
+            @Override public int expireAllOpen(Instant expiredAt) { return raceBackingStore.expireAllOpen(expiredAt); }
+            @Override public List<DesktopLeaseRecord> listOpen() { return raceBackingStore.listOpen(); }
+            @Override public long countOpen() { return raceBackingStore.countOpen(); }
+        };
+        DesktopSessionCoordinator raceCoord = new DesktopSessionCoordinator(
+            new DesktopLeaseService(sameKeyRaceStore, digester, raceClock),
+            targetSource,
+            simpleForwarder(43102),
+            (h, p, o, c) -> {
+                threadOneInTransport.countDown();
+                awaitLatch(allowTransportFinish);
+                return new FakeRfbClient(classifier);
+            },
+            new OwnedForwardRegistry(classifier, raceClock),
+            new X11PreflightCheck(tmpDir, classifier),
+            classifier,
+            digester,
+            raceClock,
+            testSettings(tmpDir)
+        );
+
+        RequestKey sharedKey = new RequestKey("op-same-key-race-001");
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<DesktopSessionSnapshot> first = pool.submit(() -> {
+                threadOneRef.set(Thread.currentThread());
+                return raceCoord.open(OWNER_1, targetA.target().id(), targetA.revision(), sharedKey);
+            });
+            awaitLatch(threadOnePastSessionsGet);
+
+            Future<DesktopSessionSnapshot> second = pool.submit(() -> {
+                threadTwoRef.set(Thread.currentThread());
+                return raceCoord.open(OWNER_1, targetA.target().id(), targetA.revision(), sharedKey);
+            });
+            awaitLatch(threadTwoPastSessionsGet);
+
+            allowThreadOneToReserve.countDown();
+            awaitLatch(threadOneInTransport);
+            allowThreadTwoToReserve.countDown();
+            allowTransportFinish.countDown();
+
+            DesktopSessionSnapshot snap1 = first.get(5, TimeUnit.SECONDS);
+            DesktopSessionSnapshot snap2 = second.get(5, TimeUnit.SECONDS);
+            assertThat(snap2.sessionId()).isEqualTo(snap1.sessionId());
+            assertThat(raceBackingStore.countOpen()).isEqualTo(1L);
+
+            // Admission refusals on busy target and per-owner capacity leave zero leaked OPEN leases; closing winner leaves 0 OPEN
+            assertDesktopError(
+                () -> raceCoord.open(OWNER_2, targetA.target().id(), targetA.revision(), new RequestKey("op-busy-clean-000001")),
+                DesktopErrorCode.DESKTOP_RESOURCE_BUSY
+            );
+            assertDesktopError(
+                () -> raceCoord.open(OWNER_1, targetB.target().id(), targetB.revision(), new RequestKey("op-cap-clean-0000001")),
+                DesktopErrorCode.DESKTOP_CAPACITY
+            );
+            assertThat(raceBackingStore.countOpen()).isEqualTo(1L);
+
+            raceCoord.close(OWNER_1, snap1.sessionId(), snap1.epoch());
+            assertThat(raceBackingStore.countOpen()).isZero();
         }
     }
 

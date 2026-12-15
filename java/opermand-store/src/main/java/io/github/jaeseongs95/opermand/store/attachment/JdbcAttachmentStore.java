@@ -34,6 +34,8 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
 @Repository
 public class JdbcAttachmentStore implements AttachmentStore {
 
+    private static final int BATCH_CHUNK_SIZE = 500;
+
     private final AttachmentRowRepository rows;
     private final JdbcAggregateOperations aggregates;
     private final AttachmentFiles files;
@@ -100,9 +102,12 @@ public class JdbcAttachmentStore implements AttachmentStore {
         }
         List<String> keys = ids.stream().map(AttachmentId::value).distinct().toList();
         Map<AttachmentId, AttachmentMetadata> found = new HashMap<>();
-        for (AttachmentRow row : rows.findAllById(keys)) {
-            AttachmentMetadata metadata = toMetadata(row);
-            found.put(metadata.id(), metadata);
+        for (int start = 0; start < keys.size(); start += BATCH_CHUNK_SIZE) {
+            List<String> slice = keys.subList(start, Math.min(start + BATCH_CHUNK_SIZE, keys.size()));
+            for (AttachmentRow row : rows.findAllById(slice)) {
+                AttachmentMetadata metadata = toMetadata(row);
+                found.put(metadata.id(), metadata);
+            }
         }
         return Map.copyOf(found);
     }
@@ -143,8 +148,11 @@ public class JdbcAttachmentStore implements AttachmentStore {
         }
         List<String> keys = candidates.stream().map(AttachmentId::value).distinct().toList();
         Set<AttachmentId> existing = new HashSet<>();
-        for (AttachmentRow row : rows.findAllById(keys)) {
-            existing.add(new AttachmentId(row.id()));
+        for (int start = 0; start < keys.size(); start += BATCH_CHUNK_SIZE) {
+            List<String> slice = keys.subList(start, Math.min(start + BATCH_CHUNK_SIZE, keys.size()));
+            for (AttachmentRow row : rows.findAllById(slice)) {
+                existing.add(new AttachmentId(row.id()));
+            }
         }
         return Set.copyOf(existing);
     }

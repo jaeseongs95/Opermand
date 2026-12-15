@@ -152,4 +152,44 @@ class MigrateSettingsUnitTest {
             Files.deleteIfExists(linkedDir);
         }
     }
+
+    @Test
+    @DisplayName("SettingsPlanner rejects linked directories for BRIDGE_CONFIG_PATH and environment files uniformly without existence oracle")
+    void settingsPlannerRejectsLinkedDirectoriesUniformly(@TempDir Path tempDir) throws Exception {
+        Path externalDir = Files.createDirectories(tempDir.resolve("external-cfg"));
+        Files.writeString(externalDir.resolve("profiles.toml"), "[profiles.ops]\nhost = \"example\"\n", StandardCharsets.UTF_8);
+        Files.writeString(externalDir.resolve("existing.env"), "BRIDGE_MCP_PORT=8080\n", StandardCharsets.UTF_8);
+        Path linkedDir = io.github.jaeseongs95.opermand.migrate.TestMigrateFsLinks.createDirectoryLink(
+            tempDir.resolve("linked-cfg"), externalDir
+        );
+        try {
+            SettingsPlanner planner = new SettingsPlanner();
+
+            // 1. BRIDGE_CONFIG_PATH through a directory link/junction must be refused rather than accepted as regular TOML
+            Path envWithLinkedProfile = tempDir.resolve("profile-via-link.env");
+            Files.writeString(
+                envWithLinkedProfile,
+                "BRIDGE_CONFIG_PATH=" + linkedDir.resolve("profiles.toml").toString().replace('\\', '/') + "\n",
+                StandardCharsets.UTF_8
+            );
+            SettingsPlan linkedProfilePlan = planner.plan(envWithLinkedProfile, tempDir.resolve("out-profile.env"), tempDir.resolve("data"));
+            assertThat(linkedProfilePlan.hasProblems()).isFalse();
+            assertThat(linkedProfilePlan.notes())
+                .anyMatch(n -> n.contains("names no regular file here"))
+                .noneMatch(n -> n.contains("used where it is"));
+
+            // 2. Environment file behind a directory link/junction must fail with the identical message whether present or absent
+            SettingsPlan existingEnvPlan = planner.plan(linkedDir.resolve("existing.env"), tempDir.resolve("out-existing.env"), tempDir.resolve("data"));
+            SettingsPlan missingEnvPlan = planner.plan(linkedDir.resolve("missing.env"), tempDir.resolve("out-missing.env"), tempDir.resolve("data"));
+            assertThat(existingEnvPlan.hasProblems()).isTrue();
+            assertThat(missingEnvPlan.hasProblems()).isTrue();
+            assertThat(existingEnvPlan.problems()).hasSize(1);
+            assertThat(missingEnvPlan.problems()).hasSize(1);
+            assertThat(existingEnvPlan.problems().getFirst()).isEqualTo(missingEnvPlan.problems().getFirst());
+            assertThat(existingEnvPlan.problems().getFirst().code()).isEqualTo("SETTINGS_FILE");
+            assertThat(existingEnvPlan.problems().getFirst().message()).contains("cannot be read: IOException");
+        } finally {
+            Files.deleteIfExists(linkedDir);
+        }
+    }
 }

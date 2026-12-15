@@ -1611,5 +1611,140 @@ class TargetManagementServiceTest {
         assertThat(secrets.stored).hasSize(2);
         assertThat(secrets.stored.keySet()).doesNotContainAnyElementsOf(keepSecAttachIds);
         assertThat(secrets.stored.values()).containsExactlyInAnyOrder("keepsec_ro:PASSWORD", "keepsec_rw:PASSWORD");
+
+        // 6. Post-commit registry.publish failure on attach (missing profile in returned snapshot) must NEVER delete committed createdSecrets
+        ManagedTargetStore publishFailingAttachStore = new ManagedTargetStore() {
+            private boolean committedWrite;
+            @Override public boolean isInitialized() { return store.isInitialized(); }
+            @Override public ManagedTargetSnapshot loadAll() {
+                ManagedTargetSnapshot snap = store.loadAll();
+                if (!committedWrite) {
+                    return snap;
+                }
+                return new ManagedTargetSnapshot(
+                    snap.version(),
+                    snap.updatedAt(),
+                    snap.profiles().stream().filter(p -> !p.alias().equals(new ProfileAlias("pubfail_ro"))).toList(),
+                    snap.targets()
+                );
+            }
+            @Override public void initializeSeed(ManagedTargetSnapshot initial) { store.initializeSeed(initial); }
+            @Override public boolean advanceVersion(long expectedVersion, Instant at) { return store.advanceVersion(expectedVersion, at); }
+            @Override public void upsertProfile(ManagedProfileRecord profile) { store.upsertProfile(profile); }
+            @Override public void upsertTarget(ManagedTargetRecord target) {
+                store.upsertTarget(target);
+                committedWrite = true;
+            }
+            @Override public void deleteTarget(TargetId id) { store.deleteTarget(id); }
+            @Override public void deleteProfile(ProfileAlias alias) { store.deleteProfile(alias); }
+        };
+        TargetManagementService publishFailAttachSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()),
+            publishFailingAttachStore,
+            secrets,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        publishFailAttachSvc.run();
+        assertThatThrownBy(() -> publishFailAttachSvc.attach(
+            directAttach(6L, "pubfail", "pubfail.internal", null, SecretValue.of("pw-publish-attach")), "owner"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("unknown SSH profile");
+        assertThat(secrets.stored.values()).contains("pubfail_ro:PASSWORD", "pubfail_rw:PASSWORD");
+        java.util.Set<String> pubFailAttachIds = secrets.stored.entrySet().stream()
+            .filter(e -> e.getValue().startsWith("pubfail_"))
+            .map(Map.Entry::getKey)
+            .collect(java.util.stream.Collectors.toSet());
+        assertThat(pubFailAttachIds).hasSize(2);
+
+        // 7. Post-commit registry.publish failure on update must NEVER delete newly committed createdSecrets
+        ManagedTargetStore publishFailingUpdateStore = new ManagedTargetStore() {
+            private boolean committedUpdate;
+            @Override public boolean isInitialized() { return store.isInitialized(); }
+            @Override public ManagedTargetSnapshot loadAll() {
+                ManagedTargetSnapshot snap = store.loadAll();
+                if (!committedUpdate) {
+                    return snap;
+                }
+                return new ManagedTargetSnapshot(
+                    snap.version(),
+                    snap.updatedAt(),
+                    snap.profiles().stream().filter(p -> !p.alias().equals(new ProfileAlias("pubfail_rw"))).toList(),
+                    snap.targets()
+                );
+            }
+            @Override public void initializeSeed(ManagedTargetSnapshot initial) { store.initializeSeed(initial); }
+            @Override public boolean advanceVersion(long expectedVersion, Instant at) { return store.advanceVersion(expectedVersion, at); }
+            @Override public void upsertProfile(ManagedProfileRecord profile) { store.upsertProfile(profile); }
+            @Override public void upsertTarget(ManagedTargetRecord target) {
+                store.upsertTarget(target);
+                committedUpdate = true;
+            }
+            @Override public void deleteTarget(TargetId id) { store.deleteTarget(id); }
+            @Override public void deleteProfile(ProfileAlias alias) { store.deleteProfile(alias); }
+        };
+        TargetManagementService publishFailUpdateSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()),
+            publishFailingUpdateStore,
+            secrets,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        publishFailUpdateSvc.run();
+        assertThatThrownBy(() -> publishFailUpdateSvc.update(new TargetId("pubfail"), new TargetManagementPort.UpdateTargetCommand(
+            7L, "Pub Fail Updated", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "pubfail.internal", 22, "ops", PIN, null, AuthMethod.PASSWORD,
+            null, "/srv", false, null, false,
+            SecretUpdateAction.KEEP, null,
+            SecretUpdateAction.REPLACE, SecretValue.of("pw-publish-update"),
+            SecretUpdateAction.KEEP, null,
+            null, null, "/srv", "/usr/bin/python3", null, null, 12, 4
+        ), "owner"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("unknown SSH profile");
+        java.util.Set<String> pubFailAfterUpdateIds = secrets.stored.entrySet().stream()
+            .filter(e -> e.getValue().startsWith("pubfail_"))
+            .map(Map.Entry::getKey)
+            .collect(java.util.stream.Collectors.toSet());
+        assertThat(pubFailAfterUpdateIds).hasSize(4);
+        assertThat(pubFailAfterUpdateIds).containsAll(pubFailAttachIds);
+    }
+
+    @Test
+    @DisplayName("ProfileMode and SecretUpdateAction canonical wire formatting and fromWire parsing handle valid, alias, case, whitespace, and invalid values")
+    void profileModeAndSecretUpdateActionWireRoundTrip() {
+        assertThat(ProfileMode.DIRECT.wire()).isEqualTo("direct");
+        assertThat(ProfileMode.EXISTING_PROFILES.wire()).isEqualTo("existing");
+        assertThat(ProfileMode.fromWire("direct")).contains(ProfileMode.DIRECT);
+        assertThat(ProfileMode.fromWire("  DIRECT  ")).contains(ProfileMode.DIRECT);
+        assertThat(ProfileMode.fromWire("existing")).contains(ProfileMode.EXISTING_PROFILES);
+        assertThat(ProfileMode.fromWire(" EXISTING_PROFILES ")).contains(ProfileMode.EXISTING_PROFILES);
+        assertThat(ProfileMode.fromWire(null)).isEmpty();
+        assertThat(ProfileMode.fromWire("")).isEmpty();
+        assertThat(ProfileMode.fromWire("   ")).isEmpty();
+        assertThat(ProfileMode.fromWire("unknown")).isEmpty();
+
+        assertThat(SecretUpdateAction.KEEP.wire()).isEqualTo("keep");
+        assertThat(SecretUpdateAction.REPLACE.wire()).isEqualTo("replace");
+        assertThat(SecretUpdateAction.CLEAR.wire()).isEqualTo("clear");
+        assertThat(SecretUpdateAction.fromWire("keep")).contains(SecretUpdateAction.KEEP);
+        assertThat(SecretUpdateAction.fromWire("  REPLACE\t")).contains(SecretUpdateAction.REPLACE);
+        assertThat(SecretUpdateAction.fromWire("ClEaR")).contains(SecretUpdateAction.CLEAR);
+        assertThat(SecretUpdateAction.fromWire(null)).isEmpty();
+        assertThat(SecretUpdateAction.fromWire("")).isEmpty();
+        assertThat(SecretUpdateAction.fromWire("   ")).isEmpty();
+        assertThat(SecretUpdateAction.fromWire("delete")).isEmpty();
     }
 }

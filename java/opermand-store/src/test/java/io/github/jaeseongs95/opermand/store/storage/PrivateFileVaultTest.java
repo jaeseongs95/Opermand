@@ -333,7 +333,15 @@ class PrivateFileVaultTest {
             "C:\\temp\\CON",
             "C:\\temp\\nul.txt",
             "/tmp/COM1/sub",
-            "/tmp/LPT9.log"
+            "/tmp/LPT9.log",
+            "C:\\tmp\\CON:stream",
+            "C:\\tmp\\NUL:foo",
+            "C:\\tmp\\COM1:bar",
+            "C:\\tmp\\COM1 :x",
+            "/tmp/LPT1.txt:ads",
+            "/tmp/AUX . :stream",
+            "/tmp/PRN   :data",
+            "/tmp/CON   "
         )) {
             assertThat(PrivateFileVault.isUncOrDevicePath(unsafeRaw)).as("raw=%s", unsafeRaw).isTrue();
             assertThatThrownBy(() -> PrivateFileVault.requireLocalPath(unsafeRaw))
@@ -345,6 +353,10 @@ class PrivateFileVaultTest {
         assertThat(new UnsafeStorageException("p", "legacy", new IOException("cause")).reasonKind()).isEqualTo(UnsafeStorageException.Reason.OTHER);
         assertThat(PrivateFileVault.isUncOrDevicePath(dir.toString())).isFalse();
         assertThat(PrivateFileVault.isUncOrDevicePath("/tmp/console/common")).isFalse();
+        assertThat(PrivateFileVault.isUncOrDevicePath("/tmp/backup:2026")).isFalse();
+        assertThat(PrivateFileVault.isUncOrDevicePath("C:\\temp\\console:stream")).isFalse();
+        assertThat(PrivateFileVault.isUncOrDevicePath("/tmp/.hidden")).isFalse();
+        assertThat(PrivateFileVault.isUncOrDevicePath("/tmp/   :ads")).isFalse();
 
         for (Path unsafePath : List.of(
             Path.of("\\\\127.0.0.1\\share\\opermand"),

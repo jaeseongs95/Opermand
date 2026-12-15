@@ -163,10 +163,13 @@ class OutputStoreEdgeCasesTest {
         // syncDirectory on existing folder succeeds cleanly
         files.syncDirectory();
 
-        // Non-empty directory blocks delete and quarantine with IOException
+        // Non-empty directory blocks delete and quarantine with OUTPUT_CAPTURE_FAILED without moving the directory
         Path dirBlocker = Files.createDirectories(roots.outputs().resolve("blocker-dir"));
         Files.writeString(dirBlocker.resolve("nested"), "keep", StandardCharsets.UTF_8);
         assertOutputFailed(() -> files.delete(dirBlocker));
+        assertOutputFailed(() -> files.quarantine(dirBlocker));
+        assertThat(Files.isDirectory(dirBlocker)).isTrue();
+        assertThat(Files.exists(roots.outputs().resolve("quarantine").resolve("blocker-dir"))).isFalse();
 
         // Quarantine when quarantine path is a regular file triggers UnsafeStorageException
         Path targetFile = Files.writeString(roots.outputs().resolve("orphan00"), "data", StandardCharsets.UTF_8);

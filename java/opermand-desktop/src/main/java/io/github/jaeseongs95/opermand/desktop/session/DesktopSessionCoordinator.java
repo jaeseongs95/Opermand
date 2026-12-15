@@ -210,29 +210,40 @@ public final class DesktopSessionCoordinator {
             return recoverExistingSession(existing, ownerId);
         }
 
-        String resourceKey = endpointLifecycle.computeResourceKey(target, lease.sessionId(), backend);
-        Instant now = clock.instant();
-        if (!lease.expiresAt().isAfter(now)) {
-            throw new DesktopFailureException(classifier.leaseExpired());
-        }
-        Instant idleDeadline = minInstant(lease.expiresAt(), now.plus(settings.idleTtl()));
+        LiveDesktopSession fresh;
+        LiveDesktopSession joined;
         CancelSource cancelSource = new CancelSource();
-        LiveDesktopSession fresh = new LiveDesktopSession(
-            lease.sessionId(),
-            ownerId,
-            target,
-            targetId,
-            expectedRevision,
-            backend,
-            lease.epoch(),
-            resourceKey,
-            lease.expiresAt(),
-            idleDeadline,
-            cancelSource,
-            DesktopReadiness.transportReady(now)
-        );
-
-        reserveLiveSlot(fresh);
+        boolean expiredBeforeReserve = false;
+        try {
+            String resourceKey = endpointLifecycle.computeResourceKey(target, lease.sessionId(), backend);
+            Instant now = clock.instant();
+            if (!lease.expiresAt().isAfter(now)) {
+                expiredBeforeReserve = true;
+                throw new DesktopFailureException(classifier.leaseExpired());
+            }
+            Instant idleDeadline = minInstant(lease.expiresAt(), now.plus(settings.idleTtl()));
+            fresh = new LiveDesktopSession(
+                lease.sessionId(),
+                ownerId,
+                target,
+                targetId,
+                expectedRevision,
+                backend,
+                lease.epoch(),
+                resourceKey,
+                lease.expiresAt(),
+                idleDeadline,
+                cancelSource,
+                DesktopReadiness.transportReady(now)
+            );
+            joined = reserveLiveSlotOrJoin(fresh);
+        } catch (RuntimeException | Error ex) {
+            cleanupUnreservedLease(lease, expiredBeforeReserve);
+            throw ex;
+        }
+        if (joined != null) {
+            return recoverExistingSession(joined, ownerId);
+        }
         boolean completed = false;
         Throwable openFailure = null;
         try {
@@ -683,50 +694,60 @@ public final class DesktopSessionCoordinator {
         }
     }
 
-    private void reserveLiveSlot(LiveDesktopSession fresh) {
-        if (tryReserveLiveSlot(fresh)) {
-            return;
+    private LiveDesktopSession reserveLiveSlotOrJoin(LiveDesktopSession fresh) {
+        LiveDesktopSession outcome = attemptReserveLiveSlot(fresh, false);
+        if (outcome != null) {
+            return outcome == fresh ? null : outcome;
         }
         reapExpiredSessions();
-        if (tryReserveLiveSlot(fresh)) {
-            return;
-        }
-        synchronized (admissionLock) {
-            if (shuttingDown) {
-                throw new DesktopFailureException(
-                    classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-                );
-            }
-            if (activeResources.containsKey(fresh.resourceKey)) {
-                throw new DesktopFailureException(
-                    classifier.classify(DesktopErrorCode.DESKTOP_RESOURCE_BUSY, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-                );
-            }
-            throw new DesktopFailureException(
-                classifier.classify(DesktopErrorCode.DESKTOP_CAPACITY, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-            );
-        }
+        outcome = attemptReserveLiveSlot(fresh, true);
+        return outcome == fresh ? null : outcome;
     }
 
-    private boolean tryReserveLiveSlot(LiveDesktopSession fresh) {
+    private LiveDesktopSession attemptReserveLiveSlot(LiveDesktopSession fresh, boolean throwIfUnavailable) {
         synchronized (admissionLock) {
             if (shuttingDown) {
                 throw new DesktopFailureException(
                     classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
                 );
             }
+            LiveDesktopSession concurrentExisting = sessions.get(fresh.sessionId);
+            if (concurrentExisting != null) {
+                return concurrentExisting;
+            }
             if (activeResources.containsKey(fresh.resourceKey)) {
-                return false;
+                if (throwIfUnavailable) {
+                    throw new DesktopFailureException(
+                        classifier.classify(DesktopErrorCode.DESKTOP_RESOURCE_BUSY, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+                    );
+                }
+                return null;
             }
             long ownerCount = sessions.values().stream()
                 .filter(s -> s.ownerId.equals(fresh.ownerId))
                 .count();
             if (sessions.size() >= settings.maxSessions() || ownerCount >= settings.maxPerOwner()) {
-                return false;
+                if (throwIfUnavailable) {
+                    throw new DesktopFailureException(
+                        classifier.classify(DesktopErrorCode.DESKTOP_CAPACITY, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+                    );
+                }
+                return null;
             }
             sessions.put(fresh.sessionId, fresh);
             activeResources.put(fresh.resourceKey, fresh.sessionId);
-            return true;
+            return fresh;
+        }
+    }
+
+    private void cleanupUnreservedLease(DesktopLeaseRecord lease, boolean expired) {
+        if (sessions.containsKey(lease.sessionId())) {
+            return;
+        }
+        if (expired) {
+            leaseSync.expireQuietly(lease.sessionId());
+        } else {
+            leaseSync.closeQuietly(lease.sessionId(), lease.epoch());
         }
     }
 

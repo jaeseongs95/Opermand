@@ -82,8 +82,8 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
                 vault.ensureDirectory(normalized);
             }
             Path realDir = PrivateFileVault.verifySafeExistingDirectory(normalized);
-            if (realDir == null || !realDir.equals(normalized)) {
-                throw new UnsafeStorageException(normalized.toString(), "key directory resolved through a link or reparse point");
+            if (realDir == null) {
+                throw new UnsafeStorageException(normalized.toString(), "key directory does not exist after preparation");
             }
             privateStorages.requireOwnerOnlyDirectory(realDir);
             return realDir;

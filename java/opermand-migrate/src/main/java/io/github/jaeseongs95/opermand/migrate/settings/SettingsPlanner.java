@@ -114,7 +114,8 @@ public final class SettingsPlanner {
             return "the SSH profile file: BRIDGE_CONFIG_PATH is not a path this system can use; 3.0 will not find the file";
         }
         try {
-            BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            Path safeFile = PrivateFileVault.defaultVault().validateNoLinkOrReparseInChainIo(file);
+            BasicFileAttributes attrs = Files.readAttributes(safeFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()) {
                 return "the SSH profile file: BRIDGE_CONFIG_PATH names no regular file here; 3.0 refuses to start without it (copy the file, or correct the path)";
             }
@@ -134,11 +135,12 @@ public final class SettingsPlanner {
             return null;
         }
         try {
-            if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+            Path safeFile = PrivateFileVault.defaultVault().validateNoLinkOrReparseInChainIo(file);
+            if (!Files.exists(safeFile, LinkOption.NOFOLLOW_LINKS)) {
                 problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file is not a regular file (or it does not exist)"));
                 return null;
             }
-            return PrivateFileVault.defaultVault().readBoundedRegularFileIo(file, EnvText.MAX_BYTES);
+            return PrivateFileVault.defaultVault().readBoundedRegularFileIo(safeFile, EnvText.MAX_BYTES);
         } catch (BoundedFileTooLargeException e) {
             problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file is larger than " + EnvText.MAX_BYTES + " bytes, which 2.x refused too"));
             return null;

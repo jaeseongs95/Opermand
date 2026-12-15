@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.app.oauth;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.security.KeyPair;
@@ -26,6 +28,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -1408,6 +1411,11 @@ class OAuthServicesFlowTest {
 
     @Test
     void concurrentKeyRingReloadNeverResurrectsForceRetiredKey() throws Exception {
+        // Case 1: Thread A commits retireKey (activeBeforeRace -> VERIFY_ONLY) and pauses before publishing.
+        // Thread B force-retires activeBeforeRace -> RETIRED while key file deletion fails transiently so the
+        // file remains on disk. When Thread A resumes, reloadAndPublishKeyRing must consult the latest DB rows
+        // and never resurrect the force-retired key from stale pre-captured rows.
+        AtomicBoolean failDeleteOnDisk = new AtomicBoolean(true);
         OAuthSigningKeyStore syncKeyStore = new OAuthSigningKeyStore() {
             @Override public synchronized void ensureSafeDirectory(Path directory) { keyStore.ensureSafeDirectory(directory); }
             @Override public synchronized LoadedSigningKey generateAndSaveKey(Path keyDirectory, OAuthKeyId keyId) {
@@ -1417,6 +1425,9 @@ class OAuthServicesFlowTest {
                 return keyStore.loadAllKeys(keyDirectory);
             }
             @Override public synchronized void deleteKeyFileIfExists(Path keyDirectory, OAuthKeyId keyId) {
+                if (failDeleteOnDisk.get()) {
+                    throw new UncheckedIOException(new IOException("simulated transient key file lock"));
+                }
                 keyStore.deleteKeyFileIfExists(keyDirectory, keyId);
             }
         };
@@ -1445,8 +1456,6 @@ class OAuthServicesFlowTest {
             settings, syncKeyStore, syncRepo, sharedBootstrap, auditEvents::add, txManager, clock
         );
 
-        // Deterministic interleaving: pause Thread A right after retireKey commits activeBeforeRace -> VERIFY_ONLY,
-        // before it runs reloadAndPublishKeyRing(). While paused, Thread B force-retires activeBeforeRace -> RETIRED.
         OAuthKeyId activeBeforeRace = keyRingHolder.current().activeKey().orElseThrow().keyId();
         CountDownLatch writeTxDone = new CountDownLatch(1);
         CountDownLatch allowPublish = new CountDownLatch(1);
@@ -1495,6 +1504,7 @@ class OAuthServicesFlowTest {
             assertThat(writeTxDone.await(5, TimeUnit.SECONDS)).isTrue();
 
             forceRetireAdmin.forceRetireKey(activeBeforeRace, "owner-emergency");
+            assertThat(keyStore.keys).containsKey(activeBeforeRace.value());
             assertThat(keyRingHolder.current().verificationKey(activeBeforeRace.value())).isEmpty();
             assertThat(keyRingHolder.current().containsKey(activeBeforeRace)).isFalse();
 
@@ -1506,6 +1516,122 @@ class OAuthServicesFlowTest {
         assertThat(keyRingHolder.current().containsKey(activeBeforeRace)).isFalse();
         assertThat(keyRingHolder.current().activeKey()).isPresent();
         assertThat(keyRingHolder.current().activeKey().orElseThrow().keyId()).isNotEqualTo(activeBeforeRace);
+
+        // Case 2: Thread A pauses inside loadAllKeys() during reloadAndPublishKeyRing() after reading DB rows
+        // (active2 -> VERIFY_ONLY). Thread B commits forceRetireKey(active2 -> RETIRED) and attempts to reload
+        // and publish concurrently. The bootstrap keyRingLock must serialize the two reloads so Thread B waits
+        // for Thread A rather than letting Thread A overwrite Thread B's cleaner snapshot afterward.
+        failDeleteOnDisk.set(false);
+        OAuthKeyId activeSecondRace = keyRingHolder.current().activeKey().orElseThrow().keyId();
+        CountDownLatch threadAInLoadAllKeys = new CountDownLatch(1);
+        CountDownLatch releaseThreadALoad = new CountDownLatch(1);
+        CountDownLatch threadBDbCommitted = new CountDownLatch(1);
+        CountDownLatch threadBFinished = new CountDownLatch(1);
+        AtomicBoolean pauseFirstLoad = new AtomicBoolean(true);
+        AtomicInteger concurrentLoads = new AtomicInteger();
+        AtomicInteger maxConcurrentLoads = new AtomicInteger();
+        AtomicReference<Thread> threadBRef = new AtomicReference<>();
+
+        OAuthSigningKeyStore lockingProbeKeyStore = new OAuthSigningKeyStore() {
+            @Override public void ensureSafeDirectory(Path directory) { syncKeyStore.ensureSafeDirectory(directory); }
+            @Override public LoadedSigningKey generateAndSaveKey(Path keyDirectory, OAuthKeyId keyId) {
+                return syncKeyStore.generateAndSaveKey(keyDirectory, keyId);
+            }
+            @Override public Map<String, LoadedSigningKey> loadAllKeys(Path keyDirectory) {
+                int active = concurrentLoads.incrementAndGet();
+                maxConcurrentLoads.accumulateAndGet(active, Math::max);
+                try {
+                    Map<String, LoadedSigningKey> snapshot = syncKeyStore.loadAllKeys(keyDirectory);
+                    if (pauseFirstLoad.compareAndSet(true, false)) {
+                        threadAInLoadAllKeys.countDown();
+                        try {
+                            assertThat(releaseThreadALoad.await(5, TimeUnit.SECONDS)).isTrue();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(e);
+                        }
+                    }
+                    return snapshot;
+                } finally {
+                    concurrentLoads.decrementAndGet();
+                }
+            }
+            @Override public void deleteKeyFileIfExists(Path keyDirectory, OAuthKeyId keyId) {
+                syncKeyStore.deleteKeyFileIfExists(keyDirectory, keyId);
+            }
+        };
+        AtomicBoolean markForceRetireCommit = new AtomicBoolean(false);
+        OAuthRepository forceRetireMarkingRepo = new InMemoryOAuthRepository() {
+            @Override public synchronized List<SigningKeyRow> listSigningKeys() { return repo.listSigningKeys(); }
+            @Override public synchronized Optional<SigningKeyRow> findSigningKey(OAuthKeyId keyId) { return repo.findSigningKey(keyId); }
+            @Override public synchronized void insertSigningKey(SigningKeyRow row) { repo.insertSigningKey(row); }
+            @Override public synchronized int markSigningKeyVerifyOnly(OAuthKeyId keyId, Instant retireRequestedAt) {
+                return repo.markSigningKeyVerifyOnly(keyId, retireRequestedAt);
+            }
+            @Override public synchronized int markSigningKeyRetired(OAuthKeyId keyId, Instant retiredAt) {
+                return repo.markSigningKeyRetired(keyId, retiredAt);
+            }
+            @Override public synchronized int markSigningKeyForceRetired(OAuthKeyId keyId, Instant retiredAt) {
+                int changed = repo.markSigningKeyForceRetired(keyId, retiredAt);
+                if (changed == 1) {
+                    markForceRetireCommit.set(true);
+                }
+                return changed;
+            }
+        };
+        PlatformTransactionManager forceRetireTx = new PlatformTransactionManager() {
+            @Override public TransactionStatus getTransaction(TransactionDefinition definition) {
+                return new SimpleTransactionStatus();
+            }
+            @Override public void commit(TransactionStatus status) {
+                if (markForceRetireCommit.compareAndSet(true, false)) {
+                    threadBDbCommitted.countDown();
+                }
+            }
+            @Override public void rollback(TransactionStatus status) {}
+        };
+        OAuthKeyBootstrapService lockedBootstrap = new OAuthKeyBootstrapService(
+            settings, lockingProbeKeyStore, syncRepo, keyRingHolder, txManager, clock, new SecureRandom()
+        );
+        OAuthKeyAdminService retireWithLoadBarrier = new OAuthKeyAdminService(
+            settings, lockingProbeKeyStore, syncRepo, lockedBootstrap, auditEvents::add, txManager, clock
+        );
+        OAuthKeyAdminService concurrentForceRetire = new OAuthKeyAdminService(
+            settings, lockingProbeKeyStore, forceRetireMarkingRepo, lockedBootstrap, auditEvents::add, forceRetireTx, clock
+        );
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<SigningKeyRow> retireFuture = pool.submit(() -> retireWithLoadBarrier.retireKey(activeSecondRace, "owner-a2"));
+            assertThat(threadAInLoadAllKeys.await(5, TimeUnit.SECONDS)).isTrue();
+
+            Future<SigningKeyRow> forceRetireFuture = pool.submit(() -> {
+                threadBRef.set(Thread.currentThread());
+                try {
+                    return concurrentForceRetire.forceRetireKey(activeSecondRace, "owner-emergency2");
+                } finally {
+                    threadBFinished.countDown();
+                }
+            });
+            assertThat(threadBDbCommitted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < deadline && threadBFinished.getCount() > 0) {
+                Thread t = threadBRef.get();
+                if (t != null && t.getState() == Thread.State.WAITING) {
+                    break;
+                }
+                Thread.onSpinWait();
+            }
+            releaseThreadALoad.countDown();
+            retireFuture.get(5, TimeUnit.SECONDS);
+            forceRetireFuture.get(5, TimeUnit.SECONDS);
+        }
+
+        assertThat(maxConcurrentLoads.get()).isEqualTo(1);
+        assertThat(keyRingHolder.current().verificationKey(activeSecondRace.value())).isEmpty();
+        assertThat(keyRingHolder.current().containsKey(activeSecondRace)).isFalse();
+        assertThat(keyRingHolder.current().activeKey()).isPresent();
+        assertThat(keyRingHolder.current().activeKey().orElseThrow().keyId()).isNotEqualTo(activeSecondRace);
     }
 
     @Test

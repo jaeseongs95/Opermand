@@ -36,20 +36,23 @@ final class SqliteFile implements AutoCloseable {
 
     static SqliteFile openReadOnly(Path file) {
         String name = file.getFileName().toString();
+        Path safeFile;
         try {
-            PrivateFileVault.defaultVault().requireRegularNonLinkIo(file);
+            PrivateFileVault vault = PrivateFileVault.defaultVault();
+            safeFile = vault.validateNoLinkOrReparseInChainIo(file);
+            vault.requireRegularNonLinkIo(safeFile);
         } catch (IOException e) {
             throw new SourceUnusableException(Problem.UNSAFE_FILE, name + " is not a regular file (a link or something else); it is not read", e);
         }
         for (String suffix : SIDECARS) {
-            if (Files.exists(file.resolveSibling(name + suffix), LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.exists(safeFile.resolveSibling(name + suffix), LinkOption.NOFOLLOW_LINKS)) {
                 throw new SourceUnusableException(Problem.NOT_QUIESCENT, name + " has a " + suffix + " file next to it: stop the 2.x service cleanly first, then run again");
             }
         }
         SQLiteConfig config = new SQLiteConfig();
         config.setReadOnly(true);
         SQLiteDataSource dataSource = new SQLiteDataSource(config);
-        dataSource.setUrl("jdbc:sqlite:" + file.toAbsolutePath().toString().replace('\\', '/'));
+        dataSource.setUrl("jdbc:sqlite:" + safeFile.toString().replace('\\', '/'));
         try {
             return new SqliteFile(dataSource.getConnection(), name);
         } catch (SQLException e) {

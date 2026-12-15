@@ -11,7 +11,6 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -1073,7 +1072,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 p.connection().host(),
                 p.connection().port(),
                 p.connection().user(),
-                p.connection().auth().name().toLowerCase(Locale.ROOT),
+                p.connection().auth().wire(),
                 accessModeWire(p.connection().access()),
                 p.origin().wire(),
                 p.ownerTargetId() != null ? p.ownerTargetId().value() : null
@@ -1130,7 +1129,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
             conn.user(),
             pinned,
             via,
-            conn.auth().name().toLowerCase(Locale.ROOT),
+            conn.auth().wire(),
             keyRef,
             workdir,
             rw.cert(),

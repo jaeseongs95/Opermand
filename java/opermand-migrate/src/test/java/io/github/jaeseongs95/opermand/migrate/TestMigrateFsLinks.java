@@ -74,7 +74,7 @@ public final class TestMigrateFsLinks {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return "<interrupted>";
-        } catch (Exception e) {
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
             return "<unavailable: " + e.getClass().getSimpleName() + ">";
         }
     }

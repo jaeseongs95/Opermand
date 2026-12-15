@@ -126,8 +126,14 @@ public class OutputFiles {
 
     /** Refuses a file that is not a regular non-link file (a folder, a device, a symbolic link, a dangling link, or an NTFS junction). */
     public void requireRegular(Path file) {
+        requireRegularPath(file);
+    }
+
+    private Path requireRegularPath(Path file) {
         try {
-            vault.requireRegularNonLink(file);
+            Path safeFile = PrivateFileVault.validateNoLinkOrReparseInChain(file);
+            vault.requireRegularNonLink(safeFile);
+            return safeFile;
         } catch (UnsafeStorageException e) {
             throw unsafe(file, e);
         } catch (IOException e) {
@@ -158,9 +164,9 @@ public class OutputFiles {
 
     /** Opens a regular non-link file for reading without following symbolic links. */
     public FileChannel openRead(Path file) {
-        requireRegular(file);
+        Path safeFile = requireRegularPath(file);
         try {
-            return FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
+            return FileChannel.open(safeFile, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
         } catch (IOException e) {
             throw failure(e);
         }
@@ -168,11 +174,11 @@ public class OutputFiles {
 
     /** The size of a regular non-link file without following symbolic links. */
     public long sizeOf(Path file) {
-        requireRegular(file);
+        Path safeFile = requireRegularPath(file);
         try {
-            return PrivateFileVault.requireNotLinkOrReparse(file).size();
+            return PrivateFileVault.requireNotLinkOrReparse(safeFile).size();
         } catch (UnsafeStorageException e) {
-            throw unsafe(file, e);
+            throw unsafe(safeFile, e);
         } catch (IOException e) {
             throw failure(e);
         }
@@ -211,11 +217,13 @@ public class OutputFiles {
         }
     }
 
-    /** Moves the file into the quarantine folder inside the output folder, under a name that is not taken yet. */
+    /** Moves the regular non-link file into the quarantine folder inside the output folder, under a name that is not taken yet. */
     public void quarantine(Path file) {
         try {
-            vault.quarantineUnique(file, directory().resolve(QUARANTINE_FOLDER), file.getFileName().toString());
-            LOG.warn("Moved the payload {} of an output without a manifest to the quarantine folder", file.getFileName());
+            Path safeFile = PrivateFileVault.validateNoLinkOrReparseInChain(file);
+            vault.requireRegularNonLink(safeFile);
+            vault.quarantineUnique(safeFile, directory().resolve(QUARANTINE_FOLDER), safeFile.getFileName().toString());
+            LOG.warn("Moved the payload {} of an output without a manifest to the quarantine folder", safeFile.getFileName());
         } catch (UnsafeStorageException e) {
             throw unsafe(file, e);
         } catch (IOException e) {

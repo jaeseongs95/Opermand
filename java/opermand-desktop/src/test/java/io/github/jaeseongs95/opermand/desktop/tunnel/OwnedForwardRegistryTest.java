@@ -7,6 +7,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import org.junit.jupiter.api.DisplayName;
@@ -269,6 +275,96 @@ class OwnedForwardRegistryTest {
         registry.forgetSession(newest);
         registry.forgetSession(newest);
         assertThat(registry.teardownSession(newest, false).releaseSent()).isFalse();
+    }
+
+    @Test
+    @DisplayName("concurrent teardownSession and teardownAll callers join in-flight forward release and receive the identical final receipt")
+    void concurrentTeardownJoinsInFlightReleaseAndNeverReturnsFalseClean() throws Exception {
+        OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
+        CountDownLatch releaseStarted = new CountDownLatch(1);
+        CountDownLatch finishRelease = new CountDownLatch(1);
+        AtomicInteger releaseCalls = new AtomicInteger();
+
+        registry.register("sess-concurrent-fail", new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 43201;
+            }
+
+            @Override
+            public CleanupState release() {
+                releaseCalls.incrementAndGet();
+                releaseStarted.countDown();
+                try {
+                    assertThat(finishRelease.await(5, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+                return CleanupState.INCOMPLETE;
+            }
+        });
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(3)) {
+            Future<TeardownReceipt> first = pool.submit(() -> registry.teardownSession("sess-concurrent-fail", true));
+            assertThat(releaseStarted.await(5, TimeUnit.SECONDS)).isTrue();
+
+            // forgetSession while teardown is still in flight must NOT evict the session entry
+            registry.forgetSession("sess-concurrent-fail");
+
+            Future<TeardownReceipt> concurrentSession = pool.submit(() -> registry.teardownSession("sess-concurrent-fail", false));
+            Future<List<TeardownReceipt>> concurrentAll = pool.submit(registry::teardownAll);
+
+            assertThat(concurrentSession.isDone()).isFalse();
+            assertThat(concurrentAll.isDone()).isFalse();
+
+            finishRelease.countDown();
+
+            TeardownReceipt primary = first.get(5, TimeUnit.SECONDS);
+            TeardownReceipt joined = concurrentSession.get(5, TimeUnit.SECONDS);
+            List<TeardownReceipt> allReceipts = concurrentAll.get(5, TimeUnit.SECONDS);
+
+            assertThat(primary.status()).isEqualTo(TeardownStatus.FAILED);
+            assertThat(primary.releaseSent()).isTrue();
+            assertThat(primary.closedForwards()).isZero();
+            assertThat(primary.incompleteForwards()).isEqualTo(1);
+            assertThat(joined).isEqualTo(primary);
+            assertThat(allReceipts).containsExactly(primary);
+            assertThat(releaseCalls.get()).isEqualTo(1);
+        }
+
+        // Error thrown by a handle release propagates without hanging concurrent waiters
+        CountDownLatch errorStarted = new CountDownLatch(1);
+        CountDownLatch allowError = new CountDownLatch(1);
+        registry.register("sess-concurrent-error", new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 43202;
+            }
+
+            @Override
+            public CleanupState release() {
+                errorStarted.countDown();
+                try {
+                    assertThat(allowError.await(5, TimeUnit.SECONDS)).isTrue();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(ex);
+                }
+                throw new AssertionError("simulated fatal handle release error");
+            }
+        });
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            Future<TeardownReceipt> primaryError = pool.submit(() -> registry.teardownSession("sess-concurrent-error", false));
+            assertThat(errorStarted.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<TeardownReceipt> joinedError = pool.submit(() -> registry.teardownSession("sess-concurrent-error", false));
+            allowError.countDown();
+
+            assertThatThrownBy(() -> primaryError.get(5, TimeUnit.SECONDS))
+                .hasCauseInstanceOf(AssertionError.class);
+            assertThatThrownBy(() -> joinedError.get(5, TimeUnit.SECONDS))
+                .hasRootCauseInstanceOf(AssertionError.class);
+        }
     }
 
     private static ForwardRequest forwardRequest() {

@@ -61,12 +61,12 @@ public class PrivateStorageProtection implements StorageProtection {
     }
 
     private void requireUsable(Path folder) throws IOException {
-        PrivateFileVault.requireNoLinkOrReparseInChain(folder);
-        if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS)) {
-            storages.requireFolder(folder);
-            vault.requireDirectoryNonLink(folder);
+        Path safeFolder = PrivateFileVault.validateNoLinkOrReparseInChain(folder);
+        if (Files.exists(safeFolder, LinkOption.NOFOLLOW_LINKS)) {
+            storages.requireFolder(safeFolder);
+            vault.requireDirectoryNonLink(safeFolder);
             return;
         }
-        vault.ensureDirectory(folder);
+        vault.ensureDirectory(safeFolder);
     }
 }

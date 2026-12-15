@@ -143,17 +143,22 @@ public final class PrivateFileVault {
     }
 
     private static boolean isReservedWindowsDeviceSegment(String upperSegment) {
-        int dot = upperSegment.indexOf('.');
-        String base = dot >= 0 ? upperSegment.substring(0, dot) : upperSegment;
-        int end = base.length();
-        while (end > 0 && base.charAt(end - 1) == ' ') {
+        int end = upperSegment.length();
+        for (int i = 0; i < end; i++) {
+            char ch = upperSegment.charAt(i);
+            if (ch == '.' || ch == ':') {
+                end = i;
+                break;
+            }
+        }
+        while (end > 0 && upperSegment.charAt(end - 1) == ' ') {
             end--;
         }
         if (end == 0) {
             return false;
         }
-        String trimmed = end == base.length() ? base : base.substring(0, end);
-        return RESERVED_WINDOWS_DEVICES.contains(trimmed);
+        String base = end == upperSegment.length() ? upperSegment : upperSegment.substring(0, end);
+        return RESERVED_WINDOWS_DEVICES.contains(base);
     }
 
     /** Returns {@code true} when {@code path} or its root represents an unsafe UNC, Win32 device, drive-relative, or reserved device path. */

@@ -325,6 +325,29 @@ class AttachmentStoreTest {
         assertThat(files.quarantinePathOf(staleOrphan.metadata().id())).as("stale orphan preserved in quarantine").isRegularFile();
     }
 
+    @Test
+    @DisplayName("findMetadata and existingMetadataIds chunk batches exceeding 500 keys cleanly")
+    void batchMetadataLookupsChunkBeyondFiveHundredKeys() {
+        List<AttachmentId> allIds = new java.util.ArrayList<>(505);
+        PreparedAttachment first = store.prepare(AttachmentRole.COMMAND_TEXT, "first".getBytes(StandardCharsets.UTF_8));
+        PreparedAttachment last = store.prepare(AttachmentRole.COMMAND_TEXT, "last".getBytes(StandardCharsets.UTF_8));
+        tx.executeWithoutResult(status -> {
+            store.recordMetadata(first.metadata());
+            store.recordMetadata(last.metadata());
+        });
+        allIds.add(first.metadata().id());
+        for (int i = 0; i < 503; i++) {
+            allIds.add(new AttachmentId(String.format("%048x", i + 1)));
+        }
+        allIds.add(last.metadata().id());
+
+        var found = store.findMetadata(allIds);
+        assertThat(found).containsOnlyKeys(first.metadata().id(), last.metadata().id());
+
+        var existing = store.existingMetadataIds(allIds);
+        assertThat(existing).containsExactlyInAnyOrder(first.metadata().id(), last.metadata().id());
+    }
+
     private static final class FreeMaintenance implements MaintenanceStore {
         private Instant reserved;
 

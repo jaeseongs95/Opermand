@@ -94,20 +94,21 @@ public class ChunkedAeadCodec {
      * {@code PAE1} envelope.
      */
     public long plaintextLengthOrRawSize(Path file, Scope scope, String fileId) throws IOException {
+        Path safeFile;
         try {
-            PrivateFileVault.requireNoLinkOrReparseInChain(file);
+            safeFile = PrivateFileVault.validateNoLinkOrReparseInChain(file);
         } catch (UnsafeStorageException e) {
             throw new IOException(e.getMessage(), e);
         }
-        BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        BasicFileAttributes attrs = Files.readAttributes(safeFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isRegularFile()) {
-            throw new IOException("Path is not a regular non-link file: " + file.getFileName());
+            throw new IOException("Path is not a regular non-link file: " + safeFile.getFileName());
         }
         long rawSize = attrs.size();
         if (rawSize == 0L) {
             return 0L;
         }
-        try (FileChannel channel = FileChannel.open(file, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
+        try (FileChannel channel = FileChannel.open(safeFile, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
             return plaintextLength(channel, scope, fileId);
         } catch (CorruptedEncryptedPayloadException e) {
             return rawSize;

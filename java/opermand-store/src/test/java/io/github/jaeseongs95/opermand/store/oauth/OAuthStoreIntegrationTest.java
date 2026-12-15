@@ -8,6 +8,7 @@ import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -752,6 +753,54 @@ class OAuthStoreIntegrationTest {
         } finally {
             Files.deleteIfExists(blockedTarget.resolve("child"));
             Files.deleteIfExists(blockedTarget);
+        }
+    }
+
+    @Test
+    void fileSigningKeyStoreAcceptsCanonicalDirectorySpellingsAndStillRejectsLinks(@TempDir Path tempDir) throws Exception {
+        PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        FileOAuthSigningKeyStore store = new FileOAuthSigningKeyStore(privateStorages);
+
+        Path longKeyDir = tempDir.resolve("oauthlongkeydir");
+        store.ensureSafeDirectory(longKeyDir);
+        OAuthKeyId keyId = new OAuthKeyId("ok_spelling_1");
+        LoadedSigningKey saved = store.generateAndSaveKey(longKeyDir, keyId);
+
+        // Safe unnormalized spelling resolves to the same real directory without false positive rejection
+        Path unnormalized = tempDir.resolve("oauthlongkeydir").resolve(".").resolve("..").resolve("oauthlongkeydir");
+        store.ensureSafeDirectory(unnormalized);
+        assertThat(store.loadAllKeys(unnormalized)).containsKey(keyId.value());
+        assertThat(store.loadAllKeys(unnormalized).get(keyId.value()).rawPublicKeyBase64Url())
+            .isEqualTo(saved.rawPublicKeyBase64Url());
+
+        // Case-variant directory spelling on case-insensitive volumes must succeed cleanly
+        Path caseVariant = tempDir.resolve("OAUTHLONGKEYDIR");
+        if (Files.exists(caseVariant, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(longKeyDir, caseVariant)) {
+            store.ensureSafeDirectory(caseVariant);
+            assertThat(store.loadAllKeys(caseVariant)).containsKey(keyId.value());
+        }
+
+        // Windows 8.3 short-path spelling (when enabled on the underlying volume) must succeed cleanly without false positive rejection
+        Path shortNameAlias = tempDir.resolve("OAUTHL~1");
+        if (Files.exists(shortNameAlias, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(longKeyDir, shortNameAlias)) {
+            store.ensureSafeDirectory(shortNameAlias);
+            assertThat(store.loadAllKeys(shortNameAlias)).containsKey(keyId.value());
+            OAuthKeyId shortKeyId = new OAuthKeyId("ok_short_83_1");
+            store.generateAndSaveKey(shortNameAlias, shortKeyId);
+            assertThat(store.loadAllKeys(longKeyDir)).containsKey(shortKeyId.value());
+            store.deleteKeyFileIfExists(shortNameAlias, shortKeyId);
+            assertThat(store.loadAllKeys(longKeyDir)).doesNotContainKey(shortKeyId.value());
+        }
+
+        // Actual directory link (symlink or NTFS junction) is still rejected
+        Path linkedDir = TestStorage.createDirectoryLink(tempDir.resolve("linked-spelling-keys"), longKeyDir);
+        try {
+            assertThatThrownBy(() -> store.ensureSafeDirectory(linkedDir))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> store.loadAllKeys(linkedDir))
+                .isInstanceOf(UnsafeStorageException.class);
+        } finally {
+            Files.deleteIfExists(linkedDir);
         }
     }
 }

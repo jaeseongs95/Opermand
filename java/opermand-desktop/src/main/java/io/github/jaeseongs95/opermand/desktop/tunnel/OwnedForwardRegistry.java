@@ -8,6 +8,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 
 import org.slf4j.Logger;
@@ -48,7 +49,7 @@ public final class OwnedForwardRegistry {
         private final Object lock = new Object();
         private final List<ForwardHandle> handles = new ArrayList<>();
         private boolean closed;
-        private TeardownReceipt receipt;
+        private CompletableFuture<TeardownReceipt> teardownFuture;
     }
 
     public OwnedForwardRegistry(DesktopFailureClassifier classifier, Clock clock) {
@@ -122,16 +123,37 @@ public final class OwnedForwardRegistry {
     public TeardownReceipt teardownSession(String sessionId, boolean releaseSent) {
         Objects.requireNonNull(sessionId, "sessionId");
         SessionForwards ownership = sessions.computeIfAbsent(sessionId, ignored -> new SessionForwards());
-        List<ForwardHandle> toRelease;
+        CompletableFuture<TeardownReceipt> existingFuture = null;
+        CompletableFuture<TeardownReceipt> ownedFuture = null;
+        List<ForwardHandle> toRelease = List.of();
         synchronized (ownership.lock) {
-            if (ownership.receipt != null) {
-                return ownership.receipt;
+            if (ownership.teardownFuture != null) {
+                existingFuture = ownership.teardownFuture;
+            } else {
+                ownership.closed = true;
+                toRelease = List.copyOf(ownership.handles);
+                ownership.handles.clear();
+                ownedFuture = new CompletableFuture<>();
+                ownership.teardownFuture = ownedFuture;
             }
-            ownership.closed = true;
-            toRelease = List.copyOf(ownership.handles);
-            ownership.handles.clear();
+        }
+        if (existingFuture != null) {
+            return existingFuture.join();
         }
 
+        TeardownReceipt receipt;
+        try {
+            receipt = releaseTrackedHandles(toRelease, releaseSent);
+            ownedFuture.complete(receipt);
+        } catch (RuntimeException | Error ex) {
+            ownedFuture.completeExceptionally(ex);
+            throw ex;
+        }
+        retainOrEvictClosedReceipt(sessionId);
+        return receipt;
+    }
+
+    private TeardownReceipt releaseTrackedHandles(List<ForwardHandle> toRelease, boolean releaseSent) {
         int closedCount = 0;
         int incompleteCount = 0;
         for (ForwardHandle handle : toRelease) {
@@ -159,7 +181,7 @@ public final class OwnedForwardRegistry {
             cleanupErrorCode = DesktopErrorCode.DESKTOP_TUNNEL_CLEANUP_UNKNOWN.name();
             detail = "SSH forward teardown failed: " + incompleteCount + " forward(s) could not be confirmed closed.";
         }
-        TeardownReceipt receipt = new TeardownReceipt(
+        return new TeardownReceipt(
             status,
             releaseSent,
             false,
@@ -168,11 +190,6 @@ public final class OwnedForwardRegistry {
             cleanupErrorCode,
             detail
         );
-        synchronized (ownership.lock) {
-            ownership.receipt = receipt;
-        }
-        retainOrEvictClosedReceipt(sessionId);
-        return receipt;
     }
 
     private void retainOrEvictClosedReceipt(String sessionId) {
@@ -185,7 +202,10 @@ public final class OwnedForwardRegistry {
                     SessionForwards oldOwnership = sessions.get(oldest);
                     if (oldOwnership != null) {
                         synchronized (oldOwnership.lock) {
-                            if (oldOwnership.closed && oldOwnership.handles.isEmpty()) {
+                            if (oldOwnership.closed
+                                && oldOwnership.handles.isEmpty()
+                                && oldOwnership.teardownFuture != null
+                                && oldOwnership.teardownFuture.isDone()) {
                                 sessions.remove(oldest, oldOwnership);
                             }
                         }
@@ -226,7 +246,10 @@ public final class OwnedForwardRegistry {
         }
         boolean removed = false;
         synchronized (ownership.lock) {
-            if (ownership.closed && ownership.handles.isEmpty()) {
+            if (ownership.closed
+                && ownership.handles.isEmpty()
+                && ownership.teardownFuture != null
+                && ownership.teardownFuture.isDone()) {
                 removed = sessions.remove(sessionId, ownership);
             }
         }
