@@ -751,4 +751,57 @@ class SensitiveTextTest {
         }
         assertThat(new SensitiveText("grep $'foo\\*bar' app.log").isSensitive()).isTrue();
     }
+
+    @Test
+    @DisplayName("Named tilde parent-path traversal and sensitive wildcard option values fail closed")
+    void namedTildeTraversalAndWildcardOptionValuesFailClosed() {
+        for (String traversal : List.of(
+            "cat ~/../bob/dump.txt",
+            "cat ~alice/../bob/dump.txt",
+            "ls ~root/..",
+            "find ~root/.. -maxdepth 2",
+            "cat ~+/../secret.txt",
+            "cat ~-/../secret.txt",
+            "cat ~root/../../etc/hosts",
+            "cat ~alice/sub/../../bob/dump.txt"
+        )) {
+            assertThat(new SensitiveText(traversal).isSensitive()).as(traversal).isTrue();
+        }
+        assertThat(new SensitiveText("cat ~alice/notes.txt").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat ~alice/sub/../notes.txt").isSensitive()).isFalse();
+
+        for (String wildcardOption : List.of(
+            "id_rs?",
+            "id_ed2551?",
+            "id_ecds*",
+            "id_ds?",
+            "vault.kdb?",
+            "cert.p1?",
+            "keystore.jk?",
+            "creds.ppk*",
+            "credentials.jso?",
+            "secrets.ym?"
+        )) {
+            assertThat(SensitiveText.isSensitiveOptionValue(wildcardOption)).as(wildcardOption).isTrue();
+        }
+        assertThat(SensitiveText.isSensitiveOptionValue("*.conf")).isFalse();
+    }
+
+    @Test
+    @Timeout(5)
+    @DisplayName("Repeated ANSI-C quotes stay linear in time and heap allocation up to and beyond 100 KiB")
+    void repeatedAnsiCQuotesStayLinearTimeAndBoundedMemory() {
+        String maxCommandSized = "$''".repeat(10_922);
+        assertThat(new SensitiveText(maxCommandSized).isSensitive()).isFalse();
+
+        String hundredKb = "$''".repeat(33_333);
+        long start = System.nanoTime();
+        assertThat(new SensitiveText(hundredKb).isSensitive()).isFalse();
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(1));
+
+        String largeWithSecret = "$''".repeat(100_000) + "/etc/shadow";
+        long largeStart = System.nanoTime();
+        assertThat(new SensitiveText(largeWithSecret).isSensitive()).isTrue();
+        assertThat(Duration.ofNanos(System.nanoTime() - largeStart)).isLessThan(Duration.ofSeconds(2));
+    }
 }

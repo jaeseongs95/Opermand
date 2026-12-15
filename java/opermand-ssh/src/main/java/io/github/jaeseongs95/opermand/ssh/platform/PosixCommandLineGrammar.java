@@ -209,9 +209,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             }
             return index;
         }
-        if (arg.indexOf('e') >= 0) {
-            state.hasExplicitExpression = true;
-        }
         return scanSedShortFlags(args, index, arg, state);
     }
 
@@ -227,6 +224,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 return index;
             }
             if (flag == 'e') {
+                state.hasExplicitExpression = true;
                 if (k + 1 < arg.length()) {
                     state.inspectScript(arg.substring(k + 1));
                     return index;
@@ -1050,8 +1048,11 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
          * file mutation or hidden execution.
          */
         private void checkDangerousFlags(String headText, List<Word> words) {
-            if (words.size() <= 1) {
+            if (words.size() <= 1 || !isFlagMonitoredUtility(headText)) {
                 return;
+            }
+            if (hasDynamicArgument(words)) {
+                unsafeEffect = true;
             }
             if ("find".equals(headText)) {
                 for (int i = 1; i < words.size(); i++) {
@@ -1064,19 +1065,22 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         if (next < words.size()) {
                             Word execHead = words.get(next);
                             String execText = execHead.text();
-                            if (containsPrivilegeWrapper(execText)) {
+                            if (execHead.dynamic() || containsPrivilegeWrapper(execText)) {
                                 usesSudo = true;
                             }
                             if (!execHead.dynamic() && PROGRAM_NAME.matcher(execText).matches() && !RESERVED.contains(execText)) {
                                 names.add(execText);
                             }
+                            String execBase = basename(execText);
+                            boolean indirectLauncher = SHELLS.contains(execBase) || PREFIX_WRAPPERS.contains(execBase) || OPAQUE_WRAPPERS.contains(execBase);
                             // Also scan remaining tokens in the -exec block up to `;` or `+` (including quoted shell -c payloads) for privilege wrappers.
                             for (int j = next + 1; j < words.size(); j++) {
-                                String tok = words.get(j).text();
+                                Word argWord = words.get(j);
+                                String tok = argWord.text();
                                 if (";".equals(tok) || "+".equals(tok)) {
                                     break;
                                 }
-                                if (containsPrivilegeWrapper(tok)) {
+                                if (containsPrivilegeWrapper(tok) || (indirectLauncher && argWord.dynamic() && !"{}".equals(tok))) {
                                     usesSudo = true;
                                 }
                             }
@@ -1132,6 +1136,28 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     unsafeEffect = true;
                 }
             }
+        }
+
+        private static boolean isFlagMonitoredUtility(String headText) {
+            return "find".equals(headText)
+                || "sed".equals(headText)
+                || AWK_NAMES.contains(headText)
+                || "tar".equals(headText)
+                || "git".equals(headText)
+                || "curl".equals(headText)
+                || "wget".equals(headText)
+                || "sort".equals(headText)
+                || "uniq".equals(headText)
+                || "rsync".equals(headText);
+        }
+
+        private static boolean hasDynamicArgument(List<Word> words) {
+            for (int i = 1; i < words.size(); i++) {
+                if (words.get(i).dynamic()) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static List<String> extractArgTexts(List<Word> words) {

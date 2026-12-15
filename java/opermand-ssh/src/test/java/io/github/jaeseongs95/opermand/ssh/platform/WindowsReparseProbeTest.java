@@ -32,7 +32,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -144,13 +143,14 @@ class WindowsReparseProbeTest {
         try {
             RemoteExecutor localPowershellExecutor = (request, sink, control) -> {
                 try {
-                    Process ps = new ProcessBuilder("cmd.exe", "/c", request.command().commandLine())
-                        .redirectErrorStream(true)
-                        .start();
-                    ps.getOutputStream().write(request.command().stdin().bytes());
-                    ps.getOutputStream().close();
-                    assertThat(ps.waitFor(20, TimeUnit.SECONDS)).isTrue();
-                    return new ExecutionReport(ExecutionOutcome.exited(ps.exitValue(), List.of()), ExecutionTimeline.empty());
+                    io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
+                        io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
+                            new ProcessBuilder("cmd.exe", "/c", request.command().commandLine()),
+                            request.command().stdin().bytes(),
+                            20
+                        );
+                    assertThat(result.finished()).as("WindowsReparseProbe helper output: %s", result.output()).isTrue();
+                    return new ExecutionReport(ExecutionOutcome.exited(result.exitCode(), List.of()), ExecutionTimeline.empty());
                 } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     throw new AssertionError("Interrupted executing local WindowsReparseProbe script", e);

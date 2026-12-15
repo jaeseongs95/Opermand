@@ -14,7 +14,6 @@ import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClass;
 import io.github.jaeseongs95.opermand.domain.classify.CommandClassification;
 import io.github.jaeseongs95.opermand.domain.command.CommandLineGrammar;
-import io.github.jaeseongs95.opermand.domain.command.PolicyName;
 import io.github.jaeseongs95.opermand.domain.command.TargetRule;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -28,11 +27,7 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Locale;
 import java.util.Objects;
-import java.util.Set;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Component;
 
@@ -55,9 +50,6 @@ public final class WindowsTargetPlatform implements TargetPlatform {
     /** The two cmdlets, qualified by their module, that are read only without arguments (2.x target-platform.mjs:20-28). */
     private static final Pattern READ_ONLY = Pattern.compile("(?:Microsoft\\.PowerShell\\.Utility\\\\Get-Date|Microsoft\\.PowerShell\\.Management\\\\Get-Location)",
         Pattern.CASE_INSENSITIVE);
-    private static final Pattern NOT_A_NAME_CHARACTER = Pattern.compile("[^a-z0-9_.+-]+");
-    private static final Pattern OBFUSCATION_CHARS = Pattern.compile("[`'^\"\\u2018-\\u201e]+");
-    private static final Pattern PATH_SEPARATOR = Pattern.compile("[\\\\/]");
     /** Ends with 0 when the connection's token is the administrator's, with 1 when it is not. */
     private static final String ADMINISTRATOR_PROBE = "$p=[Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent();"
         + "exit ([int](-not $p.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)))";
@@ -104,20 +96,9 @@ public final class WindowsTargetPlatform implements TargetPlatform {
         return grammar;
     }
 
-    /** A deny hint, not a PowerShell parser (2.x {@code deniedForTarget}): a denied name is the last path segment of the name, compared in lower case with the words of the line. */
     @Override
     public boolean deniesName(TargetRule rule, CommandText command) {
-        String lower = command.value().toLowerCase(Locale.ROOT);
-        Set<String> words = new HashSet<>(List.of(NOT_A_NAME_CHARACTER.split(lower)));
-        String deobfuscated = OBFUSCATION_CHARS.matcher(lower).replaceAll("");
-        words.addAll(List.of(NOT_A_NAME_CHARACTER.split(deobfuscated)));
-        for (PolicyName denied : rule.deniedCommands().names()) {
-            String[] segments = PATH_SEPARATOR.split(denied.key().toLowerCase(Locale.ROOT));
-            if (words.contains(segments[segments.length - 1])) {
-                return true;
-            }
-        }
-        return false;
+        return rule.denies(grammar.analyze(command), command);
     }
 
     @Override

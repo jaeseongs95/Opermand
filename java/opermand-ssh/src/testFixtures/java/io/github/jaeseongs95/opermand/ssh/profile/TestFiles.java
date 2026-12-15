@@ -447,16 +447,65 @@ public final class TestFiles {
      * Creates an NTFS directory junction without administrator privileges on Windows-only tests.
      */
     public static Path createNtfsJunction(Path junction, Path target) throws IOException, InterruptedException {
-        Process process = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toAbsolutePath().toString(), target.toAbsolutePath().toString())
-            .redirectErrorStream(true)
-            .start();
-        String output = readStreamUtf8(process.getInputStream());
-        boolean finished = process.waitFor(10, TimeUnit.SECONDS);
-        if (!finished) {
-            process.destroyForcibly();
-        }
-        assertThat(finished).as("mklink /J completed within timeout: %s", output).isTrue();
-        assertThat(process.exitValue()).as("mklink /J succeeded: %s", output).isZero();
+        HelperProcessResult result = runHelperProcess(
+            new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toAbsolutePath().toString(), target.toAbsolutePath().toString()),
+            new byte[0],
+            10
+        );
+        assertThat(result.finished()).as("mklink /J completed within timeout: %s", result.output()).isTrue();
+        assertThat(result.exitCode()).as("mklink /J succeeded: %s", result.output()).isZero();
         return junction;
+    }
+
+    /** Outcome of a bounded local test helper process whose combined stdout/stderr was drained asynchronously. */
+    public record HelperProcessResult(boolean finished, int exitCode, String output) {
+    }
+
+    /**
+     * Runs a local test helper process with asynchronous combined stdout/stderr draining, bounded {@code waitFor},
+     * and guaranteed {@code destroyForcibly()} plus interrupt-flag restoration on timeout or interruption.
+     */
+    public static HelperProcessResult runHelperProcess(ProcessBuilder builder, byte[] stdinBytes, long timeoutSeconds)
+        throws IOException, InterruptedException {
+        Process process = builder.redirectErrorStream(true).start();
+        CompletableFuture<String> outputFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(process.getInputStream()));
+        try (java.io.InputStream err = process.getErrorStream()) {
+            java.util.Objects.requireNonNull(err, "process error stream");
+            try (var stdin = process.getOutputStream()) {
+                if (stdinBytes.length > 0) {
+                    stdin.write(stdinBytes);
+                    stdin.flush();
+                }
+            }
+            boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                process.waitFor(2, TimeUnit.SECONDS);
+            }
+            String output = collectHelperOutput(outputFuture, finished ? 5 : 2);
+            return new HelperProcessResult(finished, finished ? process.exitValue() : -1, output);
+        } catch (InterruptedException e) {
+            process.destroyForcibly();
+            outputFuture.cancel(true);
+            Thread.currentThread().interrupt();
+            throw e;
+        } finally {
+            if (process.isAlive()) {
+                process.destroyForcibly();
+            }
+        }
+    }
+
+    private static String collectHelperOutput(CompletableFuture<String> outputFuture, long waitSeconds) {
+        try {
+            return outputFuture.get(waitSeconds, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            outputFuture.cancel(true);
+            Thread.currentThread().interrupt();
+            return "";
+        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e) {
+            outputFuture.cancel(true);
+            return "<stream read error: " + e.getMessage() + ">";
+        }
     }
 }

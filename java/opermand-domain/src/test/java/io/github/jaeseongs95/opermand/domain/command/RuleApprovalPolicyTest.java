@@ -114,6 +114,69 @@ class RuleApprovalPolicyTest {
         assertThat(policy.decideDownload(new RuleLookup.NoRule(), false, true)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
     }
 
+    @Test
+    @DisplayName("Windows deny rules reject obfuscated cmdlets, module-qualified cmdlets, and absolute paths in both shell commands and submitted source")
+    void windowsDenyRulesBlockObfuscatedQualifiedAndAbsoluteNames() {
+        TargetRule windowsRule = RuleFixture.rule()
+            .windows()
+            .pythonSource()
+            .sudo()
+            .denied(
+                "C:\\Windows\\System32\\cmd.exe",
+                "Microsoft.PowerShell.Utility\\Invoke-Expression",
+                "Microsoft.PowerShell.Management\\Remove-Item"
+            )
+            .build();
+        RuleLookup lookup = new RuleLookup.Rule(windowsRule);
+        CommandLineAnalysis incomplete = new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO);
+
+        for (String deniedShell : List.of(
+            "powershell.exe -Command \"C:\\Windows\\System32\\cmd.exe /c whoami\"",
+            "C:/Windows/System32/cm^d.exe /c whoami",
+            "remove-item C:\\temp\\x",
+            "REMOVE-ITEM C:\\temp\\x",
+            "Re`move-I`tem C:\\temp\\x",
+            "remove\u2019-item C:\\temp\\x",
+            "in'voke-ex\"pression 'whoami'",
+            "Microsoft.PowerShell.Utility\\Invoke-Expression 'whoami'"
+        )) {
+            assertThat(command(windowsRule, deniedShell, incomplete, false))
+                .as(deniedShell)
+                .isEqualTo(DecisionReason.POLICY_DENIED);
+        }
+
+        CommandLineAnalysis pythonLauncher = complete("c:\\python312\\python.exe");
+        for (String deniedSourcePayload : List.of(
+            "C:\\Python312\\python.exe -I - [\"C:\\Windows\\System32\\cmd.exe\", \"/c\", \"whoami\"]",
+            "C:\\Python312\\python.exe -I - [\"C:/Windows/System32/cm^d.exe\"]",
+            "C:\\Python312\\python.exe -I - [\"Microsoft.PowerShell.Utility\\Invoke-Expression\"]",
+            "C:\\Python312\\python.exe -I - [\"Re`move-I`tem\"]",
+            "C:\\Python312\\python.exe -I - [\"remove\u2019-item\"]"
+        )) {
+            ApprovalSubject source = new ApprovalSubject.SubmittedSource(
+                new CommandText("C:\\Python312\\python.exe -I -"),
+                pythonLauncher,
+                deniedSourcePayload,
+                ApprovalSubject.EvidenceSize.WITHIN_LIMIT
+            );
+            assertThat(source.deniedBy(windowsRule)).as(deniedSourcePayload).isTrue();
+            assertThat(decide(lookup, source, false)).as(deniedSourcePayload).isEqualTo(DecisionReason.POLICY_DENIED);
+        }
+
+        assertThat(windowsRule.denies(complete("microsoft.powershell.utility\\get-date"), new CommandText("Microsoft.PowerShell.Utility\\Get-Date")))
+            .isFalse();
+        assertThat(SourceContract.NONE.wire()).isEqualTo("none");
+        assertThat(SourceContract.PYTHON_SOURCE_V1.wire()).isEqualTo("python-source-v1");
+        assertThat(SourceContract.fromWire("none")).contains(SourceContract.NONE);
+        assertThat(SourceContract.fromWire("python-source-v1")).contains(SourceContract.PYTHON_SOURCE_V1);
+        assertThat(SourceContract.fromWire(null)).isEmpty();
+        assertThat(SourceContract.fromWire("")).isEmpty();
+        assertThat(SourceContract.fromWire(" none ")).isEmpty();
+        assertThat(SourceContract.fromWire("NONE")).isEmpty();
+        assertThat(SourceContract.fromWire("PYTHON_SOURCE_V1")).isEmpty();
+        assertThat(SourceContract.fromWire("unknown")).isEmpty();
+    }
+
     private DecisionReason command(TargetRule rule, String text, CommandLineAnalysis analysis, boolean readOnly) {
         return decide(new RuleLookup.Rule(rule), shell(text, analysis), readOnly);
     }

@@ -179,7 +179,9 @@ class VendorRedactorRulesTest {
         String mixed = "abcdefghij" + "klmnopqrs\u00E9";
         assertThat(rule.shannonEntropy(mixed)).isCloseTo(Math.log(20) / Math.log(2), within(1e-12));
 
-        // Ten supplementary-plane emoji (20 UTF-16 code units, 1 unique code point with count 10 -> p = 10/20 = 0.5 -> 0.5 bits).
-        assertThat(rule.shannonEntropy("\uD83D\uDE00".repeat(10))).isCloseTo(0.5, within(1e-12));
+        // Ten identical supplementary-plane emoji (10 code points, 1 unique symbol -> 0.0 bits);
+        // five alternating pairs (10 code points, 2 equally frequent symbols -> 1.0 bit).
+        assertThat(rule.shannonEntropy("\uD83D\uDE00".repeat(10))).isCloseTo(0.0, within(1e-12));
+        assertThat(rule.shannonEntropy("\uD83D\uDE00\uD83D\uDE01".repeat(5))).isCloseTo(1.0, within(1e-12));
     }
 }

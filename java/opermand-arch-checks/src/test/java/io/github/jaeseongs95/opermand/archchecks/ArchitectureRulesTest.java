@@ -376,23 +376,42 @@ class ArchitectureRulesTest {
             .replaceAll("--[^\\r\\n]*", " ")
             .replaceAll("(?s)/\\*.*?\\*/", " ");
         java.util.regex.Pattern mutation = java.util.regex.Pattern.compile(
-            "(?i)\\b(?:UPDATE|DELETE(?:\\s+FROM)?|MERGE(?:\\s+INTO)?|TRUNCATE(?:\\s+TABLE)?|DROP\\s+TABLE(?:\\s+IF\\s+EXISTS)?)\\s+(?:[\\w\"`\\[\\]]+\\s*\\.\\s*)?[\"`\\[]?audit_record[\"`\\]]?\\b"
-                + "|\\bALTER\\s+TABLE\\s+(?:[\\w\"`\\[\\]]+\\s*\\.\\s*)?[\"`\\[]?audit_record[\"`\\]]?\\b(?!\\s+(?:ADD|DROP)\\s+CONSTRAINT\\b)"
+            "(?i)\\b(?:UPDATE|DELETE(?:\\s+FROM)?|MERGE(?:\\s+INTO)?|TRUNCATE(?:\\s+TABLE)?)"
+                + "\\s+(?:ONLY\\s+)?(?:[\\w\"`\\[\\]]+\\s*\\.\\s*)?[\"`\\[]?audit_record[\"`\\]]?\\b"
+                + "|\\bDROP\\s+TABLE(?:\\s+IF\\s+EXISTS)?\\s+(?:[\\w\"`\\[\\]]+\\s*\\.\\s*)?[\"`\\[]?audit_record[\"`\\]]?\\b"
+                + "|\\bALTER\\s+TABLE(?:\\s+IF\\s+EXISTS)?\\s+ONLY\\s+(?:[\\w\"`\\[\\]]+\\s*\\.\\s*)?[\"`\\[]?audit_record[\"`\\]]?\\b"
+                + "|\\bALTER\\s+TABLE(?:\\s+IF\\s+EXISTS)?\\s+(?:[\\w\"`\\[\\]]+\\s*\\.\\s*)?[\"`\\[]?audit_record[\"`\\]]?\\b"
+                + "(?!\\s+(?:ADD\\s+CONSTRAINT\\s+[\"`\\[]?ck_\\w*[\"`\\]]?\\s+CHECK\\b"
+                + "|DROP\\s+CONSTRAINT\\s+(?:IF\\s+EXISTS\\s+)?[\"`\\[]?ck_audit_record_\\w+[\"`\\]]?\\s*(?:;|$)))"
         );
         return mutation.matcher(stripped).find();
     }
 
     @Test
-    @DisplayName("hasAuditRecordMutation catches schema-qualified, quoted, comment-obfuscated, FROM-less, and DDL mutations while sparing append-only SQL")
+    @DisplayName("hasAuditRecordMutation catches schema-qualified, quoted, comment-obfuscated, FROM-less, ONLY, and DDL mutations while sparing append-only SQL")
     void s4_as_02_auditRecordMutationDetectorCatchesEvasions() {
         assertThat(hasAuditRecordMutation("DELETE audit_record WHERE id = 1")).isTrue();
+        assertThat(hasAuditRecordMutation("DELETE FROM ONLY audit_record WHERE id = '1'")).isTrue();
+        assertThat(hasAuditRecordMutation("DELETE FROM ONLY public.audit_record WHERE id = '1'")).isTrue();
+        assertThat(hasAuditRecordMutation("DELETE /* bypass */ FROM ONLY \"audit_record\" WHERE id = '1'")).isTrue();
         assertThat(hasAuditRecordMutation("UPDATE public.audit_record SET action = 'x'")).isTrue();
+        assertThat(hasAuditRecordMutation("UPDATE ONLY audit_record SET note = 'tampered'")).isTrue();
         assertThat(hasAuditRecordMutation("UPDATE \"audit_record\" SET action = 'x'")).isTrue();
         assertThat(hasAuditRecordMutation("DELETE /* bypass */ FROM audit_record")).isTrue();
         assertThat(hasAuditRecordMutation("MERGE INTO audit_record USING src ON (1=0) WHEN MATCHED THEN DELETE")).isTrue();
+        assertThat(hasAuditRecordMutation("MERGE INTO ONLY audit_record USING src ON (1=0) WHEN MATCHED THEN DELETE")).isTrue();
+        assertThat(hasAuditRecordMutation("TRUNCATE ONLY audit_record")).isTrue();
+        assertThat(hasAuditRecordMutation("TRUNCATE TABLE ONLY audit_record")).isTrue();
         assertThat(hasAuditRecordMutation("DROP TABLE IF EXISTS audit_record")).isTrue();
         assertThat(hasAuditRecordMutation("ALTER TABLE public.\"audit_record\" DROP COLUMN action")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE ONLY audit_record DROP COLUMN note")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record DISABLE TRIGGER ALL")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record DROP CONSTRAINT pk_audit_record")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record DROP CONSTRAINT IF EXISTS pk_audit_record")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record DROP CONSTRAINT ck_audit_record_action, DROP COLUMN note")).isTrue();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record RENAME TO x")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record DROP CONSTRAINT ck_audit_record_action;")).isFalse();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_audit_record_action CHECK (action IN ('a'))")).isFalse();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_x CHECK (1=1)")).isFalse();
         assertThat(hasAuditRecordMutation("INSERT INTO audit_record (id, action) VALUES (1, 'ok')")).isFalse();
         assertThat(hasAuditRecordMutation("SELECT * FROM audit_record ORDER BY id")).isFalse();

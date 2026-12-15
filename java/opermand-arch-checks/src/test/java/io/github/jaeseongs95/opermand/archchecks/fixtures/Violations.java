@@ -150,6 +150,12 @@ final class ReadsFileSeparator {
     }
 }
 
+final class ReadsFileSystemSeparator {
+    String run() {
+        return java.nio.file.FileSystems.getDefault().getSeparator();
+    }
+}
+
 final class NewsThread {
     Thread run() {
         return new Thread(() -> { });

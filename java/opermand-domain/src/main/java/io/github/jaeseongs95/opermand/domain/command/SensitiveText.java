@@ -579,13 +579,20 @@ public record SensitiveText(String value) {
     /** Strips single, double, and shell {@code $'...'} / {@code $"..."} quotes while turning backslashes into forward slashes so Windows paths stay segmented. */
     private static String stripQuotesAndNormalizeSeparators(String raw) {
         StringBuilder out = new StringBuilder(raw.length());
+        ByteArrayOutputStream ansiSegment = null;
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);
             char dollarQuote = startDollarQuote(raw, i);
             if (dollarQuote == ANSI_C_QUOTE) {
-                ByteArrayOutputStream segment = new ByteArrayOutputStream(raw.length() - i);
-                i = consumeAnsiCQuote(raw, i + 2, segment);
-                out.append(segment.toString(StandardCharsets.UTF_8).replace('\\', '/'));
+                if (ansiSegment == null) {
+                    ansiSegment = new ByteArrayOutputStream(Math.min(64, raw.length() - i));
+                } else {
+                    ansiSegment.reset();
+                }
+                i = consumeAnsiCQuote(raw, i + 2, ansiSegment);
+                if (ansiSegment.size() > 0) {
+                    out.append(ansiSegment.toString(StandardCharsets.UTF_8).replace('\\', '/'));
+                }
                 continue;
             }
             if (dollarQuote != 0) {
@@ -851,7 +858,7 @@ public record SensitiveText(String value) {
     }
 
     private static boolean canPopSegment(String segment) {
-        if ("..".equals(segment) || "~".equals(segment)) {
+        if ("..".equals(segment) || segment.startsWith("~")) {
             return false;
         }
         return !(segment.length() == 2 && Character.isLetter(segment.charAt(0)) && segment.charAt(1) == ':');
@@ -977,12 +984,29 @@ public record SensitiveText(String value) {
         return base.contains(".env")
             || base.contains(".pem")
             || base.contains(".key")
+            || base.contains(".ppk")
+            || base.contains(".p1")
+            || base.contains(".pfx")
+            || base.contains(".jks")
+            || base.contains("keystore")
+            || base.contains(".kdb")
+            || base.contains(".tok")
+            || base.contains(".enc")
             || base.contains(".mv.db")
             || base.contains("portal.mv")
             || base.contains("keyring")
             || base.contains("shadow")
             || base.contains("sudoers")
             || base.contains("ssh_host_")
+            || base.startsWith("id_rs")
+            || base.startsWith("id_ed2551")
+            || base.startsWith("id_ecds")
+            || base.startsWith("id_ds")
+            || base.contains("authorized_key")
+            || base.contains("kubeconfig")
+            || base.contains("secret")
+            || base.contains("token")
+            || base.contains("credential")
             || base.startsWith(".");
     }
 

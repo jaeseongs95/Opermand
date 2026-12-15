@@ -32,7 +32,7 @@ final class SourceRules {
             + "|\\bSystemUtils\\b"
             + "|\\bIS_OS_[A-Z0-9_]+\\b"
             + "|@(?:EnabledOnOs|DisabledOnOs)\\b"
-            + "|\\bOS\\.(?:WINDOWS|LINUX|MAC)\\b"
+            + "|\\bOS\\.(?:WINDOWS|LINUX|MAC|SOLARIS|AIX|FREEBSD|OPENBSD|OTHER)\\b"
     );
     private static final List<String> TEST_SOURCE_ROOTS = List.of(
         "src/test/java",

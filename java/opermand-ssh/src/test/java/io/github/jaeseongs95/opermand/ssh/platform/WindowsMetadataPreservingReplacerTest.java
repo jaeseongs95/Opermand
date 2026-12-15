@@ -46,7 +46,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -203,14 +202,14 @@ class WindowsMetadataPreservingReplacerTest {
     void realPowerShellReplacementPreservesNtfsMetadataAndRefusesReparsePoints(@TempDir Path tempDir) throws IOException, InterruptedException {
         RemoteExecutor localPowershellExecutor = (request, sink, control) -> {
             try {
-                Process ps = new ProcessBuilder(request.command().commandLine().split(" "))
-                    .redirectErrorStream(true)
-                    .start();
-                ps.getOutputStream().write(request.command().stdin().bytes());
-                ps.getOutputStream().close();
-                String output = new String(ps.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-                assertThat(ps.waitFor(20, TimeUnit.SECONDS)).as("PowerShell replace script output: %s", output).isTrue();
-                return new ExecutionReport(ExecutionOutcome.exited(ps.exitValue(), List.of()), ExecutionTimeline.empty());
+                io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
+                    io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
+                        new ProcessBuilder(request.command().commandLine().split(" ")),
+                        request.command().stdin().bytes(),
+                        20
+                    );
+                assertThat(result.finished()).as("PowerShell replace script output: %s", result.output()).isTrue();
+                return new ExecutionReport(ExecutionOutcome.exited(result.exitCode(), List.of()), ExecutionTimeline.empty());
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new AssertionError("Interrupted executing local WindowsMetadataPreservingReplacer script", e);
@@ -319,13 +318,15 @@ class WindowsMetadataPreservingReplacerTest {
 
     private static String runLocalPowerShell(String script) throws IOException, InterruptedException {
         String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
-        Process ps = new ProcessBuilder("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded)
-            .redirectErrorStream(true)
-            .start();
-        String output = new String(ps.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
-        assertThat(ps.waitFor(20, TimeUnit.SECONDS)).as("Local PowerShell helper output: %s", output).isTrue();
-        assertThat(ps.exitValue()).as("Local PowerShell helper exit value; output: %s", output).isZero();
-        return output;
+        io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
+            io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
+                new ProcessBuilder("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
+                new byte[0],
+                20
+            );
+        assertThat(result.finished()).as("Local PowerShell helper output: %s", result.output()).isTrue();
+        assertThat(result.exitCode()).as("Local PowerShell helper exit value; output: %s", result.output()).isZero();
+        return result.output();
     }
 
     private static String requiredLineValue(String stdout, String prefix) {

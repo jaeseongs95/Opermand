@@ -24,8 +24,12 @@ public record PosixPythonExecutable(String value) {
 
     public PosixPythonExecutable {
         Objects.requireNonNull(value, "value");
-        if (!value.startsWith("/") || !Utf8Text.isWellFormed(value) || new Utf8Text(value).byteLength() > MAX_BYTES
-            || value.chars().anyMatch(Character::isISOControl) || !hasValidSegmentsAndName(value)) {
+        if (!value.startsWith("/") || !Utf8Text.isWellFormed(value)) {
+            throw new IllegalArgumentException("Use an absolute POSIX path of a Python interpreter (python, python3, python3.12) of at most " + MAX_BYTES
+                + " UTF-8 bytes without a control character");
+        }
+        Utf8Text text = new Utf8Text(value);
+        if (text.byteLength() > MAX_BYTES || text.hasHiddenCharacters() || !hasValidSegmentsAndName(value)) {
             throw new IllegalArgumentException("Use an absolute POSIX path of a Python interpreter (python, python3, python3.12) of at most " + MAX_BYTES
                 + " UTF-8 bytes without a control character");
         }

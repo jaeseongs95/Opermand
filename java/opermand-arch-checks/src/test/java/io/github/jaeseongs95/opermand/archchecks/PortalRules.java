@@ -148,12 +148,17 @@ final class PortalRules {
                 .as("A-TIME: no class uses java.util.Date or Calendar (Principles 4.5)"));
     }
 
-    /** A-OS (bytecode half), Principles 1.1 and 1.2: no operating system judgement through File separators. The "os.name" literal is checked in the sources (SourceRules). */
+    /** A-OS (bytecode half), Principles 1.1 and 1.2: no operating system judgement through File or FileSystem separators. The "os.name" literal is checked in the sources (SourceRules). */
     static List<ArchRule> os() {
-        return List.of(ArchRuleDefinition.noClasses()
-            .should().accessFieldWhere(DescribedPredicate.<JavaFieldAccess>describe("access a java.io.File separator field",
-                a -> "java.io.File".equals(a.getTarget().getOwner().getName()) && FILE_SEPARATOR_FIELDS.contains(a.getTarget().getName())))
-            .as("A-OS: no class reads File.separator or File.pathSeparator (Principles 1.1, 1.2)"));
+        return List.of(
+            ArchRuleDefinition.noClasses()
+                .should().accessFieldWhere(DescribedPredicate.<JavaFieldAccess>describe("access a java.io.File separator field",
+                    a -> "java.io.File".equals(a.getTarget().getOwner().getName()) && FILE_SEPARATOR_FIELDS.contains(a.getTarget().getName())))
+                .as("A-OS: no class reads File.separator or File.pathSeparator (Principles 1.1, 1.2)"),
+            ArchRuleDefinition.noClasses()
+                .should().callCodeUnitWhere(call("reads FileSystem.getSeparator()",
+                    c -> "java.nio.file.FileSystem".equals(c.getTargetOwner().getName()) && "getSeparator".equals(c.getTarget().getName())))
+                .as("A-OS: no class calls FileSystem.getSeparator() (Principles 1.1, 1.2)"));
     }
 
     /** A-THREAD, Principles 2.2 category 8: threads come from the Spring TaskExecutor and the scheduler. */
@@ -177,12 +182,17 @@ final class PortalRules {
             .as("A-PROCESS: only the listed classes use ProcessBuilder or Runtime.exec (Principles 1.4, 2.2 category 6)"));
     }
 
-    /** A-NATIVE: JDK FFM ({@code java.lang.foreign..}), JNA, {@code System/Runtime.load*}, and {@code native} methods are restricted to allowlisted classes. */
+    /** A-NATIVE: JDK FFM ({@code java.lang.foreign..}), JNA, {@code Unsafe}, {@code System/Runtime.load*}, and {@code native} methods are restricted to allowlisted classes. */
     static List<ArchRule> nativeAccess(Set<String> allowedClasses) {
+        DescribedPredicate<JavaClass> unsafeTypes = DescribedPredicate.describe("sun.misc.Unsafe or jdk.internal.misc.Unsafe",
+            c -> "sun.misc.Unsafe".equals(c.getName()) || "jdk.internal.misc.Unsafe".equals(c.getName()));
         return List.of(
             ArchRuleDefinition.noClasses().that(notIn(allowedClasses))
                 .should().dependOnClassesThat().resideInAnyPackage("java.lang.foreign..", "com.sun.jna..")
                 .as("A-NATIVE: only the listed classes use java.lang.foreign or com.sun.jna"),
+            ArchRuleDefinition.noClasses().that(notIn(allowedClasses))
+                .should().dependOnClassesThat(unsafeTypes)
+                .as("A-NATIVE: only the listed classes use sun.misc.Unsafe or jdk.internal.misc.Unsafe"),
             ArchRuleDefinition.noClasses().that(notIn(allowedClasses))
                 .should().callCodeUnitWhere(call("loads a native library", c -> {
                     String owner = c.getTargetOwner().getName();
@@ -720,6 +730,9 @@ final class PortalRules {
             "io.modelcontextprotocol.server.McpStatelessServerFeatures$AsyncToolSpecification",
             "io.modelcontextprotocol.server.McpStatelessServerFeatures$AsyncToolSpecification$Builder"
         );
+        String springAiToolAnnotation = "org.springframework.ai.tool.annotation.Tool";
+        DescribedPredicate<JavaClass> mcpToolUtilsType = DescribedPredicate.describe("org.springframework.ai.mcp.McpToolUtils",
+            c -> "org.springframework.ai.mcp.McpToolUtils".equals(c.getName()));
         return List.of(
             ArchRuleDefinition.classes()
                 .that().implement(mcpToolInterface)
@@ -740,7 +753,16 @@ final class PortalRules {
                         || c.getTarget().resolveMember().map(m -> m.getModifiers().contains(JavaModifier.STATIC)).orElse(false);
                 }))
                 .allowEmptyShould(true)
-                .as("A-MCP-TOOL: only PublicToolDefinitions and UiToolDefinitions construct or build MCP tool specifications"));
+                .as("A-MCP-TOOL: only PublicToolDefinitions and UiToolDefinitions construct or build MCP tool specifications"),
+            ArchRuleDefinition.noMethods()
+                .should().beAnnotatedWith(springAiToolAnnotation)
+                .allowEmptyShould(true)
+                .as("A-MCP-TOOL: no method is annotated with Spring AI @Tool outside governed tool definitions"),
+            ArchRuleDefinition.noClasses()
+                .that(notIn(specRegistrars))
+                .should().dependOnClassesThat(mcpToolUtilsType)
+                .allowEmptyShould(true)
+                .as("A-MCP-TOOL: only PublicToolDefinitions and UiToolDefinitions may reference org.springframework.ai.mcp.McpToolUtils"));
     }
 
     /**

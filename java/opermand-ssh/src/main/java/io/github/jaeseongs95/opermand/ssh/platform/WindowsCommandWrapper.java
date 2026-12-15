@@ -4,7 +4,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.springframework.stereotype.Component;
@@ -57,13 +56,13 @@ public final class WindowsCommandWrapper {
     private static final String GET_DATE = UTILITY_MODULE + "\\Get-Date";
     private static final String GET_LOCATION = MANAGEMENT_MODULE + "\\Get-Location";
 
-    /** A white space of the JavaScript sense, the one the 2.x expressions used. */
-    private static final String SPACE = "[\\t\\n\\x0B\\f\\r \\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]";
     private static final String CLIXML_MARK = "#< CLIXML";
-    private static final Pattern CLIXML_BLOCK = Pattern.compile("#< CLIXML\\r?\\n(<Objs\\b[^>]*>[\\s\\S]*?</Objs>)");
-    private static final Pattern PROGRESS_OBJECT = Pattern.compile("<Obj\\b(?=[^>]*\\bS=[\"']progress[\"'])[^>]*>[\\s\\S]*?</Obj>");
-    private static final Pattern PROGRESS_STRING = Pattern.compile("<S\\b(?=[^>]*\\bS=[\"']progress[\"'])[^>]*>[\\s\\S]*?</S>");
-    private static final Pattern EMPTY_OBJECTS = Pattern.compile("<Objs\\b[^>]*>" + SPACE + "*</Objs>");
+    private static final String OBJS_OPEN = "<Objs";
+    private static final String OBJS_CLOSE = "</Objs>";
+    private static final String OBJ_OPEN = "<Obj";
+    private static final String OBJ_CLOSE = "</Obj>";
+    private static final String STRING_OPEN = "<S";
+    private static final String STRING_CLOSE = "</S>";
 
     private final RemoteScripts scripts;
     /** The digest of the command bytes is part of the receiver. The constructor the callers use takes the scripts only, so the SHA-256 of the domain is used directly. */
@@ -188,14 +187,156 @@ public final class WindowsCommandWrapper {
      */
     public String presentStderr(String stderr) {
         Objects.requireNonNull(stderr, "stderr");
-        if (!stderr.contains(CLIXML_MARK)) {
+        int firstMark = stderr.indexOf(CLIXML_MARK);
+        if (firstMark < 0) {
             return stderr;
         }
-        return CLIXML_BLOCK.matcher(stderr).replaceAll(block -> {
-            String withoutProgress = PROGRESS_STRING.matcher(PROGRESS_OBJECT.matcher(block.group(1)).replaceAll("")).replaceAll("");
-            String shown = EMPTY_OBJECTS.matcher(withoutProgress).matches() ? "" : CLIXML_MARK + "\n" + withoutProgress;
-            return Matcher.quoteReplacement(shown);
-        });
+        int len = stderr.length();
+        StringBuilder out = null;
+        int copyStart = 0;
+        int pos = firstMark;
+        while (pos < len) {
+            int mark = stderr.indexOf(CLIXML_MARK, pos);
+            if (mark < 0) {
+                break;
+            }
+            int afterMark = mark + CLIXML_MARK.length();
+            int objsStart;
+            if (afterMark < len && stderr.charAt(afterMark) == '\n') {
+                objsStart = afterMark + 1;
+            } else if (afterMark + 1 < len && stderr.charAt(afterMark) == '\r' && stderr.charAt(afterMark + 1) == '\n') {
+                objsStart = afterMark + 2;
+            } else {
+                pos = afterMark;
+                continue;
+            }
+            if (!startsWithTagWord(stderr, objsStart, OBJS_OPEN)) {
+                pos = afterMark;
+                continue;
+            }
+            int openEnd = stderr.indexOf('>', objsStart + OBJS_OPEN.length());
+            if (openEnd < 0) {
+                break;
+            }
+            int closeIdx = stderr.indexOf(OBJS_CLOSE, openEnd + 1);
+            if (closeIdx < 0) {
+                break;
+            }
+            int blockEnd = closeIdx + OBJS_CLOSE.length();
+            if (out == null) {
+                out = new StringBuilder(len);
+            }
+            out.append(stderr, copyStart, mark);
+            String block = stderr.substring(objsStart, blockEnd);
+            String withoutProgress = stripProgressElements(stripProgressElements(block, OBJ_OPEN, OBJ_CLOSE), STRING_OPEN, STRING_CLOSE);
+            if (!isEmptyObjects(withoutProgress)) {
+                out.append(CLIXML_MARK).append('\n').append(withoutProgress);
+            }
+            copyStart = blockEnd;
+            pos = blockEnd;
+        }
+        if (out == null) {
+            return stderr;
+        }
+        return out.append(stderr, copyStart, len).toString();
+    }
+
+    private static String stripProgressElements(String xml, String openTag, String closeTag) {
+        int len = xml.length();
+        int pos = 0;
+        int copyStart = 0;
+        StringBuilder out = null;
+        while (pos < len) {
+            int openIdx = xml.indexOf(openTag, pos);
+            if (openIdx < 0) {
+                break;
+            }
+            int afterTag = openIdx + openTag.length();
+            if (afterTag < len && isWordChar(xml.charAt(afterTag))) {
+                pos = afterTag;
+                continue;
+            }
+            int openEnd = xml.indexOf('>', afterTag);
+            if (openEnd < 0) {
+                break;
+            }
+            if (!hasProgressStreamAttr(xml, afterTag, openEnd)) {
+                pos = openEnd + 1;
+                continue;
+            }
+            int closeIdx = xml.indexOf(closeTag, openEnd + 1);
+            if (closeIdx < 0) {
+                break;
+            }
+            if (out == null) {
+                out = new StringBuilder(len);
+            }
+            out.append(xml, copyStart, openIdx);
+            copyStart = closeIdx + closeTag.length();
+            pos = copyStart;
+        }
+        if (out == null) {
+            return xml;
+        }
+        return out.append(xml, copyStart, len).toString();
+    }
+
+    private static boolean startsWithTagWord(String text, int offset, String tagPrefix) {
+        if (!text.startsWith(tagPrefix, offset)) {
+            return false;
+        }
+        int after = offset + tagPrefix.length();
+        return after >= text.length() || !isWordChar(text.charAt(after));
+    }
+
+    private static boolean hasProgressStreamAttr(String xml, int start, int end) {
+        // Matches \bS=["']progress["'] within the opening tag's attribute slice [start, end).
+        int limit = end - 12;
+        for (int i = start; i <= limit; i++) {
+            if (xml.charAt(i) == 'S'
+                && i > start
+                && !isWordChar(xml.charAt(i - 1))
+                && xml.charAt(i + 1) == '='
+                && isQuote(xml.charAt(i + 2))
+                && xml.regionMatches(i + 3, "progress", 0, 8)
+                && isQuote(xml.charAt(i + 11))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isEmptyObjects(String xml) {
+        if (!startsWithTagWord(xml, 0, OBJS_OPEN) || !xml.endsWith(OBJS_CLOSE)) {
+            return false;
+        }
+        int openEnd = xml.indexOf('>', OBJS_OPEN.length());
+        int closeStart = xml.length() - OBJS_CLOSE.length();
+        if (openEnd < 0 || openEnd >= closeStart) {
+            return false;
+        }
+        for (int i = openEnd + 1; i < closeStart; i++) {
+            if (!isJsWhitespace(xml.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isWordChar(char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_';
+    }
+
+    private static boolean isQuote(char c) {
+        return c == '"' || c == '\'';
+    }
+
+    private static boolean isJsWhitespace(char c) {
+        return c == '\t' || c == '\n' || c == 0x0B || c == '\f' || c == '\r' || c == ' '
+            || c == '\u00a0' || c == '\u1680'
+            || (c >= '\u2000' && c <= '\u200a')
+            || c == '\u2028' || c == '\u2029' || c == '\u202f' || c == '\u205f'
+            || c == '\u3000' || c == '\ufeff';
     }
 
     /** The lines that move into the directory; empty for the directory the login gives. The path goes in as base64 data, so no character of it can become code. */

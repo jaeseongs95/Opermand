@@ -124,7 +124,7 @@ class RuleFixturesTest {
 
     @Test
     void a_os() {
-        assertFlags(PortalRules.os(), "ReadsFileSeparator");
+        assertFlags(PortalRules.os(), "ReadsFileSeparator", "ReadsFileSystemSeparator");
     }
 
     @Test
@@ -361,9 +361,10 @@ class RuleFixturesTest {
         Files.createDirectories(testSource);
         Files.writeString(testSource.resolve("TestOsSniff.java"), "package p;\nclass TestOsSniff { String a = \"os.arch\"; }\n");
         Files.writeString(testSource.resolve("TestEnabledOnOs.java"), "package p;\n@EnabledOnOs(OS.WINDOWS)\nclass TestEnabledOnOs { }\n");
+        Files.writeString(testSource.resolve("TestOtherOsEnum.java"), "package p;\nclass TestOtherOsEnum { Object o = OS.FREEBSD; }\n");
         Files.writeString(testSource.resolve("TestCleanFsUtils.java"), "package p;\nimport org.springframework.util.FileSystemUtils;\nclass TestCleanFsUtils { }\n");
         assertThat(sources.scanSources(directory.resolve("opermand-x"))).extracting(SourceRules.Violation::rule)
-            .containsExactlyInAnyOrder("A-OS", "A-OS", "A-OS", "A-LOMBOK", "A-SWALLOWED-CATCH", "A-SWALLOWED-CATCH");
+            .containsExactlyInAnyOrder("A-OS", "A-OS", "A-OS", "A-OS", "A-LOMBOK", "A-SWALLOWED-CATCH", "A-SWALLOWED-CATCH");
     }
 
     @Test
@@ -402,6 +403,64 @@ class RuleFixturesTest {
         boolean flaggedAllowlisted = PortalRules.nativeAccess(Set.of(syntheticClassName)).stream()
             .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(syntheticClasses).hasViolation());
         assertThat(flaggedAllowlisted).isFalse();
+
+        // Synthesize bytecode referencing sun.misc.Unsafe and jdk.internal.misc.Unsafe without compiler warnings.
+        for (String unsafeOwner : List.of("sun.misc.Unsafe", "jdk.internal.misc.Unsafe")) {
+            String holderName = "io.github.jaeseongs95.opermand.archchecks.fixtures.Synthetic" + unsafeOwner.replace('.', '_');
+            byte[] unsafeBytes = java.lang.classfile.ClassFile.of().build(
+                java.lang.constant.ClassDesc.of(holderName),
+                cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_FINAL)
+                    .withField("ref", java.lang.constant.ClassDesc.of(unsafeOwner), java.lang.classfile.ClassFile.ACC_PRIVATE)
+            );
+            Path unsafeClass = tempDir.resolve(holderName.substring(holderName.lastIndexOf('.') + 1) + ".class");
+            Files.write(unsafeClass, unsafeBytes);
+            JavaClasses importedUnsafe = new ClassFileImporter().importPath(unsafeClass);
+            assertThat(PortalRules.nativeAccess(Set.of()).stream()
+                .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(importedUnsafe).hasViolation()))
+                .as("unlisted %s reference must be flagged", unsafeOwner)
+                .isTrue();
+            assertThat(PortalRules.nativeAccess(Set.of(holderName)).stream()
+                .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(importedUnsafe).hasViolation()))
+                .as("allowlisted %s reference must be spared", unsafeOwner)
+                .isFalse();
+        }
+    }
+
+    @Test
+    @DisplayName("A-MCP-TOOL catches Spring AI @Tool annotations and McpToolUtils usage outside governed tool definitions")
+    void a_mcpTool_flagsSpringAiToolAnnotationAndMcpToolUtils(@TempDir Path tempDir) throws IOException {
+        String annotatedName = "io.github.jaeseongs95.opermand.archchecks.fixtures.s3.web.mcp.SyntheticSpringAiTool";
+        byte[] annotatedBytes = java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(annotatedName),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_FINAL)
+                .withMethod(
+                    "bypass",
+                    java.lang.constant.MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_void),
+                    java.lang.classfile.ClassFile.ACC_PUBLIC,
+                    mb -> mb.with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                        java.lang.classfile.Annotation.of(java.lang.constant.ClassDesc.of("org.springframework.ai.tool.annotation.Tool"))
+                    )).withCode(java.lang.classfile.CodeBuilder::return_)
+                )
+        );
+        Path annotatedClass = tempDir.resolve("SyntheticSpringAiTool.class");
+        Files.write(annotatedClass, annotatedBytes);
+        JavaClasses importedAnnotated = new ClassFileImporter().importPath(annotatedClass);
+        assertThat(PortalRules.mcpTools(S3_TABLE).stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(importedAnnotated).hasViolation()))
+            .isTrue();
+
+        String utilsCallerName = "io.github.jaeseongs95.opermand.archchecks.fixtures.s3.web.mcp.SyntheticMcpToolUtilsCaller";
+        byte[] utilsCallerBytes = java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(utilsCallerName),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_FINAL)
+                .withField("utils", java.lang.constant.ClassDesc.of("org.springframework.ai.mcp.McpToolUtils"), java.lang.classfile.ClassFile.ACC_PRIVATE)
+        );
+        Path utilsCallerClass = tempDir.resolve("SyntheticMcpToolUtilsCaller.class");
+        Files.write(utilsCallerClass, utilsCallerBytes);
+        JavaClasses importedUtilsCaller = new ClassFileImporter().importPath(utilsCallerClass);
+        assertThat(PortalRules.mcpTools(S3_TABLE).stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(importedUtilsCaller).hasViolation()))
+            .isTrue();
     }
 
     private void assertFlags(List<ArchRule> rules, String... expected) {

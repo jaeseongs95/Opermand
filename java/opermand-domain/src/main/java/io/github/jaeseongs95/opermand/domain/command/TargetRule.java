@@ -29,6 +29,7 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
     private static final Pattern NOT_A_NAME_CHARACTER = Pattern.compile("[^A-Za-z0-9_.+-]+");
     private static final Pattern POSIX_OBFUSCATION = Pattern.compile("['\"\\\\]+");
     private static final Pattern WINDOWS_OBFUSCATION = Pattern.compile("[`'^\"\\u2018-\\u201e]+");
+    private static final Pattern PATH_SEPARATOR = Pattern.compile("[\\\\/]");
 
     public TargetRule {
         Objects.requireNonNull(targetId, "targetId");
@@ -72,10 +73,29 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
         if (deniedCommands.isEmpty()) {
             return false;
         }
-        Set<String> words = new HashSet<>(List.of(NOT_A_NAME_CHARACTER.split(text)));
-        String stripped = os == TargetOs.WINDOWS
-            ? WINDOWS_OBFUSCATION.matcher(text.toLowerCase(Locale.ROOT)).replaceAll("")
-            : POSIX_OBFUSCATION.matcher(text).replaceAll("");
+        Set<String> words = new HashSet<>();
+        if (os == TargetOs.WINDOWS) {
+            String lower = text.toLowerCase(Locale.ROOT);
+            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(lower)));
+            String stripped = WINDOWS_OBFUSCATION.matcher(lower).replaceAll("");
+            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(stripped)));
+            for (String analyzed : analysis.names()) {
+                words.add(analyzed.toLowerCase(Locale.ROOT));
+            }
+            for (String key : deniedCommands.keys()) {
+                String lowerKey = key.toLowerCase(Locale.ROOT);
+                if (words.contains(lowerKey)) {
+                    return true;
+                }
+                String[] segments = PATH_SEPARATOR.split(lowerKey);
+                if (words.contains(segments[segments.length - 1])) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        words.addAll(List.of(NOT_A_NAME_CHARACTER.split(text)));
+        String stripped = POSIX_OBFUSCATION.matcher(text).replaceAll("");
         words.addAll(List.of(NOT_A_NAME_CHARACTER.split(stripped)));
         words.addAll(analysis.names());
         return deniedCommands.keys().stream().anyMatch(words::contains);

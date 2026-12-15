@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HexFormat;
@@ -19,6 +20,7 @@ import java.util.zip.GZIPInputStream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import io.github.jaeseongs95.opermand.app.remote.CommandKind;
 import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
@@ -100,6 +102,36 @@ class WindowsCommandWrapperTest {
         assertThat(wrapper.presentStderr("before\n" + CLIXML_PROGRESS + "after")).isEqualTo("before\nafter");
         String progressString = "#< CLIXML\r\n<Objs Version=\"1.1.0.1\"><S S='progress'>noise</S><S S=\"Error\">kept</S></Objs>";
         assertThat(wrapper.presentStderr(progressString)).isEqualTo("#< CLIXML\n<Objs Version=\"1.1.0.1\"><S S=\"Error\">kept</S></Objs>");
+        String prefixedNotObjs = "#< CLIXML\nplain\n" + CLIXML_PROGRESS + "tail";
+        assertThat(wrapper.presentStderr(prefixedNotObjs)).isEqualTo("#< CLIXML\nplain\ntail");
+    }
+
+    @Test
+    @Timeout(5)
+    @DisplayName("presentStderr handles large unclosed CLIXML progress and block payloads in linear time")
+    void presentStderrHandlesLargeUnclosedClixmlInLinearTime() {
+        List<String> adversarialPayloads = List.of(
+            "#< CLIXML\n<Objs>" + "<S S=\"progress\">".repeat(8_192) + "</Objs>",
+            "#< CLIXML\n<Objs>" + "<S S=\"progress\">".repeat(65_536) + "</Objs>",
+            "#< CLIXML\n<Objs>" + "<Obj S=\"progress\">".repeat(8_192) + "</Objs>",
+            "#< CLIXML\n<Objs>" + "<Obj S=\"progress\">".repeat(58_000) + "</Objs>",
+            "#< CLIXML\n<Objs>".repeat(8_192),
+            "#< CLIXML\n<Objs>".repeat(65_536),
+            "#< CLIXML\n<Objs>" + "<S ".repeat(65_536) + ">x</S></Objs>"
+        );
+        for (String payload : adversarialPayloads) {
+            long start = System.nanoTime();
+            String result = wrapper.presentStderr(payload);
+            Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+            assertThat(result).isEqualTo(payload);
+            assertThat(elapsed).as("elapsed for payload length %d", payload.length()).isLessThan(Duration.ofMillis(500));
+        }
+
+        // Many valid closed progress elements inside a large block also strip in linear time.
+        String closedMany = "#< CLIXML\n<Objs>" + "<S S=\"progress\">x</S>".repeat(20_000) + "<S S=\"Error\">kept</S></Objs>";
+        long start = System.nanoTime();
+        assertThat(wrapper.presentStderr(closedMany)).isEqualTo("#< CLIXML\n<Objs><S S=\"Error\">kept</S></Objs>");
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(500));
     }
 
     //

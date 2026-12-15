@@ -226,5 +226,48 @@ class TargetTest {
         assertThat(mapper.writeValueAsString(Toggle.OFF)).isEqualTo("false");
         assertThat(mapper.writeValueAsString(CommandShell.POSIX)).isEqualTo("\"posix\"");
         assertThat(mapper.writeValueAsString(CommandShell.WINDOWS_POWERSHELL_5_1)).isEqualTo("\"windows-powershell-5.1\"");
+        assertThat(AuthMethod.AGENT.wire()).isEqualTo("agent");
+        assertThat(AuthMethod.KEY.wire()).isEqualTo("key");
+        assertThat(AuthMethod.PASSWORD.wire()).isEqualTo("password");
+        assertThat(AuthMethod.KEYCHAIN.wire()).isEqualTo("keychain");
+        assertThat(AuthMethod.fromWire("agent")).contains(AuthMethod.AGENT);
+        assertThat(AuthMethod.fromWire("key")).contains(AuthMethod.KEY);
+        assertThat(AuthMethod.fromWire("password")).contains(AuthMethod.PASSWORD);
+        assertThat(AuthMethod.fromWire("keychain")).contains(AuthMethod.KEYCHAIN);
+        assertThat(AuthMethod.fromWire(null)).isEmpty();
+        assertThat(AuthMethod.fromWire("")).isEmpty();
+        assertThat(AuthMethod.fromWire("KEY")).isEmpty();
+        assertThat(AuthMethod.fromWire(" key ")).isEmpty();
+        assertThat(AuthMethod.fromWire("token")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("PosixPythonExecutable and TargetDisplayName reject hidden Unicode format, BiDi, and invisible filler characters")
+    void posixPythonExecutableAndDisplayNameRejectHiddenUnicode() {
+        for (String badPath : List.of(
+            "/usr/bin/\u202E/python3",
+            "/usr/bin/\u200B/python3",
+            "/usr/bin/\u3164/python3",
+            "/usr/bin/\u034F/python3",
+            "/usr/bin/\u115F/python3",
+            "/usr/bin/\uFFA0/python3"
+        )) {
+            assertThatThrownBy(() -> new PosixPythonExecutable(badPath))
+                .as(badPath)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        for (String badDisplayName : List.of(
+            "Prod\u034FServer",
+            "Prod\u115FServer",
+            "Prod\u1160Server",
+            "Prod\u3164Server",
+            "Prod\uFFA0Server",
+            "Prod\u202EServer",
+            "Prod\u200BServer"
+        )) {
+            assertThatThrownBy(() -> TargetDisplayName.of(badDisplayName))
+                .as(badDisplayName)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 }

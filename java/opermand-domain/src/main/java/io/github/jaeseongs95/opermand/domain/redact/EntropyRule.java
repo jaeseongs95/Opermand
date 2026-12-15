@@ -81,14 +81,16 @@ final class EntropyRule implements RedactionRule {
     private static double shannonEntropyUnicode(String text) {
         Map<Integer, Integer> frequencies = new LinkedHashMap<>();
         int len = text.length();
+        int codePointCount = 0;
         for (int i = 0; i < len; ) {
             int cp = text.codePointAt(i);
             frequencies.merge(cp, 1, Integer::sum);
+            codePointCount++;
             i += Character.charCount(cp);
         }
         double entropy = 0;
         for (int count : frequencies.values()) {
-            double p = (double) count / len;
+            double p = (double) count / codePointCount;
             entropy -= p * Math.log(p) * INV_LN_2;
         }
         return entropy;
