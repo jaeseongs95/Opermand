@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.server.keychain;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -214,7 +213,7 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
     }
 
     static BoundedOutput readBoundedOutput(InputStream in) throws IOException {
-        WipeableByteArrayOutputStream out = new WipeableByteArrayOutputStream();
+        WipeableByteBuffer out = new WipeableByteBuffer();
         byte[] buf = new byte[4096];
         boolean truncated = false;
         try {
@@ -235,22 +234,66 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
                 }
                 // Keep draining beyond MAX_STDOUT_BYTES until EOF so the child process cannot block on a full pipe.
             }
-            byte[] captured = out.toByteArray();
-            try {
-                return new BoundedOutput(new String(captured, StandardCharsets.UTF_8), truncated);
-            } finally {
-                Arrays.fill(captured, (byte) 0);
-            }
+            return new BoundedOutput(out.toUtf8String(), truncated);
         } finally {
             out.wipe();
             Arrays.fill(buf, (byte) 0);
         }
     }
 
-    private static final class WipeableByteArrayOutputStream extends ByteArrayOutputStream {
+    static final class WipeableByteBuffer {
+        static final int DEFAULT_INITIAL_CAPACITY = 4096;
+
+        private byte[] buf;
+        private int count;
+
+        WipeableByteBuffer() {
+            this(DEFAULT_INITIAL_CAPACITY);
+        }
+
+        WipeableByteBuffer(int initialCapacity) {
+            if (initialCapacity <= 0) {
+                throw new IllegalArgumentException("initialCapacity must be positive");
+            }
+            this.buf = new byte[initialCapacity];
+        }
+
+        int size() {
+            return count;
+        }
+
+        byte[] backingArray() {
+            return buf;
+        }
+
+        void write(byte[] src, int off, int len) {
+            if (len <= 0) {
+                return;
+            }
+            ensureCapacity(count + len);
+            System.arraycopy(src, off, buf, count, len);
+            count += len;
+        }
+
+        String toUtf8String() {
+            return new String(buf, 0, count, StandardCharsets.UTF_8);
+        }
+
         void wipe() {
             Arrays.fill(buf, (byte) 0);
             count = 0;
+        }
+
+        private void ensureCapacity(int minCapacity) {
+            if (minCapacity <= buf.length) {
+                return;
+            }
+            int newCapacity = Math.max(minCapacity, buf.length * 2);
+            byte[] oldBuf = buf;
+            byte[] nextBuf = new byte[newCapacity];
+            System.arraycopy(oldBuf, 0, nextBuf, 0, count);
+            buf = nextBuf;
+            Arrays.fill(oldBuf, (byte) 0);
         }
     }
 

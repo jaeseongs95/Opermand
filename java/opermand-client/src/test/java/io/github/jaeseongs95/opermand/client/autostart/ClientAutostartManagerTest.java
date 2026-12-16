@@ -168,7 +168,11 @@ class ClientAutostartManagerTest {
         assertThat(winCmd).contains("\"dir with space\\\\\"");
 
         String unit = manager.renderSystemdUserUnit(cfg);
-        assertThat(unit).contains("arg$$val\\;semi\\'q\\\\tail%%1");
+        assertThat(unit).contains("\"arg$$val;semi\\'q\\\\tail%%1\"");
+        assertThat(unit).doesNotContain("\\;");
+        // Standalone semicolon argument is double-quoted with literal ';' (no backslash prefix)
+        AutostartConfig semiCfg = new AutostartConfig("opermand-watch", exe, List.of("foo;bar"), tempDir.toAbsolutePath(), workDir);
+        assertThat(manager.renderSystemdUserUnit(semiCfg)).contains("\"foo;bar\"").doesNotContain("\\;");
         // WorkingDirectory must NOT be double-quoted and must only escape % -> %%
         assertThat(unit).contains("WorkingDirectory=" + workDir + "\n");
         assertThat(unit).doesNotContain("WorkingDirectory=\"");

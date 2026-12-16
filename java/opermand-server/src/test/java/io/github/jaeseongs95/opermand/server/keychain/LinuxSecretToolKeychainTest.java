@@ -202,6 +202,48 @@ class LinuxSecretToolKeychainTest {
         assertThat(env.get("DBUS_SESSION_BUS_ADDRESS")).isEqualTo("unix:path=/run/user/1000/bus");
     }
 
+    @Test
+    @DisplayName("WipeableByteBuffer starts with 4 KiB capacity, zeroes prior arrays on resize, and zeroes active array on wipe")
+    void wipeableByteBufferZeroesOldBufferOnResizeAndActiveBufferOnWipe() {
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new LinuxSecretToolKeychain.WipeableByteBuffer(0))
+            .isInstanceOf(IllegalArgumentException.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new LinuxSecretToolKeychain.WipeableByteBuffer(-1))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        // Default buffer starts at 4096 bytes so typical tokens never reallocate
+        LinuxSecretToolKeychain.WipeableByteBuffer defaultBuf = new LinuxSecretToolKeychain.WipeableByteBuffer();
+        byte[] initialDefaultBacking = defaultBuf.backingArray();
+        assertThat(initialDefaultBacking).hasSize(LinuxSecretToolKeychain.WipeableByteBuffer.DEFAULT_INITIAL_CAPACITY);
+        byte[] typicalToken = "opermand-secret-bearer-token-longer-than-32-bytes-0123456789".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        defaultBuf.write(typicalToken, 0, typicalToken.length);
+        assertThat(defaultBuf.backingArray()).isSameAs(initialDefaultBacking);
+        assertThat(defaultBuf.toUtf8String()).isEqualTo(new String(typicalToken, java.nio.charset.StandardCharsets.UTF_8));
+        defaultBuf.wipe();
+        assertThat(initialDefaultBacking).containsOnly((byte) 0);
+        assertThat(defaultBuf.size()).isZero();
+
+        // Resizing past initial capacity explicitly zeroes the old backing array before releasing it
+        LinuxSecretToolKeychain.WipeableByteBuffer smallBuf = new LinuxSecretToolKeychain.WipeableByteBuffer(16);
+        byte[] firstBacking = smallBuf.backingArray();
+        byte[] firstChunk = "0123456789abcdef".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        smallBuf.write(firstChunk, 0, 0);
+        assertThat(smallBuf.size()).isZero();
+        smallBuf.write(firstChunk, 0, firstChunk.length);
+        assertThat(smallBuf.backingArray()).isSameAs(firstBacking);
+
+        byte[] secondChunk = "-extended-secret-payload-beyond-initial-capacity".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        smallBuf.write(secondChunk, 0, secondChunk.length);
+        byte[] grownBacking = smallBuf.backingArray();
+        assertThat(grownBacking).isNotSameAs(firstBacking);
+        assertThat(firstBacking).containsOnly((byte) 0);
+        assertThat(smallBuf.toUtf8String()).isEqualTo("0123456789abcdef-extended-secret-payload-beyond-initial-capacity");
+        assertThat(smallBuf.size()).isEqualTo(firstChunk.length + secondChunk.length);
+
+        smallBuf.wipe();
+        assertThat(grownBacking).containsOnly((byte) 0);
+        assertThat(smallBuf.size()).isZero();
+    }
+
     public static final class EchoDbusMain {
         public static void main(String[] args) {
             System.out.println(System.getenv("DBUS_SESSION_BUS_ADDRESS"));

@@ -108,6 +108,39 @@ class WatchRouteConfigTest {
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Invalid tokenEnv");
 
+        // Rejects forbidden host, secret, injection, OS base, and control-char tokenEnv in both JSON load and Route constructor
+        for (String forbiddenEnv : List.of(
+            "ANTIGRAVITY_CSRF_TOKEN", "HOME", "USER", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+            "BRIDGE_UI_TICKET_KEY", "BRIDGE_OIDC_CLIENT_SECRET", "CLASSPATH", "OPENSSL_CONF",
+            "SHELLOPTS", "GLIBC_TUNABLES", "GCONV_PATH", "PS4", "NODE_PATH", "DOTNET_STARTUP_HOOKS",
+            "MY_TOK\n", "MY_TOK\0"
+        )) {
+            Path badRouteFile = tempDir.resolve("forbidden-" + Integer.toHexString(forbiddenEnv.hashCode()) + ".json");
+            String escaped = forbiddenEnv.replace("\n", "\\n").replace("\0", "\\u0000");
+            Files.writeString(badRouteFile,
+                "{\"version\":1,\"routes\":[{\"name\":\"prod\",\"origin\":\"https://approve.example.test\",\"tokenEnv\":\"" + escaped + "\"}]}",
+                StandardCharsets.UTF_8);
+            assertThatThrownBy(() -> WatchRouteConfig.load(badRouteFile, JSON))
+                .as("WatchRouteConfig.load(%s)", forbiddenEnv)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid tokenEnv");
+            assertThatThrownBy(() -> new WatchRouteConfig.Route(
+                "prod", "https://approve.example.test", null, forbiddenEnv, null, List.of(), List.of()
+            ))
+                .as("new Route(%s)", forbiddenEnv)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid tokenEnv");
+        }
+        // Blank tokenEnv is treated as absent while padded valid tokenEnv is trimmed on Route construction
+        WatchRouteConfig.Route blankEnvRoute = new WatchRouteConfig.Route(
+            "blank", "https://approve.example.test", null, "   ", null, List.of(), List.of()
+        );
+        assertThat(blankEnvRoute.tokenEnv()).isEqualTo("   ");
+        WatchRouteConfig.Route trimmedEnvRoute = new WatchRouteConfig.Route(
+            "trimmed", "https://approve.example.test", null, " OPERMAND_CUSTOM_TOKEN ", null, List.of(), List.of()
+        );
+        assertThat(trimmedEnvRoute.tokenEnv()).isEqualTo("OPERMAND_CUSTOM_TOKEN");
+
         // ClientCommand doctor & PostToolUse route selection
         Path fakeJar = tempDir.resolve("opermand-client.jar");
         Files.writeString(fakeJar, "jar", StandardCharsets.UTF_8);

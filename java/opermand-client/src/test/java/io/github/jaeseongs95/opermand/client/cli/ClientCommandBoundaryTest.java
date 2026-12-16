@@ -1081,25 +1081,69 @@ class ClientCommandBoundaryTest {
         assertThat(capturedEnvSets.get(1)).contains("MY_CUSTOM_AUTH_TOKEN").doesNotContain(" MY_CUSTOM_AUTH_TOKEN ");
 
         // Direct buildPreservedDaemonEnvKeys validation: trims valid custom keys, ignores null/blank/unsafe/forbidden keys
+        List<String> forbiddenTokenEnvs = List.of(
+            "LD_PRELOAD",
+            "JAVA_TOOL_OPTIONS",
+            "BRIDGE_ADMIN_TOKEN",
+            "BRIDGE_UI_TICKET_KEY",
+            "BRIDGE_OIDC_CLIENT_SECRET",
+            "ANTIGRAVITY_CSRF_TOKEN",
+            "CLASSPATH",
+            "OPENSSL_CONF",
+            "SHELLOPTS",
+            "GLIBC_TUNABLES",
+            "GCONV_PATH",
+            "PS4",
+            "NODE_PATH",
+            "DOTNET_STARTUP_HOOKS",
+            "PATH",
+            "HOME",
+            "USER",
+            "USERPROFILE",
+            "SYSTEMROOT",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "BRIDGE_ORIGIN",
+            "CF_ACCESS_CLIENT_ID",
+            "CF_ACCESS_CLIENT_SECRET"
+        );
         List<String> mixedExtra = new ArrayList<>();
         mixedExtra.add(null);
         mixedExtra.add("   ");
         mixedExtra.add("bad-name");
-        mixedExtra.add("LD_PRELOAD");
-        mixedExtra.add("JAVA_TOOL_OPTIONS");
-        mixedExtra.add("BRIDGE_ADMIN_TOKEN");
-        mixedExtra.add("PATH");
-        mixedExtra.add("ANTIGRAVITY_CSRF_TOKEN");
+        mixedExtra.add("BAD KEY");
+        mixedExtra.add("KEY\nINJECT");
+        mixedExtra.add("KEY\0NUL");
+        mixedExtra.addAll(forbiddenTokenEnvs);
         mixedExtra.add(" CUSTOM_SAFE_TOKEN ");
         java.util.Set<String> built = ClientCommand.buildPreservedDaemonEnvKeys(mixedExtra);
         assertThat(built)
             .contains("CUSTOM_SAFE_TOKEN", "OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET")
-            .doesNotContain("LD_PRELOAD", "JAVA_TOOL_OPTIONS", "BRIDGE_ADMIN_TOKEN", "PATH", "ANTIGRAVITY_CSRF_TOKEN", "bad-name");
+            .doesNotContain(
+                "LD_PRELOAD", "JAVA_TOOL_OPTIONS", "BRIDGE_ADMIN_TOKEN", "BRIDGE_UI_TICKET_KEY",
+                "BRIDGE_OIDC_CLIENT_SECRET", "ANTIGRAVITY_CSRF_TOKEN", "CLASSPATH", "OPENSSL_CONF",
+                "SHELLOPTS", "GLIBC_TUNABLES", "GCONV_PATH", "PS4", "NODE_PATH", "DOTNET_STARTUP_HOOKS",
+                "PATH", "HOME", "USER", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS", "bad-name", "BAD KEY"
+            );
         assertThat(ClientCommand.buildPreservedDaemonEnvKeys(null))
             .containsExactlyInAnyOrder("OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET");
 
-        // WatchRouteConfig rejects forbidden tokenEnv names in route JSON
-        for (String forbiddenEnv : List.of("LD_PRELOAD", "BRIDGE_ADMIN_TOKEN", "PATH")) {
+        // All forbidden tokenEnv names are rejected identically by ClientCommand, CLI --token-env, and WatchRouteConfig
+        for (String forbiddenEnv : forbiddenTokenEnvs) {
+            assertThat(ClientCommand.isForbiddenTokenEnvKey(forbiddenEnv))
+                .as("ClientCommand.isForbiddenTokenEnvKey(%s)", forbiddenEnv).isTrue();
+            CliResult cliRejected = runWith(
+                envOf(Map.of(forbiddenEnv, "sensitive-value-must-not-be-sent")),
+                InputStream.nullInputStream(),
+                noopObserver(),
+                noopRunner(),
+                "status", "--origin", "https://portal.example.test",
+                "--token-env", forbiddenEnv,
+                "--uuid", "12345678-1234-4234-8234-123456789abc"
+            );
+            assertThat(cliRejected.exitCode()).as("CLI --token-env %s exit", forbiddenEnv).isEqualTo(1);
+            assertThat(cliRejected.err()).contains("Invalid --token-env variable name");
+
             Path badRouteCfg = Files.writeString(
                 dir.resolve("bad-route-" + forbiddenEnv + ".json"),
                 "{\"routes\":[{\"name\":\"bad\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"" + forbiddenEnv + "\"}]}",

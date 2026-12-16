@@ -50,11 +50,25 @@ class ProcessCommandRunnerTest {
         defaultEnv.put("CF_ACCESS_CLIENT_SECRET", "cf-secret");
         defaultEnv.put("BRIDGE_ADMIN_TOKEN", "admin-tok");
         defaultEnv.put("BRIDGE_MCP_TOKEN", "mcp-tok");
+        defaultEnv.put("BRIDGE_UI_TICKET_KEY", "ui-ticket-secret");
+        defaultEnv.put("BRIDGE_OIDC_CLIENT_SECRET", "oidc-client-secret");
+        defaultEnv.put("BRIDGE_OAUTH_ENABLED", "true");
+        defaultEnv.put("BRIDGE_DB_PASSWORD", "db-secret");
+        defaultEnv.put("BRIDGE_KEYSTORE_PASSWORD", "ks-secret");
         defaultEnv.put("ANTIGRAVITY_CSRF_TOKEN", "csrf-tok");
         defaultEnv.put("NODE_OPTIONS", "--require=/tmp/x.js");
+        defaultEnv.put("NODE_PATH", "/tmp/node-path");
         defaultEnv.put("JAVA_TOOL_OPTIONS", "-agentlib:jdwp");
         defaultEnv.put("JDK_JAVA_OPTIONS", "-showversion");
         defaultEnv.put("_JAVA_OPTIONS", "-Xmx32m");
+        defaultEnv.put("CLASSPATH", "/tmp/evil.jar");
+        defaultEnv.put("OPENSSL_CONF", "/tmp/openssl.cnf");
+        defaultEnv.put("OPENSSL_ENGINES", "/tmp/engines");
+        defaultEnv.put("OPENSSL_MODULES", "/tmp/modules");
+        defaultEnv.put("GLIBC_TUNABLES", "glibc.malloc.check=1");
+        defaultEnv.put("GCONV_PATH", "/tmp/gconv");
+        defaultEnv.put("DOTNET_STARTUP_HOOKS", "/tmp/hook.dll");
+        defaultEnv.put("DOTNET_ADDITIONAL_DEPS", "/tmp/deps");
         defaultEnv.put("LD_PRELOAD", "/tmp/libx.so");
         defaultEnv.put("LD_LIBRARY_PATH", "/tmp/lib");
         defaultEnv.put("DYLD_INSERT_LIBRARIES", "/tmp/x.dylib");
@@ -90,6 +104,9 @@ class ProcessCommandRunnerTest {
         defaultEnv.put("ENV", "/tmp/evil-sh");
         defaultEnv.put("IFS", "/");
         defaultEnv.put("PROMPT_COMMAND", "evil");
+        defaultEnv.put("SHELLOPTS", "xtrace");
+        defaultEnv.put("BASHOPTS", "extdebug");
+        defaultEnv.put("PS4", "$(evil)");
 
         // Default allowlist scrub removes ALL non-allowlisted secrets and injection vars while keeping OS/runtime base keys
         java.util.Map<String, String> scrubbedAll = new java.util.LinkedHashMap<>(defaultEnv);
@@ -122,6 +139,24 @@ class ProcessCommandRunnerTest {
         requestedPreserve.add("COMSPEC");
         requestedPreserve.add("PATHEXT");
         requestedPreserve.add("BRIDGE_ADMIN_TOKEN");
+        requestedPreserve.add("BRIDGE_UI_TICKET_KEY");
+        requestedPreserve.add("BRIDGE_OIDC_CLIENT_SECRET");
+        requestedPreserve.add("BRIDGE_OAUTH_ENABLED");
+        requestedPreserve.add("BRIDGE_DB_PASSWORD");
+        requestedPreserve.add("BRIDGE_KEYSTORE_PASSWORD");
+        requestedPreserve.add("ANTIGRAVITY_CSRF_TOKEN");
+        requestedPreserve.add("CLASSPATH");
+        requestedPreserve.add("OPENSSL_CONF");
+        requestedPreserve.add("OPENSSL_ENGINES");
+        requestedPreserve.add("OPENSSL_MODULES");
+        requestedPreserve.add("GLIBC_TUNABLES");
+        requestedPreserve.add("GCONV_PATH");
+        requestedPreserve.add("SHELLOPTS");
+        requestedPreserve.add("BASHOPTS");
+        requestedPreserve.add("PS4");
+        requestedPreserve.add("NODE_PATH");
+        requestedPreserve.add("DOTNET_STARTUP_HOOKS");
+        requestedPreserve.add("DOTNET_ADDITIONAL_DEPS");
         ProcessCommandRunner.scrubEnvironment(preservedDaemon, requestedPreserve);
         assertThat(preservedDaemon).containsOnlyKeys(
             "OPERMAND_DEVICE_TOKEN",
@@ -144,6 +179,17 @@ class ProcessCommandRunnerTest {
         assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("RUBYLIB")).isTrue();
         assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("JAVA_TOOL_OPTIONS")).isTrue();
         assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("BRIDGE_ADMIN_TOKEN")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("BRIDGE_UI_TICKET_KEY")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("BRIDGE_OIDC_CLIENT_SECRET")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("ANTIGRAVITY_CSRF_TOKEN")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("CLASSPATH")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("OPENSSL_CONF")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("SHELLOPTS")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("GLIBC_TUNABLES")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("GCONV_PATH")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("PS4")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("NODE_PATH")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("DOTNET_STARTUP_HOOKS")).isTrue();
         assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("MY_CUSTOM_AUTH_TOKEN")).isFalse();
 
         // Real spawnDetached overload with preserveEnvKeys runs cleanly

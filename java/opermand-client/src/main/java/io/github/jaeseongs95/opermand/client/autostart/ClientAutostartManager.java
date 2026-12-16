@@ -237,7 +237,7 @@ public final class ClientAutostartManager {
                     needsQuotes = true;
                 }
                 case ';' -> {
-                    escaped.append("\\;");
+                    escaped.append(';');
                     needsQuotes = true;
                 }
                 case '%' -> {

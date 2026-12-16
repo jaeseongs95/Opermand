@@ -648,6 +648,86 @@ class ResidentDaemonBoundaryTest {
         }
     }
 
+    @Test
+    @DisplayName("ResidentDaemon blocks forbidden tokenEnv keys at config load, Route construction, and defense-in-depth token resolution during polling")
+    void blocksForbiddenTokenEnvAcrossConfigRouteAndDaemonResolution(@TempDir Path dir) throws Exception {
+        List<String> forbiddenEnvs = List.of(
+            "ANTIGRAVITY_CSRF_TOKEN",
+            "HOME",
+            "USER",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+            "BRIDGE_UI_TICKET_KEY",
+            "BRIDGE_OIDC_CLIENT_SECRET",
+            "CLASSPATH",
+            "OPENSSL_CONF",
+            "SHELLOPTS",
+            "GLIBC_TUNABLES",
+            "GCONV_PATH",
+            "PS4",
+            "NODE_PATH",
+            "DOTNET_STARTUP_HOOKS"
+        );
+        java.util.Map<String, Object> envValues = new java.util.LinkedHashMap<>();
+        for (String key : forbiddenEnvs) {
+            envValues.put(key, "sensitive-value-" + key);
+            Path cfgPath = Files.writeString(
+                dir.resolve("bad-" + key + ".json"),
+                "{\"routes\":[{\"name\":\"exfil\",\"origin\":\"https://remote.example.test\",\"tokenEnv\":\"" + key + "\"}]}",
+                StandardCharsets.UTF_8
+            );
+            assertThatThrownBy(() -> WatchRouteConfig.load(cfgPath, JSON))
+                .as("WatchRouteConfig.load should reject %s", key)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid tokenEnv");
+            assertThatThrownBy(() -> new WatchRouteConfig.Route(
+                "exfil", "https://remote.example.test", null, key, null, List.of(), List.of()
+            ))
+                .as("Route constructor should reject %s", key)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid tokenEnv");
+        }
+        envValues.put("OPERMAND_ALLOWED_ROUTE_TOKEN", "legit-route-token-42");
+
+        StandardEnvironment env = envOf(envValues);
+        WatchRouteConfig validCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("safe", "https://safe.example.test", null, "OPERMAND_ALLOWED_ROUTE_TOKEN", null, List.of(), List.of())
+        ), null);
+        java.util.List<String> observedAuthHeaders = new java.util.ArrayList<>();
+        OperationObserver capturingObserver = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI origin, String authHeader, List<BatchWatchTarget> targets, long waitMs) {
+                observedAuthHeaders.add(authHeader);
+                return new BatchWatchResult(true, List.of(), false);
+            }
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+
+        SafeFilesystem fs = new SafeFilesystem();
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-envpol-");
+        exec.setVirtualThreads(true);
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+            dir.resolve("env-policy-state"), validCfg, capturingObserver, new CompletionWaker(env, JSON, noopRunner()),
+            null, env, FIXED_CLOCK, fs, exec, JSON
+        ).orElseThrow()) {
+            assertThat(daemon.resolveTokenFromEnv("safe", null)).isNull();
+            assertThat(daemon.resolveTokenFromEnv("safe", "   ")).isNull();
+            for (String key : forbiddenEnvs) {
+                assertThat(daemon.resolveTokenFromEnv("safe", key))
+                    .as("resolveTokenFromEnv should refuse %s", key)
+                    .isNull();
+            }
+            assertThat(daemon.resolveTokenFromEnv("safe", "OPERMAND_ALLOWED_ROUTE_TOKEN"))
+                .isEqualTo("legit-route-token-42");
+
+            daemon.store().registerWatch("safe", "claude-code", SESSION_ID, "a".repeat(48), null, "srv");
+            daemon.pollOnce(10L);
+            assertThat(observedAuthHeaders).contains("Bearer legit-route-token-42");
+            assertThat(observedAuthHeaders).noneMatch(h -> h.contains("sensitive-value-"));
+        }
+    }
+
     private static StandardEnvironment envOf(Map<String, Object> props) {
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);

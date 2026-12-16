@@ -29,6 +29,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.client.BearerTokens;
+import io.github.jaeseongs95.opermand.client.ClientEnvPolicy;
 import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
@@ -672,9 +673,9 @@ public final class ResidentDaemon implements Closeable {
             }
         }
         if (route.tokenEnv() != null && !route.tokenEnv().isBlank()) {
-            String envVal = environment.getProperty(route.tokenEnv());
-            if (envVal != null && !envVal.isBlank()) {
-                return validateRouteTokenOrWarn(route.name(), envVal);
+            String resolved = resolveTokenFromEnv(route.name(), route.tokenEnv());
+            if (resolved != null) {
+                return resolved;
             }
         }
         if (hasExplicitTokenSource) {
@@ -690,6 +691,21 @@ public final class ResidentDaemon implements Closeable {
         return legacyDevToken != null && !legacyDevToken.isBlank()
             ? validateRouteTokenOrWarn(route.name(), legacyDevToken)
             : null;
+    }
+
+    String resolveTokenFromEnv(String routeName, String tokenEnv) {
+        if (tokenEnv == null || tokenEnv.isBlank()) {
+            return null;
+        }
+        if (!ClientEnvPolicy.defaultPolicy().isAllowedTokenEnvKey(tokenEnv)) {
+            LOG.warn("Ignoring disallowed token environment variable for route '{}'", routeName);
+            return null;
+        }
+        String envVal = environment.getProperty(tokenEnv.trim());
+        if (envVal != null && !envVal.isBlank()) {
+            return validateRouteTokenOrWarn(routeName, envVal);
+        }
+        return null;
     }
 
     private static String validateRouteTokenOrWarn(String routeName, String candidate) {

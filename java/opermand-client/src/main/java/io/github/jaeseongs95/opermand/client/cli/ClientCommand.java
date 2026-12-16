@@ -44,6 +44,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.client.BearerTokens;
+import io.github.jaeseongs95.opermand.client.ClientEnvPolicy;
 import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
 import io.github.jaeseongs95.opermand.client.autostart.AutostartConfig;
@@ -981,28 +982,22 @@ public final class ClientCommand {
             if (rawKey == null || rawKey.isBlank()) {
                 continue;
             }
-            String trimmed = rawKey.trim();
-            if (WatchRouteConfig.isSafeEnvName(trimmed) && !isForbiddenTokenEnvKey(trimmed)) {
-                merged.add(trimmed);
+            if (ClientEnvPolicy.defaultPolicy().isAllowedTokenEnvKey(rawKey)) {
+                merged.add(rawKey.trim());
             }
         }
         return Set.copyOf(merged);
     }
 
     private static String validateTokenEnvName(String rawName, String sourceLabel) {
-        String envName = rawName.trim();
-        if (!WatchRouteConfig.isSafeEnvName(envName) || isForbiddenTokenEnvKey(envName)) {
-            throw new IllegalArgumentException("Invalid " + sourceLabel + " variable name: " + envName);
+        if (!ClientEnvPolicy.defaultPolicy().isAllowedTokenEnvKey(rawName)) {
+            throw new IllegalArgumentException("Invalid " + sourceLabel + " variable name: " + rawName.trim());
         }
-        return envName;
+        return rawName.trim();
     }
 
     static boolean isForbiddenTokenEnvKey(String envName) {
-        if (ProcessCommandRunner.isForbiddenPreservedEnvKey(envName)) {
-            return true;
-        }
-        String upper = envName.trim().toUpperCase(Locale.ROOT);
-        return "PATH".equals(upper) || upper.startsWith("ANTIGRAVITY_");
+        return ClientEnvPolicy.defaultPolicy().isForbiddenTokenEnvKey(envName);
     }
 
     private int runDoctor(ParsedArgs parsed) {
