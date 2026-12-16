@@ -1200,12 +1200,15 @@ class PosixCommandLineGrammarTest {
             assertThat(reason).as(dynamicExecSudo).isEqualTo(DecisionReason.SUDO_NOT_ENABLED);
         }
 
-        // sed -l rejects non-numeric lengths (inline or next token) and preserves positional script inspection.
+        // sed -l rejects non-numeric lengths (inline or next token) and trailing missing value, preserving positional script inspection.
         for (String badSedL : List.of(
             "sed -l0e '1e id' /etc/passwd",
             "sed -l /etc/hosts",
             "sed -l -i 's/a/b/' /etc/hosts",
-            "sed -l '' 'p' /etc/hosts"
+            "sed -l '' 'p' /etc/hosts",
+            "sed -n 'p' -l",
+            "sed -l -- -i 's/a/b/' /etc/hosts",
+            "sed -X -- -i 's/a/b/' /etc/hosts"
         )) {
             CommandText sedLine = new CommandText(badSedL);
             CommandLineAnalysis sedAnalysis = grammar.analyze(sedLine);
@@ -1216,5 +1219,125 @@ class PosixCommandLineGrammarTest {
         }
         assertThat(grammar.analyze(new CommandText("tar -tf sudo.tar")).usesSudo()).isFalse();
         assertThat(grammar.analyze(new CommandText("find . -name sudo")).usesSudo()).isFalse();
+    }
+
+    @Test
+    @DisplayName("Value-taking options before -- never desync end-of-options parsing in awk, sort, and git")
+    void valueTakingOptionsBeforeDoubleDashNeverDesyncWatchedUtilities() {
+        RuleApprovalPolicy policy = new RuleApprovalPolicy();
+        CommandNames approved = new CommandNames(List.of(
+            "awk", "gawk", "mawk", "nawk", "sort", "git", "sed"
+        ).stream().map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
+        TargetRule rule = new TargetRule(
+            new TargetId("prod"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.LINUX,
+            approved, new CommandNames(List.of()), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE
+        );
+        RuleLookup lookup = new RuleLookup.Rule(rule);
+
+        List<String> desyncAndMissingValueCases = List.of(
+            "awk -F -- -f /tmp/evil.awk /etc/hosts",
+            "gawk --field-separator -- -f /tmp/evil.awk /etc/hosts",
+            "gawk --field-separator -- -o/tmp/pwn '{ print 1 }' /etc/hosts",
+            "gawk -F -- -o/tmp/pwn '{ print 1 }' /etc/hosts",
+            "gawk -F -- -l filefuncs '{ print 1 }' /etc/hosts",
+            "gawk -F -- -i /tmp/evil.awk '{ print 1 }' /etc/hosts",
+            "gawk --assign -- -f /tmp/evil.awk /etc/hosts",
+            "mawk -v -- -f /tmp/evil.awk /etc/hosts",
+            "nawk -PF -- -f /tmp/evil.awk /etc/hosts",
+            "gawk -Pv -- -f /tmp/evil.awk /etc/hosts",
+            "awk -F",
+            "awk -v",
+            "awk -PF",
+            "awk --field-separator",
+            "awk --assign",
+            "awk -X -- -f /tmp/evil.awk /etc/hosts",
+            "awk --unknown -- -f /tmp/evil.awk /etc/hosts",
+            "sort --key -- -o /tmp/pwn /etc/hosts",
+            "sort --field-separator -- -o /tmp/pwn /etc/hosts",
+            "sort --buffer-size -- -o /tmp/pwn /etc/hosts",
+            "sort --parallel -- -o /tmp/pwn /etc/hosts",
+            "sort --sort -- -o /tmp/pwn /etc/hosts",
+            "sort --batch-size -- -o /tmp/pwn /etc/hosts",
+            "sort -k -- -o /tmp/pwn /etc/hosts",
+            "sort -t -- -o /tmp/pwn /etc/hosts",
+            "sort -S -- -o /tmp/pwn /etc/hosts",
+            "sort -rk -- -o /tmp/pwn /etc/hosts",
+            "sort -rt -- -o /tmp/pwn /etc/hosts",
+            "sort --key",
+            "sort -k",
+            "sort -t",
+            "sort -S",
+            "sort -X -- -o /tmp/pwn /etc/hosts",
+            "sort -T /tmp/dir /etc/hosts",
+            "git for-each-ref --format -- --help",
+            "git for-each-ref --count -- --help",
+            "git ls-files --format -- --help",
+            "git ls-tree --format -- --help",
+            "git log --format -- --help",
+            "git log --max-count -- --help",
+            "git log --since -- --help",
+            "git log --until -- --help",
+            "git log --author -- --help",
+            "git log --grep -- --help",
+            "git log -n -- --help",
+            "git log -sn -- --help",
+            "git rev-list -n -- --help",
+            "git show -n -- --help",
+            "git log --format",
+            "git log --max-count",
+            "git log -n",
+            "git for-each-ref --count",
+            "git diff --format a.txt b.txt",
+            "git diff --count a.txt b.txt",
+            "git diff -n a.txt b.txt",
+            "git diff -n5 a.txt b.txt",
+            "git log --unknown -- --help"
+        );
+        for (String line : desyncAndMissingValueCases) {
+            CommandText text = new CommandText(line);
+            CommandLineAnalysis analysis = grammar.analyze(text);
+            assertThat(analysis.isComplete()).as(line).isFalse();
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false))
+                .as(line)
+                .isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        }
+
+        // Consumed option values in awk still propagate unsafe/sudo signals.
+        CommandLineAnalysis awkSudoVal = analyze("awk --assign x='sudo id' '{ print x }' /etc/hosts");
+        assertThat(awkSudoVal.usesSudo()).isTrue();
+        CommandLineAnalysis awkShortSudoVal = analyze("awk -v x='sudo id' '{ print x }' /etc/hosts");
+        assertThat(awkShortSudoVal.usesSudo()).isTrue();
+        assertThat(analyze("awk --field-separator '|' '{ print $1 }' /etc/hosts").isComplete()).isFalse();
+        assertThat(analyze("awk -F '|' '{ print $1 }' /etc/hosts").isComplete()).isFalse();
+
+        // Legitimate safe invocations remain COMPLETE and auto-approved under COMMAND_SET.
+        for (String safeLine : List.of(
+            "awk -F ',' '{ print $1 }' /etc/hosts",
+            "awk -PF ',' '{ print $1 }' /etc/hosts",
+            "awk --field-separator ',' --assign a=1 '{ print $1 }' /etc/hosts",
+            "awk --field-separator=, --posix '{ print $1 }' /etc/hosts",
+            "awk -v a=1 -va=2 '{ print a }' /etc/hosts",
+            "sort -k 1,1 -t : -S 50% /etc/hosts",
+            "sort -rk1,1 -t: -n -u /etc/hosts",
+            "sort --key 1,1 --field-separator : --buffer-size 10M --parallel 2 --sort numeric --batch-size 4 /etc/hosts",
+            "sort --key=1,1 --check=quiet --reverse /etc/hosts",
+            "sort - /etc/hosts",
+            "git for-each-ref --format '%(refname)' --count 5",
+            "git for-each-ref --count=5 '--format=%(refname)'",
+            "git log --max-count 5 --since yesterday --until now --author alice --grep fix --oneline",
+            "git log -n 5 --oneline",
+            "git log -n5 --oneline",
+            "git shortlog -sn HEAD",
+            "git blame -n README.md",
+            "git rev-list --count HEAD",
+            "git diff --stat -- fileA"
+        )) {
+            CommandText text = new CommandText(safeLine);
+            CommandLineAnalysis analysis = grammar.analyze(text);
+            assertThat(analysis.isComplete()).as(safeLine).isTrue();
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false))
+                .as(safeLine)
+                .isEqualTo(DecisionReason.COMMAND_SET);
+        }
     }
 }

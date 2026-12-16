@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.ssh.platform;
 
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import java.net.URI;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -35,17 +36,22 @@ final class SharedCommandUtilityRules {
         final Deque<TarArgKind> pendingArgs = new ArrayDeque<>();
     }
 
-    private static final Set<String> SORT_UNSAFE_FLAGS = Set.of("-o", "--output", "/o", "--compress-program");
-    private static final Set<String> SORT_SAFE_LONG_FLAGS = Set.of(
+    private static final Set<String> SORT_SAFE_LONG_BOOLEAN_FLAGS = Set.of(
         "--reverse", "--numeric-sort", "--general-numeric-sort", "--human-numeric-sort", "--month-sort", "--version-sort", "--unique",
-        "--ignore-case", "--ignore-leading-blanks", "--dictionary-order", "--stable", "--check", "--merge", "--key", "--field-separator",
+        "--ignore-case", "--ignore-leading-blanks", "--dictionary-order", "--ignore-nonprinting", "--stable", "--check", "--merge",
         "--zero-terminated", "--version", "--help"
     );
-    private static final Set<String> SORT_SAFE_LONG_VALUE_PREFIXES = Set.of("--key=", "--field-separator=", "--check=");
-
-    private static final Set<String> GIT_UNSAFE_FLAGS = Set.of(
-        "-c", "-C", "-u", "--config", "--config-env", "--exec-path", "--upload-pack", "--receive-pack", "--output", "-o", "--ext-diff", "--paginate", "--no-index"
+    private static final Set<String> SORT_SAFE_LONG_VALUE_FLAGS = Set.of(
+        "--key", "--field-separator", "--buffer-size", "--parallel", "--sort", "--batch-size"
     );
+    private static final Set<String> SORT_SAFE_LONG_VALUE_PREFIXES = Set.of(
+        "--key=", "--field-separator=", "--check=", "--buffer-size=", "--parallel=", "--sort=", "--batch-size="
+    );
+    private static final Set<Character> SORT_SAFE_SHORT_BOOLEAN_FLAGS = Set.of(
+        'b', 'c', 'C', 'd', 'f', 'g', 'h', 'i', 'm', 'M', 'n', 'r', 'R', 's', 'u', 'V', 'z'
+    );
+    private static final Set<Character> SORT_SAFE_SHORT_VALUE_FLAGS = Set.of('k', 't', 'S');
+
     private static final Set<String> GIT_SAFE_GLOBAL_INFO_FLAGS = Set.of("--version", "-v", "--help", "-h");
     private static final Set<String> GIT_SAFE_GLOBAL_FLAGS = Set.of("--no-pager", "--version", "-v", "--help", "-h");
     private static final Set<String> GIT_READ_ONLY_SUBCOMMANDS = Set.of(
@@ -54,19 +60,24 @@ final class SharedCommandUtilityRules {
         "version", "help"
     );
     private static final Set<String> GIT_HELP_SAFE_FLAGS = Set.of("--all", "-a", "--guides", "-g");
-    private static final Set<String> GIT_SAFE_LONG_FLAGS = Set.of(
+    private static final Set<String> GIT_SAFE_LONG_BOOLEAN_FLAGS = Set.of(
         "--version", "--no-pager", "--oneline", "--stat", "--short", "--porcelain", "--branch", "--all", "--graph",
-        "--decorate", "--name-only", "--name-status", "--cached", "--staged", "--format", "--pretty", "--max-count", "--since", "--until",
-        "--author", "--grep", "--abbrev-commit", "--no-merges", "--show-toplevel", "--is-inside-work-tree", "--shortstat", "--numstat",
-        "--summary", "--word-diff", "--color", "--no-color", "--patch", "--unified", "--abbrev-ref", "--tags", "--count"
+        "--decorate", "--name-only", "--name-status", "--cached", "--staged", "--pretty", "--abbrev-commit", "--no-merges",
+        "--show-toplevel", "--is-inside-work-tree", "--shortstat", "--numstat", "--summary", "--word-diff",
+        "--color", "--no-color", "--patch", "--unified", "--abbrev-ref", "--tags"
+    );
+    private static final Set<String> GIT_SAFE_LONG_VALUE_FLAGS = Set.of(
+        "--format", "--max-count", "--since", "--until", "--author", "--grep"
     );
     private static final Set<String> GIT_SAFE_LONG_VALUE_PREFIXES = Set.of(
-        "--format=", "--pretty=", "--max-count=", "--since=", "--until=", "--author=", "--grep=", "--word-diff=", "--color=", "--unified=", "--decorate="
+        "--format=", "--pretty=", "--max-count=", "--since=", "--until=", "--author=", "--grep=", "--word-diff=",
+        "--color=", "--unified=", "--decorate=", "--count="
     );
     private static final Set<Character> GIT_SAFE_SHORT_FLAGS = Set.of(
         's', 'n', 'p', 'q', 'v', 'a', 'b', 'r', 'd', 't', 'l', 'z',
         '0', '1', '2', '3', '4', '5', '6', '7', '8', '9'
     );
+    private static final Set<String> GIT_BOOLEAN_DASH_N_SUBCOMMANDS = Set.of("shortlog", "blame");
 
     private static final Set<String> RSYNC_SAFE_LONG_FLAGS = Set.of(
         "--dry-run", "--list-only", "--verbose", "--stats", "--human-readable", "--version", "--help"
@@ -78,12 +89,12 @@ final class SharedCommandUtilityRules {
     );
 
     boolean isExplicitHttpUrl(String value) {
-        if (value == null || value.isEmpty()) {
+        if (value == null || value.isEmpty() || Utf8Text.hasInvalidOrHiddenCharacters(value)) {
             return false;
         }
         for (int i = 0; i < value.length(); ) {
             int cp = value.codePointAt(i);
-            if (Character.isWhitespace(cp) || Character.isSpaceChar(cp) || Character.isISOControl(cp) || cp == '\ufeff') {
+            if (Character.isWhitespace(cp) || Character.isSpaceChar(cp)) {
                 return false;
             }
             i += Character.charCount(cp);
@@ -209,20 +220,59 @@ final class SharedCommandUtilityRules {
     }
 
     boolean isUnsafeSortArgs(List<String> args, boolean rejectSlashO) {
-        boolean optionsEnded = false;
-        for (String arg : args) {
-            if (rejectSlashO && arg.toLowerCase(Locale.ROOT).startsWith("/o")) {
-                return true;
+        if (rejectSlashO) {
+            for (String arg : args) {
+                if (arg.toLowerCase(Locale.ROOT).startsWith("/o")) {
+                    return true;
+                }
             }
+        }
+        boolean optionsEnded = false;
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
             if (!optionsEnded && "--".equals(arg)) {
                 optionsEnded = true;
                 continue;
             }
-            if (!optionsEnded && (matchesPosixFlag(arg, SORT_UNSAFE_FLAGS) || !isAllowedLongFlag(arg, SORT_SAFE_LONG_FLAGS, SORT_SAFE_LONG_VALUE_PREFIXES))) {
-                return true;
+            if (!optionsEnded && arg.startsWith("--")) {
+                int next = inspectSafeSortLongOption(args, i, arg);
+                if (next < 0) {
+                    return true;
+                }
+                i = next;
+            } else if (!optionsEnded && arg.startsWith("-") && arg.length() > 1) {
+                int next = inspectSafeSortShortBundle(args, i, arg);
+                if (next < 0) {
+                    return true;
+                }
+                i = next;
             }
         }
         return false;
+    }
+
+    private int inspectSafeSortLongOption(List<String> args, int index, String arg) {
+        if (SORT_SAFE_LONG_VALUE_FLAGS.contains(arg)) {
+            return index + 1 < args.size() ? index + 1 : -1;
+        }
+        return isAllowedLongFlag(arg, SORT_SAFE_LONG_BOOLEAN_FLAGS, SORT_SAFE_LONG_VALUE_PREFIXES) ? index : -1;
+    }
+
+    private static int inspectSafeSortShortBundle(List<String> args, int index, String arg) {
+        for (int k = 1; k < arg.length(); k++) {
+            char flag = arg.charAt(k);
+            if (SORT_SAFE_SHORT_BOOLEAN_FLAGS.contains(flag)) {
+                continue;
+            }
+            if (SORT_SAFE_SHORT_VALUE_FLAGS.contains(flag)) {
+                if (k + 1 < arg.length()) {
+                    return index;
+                }
+                return index + 1 < args.size() ? index + 1 : -1;
+            }
+            return -1;
+        }
+        return index;
     }
 
     boolean isUnsafeGitArgs(List<String> args) {
@@ -264,13 +314,20 @@ final class SharedCommandUtilityRules {
                 optionsEnded = true;
                 continue;
             }
+            if (!optionsEnded && arg.startsWith("--")) {
+                int next = inspectSafeGitLongOption(subcommand, isDiff, args, i, arg);
+                if (next < 0) {
+                    return true;
+                }
+                i = next;
+                continue;
+            }
             if (!optionsEnded && arg.startsWith("-") && arg.length() > 1) {
-                if (matchesPosixFlag(arg, GIT_UNSAFE_FLAGS) || !isAllowedLongFlag(arg, GIT_SAFE_LONG_FLAGS, GIT_SAFE_LONG_VALUE_PREFIXES)) {
+                int next = inspectSafeGitShortBundle(subcommand, isDiff, args, i, arg);
+                if (next < 0) {
                     return true;
                 }
-                if (!arg.startsWith("--") && hasUnsafeGitShortFlag(arg)) {
-                    return true;
-                }
+                i = next;
                 continue;
             }
             if (isDiff) {
@@ -283,13 +340,36 @@ final class SharedCommandUtilityRules {
         return false;
     }
 
-    private static boolean hasUnsafeGitShortFlag(String arg) {
+    private int inspectSafeGitLongOption(String subcommand, boolean isDiff, List<String> args, int index, String arg) {
+        if ("--count".equals(arg)) {
+            if ("rev-list".equals(subcommand)) {
+                return index;
+            }
+            return !isDiff && index + 1 < args.size() ? index + 1 : -1;
+        }
+        if (GIT_SAFE_LONG_VALUE_FLAGS.contains(arg)) {
+            return !isDiff && index + 1 < args.size() ? index + 1 : -1;
+        }
+        return isAllowedLongFlag(arg, GIT_SAFE_LONG_BOOLEAN_FLAGS, GIT_SAFE_LONG_VALUE_PREFIXES) ? index : -1;
+    }
+
+    private static int inspectSafeGitShortBundle(String subcommand, boolean isDiff, List<String> args, int index, String arg) {
         for (int k = 1; k < arg.length(); k++) {
-            if (!GIT_SAFE_SHORT_FLAGS.contains(arg.charAt(k))) {
-                return true;
+            char flag = arg.charAt(k);
+            if (!GIT_SAFE_SHORT_FLAGS.contains(flag)) {
+                return -1;
+            }
+            if (flag == 'n' && !GIT_BOOLEAN_DASH_N_SUBCOMMANDS.contains(subcommand)) {
+                if (isDiff) {
+                    return -1;
+                }
+                if (k + 1 < arg.length()) {
+                    return index;
+                }
+                return index + 1 < args.size() ? index + 1 : -1;
             }
         }
-        return false;
+        return index;
     }
 
     private static boolean isSuspiciousNonRepoDiffOperand(String arg) {
@@ -366,27 +446,6 @@ final class SharedCommandUtilityRules {
             return arg.indexOf(':', 2) >= 0;
         }
         return true;
-    }
-
-    boolean matchesPosixFlag(String arg, Set<String> flags) {
-        if (flags.contains(arg)) {
-            return true;
-        }
-        int eq = arg.indexOf('=');
-        if (eq > 0 && flags.contains(arg.substring(0, eq))) {
-            return true;
-        }
-        if (arg.length() > 2 && arg.charAt(0) == '-' && arg.charAt(1) != '-') {
-            if (flags.contains(arg.substring(0, 2))) {
-                return true;
-            }
-            for (int k = 1; k < arg.length(); k++) {
-                if (flags.contains("-" + arg.charAt(k))) {
-                    return true;
-                }
-            }
-        }
-        return false;
     }
 
     boolean isAllowedLongFlag(String arg, Set<String> safeExact, Set<String> safePrefixes) {

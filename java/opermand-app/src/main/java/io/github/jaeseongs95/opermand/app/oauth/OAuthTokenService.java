@@ -36,6 +36,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * OAuth 2.1 MCP-port protocol service: DCR ({@code /oauth/register}), token exchange &amp; rotation ({@code /oauth/token}),
@@ -210,11 +211,7 @@ public final class OAuthTokenService {
     }
 
     static boolean containsControlOrFormatChar(String value) {
-        return value.codePoints().anyMatch(cp -> {
-            int type = Character.getType(cp);
-            return type == Character.CONTROL || type == Character.FORMAT
-                || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR;
-        });
+        return Utf8Text.hasInvalidOrHiddenCharacters(value);
     }
 
     private RedirectUriCheck validateDcrRedirectUris(List<String> redirectUris, OAuthRuntimePolicy policy) {

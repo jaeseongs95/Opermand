@@ -1747,4 +1747,75 @@ class TargetManagementServiceTest {
         assertThat(SecretUpdateAction.fromWire("   ")).isEmpty();
         assertThat(SecretUpdateAction.fromWire("delete")).isEmpty();
     }
+
+    @Test
+    @DisplayName("TargetManagementService delegates hidden Unicode and control-character checks to Utf8Text across fields and correlation keys")
+    void targetManagementRejectsInvisibleFillersControlPaddingAndLoneSurrogates() {
+        ManagedProfileRecord jump = new ManagedProfileRecord(
+            new ProfileAlias("bastion"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("bastion.internal", 22, "jump", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(1L, NOW, List.of(jump), List.of());
+        LiveTargetRegistry registry = new LiveTargetRegistry(seed, new Sha256Digester());
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        MemorySecretStore secretStore = new MemorySecretStore();
+        List<AuditEvent> audits = new ArrayList<>();
+        TargetManagementService svc = new TargetManagementService(
+            registry, store, secretStore,
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            audits::add,
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        svc.run();
+
+        for (String bad : List.of("/srv/\u3164app", "/srv/\u034Fapp", "/srv/\uFFA0app", "/srv/\u115Fapp", "/srv/\uD800app", "\0/srv/app\n")) {
+            TargetManagementPort.AttachTargetCommand badWorkdir = new TargetManagementPort.AttachTargetCommand(
+                1L, "node01", "Node 01", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, bad, false, null, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            );
+            assertThatThrownBy(() -> svc.attach(badWorkdir, "owner"))
+                .as("workdir %s", bad)
+                .isInstanceOf(TargetManagementException.class)
+                .extracting("error")
+                .isEqualTo(TargetManagementError.INVALID_CONFIG);
+
+            TargetManagementPort.AttachTargetCommand badKeyRef = new TargetManagementPort.AttachTargetCommand(
+                1L, "node01", "Node 01", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.KEY,
+                bad, "/srv", false, null, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            );
+            assertThatThrownBy(() -> svc.attach(badKeyRef, "owner"))
+                .as("keyRef %s", bad)
+                .isInstanceOf(TargetManagementException.class)
+                .extracting("error")
+                .isEqualTo(TargetManagementError.INVALID_CONFIG);
+        }
+
+        TargetManagementPort.AttachTargetCommand badControlId = new TargetManagementPort.AttachTargetCommand(
+            1L, "\0node01\n", "Node 01", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+            null, "/srv", false, null, false, null, null, null,
+            null, null, "/srv", null, null, null, 10, 4
+        );
+        assertThatThrownBy(() -> svc.attach(badControlId, "owner"))
+            .isInstanceOf(TargetManagementException.class)
+            .extracting("error")
+            .isEqualTo(TargetManagementError.INVALID_CONFIG);
+
+        // Actor containing invisible filler or lone surrogate is dropped from audit correlationKey
+        svc.attach(directAttach("node02", "10.0.0.12", "bastion", SecretValue.of("pw-2")), "owner\u3164spoof");
+        assertThat(audits.getLast().correlationKey()).isNull();
+        svc.testConnection(new TargetId("node02"), "owner\uD800spoof");
+        assertThat(audits.getLast().correlationKey()).isNull();
+    }
 }

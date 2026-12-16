@@ -280,5 +280,16 @@ class TargetTest {
                 .as(badDisplayName)
                 .isInstanceOf(IllegalArgumentException.class);
         }
+        for (String badValue : List.of("val\u3164x", "val\u202Ex", "val\0x", "val\uD800x")) {
+            assertThatThrownBy(() -> new ConnectionProfile("host.internal", 22, "ops", Setting.given(badValue), Setting.unset(),
+                AuthMethod.KEY, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY))
+                .as("pinnedHostKey %s", badValue).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new ConnectionProfile("host.internal", 22, "ops", Setting.unset(), Setting.unset(),
+                AuthMethod.KEY, Setting.given(badValue), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY))
+                .as("keyRef %s", badValue).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new ConnectionProfile("host.internal", 22, "ops", Setting.unset(), Setting.unset(),
+                AuthMethod.KEY, Setting.unset(), Setting.given(badValue), AccessMode.READ_ONLY, TtyMode.NO_TTY))
+                .as("workdir %s", badValue).isInstanceOf(IllegalArgumentException.class);
+        }
     }
 }

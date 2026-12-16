@@ -33,10 +33,15 @@ public record ConnectionProfile(String host, int port, String user, Setting<Stri
         Objects.requireNonNull(workdir, "workdir");
         Objects.requireNonNull(access, "access");
         Objects.requireNonNull(tty, "tty");
-        if (host.isEmpty() || host.length() > 253 || new Utf8Text(host).hasHiddenCharacters() || port < 1 || port > 65535 || user.isEmpty() || user.length() > 256
-            || new Utf8Text(user).hasHiddenCharacters()) {
+        if (host.isEmpty() || host.length() > 253 || Utf8Text.hasInvalidOrHiddenCharacters(host) || port < 1 || port > 65535 || user.isEmpty() || user.length() > 256
+            || Utf8Text.hasInvalidOrHiddenCharacters(user)
+            || hasInvalidSettingText(pinnedHostKey) || hasInvalidSettingText(keyRef) || hasInvalidSettingText(workdir)) {
             throw new IllegalArgumentException("A connection profile needs a host, a port from 1 to 65535 and a user");
         }
+    }
+
+    private static boolean hasInvalidSettingText(Setting<String> setting) {
+        return setting instanceof Setting.Given<String>(String value) && Utf8Text.hasInvalidOrHiddenCharacters(value);
     }
 
     /** True when the profile's connection is the same as the other's: address, user, host key, jump host, authentication and key reference (access, terminal and working directory may differ). */

@@ -391,7 +391,6 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 || (isModuleCmdlet(headKey) && !WINDOWS_WEB_CMDLETS.contains(exe) && isUnsafeModuleCmdletArgs(headKey, args))) {
                 return true;
             }
-            boolean optionsEnded = false;
             for (Word arg : args) {
                 String raw = arg.text();
                 if (hasWindowsUncOrDevicePath(raw)) {
@@ -404,9 +403,6 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 }
                 if (isUnsafePowerShellFlag(flagHead)) {
                     return true;
-                }
-                if (!optionsEnded && "--".equals(raw)) {
-                    optionsEnded = true;
                 }
             }
             return false;
@@ -426,7 +422,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             boolean optionsEnded = false;
             for (Word arg : args) {
                 String raw = arg.text();
-                if (!optionsEnded && "--".equals(raw)) {
+                if (!optionsEnded && !arg.quoted() && "--".equals(raw)) {
                     optionsEnded = true;
                     continue;
                 }
@@ -585,12 +581,13 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             boolean optionsEnded = false;
             int uriCount = 0;
             for (int i = 0; i < args.size(); i++) {
-                String raw = args.get(i).text();
-                if (!optionsEnded && "--".equals(raw)) {
+                Word word = args.get(i);
+                String raw = word.text();
+                if (!optionsEnded && !word.quoted() && "--".equals(raw)) {
                     optionsEnded = true;
                     continue;
                 }
-                if (!optionsEnded && raw.startsWith("-")) {
+                if (!optionsEnded && !word.quoted() && raw.startsWith("-")) {
                     int next = inspectSafeWebRequestOption(args, i, raw);
                     if (next == -1) {
                         return true;

@@ -25,6 +25,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.StateCounts;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * Use cases over {@link MaintenanceStore} for the admin {@code /api/maintenance/*} lifecycle endpoints
@@ -241,7 +242,7 @@ public class MaintenanceService {
     }
 
     private String normalizeOptionalOwner(String owner) {
-        if (owner == null) {
+        if (owner == null || Utf8Text.hasInvalidOrHiddenCharacters(owner)) {
             return null;
         }
         String trimmed = owner.trim();

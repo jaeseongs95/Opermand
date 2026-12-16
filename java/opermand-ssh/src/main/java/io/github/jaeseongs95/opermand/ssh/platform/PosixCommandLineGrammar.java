@@ -84,10 +84,14 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
     private static final Set<String> SED_SAFE_LONG_FLAGS = Set.of(
         "--quiet", "--silent", "--regexp-extended", "--posix", "--separate", "--unbuffered", "--null-data", "--zero-terminated", "--debug", "--version", "--help"
     );
-    private static final Set<String> AWK_SAFE_LONG_FLAGS = Set.of(
-        "--field-separator", "--assign", "--posix", "--traditional", "--non-decimal-data", "--bignum", "--version", "--help"
+    private static final Set<Character> SED_SAFE_SHORT_BOOLEAN_FLAGS = Set.of('n', 'E', 'r', 's', 'u', 'z');
+    private static final Set<String> AWK_SAFE_LONG_BOOLEAN_FLAGS = Set.of(
+        "--posix", "--traditional", "--non-decimal-data", "--bignum", "--version", "--help"
     );
+    private static final Set<String> AWK_SAFE_LONG_VALUE_FLAGS = Set.of("--field-separator", "--assign");
     private static final Set<String> AWK_SAFE_LONG_VALUE_PREFIXES = Set.of("--field-separator=", "--assign=");
+    private static final Set<Character> AWK_SAFE_SHORT_BOOLEAN_FLAGS = Set.of('P', 'c', 'n', 'M', 'V', 'h', 'b', 'r', 'N', 'O', 's');
+    private static final Set<Character> AWK_SAFE_SHORT_VALUE_FLAGS = Set.of('F', 'v');
     private static final Set<String> CURL_SAFE_LONG_FLAGS = Set.of(
         "--silent", "--show-error", "--fail", "--location", "--head", "--include", "--verbose",
         "--compressed", "--http1.1", "--http2", "--ipv4", "--ipv6", "--version", "--help"
@@ -238,6 +242,9 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             if (flag == 'l') {
                 return scanSedLineLengthFlag(args, index, arg, k, state);
             }
+            if (!SED_SAFE_SHORT_BOOLEAN_FLAGS.contains(flag)) {
+                state.unsafe = true;
+            }
         }
         return index;
     }
@@ -249,12 +256,10 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             }
             return index;
         }
-        if (index + 1 < args.size()) {
-            if (isAsciiDigits(args.get(index + 1))) {
-                return index + 1;
-            }
-            state.unsafe = true;
+        if (index + 1 < args.size() && isAsciiDigits(args.get(index + 1))) {
+            return index + 1;
         }
+        state.unsafe = true;
         return index;
     }
 
@@ -290,41 +295,61 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         boolean unsafe = false;
         boolean sudo = false;
         boolean endOfFlags = false;
-        for (String arg : args) {
+        for (int i = 0; i < args.size(); i++) {
+            String arg = args.get(i);
+            unsafe |= hasAwkUnsafeText(arg);
+            sudo |= Reader.containsPrivilegeWrapper(arg);
             if (!endOfFlags && "--".equals(arg)) {
                 endOfFlags = true;
                 continue;
             }
             if (!endOfFlags && arg.startsWith("--")) {
-                if (!UTILITY_RULES.isAllowedLongFlag(arg, AWK_SAFE_LONG_FLAGS, AWK_SAFE_LONG_VALUE_PREFIXES)) {
+                if (AWK_SAFE_LONG_VALUE_FLAGS.contains(arg)) {
+                    if (i + 1 >= args.size()) {
+                        unsafe = true;
+                        continue;
+                    }
+                    String val = args.get(++i);
+                    unsafe |= hasAwkUnsafeText(val);
+                    sudo |= Reader.containsPrivilegeWrapper(val);
+                } else if (!UTILITY_RULES.isAllowedLongFlag(arg, AWK_SAFE_LONG_BOOLEAN_FLAGS, AWK_SAFE_LONG_VALUE_PREFIXES)) {
                     unsafe = true;
                 }
-            } else if (!endOfFlags && arg.startsWith("-") && arg.length() > 1 && hasUnsafeAwkShortFlag(arg)) {
-                unsafe = true;
-            }
-            if (arg.contains("@load") || arg.contains("@include") || arg.contains("system")
-                || arg.contains("getline") || arg.contains(">") || arg.contains("|")) {
-                unsafe = true;
-            }
-            if (Reader.containsPrivilegeWrapper(arg)) {
-                sudo = true;
+            } else if (!endOfFlags && arg.startsWith("-") && arg.length() > 1) {
+                int next = scanSafeAwkShortBundle(args, i, arg);
+                if (next < 0) {
+                    unsafe = true;
+                } else if (next > i) {
+                    i = next;
+                    String val = args.get(i);
+                    unsafe |= hasAwkUnsafeText(val);
+                    sudo |= Reader.containsPrivilegeWrapper(val);
+                }
             }
         }
         return new ArgCheck(unsafe, sudo);
     }
 
-    private static boolean hasUnsafeAwkShortFlag(String arg) {
+    private static boolean hasAwkUnsafeText(String arg) {
+        return arg.contains("@load") || arg.contains("@include") || arg.contains("system")
+            || arg.contains("getline") || arg.contains(">") || arg.contains("|");
+    }
+
+    private static int scanSafeAwkShortBundle(List<String> args, int index, String arg) {
         for (int k = 1; k < arg.length(); k++) {
             char flag = arg.charAt(k);
-            if (flag == 'v' || flag == 'F') {
-                return false;
+            if (AWK_SAFE_SHORT_BOOLEAN_FLAGS.contains(flag)) {
+                continue;
             }
-            if (flag == 'f' || flag == 'i' || flag == 'E' || flag == 'l' || flag == 'o' || flag == 'p'
-                || flag == 'W' || flag == 'd' || flag == 'D') {
-                return true;
+            if (AWK_SAFE_SHORT_VALUE_FLAGS.contains(flag)) {
+                if (k + 1 < arg.length()) {
+                    return index;
+                }
+                return index + 1 < args.size() ? index + 1 : -1;
             }
+            return -1;
         }
-        return false;
+        return index;
     }
 
     static boolean isExplicitHttpUrl(String value) {

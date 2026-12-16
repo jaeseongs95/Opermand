@@ -706,4 +706,62 @@ class WindowsCommandLineGrammarTest {
         assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(safeTar, safeAnalysis), false, false))
             .isEqualTo(DecisionReason.COMMAND_SET);
     }
+
+    @Test
+    @DisplayName("Windows ported utilities and PowerShell cmdlets prevent option-value and quoted -- desync bypasses")
+    void windowsUtilitiesAndCmdletsBlockOptionArityAndQuotedDoubleDashDesync() {
+        RuleApprovalPolicy policy = new RuleApprovalPolicy();
+        CommandNames approved = new CommandNames(List.of(
+            "awk.exe", "gawk.exe", "mawk.exe", "nawk.exe", "git.exe", "sort.exe", "sed.exe",
+            "Microsoft.PowerShell.Management\\Get-Service",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest"
+        ).stream().map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new WindowsPolicyName(name)).toList());
+        TargetRule rule = new TargetRule(
+            new TargetId("win"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.WINDOWS,
+            approved, CommandNames.none(), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE
+        );
+        RuleLookup lookup = new RuleLookup.Rule(rule);
+
+        List<String> blocked = List.of(
+            "awk.exe -F -- -f C:\\temp\\evil.awk C:\\temp\\in.txt",
+            "gawk.exe --field-separator -- -oC:\\temp\\pwn.txt '{ print 1 }' C:\\temp\\in.txt",
+            "gawk.exe --assign -- -f C:\\temp\\evil.awk C:\\temp\\in.txt",
+            "mawk.exe -F -- -f C:\\temp\\evil.awk C:\\temp\\in.txt",
+            "nawk.exe -v -- -f C:\\temp\\evil.awk C:\\temp\\in.txt",
+            "git.exe for-each-ref --format -- --help",
+            "git.exe for-each-ref --count -- --help",
+            "git.exe log -n -- --help",
+            "sort.exe --key -- -o C:\\temp\\pwn.txt C:\\temp\\in.txt",
+            "sort.exe -t -- -o C:\\temp\\pwn.txt C:\\temp\\in.txt",
+            "sort.exe -rk -- -o C:\\temp\\pwn.txt C:\\temp\\in.txt",
+            "sort.exe --key /o C:\\temp\\pwn.txt C:\\temp\\in.txt",
+            "sed.exe -n 'p' -l",
+            "Microsoft.PowerShell.Management\\Get-Service -Name '--' -ComputerName localhost",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest -UserAgent '--' -OutFile C:\\temp\\pwn.ps1 -Uri https://example.com",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest '--' -Credential admin https://example.com"
+        );
+        for (String line : blocked) {
+            CommandText text = new CommandText(line);
+            CommandLineAnalysis analysis = grammar.analyze(text);
+            assertThat(analysis.isComplete()).as(line).isFalse();
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false))
+                .as(line)
+                .isEqualTo(DecisionReason.NO_MATCHING_RULE);
+        }
+
+        for (String safe : List.of(
+            "awk.exe -F ',' '{ print $1 }' C:\\temp\\in.txt",
+            "git.exe for-each-ref --format '%(refname)' --count 3",
+            "sort.exe -k '1,1' C:\\temp\\in.txt",
+            "Microsoft.PowerShell.Management\\Get-Service -Name '--'",
+            "Microsoft.PowerShell.Utility\\Invoke-WebRequest -Uri https://example.com -UserAgent probe"
+        )) {
+            CommandText text = new CommandText(safe);
+            CommandLineAnalysis analysis = grammar.analyze(text);
+            assertThat(analysis.isComplete()).as(safe).isTrue();
+            assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(text, analysis), false, false))
+                .as(safe)
+                .isEqualTo(DecisionReason.COMMAND_SET);
+        }
+    }
 }

@@ -117,9 +117,17 @@ class SudoServerPlaceTest {
     }
 
     @Test
-    @DisplayName("what is no path of a POSIX target is refused when the place is made: relative, empty, with a line break or a NUL, or very long")
+    @DisplayName("what is no path of a POSIX target is refused when the place is made: relative, empty, with control/hidden Unicode, lone surrogates, or very long")
     void aPlaceMustBeAnAbsolutePath() {
-        for (String bad : List.of("", "sftp-server", "usr/lib/sftp-server", "/usr/lib/sftp-server\nrm -rf /", "/usr/lib/\0sftp-server", "/" + "a".repeat(600))) {
+        for (String bad : List.of(
+            "", "sftp-server", "usr/lib/sftp-server",
+            "/usr/lib/sftp-server\nrm -rf /", "/usr/lib/\0sftp-server",
+            "/usr/lib/\u202Esftp-server", "/usr/lib/\u200Bsftp-server",
+            "/usr/lib/\u3164sftp-server", "/usr/lib/\u034Fsftp-server",
+            "/usr/lib/\u2028sftp-server", "/usr/lib/\uD800sftp-server",
+            "/usr/lib/" + new String(Character.toChars(0xE0001)) + "sftp-server",
+            "/" + "a".repeat(600)
+        )) {
             assertThatThrownBy(() -> new SftpServerPath(bad)).as("place %s", bad.length() > 40 ? bad.substring(0, 40) : bad).isInstanceOf(IllegalArgumentException.class);
         }
     }

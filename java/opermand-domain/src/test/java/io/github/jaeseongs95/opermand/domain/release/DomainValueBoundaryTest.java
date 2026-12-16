@@ -253,6 +253,27 @@ class DomainValueBoundaryTest {
         // Small domain value guards
         assertThatThrownBy(() -> new ConflictKey.Of("")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new ConflictKey.Of("a".repeat(513))).isInstanceOf(IllegalArgumentException.class);
+        for (String badKey : List.of("key\0x", "key\nx", "key\u202Ex", "key\u200Bx", "key\u3164x", "key\u034Fx", "key\uD800x")) {
+            assertThatThrownBy(() -> new ConflictKey.Of(badKey)).as("conflict key %s", badKey).isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(Utf8Text.hasInvalidOrHiddenCharacters("plain-visible")).isFalse();
+        assertThat(Utf8Text.hasInvalidOrHiddenCharacters("bad\uD800surrogate")).isTrue();
+        assertThat(Utf8Text.hasInvalidOrHiddenCharacters("bad\u3164filler")).isTrue();
+
+        // DeviceToken rejects control-padded names and lone surrogates before trimming while still trimming ASCII spaces
+        DeviceTokenId tokId = new DeviceTokenId("abcdefghijklmnopqrstuv");
+        DeviceTokenSecretDigest digest = new DeviceTokenSecretDigest("b".repeat(64));
+        DeviceToken spaced = new DeviceToken(tokId, " laptop ", digest, now, "owner", null, null);
+        assertThat(spaced.name()).isEqualTo("laptop");
+        for (String badName : List.of("\0laptop\n", "\u001Blaptop", "\tlaptop", "laptop\u3164", "laptop\u202E", "laptop\uD800")) {
+            assertThatThrownBy(() -> new DeviceToken(tokId, badName, digest, now, "owner", null, null))
+                .as("device name %s", badName)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> new DeviceToken(tokId, "laptop", digest, now, "owner\uD800", null, null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeviceToken(tokId, "laptop", digest, now, "owner", now, "revoker\uD800"))
+            .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new TimeoutMs.After(0)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new StreamCapture.Captured(-1, 0, 0, io.github.jaeseongs95.opermand.domain.operation.Truncation.COMPLETE))
             .isInstanceOf(IllegalArgumentException.class);

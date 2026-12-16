@@ -214,7 +214,7 @@ class PlatformBoundaryTest {
         assertThat(posix("sed -e").isComplete()).isTrue();
         assertThat(posix("sed -l 80 'p' file").isComplete()).isTrue();
         assertThat(posix("sed -l80 'p' file").isComplete()).isTrue();
-        assertThat(posix("sed -l").isComplete()).isTrue();
+        assertThat(posix("sed -l").isComplete()).isFalse();
         assertThat(posix("sed -n '1,5p' file").isComplete()).isTrue();
 
         // sed script parser edge cases: addresses, modifiers, comments, s/y, brackets, escapes

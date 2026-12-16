@@ -54,6 +54,7 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * Coordinates persistent database storage, write-only encrypted secret files, audit logging,
@@ -75,7 +76,6 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     private static final int MAX_PRIVATE_KEY_BYTES = 32 * 1024;
     private static final int MAX_SECRET_LINE_BYTES = 4 * 1024;
     private static final int MAX_JUMP_HOPS = 5;
-    private static final Pattern CONTROL_OR_FORMAT = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
     private static final Pattern SHA256_PIN = Pattern.compile("^SHA256:[A-Za-z0-9+/]{43}$");
 
     private final LiveTargetRegistry registry;
@@ -653,7 +653,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
 
         Setting<ProfileAlias> via = Setting.unset();
         if (rawVia != null && !rawVia.isBlank()) {
-            ProfileAlias viaAlias = parseProfileAlias(rawVia.trim(), "via");
+            ProfileAlias viaAlias = parseProfileAlias(rawVia, "via");
             if (!profileMap.containsKey(viaAlias)) {
                 throw invalidConfig("Jump host profile '" + viaAlias.value() + "' does not exist");
             }
@@ -875,16 +875,16 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 : TargetDisplayName.of(id.value());
 
             Setting<PosixRemotePath> allowedRoot = rawAllowedRoot != null && !rawAllowedRoot.isBlank()
-                ? Setting.given(new PosixRemotePath(rawAllowedRoot.trim()))
+                ? Setting.given(new PosixRemotePath(stripClean(rawAllowedRoot, "allowedRoot")))
                 : Setting.unset();
             Setting<PosixPythonExecutable> posixPython = rawPosixPython != null && !rawPosixPython.isBlank()
-                ? Setting.given(new PosixPythonExecutable(rawPosixPython.trim()))
+                ? Setting.given(new PosixPythonExecutable(stripClean(rawPosixPython, "posixPython")))
                 : Setting.unset();
             Setting<WindowsDirectory> windowsWorkdir = rawWindowsWorkdir != null && !rawWindowsWorkdir.isBlank()
-                ? Setting.given(new WindowsDirectory(rawWindowsWorkdir.trim()))
+                ? Setting.given(new WindowsDirectory(stripClean(rawWindowsWorkdir, "windowsWorkdir")))
                 : Setting.unset();
             Setting<WindowsPythonExecutable> windowsPython = rawWindowsPython != null && !rawWindowsPython.isBlank()
-                ? Setting.given(new WindowsPythonExecutable(rawWindowsPython.trim()))
+                ? Setting.given(new WindowsPythonExecutable(stripClean(rawWindowsPython, "windowsPython")))
                 : Setting.unset();
 
             WindowsRuntime windows = os == TargetOs.WINDOWS
@@ -1186,8 +1186,9 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         if (raw == null || raw.isBlank()) {
             throw invalidConfig("targetId is required");
         }
+        String cleaned = stripClean(raw, "targetId");
         try {
-            return new TargetId(raw.trim());
+            return new TargetId(cleaned);
         } catch (IllegalArgumentException ex) {
             throw invalidConfig(ex.getMessage(), ex);
         }
@@ -1197,8 +1198,9 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         if (raw == null || raw.isBlank()) {
             throw invalidConfig(field + " is required");
         }
+        String cleaned = stripClean(raw, field);
         try {
-            return new ProfileAlias(raw.trim());
+            return new ProfileAlias(cleaned);
         } catch (IllegalArgumentException ex) {
             throw invalidConfig(field + ": " + ex.getMessage(), ex);
         }
@@ -1218,8 +1220,8 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         if (raw == null || raw.isBlank()) {
             throw invalidConfig(field + " is required");
         }
-        String trimmed = raw.strip();
-        if (trimmed.length() > maxChars || CONTROL_OR_FORMAT.matcher(trimmed).find()) {
+        String trimmed = stripClean(raw, field);
+        if (trimmed.length() > maxChars) {
             throw invalidConfig(field + " has invalid characters or exceeds " + maxChars + " characters");
         }
         if (disallowWhitespace && trimmed.chars().anyMatch(Character::isWhitespace)) {
@@ -1232,11 +1234,18 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         if (raw == null || raw.isBlank()) {
             return Setting.unset();
         }
-        String trimmed = raw.strip();
-        if (trimmed.length() > maxChars || CONTROL_OR_FORMAT.matcher(trimmed).find()) {
+        String trimmed = stripClean(raw, field);
+        if (trimmed.length() > maxChars) {
             throw invalidConfig(field + " has invalid characters or exceeds " + maxChars + " characters");
         }
         return Setting.given(trimmed);
+    }
+
+    private static String stripClean(String raw, String field) {
+        if (Utf8Text.hasInvalidOrHiddenCharacters(raw)) {
+            throw invalidConfig(field + " has invalid characters");
+        }
+        return raw.strip();
     }
 
     private static void validateHostKeyPin(String pin) {
@@ -1261,14 +1270,10 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     }
 
     private static String sanitizeCorrelationKey(String actor) {
-        if (actor == null || actor.isBlank()) {
+        if (actor == null || actor.isBlank() || Utf8Text.hasInvalidOrHiddenCharacters(actor)) {
             return null;
         }
-        String trimmed = actor.strip();
-        if (CONTROL_OR_FORMAT.matcher(trimmed).find()) {
-            return null;
-        }
-        String truncated = AuditEvent.truncateNote(trimmed, AuditEvent.MAX_CORRELATION_KEY_CHARS);
+        String truncated = AuditEvent.truncateNote(actor.strip(), AuditEvent.MAX_CORRELATION_KEY_CHARS);
         return truncated.isEmpty() ? null : truncated;
     }
 

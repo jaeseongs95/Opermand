@@ -57,6 +57,11 @@ public record Utf8Text(String value) {
         return value.codePoints().anyMatch(Utf8Text::isHiddenCodePoint);
     }
 
+    /** True when the text has a lone surrogate or any hidden, control, bidirectional, invisible-filler, or format character. */
+    public static boolean hasInvalidOrHiddenCharacters(String text) {
+        return !isWellFormed(text) || new Utf8Text(text).hasHiddenCharacters();
+    }
+
     /** True when a hidden character is present after the layout (paired CR LF, LF, TAB) is taken out. A lone CR is hidden. */
     public boolean hasHiddenCharactersBesidesLayout() {
         return LAYOUT.matcher(value).replaceAll("").codePoints().anyMatch(Utf8Text::isHiddenCodePoint);

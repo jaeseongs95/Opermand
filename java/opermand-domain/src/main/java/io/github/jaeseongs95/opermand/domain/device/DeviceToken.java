@@ -28,12 +28,15 @@ public record DeviceToken(
         Objects.requireNonNull(secretSha256, "secretSha256");
         Objects.requireNonNull(createdAt, "createdAt");
         Objects.requireNonNull(createdBy, "createdBy");
+        if (Utf8Text.hasInvalidOrHiddenCharacters(name)) {
+            throw new IllegalArgumentException("Device token name must be 1.." + MAX_NAME_CHARS + " visible characters");
+        }
         String trimmed = name.trim();
-        if (trimmed.isEmpty() || trimmed.length() > MAX_NAME_CHARS || new Utf8Text(trimmed).hasHiddenCharacters()) {
+        if (trimmed.isEmpty() || trimmed.length() > MAX_NAME_CHARS) {
             throw new IllegalArgumentException("Device token name must be 1.." + MAX_NAME_CHARS + " visible characters");
         }
         name = trimmed;
-        if (createdBy.isBlank() || createdBy.length() > MAX_ACTOR_CHARS || new Utf8Text(createdBy).hasHiddenCharacters()) {
+        if (createdBy.isBlank() || createdBy.length() > MAX_ACTOR_CHARS || Utf8Text.hasInvalidOrHiddenCharacters(createdBy)) {
             throw new IllegalArgumentException("createdBy must be 1.." + MAX_ACTOR_CHARS + " visible characters");
         }
         if ((revokedAt == null) != (revokedBy == null)) {
@@ -43,7 +46,7 @@ public record DeviceToken(
             if (revokedAt.isBefore(createdAt)) {
                 throw new IllegalArgumentException("revokedAt must not precede createdAt");
             }
-            if (revokedBy.isBlank() || revokedBy.length() > MAX_ACTOR_CHARS || new Utf8Text(revokedBy).hasHiddenCharacters()) {
+            if (revokedBy.isBlank() || revokedBy.length() > MAX_ACTOR_CHARS || Utf8Text.hasInvalidOrHiddenCharacters(revokedBy)) {
                 throw new IllegalArgumentException("revokedBy must be 1.." + MAX_ACTOR_CHARS + " visible characters");
             }
         }
