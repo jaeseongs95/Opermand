@@ -40,6 +40,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -222,6 +224,14 @@ class McpOAuthTomcatIntegrationTest {
                 new LoginThrottle(FIXED_CLOCK),
                 new OAuthDcrRateLimiter(FIXED_CLOCK, 50, 60)
             );
+        }
+
+        @RestController
+        static final class ProbeController {
+            @GetMapping("/health")
+            String health() {
+                return "ok";
+            }
         }
     }
 
@@ -466,6 +476,104 @@ class McpOAuthTomcatIntegrationTest {
             );
             assertThat(dualOriginMcp.statusCode()).isEqualTo(403);
             assertThat(json.readTree(dualOriginMcp.body()).path("code").asString()).isEqualTo("ORIGIN_REJECTED");
+
+            // 8. Malformed percent-encoding and invalid UTF-8 on /oauth/token and /oauth/revoke -> 400 invalid_request
+            String badPctCode = issueAuthorizationCode(basicClient.client().clientId().value(), verifierBasic);
+            for (String malformedTokenBody : List.of(
+                "grant_type=authorization_code&grant_type=bad%GG&code=" + urlEncode(badPctCode)
+                    + "&redirect_uri=" + urlEncode(REDIRECT_URI)
+                    + "&code_verifier=" + urlEncode(verifierBasic)
+                    + "&resource=" + urlEncode(PUBLIC_URL),
+                "grant_type=authorization_code&grant_type=x%2&code=" + urlEncode(badPctCode)
+                    + "&redirect_uri=" + urlEncode(REDIRECT_URI)
+                    + "&code_verifier=" + urlEncode(verifierBasic)
+                    + "&resource=" + urlEncode(PUBLIC_URL),
+                "grant_type=%FF&code=" + urlEncode(badPctCode)
+                    + "&redirect_uri=" + urlEncode(REDIRECT_URI)
+                    + "&code_verifier=" + urlEncode(verifierBasic)
+                    + "&resource=" + urlEncode(PUBLIC_URL)
+            )) {
+                HttpResponse<String> badPctRes = http.send(
+                    HttpRequest.newBuilder(uri("/oauth/token"))
+                        .header(HttpHeaders.AUTHORIZATION, basicAuth)
+                        .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_FORM_URLENCODED_VALUE)
+                        .POST(HttpRequest.BodyPublishers.ofString(malformedTokenBody))
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString()
+                );
+                assertThat(badPctRes.statusCode()).isEqualTo(400);
+                assertThat(badPctRes.headers().firstValue(HttpHeaders.CACHE_CONTROL)).contains("no-store");
+                assertThat(badPctRes.headers().firstValue(HttpHeaders.PRAGMA)).contains("no-cache");
+                assertThat(json.readTree(badPctRes.body()).path("error").asString()).isEqualTo("invalid_request");
+            }
+
+            HttpResponse<String> badPctRevokeRes = http.send(
+                HttpRequest.newBuilder(uri("/oauth/revoke"))
+                    .header(HttpHeaders.AUTHORIZATION, basicAuth)
+                    .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_FORM_URLENCODED_VALUE)
+                    .POST(HttpRequest.BodyPublishers.ofString("token=bad%GG"))
+                    .build(),
+                HttpResponse.BodyHandlers.ofString()
+            );
+            assertThat(badPctRevokeRes.statusCode()).isEqualTo(400);
+            assertThat(badPctRevokeRes.headers().firstValue(HttpHeaders.CACHE_CONTROL)).contains("no-store");
+            assertThat(badPctRevokeRes.headers().firstValue(HttpHeaders.PRAGMA)).contains("no-cache");
+            assertThat(json.readTree(badPctRevokeRes.body()).path("error").asString()).isEqualTo("invalid_request");
+
+            // 9. Comma-combined, blank, whitespace-containing, and unknown Sec-Fetch-Site headers are rejected on /health and /mcp
+            for (String badSecFetch : List.of(
+                "same-origin, cross-site",
+                "cross-site, same-origin",
+                "",
+                "same-origin cross-site",
+                "unknown"
+            )) {
+                HttpResponse<String> badHealth = http.send(
+                    HttpRequest.newBuilder(uri("/health"))
+                        .header("Sec-Fetch-Site", badSecFetch)
+                        .GET()
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString()
+                );
+                assertThat(badHealth.statusCode()).as("/health Sec-Fetch-Site=%s", badSecFetch).isEqualTo(403);
+                assertThat(json.readTree(badHealth.body()).path("code").asString()).isEqualTo("ORIGIN_REJECTED");
+
+                HttpResponse<String> badMcp = http.send(
+                    HttpRequest.newBuilder(uri("/mcp"))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
+                        .header("Sec-Fetch-Site", badSecFetch)
+                        .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                        .POST(HttpRequest.BodyPublishers.ofString("{}"))
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString()
+                );
+                assertThat(badMcp.statusCode()).as("/mcp Sec-Fetch-Site=%s", badSecFetch).isEqualTo(403);
+                assertThat(json.readTree(badMcp.body()).path("code").asString()).isEqualTo("ORIGIN_REJECTED");
+            }
+
+            String mcpInitBody = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-03-26\",\"capabilities\":{},\"clientInfo\":{\"name\":\"tomcat-test\",\"version\":\"1.0\"}}}";
+            for (String allowedSecFetch : List.of("same-origin", "same-site", "none")) {
+                HttpResponse<String> okHealth = http.send(
+                    HttpRequest.newBuilder(uri("/health"))
+                        .header("Sec-Fetch-Site", allowedSecFetch)
+                        .GET()
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString()
+                );
+                assertThat(okHealth.statusCode()).as("/health Sec-Fetch-Site=%s", allowedSecFetch).isEqualTo(200);
+
+                HttpResponse<String> okMcp = http.send(
+                    HttpRequest.newBuilder(uri("/mcp"))
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
+                        .header("Sec-Fetch-Site", allowedSecFetch)
+                        .header(HttpHeaders.ACCEPT, "application/json, text/event-stream")
+                        .header(HttpHeaders.CONTENT_TYPE, MediaType.APPLICATION_JSON_VALUE)
+                        .POST(HttpRequest.BodyPublishers.ofString(mcpInitBody))
+                        .build(),
+                    HttpResponse.BodyHandlers.ofString()
+                );
+                assertThat(okMcp.statusCode()).as("/mcp Sec-Fetch-Site=%s", allowedSecFetch).isEqualTo(200);
+            }
         }
     }
 

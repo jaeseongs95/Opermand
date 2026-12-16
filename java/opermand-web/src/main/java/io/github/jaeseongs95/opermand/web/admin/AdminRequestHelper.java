@@ -8,6 +8,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -442,7 +443,20 @@ public class AdminRequestHelper {
     }
 
     private static String extractBearerToken(HttpServletRequest request) {
-        String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+        Enumeration<String> headers = request.getHeaders(HttpHeaders.AUTHORIZATION);
+        String header = null;
+        if (headers == null) {
+            header = request.getHeader(HttpHeaders.AUTHORIZATION);
+        } else {
+            int count = 0;
+            while (headers.hasMoreElements()) {
+                header = headers.nextElement();
+                count++;
+                if (count > 1) {
+                    return null;
+                }
+            }
+        }
         if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
             return null;
         }

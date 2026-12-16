@@ -698,7 +698,8 @@ class AdminControllersCoverageTest {
         mvc.perform(post("/api/files/uploads").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"fileName\":\"a.txt\",\"size\":" + data.length + ",\"sha256\":\"" + shaHex + "\",\"remotePath\":\"/tmp/a.txt\",\"target\":null,\"overwrite\":null,\"elevate\":true}"))
-            .andExpect(status().isInsufficientStorage());
+            .andExpect(status().isInsufficientStorage())
+            .andExpect(jsonPath("$.code").value("ARTIFACT_STORAGE_FULL"));
         refuseDirectBegin.set(false);
 
         for (Map.Entry<String, String> badUpload : List.of(
@@ -813,7 +814,9 @@ class AdminControllersCoverageTest {
         returnUnassignedDownload.set(false);
 
         throwCloseVerified.set(true);
-        mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth)).andExpect(status().is5xxServerError());
+        mvc.perform(post("/api/" + dlOpId + "/download").principal(ownerAuth))
+            .andExpect(status().is5xxServerError())
+            .andExpect(jsonPath("$.code").value("ARTIFACT_READ_UNAVAILABLE"));
         mvc.perform(head(dlUrl)).andExpect(status().isForbidden());
         throwCloseVerified.set(false);
 
@@ -850,7 +853,8 @@ class AdminControllersCoverageTest {
         mvc.perform(post("/api/artifacts").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN)
             .contentType(MediaType.APPLICATION_JSON)
             .content("{\"operationKey\":\"staged_op_key_000001\",\"fileName\":\"s.bin\",\"size\":" + data.length + ",\"sha256\":\"" + shaHex + "\"}"))
-            .andExpect(status().isInsufficientStorage());
+            .andExpect(status().isInsufficientStorage())
+            .andExpect(jsonPath("$.code").value("ARTIFACT_STORAGE_FULL"));
         refuseStagedBegin.set(false);
 
         for (Map.Entry<String, String> badArt : List.of(

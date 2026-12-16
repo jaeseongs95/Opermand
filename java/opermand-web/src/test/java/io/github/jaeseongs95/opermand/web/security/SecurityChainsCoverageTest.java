@@ -17,12 +17,15 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import jakarta.servlet.Filter;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletRequestWrapper;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -269,9 +272,22 @@ class SecurityChainsCoverageTest {
                     .header(HttpHeaders.ORIGIN, "https://evil.example"))
                 .andExpect(status().isForbidden())
                 .andExpect(jsonPath("$.code").value("ORIGIN_REJECTED"));
+            mvc.perform(get("/api/maintenance/status").servletPath("/api/maintenance/status"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+            mvc.perform(get("/api/maintenance/status").servletPath("/api/maintenance/status")
+                    .header(HttpHeaders.AUTHORIZATION, "Basic dXNlcjpwYXNz"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
             mvc.perform(get("/api/maintenance/status").servletPath("/api/maintenance/status")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer   "))
-                .andExpect(status().isUnauthorized());
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+            mvc.perform(get("/api/maintenance/status").servletPath("/api/maintenance/status")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer extra-token-00000000"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
             for (int i = 0; i < 6; i++) {
                 mvc.perform(get("/api/maintenance/status").servletPath("/api/maintenance/status")
                         .header(HttpHeaders.AUTHORIZATION, "Bearer " + dev.token())
@@ -286,6 +302,31 @@ class SecurityChainsCoverageTest {
             mvc.perform(get("/api/capacity").servletPath("/api/capacity")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN))
                 .andExpect(status().isOk());
+            mvc.perform(get("/api/capacity").servletPath("/api/capacity")
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN)
+                    .header(HttpHeaders.AUTHORIZATION, "Bearer second-token-00000000"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("UNAUTHENTICATED"));
+            // Direct BearerAuthFilter null-enumeration fallback still extracts single Authorization header
+            Filter maintenanceBearerFilter = ctx.getBean("maintenanceSecurityFilterChain", SecurityFilterChain.class).getFilters().get(2);
+            MockHttpServletRequest fallbackBase = new MockHttpServletRequest("GET", "/api/maintenance/status");
+            fallbackBase.setServletPath("/api/maintenance/status");
+            HttpServletRequest nullEnumBearerReq = new HttpServletRequestWrapper(fallbackBase) {
+                @Override
+                public Enumeration<String> getHeaders(String name) {
+                    return HttpHeaders.AUTHORIZATION.equalsIgnoreCase(name) ? null : super.getHeaders(name);
+                }
+
+                @Override
+                public String getHeader(String name) {
+                    return HttpHeaders.AUTHORIZATION.equalsIgnoreCase(name) ? "Bearer " + ADMIN_TOKEN : super.getHeader(name);
+                }
+            };
+            MockHttpServletResponse fallbackBearerResp = new MockHttpServletResponse();
+            MockFilterChain fallbackBearerChain = new MockFilterChain();
+            maintenanceBearerFilter.doFilter(nullEnumBearerReq, fallbackBearerResp, fallbackBearerChain);
+            assertThat(fallbackBearerResp.getStatus()).isEqualTo(200);
+            assertThat(fallbackBearerChain.getRequest()).isNotNull();
             mvc.perform(get("/api/targets").servletPath("/api/targets")
                     .header(HttpHeaders.AUTHORIZATION, "Bearer " + dev.token()))
                 .andExpect(status().isOk());

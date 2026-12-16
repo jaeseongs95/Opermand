@@ -10,6 +10,8 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collections;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -348,14 +350,187 @@ class McpSecurityConfigurationTest {
         assertThat(dualSecFetchResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
     }
 
+    @ParameterizedTest
+    @DisplayName("permits single valid non-cross-site Sec-Fetch-Site tokens on /health and /mcp")
+    @ValueSource(strings = {"same-origin", "same-site", "none", "SAME-ORIGIN", " same-site "})
+    void permitsAllowedSecFetchSiteTokens(String secFetchSite) throws Exception {
+        Filter filter = mcpFilter(ADMIN_ORIGIN);
+
+        MockHttpServletRequest healthReq = new MockHttpServletRequest("GET", "/health");
+        healthReq.setServletPath("/health");
+        healthReq.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        healthReq.addHeader("Sec-Fetch-Site", secFetchSite);
+        MockHttpServletResponse healthResp = new MockHttpServletResponse();
+        MockFilterChain healthChain = new MockFilterChain();
+        filter.doFilter(healthReq, healthResp, healthChain);
+        assertThat(healthResp.getStatus()).isEqualTo(200);
+        assertThat(healthChain.getRequest()).isNotNull();
+
+        MockHttpServletRequest mcpReq = new MockHttpServletRequest("POST", "/mcp");
+        mcpReq.setServletPath("/mcp");
+        mcpReq.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        mcpReq.addHeader("Sec-Fetch-Site", secFetchSite);
+        mcpReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockHttpServletResponse mcpResp = new MockHttpServletResponse();
+        MockFilterChain mcpChain = new MockFilterChain();
+        filter.doFilter(mcpReq, mcpResp, mcpChain);
+        assertThat(mcpResp.getStatus()).isEqualTo(200);
+        assertThat(mcpChain.getRequest()).isNotNull();
+    }
+
+    @ParameterizedTest
+    @DisplayName("rejects comma-combined, blank, whitespace-containing, control-char, or unknown Sec-Fetch-Site values with 403 ORIGIN_REJECTED")
+    @ValueSource(strings = {
+        "cross-site",
+        "same-origin, cross-site",
+        "cross-site, same-origin",
+        "",
+        "   ",
+        "same-origin cross-site",
+        "unknown",
+        "\u0000same-origin",
+        "same-origin\n"
+    })
+    void rejectsMalformedOrCombinedSecFetchSiteHeaderValues(String secFetchSite) throws Exception {
+        Filter filter = mcpFilter(ADMIN_ORIGIN);
+
+        MockHttpServletRequest healthReq = new MockHttpServletRequest("GET", "/health");
+        healthReq.setServletPath("/health");
+        healthReq.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        healthReq.addHeader("Sec-Fetch-Site", secFetchSite);
+        MockHttpServletResponse healthResp = new MockHttpServletResponse();
+        MockFilterChain healthChain = new MockFilterChain();
+        filter.doFilter(healthReq, healthResp, healthChain);
+        assertThat(healthChain.getRequest()).isNull();
+        assertThat(healthResp.getStatus()).isEqualTo(403);
+        assertThat(healthResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+
+        MockHttpServletRequest mcpReq = new MockHttpServletRequest("POST", "/mcp");
+        mcpReq.setServletPath("/mcp");
+        mcpReq.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        mcpReq.addHeader("Sec-Fetch-Site", secFetchSite);
+        mcpReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockHttpServletResponse mcpResp = new MockHttpServletResponse();
+        MockFilterChain mcpChain = new MockFilterChain();
+        filter.doFilter(mcpReq, mcpResp, mcpChain);
+        assertThat(mcpChain.getRequest()).isNull();
+        assertThat(mcpResp.getStatus()).isEqualTo(403);
+        assertThat(mcpResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+    }
+
     @Test
-    @DisplayName("McpRequestBodyLimitFilter exposes form-urlencoded parameters from cached body without losing duplicate values or mutating internal arrays")
+    @DisplayName("validates Sec-Fetch-Site, Host, and Authorization headers fail-closed on duplicate headers and null enumeration fallbacks")
+    void validatesMultiHeaderEnumerationAndNullEnumerationFallbacks() throws Exception {
+        Filter filter = mcpFilter(ADMIN_ORIGIN);
+
+        // Sec-Fetch-Site: getHeaders returns null fallback validates combined value and allows valid/absent value
+        MockHttpServletRequest baseSecFetch = new MockHttpServletRequest("GET", "/health");
+        baseSecFetch.setServletPath("/health");
+        baseSecFetch.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        HttpServletRequest nullEnumBadSecFetch = withNullHeaderEnumeration(baseSecFetch, "Sec-Fetch-Site", "same-origin, cross-site");
+        MockHttpServletResponse badFallbackResp = new MockHttpServletResponse();
+        MockFilterChain badFallbackChain = new MockFilterChain();
+        filter.doFilter(nullEnumBadSecFetch, badFallbackResp, badFallbackChain);
+        assertThat(badFallbackChain.getRequest()).isNull();
+        assertThat(badFallbackResp.getStatus()).isEqualTo(403);
+        assertThat(badFallbackResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+
+        HttpServletRequest nullEnumGoodSecFetch = withNullHeaderEnumeration(baseSecFetch, "Sec-Fetch-Site", "same-origin");
+        MockFilterChain goodFallbackChain = new MockFilterChain();
+        filter.doFilter(nullEnumGoodSecFetch, new MockHttpServletResponse(), goodFallbackChain);
+        assertThat(goodFallbackChain.getRequest()).isNotNull();
+
+        HttpServletRequest nullEnumAbsentSecFetch = withNullHeaderEnumeration(baseSecFetch, "Sec-Fetch-Site", null);
+        MockFilterChain absentFallbackChain = new MockFilterChain();
+        filter.doFilter(nullEnumAbsentSecFetch, new MockHttpServletResponse(), absentFallbackChain);
+        assertThat(absentFallbackChain.getRequest()).isNotNull();
+
+        HttpServletRequest singleNullElemSecFetch = withSingleNullHeaderElement(baseSecFetch, "Sec-Fetch-Site");
+        MockHttpServletResponse singleNullSecResp = new MockHttpServletResponse();
+        MockFilterChain singleNullSecChain = new MockFilterChain();
+        filter.doFilter(singleNullElemSecFetch, singleNullSecResp, singleNullSecChain);
+        assertThat(singleNullSecChain.getRequest()).isNull();
+        assertThat(singleNullSecResp.getStatus()).isEqualTo(403);
+        assertThat(singleNullSecResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+
+        // Duplicate Host headers (both distinct and identical) and comma-combined Host are rejected fail-closed
+        MockHttpServletRequest dupHostReq = new MockHttpServletRequest("GET", "/health");
+        dupHostReq.setServletPath("/health");
+        dupHostReq.addHeader(HttpHeaders.HOST, "localhost");
+        dupHostReq.addHeader(HttpHeaders.HOST, "evil.example");
+        MockHttpServletResponse dupHostResp = new MockHttpServletResponse();
+        MockFilterChain dupHostChain = new MockFilterChain();
+        filter.doFilter(dupHostReq, dupHostResp, dupHostChain);
+        assertThat(dupHostChain.getRequest()).isNull();
+        assertThat(dupHostResp.getStatus()).isEqualTo(403);
+        assertThat(dupHostResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+
+        MockHttpServletRequest dupIdenticalHostReq = new MockHttpServletRequest("GET", "/health");
+        dupIdenticalHostReq.setServletPath("/health");
+        dupIdenticalHostReq.addHeader(HttpHeaders.HOST, "localhost");
+        dupIdenticalHostReq.addHeader(HttpHeaders.HOST, "localhost");
+        MockHttpServletResponse dupIdenticalHostResp = new MockHttpServletResponse();
+        filter.doFilter(dupIdenticalHostReq, dupIdenticalHostResp, new MockFilterChain());
+        assertThat(dupIdenticalHostResp.getStatus()).isEqualTo(403);
+        assertThat(dupIdenticalHostResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+
+        MockHttpServletRequest commaHostReq = new MockHttpServletRequest("GET", "/health");
+        commaHostReq.setServletPath("/health");
+        commaHostReq.addHeader(HttpHeaders.HOST, "localhost,evil.example");
+        MockHttpServletResponse commaHostResp = new MockHttpServletResponse();
+        filter.doFilter(commaHostReq, commaHostResp, new MockFilterChain());
+        assertThat(commaHostResp.getStatus()).isEqualTo(403);
+        assertThat(commaHostResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+
+        MockHttpServletRequest baseHostReq = new MockHttpServletRequest("GET", "/health");
+        baseHostReq.setServletPath("/health");
+        baseHostReq.setServerName("localhost");
+        HttpServletRequest nullEnumHost = withNullHeaderEnumeration(baseHostReq, HttpHeaders.HOST, "127.0.0.1:39124");
+        MockFilterChain nullEnumHostChain = new MockFilterChain();
+        filter.doFilter(nullEnumHost, new MockHttpServletResponse(), nullEnumHostChain);
+        assertThat(nullEnumHostChain.getRequest()).isNotNull();
+
+        HttpServletRequest nullEnumAbsentHost = withNullHeaderEnumeration(baseHostReq, HttpHeaders.HOST, null);
+        MockFilterChain nullEnumAbsentHostChain = new MockFilterChain();
+        filter.doFilter(nullEnumAbsentHost, new MockHttpServletResponse(), nullEnumAbsentHostChain);
+        assertThat(nullEnumAbsentHostChain.getRequest()).isNotNull();
+
+        HttpServletRequest singleNullHost = withSingleNullHeaderElement(baseHostReq, HttpHeaders.HOST);
+        MockHttpServletResponse singleNullHostResp = new MockHttpServletResponse();
+        filter.doFilter(singleNullHost, singleNullHostResp, new MockFilterChain());
+        assertThat(singleNullHostResp.getStatus()).isEqualTo(403);
+
+        // Duplicate Authorization headers on /mcp are rejected fail-closed with 401
+        MockHttpServletRequest dupAuthReq = new MockHttpServletRequest("POST", "/mcp");
+        dupAuthReq.setServletPath("/mcp");
+        dupAuthReq.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        dupAuthReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        dupAuthReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer second-token-000000000");
+        MockHttpServletResponse dupAuthResp = new MockHttpServletResponse();
+        MockFilterChain dupAuthChain = new MockFilterChain();
+        filter.doFilter(dupAuthReq, dupAuthResp, dupAuthChain);
+        assertThat(dupAuthChain.getRequest()).isNull();
+        assertThat(dupAuthResp.getStatus()).isEqualTo(401);
+
+        MockHttpServletRequest baseAuthReq = new MockHttpServletRequest("POST", "/mcp");
+        baseAuthReq.setServletPath("/mcp");
+        baseAuthReq.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        HttpServletRequest nullEnumAuth = withNullHeaderEnumeration(baseAuthReq, HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
+        MockFilterChain nullEnumAuthChain = new MockFilterChain();
+        filter.doFilter(nullEnumAuth, new MockHttpServletResponse(), nullEnumAuthChain);
+        assertThat(nullEnumAuthChain.getRequest()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("McpRequestBodyLimitFilter exposes valid form-urlencoded parameters from cached body without losing duplicate values or mutating internal arrays")
     void bodyLimitFilterPreservesFormUrlEncodedParametersFromCachedBody() throws Exception {
         Filter bodyLimitFilter = new McpSecurityConfiguration.McpRequestBodyLimitFilter(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES);
         MockHttpServletRequest formReq = new MockHttpServletRequest("POST", "/oauth/token");
         formReq.setServletPath("/oauth/token");
         formReq.setContentType("application/x-www-form-urlencoded; charset=UTF-8");
-        formReq.setContent("grant_type=authorization_code&code=abc+123%20def&grant_type=refresh_token&empty&bad=%ZZ&".getBytes(StandardCharsets.UTF_8));
+        formReq.setContent(
+            "grant_type=authorization_code&code=abc+123%20+def%2f%2F%EC%95%88&grant_type=refresh_token&empty&".getBytes(StandardCharsets.UTF_8)
+        );
         MockHttpServletResponse resp = new MockHttpServletResponse();
         MockFilterChain chain = new MockFilterChain();
 
@@ -366,18 +541,17 @@ class McpSecurityConfigurationTest {
         assertThat(wrapped).isNotNull();
         assertThat(wrapped.getParameter("grant_type")).isEqualTo("authorization_code");
         assertThat(wrapped.getParameterValues("grant_type")).containsExactly("authorization_code", "refresh_token");
-        assertThat(wrapped.getParameter("code")).isEqualTo("abc 123 def");
+        assertThat(wrapped.getParameter("code")).isEqualTo("abc 123  def//안");
         assertThat(wrapped.getParameter("empty")).isEqualTo("");
-        assertThat(wrapped.getParameter("bad")).isNull();
         assertThat(wrapped.getParameter("missing")).isNull();
         assertThat(wrapped.getParameterValues("missing")).isNull();
-        assertThat(java.util.Collections.list(wrapped.getParameterNames())).containsExactly("grant_type", "code", "empty");
+        assertThat(Collections.list(wrapped.getParameterNames())).containsExactly("grant_type", "code", "empty");
 
         // Returned map is unmodifiable and arrays are defensively cloned
         java.util.Map<String, String[]> paramMap = wrapped.getParameterMap();
         assertThatThrownBy(() -> paramMap.put("x", new String[] {"1"})).isInstanceOf(UnsupportedOperationException.class);
         paramMap.get("code")[0] = "tampered";
-        assertThat(wrapped.getParameter("code")).isEqualTo("abc 123 def");
+        assertThat(wrapped.getParameter("code")).isEqualTo("abc 123  def//안");
 
         // Non-form content type does not parse JSON body as form parameters
         MockHttpServletRequest jsonReq = new MockHttpServletRequest("POST", "/oauth/register");
@@ -388,6 +562,82 @@ class McpSecurityConfigurationTest {
         bodyLimitFilter.doFilter(jsonReq, new MockHttpServletResponse(), jsonChain);
         HttpServletRequest wrappedJson = (HttpServletRequest) jsonChain.getRequest();
         assertThat(wrappedJson.getParameterMap()).isEmpty();
+    }
+
+    @ParameterizedTest
+    @DisplayName("McpRequestBodyLimitFilter rejects malformed percent-encoding and invalid UTF-8 in OAuth form bodies fail-closed with 400 invalid_request")
+    @ValueSource(strings = {
+        "grant_type=authorization_code&grant_type=bad%GG",
+        "grant_type=authorization_code&grant_type=x%2",
+        "grant_type=x%",
+        "grant_type=%FF",
+        "grant_type=%C3%28",
+        "bad%GG=value",
+        "token=bad%ZZ",
+        "grant_type=a%2G",
+        "grant_type=%/0",
+        "grant_type=%:0",
+        "grant_type=%g0"
+    })
+    void bodyLimitFilterRejectsMalformedFormUrlEncodedOAuthBodyFailClosed(String malformedBody) throws Exception {
+        Filter bodyLimitFilter = new McpSecurityConfiguration.McpRequestBodyLimitFilter(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES);
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", "/oauth/token");
+        req.setServletPath("/oauth/token");
+        req.setContentType("application/x-www-form-urlencoded; charset=UTF-8");
+        req.setContent(malformedBody.getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse resp = new MockHttpServletResponse();
+        MockFilterChain chain = new MockFilterChain();
+
+        bodyLimitFilter.doFilter(req, resp, chain);
+
+        assertThat(chain.getRequest()).isNull();
+        assertThat(resp.getStatus()).isEqualTo(400);
+        assertThat(resp.getContentType()).startsWith("application/json");
+        assertThat(resp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(resp.getHeader(HttpHeaders.PRAGMA)).isEqualTo("no-cache");
+        assertThat(resp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
+        assertThat(resp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
+    }
+
+    @Test
+    @DisplayName("McpRequestBodyLimitFilter rejects raw invalid UTF-8 bytes, non-OAuth malformed forms, and direct BoundedBodyHttpServletRequest construction")
+    void bodyLimitFilterRejectsRawInvalidUtf8AndNonOAuthMalformedFormBodies() throws Exception {
+        Filter bodyLimitFilter = new McpSecurityConfiguration.McpRequestBodyLimitFilter(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES);
+
+        // Raw invalid UTF-8 byte sequence in OAuth form body -> 400 invalid_request
+        MockHttpServletRequest rawUtf8Req = new MockHttpServletRequest("POST", "/oauth/revoke");
+        rawUtf8Req.setServletPath("/oauth/revoke");
+        rawUtf8Req.setContentType("application/x-www-form-urlencoded");
+        rawUtf8Req.setContent(new byte[] {'t', 'o', 'k', 'e', 'n', '=', (byte) 0xFF, (byte) 0xFE});
+        MockHttpServletResponse rawUtf8Resp = new MockHttpServletResponse();
+        MockFilterChain rawUtf8Chain = new MockFilterChain();
+        bodyLimitFilter.doFilter(rawUtf8Req, rawUtf8Resp, rawUtf8Chain);
+        assertThat(rawUtf8Chain.getRequest()).isNull();
+        assertThat(rawUtf8Resp.getStatus()).isEqualTo(400);
+        assertThat(rawUtf8Resp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(rawUtf8Resp.getHeader(HttpHeaders.PRAGMA)).isEqualTo("no-cache");
+        assertThat(rawUtf8Resp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
+
+        // Non-OAuth path with malformed form body -> 400 INVALID_REQUEST
+        MockHttpServletRequest nonOAuthReq = new MockHttpServletRequest("POST", "/mcp");
+        nonOAuthReq.setServletPath("/mcp");
+        nonOAuthReq.setContentType("application/x-www-form-urlencoded");
+        nonOAuthReq.setContent("bad=%ZZ".getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse nonOAuthResp = new MockHttpServletResponse();
+        MockFilterChain nonOAuthChain = new MockFilterChain();
+        bodyLimitFilter.doFilter(nonOAuthReq, nonOAuthResp, nonOAuthChain);
+        assertThat(nonOAuthChain.getRequest()).isNull();
+        assertThat(nonOAuthResp.getStatus()).isEqualTo(400);
+        assertThat(nonOAuthResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(nonOAuthResp.getHeader(HttpHeaders.PRAGMA)).isEqualTo("no-cache");
+        assertThat(nonOAuthResp.getContentAsString()).isEqualTo("{\"code\":\"INVALID_REQUEST\"}");
+
+        // Direct BoundedBodyHttpServletRequest construction fails closed with MalformedFormBodyException
+        MockHttpServletRequest directReq = new MockHttpServletRequest("POST", "/oauth/token");
+        directReq.setContentType("application/x-www-form-urlencoded");
+        byte[] badBytes = "grant_type=authorization_code&grant_type=bad%GG".getBytes(StandardCharsets.UTF_8);
+        assertThatThrownBy(() -> new McpSecurityConfiguration.BoundedBodyHttpServletRequest(directReq, badBytes))
+            .isInstanceOf(McpSecurityConfiguration.MalformedFormBodyException.class);
     }
 
     @Test
@@ -651,6 +901,42 @@ class McpSecurityConfigurationTest {
                     public void setReadListener(ReadListener readListener) {
                     }
                 };
+            }
+        };
+    }
+
+    private static HttpServletRequest withNullHeaderEnumeration(
+        HttpServletRequest base,
+        String targetHeader,
+        String fallbackSingleValue
+    ) {
+        return new HttpServletRequestWrapper(base) {
+            @Override
+            public Enumeration<String> getHeaders(String name) {
+                if (targetHeader.equalsIgnoreCase(name)) {
+                    return null;
+                }
+                return super.getHeaders(name);
+            }
+
+            @Override
+            public String getHeader(String name) {
+                if (targetHeader.equalsIgnoreCase(name)) {
+                    return fallbackSingleValue;
+                }
+                return super.getHeader(name);
+            }
+        };
+    }
+
+    private static HttpServletRequest withSingleNullHeaderElement(HttpServletRequest base, String targetHeader) {
+        return new HttpServletRequestWrapper(base) {
+            @Override
+            public Enumeration<String> getHeaders(String name) {
+                if (targetHeader.equalsIgnoreCase(name)) {
+                    return Collections.enumeration(Collections.singletonList(null));
+                }
+                return super.getHeaders(name);
             }
         };
     }

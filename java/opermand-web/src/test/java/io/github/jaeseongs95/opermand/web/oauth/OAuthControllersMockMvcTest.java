@@ -1166,7 +1166,8 @@ class OAuthControllersMockMvcTest {
                 .param("code_challenge", challenge503)
                 .param("code_challenge_method", "S256")
                 .param("resource", PUBLIC_URL))
-            .andExpect(status().isServiceUnavailable());
+            .andExpect(status().isServiceUnavailable())
+            .andExpect(content().string(containsString("temporarily_unavailable")));
 
         Authentication viewerAuth = UsernamePasswordAuthenticationToken.authenticated(
             "viewer-user", null, List.of(new SimpleGrantedAuthority("ROLE_VIEWER"))

@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.web.security;
 import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 
 import java.io.IOException;
+import java.util.Enumeration;
 import java.util.List;
 import java.util.Objects;
 
@@ -463,7 +464,20 @@ public class AdminSecurityConfiguration {
         }
 
         private static String extractBearerToken(HttpServletRequest request) {
-            String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+            Enumeration<String> headers = request.getHeaders(HttpHeaders.AUTHORIZATION);
+            String header = null;
+            if (headers == null) {
+                header = request.getHeader(HttpHeaders.AUTHORIZATION);
+            } else {
+                int count = 0;
+                while (headers.hasMoreElements()) {
+                    header = headers.nextElement();
+                    count++;
+                    if (count > 1) {
+                        return null;
+                    }
+                }
+            }
             if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
                 return null;
             }

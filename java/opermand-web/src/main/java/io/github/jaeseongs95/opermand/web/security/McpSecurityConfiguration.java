@@ -7,8 +7,11 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URI;
-import java.net.URLDecoder;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
@@ -65,6 +68,7 @@ public class McpSecurityConfiguration {
     public static final String ROLE_MCP = "ROLE_MCP";
     public static final long MAX_MCP_REQUEST_BYTES = 1_048_576L;
     private static final String CACHE_CONTROL_NO_STORE = "no-store";
+    private static final String HEADER_PRAGMA_NO_CACHE = "no-cache";
     private static final String HEADER_CONTENT_TYPE_OPTIONS = "X-Content-Type-Options";
     private static final String VALUE_NOSNIFF = "nosniff";
     private static final String HEADER_SEC_FETCH_SITE = "Sec-Fetch-Site";
@@ -186,9 +190,37 @@ public class McpSecurityConfiguration {
         response.getWriter().write("{\"code\":\"PAYLOAD_TOO_LARGE\"}");
     }
 
+    private static void sendMalformedFormBody(HttpServletRequest request, HttpServletResponse response) throws IOException {
+        response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
+        response.setContentType(CONTENT_TYPE_JSON);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        applySecurityHeaders(response);
+        response.setHeader(HttpHeaders.PRAGMA, HEADER_PRAGMA_NO_CACHE);
+        if (isOAuthEndpointPath(request)) {
+            response.getWriter().write("{\"error\":\"invalid_request\"}");
+        } else {
+            response.getWriter().write("{\"code\":\"INVALID_REQUEST\"}");
+        }
+    }
+
     private static boolean isAllowedHost(HttpServletRequest request, WebSecuritySettings settings, OAuthServerSettings oauthSettings) {
-        String rawHost = request.getHeader(HttpHeaders.HOST);
-        String host = rawHost != null ? extractHostOnly(rawHost) : normalizeHost(request.getServerName());
+        Enumeration<String> hostHeaders = request.getHeaders(HttpHeaders.HOST);
+        String host;
+        if (hostHeaders == null) {
+            String rawHost = request.getHeader(HttpHeaders.HOST);
+            host = rawHost != null ? extractHostOnly(rawHost) : normalizeHost(request.getServerName());
+        } else {
+            String rawHost = null;
+            int count = 0;
+            while (hostHeaders.hasMoreElements()) {
+                rawHost = hostHeaders.nextElement();
+                count++;
+                if (count > 1 || rawHost == null) {
+                    return false;
+                }
+            }
+            host = count == 0 ? normalizeHost(request.getServerName()) : extractHostOnly(rawHost);
+        }
         if (host == null || host.isEmpty()) {
             return false;
         }
@@ -232,17 +264,53 @@ public class McpSecurityConfiguration {
         Enumeration<String> headers = request.getHeaders(HEADER_SEC_FETCH_SITE);
         if (headers == null) {
             String single = request.getHeader(HEADER_SEC_FETCH_SITE);
-            return single != null && "cross-site".equalsIgnoreCase(single.trim());
+            return single != null && !isAllowedSecFetchSiteValue(single);
         }
+        String single = null;
         int count = 0;
         while (headers.hasMoreElements()) {
-            String value = headers.nextElement();
+            single = headers.nextElement();
             count++;
-            if (count > 1 || (value != null && "cross-site".equalsIgnoreCase(value.trim()))) {
+            if (count > 1) {
                 return true;
             }
         }
-        return false;
+        if (count == 0) {
+            return false;
+        }
+        return !isAllowedSecFetchSiteValue(single);
+    }
+
+    private static boolean isAllowedSecFetchSiteValue(String value) {
+        if (value == null) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            if (Character.isISOControl(value.charAt(i))) {
+                return false;
+            }
+        }
+        String trimmed = value.trim();
+        return "same-origin".equalsIgnoreCase(trimmed)
+            || "same-site".equalsIgnoreCase(trimmed)
+            || "none".equalsIgnoreCase(trimmed);
+    }
+
+    private static String readSingleHeader(HttpServletRequest request, String headerName) {
+        Enumeration<String> headers = request.getHeaders(headerName);
+        if (headers == null) {
+            return request.getHeader(headerName);
+        }
+        String single = null;
+        int count = 0;
+        while (headers.hasMoreElements()) {
+            single = headers.nextElement();
+            count++;
+            if (count > 1) {
+                return null;
+            }
+        }
+        return single;
     }
 
     private static String extractHostOnly(String rawHost) {
@@ -259,7 +327,7 @@ public class McpSecurityConfiguration {
     private static boolean containsForbiddenHostChars(String value) {
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (c == '@' || c == '/' || c == '\\' || Character.isWhitespace(c)) {
+            if (c == '@' || c == '/' || c == '\\' || c == ',' || Character.isWhitespace(c)) {
                 return true;
             }
         }
@@ -537,7 +605,7 @@ public class McpSecurityConfiguration {
         }
 
         private static String extractBearerToken(HttpServletRequest request) {
-            String header = request.getHeader(HttpHeaders.AUTHORIZATION);
+            String header = readSingleHeader(request, HttpHeaders.AUTHORIZATION);
             if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
                 return null;
             }
@@ -579,7 +647,14 @@ public class McpSecurityConfiguration {
                 sendPayloadTooLarge(response);
                 return;
             }
-            filterChain.doFilter(new BoundedBodyHttpServletRequest(request, bounded), response);
+            BoundedBodyHttpServletRequest wrapped;
+            try {
+                wrapped = new BoundedBodyHttpServletRequest(request, bounded);
+            } catch (MalformedFormBodyException ex) {
+                sendMalformedFormBody(request, response);
+                return;
+            }
+            filterChain.doFilter(wrapped, response);
         }
 
         private boolean exceedsDeclaredContentLength(HttpServletRequest request) {
@@ -627,15 +702,36 @@ public class McpSecurityConfiguration {
         }
     }
 
-    private static final class BoundedBodyHttpServletRequest extends HttpServletRequestWrapper {
+    static final class MalformedFormBodyException extends RuntimeException {
+        private static final long serialVersionUID = 1L;
+
+        private MalformedFormBodyException(String message) {
+            super(message);
+        }
+
+        private MalformedFormBodyException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    static final class BoundedBodyHttpServletRequest extends HttpServletRequestWrapper {
         private static final String FORM_URLENCODED = "application/x-www-form-urlencoded";
 
         private final byte[] body;
+        private final Map<String, List<String>> formParameters;
         private Map<String, String[]> cachedParameters;
 
-        private BoundedBodyHttpServletRequest(HttpServletRequest request, byte[] body) {
+        BoundedBodyHttpServletRequest(HttpServletRequest request, byte[] body) {
             super(request);
             this.body = body;
+            if (body.length > 0 && isFormUrlEncoded(request.getContentType())) {
+                String encoded = decodeStrictUtf8(body);
+                Map<String, List<String>> parsed = new LinkedHashMap<>();
+                parseFormBody(encoded, parsed);
+                this.formParameters = parsed;
+            } else {
+                this.formParameters = Collections.emptyMap();
+            }
         }
 
         @Override
@@ -699,9 +795,8 @@ public class McpSecurityConfiguration {
                     }
                 }
             }
-            if (body.length > 0 && isFormUrlEncoded(getContentType())) {
-                Charset charset = resolveCharset();
-                parseFormBody(new String(body, charset), charset, merged);
+            for (Map.Entry<String, List<String>> entry : formParameters.entrySet()) {
+                merged.computeIfAbsent(entry.getKey(), k -> new ArrayList<>()).addAll(entry.getValue());
             }
             Map<String, String[]> built = new LinkedHashMap<>(merged.size());
             for (Map.Entry<String, List<String>> entry : merged.entrySet()) {
@@ -720,7 +815,7 @@ public class McpSecurityConfiguration {
             return FORM_URLENCODED.equalsIgnoreCase(mediaType);
         }
 
-        private static void parseFormBody(String encoded, Charset charset, Map<String, List<String>> target) {
+        private static void parseFormBody(String encoded, Map<String, List<String>> target) {
             int start = 0;
             int len = encoded.length();
             while (start <= len) {
@@ -730,11 +825,9 @@ public class McpSecurityConfiguration {
                     int eq = pair.indexOf('=');
                     String rawKey = eq >= 0 ? pair.substring(0, eq) : pair;
                     String rawVal = eq >= 0 ? pair.substring(eq + 1) : "";
-                    String key = decodeFormComponent(rawKey, charset);
-                    String val = decodeFormComponent(rawVal, charset);
-                    if (key != null && val != null) {
-                        target.computeIfAbsent(key, k -> new ArrayList<>()).add(val);
-                    }
+                    String key = decodeFormComponent(rawKey);
+                    String val = decodeFormComponent(rawVal);
+                    target.computeIfAbsent(key, k -> new ArrayList<>()).add(val);
                 }
                 if (amp < 0) {
                     break;
@@ -743,11 +836,75 @@ public class McpSecurityConfiguration {
             }
         }
 
-        private static String decodeFormComponent(String raw, Charset charset) {
+        private static String decodeFormComponent(String raw) {
+            int len = raw.length();
+            StringBuilder out = null;
+            ByteArrayOutputStream pctBytes = null;
+            int i = 0;
+            while (i < len) {
+                char c = raw.charAt(i);
+                if (c == '+') {
+                    if (out == null) {
+                        out = new StringBuilder(len);
+                        out.append(raw, 0, i);
+                    }
+                    out.append(' ');
+                    i++;
+                } else if (c == '%') {
+                    if (out == null) {
+                        out = new StringBuilder(len);
+                        out.append(raw, 0, i);
+                    }
+                    if (pctBytes == null) {
+                        pctBytes = new ByteArrayOutputStream();
+                    } else {
+                        pctBytes.reset();
+                    }
+                    while (i < len && raw.charAt(i) == '%') {
+                        if (i + 2 >= len) {
+                            throw new MalformedFormBodyException("Incomplete percent-encoding in form body");
+                        }
+                        int hi = hexDigit(raw.charAt(i + 1));
+                        int lo = hexDigit(raw.charAt(i + 2));
+                        if (hi < 0 || lo < 0) {
+                            throw new MalformedFormBodyException("Invalid hex digit in percent-encoding");
+                        }
+                        pctBytes.write((hi << 4) | lo);
+                        i += 3;
+                    }
+                    out.append(decodeStrictUtf8(pctBytes.toByteArray()));
+                } else {
+                    if (out != null) {
+                        out.append(c);
+                    }
+                    i++;
+                }
+            }
+            return out != null ? out.toString() : raw;
+        }
+
+        private static int hexDigit(char c) {
+            if (c >= '0' && c <= '9') {
+                return c - '0';
+            }
+            if (c >= 'a' && c <= 'f') {
+                return c - 'a' + 10;
+            }
+            if (c >= 'A' && c <= 'F') {
+                return c - 'A' + 10;
+            }
+            return -1;
+        }
+
+        private static String decodeStrictUtf8(byte[] bytes) {
             try {
-                return URLDecoder.decode(raw, charset);
-            } catch (IllegalArgumentException ex) {
-                return null;
+                CharBuffer decoded = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(bytes));
+                return decoded.toString();
+            } catch (CharacterCodingException ex) {
+                throw new MalformedFormBodyException("Invalid UTF-8 byte sequence in form body", ex);
             }
         }
 
