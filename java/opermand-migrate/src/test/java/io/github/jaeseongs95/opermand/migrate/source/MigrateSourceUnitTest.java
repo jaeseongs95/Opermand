@@ -190,4 +190,76 @@ class MigrateSourceUnitTest {
             .isInstanceOf(SourceUnusableException.class)
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNREADABLE));
     }
+
+    @Test
+    @DisplayName("SqliteFile resolves normalized filename and rejects regular or linked sidecars when opened via a dot path")
+    void sqliteFileResolvesNormalizedFilenameAndRejectsSidecarsViaDotPath(@TempDir Path tempDir) throws Exception {
+        Path dbPath = tempDir.resolve("dot-check.sqlite");
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath().toString().replace('\\', '/'));
+             Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE items (id TEXT)");
+        }
+        Path dotPath = dbPath.resolve(".");
+        try (SqliteFile sf = SqliteFile.openReadOnly(dotPath)) {
+            assertThat(sf.name()).isEqualTo("dot-check.sqlite");
+            assertThat(sf.columnsOf("items")).contains("id");
+        }
+
+        for (String suffix : List.of("-wal", "-journal", "-shm")) {
+            Path sidecar = tempDir.resolve("dot-check.sqlite" + suffix);
+            Files.writeString(sidecar, "pending", StandardCharsets.UTF_8);
+            try {
+                assertThatThrownBy(() -> SqliteFile.openReadOnly(dotPath))
+                    .isInstanceOf(SourceUnusableException.class)
+                    .satisfies(ex -> {
+                        SourceUnusableException sue = (SourceUnusableException) ex;
+                        assertThat(sue.problem()).isEqualTo(Problem.NOT_QUIESCENT);
+                        assertThat(sue.getMessage()).contains("dot-check.sqlite").contains(suffix);
+                    });
+            } finally {
+                Files.deleteIfExists(sidecar);
+            }
+        }
+
+        Path externalDir = Files.createDirectories(tempDir.resolve("external-sidecar"));
+        Path linkedSidecar = createDirectoryLink(tempDir.resolve("dot-check.sqlite-wal"), externalDir);
+        try {
+            assertThatThrownBy(() -> SqliteFile.openReadOnly(dotPath))
+                .isInstanceOf(SourceUnusableException.class)
+                .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.NOT_QUIESCENT));
+        } finally {
+            Files.deleteIfExists(linkedSidecar);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.Tag("fs-links")
+    @DisplayName("SqliteFile rejects symlinked and dangling symlinked sidecars when opened via a dot path")
+    void sqliteFileRejectsSymlinkedAndDanglingSidecarsViaDotPath(@TempDir Path tempDir) throws Exception {
+        Path dbPath = tempDir.resolve("dot-symlink.sqlite");
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toAbsolutePath().toString().replace('\\', '/'));
+             Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE items (id TEXT)");
+        }
+        Path dotPath = dbPath.resolve(".");
+
+        Path externalTarget = Files.writeString(tempDir.resolve("outside-sidecar"), "data", StandardCharsets.UTF_8);
+        Path symlinkWal = Files.createSymbolicLink(tempDir.resolve("dot-symlink.sqlite-wal"), externalTarget);
+        try {
+            assertThatThrownBy(() -> SqliteFile.openReadOnly(dotPath))
+                .isInstanceOf(SourceUnusableException.class)
+                .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.NOT_QUIESCENT));
+        } finally {
+            Files.deleteIfExists(symlinkWal);
+        }
+
+        Path danglingJournal = Files.createSymbolicLink(tempDir.resolve("dot-symlink.sqlite-journal"), tempDir.resolve("missing-target"));
+        try {
+            assertThatThrownBy(() -> SqliteFile.openReadOnly(dotPath))
+                .isInstanceOf(SourceUnusableException.class)
+                .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.NOT_QUIESCENT));
+        } finally {
+            Files.deleteIfExists(danglingJournal);
+        }
+    }
 }

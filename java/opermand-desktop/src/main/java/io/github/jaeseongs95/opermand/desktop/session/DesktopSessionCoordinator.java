@@ -4,6 +4,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -18,6 +20,7 @@ import org.slf4j.LoggerFactory;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseBackend;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseRecord;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseService;
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseState;
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.remote.RemoteForwarder;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
@@ -52,6 +55,7 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 public final class DesktopSessionCoordinator {
 
     private static final Logger LOG = LoggerFactory.getLogger(DesktopSessionCoordinator.class);
+    static final int DEFAULT_MAX_RETIRED_SESSIONS = 4096;
 
     private final DesktopLeaseSynchronizer leaseSync;
     private final DesktopEndpointLifecycle endpointLifecycle;
@@ -60,10 +64,12 @@ public final class DesktopSessionCoordinator {
     private final DesktopFailureClassifier classifier;
     private final Clock clock;
     private final DesktopRuntimeSettings settings;
+    private final int maxRetiredSessions;
 
     private final Object admissionLock = new Object();
     private final Map<String, LiveDesktopSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, String> activeResources = new ConcurrentHashMap<>();
+    private final Map<String, DesktopLeaseState> retiredSessions = new LinkedHashMap<>();
     private volatile boolean shuttingDown;
 
     /** Resolved managed Xvnc endpoint metadata used for authenticated connection and deterministic remote cleanup. */
@@ -162,10 +168,41 @@ public final class DesktopSessionCoordinator {
         DesktopRuntimeSettings settings,
         ManagedXvncEndpointResolver xvncEndpointResolver
     ) {
+        this(
+            leaseService,
+            targetSource,
+            forwarder,
+            rfbClientFactory,
+            forwardRegistry,
+            x11PreflightCheck,
+            classifier,
+            digester,
+            clock,
+            settings,
+            xvncEndpointResolver,
+            DEFAULT_MAX_RETIRED_SESSIONS
+        );
+    }
+
+    DesktopSessionCoordinator(
+        DesktopLeaseService leaseService,
+        TargetSource targetSource,
+        RemoteForwarder forwarder,
+        RfbClientFactory rfbClientFactory,
+        OwnedForwardRegistry forwardRegistry,
+        X11PreflightCheck x11PreflightCheck,
+        DesktopFailureClassifier classifier,
+        Digester digester,
+        Clock clock,
+        DesktopRuntimeSettings settings,
+        ManagedXvncEndpointResolver xvncEndpointResolver,
+        int maxRetiredSessions
+    ) {
         this.classifier = Objects.requireNonNull(classifier, "classifier");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.forwardRegistry = Objects.requireNonNull(forwardRegistry, "forwardRegistry");
+        this.maxRetiredSessions = Math.max(1, maxRetiredSessions);
         this.leaseSync = new DesktopLeaseSynchronizer(leaseService, classifier, clock, settings);
         this.endpointLifecycle = new DesktopEndpointLifecycle(
             targetSource,
@@ -247,6 +284,7 @@ public final class DesktopSessionCoordinator {
         boolean completed = false;
         Throwable openFailure = null;
         try {
+            leaseSync.verifyOpenLease(lease.sessionId(), lease.epoch());
             ManagedXvncEndpoint endpoint = endpointLifecycle.resolveEndpoint(
                 target, expectedRevision, lease.sessionId(), cancelSource
             );
@@ -715,6 +753,10 @@ public final class DesktopSessionCoordinator {
             if (concurrentExisting != null) {
                 return concurrentExisting;
             }
+            DesktopLeaseState retiredState = retiredSessions.get(fresh.sessionId);
+            if (retiredState != null) {
+                throw retiredLeaseFailure(retiredState);
+            }
             if (activeResources.containsKey(fresh.resourceKey)) {
                 if (throwIfUnavailable) {
                     throw new DesktopFailureException(
@@ -741,14 +783,43 @@ public final class DesktopSessionCoordinator {
     }
 
     private void cleanupUnreservedLease(DesktopLeaseRecord lease, boolean expired) {
-        if (sessions.containsKey(lease.sessionId())) {
-            return;
+        DesktopLeaseState terminalState;
+        synchronized (admissionLock) {
+            if (sessions.containsKey(lease.sessionId())) {
+                return;
+            }
+            DesktopLeaseState existingRetired = retiredSessions.get(lease.sessionId());
+            if (existingRetired != null) {
+                terminalState = existingRetired;
+            } else {
+                terminalState = expired ? DesktopLeaseState.EXPIRED : DesktopLeaseState.CLOSED;
+                recordRetiredSessionLocked(lease.sessionId(), terminalState);
+            }
         }
-        if (expired) {
+        if (terminalState == DesktopLeaseState.EXPIRED) {
             leaseSync.expireQuietly(lease.sessionId());
         } else {
             leaseSync.closeQuietly(lease.sessionId(), lease.epoch());
         }
+    }
+
+    private void recordRetiredSessionLocked(String sessionId, DesktopLeaseState terminalState) {
+        retiredSessions.remove(sessionId);
+        retiredSessions.put(sessionId, terminalState);
+        while (retiredSessions.size() > maxRetiredSessions) {
+            Iterator<String> iterator = retiredSessions.keySet().iterator();
+            iterator.next();
+            iterator.remove();
+        }
+    }
+
+    private DesktopFailureException retiredLeaseFailure(DesktopLeaseState state) {
+        if (state == DesktopLeaseState.EXPIRED) {
+            return new DesktopFailureException(classifier.leaseExpired());
+        }
+        return new DesktopFailureException(
+            classifier.classify(DesktopErrorCode.DESKTOP_STALE_LEASE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
+        );
     }
 
     private void cleanupFailedOpen(LiveDesktopSession fresh, Throwable openFailure) {
@@ -816,6 +887,10 @@ public final class DesktopSessionCoordinator {
         synchronized (admissionLock) {
             sessions.remove(session.sessionId, session);
             activeResources.remove(session.resourceKey, session.sessionId);
+            recordRetiredSessionLocked(
+                session.sessionId,
+                session.expired ? DesktopLeaseState.EXPIRED : DesktopLeaseState.CLOSED
+            );
         }
         forwardRegistry.forgetSession(session.sessionId);
         return receipt;
