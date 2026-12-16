@@ -639,16 +639,46 @@
         state.pollInFlight = false;
       }
 
+      function extractToolErrorText(res) {
+        if (Array.isArray(res?.content)) {
+          for (const item of res.content) {
+            if (item && item.type === 'text' && typeof item.text === 'string') {
+              const trimmed = item.text.trim();
+              if (trimmed.length > 0) return trimmed;
+            }
+          }
+        }
+        return t('errCall');
+      }
+
       function applyToolResult(res) {
         if (!res || typeof res !== 'object') return;
-        const sc = res.structuredContent || {};
+        if (res.isError === true) {
+          showMessage(BANNER_TONE.ERROR, extractToolErrorText(res));
+          return;
+        }
+        const sc = (res.structuredContent && typeof res.structuredContent === 'object' && !Array.isArray(res.structuredContent))
+          ? res.structuredContent
+          : null;
+        if (!sc) return;
+
+        const hasProbe = Object.hasOwn(sc, 'probe') && typeof sc.probe === 'string' && sc.probe.length > 0;
+        const hasTransfer = Object.hasOwn(sc, 'transfer')
+          && sc.transfer !== null
+          && typeof sc.transfer === 'object'
+          && !Array.isArray(sc.transfer);
+        const hasJob = Object.hasOwn(sc, 'id') && typeof sc.id === 'string' && sc.id.length > 0
+          && Object.hasOwn(sc, 'state') && typeof sc.state === 'string' && sc.state.length > 0;
+
+        let nextMode = null;
+        if (hasProbe) nextMode = CARD_MODE.PROBE;
+        else if (hasTransfer) nextMode = CARD_MODE.TRANSFER;
+        else if (hasJob) nextMode = CARD_MODE.JOB;
+        else return;
+
         const meta = (res._meta && typeof res._meta.sshApproval === 'object' && res._meta.sshApproval !== null)
           ? res._meta.sshApproval
           : {};
-        let nextMode = state.mode;
-        if (sc.probe) nextMode = CARD_MODE.PROBE;
-        else if (sc.transfer) nextMode = CARD_MODE.TRANSFER;
-        else if (sc.id && sc.state) nextMode = CARD_MODE.JOB;
 
         const isModeSwitch = nextMode !== state.mode;
         const isJobSwitch = nextMode === CARD_MODE.JOB && (state.mode !== CARD_MODE.JOB || state.job?.id !== sc.id);
@@ -883,12 +913,19 @@
         }
 
         if (state.mode === CARD_MODE.PROBE) {
+          const probe = (state.probe && typeof state.probe === 'object') ? state.probe : null;
+          if (!probe) {
+            detailsEl.replaceChildren();
+            controlsEl.replaceChildren();
+            renderOutputPanel();
+            return;
+          }
           $('title').textContent = t('titleProbe');
           $('intro').textContent = t('introProbe');
-          statusEl.textContent = state.probe.uiEnabled ? t('ready') : t('uiDisabled');
-          statusEl.setAttribute('data-state', state.probe.uiEnabled ? CARD_STATE.COMPLETED : CARD_STATE.EXPIRED);
+          statusEl.textContent = probe.uiEnabled ? t('ready') : t('uiDisabled');
+          statusEl.setAttribute('data-state', probe.uiEnabled ? CARD_STATE.COMPLETED : CARD_STATE.EXPIRED);
           detailsEl.replaceChildren(el('dl', { className: 'meta-grid' },
-            ...row(t('probePublic'), state.probe.probe, true),
+            ...row(t('probePublic'), probe.probe, true),
             ...row(t('probePrivate'), state.meta.privateMarker || '—', true),
             ...row(t('probeWebUrl'), state.meta.webUrl || '—', true)
           ));
@@ -898,21 +935,30 @@
         }
 
         if (state.mode === CARD_MODE.TRANSFER) {
-          const tr = state.transfer.transfer;
+          const transferState = (state.transfer && typeof state.transfer === 'object') ? state.transfer : null;
+          const tr = (transferState && typeof transferState.transfer === 'object' && transferState.transfer !== null && !Array.isArray(transferState.transfer))
+            ? transferState.transfer
+            : null;
+          if (!tr) {
+            detailsEl.replaceChildren();
+            controlsEl.replaceChildren();
+            renderOutputPanel();
+            return;
+          }
           $('title').textContent = t('titleTransfer');
           $('intro').textContent = t('introTransfer');
-          statusEl.textContent = state.transfer.uiEnabled ? t('ready') : t('uiDisabled');
-          statusEl.setAttribute('data-state', state.transfer.uiEnabled ? CARD_STATE.READY : CARD_STATE.EXPIRED);
+          statusEl.textContent = transferState.uiEnabled ? t('ready') : t('uiDisabled');
+          statusEl.setAttribute('data-state', transferState.uiEnabled ? CARD_STATE.READY : CARD_STATE.EXPIRED);
           detailsEl.replaceChildren(el('dl', { className: 'meta-grid' },
             ...row(t('fieldDirection'), formatKindLabel(tr.direction)),
             ...row(t('fieldTarget'), tr.target || 'default'),
             ...row(t('fieldPath'), tr.remotePath, true),
-            ...row(t('fieldMaxBytes'), String(state.transfer.maxBytes)),
+            ...row(t('fieldMaxBytes'), transferState.maxBytes == null ? '—' : String(transferState.maxBytes)),
             ...row(t('fieldElevate'), tr.elevate ? t('yes') : t('no')),
             ...row(t('fieldOverwrite'), tr.overwrite ? t('yes') : t('no'))
           ));
 
-          if (tr.direction === CARD_KIND.UPLOAD && state.transfer.uiEnabled) {
+          if (tr.direction === CARD_KIND.UPLOAD && transferState.uiEnabled) {
             const fileInput = el('input', { id: 'upload-file-input', type: 'file' });
             const fill = el('div', { className: 'progress-fill' });
             fill.style.width = state.uploadPct + '%';
@@ -943,13 +989,19 @@
         }
 
         // mode === CARD_MODE.JOB
-        const job = state.job;
-        const op = job.operation || {};
+        const job = (state.job && typeof state.job === 'object') ? state.job : null;
+        if (!job) {
+          detailsEl.replaceChildren();
+          controlsEl.replaceChildren();
+          renderOutputPanel();
+          return;
+        }
+        const op = (job.operation && typeof job.operation === 'object') ? job.operation : {};
         const uiEnabled = state.meta.uiEnabled !== false;
         $('title').textContent = t('titleApproval');
         $('intro').textContent = t('introApproval');
         statusEl.textContent = formatStateLabel(job.state);
-        statusEl.setAttribute('data-state', job.state);
+        statusEl.setAttribute('data-state', typeof job.state === 'string' ? job.state : CARD_STATE.UNKNOWN);
 
         const dlItems = [
           ...row(t('fieldId'), job.id, true),

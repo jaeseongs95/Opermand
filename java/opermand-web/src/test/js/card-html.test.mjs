@@ -731,3 +731,152 @@ test('card.html surfaces poll errors, blocks unsafe download URL schemes, surfac
   assert.ok(openFailH.warnings.some(w => String(w[0]).includes('ui/open-link failed')));
   assert.match(openFailH.elements.get('message').className, /error/);
 });
+
+test('card.html preserves active transfer state and displays an error banner on isError tool-result notifications', async () => {
+  const { onMessage, parentWin, elements } = harness();
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 1024,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/report.bin', elevate: false, overwrite: true },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-err-1' } },
+      },
+    },
+  });
+
+  assert.doesNotThrow(() => {
+    onMessage({
+      source: parentWin,
+      data: {
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-result',
+        params: {
+          isError: true,
+          content: [{ type: 'text', text: 'REQUEST_REFUSED' }],
+        },
+      },
+    });
+  });
+
+  assert.equal(elements.get('message').hidden, false);
+  assert.match(elements.get('message').className, /error/);
+  assert.equal(elements.get('message').textContent, 'REQUEST_REFUSED');
+  const ddsBeforeToggle = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
+  assert.ok(ddsBeforeToggle.includes('Upload'));
+  assert.ok(ddsBeforeToggle.includes('/tmp/report.bin'));
+  assert.equal(elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File').length, 1);
+
+  await assert.doesNotReject(() => elements.get('lang-toggle').trigger('click'));
+  const ddsAfterToggle = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
+  assert.ok(ddsAfterToggle.includes('업로드'));
+  assert.ok(ddsAfterToggle.includes('/tmp/report.bin'));
+
+  assert.doesNotThrow(() => {
+    onMessage({
+      source: parentWin,
+      data: {
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-result',
+        params: { isError: true, content: [] },
+      },
+    });
+  });
+  assert.equal(elements.get('message').hidden, false);
+  assert.match(elements.get('message').className, /error/);
+  assert.ok(elements.get('message').textContent.length > 0);
+});
+
+test('card.html ignores unrecognized partial tool-result payloads in transfer mode without crashing or corrupting state', async () => {
+  const { onMessage, parentWin, elements } = harness();
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 2048,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/payload.bin', elevate: false, overwrite: false },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-partial-1' } },
+      },
+    },
+  });
+
+  assert.doesNotThrow(() => {
+    onMessage({
+      source: parentWin,
+      data: {
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-result',
+        params: { structuredContent: { ok: true } },
+      },
+    });
+  });
+  assert.doesNotThrow(() => {
+    onMessage({
+      source: parentWin,
+      data: {
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-result',
+        params: { structuredContent: { transfer: 'invalid' } },
+      },
+    });
+  });
+
+  const ddsEn = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
+  assert.ok(ddsEn.includes('Upload'));
+  assert.ok(ddsEn.includes('/tmp/payload.bin'));
+  assert.equal(elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File').length, 1);
+
+  await assert.doesNotReject(() => elements.get('lang-toggle').trigger('click'));
+  const ddsKo = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
+  assert.ok(ddsKo.includes('업로드'));
+  assert.ok(ddsKo.includes('/tmp/payload.bin'));
+});
+
+test('card.html ignores partial job tool-result payloads missing an id and preserves existing job state and controls', async () => {
+  const { onMessage, parentWin, elements } = harness();
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: { id: 'job-1', kind: 'command', state: 'pending', target: 'alpha' },
+        _meta: { sshApproval: { decisionTicket: 'tk-job-1' } },
+      },
+    },
+  });
+
+  assert.equal(elements.get('status').getAttribute('data-state'), 'pending');
+  assert.equal(elements.get('controls').queryAll(n => n.tagName === 'BUTTON').length, 2);
+
+  assert.doesNotThrow(() => {
+    onMessage({
+      source: parentWin,
+      data: {
+        jsonrpc: '2.0',
+        method: 'ui/notifications/tool-result',
+        params: { structuredContent: { state: 'completed' } },
+      },
+    });
+  });
+
+  assert.equal(elements.get('status').getAttribute('data-state'), 'pending');
+  const dds = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
+  assert.equal(dds[0], 'job-1');
+  const buttons = elements.get('controls').queryAll(n => n.tagName === 'BUTTON').map(n => n.textContent);
+  assert.deepEqual(buttons, ['Approve', 'Deny']);
+
+  await assert.doesNotReject(() => elements.get('lang-toggle').trigger('click'));
+  const buttonsKo = elements.get('controls').queryAll(n => n.tagName === 'BUTTON').map(n => n.textContent);
+  assert.deepEqual(buttonsKo, ['승인', '거부']);
+});
