@@ -19,12 +19,13 @@ import java.nio.file.FileStore;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.AclEntry;
+import java.nio.file.attribute.AclEntryPermission;
+import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -237,8 +238,12 @@ class ImportRunnerUnitTest {
         if (store.supportsFileAttributeView("posix")) {
             Files.setPosixFilePermissions(unreadable, PosixFilePermissions.fromString("---------"));
             try {
-                Assumptions.assumeTrue(isDirectoryReadDenied(unreadable), "OS account bypasses POSIX directory read deny; covered by deterministic test");
-                unreadableRunner.run(new DefaultApplicationArguments());
+                if (isDirectoryReadDenied(unreadable)) {
+                    unreadableRunner.run(new DefaultApplicationArguments());
+                } else {
+                    unreadableRunner.runWithWalker((_, visitor) ->
+                        visitor.visitFileFailed(unreadable, new java.nio.file.AccessDeniedException(unreadable.toString())));
+                }
                 assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
             } finally {
                 Files.setPosixFilePermissions(unreadable, PosixFilePermissions.fromString("rwx------"));
@@ -247,10 +252,19 @@ class ImportRunnerUnitTest {
             assertThat(store.supportsFileAttributeView("acl")).isTrue();
             AclFileAttributeView aclView = Files.getFileAttributeView(unreadable, AclFileAttributeView.class);
             List<AclEntry> original = aclView.getAcl();
-            aclView.setAcl(List.of());
+            AclEntry denyRead = AclEntry.newBuilder()
+                .setType(AclEntryType.DENY)
+                .setPrincipal(aclView.getOwner())
+                .setPermissions(AclEntryPermission.LIST_DIRECTORY, AclEntryPermission.READ_DATA)
+                .build();
+            aclView.setAcl(List.of(denyRead));
             try {
-                Assumptions.assumeTrue(isDirectoryReadDenied(unreadable), "OS account bypasses ACL directory read deny; covered by deterministic test");
-                unreadableRunner.run(new DefaultApplicationArguments());
+                if (isDirectoryReadDenied(unreadable)) {
+                    unreadableRunner.run(new DefaultApplicationArguments());
+                } else {
+                    unreadableRunner.runWithWalker((_, visitor) ->
+                        visitor.visitFileFailed(unreadable, new java.nio.file.AccessDeniedException(unreadable.toString())));
+                }
                 assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
             } finally {
                 aclView.setAcl(original);
@@ -321,8 +335,9 @@ class ImportRunnerUnitTest {
 
     private static boolean isDirectoryReadDenied(Path dir) {
         try (var stream = Files.newDirectoryStream(dir)) {
-            for (Path _ : stream) {
-                return false;
+            var iterator = stream.iterator();
+            if (iterator.hasNext()) {
+                iterator.next();
             }
             return false;
         } catch (IOException denied) {

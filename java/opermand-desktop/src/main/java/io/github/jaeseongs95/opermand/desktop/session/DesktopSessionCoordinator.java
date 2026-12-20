@@ -13,6 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -66,7 +68,8 @@ public final class DesktopSessionCoordinator {
     private final DesktopRuntimeSettings settings;
     private final int maxRetiredSessions;
 
-    private final Object admissionLock = new Object();
+    private final ReentrantLock admissionLock = new ReentrantLock();
+    private final Condition preReserveDrained = admissionLock.newCondition();
     private final Map<String, LiveDesktopSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, String> activeResources = new ConcurrentHashMap<>();
     private final Map<String, DesktopLeaseState> retiredSessions = new LinkedHashMap<>();
@@ -247,10 +250,13 @@ public final class DesktopSessionCoordinator {
             ResolvedTarget resolved = endpointLifecycle.requireTargetAt(targetId, expectedRevision);
             target = resolved.target();
             backend = endpointLifecycle.resolveBackendAndPreflight(target);
-            synchronized (admissionLock) {
+            admissionLock.lock();
+            try {
                 if (shuttingDown) {
                     throw terminationFailure(false);
                 }
+            } finally {
+                admissionLock.unlock();
             }
 
             lease = leaseSync.open(operationKey, new OwnerId(ownerId), targetId, expectedRevision, backend);
@@ -623,21 +629,16 @@ public final class DesktopSessionCoordinator {
     /** Closes all live sessions and shuts down the asynchronous remote endpoint teardown executor. */
     public List<TeardownReceipt> closeAll() {
         int selfDepth = currentPreReserveDepth();
-        boolean interrupted = false;
         List<LiveDesktopSession> all;
-        synchronized (admissionLock) {
+        admissionLock.lock();
+        try {
             shuttingDown = true;
             while (inFlightPreReserveOpens > selfDepth) {
-                try {
-                    admissionLock.wait();
-                } catch (InterruptedException ex) {
-                    interrupted = true;
-                }
+                preReserveDrained.awaitUninterruptibly();
             }
             all = List.copyOf(sessions.values());
-        }
-        if (interrupted) {
-            Thread.currentThread().interrupt();
+        } finally {
+            admissionLock.unlock();
         }
         List<TeardownReceipt> receipts = new ArrayList<>(all.size());
         for (LiveDesktopSession session : all) {
@@ -791,7 +792,8 @@ public final class DesktopSessionCoordinator {
     }
 
     private LiveDesktopSession attemptReserveLiveSlot(LiveDesktopSession fresh, boolean throwIfUnavailable) {
-        synchronized (admissionLock) {
+        admissionLock.lock();
+        try {
             if (shuttingDown) {
                 throw new DesktopFailureException(
                     classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
@@ -830,8 +832,12 @@ public final class DesktopSessionCoordinator {
             }
             sessions.put(fresh.sessionId, fresh);
             activeResources.put(fresh.resourceKey, fresh.sessionId);
-            decrementPreReserveLocked();
+            inFlightPreReserveOpens--;
+            restorePreReserveDepth(currentPreReserveDepth() - 1);
+            preReserveDrained.signalAll();
             return fresh;
+        } finally {
+            admissionLock.unlock();
         }
     }
 
@@ -853,12 +859,15 @@ public final class DesktopSessionCoordinator {
         preReserveDepth.set(prevDepth + 1);
         boolean acquired = false;
         try {
-            synchronized (admissionLock) {
+            admissionLock.lock();
+            try {
                 if (shuttingDown) {
                     throw terminationFailure(false);
                 }
                 inFlightPreReserveOpens++;
                 acquired = true;
+            } finally {
+                admissionLock.unlock();
             }
         } finally {
             if (!acquired) {
@@ -868,20 +877,20 @@ public final class DesktopSessionCoordinator {
     }
 
     private void releasePreReserveSlot() {
-        synchronized (admissionLock) {
-            decrementPreReserveLocked();
+        admissionLock.lock();
+        try {
+            inFlightPreReserveOpens--;
+            restorePreReserveDepth(currentPreReserveDepth() - 1);
+            preReserveDrained.signalAll();
+        } finally {
+            admissionLock.unlock();
         }
-    }
-
-    private void decrementPreReserveLocked() {
-        inFlightPreReserveOpens--;
-        restorePreReserveDepth(currentPreReserveDepth() - 1);
-        admissionLock.notifyAll();
     }
 
     private void cleanupUnreservedLease(DesktopLeaseRecord lease, boolean expired) {
         DesktopLeaseState terminalState;
-        synchronized (admissionLock) {
+        admissionLock.lock();
+        try {
             if (sessions.containsKey(lease.sessionId())) {
                 return;
             }
@@ -892,6 +901,8 @@ public final class DesktopSessionCoordinator {
                 terminalState = expired ? DesktopLeaseState.EXPIRED : DesktopLeaseState.CLOSED;
                 recordRetiredSessionLocked(lease.sessionId(), terminalState);
             }
+        } finally {
+            admissionLock.unlock();
         }
         if (terminalState == DesktopLeaseState.EXPIRED) {
             leaseSync.expireQuietly(lease.sessionId());
@@ -981,13 +992,16 @@ public final class DesktopSessionCoordinator {
             }
         }
         session.teardownReceipt = receipt;
-        synchronized (admissionLock) {
+        admissionLock.lock();
+        try {
             sessions.remove(session.sessionId, session);
             activeResources.remove(session.resourceKey, session.sessionId);
             recordRetiredSessionLocked(
                 session.sessionId,
                 session.expired ? DesktopLeaseState.EXPIRED : DesktopLeaseState.CLOSED
             );
+        } finally {
+            admissionLock.unlock();
         }
         if (!session.openInFlight) {
             forwardRegistry.forgetSession(session.sessionId);
