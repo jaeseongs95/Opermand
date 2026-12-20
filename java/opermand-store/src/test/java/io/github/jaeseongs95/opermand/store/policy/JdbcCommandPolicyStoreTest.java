@@ -40,7 +40,7 @@ import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 
 @StoreTest
-@Import({JdbcCommandPolicyStore.class, PolicyMapper.class})
+@Import(PolicyStoreConfiguration.class)
 class JdbcCommandPolicyStoreTest {
 
     private static final long WAIT_SECONDS = 30;

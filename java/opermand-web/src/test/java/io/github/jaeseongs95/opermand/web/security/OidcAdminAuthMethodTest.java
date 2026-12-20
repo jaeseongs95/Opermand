@@ -1028,18 +1028,16 @@ class OidcAdminAuthMethodTest {
     })
     @Import({
         StaticPageConfiguration.class,
+        AdminSecurityBeansConfiguration.class,
         AdminSecurityConfiguration.class,
         AdminRouteMatchers.class,
         AdminRequestPolicy.class,
         SecurityRefusal.class,
-        BrowserSessionAdapter.class,
         PreAuthSessionGuard.class,
         LoginThrottle.class,
         LoginRefusalRecorder.class,
         OwnerSubjectPolicy.class,
         BearerTokenAuthenticationProvider.class,
-        TokenAdminAuthMethod.class,
-        OidcAdminAuthMethod.class,
         SessionProbeController.class
     })
     static class OidcIntegrationConfig {

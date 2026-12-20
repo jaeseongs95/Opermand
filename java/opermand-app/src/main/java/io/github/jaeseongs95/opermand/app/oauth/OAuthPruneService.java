@@ -11,7 +11,6 @@ import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -25,7 +24,6 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
  * Keeps all transaction boundaries in {@code opermand-app}, never in {@code opermand-store}, and performs key-ring refresh
  * and retired key file deletion strictly outside DB transactions ({@code A-TX-NO-FILE-IO}).
  */
-@Service
 public final class OAuthPruneService {
 
     /** How long a never-approved DCR client may stay live. */

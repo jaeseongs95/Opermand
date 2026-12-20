@@ -629,7 +629,6 @@ test('card.html keeps live progress bar visible and updated across multi-chunk u
     answered.add(pendingCall.id);
     const name = pendingCall.params.name;
     const liveProgress = elements.get('controls').queryAll(n => n.className === 'progress-bar')[0];
-    const liveFill = elements.get('controls').queryAll(n => n.className === 'progress-fill')[0];
     if (name === 'show-file-transfer') {
       assert.equal(liveProgress.hidden, false, 'Live progress bar must be visible once upload starts');
       onMessage({ source: parentWin, data: { jsonrpc: '2.0', id: pendingCall.id, result: { structuredContent: { uiEnabled: true }, _meta: { sshApproval: { bootstrapTicket: 'boot-2' } } } } });

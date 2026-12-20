@@ -31,6 +31,7 @@ import io.github.jaeseongs95.opermand.ssh.testkit.ScriptedCommand;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.Serial;
 import java.nio.channels.Channels;
 import java.nio.file.Path;
 import java.security.SecureRandom;
@@ -189,6 +190,7 @@ final class TransferBed implements AutoCloseable {
      * the moment of an event it waits for ({@link #expireDeadline}) instead of guessing a duration that is longer than the steps before it.
      */
     private static final class HeldDeadlineScheduler extends ThreadPoolTaskScheduler {
+        @Serial
         private static final long serialVersionUID = 1L;
 
         private final transient AtomicReference<Runnable> lastTask = new AtomicReference<>();

@@ -14,8 +14,6 @@ import java.util.Objects;
 import java.util.Optional;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactDestination;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactOrigin;
@@ -131,7 +129,6 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
  * Shared Contract 3.0 view presenter converting domain/app aggregates into wire DTOs and admin API views without
  * introducing cycles between {@code web.mcp} and {@code web.admin} ({@code A-CYCLE}).
  */
-@Component
 public class OperationViewPresenter {
 
     public static final int OUTPUT_PAGE_BYTES = 16 * 1024;
@@ -151,7 +148,6 @@ public class OperationViewPresenter {
     private final WebSecuritySettings securitySettings;
     private final DesktopLeaseBackend desktopBackend;
 
-    @Autowired
     public OperationViewPresenter(
         ConfiguredTargets configuredTargets,
         TargetSource targetSource,
@@ -216,7 +212,7 @@ public class OperationViewPresenter {
         String revision = switch (lookup) {
             case TargetLookup.Found f -> f.target().revision().hex();
             case TargetLookup.Disabled ignored -> null;
-            case TargetLookup.NotRegistered n -> null;
+            case TargetLookup.NotRegistered ignored -> null;
         };
         TargetOs platform = target.os();
         TargetCapabilities caps = target.capabilities();

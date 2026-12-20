@@ -9,8 +9,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Supplier;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -30,7 +28,6 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
  * Looking at an operation and cancelling it (2.x {@code operations.mjs}, cases B-234, B-240 to B-242, B-193, B-194). Both re-check the target revision: an operation is
  * bound to the revision it was approved for, and a target that changed since is {@code TARGET_REVISION_CONFLICT}, before and after a wait.
  */
-@Service
 public class OperationsService {
 
     private final OperationJournal journal;
@@ -42,7 +39,6 @@ public class OperationsService {
     private final Clock clock;
     private final TransactionOperations readTx;
 
-    @Autowired
     public OperationsService(OperationJournal journal, CurrentTargets targets, ChangeWaiters waiters, RunningExecutions running, OperationWrites writes,
                              OutcomeAudit outcomes, Clock clock, PlatformTransactionManager transactionManager) {
         this(journal, targets, waiters, running, writes, outcomes, clock, readOnly(transactionManager));

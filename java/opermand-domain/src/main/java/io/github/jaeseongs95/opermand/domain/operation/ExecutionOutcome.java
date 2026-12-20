@@ -56,7 +56,7 @@ public record ExecutionOutcome(ExecutionReason reason, RemoteState remoteState, 
         if (evidence instanceof CompletionEvidence.OwnerConfirmed) {
             throw new IllegalArgumentException("An execution outcome cannot carry owner-confirmed reconciliation evidence");
         }
-        if (evidence instanceof CompletionEvidence.CommandExited exited && exit instanceof ExitStatus.Exited status && exited.exitCode() != status.code()) {
+        if (evidence instanceof CompletionEvidence.CommandExited(int exitCode) && exit instanceof ExitStatus.Exited(int code) && exitCode != code) {
             throw new IllegalArgumentException("The exit evidence and the exit status name different codes");
         }
     }
@@ -108,8 +108,8 @@ public record ExecutionOutcome(ExecutionReason reason, RemoteState remoteState, 
     private boolean isCleanExit() {
         return switch (exit) {
             case ExitStatus.Exited exited -> exited.code() == 0;
-            case ExitStatus.Signaled signaled -> false;
-            case ExitStatus.NoExit noExit -> true;
+            case ExitStatus.Signaled _ -> false;
+            case ExitStatus.NoExit _ -> true;
         };
     }
 }

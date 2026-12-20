@@ -84,8 +84,8 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
         try {
             bytes = encodePemAndClear(pem);
             FilePasswordProvider passphrase = FilePasswordProvider.EMPTY;
-            if (key.passphrase() instanceof Setting.Given<SecretValue> given) {
-                passphraseChars = given.value().reveal();
+            if (key.passphrase() instanceof Setting.Given<SecretValue>(SecretValue value)) {
+                passphraseChars = value.reveal();
                 passphrase = FilePasswordProvider.of(String.valueOf(passphraseChars));
             }
             Iterable<KeyPair> keys = SecurityUtils.loadKeyPairIdentities(
@@ -93,8 +93,8 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
             if (keys == null) {
                 return List.of();
             }
-            if (key.certificate() instanceof Setting.Given<String> certSetting && !certSetting.value().isBlank()) {
-                OpenSshCertificate certificate = parseCertificate(session, certSetting.value());
+            if (key.certificate() instanceof Setting.Given<String>(String certValue) && !certValue.isBlank()) {
+                OpenSshCertificate certificate = parseCertificate(session, certValue);
                 List<KeyPair> pairs = new ArrayList<>();
                 for (KeyPair pair : keys) {
                     pairs.add(new KeyPair(certificate, pair.getPrivate()));
@@ -154,8 +154,8 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
         return switch (credential) {
             case SshCredential.Password pw -> pw;
             case SshCredential.KeyAndPassword both -> both.password();
-            case SshCredential.PrivateKey key -> null;
-            case SshCredential.Agent agent -> null;
+            case SshCredential.PrivateKey _ -> null;
+            case SshCredential.Agent _ -> null;
         };
     }
 
@@ -163,8 +163,8 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
         return switch (credential) {
             case SshCredential.PrivateKey key -> key;
             case SshCredential.KeyAndPassword both -> both.privateKey();
-            case SshCredential.Password pw -> null;
-            case SshCredential.Agent agent -> null;
+            case SshCredential.Password _ -> null;
+            case SshCredential.Agent _ -> null;
         };
     }
 }

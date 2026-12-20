@@ -4,10 +4,8 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 /** Shared OAuth 2.1 runtime settings, policy/key-ring holders, URI policy, clock, and randomness. */
-@Component
 public final class OAuthServerRuntime {
 
     private final OAuthServerSettings settings;

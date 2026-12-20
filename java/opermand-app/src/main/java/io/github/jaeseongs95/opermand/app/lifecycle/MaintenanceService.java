@@ -8,8 +8,6 @@ import java.util.Map;
 import java.util.Objects;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -31,7 +29,6 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
  * Use cases over {@link MaintenanceStore} for the admin {@code /api/maintenance/*} lifecycle endpoints
  * (ownership {@code durable-v1}, preservation baseline capture & comparison, Principles 4.4).
  */
-@Service
 public class MaintenanceService {
 
     public static final String OWNERSHIP = "durable-v1";
@@ -44,7 +41,6 @@ public class MaintenanceService {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public MaintenanceService(MaintenanceStore store, ObjectProvider<OperationQueueView> queueViewProvider, Clock clock,
                               JsonMapper jsonMapper, PlatformTransactionManager transactionManager) {
         this(store, queueViewProvider, clock, jsonMapper, readOnly(transactionManager), new TransactionTemplate(transactionManager));

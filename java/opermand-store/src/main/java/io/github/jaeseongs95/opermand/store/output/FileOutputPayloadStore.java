@@ -16,8 +16,6 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.output.FormatSpan;
 import io.github.jaeseongs95.opermand.app.output.OutputFormat;
@@ -49,7 +47,6 @@ import io.github.jaeseongs95.opermand.store.output.OutputFiles.PayloadKind;
  * </ul>
  * Every method does file I/O and is called outside a database transaction (Principles 4.4).
  */
-@Component
 public class FileOutputPayloadStore implements OutputPayloadStore {
 
     /** The size of one page whose digest the manifest keeps (2.x {@code OUTPUT_PAGE_BYTES}). */
@@ -66,7 +63,6 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
     private final OutputLimits limits;
     private final ChunkedAeadCodec codec;
 
-    @Autowired
     public FileOutputPayloadStore(OutputFiles files, Digester digester, OutputLimits limits, ChunkedAeadCodec codec) {
         this.files = Objects.requireNonNull(files, "files");
         this.digester = Objects.requireNonNull(digester, "digester");

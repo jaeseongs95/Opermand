@@ -1,12 +1,14 @@
 package io.github.jaeseongs95.opermand.store.storage;
 
 import java.io.IOException;
+import java.io.Serial;
 
 /**
  * Raised by {@link PrivateFileVault#readBoundedRegularFile} when a regular file exceeds its configured byte limit.
  */
 public final class BoundedFileTooLargeException extends IOException {
 
+    @Serial
     private static final long serialVersionUID = 1L;
 
     private final long actualBytes;

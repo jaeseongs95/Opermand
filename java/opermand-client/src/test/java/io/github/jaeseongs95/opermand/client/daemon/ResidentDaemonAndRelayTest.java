@@ -34,7 +34,6 @@ import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
-import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
 import io.github.jaeseongs95.opermand.client.cli.ClientCommand;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;

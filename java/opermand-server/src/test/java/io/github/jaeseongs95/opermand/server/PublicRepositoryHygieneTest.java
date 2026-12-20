@@ -276,6 +276,7 @@ class PublicRepositoryHygieneTest {
         assertThat(isTextFile(Path.of("packaging/debian/control"))).isTrue();
         assertThat(isTextFile(Path.of("packaging/debian/postinst"))).isTrue();
         assertThat(isTextFile(Path.of("java/gradle/verification-metadata.xml"))).isTrue();
+        assertThat(isTextFile(Path.of("java/opermand-ssh/src/main/resources/ssh/remote/windows-command-receiver.ps1.tmpl"))).isTrue();
         assertThat(isTextFile(Path.of("java/gradle/wrapper/gradle-wrapper.jar"))).isFalse();
 
         assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://" + "sonar.private.dev").find()).isTrue();
@@ -320,6 +321,7 @@ class PublicRepositoryHygieneTest {
             || name.endsWith(".sh")
             || name.endsWith(".cmd")
             || name.endsWith(".ps1")
+            || name.endsWith(".tmpl")
             || name.endsWith(".py")
             || name.endsWith(".c")
             || name.endsWith(".h")

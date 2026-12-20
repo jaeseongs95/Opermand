@@ -118,7 +118,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
 
     /** Runs the command and returns when the execution is settled; the channel is closed (or its close started) before it returns. */
     ExecutionOutcome run() {
-        CoreModuleProperties.REQUEST_EXEC_REPLY.set(channel, Boolean.valueOf(request.reply() == ExecReply.AWAITED));
+        CoreModuleProperties.REQUEST_EXEC_REPLY.set(channel, request.reply() == ExecReply.AWAITED);
         try {
             lease.session().getService(ConnectionService.class).registerChannel(channel);
         } catch (IOException | RuntimeException e) {
@@ -449,8 +449,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
 
     void runProcessTreeKill(PreparedCommand cleanupCommand) {
         Duration grace = request.limits().stopGrace();
-        ChannelLease cleanupLease = lease.tryAcquireAuxiliary().orElse(null);
-        try {
+        try (ChannelLease cleanupLease = lease.tryAcquireAuxiliary().orElse(null)) {
             if (cleanupLease == null && !awaitMainChannelClosed(grace.plus(effectiveCloseTimeout()))) {
                 LOG.warn("Remote process-tree cleanup skipped because no secondary channel permit was available while main channel remained open");
                 return;
@@ -471,9 +470,6 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         } catch (IOException | RuntimeException e) {
             LOG.warn("Remote process-tree cleanup failed", e);
         } finally {
-            if (cleanupLease != null) {
-                cleanupLease.close();
-            }
             cleanupDone.complete(null);
             synchronized (this) {
                 evaluate();

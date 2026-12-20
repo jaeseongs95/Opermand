@@ -10,14 +10,12 @@ import org.apache.sshd.common.kex.BuiltinDHFactories;
 import org.apache.sshd.common.kex.KeyExchangeFactory;
 import org.apache.sshd.common.mac.BuiltinMacs;
 import org.apache.sshd.common.signature.BuiltinSignatures;
-import org.springframework.stereotype.Component;
 
 /**
  * The algorithms a client offers: the fixed lists of 2.x ({@code ssh/algorithms.js:3-31}, vendor rules CR-24 to CR-27, in the same order), cut down to what MINA 2.20.1 on
  * this JVM supports (pilot P3-3 showed every name of the lists is supported once BouncyCastle is on the class path, ssh-ed25519 included). The two weak families the lists
  * never had (SHA-1 signatures and MACs, CBC ciphers, group 1 and the SHA-1 group exchange) are not offered because the lists do not name them.
  */
-@Component
 public final class SshAlgorithmPolicy {
 
     /** CR-24 */

@@ -21,7 +21,6 @@ import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
@@ -46,7 +45,6 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  *
  * <p>AAD binds {@code ver | keyId | scope | fileId | chunkIndex | plainLen}, preventing chunk reordering, truncation forgery, and cross-file or cross-scope swapping.
  */
-@Component
 public class ChunkedAeadCodec {
 
     static final byte[] MAGIC = {'P', 'A', 'E', '1'};

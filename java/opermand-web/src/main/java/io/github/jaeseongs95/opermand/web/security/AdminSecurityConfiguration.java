@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.web.security;
 import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 
 import java.io.IOException;
-import java.util.Enumeration;
 import java.util.List;
 import java.util.Objects;
 
@@ -426,7 +425,7 @@ public class AdminSecurityConfiguration {
                 securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, Math.max(throttledSeconds, updatedDelay));
                 return;
             }
-            String rawToken = extractBearerToken(request);
+            String rawToken = AdminRequestPolicy.extractBearerToken(request);
             if (rawToken == null) {
                 securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
                 return;
@@ -461,28 +460,6 @@ public class AdminSecurityConfiguration {
             } finally {
                 SecurityContextHolder.clearContext();
             }
-        }
-
-        private static String extractBearerToken(HttpServletRequest request) {
-            Enumeration<String> headers = request.getHeaders(HttpHeaders.AUTHORIZATION);
-            String header = null;
-            if (headers == null) {
-                header = request.getHeader(HttpHeaders.AUTHORIZATION);
-            } else {
-                int count = 0;
-                while (headers.hasMoreElements()) {
-                    header = headers.nextElement();
-                    count++;
-                    if (count > 1) {
-                        return null;
-                    }
-                }
-            }
-            if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
-                return null;
-            }
-            String rawToken = header.substring(7).trim();
-            return rawToken.isEmpty() ? null : rawToken;
         }
 
         private void writeBearerFailure(HttpServletResponse response, SourceAddressKey throttleKey) throws IOException {

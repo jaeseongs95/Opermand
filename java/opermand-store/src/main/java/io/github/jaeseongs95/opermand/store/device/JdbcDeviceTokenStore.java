@@ -8,7 +8,6 @@ import java.util.Objects;
 import java.util.Optional;
 
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenStore;
 import io.github.jaeseongs95.opermand.domain.device.DeviceToken;
@@ -21,7 +20,6 @@ import io.github.jaeseongs95.opermand.store.UtcTimestamps;
  * Append-only JDBC implementation of {@link DeviceTokenStore} over {@code device_token} and {@code device_token_revocation} (stage 4 design B-2, V10).
  * Declares no transactions (Principles 4.4 / A-TX-BOUNDARY) and issues only {@code INSERT} and {@code SELECT}.
  */
-@Repository
 public class JdbcDeviceTokenStore implements DeviceTokenStore {
 
     private static final String INSERT_TOKEN_SQL = """

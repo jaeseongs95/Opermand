@@ -12,14 +12,11 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncResourceSpecification;
 import io.modelcontextprotocol.spec.McpSchema;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 /**
  * MCP Apps card resource ({@code ui://opermand/card-<sha256>.html}, {@code text/html;profile=mcp-app})
  * serving the interactive approval/file-transfer card HTML with CSP metadata from {@code server.json}.
  */
-@Component
 public class CardResource {
 
     public static final String CARD_MIME_TYPE = "text/html;profile=mcp-app";
@@ -39,7 +36,6 @@ public class CardResource {
         this(new Sha256Digester());
     }
 
-    @Autowired
     public CardResource(Digester digester) {
         Objects.requireNonNull(digester, "digester");
         this.resourceUri = "ui://opermand/card-" + digester.digestUtf8(CARD_HTML).hex() + ".html";

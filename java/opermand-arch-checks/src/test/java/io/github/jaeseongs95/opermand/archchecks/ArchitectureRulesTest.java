@@ -45,6 +45,16 @@ class ArchitectureRulesTest {
             + "|\\bCREATE\\s++(?:OR\\s++REPLACE\\s++)?RULE\\s++" + SQL_IDENT
             + "\\s++AS\\s++ON\\s++(?:SELECT|INSERT|UPDATE|DELETE)\\s++TO\\s++" + QUALIFIED_AUDIT_RECORD
     );
+    private static final Pattern CREATE_TRIGGER_HEADER = Pattern.compile(
+        "(?i)\\bCREATE\\s++(?:OR\\s++REPLACE\\s++)?(?:CONSTRAINT\\s++)?TRIGGER\\s++" + SQL_IDENT
+    );
+    private static final Pattern TRIGGER_ON_AUDIT_RECORD = Pattern.compile(
+        "(?i)\\bON\\s++" + QUALIFIED_AUDIT_RECORD
+    );
+    private static final Pattern UESCAPE_CLAUSE = Pattern.compile(
+        "(?i)^\\s++UESCAPE\\s*+'([^'])'"
+    );
+    private static final int MAX_DOLLAR_QUOTE_DEPTH = 8;
     private static final Pattern ALTER_AUDIT_TABLE = Pattern.compile(
         "(?i)\\bALTER\\s++TABLE(?:\\s++IF\\s++EXISTS)?\\s++(ONLY\\s++)?" + QUALIFIED_AUDIT_RECORD
     );
@@ -94,7 +104,7 @@ class ArchitectureRulesTest {
         assertThat(product.contain(TABLE.packageOf("store") + ".journal.JdbcRestartRecovery")).isTrue();
         JavaClasses stage2 = product.that(DescribedPredicate.describe("in opermand-domain, opermand-app or opermand-store",
             (JavaClass c) -> stage2Packages.stream().anyMatch(p -> c.getPackageName().equals(p) || c.getPackageName().startsWith(p + "."))));
-        assertThat(stage2.stream().count()).isPositive();
+        assertThat(stage2.size()).isPositive();
         List<ArchRule> rules = new ArrayList<>();
         rules.addAll(PortalRules.util());
         rules.addAll(PortalRules.domain(TABLE));
@@ -219,7 +229,7 @@ class ArchitectureRulesTest {
         }
         String ssh = TABLE.packageOf("ssh");
         JavaClasses sshClasses = product.that(DescribedPredicate.describe("in opermand-ssh", (JavaClass c) -> c.getPackageName().equals(ssh) || c.getPackageName().startsWith(ssh + ".")));
-        assertThat(sourceFiles == 0 || sshClasses.stream().findAny().isPresent())
+        assertThat(sourceFiles == 0 || !sshClasses.isEmpty())
             .as("opermand-ssh has %d Java sources besides package-info, so its compiled classes must have been imported (a rule over nothing proves nothing)", sourceFiles).isTrue();
         List<ArchRule> rules = new ArrayList<>();
         rules.addAll(PortalRules.noLocalProcess(TABLE));
@@ -372,6 +382,18 @@ class ArchitectureRulesTest {
     }
 
     @Test
+    @DisplayName("A-EXPLICIT-WIRING: domain/app/ssh/desktop/migrate and concrete store classes avoid stereotypes, @Autowired, and @ComponentScan")
+    void a_explicitWiring() {
+        check(PortalRules.explicitWiring(TABLE));
+    }
+
+    @Test
+    @DisplayName("A-WEB-NO-STORE: McpWebConfiguration and AdminWebConfiguration never depend on opermand-store")
+    void a_noStoreInWebChildContexts() {
+        check(PortalRules.noStoreInWebChildContexts(TABLE));
+    }
+
+    @Test
     @DisplayName("audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, MERGE, TRUNCATE, DROP, or ALTER against audit_record")
     void s4_as_02_auditRecordIsAppendOnly() throws IOException {
         List<String> violations = new ArrayList<>();
@@ -399,8 +421,19 @@ class ArchitectureRulesTest {
     }
 
     static boolean hasAuditRecordMutation(String text) {
-        String normalized = normalizeSql(text);
+        return hasAuditRecordMutation(text, 0);
+    }
+
+    private static boolean hasAuditRecordMutation(String text, int depth) {
+        if (depth > MAX_DOLLAR_QUOTE_DEPTH) {
+            return false;
+        }
+        List<String> dollarBodies = new ArrayList<>();
+        String normalized = normalizeSql(text, dollarBodies);
         if (DIRECT_AUDIT_MUTATION.matcher(normalized).find()) {
+            return true;
+        }
+        if (hasCreateTriggerOnAuditRecord(normalized)) {
             return true;
         }
         Matcher alter = ALTER_AUDIT_TABLE.matcher(normalized);
@@ -409,16 +442,52 @@ class ArchitectureRulesTest {
                 return true;
             }
         }
+        for (String body : dollarBodies) {
+            if (hasAuditRecordMutation(body, depth + 1)) {
+                return true;
+            }
+        }
         return false;
     }
 
-    static boolean hasAuditRecordMutationInJava(String javaSource) {
-        String extracted = extractJavaStringLiterals(javaSource);
-        return hasAuditRecordMutation(extracted);
+    private static boolean hasCreateTriggerOnAuditRecord(String normalized) {
+        Matcher header = CREATE_TRIGGER_HEADER.matcher(normalized);
+        while (header.find()) {
+            int stmtEnd = findUnquotedSemicolon(normalized, header.end());
+            if (TRIGGER_ON_AUDIT_RECORD.matcher(normalized).region(header.end(), stmtEnd).find()) {
+                return true;
+            }
+        }
+        return false;
     }
 
-    private static String extractJavaStringLiterals(String source) {
-        StringBuilder out = new StringBuilder();
+    private static int findUnquotedSemicolon(String sql, int start) {
+        int len = sql.length();
+        for (int i = start; i < len; i++) {
+            char c = sql.charAt(i);
+            if (c == '\'') {
+                i = advanceSqlSingleQuoted(sql, i + 1) - 1;
+            } else if (c == '"') {
+                i = advanceSqlDoubleQuoted(sql, i + 1) - 1;
+            } else if (c == ';') {
+                return i;
+            }
+        }
+        return len;
+    }
+
+    static boolean hasAuditRecordMutationInJava(String javaSource) {
+        for (String expr : extractJavaSqlExpressions(javaSource)) {
+            if (hasAuditRecordMutation(expr)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> extractJavaSqlExpressions(String source) {
+        List<String> expressions = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
         int len = source.length();
         boolean prevWasLiteral = false;
         boolean sawPlus = false;
@@ -435,19 +504,20 @@ class ArchitectureRulesTest {
                 continue;
             }
             if (c == '\'') {
-                i = skipJavaQuoted(source, i + 1, '\'');
+                i = skipJavaQuoted(source, i + 1);
+                flushExpression(expressions, current);
                 prevWasLiteral = false;
                 sawPlus = false;
                 continue;
             }
             if (c == '"') {
                 if (prevWasLiteral && !sawPlus) {
-                    out.append('\n');
+                    flushExpression(expressions, current);
                 }
                 if (i + 2 < len && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
-                    i = appendJavaTextBlock(source, i + 3, out);
+                    i = appendJavaTextBlock(source, i + 3, current);
                 } else {
-                    i = appendJavaString(source, i + 1, out);
+                    i = appendJavaString(source, i + 1, current);
                 }
                 prevWasLiteral = true;
                 sawPlus = false;
@@ -456,12 +526,21 @@ class ArchitectureRulesTest {
             if (c == '+' && prevWasLiteral) {
                 sawPlus = true;
             } else if (!Character.isWhitespace(c)) {
+                flushExpression(expressions, current);
                 prevWasLiteral = false;
                 sawPlus = false;
             }
             i++;
         }
-        return out.toString();
+        flushExpression(expressions, current);
+        return expressions;
+    }
+
+    private static void flushExpression(List<String> expressions, StringBuilder current) {
+        if (!current.isEmpty()) {
+            expressions.add(current.toString());
+            current.setLength(0);
+        }
     }
 
     private static int skipToLineBreak(String text, int start) {
@@ -472,13 +551,13 @@ class ArchitectureRulesTest {
         return i;
     }
 
-    private static int skipJavaQuoted(String text, int start, char quote) {
+    private static int skipJavaQuoted(String text, int start) {
         int len = text.length();
         for (int i = start; i < len; i++) {
             char c = text.charAt(i);
             if (c == '\\') {
                 i++;
-            } else if (c == quote) {
+            } else if (c == '\'') {
                 return i + 1;
             }
         }
@@ -490,7 +569,7 @@ class ArchitectureRulesTest {
         for (int i = start; i < len; i++) {
             char c = text.charAt(i);
             if (c == '\\' && i + 1 < len) {
-                appendJavaEscape(text.charAt(++i), out);
+                i = appendJavaEscape(text, i + 1, out, false);
             } else if (c == '"') {
                 return i + 1;
             } else {
@@ -512,7 +591,7 @@ class ArchitectureRulesTest {
         for (; i < len; i++) {
             char c = text.charAt(i);
             if (c == '\\' && i + 1 < len) {
-                appendJavaEscape(text.charAt(++i), out);
+                i = appendJavaEscape(text, i + 1, out, true);
             } else if (c == '"' && i + 2 < len && text.charAt(i + 1) == '"' && text.charAt(i + 2) == '"') {
                 return i + 3;
             } else {
@@ -522,17 +601,29 @@ class ArchitectureRulesTest {
         return len;
     }
 
-    private static void appendJavaEscape(char escaped, StringBuilder out) {
+    private static int appendJavaEscape(String text, int escapeIndex, StringBuilder out, boolean textBlock) {
+        char escaped = text.charAt(escapeIndex);
+        if (textBlock && (escaped == '\n' || escaped == '\r')) {
+            // JLS 3.10.6: line terminator escape joins adjacent lines without inserting a newline.
+            if (escaped == '\r' && escapeIndex + 1 < text.length() && text.charAt(escapeIndex + 1) == '\n') {
+                return escapeIndex + 1;
+            }
+            return escapeIndex;
+        }
         switch (escaped) {
             case 'n' -> out.append('\n');
             case 'r' -> out.append('\r');
             case 't' -> out.append('\t');
+            case 'b' -> out.append('\b');
+            case 'f' -> out.append('\f');
+            case 's' -> out.append(' ');
             case '"', '\'', '\\' -> out.append(escaped);
             default -> out.append('\\').append(escaped);
         }
+        return escapeIndex;
     }
 
-    private static String normalizeSql(String text) {
+    private static String normalizeSql(String text, List<String> dollarBodies) {
         StringBuilder out = new StringBuilder(text.length());
         int len = text.length();
         for (int i = 0; i < len; ) {
@@ -546,6 +637,11 @@ class ArchitectureRulesTest {
             if (c == '-' && next == '-') {
                 out.append(' ');
                 i = advanceLineComment(text, i + 2, out);
+                continue;
+            }
+            if ((c == 'U' || c == 'u') && next == '&' && i + 2 < len && text.charAt(i + 2) == '"'
+                && (i == 0 || !isSqlIdentPart(text.charAt(i - 1)))) {
+                i = appendDecodedUnicodeIdent(text, i + 3, out);
                 continue;
             }
             if ((c == 'E' || c == 'e') && next == '\'' && (i == 0 || !isSqlIdentPart(text.charAt(i - 1)))) {
@@ -564,6 +660,8 @@ class ArchitectureRulesTest {
                     String tag = text.substring(i, tagEnd + 1);
                     out.append("''");
                     int close = text.indexOf(tag, tagEnd + 1);
+                    int bodyEnd = close >= 0 ? close : len;
+                    dollarBodies.add(text.substring(tagEnd + 1, bodyEnd));
                     i = close >= 0 ? close + tag.length() : len;
                     continue;
                 }
@@ -578,6 +676,67 @@ class ArchitectureRulesTest {
             i++;
         }
         return out.toString();
+    }
+
+    private static int appendDecodedUnicodeIdent(String text, int startAfterOpenQuote, StringBuilder out) {
+        int end = advanceSqlDoubleQuoted(text, startAfterOpenQuote);
+        int rawEnd = end > startAfterOpenQuote && text.charAt(end - 1) == '"' ? end - 1 : end;
+        String raw = text.substring(startAfterOpenQuote, rawEnd).replace("\"\"", "\"");
+        char esc = '\\';
+        int nextIndex = end;
+        Matcher uescape = UESCAPE_CLAUSE.matcher(text).region(end, text.length());
+        if (uescape.lookingAt()) {
+            esc = uescape.group(1).charAt(0);
+            nextIndex = uescape.end();
+        }
+        String decoded = decodeUnicodeEscapes(raw, esc);
+        out.append('"').append(decoded.replace("\"", "\"\"")).append('"');
+        return nextIndex;
+    }
+
+    private static String decodeUnicodeEscapes(String raw, char esc) {
+        StringBuilder decoded = new StringBuilder(raw.length());
+        int len = raw.length();
+        for (int i = 0; i < len; i++) {
+            char c = raw.charAt(i);
+            if (c == esc && i + 1 < len) {
+                char next = raw.charAt(i + 1);
+                if (next == esc) {
+                    decoded.append(esc);
+                    i++;
+                    continue;
+                }
+                if (next == '+' && i + 7 < len) {
+                    int cp = parseHex(raw, i + 2, 6);
+                    if (cp >= 0 && Character.isValidCodePoint(cp)) {
+                        decoded.appendCodePoint(cp);
+                        i += 7;
+                        continue;
+                    }
+                } else if (i + 4 < len) {
+                    int cp = parseHex(raw, i + 1, 4);
+                    if (cp >= 0) {
+                        decoded.append((char) cp);
+                        i += 4;
+                        continue;
+                    }
+                }
+            }
+            decoded.append(c);
+        }
+        return decoded.toString();
+    }
+
+    private static int parseHex(String text, int start, int length) {
+        int value = 0;
+        for (int i = 0; i < length; i++) {
+            int digit = Character.digit(text.charAt(start + i), 16);
+            if (digit < 0) {
+                return -1;
+            }
+            value = (value << 4) | digit;
+        }
+        return value;
     }
 
     private static int advanceBlockComment(String text, int start) {
@@ -787,8 +946,28 @@ class ArchitectureRulesTest {
         assertThat(hasAuditRecordMutation("DROP TRIGGER \"trg with space\" ON \"public\".\"audit_record\";")).isTrue();
         assertThat(hasAuditRecordMutation("CREATE OR REPLACE RULE protect_audit AS ON DELETE TO audit_record DO INSTEAD NOTHING;")).isTrue();
         assertThat(hasAuditRecordMutation("CREATE RULE \"rule-audit\" AS ON UPDATE TO public.audit_record DO INSTEAD NOTHING;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN DELETE FROM audit_record; END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $body$ BEGIN UPDATE audit_record SET note = 'x'; END $body$;")).isTrue();
+        assertThat(hasAuditRecordMutation("CREATE FUNCTION f() RETURNS void AS $$ BEGIN DELETE FROM audit_record; END; $$ LANGUAGE plpgsql;")).isTrue();
+        assertThat(hasAuditRecordMutation("CREATE OR REPLACE PROCEDURE p() LANGUAGE plpgsql AS $p$ BEGIN TRUNCATE audit_record; END; $p$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $outer$ BEGIN EXECUTE $inner$DELETE FROM audit_record$inner$; END $outer$;")).isTrue();
+        assertThat(hasAuditRecordMutation("CREATE TRIGGER trg_bad BEFORE INSERT ON audit_record FOR EACH ROW EXECUTE FUNCTION f();")).isTrue();
+        assertThat(hasAuditRecordMutation("CREATE OR REPLACE CONSTRAINT TRIGGER \"trg-bad\" AFTER UPDATE OF note ON public.audit_record FOR EACH ROW EXECUTE FUNCTION f();")).isTrue();
+        assertThat(hasAuditRecordMutation("DELETE FROM U&\"audit_record\";")).isTrue();
+        assertThat(hasAuditRecordMutation("DELETE FROM U&\"\\0061udit_record\";")).isTrue();
+        assertThat(hasAuditRecordMutation("DELETE FROM U&\"audit!005Frecord\" UESCAPE '!';")).isTrue();
+        assertThat(hasAuditRecordMutation("DELETE FROM U&\"audit!+00005Frecord\" UESCAPE '!';")).isTrue();
+        assertThat(hasAuditRecordMutation("DELETE FROM public.U&\"audit_\\+000072ecord\";")).isTrue();
         assertThat(hasAuditRecordMutationInJava("// don't mutate\nclass X { String q = \"DELETE /* x */ FROM audit_record\"; }")).isTrue();
         assertThat(hasAuditRecordMutationInJava("class X { String q = \"DELETE \" + \"FROM audit_record\"; }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class X { String a = \"User's profile\"; String q = \"DELETE FROM audit_record\"; }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class X { String a = \"--\"; String q = \"DELETE FROM audit_record\"; }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class X { String a = \"/*\"; String q = \"DELETE FROM audit_record\"; }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class X { String a = \"$$\"; String q = \"DELETE FROM audit_record\"; }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class X { char c = '\"'; String q = \"DELETE FROM audit_record\"; }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class X { String q = \"\"\"\nDEL\\\nETE\\sFROM\\saudit_record\n\"\"\"; }")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN INSERT INTO audit_record (id) VALUES (1); END $$;")).isFalse();
+        assertThat(hasAuditRecordMutation("SELECT U&\"other_table\";")).isFalse();
         assertThat(hasAuditRecordMutationInJava("class X { String q = \"\"\"\nINSERT INTO audit_record (id) VALUES (1)\n\"\"\"; }")).isFalse();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record DROP CONSTRAINT ck_audit_record_action;")).isFalse();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_audit_record_action CHECK (action IN ('a'))")).isFalse();

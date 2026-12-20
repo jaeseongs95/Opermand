@@ -63,7 +63,38 @@ class ClientEnvPolicyTest {
         "BRIDGE_OIDC_CLIENT_SECRET",
         "BRIDGE_OAUTH_ENABLED",
         "BRIDGE_DB_PASSWORD",
-        "BRIDGE_KEYSTORE_PASSWORD"
+        "BRIDGE_KEYSTORE_PASSWORD",
+        "BRIDGE_VAULT_TOKEN_REF",
+        "BRIDGE_OIDC_OWNER_SUBJECT",
+        "BRIDGE_SIGNING_KEY",
+        "OPERMAND_SECRET_ENV_FILE",
+        "OPERMAND_ENV_FILE",
+        "OPERMAND_WAKE_EXECUTABLE",
+        "OPERMAND_ADMIN_TOKEN",
+        "OPERMAND_MCP_TOKEN",
+        "CODEX_MANAGED_PACKAGE_ROOT",
+        "CLAUDE_API_KEY",
+        "MALLOC_CONF",
+        "MALLOC_CHECK_",
+        "GRADLE_OPTS",
+        "MAVEN_OPTS",
+        "SBT_OPTS",
+        "GOFLAGS",
+        "RUSTFLAGS",
+        "NPM_CONFIG_REGISTRY",
+        "PIP_INDEX_URL",
+        "SSLKEYLOGFILE",
+        "KUBECONFIG",
+        "AWS_SECRET_ACCESS_KEY",
+        "GITHUB_TOKEN",
+        "GH_TOKEN",
+        "OPENAI_API_KEY",
+        "ANTHROPIC_API_KEY",
+        "CLOUDFLARE_API_TOKEN",
+        "DATABASE_URL",
+        "PGPASSWORD",
+        "JWT_SECRET",
+        "STRIPE_API_KEY"
     );
 
     private static final List<String> NON_TOKEN_OS_AND_CONFIG_KEYS = List.of(
@@ -120,6 +151,7 @@ class ClientEnvPolicyTest {
         // Null, blank, control characters, and malformed names
         for (String invalid : new String[]{
             null, "", "   ", "BAD KEY", "KEY\nINJECT", "KEY\0NUL", "KEY\u007FDEL",
+            "KEY\u0085NEL",
             "OPERMAND_TOKEN\n", "\0OPERMAND_TOKEN", "java.class.path", "lower_token", "A"
         }) {
             assertThat(policy.isSafeEnvName(invalid)).as("isSafeEnvName(%s)", invalid).isFalse();
@@ -131,6 +163,7 @@ class ClientEnvPolicyTest {
         assertThat(policy.isForbiddenPreservedEnvKey("KEY\nINJECT")).isTrue();
         assertThat(policy.isForbiddenPreservedEnvKey("KEY\0NUL")).isTrue();
         assertThat(policy.isForbiddenPreservedEnvKey("KEY\u007FDEL")).isTrue();
+        assertThat(policy.isForbiddenPreservedEnvKey("KEY\u0085NEL")).isTrue();
 
         // All runtime injection, host internal, and privileged server secret keys are blocked everywhere
         for (String key : FORBIDDEN_PRESERVED_KEYS) {
@@ -220,6 +253,55 @@ class ClientEnvPolicyTest {
             "XDG_RUNTIME_DIR",
             "OPERMAND_DEVICE_TOKEN",
             "CF_ACCESS_CLIENT_SECRET"
+        );
+    }
+
+    @Test
+    @DisplayName("Separates trusted Antigravity wake env allowlist from untrusted preserveEnvKeys scrubbing")
+    void separatesAntigravityWakeAllowlistFromUntrustedPreserve() {
+        ClientEnvPolicy policy = ClientEnvPolicy.defaultPolicy();
+        Map<String, String> source = new LinkedHashMap<>();
+        source.put("PATH", "/usr/bin");
+        source.put("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234");
+        source.put("ANTIGRAVITY_CSRF_TOKEN", "csrf-tok");
+        source.put("ANTIGRAVITY_PROJECT_ID", "proj-1");
+        source.put("ANTIGRAVITY_AGENTAPI_EXE", "/usr/local/bin/agentapi");
+        source.put("ANTIGRAVITY_INTERNAL_KEY", "drop-internal");
+        source.put(" ANTIGRAVITY_CSRF_TOKEN ", "drop-padded");
+        source.put("ANTIGRAVITY_CSRF_TOKEN\u0085", "drop-ctrl");
+        source.put("MALLOC_CONF", "prof:true");
+        source.put("GRADLE_OPTS", "-javaagent:/tmp/x.jar");
+        source.put("OPERMAND_SECRET_ENV_FILE", "/tmp/secret.env");
+        source.put("AWS_SECRET_ACCESS_KEY", "aws-secret");
+        source.put("GITHUB_TOKEN", "ghp_secret");
+        source.put("OPENAI_API_KEY", "sk-secret");
+        source.put("OPERMAND_DEVICE_TOKEN", "dev-tok");
+
+        // Untrusted preserveEnvKeys can NEVER retain any ANTIGRAVITY_* or forbidden key
+        Map<String, String> untrusted = new LinkedHashMap<>(source);
+        policy.scrubEnvironment(untrusted, Set.of(
+            "ANTIGRAVITY_LS_ADDRESS",
+            "ANTIGRAVITY_CSRF_TOKEN",
+            "ANTIGRAVITY_PROJECT_ID",
+            "ANTIGRAVITY_AGENTAPI_EXE",
+            "MALLOC_CONF",
+            "GRADLE_OPTS",
+            "OPERMAND_SECRET_ENV_FILE",
+            "AWS_SECRET_ACCESS_KEY",
+            "GITHUB_TOKEN",
+            "OPENAI_API_KEY"
+        ));
+        assertThat(untrusted).containsOnlyKeys("PATH");
+
+        // Trusted internal wake scrub keeps strictly base OS keys + exact 4 ANTIGRAVITY_WAKE_ENV_KEYS
+        Map<String, String> wakeEnv = new LinkedHashMap<>(source);
+        policy.scrubEnvironmentForAntigravityWake(wakeEnv);
+        assertThat(wakeEnv).containsOnlyKeys(
+            "PATH",
+            "ANTIGRAVITY_LS_ADDRESS",
+            "ANTIGRAVITY_CSRF_TOKEN",
+            "ANTIGRAVITY_PROJECT_ID",
+            "ANTIGRAVITY_AGENTAPI_EXE"
         );
     }
 }

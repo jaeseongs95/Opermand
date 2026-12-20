@@ -6,7 +6,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.CommandKind;
 import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
@@ -42,7 +41,6 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
  * </ul>
  * The class holds no state that changes, so one instance serves every thread.
  */
-@Component
 public final class WindowsCommandWrapper {
 
     /** The longest command line, in characters, the Windows shell takes (2.x windows-command.mjs:22). */
@@ -345,10 +343,10 @@ public final class WindowsCommandWrapper {
             case WorkingDirectory.Default() -> "";
             case WorkingDirectory.DriveRoot(WindowsDirectory root) -> encodeWorkdir(root.value());
             case WorkingDirectory.At(RemotePath directory) -> {
-                if (!(directory instanceof WindowsRemotePath windows)) {
+                if (!(directory instanceof WindowsRemotePath(String value))) {
                     throw new IllegalArgumentException("A Windows target takes a Windows path");
                 }
-                yield encodeWorkdir(windows.value());
+                yield encodeWorkdir(value);
             }
         };
     }

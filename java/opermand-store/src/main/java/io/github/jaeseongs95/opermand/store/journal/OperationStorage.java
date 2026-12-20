@@ -15,7 +15,6 @@ import java.util.stream.Collectors;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentMetadata;
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentStore;
@@ -54,7 +53,6 @@ import tools.jackson.core.JacksonException;
  * <p>Writing accepts {@link PreparedOperationAttachments} already encrypted and {@code fsync}ed outside the write transaction; inside the transaction only
  * {@code attachment} metadata and journal rows are inserted.
  */
-@Component
 class OperationStorage {
 
     private static final Logger LOG = LoggerFactory.getLogger(OperationStorage.class);

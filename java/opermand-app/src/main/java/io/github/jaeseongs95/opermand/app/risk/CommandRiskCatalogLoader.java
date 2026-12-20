@@ -5,7 +5,6 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.command.CommandRiskCatalog;
 import tools.jackson.databind.json.JsonMapper;
@@ -15,7 +14,6 @@ import tools.jackson.databind.json.JsonMapper;
  * (rule A-DOMAIN), so this module binds the file to the domain record with the Boot {@link JsonMapper}; the record's component names are the file's keys. The file is
  * read once at start-up: a damaged resource stops the application.
  */
-@Component
 public class CommandRiskCatalogLoader {
 
     static final String RESOURCE = "risk/command-risks.json";

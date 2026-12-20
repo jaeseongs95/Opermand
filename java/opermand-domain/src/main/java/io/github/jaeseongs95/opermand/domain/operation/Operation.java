@@ -59,11 +59,11 @@ public final class Operation {
                 state = OperationState.QUEUED;
                 mode = queue.authority().mode();
             }
-            case Admission.Deny deny -> {
+            case Admission.Deny _ -> {
                 state = OperationState.DENIED;
                 settlement = new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.NOT_DISPATCHED, Reconciliation.NOT_REQUIRED, at);
             }
-            case Admission.Review review -> state = OperationState.PENDING;
+            case Admission.Review _ -> state = OperationState.PENDING;
         }
         return new Operation(new OperationSnapshot(id, spec.requestKey(), spec.owner(), spec.targetId(), spec.targetRevision(), spec.kind(), spec.input(),
             spec.contractDigest(), at, expiry, spec.conflictKey(), state, 1L, at, mode, admission.decision(), settlement, RecoveryReason.NONE,
@@ -91,10 +91,11 @@ public final class Operation {
         if (s.updatedAt().isBefore(s.createdAt())) {
             throw new IllegalArgumentException("The operation was updated before it was created");
         }
-        if ((s.settlement() instanceof Settlement.Settled) != s.state().isTerminal()) {
+        Settlement.Settled settled = s.settlement() instanceof Settlement.Settled value ? value : null;
+        if ((settled == null) == s.state().isTerminal()) {
             throw new IllegalArgumentException("A settlement exists exactly when the state is terminal");
         }
-        if (s.settlement() instanceof Settlement.Settled settled && (settled.certainty() == OutcomeCertainty.UNKNOWN) != (s.state() == OperationState.UNKNOWN)) {
+        if (settled != null && (settled.certainty() == OutcomeCertainty.UNKNOWN) != (s.state() == OperationState.UNKNOWN)) {
             throw new IllegalArgumentException("The outcome is unknown exactly when the state is unknown");
         }
         boolean decided = s.approvalMode() != ApprovalMode.NOT_DECIDED;
@@ -116,8 +117,8 @@ public final class Operation {
         if (s.state() == OperationState.TERMINATING && !(s.cancellation() instanceof CancellationRequest.RequestedAt)) {
             throw new IllegalArgumentException("A terminating operation has a recorded cancel request");
         }
-        if (s.reconciledAs() != null && (!s.state().isTerminal() || s.state() == OperationState.UNKNOWN
-            || (s.settlement() instanceof Settlement.Settled settled && settled.reconciliation() == Reconciliation.REQUIRED))) {
+        if (s.reconciledAs() != null && (settled == null || s.state() == OperationState.UNKNOWN
+            || settled.reconciliation() == Reconciliation.REQUIRED)) {
             throw new IllegalArgumentException("Reconciliation evidence requires a settled non-unknown terminal state");
         }
     }
@@ -338,9 +339,9 @@ public final class Operation {
             throw invalidTransition(OperationState.COMPLETED, "reconcile an operation that is not unknown");
         }
         OperationState to = switch (evidence) {
-            case ReconciliationEvidence.Completed completed -> OperationState.COMPLETED;
-            case ReconciliationEvidence.Failed failed -> OperationState.FAILED;
-            case ReconciliationEvidence.NeverRan neverRan -> OperationState.CANCELLED;
+            case ReconciliationEvidence.Completed _ -> OperationState.COMPLETED;
+            case ReconciliationEvidence.Failed _ -> OperationState.FAILED;
+            case ReconciliationEvidence.NeverRan _ -> OperationState.CANCELLED;
         };
         OutcomeCertainty certainty = to == OperationState.CANCELLED ? OutcomeCertainty.NOT_DISPATCHED : OutcomeCertainty.EXITED;
         requireMove(to);

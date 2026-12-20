@@ -291,7 +291,7 @@ final class DesktopEndpointLifecycle {
 
     private void verifyTargetBeforeDispatch(TargetId targetId, TargetRevision expectedRevision) {
         TargetLookup lookup = targetSource.lookup(targetId);
-        if (!(lookup instanceof TargetLookup.Found found) || !found.target().revision().equals(expectedRevision)) {
+        if (!(lookup instanceof TargetLookup.Found(var resolved)) || !resolved.revision().equals(expectedRevision)) {
             throw new DispatchRefusedException(
                 DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD)
             );

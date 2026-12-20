@@ -60,7 +60,6 @@ public final class DaemonIpcServer implements Closeable {
     private static final int MAX_CONCURRENT_IPC_CONNECTIONS = 64;
     private static final long ACCEPT_ERROR_BACKOFF_MS = 50L;
 
-    private final Path stateDir;
     private final Path endpointFile;
     private final Path unixSocketPath;
     private final JsonMapper jsonMapper;
@@ -96,8 +95,8 @@ public final class DaemonIpcServer implements Closeable {
         Function<JsonNode, Map<String, Object>> handler,
         long requestReadTimeoutMs
     ) {
-        this.stateDir = fs.ensureOwnerDirectory(Objects.requireNonNull(stateDir, "stateDir"));
-        this.endpointFile = this.stateDir.resolve("daemon.endpoint");
+        Path resolvedStateDir = fs.ensureOwnerDirectory(Objects.requireNonNull(stateDir, "stateDir"));
+        this.endpointFile = resolvedStateDir.resolve("daemon.endpoint");
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.fs = Objects.requireNonNull(fs, "fs");
         this.executor = Objects.requireNonNull(executor, "executor");
@@ -109,7 +108,7 @@ public final class DaemonIpcServer implements Closeable {
         this.nonce = HexFormat.of().formatHex(rawNonce);
         this.nonceBytes = this.nonce.getBytes(StandardCharsets.UTF_8);
 
-        BoundChannel bound = bindChannel(this.stateDir, fs);
+        BoundChannel bound = bindChannel(resolvedStateDir);
         this.serverChannel = bound.channel();
         this.transport = bound.transport();
         this.unixSocketPath = bound.socketPath();
@@ -313,7 +312,7 @@ public final class DaemonIpcServer implements Closeable {
         }
     }
 
-    private static BoundChannel bindChannel(Path stateDir, SafeFilesystem fs) {
+    private static BoundChannel bindChannel(Path stateDir) {
         Path sock = stateDir.resolve("d.sock");
         if (sock.toString().getBytes(StandardCharsets.UTF_8).length <= MAX_AF_UNIX_PATH_UTF8_BYTES) {
             ServerSocketChannel unix = null;

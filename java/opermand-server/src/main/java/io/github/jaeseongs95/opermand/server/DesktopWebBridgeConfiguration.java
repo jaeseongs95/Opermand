@@ -1,9 +1,15 @@
 package io.github.jaeseongs95.opermand.server;
 
+import java.time.Duration;
+
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.annotation.SchedulingConfigurer;
+import org.springframework.scheduling.config.IntervalTask;
 
 import io.github.jaeseongs95.opermand.desktop.runtime.DesktopActionOutcome;
 import io.github.jaeseongs95.opermand.desktop.runtime.DesktopAdminHandler;
@@ -42,5 +48,20 @@ public class DesktopWebBridgeConfiguration {
     @Bean
     public DesktopMcpPort desktopMcpPort(DesktopSessionCoordinator coordinator) {
         return new DesktopMcpBridge(coordinator);
+    }
+
+    @Bean
+    public SchedulingConfigurer desktopSchedulingConfigurer(
+        ObjectProvider<TaskScheduler> taskScheduler,
+        DesktopRuntimeConfiguration.DesktopSessionReaper reaper
+    ) {
+        return registrar -> {
+            taskScheduler.ifAvailable(registrar::setTaskScheduler);
+            registrar.addFixedDelayTask(new IntervalTask(
+                reaper::reapExpiredSessions,
+                Duration.ofMillis(30_000L),
+                Duration.ofMillis(30_000L)
+            ));
+        };
     }
 }

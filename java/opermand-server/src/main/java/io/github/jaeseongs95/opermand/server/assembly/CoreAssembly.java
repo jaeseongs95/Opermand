@@ -1,33 +1,60 @@
 package io.github.jaeseongs95.opermand.server.assembly;
 
-import org.springframework.context.annotation.ComponentScan;
+import java.time.Duration;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
-import org.springframework.context.annotation.FilterType;
+import org.springframework.core.env.Environment;
+import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.EnableScheduling;
+import org.springframework.scheduling.annotation.SchedulingConfigurer;
+import org.springframework.scheduling.config.IntervalTask;
 
-import io.github.jaeseongs95.opermand.app.config.DomainBeans;
-import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
-import io.github.jaeseongs95.opermand.app.file.OperationUploadAdmission;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactReaper;
+import io.github.jaeseongs95.opermand.app.attachment.AttachmentReaper;
+import io.github.jaeseongs95.opermand.app.config.CoreAppConfiguration;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthAppConfiguration;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthPruner;
+import io.github.jaeseongs95.opermand.app.output.OutputReaper;
 import io.github.jaeseongs95.opermand.store.StoreConfiguration;
 
 /**
- * The part of the assembly that has no remote side and no execution side: the storage adapters, the helper beans of the domain, and the use cases of the
- * file, artifact, output, storage, history, capacity and lifecycle packages of opermand-app. A test that fakes the SSH boundary and the intake of uploads builds on
- * this class alone; {@link PortalAssembly} is this class with the execution side and the SSH adapter added.
+ * The part of the assembly that has no remote side and no execution side: the explicit storage configuration,
+ * core application configuration (including domain beans), storage settings/startup wiring, and core scheduled tasks.
+ * A test that fakes the SSH boundary and the intake of uploads builds on this class alone; {@link PortalAssembly} adds
+ * the execution side and the SSH adapter.
  *
- * <p>{@link OperationUploadAdmission} is the one class of the file package that belongs to the execution side (it needs the request entrance and the operation intake), so
- * the scan leaves it out and {@link ExecutionAssembly} imports it. {@code @EnableScheduling} turns the two reapers on. The {@link StorageSettings} are not made here: a test
+ * <p>{@code @EnableScheduling} lives in this single assembly class. The {@link StorageSettings} are not made here: a test
  * supplies them, and {@link SettingsAssembly} binds them from {@code bridge.*}.
  */
 @Configuration(proxyBeanMethods = false)
-@Import({StoreConfiguration.class, DomainBeans.class, StorageBeans.class, StorageStartup.class})
-@ComponentScan(basePackages = {"io.github.jaeseongs95.opermand.app.artifact", "io.github.jaeseongs95.opermand.app.attachment", "io.github.jaeseongs95.opermand.app.desktop",
-    "io.github.jaeseongs95.opermand.app.device", "io.github.jaeseongs95.opermand.app.file",
-    "io.github.jaeseongs95.opermand.app.output", "io.github.jaeseongs95.opermand.app.storage",
-    "io.github.jaeseongs95.opermand.app.history", "io.github.jaeseongs95.opermand.app.capacity", "io.github.jaeseongs95.opermand.app.lifecycle",
-    "io.github.jaeseongs95.opermand.app.secret", "io.github.jaeseongs95.opermand.app.policy", "io.github.jaeseongs95.opermand.app.oauth"},
-    excludeFilters = @ComponentScan.Filter(type = FilterType.ASSIGNABLE_TYPE, classes = {OperationUploadAdmission.class, DirectTransferService.class}))
+@Import({StoreConfiguration.class, CoreAppConfiguration.class, OAuthAppConfiguration.class, StorageBeans.class, StorageStartup.class})
 @EnableScheduling
 public class CoreAssembly {
+
+    @Bean
+    public SchedulingConfigurer coreSchedulingConfigurer(
+        ObjectProvider<TaskScheduler> taskScheduler,
+        OutputReaper outputReaper,
+        ArtifactReaper artifactReaper,
+        AttachmentReaper attachmentReaper,
+        OAuthPruner oAuthPruner,
+        Environment environment
+    ) {
+        long pruneIntervalMs = environment.getProperty("opermand.oauth.prune-interval-ms", Long.class, 300_000L);
+        long pruneInitialDelayMs = environment.getProperty("opermand.oauth.prune-initial-delay-ms", Long.class, 60_000L);
+        return registrar -> {
+            taskScheduler.ifAvailable(registrar::setTaskScheduler);
+            registrar.addFixedDelayTask(new IntervalTask(
+                outputReaper::reapOnSchedule, Duration.ofMillis(60_000L), Duration.ofMillis(60_000L)));
+            registrar.addFixedDelayTask(new IntervalTask(
+                artifactReaper::reapOnSchedule, Duration.ofMillis(60_000L), Duration.ofMillis(60_000L)));
+            registrar.addFixedDelayTask(new IntervalTask(
+                attachmentReaper::reapOnSchedule, Duration.ofMillis(300_000L), Duration.ofMillis(300_000L)));
+            registrar.addFixedDelayTask(new IntervalTask(
+                oAuthPruner::runScheduled, Duration.ofMillis(pruneIntervalMs), Duration.ofMillis(pruneInitialDelayMs)));
+        };
+    }
 }

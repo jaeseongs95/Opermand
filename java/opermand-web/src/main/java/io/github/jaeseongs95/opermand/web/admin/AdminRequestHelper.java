@@ -21,12 +21,10 @@ import java.util.regex.Pattern;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
-import org.springframework.stereotype.Component;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -53,10 +51,12 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
+import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.WebLayerErrorCode;
@@ -66,7 +66,6 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
  * Shared HTTP request parsing, bounded body reading, query validation, target resolution, and post-body / post-wait
  * principal re-authorization helper for {@code web.admin} controllers.
  */
-@Component
 public class AdminRequestHelper {
 
     public static final Pattern OPERATION_KEY_PATTERN = Pattern.compile("^[A-Za-z0-9_.:-]{16,128}$");
@@ -93,7 +92,6 @@ public class AdminRequestHelper {
         this(jsonMapper, deviceTokens, sessionAdapter, securitySettings, configuredTargets, targetSource, (AdminPersistentSessionService) null);
     }
 
-    @Autowired
     public AdminRequestHelper(
         JsonMapper jsonMapper,
         DeviceTokenService deviceTokens,
@@ -183,19 +181,19 @@ public class AdminRequestHelper {
         AdminPrincipal principal = requirePrincipal(authentication);
         boolean stillValid = switch (principal) {
             case AdminPrincipal.OwnerToken ignored -> {
-                String token = extractBearerToken(request);
+                String token = AdminRequestPolicy.extractBearerToken(request);
                 yield token != null && securitySettings.matchesAdminToken(token);
             }
             case AdminPrincipal.OperatorToken ignored -> {
-                String token = extractBearerToken(request);
+                String token = AdminRequestPolicy.extractBearerToken(request);
                 yield token != null && securitySettings.matchesOperatorToken(token);
             }
             case AdminPrincipal.ViewerToken ignored -> {
-                String token = extractBearerToken(request);
+                String token = AdminRequestPolicy.extractBearerToken(request);
                 yield token != null && securitySettings.matchesViewerToken(token);
             }
             case AdminPrincipal.Device device -> {
-                String token = extractBearerToken(request);
+                String token = AdminRequestPolicy.extractBearerToken(request);
                 yield token != null
                     && deviceTokens.verify(token) instanceof DeviceTokenVerification.Valid valid
                     && valid.id().equals(device.tokenId());
@@ -279,9 +277,21 @@ public class AdminRequestHelper {
 
     /** Checks {@code Content-Type} strictly equals {@code expectedMediaType} (no parameters when {@code exact} is true) and {@code Content-Encoding} is absent or {@code identity}. */
     public void requireContentTypeAndEncoding(HttpServletRequest request, String expectedMediaType, boolean exact, String errorCode) {
-        String contentEncoding = request.getHeader(HttpHeaders.CONTENT_ENCODING);
-        if (contentEncoding != null && !contentEncoding.isBlank() && !"identity".equalsIgnoreCase(contentEncoding.trim())) {
-            throw new AdminApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, errorCode);
+        Enumeration<String> encodings = request.getHeaders(HttpHeaders.CONTENT_ENCODING);
+        if (encodings == null) {
+            String contentEncoding = request.getHeader(HttpHeaders.CONTENT_ENCODING);
+            if (!isAllowedContentEncoding(contentEncoding)) {
+                throw new AdminApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, errorCode);
+            }
+        } else {
+            int count = 0;
+            while (encodings.hasMoreElements()) {
+                String contentEncoding = encodings.nextElement();
+                count++;
+                if (count > 1 || contentEncoding == null || !isAllowedContentEncoding(contentEncoding)) {
+                    throw new AdminApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, errorCode);
+                }
+            }
         }
         String contentType = request.getContentType();
         if (contentType == null) {
@@ -442,26 +452,14 @@ public class AdminRequestHelper {
             .orElse(null);
     }
 
-    private static String extractBearerToken(HttpServletRequest request) {
-        Enumeration<String> headers = request.getHeaders(HttpHeaders.AUTHORIZATION);
-        String header = null;
-        if (headers == null) {
-            header = request.getHeader(HttpHeaders.AUTHORIZATION);
-        } else {
-            int count = 0;
-            while (headers.hasMoreElements()) {
-                header = headers.nextElement();
-                count++;
-                if (count > 1) {
-                    return null;
-                }
-            }
+    private static boolean isAllowedContentEncoding(String contentEncoding) {
+        if (contentEncoding == null) {
+            return true;
         }
-        if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
-            return null;
+        if (Utf8Text.hasInvalidOrHiddenCharacters(contentEncoding)) {
+            return false;
         }
-        String token = header.substring(7).trim();
-        return token.isEmpty() ? null : token;
+        return contentEncoding.isBlank() || "identity".equalsIgnoreCase(contentEncoding.trim());
     }
 
     private static String decodeStrictUtf8(byte[] bytes, String invalidJsonCode) {

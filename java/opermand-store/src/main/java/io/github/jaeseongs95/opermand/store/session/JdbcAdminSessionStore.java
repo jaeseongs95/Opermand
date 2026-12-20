@@ -12,12 +12,10 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
@@ -30,7 +28,6 @@ import io.github.jaeseongs95.opermand.store.UtcTimestamps;
  * JDBC implementation of {@link AdminSessionStore} over {@code admin_session_policy}, {@code admin_session_family},
  * and {@code admin_session_token} (V15) using portable ANSI SQL and {@link UtcTimestamps}.
  */
-@Repository
 public class JdbcAdminSessionStore implements AdminSessionStore {
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcAdminSessionStore.class);
@@ -166,7 +163,6 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         this(jdbc, null, timestamps);
     }
 
-    @Autowired
     public JdbcAdminSessionStore(JdbcClient jdbc, JdbcOperations jdbcOperations, UtcTimestamps timestamps) {
         this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
         this.jdbcOperations = jdbcOperations;
@@ -242,8 +238,8 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
     private static void releaseSavepointQuietly(java.sql.Connection conn, Savepoint savepoint) throws SQLException {
         try {
             conn.releaseSavepoint(savepoint);
-        } catch (SQLFeatureNotSupportedException ignored) {
-            LOG.debug("Savepoint release is unsupported by JDBC driver; commit cleans up", ignored);
+        } catch (SQLFeatureNotSupportedException ex) {
+            LOG.debug("Savepoint release is unsupported by JDBC driver; commit cleans up", ex);
         }
     }
 

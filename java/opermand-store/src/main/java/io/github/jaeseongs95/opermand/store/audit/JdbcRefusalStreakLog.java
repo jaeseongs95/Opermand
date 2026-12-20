@@ -10,7 +10,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog;
@@ -20,7 +19,6 @@ import io.github.jaeseongs95.opermand.store.UtcTimestamps;
  * JDBC implementation of {@link RefusalStreakLog} over {@code audit_refusal_streak}.
  * Declares no transactions (Principles 4.4), never deletes rows, and never throws on storage failures so refusal paths stay fail-closed without turning into 500 errors.
  */
-@Repository
 public class JdbcRefusalStreakLog implements RefusalStreakLog {
 
     public static final Duration STREAK_WINDOW = Duration.ofMinutes(15);

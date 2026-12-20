@@ -24,7 +24,7 @@ public record TargetDisplayName(String value) {
     /** The display name for the text as written: at most 80 characters before trimming, then trimmed. */
     public static TargetDisplayName of(String written) {
         Utf8Text text = new Utf8Text(written);
-        if (written.length() > MAX_LENGTH) {
+        if (written.length() > MAX_LENGTH || text.hasHiddenCharacters()) {
             throw new IllegalArgumentException("Display names must be at most 80 characters without control or formatting characters");
         }
         return new TargetDisplayName(text.trimmed().value());

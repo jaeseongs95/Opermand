@@ -3,8 +3,6 @@ package io.github.jaeseongs95.opermand.app.execution;
 import java.time.Clock;
 import java.util.Objects;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -33,7 +31,6 @@ import io.github.jaeseongs95.opermand.domain.redact.OutputRedactor;
  * and the count of outputs are {@code OUTPUT_CAPACITY}, the byte budget is {@code ARTIFACT_QUOTA}, a disk without room is {@code ARTIFACT_STORAGE_FULL} (defect
  *).
  */
-@Component
 public class CommandOutputWriter {
 
     private final OutputManifestStore manifests;
@@ -43,7 +40,6 @@ public class CommandOutputWriter {
     private final Clock clock;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public CommandOutputWriter(OutputManifestStore manifests, OutputPayloadStore payloads, OutputRedactor redactor, JsonMapper json, Clock clock,
                                PlatformTransactionManager transactionManager) {
         this(manifests, payloads, redactor, json, clock, new TransactionTemplate(transactionManager));
@@ -71,10 +67,10 @@ public class CommandOutputWriter {
         OutputReservation reservation = Objects.requireNonNull(writeTx.execute(status -> manifests.reserve(binding, reserved, clock.instant(), disk)), "reservation");
         return switch (reservation) {
             case OutputReservation.Reserved ok -> new OutputOpening.Opened(new OpenOutput(ok.id(), reserved, payloads, manifests, redactor, json, clock, writeTx));
-            case OutputReservation.TooLarge tooLarge -> refused(ExecutionErrorCode.OUTPUT_CAPACITY);
-            case OutputReservation.CountExceeded countExceeded -> refused(ExecutionErrorCode.OUTPUT_CAPACITY);
-            case OutputReservation.BudgetExceeded budgetExceeded -> refused(ExecutionErrorCode.ARTIFACT_QUOTA);
-            case OutputReservation.DiskSpaceInsufficient diskFull -> refused(ExecutionErrorCode.ARTIFACT_STORAGE_FULL);
+            case OutputReservation.TooLarge _ -> refused(ExecutionErrorCode.OUTPUT_CAPACITY);
+            case OutputReservation.CountExceeded _ -> refused(ExecutionErrorCode.OUTPUT_CAPACITY);
+            case OutputReservation.BudgetExceeded _ -> refused(ExecutionErrorCode.ARTIFACT_QUOTA);
+            case OutputReservation.DiskSpaceInsufficient _ -> refused(ExecutionErrorCode.ARTIFACT_STORAGE_FULL);
         };
     }
 

@@ -32,7 +32,6 @@ import javax.crypto.spec.SecretKeySpec;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.ConfigurableEnvironment;
 import org.springframework.core.env.Environment;
 import org.springframework.core.env.MutablePropertySources;
@@ -63,6 +62,7 @@ import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthControlPersistencePort;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthPolicyPersistencePort;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 
@@ -185,7 +185,6 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     private final Object envLock = new Object();
     private volatile OAuthServerSettings.RuntimePolicyHolder oauthPolicyHolder;
 
-    @Autowired(required = false)
     public void setOAuthPolicyHolder(OAuthServerSettings.RuntimePolicyHolder holder) {
         this.oauthPolicyHolder = holder;
     }
@@ -333,7 +332,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         }
         RestartOutcome outcome = restartRequester.requestRestart(RestartReason.ENVIRONMENT_CHANGE);
         return switch (outcome) {
-            case RestartOutcome.Accepted accepted -> new EnvironmentMutationView(
+            case RestartOutcome.Accepted ignored -> new EnvironmentMutationView(
                 false,
                 true,
                 currentRevision,
@@ -393,13 +392,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     }
 
     private static boolean containsDisallowedControlChar(String value) {
-        for (int i = 0; i < value.length(); i++) {
-            char c = value.charAt(i);
-            if (c == '\r' || c == '\n' || c == '\0' || (Character.isISOControl(c) && c != '\t')) {
-                return true;
-            }
-        }
-        return false;
+        return Utf8Text.hasInvalidOrHiddenCharacters(value.replace("\t", ""));
     }
 
     private static void validateEditableKeyValue(EditableEnvKey editableKey, String value) {
@@ -901,7 +894,9 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     private static void writeAll(FileChannel channel, byte[] bytes) throws IOException {
         ByteBuffer buf = ByteBuffer.wrap(bytes);
         while (buf.hasRemaining()) {
-            channel.write(buf);
+            if (channel.write(buf) <= 0) {
+                throw new IOException("Environment file channel write made no progress");
+            }
         }
     }
 

@@ -14,7 +14,6 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -43,7 +42,6 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
  * pending-handoff caps (global and per client) are checked and taken under one lock so concurrent requests cannot
  * overshoot them.</p>
  */
-@Service
 public final class OAuthConsentService {
 
     public static final int MAX_PENDING_HANDOFFS = 256;

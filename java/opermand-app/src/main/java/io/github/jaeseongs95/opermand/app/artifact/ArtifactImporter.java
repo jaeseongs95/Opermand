@@ -7,8 +7,6 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -35,7 +33,6 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
  * A failure at any step deletes what was written and gives the reservation back before the answer is returned, so nothing stays behind: not a byte, not a row, not a
  * charge. The source is closed in every case.
  */
-@Component
 public class ArtifactImporter {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtifactImporter.class);
@@ -46,7 +43,6 @@ public class ArtifactImporter {
     private final Clock clock;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public ArtifactImporter(ArtifactRegistry registry, ArtifactPayloadStore payloads, Digester digester, Clock clock,
                             PlatformTransactionManager transactionManager) {
         this(registry, payloads, digester, clock, new TransactionTemplate(transactionManager));

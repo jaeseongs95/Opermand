@@ -4,14 +4,12 @@ import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 /**
  * Single-owner OIDC account policy.
  * Grants {@code OWNER} authority if and only if the ID token's {@code iss} matches {@code BRIDGE_OIDC_ISSUER}
  * and {@code sub} matches {@code BRIDGE_OIDC_OWNER_SUBJECT} exactly.
  */
-@Component
 public class OwnerSubjectPolicy {
 
     private final String expectedIssuer;

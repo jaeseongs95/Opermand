@@ -571,7 +571,7 @@ class DispatchStartGuardTest {
             case "os" -> os;
             case "pathPolicy" -> new PathPolicyBinding.NoRootPolicy();
             case "permissionSupport" -> os == TargetOs.LINUX ? new PermissionSupport.Supported() : new PermissionSupport.Unsupported(UnsupportedReason.WINDOWS_SFTP_CHMOD);
-            case "elevationPlan" -> os == TargetOs.LINUX ? new ElevationPlan.NotSupported() : new ElevationPlan.NotSupported();
+            case "elevationPlan" -> new ElevationPlan.NotSupported();
             case "classify" -> io.github.jaeseongs95.opermand.domain.classify.CommandClassification.of(io.github.jaeseongs95.opermand.domain.classify.CommandClass.SAFE);
             case "commandLineGrammar" -> new io.github.jaeseongs95.opermand.domain.command.CommandLineGrammar() {
                 @Override

@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.store;
 
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.data.relational.core.mapping.RelationalMappingContext;
-import org.springframework.stereotype.Component;
 
 /**
  * Turns off the quoting of table and column names that Spring Data JDBC does by default ({@code RelationalMappingContext#setForceQuote}, default {@code true}).
@@ -15,7 +14,6 @@ import org.springframework.stereotype.Component;
  * <p>It is a post processor because Boot builds the mapping context in its own auto-configuration and offers no property for this setting; the setting must be made
  * before the first entity is registered, and a post processor runs before the context initializes itself.
  */
-@Component
 class IdentifierQuoting implements BeanPostProcessor {
 
     @Override

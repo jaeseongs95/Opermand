@@ -41,6 +41,9 @@ final class OutcomeReader {
     /** The outcome of a result that has an execution; {@code legacyState} gives the reason when the execution does not say it. */
     ExecutionOutcome read(JsonObject result, String legacyState) {
         JsonObject execution = result.object("execution");
+        if (execution == null) {
+            throw new RowRejectedException("execution is missing");
+        }
         ExecutionReason reason = reasonOf(execution, legacyState);
         RemoteState remote = execution.has("remoteState") ? parse(RemoteState.class, execution.string("remoteState"), "execution.remoteState") : RemoteState.UNKNOWN;
         ExitStatus exit = exitOf(execution);

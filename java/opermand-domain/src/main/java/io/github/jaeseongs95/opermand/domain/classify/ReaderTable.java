@@ -322,6 +322,6 @@ final class ReaderTable {
     }
 
     private static boolean isRecurseAction(String action) {
-        return !action.isEmpty() && action.startsWith("re") && "recurse".startsWith(action);
+        return action.startsWith("re") && "recurse".startsWith(action);
     }
 }

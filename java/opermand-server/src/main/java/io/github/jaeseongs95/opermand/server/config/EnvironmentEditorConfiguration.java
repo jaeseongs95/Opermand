@@ -14,6 +14,7 @@ import org.springframework.core.env.Environment;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.i18n.PortalMessages;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
@@ -73,6 +74,7 @@ public class EnvironmentEditorConfiguration {
         BridgeProperties bridgeProperties,
         SettingsKeys settingsKeys,
         EditorSupport support,
+        ObjectProvider<OAuthServerSettings.RuntimePolicyHolder> oauthPolicyHolderProvider,
         Environment environment
     ) {
         Path explicitFile = envProperties.file();
@@ -81,6 +83,9 @@ public class EnvironmentEditorConfiguration {
             dataDir = RuntimeEnvOverrideLoader.resolveDataDir(environment);
         }
         boolean managedOverrideMode = explicitFile == null;
+        if (managedOverrideMode && dataDir == null) {
+            throw new IllegalStateException("BRIDGE_DATA_DIR must be configured when opermand.env.file is unset");
+        }
         Path envFile = managedOverrideMode
             ? dataDir.resolve(RuntimeEnvOverrideLoader.OVERRIDE_FILE_NAME)
             : explicitFile;
@@ -94,11 +99,13 @@ public class EnvironmentEditorConfiguration {
         PortalMessages messages = support.messagesProvider().getIfAvailable(
             () -> new PortalMessages(PortalMessages.defaultMessageSource())
         );
-        return new EnvironmentFileEditor(
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
             new EnvironmentFileEditor.StorageLocations(envFile, backupDir, settingsKeys, support.privateStorages()),
             new EnvironmentFileEditor.LifecycleHooks(support.startupFailureGuard(), support.restartRequester(), support.clock(), messages),
             new EnvironmentFileEditor.RuntimeOptions(environment, managedOverrideMode, support.jsonMapperProvider().getIfAvailable())
         );
+        editor.setOAuthPolicyHolder(oauthPolicyHolderProvider.getIfAvailable());
+        return editor;
     }
 
     @Bean

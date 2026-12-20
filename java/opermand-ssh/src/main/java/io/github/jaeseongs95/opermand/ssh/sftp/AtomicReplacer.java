@@ -22,8 +22,6 @@ import org.apache.sshd.sftp.common.extensions.openssh.FsyncExtensionParser;
 import org.apache.sshd.sftp.common.extensions.openssh.PosixRenameExtensionParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 /**
  * Puts a verified temporary file in place of the target, and says what became of the target (stage 3 design 4.2). The upload code writes and checks the
@@ -59,7 +57,6 @@ import org.springframework.stereotype.Component;
  * Before the replacement the target is looked at again and compared with how it looked when the transfer began ({@code FILE_CHANGED} when it differs). The adapter does
  * not retry any step: a step that is not confirmed is reported as it is.
  */
-@Component
 public class AtomicReplacer {
 
     private static final Logger LOG = LoggerFactory.getLogger(AtomicReplacer.class);
@@ -92,7 +89,6 @@ public class AtomicReplacer {
      * @param clock the one source of time: when a replacement was confirmed
      * @param metadataReplacers platform-specific atomic replacers that preserve target-native security metadata
      */
-    @Autowired
     public AtomicReplacer(RemotePathChecker checker, SftpFailureClassifier classifier, SecureRandom random, Clock clock,
                           List<MetadataPreservingReplacer> metadataReplacers) {
         this.checker = Objects.requireNonNull(checker, "checker");

@@ -281,10 +281,12 @@ class ImportRunnerUnitTest {
             new EmptyHistory(),
             null,
             null,
-            roots2,
+            roots2
+        );
+        deterministicRunner.runWithWalker(
+            new DefaultApplicationArguments(),
             (root, visitor) -> visitor.visitFileFailed(unreadable, new java.nio.file.AccessDeniedException(unreadable.toString()))
         );
-        deterministicRunner.run(new DefaultApplicationArguments());
         assertThat(deterministicReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
     }
 

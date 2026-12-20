@@ -40,9 +40,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.channel.ClientChannel;
 import org.apache.sshd.client.future.DefaultOpenFuture;
@@ -82,7 +80,6 @@ class SessionBoundaryTest {
     }
 
     private static ClientSession stubSession(String username, InetSocketAddress connectAddress, boolean open, boolean throwOnAddListener) {
-        AtomicReference<SessionListener> listenerRef = new AtomicReference<>();
         return (ClientSession) Proxy.newProxyInstance(
             ClientSession.class.getClassLoader(),
             new Class<?>[] {ClientSession.class},
@@ -94,7 +91,6 @@ class SessionBoundaryTest {
                     if (throwOnAddListener) {
                         throw new RuntimeException("listener failed");
                     }
-                    listenerRef.set((SessionListener) a[0]);
                     yield null;
                 }
                 case "toString" -> "stub-session-" + username;
@@ -271,14 +267,12 @@ class SessionBoundaryTest {
         }
 
         // 4. sessionClosed listener fires while awaiting -> Outcome.Lost
-        AtomicReference<SessionListener> captured = new AtomicReference<>();
         ClientSession closableSess = (ClientSession) Proxy.newProxyInstance(
             ClientSession.class.getClassLoader(),
             new Class<?>[] {ClientSession.class},
             (p, m, a) -> switch (m.getName()) {
                 case "isOpen" -> true;
                 case "addSessionListener" -> {
-                    captured.set((SessionListener) a[0]);
                     ((SessionListener) a[0]).sessionClosed(null);
                     yield null;
                 }

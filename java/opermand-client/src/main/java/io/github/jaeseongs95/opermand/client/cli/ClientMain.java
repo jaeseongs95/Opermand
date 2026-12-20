@@ -14,7 +14,7 @@ public final class ClientMain {
     private ClientMain() {
     }
 
-    public static void main(String[] args) {
+    static void main(String[] args) {
         PrintStream out = new PrintStream(new FileOutputStream(FileDescriptor.out), true, StandardCharsets.UTF_8);
         PrintStream err = new PrintStream(new FileOutputStream(FileDescriptor.err), true, StandardCharsets.UTF_8);
         FileInputStream in = new FileInputStream(FileDescriptor.in);

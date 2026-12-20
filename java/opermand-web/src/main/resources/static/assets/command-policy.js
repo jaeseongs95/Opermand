@@ -344,7 +344,12 @@ export function renderCommandPolicyPanel(
       try {
         const parsed = JSON.parse(jsonArea.value);
         if (!validatePolicyDoc(parsed)) {
-          throw new Error(t('policyJsonInvalidObject'));
+          draftDoc = prevDraft;
+          selectedIdx = prevSelectedIdx;
+          confirmingRemoveIdx = prevConfirmingRemoveIdx;
+          renderVisualForm();
+          feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('policyJsonInvalidObject')));
+          return;
         }
         draftDoc = parsed;
         selectedIdx = draftDoc.targets.length ? 0 : -1;

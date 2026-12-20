@@ -15,9 +15,7 @@ import java.util.stream.Stream;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.env.Environment;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.CredentialLookup;
 import io.github.jaeseongs95.opermand.app.remote.CredentialMiss;
@@ -60,7 +58,6 @@ import io.github.jaeseongs95.opermand.domain.target.Setting;
  * <p>The secrets are {@link SecretValue}s from the moment they are read, and nothing here logs, prints or puts them in a message: a {@link CredentialMiss} names the
  * variable or the setting that was searched, never the value of a setting.
  */
-@Component
 public final class EnvironmentCredentialSource implements SshCredentialSource {
 
     private static final Logger LOG = LoggerFactory.getLogger(EnvironmentCredentialSource.class);
@@ -112,7 +109,6 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     private final KeychainCredentialProvider keychain;
     private final ProfileMetadataSource metadataSource;
 
-    @Autowired
     public EnvironmentCredentialSource(
         Environment environment,
         ProfileCatalog catalog,
@@ -172,8 +168,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         Setting<String> entrySetting = lookupKeychainEntry(alias);
         String service = "ssh-mcp";
         String account = alias.value();
-        if (entrySetting instanceof Setting.Given<String> given) {
-            String raw = given.value();
+        if (entrySetting instanceof Setting.Given<String>(String raw)) {
             int slash = raw.indexOf('/');
             String rawService = slash >= 0 ? raw.substring(0, slash) : "";
             String rawAccount = slash >= 0 ? raw.substring(slash + 1) : raw;
@@ -189,7 +184,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
                 if (keyReference(profile).isPresent()) {
                     Setting<SecretValue> passphrase = secret(prefix.variable("PASSPHRASE"))
                         .or(() -> secret(GLOBAL_PASSPHRASE))
-                        .<Setting<SecretValue>>map(Setting::given)
+                        .map(Setting::given)
                         .orElseGet(Setting::unset);
                     yield new CredentialLookup.Resolved(new SshCredential.PrivateKey(found.secret(), passphrase, Setting.unset()));
                 }
@@ -275,15 +270,15 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         return switch (read(keyFile, place, true)) {
             case FileRead.Text key when key.text().isEmpty() -> missing(CredentialPart.PRIVATE_KEY, place + " is empty");
             case FileRead.Text key -> withPassphraseAndCertificate(SecretValue.of(key.text()), alias, prefix, keyFile, named.source());
-            case FileRead.Absent absent -> missing(CredentialPart.PRIVATE_KEY, place + " does not exist");
-            case FileRead.NotRegular notRegular -> missing(CredentialPart.PRIVATE_KEY, place + " is not a regular file");
-            case FileRead.UnsafePermissions unsafe -> missing(CredentialPart.PRIVATE_KEY, place + " does not have owner-only permissions");
-            case FileRead.Unreadable unreadable -> missing(CredentialPart.PRIVATE_KEY, place + " cannot be read");
+            case FileRead.Absent _ -> missing(CredentialPart.PRIVATE_KEY, place + " does not exist");
+            case FileRead.NotRegular _ -> missing(CredentialPart.PRIVATE_KEY, place + " is not a regular file");
+            case FileRead.UnsafePermissions _ -> missing(CredentialPart.PRIVATE_KEY, place + " does not have owner-only permissions");
+            case FileRead.Unreadable _ -> missing(CredentialPart.PRIVATE_KEY, place + " cannot be read");
         };
     }
 
     private CredentialLookup withPassphraseAndCertificate(SecretValue pem, ProfileAlias alias, CredentialPrefix prefix, Path keyFile, String keySource) {
-        Setting<SecretValue> passphrase = secret(prefix.variable("PASSPHRASE")).or(() -> secret(GLOBAL_PASSPHRASE)).<Setting<SecretValue>>map(Setting::given)
+        Setting<SecretValue> passphrase = secret(prefix.variable("PASSPHRASE")).or(() -> secret(GLOBAL_PASSPHRASE)).map(Setting::given)
             .orElseGet(Setting::unset);
         if (!wantsCertificate(alias)) {
             return new CredentialLookup.Resolved(new SshCredential.PrivateKey(pem, passphrase, Setting.unset()));
@@ -300,10 +295,10 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         return switch (read(certFile, certSource, false)) {
             case FileRead.Text certificate when certificate.text().isEmpty() -> missing(CredentialPart.CERTIFICATE, certSource + " is empty");
             case FileRead.Text certificate -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(pem, passphrase, Setting.given(certificate.text())));
-            case FileRead.Absent absent -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(pem, passphrase, Setting.unset()));
-            case FileRead.NotRegular notRegular -> missing(CredentialPart.CERTIFICATE, certSource + " is not a regular file");
-            case FileRead.UnsafePermissions unsafe -> missing(CredentialPart.CERTIFICATE, certSource + " does not have owner-only permissions");
-            case FileRead.Unreadable unreadable -> missing(CredentialPart.CERTIFICATE, certSource + " cannot be read");
+            case FileRead.Absent _ -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(pem, passphrase, Setting.unset()));
+            case FileRead.NotRegular _ -> missing(CredentialPart.CERTIFICATE, certSource + " is not a regular file");
+            case FileRead.UnsafePermissions _ -> missing(CredentialPart.CERTIFICATE, certSource + " does not have owner-only permissions");
+            case FileRead.Unreadable _ -> missing(CredentialPart.CERTIFICATE, certSource + " cannot be read");
         };
     }
 
@@ -312,7 +307,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     }
 
     private Optional<String> keyReference(ConnectionProfile profile) {
-        return profile.keyRef() instanceof Setting.Given<String> given && !given.value().isEmpty() ? Optional.of(given.value()) : Optional.empty();
+        return profile.keyRef() instanceof Setting.Given<String>(String value) && !value.isEmpty() ? Optional.of(value) : Optional.empty();
     }
 
     /** The certificate that goes with a key file: {@code id-cert.pub} next to {@code id} or {@code id.pub}. */

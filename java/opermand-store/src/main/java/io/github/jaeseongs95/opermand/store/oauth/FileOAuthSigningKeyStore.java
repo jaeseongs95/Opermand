@@ -30,7 +30,6 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.oauth.LoadedSigningKey;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthSigningKeyStore;
@@ -44,7 +43,6 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  * Rejects UNC/device paths, symlinks, and NTFS junctions/reparse points, opens key files with {@link LinkOption#NOFOLLOW_LINKS},
  * and keeps private key material strictly in zeroized {@code byte[]} buffers without immutable {@link String} copies.
  */
-@Component
 public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
 
     private static final Logger LOG = LoggerFactory.getLogger(FileOAuthSigningKeyStore.class);
@@ -152,7 +150,9 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
             try (FileChannel channel = privateStorages.open(temp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
                 ByteBuffer buf = ByteBuffer.wrap(payload);
                 while (buf.hasRemaining()) {
-                    channel.write(buf);
+                    if (channel.write(buf) <= 0) {
+                        throw new IOException("File channel write made no progress");
+                    }
                 }
                 channel.force(true);
             }

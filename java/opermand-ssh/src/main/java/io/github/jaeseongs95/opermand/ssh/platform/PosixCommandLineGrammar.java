@@ -16,7 +16,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import org.springframework.stereotype.Component;
 
 /**
  * Reads the program names out of a POSIX shell command line (the grammar of {@code sh}, {@code bash}, {@code dash} and {@code zsh} as far as a name policy needs
@@ -32,7 +31,6 @@ import org.springframework.stereotype.Component;
  * <p>The reading keeps state (the position in the line, the names found), so every call to {@link #analyze(CommandText)} makes a reader of its own; the bean
  * itself holds nothing that changes. It runs inside the JVM and starts no program.
  */
-@Component
 public final class PosixCommandLineGrammar implements CommandLineGrammar {
 
     /** The depth of nested wrappers ({@code sudo}, {@code sh -c}, prefix wrappers) and substitutions a line may have. */
@@ -1678,10 +1676,9 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 if (c == '<' || c == '>') {
                     // Output and read-write redirections (`>`, `>>`, `>|`, `<>`) can overwrite arbitrary files and must never establish COMMAND_SET auto-approval
                     // . Destination words are still parsed so substitutions inside them remain visible to deny-list and sudo checks.
-                    char operator = c;
                     index++;
-                    boolean writesFile = operator == '>';
-                    if (operator == '>') {
+                    boolean writesFile = c == '>';
+                    if (c == '>') {
                         if (at(index) == '>' || at(index) == '|') {
                             index++;
                         }

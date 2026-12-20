@@ -9,7 +9,6 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.remote.CommandKind;
@@ -44,7 +43,6 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
  * target gets a frame as the standard input (the length of a JSON header, a line break, the header, then the source), and the command line holds only the fixed
  * receiver and the length and hash of the frame: the source, the arguments and the directory never appear in the command line the Windows shell parses.
  */
-@Component
 public final class PythonSourceReceiver {
 
     private static final int MAX_ARGUMENTS = 16;
@@ -255,22 +253,16 @@ public final class PythonSourceReceiver {
             if (c == '\\') {
                 backslashes++;
             } else if (c == '"') {
-                for (int j = 0; j < backslashes * 2; j++) {
-                    out.append('\\');
-                }
+                out.repeat('\\', backslashes * 2);
                 backslashes = 0;
                 out.append("\\\"");
             } else {
-                for (int j = 0; j < backslashes; j++) {
-                    out.append('\\');
-                }
+                out.repeat('\\', backslashes);
                 backslashes = 0;
                 out.append(c);
             }
         }
-        for (int j = 0; j < backslashes * 2; j++) {
-            out.append('\\');
-        }
+        out.repeat('\\', backslashes * 2);
         return out.append('"').toString();
     }
 

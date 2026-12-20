@@ -129,7 +129,16 @@ public final class DaemonIpcClient {
                     throw new IOException("Refusing symlink or directory at unix socket path: " + sockPath);
                 }
                 SocketChannel ch = SocketChannel.open(StandardProtocolFamily.UNIX);
-                ch.connect(UnixDomainSocketAddress.of(sockPath));
+                try {
+                    ch.connect(UnixDomainSocketAddress.of(sockPath));
+                } catch (IOException | RuntimeException ex) {
+                    try {
+                        ch.close();
+                    } catch (IOException closeEx) {
+                        ex.addSuppressed(closeEx);
+                    }
+                    throw ex;
+                }
                 yield ch;
             }
             case LOOPBACK -> {
@@ -138,7 +147,16 @@ public final class DaemonIpcClient {
                     throw new IOException("Invalid loopback port in daemon.endpoint: " + port);
                 }
                 SocketChannel ch = SocketChannel.open();
-                ch.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port));
+                try {
+                    ch.connect(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), port));
+                } catch (IOException | RuntimeException ex) {
+                    try {
+                        ch.close();
+                    } catch (IOException closeEx) {
+                        ex.addSuppressed(closeEx);
+                    }
+                    throw ex;
+                }
                 yield ch;
             }
         };

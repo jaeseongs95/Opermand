@@ -12,8 +12,6 @@ import java.util.Objects;
 import java.util.function.BiPredicate;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -74,7 +72,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
  * Direct target-bound upload and download artifact transfers for MCP {@code artifact-*} tools and Admin {@code /api/files/uploads*}
  * routes (Principles 4.4: transaction boundaries own {@link ArtifactRegistry} calls while file I/O runs outside transactions).
  */
-@Service
 public class DirectTransferService {
 
     private final ArtifactRegistry registry;
@@ -91,7 +88,6 @@ public class DirectTransferService {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public DirectTransferService(ArtifactRegistry registry, ArtifactPayloadStore payloads, MaintenanceStore maintenance, CurrentTargets targets,
                                  TargetPlatformRegistry platforms, StagingTimes times, Digester digester, OperationIdGenerator operationIds, Clock clock,
                                  ObjectProvider<UploadAdmission> admissionProvider, ObjectProvider<OperationJournal> journalProvider,

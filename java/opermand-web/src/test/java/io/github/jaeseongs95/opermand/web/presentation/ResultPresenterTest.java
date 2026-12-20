@@ -29,7 +29,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 
 /**
- *, B-9: verifies {@link ResultPresenter} translates {@link PortalException}, {@link ArtifactRefusal},
+ *, B-9: verifies {@link ResultPresenter} translates {@link io.github.jaeseongs95.opermand.domain.error.PortalException}, {@link ArtifactRefusal},
  * and {@code DataAccessException} identically across MCP envelopes and admin {@link ProblemDetail} while exposing
  * artifact refusal numbers only in admin {@link ProblemDetail}.
  */

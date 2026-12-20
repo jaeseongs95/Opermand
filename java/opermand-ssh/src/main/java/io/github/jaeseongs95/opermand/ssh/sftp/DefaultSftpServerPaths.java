@@ -4,14 +4,11 @@ import io.github.jaeseongs95.opermand.app.remote.RemoteTarget;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 /**
  * The places of the SFTP server program that no configuration changes: the usual ones of the OpenSSH packages (Debian and Ubuntu, Red Hat and Fedora, Arch, and BSD-like
  * systems), for every target, after the places an administrator named (those come first, so a target whose program is elsewhere is found at once).
  */
-@Component
 public final class DefaultSftpServerPaths implements SftpServerPaths {
 
     /** Where the packages of OpenSSH put the SFTP server. */
@@ -21,7 +18,6 @@ public final class DefaultSftpServerPaths implements SftpServerPaths {
     private final List<SftpServerPath> named;
 
     /** The usual places only. */
-    @Autowired
     public DefaultSftpServerPaths() {
         this(List.of());
     }

@@ -36,6 +36,10 @@ class RuleFixturesTest {
     private static final ModuleTable S3_TABLE = new ModuleTable(FIXTURES + ".s3",
         Map.of("domain", Set.of(), "app", Set.of("domain"), "store", Set.of("app", "domain"), "ssh", Set.of("app", "domain"),
             "desktop", Set.of("app", "domain"), "web", Set.of("app", "domain")));
+    private static final ModuleTable DI_TABLE = new ModuleTable(FIXTURES + ".di",
+        Map.of("domain", Set.of(), "app", Set.of("domain"), "store", Set.of("app", "domain"),
+            "ssh", Set.of("app", "domain"), "desktop", Set.of("app", "domain"), "migrate", Set.of("store", "domain"),
+            "server", Set.of("app", "domain", "store")));
     private static final ModuleTable PRODUCT_TABLE = ModuleTable.product();
     private static final Set<String> NEVER_FLAGGED = Set.of("Clean", "GoodApp", "PureDomain", "Counter", "GoodAdvice", "GoodController", "Answer", "Order", "GammaUser",
         "MinaAdapter", "PlainExec", "PosixPlatform", "GoodPort", "CancelToken", "ConvertsAuditFailure", "CleanStore", "GoodSampleMcpTool",
@@ -146,7 +150,7 @@ class RuleFixturesTest {
 
     @Test
     void a_domain() {
-        assertFlags(PortalRules.domain(FIXTURE_TABLE), "BadDomain", "SpringInDomain");
+        assertFlags(PortalRules.domain(FIXTURE_TABLE), "BadDomain", "SpringInDomain", "StereotypeInDomain");
     }
 
     @Test
@@ -285,6 +289,19 @@ class RuleFixturesTest {
         assertThat(flagged(rules.get(0))).contains("McpUsesAdmin").doesNotContain("AdminUsesMcp", "CleanMcpEndpoint", "CleanAdminEndpoint");
         assertThat(flagged(rules.get(1))).contains("AdminUsesMcp").doesNotContain("McpUsesAdmin", "CleanMcpEndpoint", "CleanAdminEndpoint");
         assertFlagsAndSparesCleanClasses(rules, "McpUsesAdmin", "AdminUsesMcp");
+    }
+
+    @Test
+    @DisplayName("A-EXPLICIT-WIRING catches stereotypes in app and concrete store classes while sparing repository interfaces")
+    void a_explicitWiring() {
+        List<ArchRule> rules = PortalRules.explicitWiring(DI_TABLE);
+        assertThat(flagged(rules)).contains("BadAppComponent", "BadStoreComponent").doesNotContain("CleanCrudRepo");
+    }
+
+    @Test
+    @DisplayName("A-WEB-NO-STORE catches web child configurations depending on store")
+    void a_noStoreInWebChildContexts() {
+        assertFlags(PortalRules.noStoreInWebChildContexts(DI_TABLE), "McpWebConfiguration");
     }
 
     @Test

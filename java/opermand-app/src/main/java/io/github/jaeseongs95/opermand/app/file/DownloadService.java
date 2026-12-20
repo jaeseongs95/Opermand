@@ -5,8 +5,6 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -67,7 +65,6 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
  *
  * <p>The adapter hashes the bytes it read and the use case hashes the bytes it stored; a file whose two digests or sizes differ is not delivered.
  */
-@Service
 public class DownloadService {
 
     private static final Logger LOG = LoggerFactory.getLogger(DownloadService.class);
@@ -83,7 +80,6 @@ public class DownloadService {
     private final Clock clock;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public DownloadService(ArtifactRegistry registry, ArtifactPayloadStore payloads, RemoteFileTransfer transfer, TransferSupport support, TransferOutcomes outcomes,
                            TransferLimits limits, StagingTimes times, Digester digester, Clock clock, PlatformTransactionManager transactionManager) {
         this(registry, payloads, transfer, support, outcomes, limits, times, digester, clock, new TransactionTemplate(transactionManager));

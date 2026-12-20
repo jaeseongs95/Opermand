@@ -27,7 +27,6 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
 import io.github.jaeseongs95.opermand.ssh.sftp.ShellWord;
 import java.util.Objects;
-import org.springframework.stereotype.Component;
 
 /**
  * What differs about a POSIX target (Linux): the path grammar, the capabilities, the way a command and a script are handed to its shell, what its SFTP server can do and
@@ -39,7 +38,6 @@ import org.springframework.stereotype.Component;
  * work is to run what the owner approved there; they are a product feature and not a helper of this server (docs/external-programs). Nothing in this class starts a process
  * on this server.
  */
-@Component
 public final class LinuxTargetPlatform implements TargetPlatform {
 
     private static final ElevationPlan ELEVATION = new ElevationPlan.SudoNonInteractive(new FixedRemoteCommand("sudo-probe", "sudo -n true"));
@@ -93,9 +91,9 @@ public final class LinuxTargetPlatform implements TargetPlatform {
     @Override
     public PreparedCommand prepareCommand(CommandText command, WorkingDirectory workdir) {
         String line = switch (workdir) {
-            case WorkingDirectory.Default none -> command.value();
+            case WorkingDirectory.Default _ -> command.value();
             case WorkingDirectory.At at -> "cd " + new ShellWord(at.directory().value()).quoted() + " && " + command.value();
-            case WorkingDirectory.DriveRoot root -> throw new IllegalArgumentException("A Linux target takes a POSIX path");
+            case WorkingDirectory.DriveRoot _ -> throw new IllegalArgumentException("A Linux target takes a POSIX path");
         };
         return new PreparedCommand(line, StdinBytes.none(), CommandKind.COMMAND);
     }

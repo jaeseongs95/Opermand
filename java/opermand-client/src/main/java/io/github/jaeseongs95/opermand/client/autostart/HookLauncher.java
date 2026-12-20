@@ -94,25 +94,23 @@ public final class HookLauncher {
         Path normalized = SAFE_FS.validateSafePath(Objects.requireNonNull(aliveLockFile, "aliveLockFile"));
         Path parent = Objects.requireNonNull(normalized.getParent(), "aliveLockFile parent");
         FileChannel channel = null;
-        FileLock lock = null;
         try {
             SAFE_FS.ensureOwnerDirectory(parent);
             SAFE_FS.rejectReparsePoint(normalized, false);
             channel = FileChannel.open(normalized, StandardOpenOption.CREATE, StandardOpenOption.WRITE, LinkOption.NOFOLLOW_LINKS);
             SAFE_FS.applyOwnerFilePermissions(normalized);
-            lock = channel.tryLock();
+            FileLock lock = channel.tryLock();
             if (lock == null) {
                 closeLockQuietly(null, channel);
                 return Optional.empty();
             }
             FileChannel heldChannel = channel;
-            FileLock heldLock = lock;
-            return Optional.of(() -> closeLockQuietly(heldLock, heldChannel));
+            return Optional.of(() -> closeLockQuietly(lock, heldChannel));
         } catch (OverlappingFileLockException busy) {
-            closeLockQuietly(lock, channel);
+            closeLockQuietly(null, channel);
             return Optional.empty();
         } catch (IOException ex) {
-            closeLockQuietly(lock, channel);
+            closeLockQuietly(null, channel);
             throw new UncheckedIOException("Failed acquiring watcher alive lock: " + normalized, ex);
         }
     }

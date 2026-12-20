@@ -313,7 +313,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
             try {
                 ProfileAlias nextReadAlias;
                 ProfileAlias nextWriteAlias;
-                boolean connectionOrSecretChanged = false;
+                boolean connectionOrSecretChanged;
 
                 if (mode == ProfileMode.DIRECT) {
                     if (id.value().length() > DIRECT_ID_MAX_CHARS) {
@@ -643,17 +643,18 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         boolean ttyRequested,
         Map<ProfileAlias, ManagedProfileRecord> profileMap
     ) {
-        String host = requireBoundedText(rawHost, MAX_HOST_CHARS, "host", true);
+        String host = requireBoundedText(rawHost, MAX_HOST_CHARS, "host");
         if (port < 1 || port > 65535) {
             throw invalidConfig("port must be between 1 and 65535");
         }
-        String user = requireBoundedText(rawUser, MAX_USER_CHARS, "user", true);
-        String pinned = requireBoundedText(rawPinnedHostKey, 256, "trustedHostKey", true);
+        String user = requireBoundedText(rawUser, MAX_USER_CHARS, "user");
+        String pinned = requireBoundedText(rawPinnedHostKey, 256, "trustedHostKey");
         validateHostKeyPin(pinned);
 
         Setting<ProfileAlias> via = Setting.unset();
-        if (rawVia != null && !rawVia.isBlank()) {
-            ProfileAlias viaAlias = parseProfileAlias(rawVia, "via");
+        String cleanedVia = nonBlankCleanOrNull(rawVia, "via");
+        if (cleanedVia != null) {
+            ProfileAlias viaAlias = parseProfileAlias(cleanedVia, "via");
             if (!profileMap.containsKey(viaAlias)) {
                 throw invalidConfig("Jump host profile '" + viaAlias.value() + "' does not exist");
             }
@@ -870,21 +871,28 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         DesktopSettings desktop
     ) {
         try {
+            if (rawDisplayName != null && Utf8Text.hasInvalidOrHiddenCharacters(rawDisplayName)) {
+                throw new IllegalArgumentException("displayName has invalid characters");
+            }
             TargetDisplayName displayName = rawDisplayName != null && !rawDisplayName.isBlank()
                 ? TargetDisplayName.of(rawDisplayName)
                 : TargetDisplayName.of(id.value());
 
-            Setting<PosixRemotePath> allowedRoot = rawAllowedRoot != null && !rawAllowedRoot.isBlank()
-                ? Setting.given(new PosixRemotePath(stripClean(rawAllowedRoot, "allowedRoot")))
+            String cleanedAllowedRoot = nonBlankCleanOrNull(rawAllowedRoot, "allowedRoot");
+            Setting<PosixRemotePath> allowedRoot = cleanedAllowedRoot != null
+                ? Setting.given(new PosixRemotePath(cleanedAllowedRoot))
                 : Setting.unset();
-            Setting<PosixPythonExecutable> posixPython = rawPosixPython != null && !rawPosixPython.isBlank()
-                ? Setting.given(new PosixPythonExecutable(stripClean(rawPosixPython, "posixPython")))
+            String cleanedPosixPython = nonBlankCleanOrNull(rawPosixPython, "posixPython");
+            Setting<PosixPythonExecutable> posixPython = cleanedPosixPython != null
+                ? Setting.given(new PosixPythonExecutable(cleanedPosixPython))
                 : Setting.unset();
-            Setting<WindowsDirectory> windowsWorkdir = rawWindowsWorkdir != null && !rawWindowsWorkdir.isBlank()
-                ? Setting.given(new WindowsDirectory(stripClean(rawWindowsWorkdir, "windowsWorkdir")))
+            String cleanedWindowsWorkdir = nonBlankCleanOrNull(rawWindowsWorkdir, "windowsWorkdir");
+            Setting<WindowsDirectory> windowsWorkdir = cleanedWindowsWorkdir != null
+                ? Setting.given(new WindowsDirectory(cleanedWindowsWorkdir))
                 : Setting.unset();
-            Setting<WindowsPythonExecutable> windowsPython = rawWindowsPython != null && !rawWindowsPython.isBlank()
-                ? Setting.given(new WindowsPythonExecutable(stripClean(rawWindowsPython, "windowsPython")))
+            String cleanedWindowsPython = nonBlankCleanOrNull(rawWindowsPython, "windowsPython");
+            Setting<WindowsPythonExecutable> windowsPython = cleanedWindowsPython != null
+                ? Setting.given(new WindowsPythonExecutable(cleanedWindowsPython))
                 : Setting.unset();
 
             WindowsRuntime windows = os == TargetOs.WINDOWS
@@ -1063,7 +1071,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         Map<ProfileAlias, ManagedProfileRecord> profileMap = indexProfiles(snapshot.profiles());
         List<ManagedTargetView> targetViews = new ArrayList<>(snapshot.targets().size());
         for (ManagedTargetRecord rec : snapshot.targets()) {
-            targetViews.add(presentTargetView(snapshot, rec, profileMap));
+            targetViews.add(presentTargetView(rec, profileMap));
         }
         List<ProfileChoice> profileChoices = new ArrayList<>(snapshot.profiles().size());
         for (ManagedProfileRecord p : snapshot.profiles()) {
@@ -1082,11 +1090,10 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     }
 
     private ManagedTargetView presentTargetView(ManagedTargetSnapshot snapshot, ManagedTargetRecord rec) {
-        return presentTargetView(snapshot, rec, indexProfiles(snapshot.profiles()));
+        return presentTargetView(rec, indexProfiles(snapshot.profiles()));
     }
 
     private ManagedTargetView presentTargetView(
-        ManagedTargetSnapshot snapshot,
         ManagedTargetRecord rec,
         Map<ProfileAlias, ManagedProfileRecord> profileMap
     ) {
@@ -1216,29 +1223,43 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         return new CapacityOverride.Explicit(new io.github.jaeseongs95.opermand.domain.capacity.Capacity(value));
     }
 
-    private static String requireBoundedText(String raw, int maxChars, String field, boolean disallowWhitespace) {
-        if (raw == null || raw.isBlank()) {
+    private static String requireBoundedText(String raw, int maxChars, String field) {
+        if (raw == null) {
             throw invalidConfig(field + " is required");
         }
         String trimmed = stripClean(raw, field);
+        if (trimmed.isEmpty()) {
+            throw invalidConfig(field + " is required");
+        }
         if (trimmed.length() > maxChars) {
             throw invalidConfig(field + " has invalid characters or exceeds " + maxChars + " characters");
         }
-        if (disallowWhitespace && trimmed.chars().anyMatch(Character::isWhitespace)) {
+        if (trimmed.chars().anyMatch(Character::isWhitespace)) {
             throw invalidConfig(field + " must not contain whitespace");
         }
         return trimmed;
     }
 
     private static Setting<String> optionalBoundedText(String raw, int maxChars, String field) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null) {
             return Setting.unset();
         }
         String trimmed = stripClean(raw, field);
+        if (trimmed.isEmpty()) {
+            return Setting.unset();
+        }
         if (trimmed.length() > maxChars) {
             throw invalidConfig(field + " has invalid characters or exceeds " + maxChars + " characters");
         }
         return Setting.given(trimmed);
+    }
+
+    private static String nonBlankCleanOrNull(String raw, String field) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = stripClean(raw, field);
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     private static String stripClean(String raw, String field) {

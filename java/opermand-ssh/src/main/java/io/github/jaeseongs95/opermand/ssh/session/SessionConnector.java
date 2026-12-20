@@ -12,7 +12,6 @@ import org.apache.sshd.client.config.hosts.HostConfigEntry;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.session.Session;
 import org.apache.sshd.common.session.SessionListener;
-import org.springframework.stereotype.Component;
 
 /**
  * Makes one authenticated session to the target of a profile, through the jump hosts of the profile: a blocking call of {@code connectTimeout} per step, no retry. It uses
@@ -21,7 +20,6 @@ import org.springframework.stereotype.Component;
  * of a chain (the {@code createLocalPortForwardingTracker} of {@code SshClient.doConnect}); that listener lives as long as the connection. The jump hosts are given to MINA
  * through {@link JumpEntries}, never as host names in a {@link java.net.URI}.
  */
-@Component
 public final class SessionConnector {
 
     private static final Logger LOG = LoggerFactory.getLogger(SessionConnector.class);

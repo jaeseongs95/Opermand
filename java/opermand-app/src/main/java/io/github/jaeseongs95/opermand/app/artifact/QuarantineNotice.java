@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.app.artifact;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 
@@ -15,7 +14,6 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
  * {@code budget()} reports as a {@link RequestRefusedException}, does not undo the work that called this: it is logged with its cause and the caller goes on. The other read
  * of {@code budget()}, the sum of the charged bytes of the rows, is not caught: a {@code DataAccessException} from it is thrown to the caller.
  */
-@Component
 public class QuarantineNotice {
 
     private static final Logger LOG = LoggerFactory.getLogger(QuarantineNotice.class);

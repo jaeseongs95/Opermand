@@ -528,9 +528,7 @@ public record SensitiveText(String value) {
         }
         if (stripped.indexOf('%') >= 0) {
             String decoded = percentDecodeBounded(stripped).replace('\\', '/');
-            if (isSensitiveNormalizedPath(collapsePosixPath(decoded), true)) {
-                return true;
-            }
+            return isSensitiveNormalizedPath(collapsePosixPath(decoded), true);
         }
         return false;
     }

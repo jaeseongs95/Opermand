@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.app.oauth;
 
+import java.io.Serial;
 import java.io.UncheckedIOException;
 import java.time.Clock;
 import java.time.Instant;
@@ -9,7 +10,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.dao.DataAccessException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionException;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -27,7 +27,6 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
  * Admin-page control of the OAuth operating state, its addresses, and the emergency and capacity actions.
  * Every change is applied without restart and leaves an audit event.
  */
-@Service
 public final class OAuthControlService {
 
     public static final int MAX_REASON_LENGTH = 200;
@@ -56,6 +55,7 @@ public final class OAuthControlService {
 
     /** A refused control request; nothing was changed. */
     public static final class ControlRefusedException extends RuntimeException {
+        @Serial
         private static final long serialVersionUID = 1L;
         private final Refusal refusal;
 

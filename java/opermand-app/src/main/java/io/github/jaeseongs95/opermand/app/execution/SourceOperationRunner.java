@@ -5,7 +5,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
@@ -44,7 +43,6 @@ import tools.jackson.databind.json.JsonMapper;
  * plan is absent (such as for a queued {@code SOURCE} operation after a restart) or its digest does not match, dispatch is refused before any remote
  * attempt with {@link DispatchReason#PRIVATE_PLAN} at {@link DispatchStage#SOURCE_PLAN}.
  */
-@Component
 public class SourceOperationRunner implements OperationRunner {
 
     private final RemoteCommandRun run;

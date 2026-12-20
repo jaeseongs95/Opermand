@@ -55,8 +55,6 @@ final class SupervisedExecChannel extends ChannelExec {
 
     /**
      * Makes sure the exec request is not written when the confirmation of the channel arrives.
-     *
-     * @return true when the request has not been written and now never will be; false when it was (or is being) written
      */
     void markRequestStarted() {
         synchronized (gate) {

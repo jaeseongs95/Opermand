@@ -30,8 +30,6 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
@@ -49,7 +47,6 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  *   <li>Exactly one key is {@code ACTIVE} at any time; key rotation demotes the previous active key to {@code RETIRED} and retains it permanently so history remains decryptable forever (C2-1).</li>
  * </ul>
  */
-@Component
 public class AttachmentKeyring {
 
     public static final String DEFAULT_FILE_NAME = "attachment.keys";
@@ -89,7 +86,6 @@ public class AttachmentKeyring {
     private KeyRecord active;
     private boolean loaded;
 
-    @Autowired
     public AttachmentKeyring(StorageRoots roots, PrivateStorages storages, SecureRandom random, Clock clock, ObjectProvider<AttachmentKeyLocation> overrideLocation) {
         this(resolvePath(roots, overrideLocation), storages, random, clock);
     }

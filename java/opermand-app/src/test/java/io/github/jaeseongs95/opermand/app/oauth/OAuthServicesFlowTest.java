@@ -69,7 +69,6 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
-import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;

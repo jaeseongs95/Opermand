@@ -16,7 +16,6 @@ import java.util.Objects;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 /**
  * The download over an open SFTP channel (stage 3 design 4.1 and 4.3). It only reads: it creates, renames and removes nothing on the target (the 2.x helper copied the
@@ -33,7 +32,6 @@ import org.springframework.stereotype.Component;
  * last byte and does not change what was read (size and SHA-256) or what the second look at the file found. A verdict of {@code TRANSPORT_LOST} is logged at WARN with the
  * exception that caused it, because the result does not carry it; a stop by the time limit or the cancel is not a lost connection and is not logged as one.
  */
-@Component
 public class SftpDownloader {
 
     private static final Logger LOG = LoggerFactory.getLogger(SftpDownloader.class);

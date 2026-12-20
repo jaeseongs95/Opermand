@@ -22,7 +22,6 @@ import io.github.jaeseongs95.opermand.ssh.sftp.HiddenLinkProbe;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Objects;
-import org.springframework.stereotype.Component;
 import org.springframework.util.unit.DataSize;
 
 /**
@@ -37,7 +36,6 @@ import org.springframework.util.unit.DataSize;
  * replace it, because the information is only in the target's file system and its SFTP server does not pass it on (docs/external-programs). Nothing is started on this server.
  * Only a Windows path is looked at: a POSIX target's SFTP server shows its links, and {@code RemotePathChecker} refuses them.
  */
-@Component
 public final class WindowsReparseProbe implements HiddenLinkProbe {
 
     private static final int FOUND = 3;
@@ -83,8 +81,8 @@ public final class WindowsReparseProbe implements HiddenLinkProbe {
         PreparedCommand command = wrapper.prepare(new CommandText(SCRIPT.replace(PLACEHOLDER, encoded)), new WorkingDirectory.Default());
         ExecutionLimits executionLimits = new ExecutionLimits(limits.deadline(), ExecutionLimits.DEFAULT_STOP_GRACE, DataSize.ofKilobytes(16));
         ExecutionOutcome outcome = executor.run(new RemoteExecution(target, command, executionLimits, ExecReply.NOT_AWAITED), frame -> new SinkResult.Accepted(), control).outcome();
-        if (outcome.reason() == ExecutionReason.EXIT && outcome.exit() instanceof ExitStatus.Exited exited && outcome.failure().code() != ExecutionErrorCode.SSH_CONNECT_FAILED) {
-            return switch (exited.code()) {
+        if (outcome.reason() == ExecutionReason.EXIT && outcome.exit() instanceof ExitStatus.Exited(int code) && outcome.failure().code() != ExecutionErrorCode.SSH_CONNECT_FAILED) {
+            return switch (code) {
                 case 0 -> new Clear();
                 case FOUND -> new Linked();
                 default -> new Unverified();

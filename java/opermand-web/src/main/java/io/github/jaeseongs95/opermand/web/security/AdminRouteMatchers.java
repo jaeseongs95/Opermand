@@ -6,13 +6,11 @@ import java.util.regex.Pattern;
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.http.HttpHeaders;
 import org.springframework.security.web.util.matcher.RequestMatcher;
-import org.springframework.stereotype.Component;
 
 /**
  * Exact route matchers corresponding to every {@code auth30} category in {@code contract/http/admin-routes.json}
  *.
  */
-@Component
 public class AdminRouteMatchers {
 
     private static final String HEX48 = "[a-f0-9]{48}";

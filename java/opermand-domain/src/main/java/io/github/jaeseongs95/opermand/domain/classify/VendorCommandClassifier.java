@@ -7,8 +7,6 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-import org.springframework.stereotype.Component;
-
 /**
  * The classifier of ssh-mcp 2.18.0 ({@code classifyCommand}, policy/classifier.js:2074-2201) ported to Java, with the same classes for the same command lines
  * except where the notes of the rule classes name an intended change. Rules CL-A01 to CL-A08 are in this class; the
@@ -21,7 +19,6 @@ import org.springframework.stereotype.Component;
  * {@code safe}. The inner commands (substitutions, interpreter programs, ...) are classified the same way one level deeper and only a strictly higher class
  * replaces the outer one. At the eighth level the answer is {@code privileged} without reading further.
  */
-@Component
 public final class VendorCommandClassifier implements CommandClassifier {
 
     /** An inner command is classified up to this depth; deeper than that is {@code privileged} (CL-A05). */

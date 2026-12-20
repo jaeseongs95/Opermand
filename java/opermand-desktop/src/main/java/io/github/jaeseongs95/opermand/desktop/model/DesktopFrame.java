@@ -29,11 +29,11 @@ public record DesktopFrame(int width, int height, long geometryRevision, byte[] 
 
     @Override
     public boolean equals(Object obj) {
-        return obj instanceof DesktopFrame other
-            && width == other.width
-            && height == other.height
-            && geometryRevision == other.geometryRevision
-            && Arrays.equals(pngBytes, other.pngBytes);
+        return obj instanceof DesktopFrame(int otherWidth, int otherHeight, long otherGeometryRevision, byte[] otherPngBytes)
+            && width == otherWidth
+            && height == otherHeight
+            && geometryRevision == otherGeometryRevision
+            && Arrays.equals(pngBytes, otherPngBytes);
     }
 
     @Override

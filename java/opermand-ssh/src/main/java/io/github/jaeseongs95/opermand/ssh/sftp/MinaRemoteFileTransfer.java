@@ -35,7 +35,6 @@ import org.apache.sshd.sftp.client.SftpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.stereotype.Component;
 
 /**
  * File work on a target over SFTP, on Apache MINA SSHD: the implementation of the {@link RemoteFileTransfer} port (stage 3 design 4). It owns the life of one transfer
@@ -62,7 +61,6 @@ import org.springframework.stereotype.Component;
  * because the SYSTEM-owned staging root they guarded does not exist in 3.0, SFTP runs with the rights of the login account (the operating system's check is the first
  * control), and the same check refused files wrongly.
  */
-@Component
 public class MinaRemoteFileTransfer implements RemoteFileTransfer {
 
     private static final Logger LOG = LoggerFactory.getLogger(MinaRemoteFileTransfer.class);
@@ -281,9 +279,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
             case PathInspection.Absent absent -> {
                 return new PermissionResult.Refused(TransferErrorCode.FILE_NOT_FOUND, new FileDiagnostic.None());
             }
-            case PathInspection.Present present -> {
-                announced = present.state();
-            }
+            case PathInspection.Present present -> announced = present.state();
         }
         if (elevated) {
             Optional<TransferFailureCause> stopped = watch.stopRequested();

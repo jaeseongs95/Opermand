@@ -4,8 +4,6 @@ import java.time.Clock;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -24,7 +22,6 @@ import io.github.jaeseongs95.opermand.domain.operation.Settlement;
  * ({@link Operation#recordAuditFailure}) so that nothing retries it automatically; the result, the state and the notification of the waiters stay as they are
  * (cases A-468, A-470, A-471).
  */
-@Component
 public class OutcomeAudit {
 
     private static final Logger LOG = LoggerFactory.getLogger(OutcomeAudit.class);
@@ -34,7 +31,6 @@ public class OutcomeAudit {
     private final Clock clock;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public OutcomeAudit(AuditGate audit, OperationJournal journal, Clock clock, PlatformTransactionManager transactionManager) {
         this(audit, journal, clock, new TransactionTemplate(transactionManager));
     }
@@ -86,7 +82,7 @@ public class OutcomeAudit {
             return "";
         }
         return switch (settled.result()) {
-            case RecordedResult.NoResult none -> "";
+            case RecordedResult.NoResult _ -> "";
             case RecordedResult.Executed executed -> executed.outcome().failure() instanceof ExecutionFailure.Unclassified ? ""
                 : "failure " + executed.outcome().failure().code().name();
             case RecordedResult.Refused refused -> "refused " + refused.failure().reason().wire() + " at " + refused.failure().stage().wire();

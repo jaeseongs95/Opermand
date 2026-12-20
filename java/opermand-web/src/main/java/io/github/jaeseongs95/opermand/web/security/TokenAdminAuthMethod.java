@@ -5,16 +5,13 @@ import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import java.util.Objects;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.web.csrf.CsrfFilter;
-import org.springframework.stereotype.Component;
 
 /**
  * {@link AdminAuthMethod} for {@link AdminAuthMode#TOKEN}: mounts {@link TokenLoginFilter} at {@code POST /login/token}
  * without registering any OAuth2 client endpoints.
  */
-@Component
 public class TokenAdminAuthMethod implements AdminAuthMethod {
 
     private final WebSecuritySettings settings;
@@ -38,7 +35,6 @@ public class TokenAdminAuthMethod implements AdminAuthMethod {
         this(settings, requestPolicy, loginThrottle, refusalRecorder, preAuthSessionGuard, sessionAdapter, securityRefusal, (AdminPersistentSessionService) null);
     }
 
-    @Autowired
     public TokenAdminAuthMethod(
         WebSecuritySettings settings,
         AdminRequestPolicy requestPolicy,

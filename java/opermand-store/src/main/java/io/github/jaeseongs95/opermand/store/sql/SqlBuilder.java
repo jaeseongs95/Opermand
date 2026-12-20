@@ -11,7 +11,6 @@ import javax.sql.DataSource;
 
 import org.springframework.boot.jdbc.DatabaseDriver;
 import org.springframework.jdbc.datasource.DataSourceUtils;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.store.sql.DatabaseProductException.Reason;
 
@@ -22,7 +21,6 @@ import io.github.jaeseongs95.opermand.store.sql.DatabaseProductException.Reason;
  * {@link DatabaseProductException} when a database product is unrecognized or unsupported.
  * It opens no transaction: it joins the connection of the caller's transaction or borrows one for the single product read.
  */
-@Component
 public class SqlBuilder {
     /** The business database products the portal builds SQL for. */
     public enum Database { H2, POSTGRESQL, ORACLE, DB2, SQLSERVER, MARIADB, MYSQL }

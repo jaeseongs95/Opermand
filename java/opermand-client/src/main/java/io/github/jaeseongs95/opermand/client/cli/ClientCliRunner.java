@@ -34,7 +34,7 @@ final class ClientCliRunner {
         ApplicationContextInitializer<GenericApplicationContext> initializer =
             context -> context.registerBean(Invocation.class, () -> invocation);
         application.addInitializers(initializer);
-        application.run(new String[0]).close();
+        application.run().close();
         return invocation.exitCode();
     }
 

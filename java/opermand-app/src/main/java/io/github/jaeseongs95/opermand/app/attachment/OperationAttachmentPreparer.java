@@ -8,8 +8,6 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
@@ -24,7 +22,6 @@ import tools.jackson.databind.json.JsonMapper;
  * Encrypts and writes operation body attachments outside any database transaction before {@code OperationIntake} or {@code OperationWrites} opens its write transaction,
  * and cleans up prepared files if the transaction rolls back or does not consume them (Principles 4.4, stage 4 design B-15).
  */
-@Component
 public class OperationAttachmentPreparer {
 
     private static final Logger LOG = LoggerFactory.getLogger(OperationAttachmentPreparer.class);
@@ -33,7 +30,6 @@ public class OperationAttachmentPreparer {
     private final AttachmentStore store;
     private final JsonMapper mapper;
 
-    @Autowired
     public OperationAttachmentPreparer(AttachmentStore store, JsonMapper mapper) {
         this.store = Objects.requireNonNull(store, "store");
         this.mapper = Objects.requireNonNull(mapper, "mapper");
@@ -52,34 +48,35 @@ public class OperationAttachmentPreparer {
     /** Prepares all encrypted input body files for {@code input} outside any database transaction. Cleans up partial files on failure. */
     public PreparedOperationAttachments prepareInput(OperationInput input) {
         Objects.requireNonNull(input, "input");
-        if (store == null) {
+        AttachmentStore activeStore = this.store;
+        if (activeStore == null) {
             return PreparedOperationAttachments.empty();
         }
         Map<AttachmentRole, PreparedAttachment> prepared = new EnumMap<>(AttachmentRole.class);
         try {
             switch (input) {
                 case CommandInput command -> {
-                    putUtf8(prepared, AttachmentRole.COMMAND_TEXT, command.command().value());
-                    putUtf8(prepared, AttachmentRole.CALLER_CONTEXT, command.callerContext().value());
-                    putUtf8(prepared, AttachmentRole.DISPLAY_CONTEXT, command.displayContext().value());
+                    putUtf8(activeStore, prepared, AttachmentRole.COMMAND_TEXT, command.command().value());
+                    putUtf8(activeStore, prepared, AttachmentRole.CALLER_CONTEXT, command.callerContext().value());
+                    putUtf8(activeStore, prepared, AttachmentRole.DISPLAY_CONTEXT, command.displayContext().value());
                 }
                 case SourceInput source -> {
-                    putUtf8(prepared, AttachmentRole.LAUNCHER_COMMAND, source.launcher().value());
-                    putUtf8(prepared, AttachmentRole.ARGV_JSON, source.argvJson().value());
-                    putUtf8(prepared, AttachmentRole.CALLER_CONTEXT, source.callerContext().value());
-                    putUtf8(prepared, AttachmentRole.DISPLAY_CONTEXT, source.displayContext().value());
+                    putUtf8(activeStore, prepared, AttachmentRole.LAUNCHER_COMMAND, source.launcher().value());
+                    putUtf8(activeStore, prepared, AttachmentRole.ARGV_JSON, source.argvJson().value());
+                    putUtf8(activeStore, prepared, AttachmentRole.CALLER_CONTEXT, source.callerContext().value());
+                    putUtf8(activeStore, prepared, AttachmentRole.DISPLAY_CONTEXT, source.displayContext().value());
                 }
                 case DownloadInput download -> {
-                    putUtf8(prepared, AttachmentRole.CALLER_CONTEXT, download.callerContext().value());
-                    putUtf8(prepared, AttachmentRole.DISPLAY_CONTEXT, download.displayContext().value());
+                    putUtf8(activeStore, prepared, AttachmentRole.CALLER_CONTEXT, download.callerContext().value());
+                    putUtf8(activeStore, prepared, AttachmentRole.DISPLAY_CONTEXT, download.displayContext().value());
                 }
-                case UploadInput upload -> {
+                case UploadInput _ -> {
                     // UploadInput has no long body text columns.
                 }
             }
             return PreparedOperationAttachments.of(prepared);
         } catch (RuntimeException e) {
-            discardAll(prepared.values(), e);
+            discardAll(activeStore, prepared.values(), e);
             throw e;
         }
     }
@@ -87,19 +84,21 @@ public class OperationAttachmentPreparer {
     /** Prepares the encrypted {@code RESULT_TEXTS} attachment for a settled result outside any database transaction. */
     public PreparedOperationAttachments prepareResult(RecordedResult result) {
         Objects.requireNonNull(result, "result");
-        if (store == null) {
+        AttachmentStore activeStore = this.store;
+        JsonMapper activeMapper = this.mapper;
+        if (activeStore == null || activeMapper == null) {
             return PreparedOperationAttachments.empty();
         }
         List<String> texts = switch (result) {
-            case RecordedResult.NoResult noResult -> null;
+            case RecordedResult.NoResult _ -> null;
             case RecordedResult.Executed executed -> executed.outcome().texts();
-            case RecordedResult.Refused refused -> List.of();
+            case RecordedResult.Refused _ -> List.of();
         };
         if (texts == null) {
             return PreparedOperationAttachments.empty();
         }
-        String json = mapper.writeValueAsString(texts);
-        PreparedAttachment attachment = store.prepare(AttachmentRole.RESULT_TEXTS, json.getBytes(StandardCharsets.UTF_8));
+        String json = activeMapper.writeValueAsString(texts);
+        PreparedAttachment attachment = activeStore.prepare(AttachmentRole.RESULT_TEXTS, json.getBytes(StandardCharsets.UTF_8));
         return PreparedOperationAttachments.of(Map.of(AttachmentRole.RESULT_TEXTS, attachment));
     }
 
@@ -118,14 +117,14 @@ public class OperationAttachmentPreparer {
         }
     }
 
-    private void putUtf8(Map<AttachmentRole, PreparedAttachment> target, AttachmentRole role, String text) {
-        target.put(role, store.prepare(role, text.getBytes(StandardCharsets.UTF_8)));
+    private static void putUtf8(AttachmentStore activeStore, Map<AttachmentRole, PreparedAttachment> target, AttachmentRole role, String text) {
+        target.put(role, activeStore.prepare(role, text.getBytes(StandardCharsets.UTF_8)));
     }
 
-    private void discardAll(Iterable<PreparedAttachment> attachments, RuntimeException primary) {
+    private static void discardAll(AttachmentStore activeStore, Iterable<PreparedAttachment> attachments, RuntimeException primary) {
         for (PreparedAttachment attachment : attachments) {
             try {
-                store.discardPrepared(attachment.metadata().id());
+                activeStore.discardPrepared(attachment.metadata().id());
             } catch (RuntimeException cleanup) {
                 primary.addSuppressed(cleanup);
             }

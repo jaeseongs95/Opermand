@@ -64,7 +64,7 @@ public record ConcurrencyLimits(Capacity globalConcurrency, Capacity targetConcu
     public Capacity unknownBudgetLimit() {
         return switch (unknownBudget) {
             case UnknownBudget.Explicit explicit -> explicit.capacity();
-            case UnknownBudget.FollowsGlobal follows -> new Capacity(Math.max(DEFAULT_UNKNOWN_BUDGET, globalConcurrency.value()));
+            case UnknownBudget.FollowsGlobal _ -> new Capacity(Math.max(DEFAULT_UNKNOWN_BUDGET, globalConcurrency.value()));
         };
     }
 

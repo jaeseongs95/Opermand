@@ -8,7 +8,6 @@ import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
-import org.springframework.context.annotation.Import;
 
 import io.github.jaeseongs95.opermand.app.journal.ClaimResult;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionPhase;
@@ -48,7 +47,6 @@ import io.github.jaeseongs95.opermand.store.TestSavepoints;
  *. The table is the real one of the migrated H2 database.
  */
 @JournalTest
-@Import(JdbcExecutionTimelineStore.class)
 class JdbcExecutionTimelineStoreTest {
 
     private static final Instant T = JournalFixture.NOW;

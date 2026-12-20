@@ -11,7 +11,6 @@ import java.util.Objects;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.stereotype.Component;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -22,7 +21,6 @@ import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
  * Loads the product MCP server metadata ({@code mcp/server.json}) and 24 tool definitions ({@code mcp/tools/*.json}),
  * substituting {@code {sourceUrl}} in {@code instructions} and the runtime card resource URI in tool {@code _meta}.
  */
-@Component
 public class McpToolCatalog {
 
     public static final String CARD_URI_PLACEHOLDER = "ui://opermand/card-{sha256 hex of the card HTML}.html";
@@ -91,14 +89,11 @@ public class McpToolCatalog {
         for (Map.Entry<?, ?> entry : raw.entrySet()) {
             String key = String.valueOf(entry.getKey());
             Object val = entry.getValue();
-            if (val instanceof String s && CARD_URI_PLACEHOLDER.equals(s)) {
-                copy.put(key, cardResource.uri());
-            } else if (val instanceof Map<?, ?> nested) {
-                copy.put(key, replaceCardUri(nested));
-            } else if (val instanceof List<?> list) {
-                copy.put(key, list.stream().map(item -> CARD_URI_PLACEHOLDER.equals(item) ? cardResource.uri() : item).toList());
-            } else {
-                copy.put(key, val);
+            switch (val) {
+                case String s when CARD_URI_PLACEHOLDER.equals(s) -> copy.put(key, cardResource.uri());
+                case Map<?, ?> nested -> copy.put(key, replaceCardUri(nested));
+                case List<?> list -> copy.put(key, list.stream().map(item -> CARD_URI_PLACEHOLDER.equals(item) ? cardResource.uri() : item).toList());
+                default -> copy.put(key, val);
             }
         }
         return Map.copyOf(copy);

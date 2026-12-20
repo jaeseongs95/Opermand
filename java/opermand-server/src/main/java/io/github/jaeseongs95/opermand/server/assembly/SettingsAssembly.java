@@ -368,6 +368,8 @@ public class SettingsAssembly {
         scheduler.setPoolSize(8);
         scheduler.setThreadNamePrefix("portal-timer-");
         scheduler.setDaemon(true);
+        scheduler.setWaitForTasksToCompleteOnShutdown(true);
+        scheduler.setAwaitTerminationSeconds(10);
         return scheduler;
     }
 

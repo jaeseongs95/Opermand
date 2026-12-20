@@ -26,7 +26,6 @@ public final class X11PreflightCheck {
     private static final String X11_UNIX_DIR_LABEL = "/tmp/.X11-unix";
     private static final int STICKY_BIT = 0x200;
     private static final int MODE_1777 = 0x3FF;
-    private static final int RWX_ALL = 0x1FF;
     private static final int MODE_MASK = 0xFFF;
 
     private final Path tmpDir;
@@ -140,7 +139,7 @@ public final class X11PreflightCheck {
                     )
                 );
             }
-            if ((mode & RWX_ALL) != RWX_ALL || mode != MODE_1777) {
+            if (mode != MODE_1777) {
                 throw new DesktopFailureException(
                     classifier.x11PreflightFailed(
                         label + " has mode " + formatOctal(mode) + " instead of 1777."

@@ -17,7 +17,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
@@ -35,7 +34,6 @@ import org.springframework.security.oauth2.client.web.OAuth2AuthorizationRequest
 import org.springframework.security.oauth2.core.endpoint.OAuth2AuthorizationRequest;
 import org.springframework.security.oauth2.core.oidc.user.DefaultOidcUser;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
-import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
@@ -51,7 +49,6 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
  * <li>403 forbidden HTML page without session for non-owner accounts and {@code 302 /login?error} without session for other OIDC flow errors.</li>
  * </ul>
  */
-@Component
 public class OidcAdminAuthMethod implements AdminAuthMethod {
 
     public static final String REGISTRATION_ID = "oidc";
@@ -125,7 +122,6 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         );
     }
 
-    @Autowired
     public OidcAdminAuthMethod(
         WebSecuritySettings settings,
         OwnerSubjectPolicy ownerSubjectPolicy,
@@ -225,12 +221,10 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         if (stepUpChallengeAt != null) {
             boolean freshProof = proofTime != null && !proofTime.isBefore(stepUpChallengeAt.minusSeconds(STEP_UP_CLOCK_SKEW_SECONDS));
             if (!freshProof) {
-                boolean wasAuthenticated = existing != null && sessionAdapter.isAuthenticatedSession(existing);
+                boolean wasAuthenticated = sessionAdapter.isAuthenticatedSession(existing);
                 if (!wasAuthenticated) {
-                    if (existing != null) {
-                        preAuthSessionGuard.release(existing.getId());
-                        existing.invalidate();
-                    }
+                    preAuthSessionGuard.release(existing.getId());
+                    existing.invalidate();
                     SecurityContextHolder.clearContext();
                 }
                 writeStepUpRefusal(response);
@@ -273,10 +267,9 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     }
 
     static Instant resolveMatchingChallengeIssuedAt(Object rawChallenge, String callbackState) {
-        if (!(rawChallenge instanceof StepUpChallenge challenge)) {
+        if (!(rawChallenge instanceof StepUpChallenge(String expectedState, Instant issuedAt))) {
             return null;
         }
-        String expectedState = challenge.state();
         if (expectedState == null || callbackState == null) {
             return null;
         }
@@ -284,7 +277,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
             expectedState.getBytes(StandardCharsets.UTF_8),
             callbackState.getBytes(StandardCharsets.UTF_8)
         );
-        return matched ? challenge.issuedAt() : null;
+        return matched ? issuedAt : null;
     }
 
     /** Clamps future ID token timestamps to {@code now} so upstream clock skew cannot extend step-up windows. */

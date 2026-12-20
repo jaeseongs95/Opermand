@@ -54,7 +54,7 @@ import io.github.jaeseongs95.opermand.store.TestStorage;
  */
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, FileArtifactPayloadStore.class, ArtifactStartupCheck.class, QuarantineNotice.class, ArtifactTestStorage.class})
+@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactStartupCheck.class, QuarantineNotice.class, ArtifactTestStorage.class})
 class ArtifactStartupCheckTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtifactStartupCheckTest.class);

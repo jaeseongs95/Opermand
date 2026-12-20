@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.app.file;
 import java.util.Objects;
 import java.util.concurrent.CompletionException;
 
-import org.springframework.stereotype.Service;
 
 import io.github.jaeseongs95.opermand.app.admission.AdmissionTicket;
 import io.github.jaeseongs95.opermand.app.admission.RequestAdmission;
@@ -21,7 +20,6 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
  *
  * <p>The method blocks the calling thread while it waits for a place, for at most the entrance's maximum wait.
  */
-@Service
 public class OperationUploadAdmission implements UploadAdmission {
 
     private final RequestAdmission entrance;

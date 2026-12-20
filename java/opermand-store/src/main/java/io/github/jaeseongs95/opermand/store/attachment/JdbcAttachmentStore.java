@@ -12,9 +12,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentLimits;
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentMetadata;
@@ -31,7 +29,6 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
  * {@link AttachmentStore} over the {@code attachment} metadata table and encrypted {@code PAT1} files. Declares no transactions (Principles 4.4): file and crypto
  * methods touch no database, and metadata methods join the caller's transaction.
  */
-@Repository
 public class JdbcAttachmentStore implements AttachmentStore {
 
     private static final int BATCH_CHUNK_SIZE = 500;
@@ -45,7 +42,6 @@ public class JdbcAttachmentStore implements AttachmentStore {
     private final Clock clock;
     private final AttachmentLimits limits;
 
-    @Autowired
     public JdbcAttachmentStore(AttachmentRowRepository rows, JdbcAggregateOperations aggregates, AttachmentFiles files, Pat1Envelope envelope,
                                AttachmentIdGenerator ids, Digester digester, Clock clock, ObjectProvider<AttachmentLimits> limits) {
         this(rows, aggregates, files, envelope, ids, digester, clock, limits.getIfAvailable(AttachmentLimits::defaults));

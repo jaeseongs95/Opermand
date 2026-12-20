@@ -77,7 +77,7 @@ class OperationStateTest {
 
     @Test
     @DisplayName("S2-CO-04 the wire values are the eleven of public-contract.mjs:15 without accepted and evaluating, in that order, written by Jackson as lowercase JSON text")
-    void wireValues() throws Exception {
+    void wireValues() {
         List<String> contract = List.of("pending", "queued", "starting", "running", "terminating", "completed", "failed", "cancelled", "denied", "expired", "unknown");
         assertThat(Arrays.stream(OperationState.values()).map(OperationState::wire)).containsExactlyElementsOf(contract);
         JsonMapper mapper = new JsonMapper();

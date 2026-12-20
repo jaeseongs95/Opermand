@@ -4,7 +4,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
- * The text between the brackets of an IPv6 address in a URL. It is canonical when the URL Standard's IPv6 serializer (https://url.spec.whatwg.org/#concept-ipv6-serializer)
+ * The text between the brackets of an IPv6 address in a URL. It is canonical when the URL Standard's IPv6 serializer (<a href="https://url.spec.whatwg.org/#concept-ipv6-serializer">https://url.spec.whatwg.org/#concept-ipv6-serializer</a>)
  * writes the same text back: lowercase hex without leading zeros, and the first longest run of two or more zero pieces written as {@code ::}. Another spelling
  * of the same address ({@code 0:0:0:0:0:0:0:1}) is not canonical. An address with an embedded IPv4 part is not canonical either, because the serializer writes
  * every piece as hex.

@@ -4,7 +4,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.attachment.PreparedOperationAttachments;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
@@ -51,7 +50,6 @@ import tools.jackson.databind.json.JsonMapper;
  * Converts between the domain's {@code OperationSnapshot} and the rows of the journal, in both directions, without touching the database. Body texts are stored in
  * encrypted attachments referenced by their {@code CHAR(48)} ids on the child rows (stage 4 design B-15).
  */
-@Component
 class OperationMapper {
 
     private static final TypeReference<List<String>> TEXT_LIST = new TypeReference<>() {

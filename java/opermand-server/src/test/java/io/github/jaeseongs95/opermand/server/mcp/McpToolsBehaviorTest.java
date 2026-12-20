@@ -336,10 +336,9 @@ class McpToolsBehaviorTest {
                     new ConflictKey.None(),
                     new Deadline.None()
                 );
-                Operation queued = ((io.github.jaeseongs95.opermand.app.journal.JournalInsert.Inserted)
-                    opJournal.accept(spec, new Admission.Queue(
+                Operation queued = opJournal.accept(spec, new Admission.Queue(
                         new StartAuthority.Policy(StartAuthority.PolicyScope.COMMAND),
-                        new DecisionRecord.Decided(DecisionKind.EXECUTE, DecisionReason.COMMAND_SET, ReviewReason.NONE, 1L)))).operation();
+                        new DecisionRecord.Decided(DecisionKind.EXECUTE, DecisionReason.COMMAND_SET, ReviewReason.NONE, 1L))).operation();
                 Operation starting = ((io.github.jaeseongs95.opermand.app.journal.ClaimResult.Claimed)
                     claimStore.claim(queued.id(), queued.version(), limits, clock.instant())).operation();
                 Operation running = opJournal.save(starting.markRunning(clock.instant()), starting.version());

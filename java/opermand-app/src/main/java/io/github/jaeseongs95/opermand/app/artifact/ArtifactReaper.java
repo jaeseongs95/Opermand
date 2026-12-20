@@ -9,9 +9,6 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -32,7 +29,6 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
  * another use case removed meanwhile (a discard that finished after the list was taken) counts as removed. A row in {@code DELETING} is released as {@code ABANDONED}, not as
  * {@code EXPIRED}, because it did not expire.
  */
-@Component
 public class ArtifactReaper {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtifactReaper.class);
@@ -45,7 +41,6 @@ public class ArtifactReaper {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public ArtifactReaper(ArtifactRegistry registry, ArtifactPayloadStore payloads, ReapGate gate, Clock clock, QuarantineNotice quarantine,
                           PlatformTransactionManager transactionManager) {
         this(registry, payloads, gate, clock, quarantine, readOnly(transactionManager), new TransactionTemplate(transactionManager));
@@ -106,7 +101,6 @@ public class ArtifactReaper {
     }
 
     /** One minute after the start and one minute after each run (2.x reaped on a timer; the interval is a setting of stage 4). */
-    @Scheduled(initialDelay = 60_000L, fixedDelay = 60_000L)
     public void reapOnSchedule() {
         reap();
     }

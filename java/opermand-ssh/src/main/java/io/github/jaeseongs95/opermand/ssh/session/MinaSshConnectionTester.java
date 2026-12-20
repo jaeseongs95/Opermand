@@ -4,7 +4,6 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.SshConnectionTester;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
@@ -13,7 +12,6 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
  * {@link SshConnectionTester} backed by {@link SessionConnector}. Performs a single authenticated SSH handshake
  * for the profile (plus any jump chain) and stops the temporary MINA client immediately without opening a channel.
  */
-@Component
 public final class MinaSshConnectionTester implements SshConnectionTester {
 
     private static final Logger LOG = LoggerFactory.getLogger(MinaSshConnectionTester.class);

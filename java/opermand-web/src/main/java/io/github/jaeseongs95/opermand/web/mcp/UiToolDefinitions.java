@@ -6,8 +6,6 @@ import java.util.Objects;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
@@ -34,13 +32,11 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
  * Assembles and registers the 3 {@code show-*} MCP Apps card views and 6 {@code appOnly} {@code ui-*}
  * interactive {@link McpTool} implementations.
  */
-@Component
 public class UiToolDefinitions {
 
     private final McpToolCatalog catalog;
     private final List<McpTool> tools;
 
-    @Autowired
     public UiToolDefinitions(
         McpToolCatalog catalog,
         McpEnvelopeFormatter formatter,

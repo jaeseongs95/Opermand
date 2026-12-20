@@ -59,7 +59,7 @@ public record WindowsPolicyName(@JsonValue String text) implements PolicyName {
         String[] parts = PATH_SEPARATOR.split(value, -1);
         for (int index = 1; index < parts.length; index++) {
             String part = parts[index];
-            if (part.isEmpty() || ".".equals(part) || "..".equals(part) || part.endsWith(".") || part.endsWith(" ")) {
+            if (part.isEmpty() || "..".equals(part) || part.endsWith(".") || part.endsWith(" ")) {
                 return Optional.empty();
             }
         }

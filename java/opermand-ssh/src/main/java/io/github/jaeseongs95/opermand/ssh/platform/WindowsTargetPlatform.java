@@ -29,7 +29,6 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
 import java.util.Objects;
 import java.util.regex.Pattern;
-import org.springframework.stereotype.Component;
 
 /**
  * What differs about a Windows target running Windows PowerShell 5.1 over the Win32-OpenSSH server: the path grammar with its allowed-root rule, the capabilities, the
@@ -44,7 +43,6 @@ import org.springframework.stereotype.Component;
  * <p>{@link #execReply()} is {@link ExecReply#AWAITED} for now, the same as for POSIX targets. Whether Win32-OpenSSH answers the {@code exec} request is shown by the
  * Windows tests against a real server (S3-RW-01); if it does not, this method answers {@link ExecReply#NOT_AWAITED} and nothing else changes.
  */
-@Component
 public final class WindowsTargetPlatform implements TargetPlatform {
 
     /** The two cmdlets, qualified by their module, that are read only without arguments (2.x target-platform.mjs:20-28). */

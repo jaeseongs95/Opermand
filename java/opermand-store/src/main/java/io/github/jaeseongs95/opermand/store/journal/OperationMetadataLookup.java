@@ -10,7 +10,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
@@ -20,7 +19,6 @@ import io.github.jaeseongs95.opermand.domain.id.RequestKey;
  * Read-only metadata lookup over the {@code operation} table. Reads only database columns ({@code id}, {@code contract_digest}, {@code state}) and never touches
  * encrypted body attachments or the attachment keyring.
  */
-@Component
 public class OperationMetadataLookup {
 
     public static final int BATCH_CHUNK_SIZE = 500;

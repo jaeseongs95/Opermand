@@ -11,7 +11,6 @@ import org.apache.sshd.client.keyverifier.RejectAllServerKeyVerifier;
 import org.apache.sshd.client.keyverifier.ServerKeyVerifier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
@@ -36,7 +35,6 @@ import io.github.jaeseongs95.opermand.ssh.profile.ProfileConfigException;
  *
  * <p>One policy serves every profile: {@link #verifierFor} builds the small verifier of a profile, and all of them share the one record.
  */
-@Component
 public final class ServerKeyPolicy {
 
     private static final Logger LOG = LoggerFactory.getLogger(ServerKeyPolicy.class);
@@ -62,7 +60,7 @@ public final class ServerKeyPolicy {
         Objects.requireNonNull(profile, "profile");
         return switch (profile.pinnedHostKey()) {
             case Setting.Given<String> given -> new PinnedKeyVerifier(new PinnedFingerprintVerifier(given.value()), recorded);
-            case Setting.Unset<String> unset -> recorded;
+            case Setting.Unset<String> _ -> recorded;
         };
     }
 

@@ -101,7 +101,6 @@ final class CommandTokenizer {
                     return Optional.of(word.toString());
                 }
                 word.setLength(0);
-                globInWord = false;
                 continue;
             }
             if (ch == '*' || ch == '?' || ch == '[') {
@@ -202,7 +201,7 @@ final class CommandTokenizer {
         }
 
         private void endWord() {
-            if (current.length() > 0 || quotedWord) {
+            if (!current.isEmpty() || quotedWord) {
                 words.add(current.toString());
             }
             current.setLength(0);

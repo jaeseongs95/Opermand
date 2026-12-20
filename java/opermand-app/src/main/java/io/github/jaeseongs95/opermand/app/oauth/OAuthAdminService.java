@@ -7,7 +7,6 @@ import java.util.List;
 import java.util.Objects;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -27,7 +26,6 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 /**
  * Owner console management service for OAuth 2.1 clients, active token-family connections, and runtime policy updates.
  */
-@Service
 public final class OAuthAdminService {
 
     private final OAuthRepository repository;

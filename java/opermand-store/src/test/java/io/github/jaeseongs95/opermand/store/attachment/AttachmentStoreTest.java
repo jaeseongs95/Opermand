@@ -56,7 +56,7 @@ import io.github.jaeseongs95.opermand.store.TestStorage;
  */
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({AttachmentStoreTest.Beans.class, AttachmentKeyring.class, Pat1Envelope.class, AttachmentFiles.class, JdbcAttachmentStore.class})
+@Import({AttachmentStoreTest.Beans.class, AttachmentStoreConfiguration.class})
 class AttachmentStoreTest {
 
     private static final Instant T0 = Instant.parse("2026-11-26T00:00:00Z");

@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
 
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.journal.RestartRecovery;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
@@ -20,7 +19,6 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
  * transition, so the slots of an operation that was active are released and its events are written. All of it is one transaction: a failure leaves the journal as it was. An operation whose outcome is unknown is not
  * sent again; the next start finds it in a terminal state and leaves it alone.
  */
-@Repository
 public class JdbcRestartRecovery implements RestartRecovery {
 
     /** The states that are not terminal, derived from the domain so that the two cannot drift apart. */

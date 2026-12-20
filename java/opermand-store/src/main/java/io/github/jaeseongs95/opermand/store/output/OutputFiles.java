@@ -18,8 +18,6 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.output.OutputId;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
@@ -37,7 +35,6 @@ import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
  * of the rule. A refusing or failing file system is a {@link RequestRefusedException} with {@link ExecutionErrorCode#OUTPUT_CAPTURE_FAILED} (the output has no code of its
  * own for an unusable store yet) and the cause attached.
  */
-@Component
 public class OutputFiles {
 
     /**
@@ -75,7 +72,6 @@ public class OutputFiles {
     private final Path root;
     private final PrivateFileVault vault;
 
-    @Autowired
     public OutputFiles(StorageRoots roots, PrivateStorages storages) {
         this.root = Objects.requireNonNull(roots, "roots").outputs().toAbsolutePath();
         this.vault = new PrivateFileVault(Objects.requireNonNull(storages, "storages"));
@@ -186,7 +182,7 @@ public class OutputFiles {
 
     /**
      * Renames {@code part} to {@code target} with explicit {@code REPLACE_EXISTING} semantics across operating systems, falling back to a non-atomic replace when the
-     * file system does not support {@code ATOMIC_MOVE}, retrying boundedly on transient {@link AccessDeniedException},
+     * file system does not support {@code ATOMIC_MOVE}, retrying boundedly on transient {@link java.nio.file.AccessDeniedException},
      * and best-effort forces the folder entry to disk where supported.
      */
     public void moveIntoPlace(Path part, Path target) {

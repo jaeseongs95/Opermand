@@ -142,7 +142,7 @@ class DispatchFailureTest {
 
     @Test
     @DisplayName("S2-CO-04 TC-D0122-01 the wire values of reasons and stages are the lowercase 15 and 18 values without EVALUATION_PERSISTENCE")
-    void wireValues() throws Exception {
+    void wireValues() {
         assertThat(Arrays.stream(DispatchReason.values()).map(DispatchReason::wire)).containsExactly("unknown", "maintenance", "request_state", "authority", "invalid_command",
             "private_plan", "target_changed", "policy_changed", "policy_denied", "busy", "queue_full", "claim_failed", "audit_failed", "persistence_failed",
             "capability_unsupported", "invalid_input");

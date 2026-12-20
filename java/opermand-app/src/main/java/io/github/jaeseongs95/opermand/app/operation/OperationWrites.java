@@ -2,8 +2,6 @@ package io.github.jaeseongs95.opermand.app.operation;
 
 import java.util.Objects;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -19,7 +17,6 @@ import io.github.jaeseongs95.opermand.domain.operation.Settlement;
  * Stores a new version of an operation inside a short write transaction and announces it only after the transaction commits: the event that wakes the waiters and the
  * dispatcher, the listeners of a terminal operation, and the timer of a waiting one.
  */
-@Component
 public class OperationWrites {
 
     private final OperationJournal journal;
@@ -29,7 +26,6 @@ public class OperationWrites {
     private final OperationAttachmentPreparer attachments;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public OperationWrites(OperationJournal journal, OperationEvents events, TerminalNotifier terminal, ExpiryTimers timers,
                            OperationAttachmentPreparer attachments, PlatformTransactionManager transactionManager) {
         this(journal, events, terminal, timers, attachments, new TransactionTemplate(transactionManager));

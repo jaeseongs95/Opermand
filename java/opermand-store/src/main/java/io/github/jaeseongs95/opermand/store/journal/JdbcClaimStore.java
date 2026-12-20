@@ -6,7 +6,6 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.journal.ClaimResult;
 import io.github.jaeseongs95.opermand.app.journal.ClaimStore;
@@ -26,7 +25,6 @@ import io.github.jaeseongs95.opermand.domain.schedule.SaturationReason;
  * directly with zero follow-up SQL so the caller's transaction rolls back all inserted slot/fence rows cleanly (PostgreSQL-safe, no {@code 25P02}), and the caller translates
  * the rollback outside the transaction into {@link ClaimResult.Contended} or {@link ClaimResult.NotQueued}.
  */
-@Repository
 public class JdbcClaimStore implements ClaimStore {
 
     private static final String GLOBAL_SCOPE = "GLOBAL";

@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.app.operation;
 
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -49,7 +48,6 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
  * submitted for it is judged like any other: deny list, allow list, the owner. A submitted source is judged without its text, which the intake does not hold (only its launcher and arguments); it never runs by rule alone, so a denied word in the
  * source body is not seen here; the owner reads the source before approving.
  */
-@Service
 public class ApprovalJudge {
 
     private final CommandPolicyStore policies;

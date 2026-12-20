@@ -23,8 +23,6 @@ import java.util.Optional;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 /**
  * The upload over an open SFTP channel (stage 3 design 4.2 steps 1 to 3; the replacement is {@link AtomicReplacer}'s). The order is what makes the result honest:
@@ -43,7 +41,6 @@ import org.springframework.stereotype.Component;
  * {@code NotDispatched} when that is confirmed, and as {@code Unconfirmed(CleanupUnconfirmed)} when it is not. A lost connection after the temporary file was created is
  * {@code Unconfirmed(TransportLost)} and the session is discarded: nothing is sent again.
  */
-@Component
 public class SftpUploader {
 
     private static final Logger LOG = LoggerFactory.getLogger(SftpUploader.class);
@@ -78,7 +75,6 @@ public class SftpUploader {
      * @param spaceProbe tells a full disk from a plain failure
      * @param sudoChannels opens an elevated cleanup channel when the upload itself ran with sudo
      */
-    @Autowired
     public SftpUploader(RemotePathChecker checker, AtomicReplacer replacer, SftpFailureClassifier classifier, SftpChannels channels, SpaceProbe spaceProbe,
                         SudoSftpChannels sudoChannels) {
         this.checker = Objects.requireNonNull(checker, "checker");

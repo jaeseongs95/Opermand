@@ -42,7 +42,7 @@ public record DesktopRuntimeSettings(
             || stopGrace.isNegative() || stopGrace.isZero()) {
             throw new IllegalArgumentException("All desktop durations must be positive");
         }
-        if (maxSessions < 1 || maxPerOwner < 1 || maxPerOwner > maxSessions) {
+        if (maxPerOwner < 1 || maxPerOwner > maxSessions) {
             throw new IllegalArgumentException("Invalid desktop session capacity bounds");
         }
         if (maxPixels < 1 || maxPixels > DesktopGeometry.MAX_PIXELS) {

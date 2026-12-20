@@ -10,7 +10,6 @@ import java.util.Objects;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -30,7 +29,6 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
  * and emergency immediate revocation ({@code force-retire} -> {@code RETIRED} with instant cache eviction).
  * Strictly separates file I/O from DB transactions ({@code A-TX-NO-FILE-IO}) and cleans up unused key files on DB failures or races.
  */
-@Service
 public final class OAuthKeyAdminService {
 
     private static final Logger LOG = LoggerFactory.getLogger(OAuthKeyAdminService.class);

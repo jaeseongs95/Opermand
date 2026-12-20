@@ -29,8 +29,6 @@ import javax.crypto.spec.GCMParameterSpec;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
@@ -47,7 +45,6 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  * Uses {@link AttachmentKeyring} for key management and {@link PrivateStorages} for strict owner-only permissions
  * and symlink refusal without storing secrets in database columns.
  */
-@Repository
 public class FileTargetSecretStore implements TargetSecretStore {
 
     private static final Logger LOG = LoggerFactory.getLogger(FileTargetSecretStore.class);
@@ -73,7 +70,6 @@ public class FileTargetSecretStore implements TargetSecretStore {
     private final PrivateFileVault vault;
     private final SecureRandom random;
 
-    @Autowired
     public FileTargetSecretStore(
         StorageRoots roots,
         AttachmentKeyring keyring,
@@ -279,7 +275,9 @@ public class FileTargetSecretStore implements TargetSecretStore {
             try (FileChannel ch = storages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
                 ByteBuffer buf = ByteBuffer.wrap(envelope);
                 while (buf.hasRemaining()) {
-                    ch.write(buf);
+                    if (ch.write(buf) <= 0) {
+                        throw new IOException("File channel write made no progress");
+                    }
                 }
                 ch.force(true);
             }

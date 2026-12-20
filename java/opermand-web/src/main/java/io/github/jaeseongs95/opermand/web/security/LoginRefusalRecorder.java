@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.web.security;
 import java.time.Clock;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog;
@@ -13,7 +12,6 @@ import io.github.jaeseongs95.opermand.domain.device.DeviceTokenId;
  * Records aggregated login and revoked-device-token refusals into {@link RefusalStreakLog} ({@code audit_refusal_streak})
  * without polluting {@code audit_record} on unauthenticated requests (stage 4 design B-4a, B-12, U-2).
  */
-@Component
 public class LoginRefusalRecorder {
 
     private static final int MAX_SUBJECT_CHARS = 255;

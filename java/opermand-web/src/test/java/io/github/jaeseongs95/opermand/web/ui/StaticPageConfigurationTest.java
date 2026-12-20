@@ -55,6 +55,7 @@ import io.github.jaeseongs95.opermand.web.release.PortalReleaseChecker;
 import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
+import io.github.jaeseongs95.opermand.web.security.AdminSecurityBeansConfiguration;
 import io.github.jaeseongs95.opermand.web.security.AdminSecurityConfiguration;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
@@ -336,18 +337,16 @@ class StaticPageConfigurationTest {
     })
     @Import({
         WebUiAndReleaseConfiguration.class,
+        AdminSecurityBeansConfiguration.class,
         AdminSecurityConfiguration.class,
         AdminRouteMatchers.class,
         AdminRequestPolicy.class,
         SecurityRefusal.class,
-        BrowserSessionAdapter.class,
         PreAuthSessionGuard.class,
         LoginThrottle.class,
         LoginRefusalRecorder.class,
         OwnerSubjectPolicy.class,
         BearerTokenAuthenticationProvider.class,
-        TokenAdminAuthMethod.class,
-        OidcAdminAuthMethod.class,
         SessionProbeController.class
     })
     static class SecuredUiTestConfig {

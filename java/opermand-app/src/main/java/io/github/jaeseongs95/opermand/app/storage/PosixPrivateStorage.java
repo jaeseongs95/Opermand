@@ -21,17 +21,12 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.annotation.Order;
-import org.springframework.stereotype.Component;
 
 /**
  * {@link PrivateStorage} for a file store with the {@code posix} view: a folder that this rule creates is {@code rwx------} (its missing parents too, each one is created with
  * the attribute), a file {@code rw-------}. The process umask can only narrow these modes. Right after creating a folder or file, the rule reads back its permissions and
  * removes what this call created if group/others have any access. Existing paths are neither read nor changed (decision).
  */
-@Component
-@Order(1)
 public final class PosixPrivateStorage implements PrivateStorage {
 
     private static final String POSIX_VIEW = "posix";
@@ -62,7 +57,6 @@ public final class PosixPrivateStorage implements PrivateStorage {
     private final UidReader processUidReader;
 
     /** The rule of the product: the permissions are what the file store reports. */
-    @Autowired
     public PosixPrivateStorage() {
         this(
             path -> Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS),

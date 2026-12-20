@@ -22,7 +22,6 @@ import io.github.jaeseongs95.opermand.ssh.session.ConnectFailure;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import org.springframework.stereotype.Component;
 
 /**
  * Builds the {@link ExecutionOutcome} of an execution (stage 3 design 3.2, the table of the phases P0 to P12), so the table stays in one place and the supervisor only
@@ -34,7 +33,6 @@ import org.springframework.stereotype.Component;
  * {@link ExecutionReason#CHANNEL_OPEN_FAILED}, the reason of a command that never started because no channel could be used; the failure's stage and code
  * ({@code SSH_CONNECT}/{@code SSH_CONNECT_FAILED}, {@code SSH_EXECUTION}/{@code SSH_EXECUTION_FAILED}) tell them apart (decision for the main to confirm).
  */
-@Component
 public final class ExecOutcomes {
 
     /** What the supervisor knows when a dispatched execution ends. */
@@ -106,9 +104,9 @@ public final class ExecOutcomes {
         if (facts.captureFailed()) {
             failure = new ExecutionFailure.Classified(ExecutionStage.OUTPUT_CAPTURE, ExecutionErrorCode.OUTPUT_CAPTURE_FAILED, exited ? RemoteOutcome.COMPLETED : RemoteOutcome.UNKNOWN);
         }
-        boolean cleanExit = facts.exit() instanceof ExitStatus.Exited status && status.code() == 0;
+        boolean cleanExit = facts.exit() instanceof ExitStatus.Exited(int code) && code == 0;
         ResultFlag flag = cleanExit && reason == ExecutionReason.EXIT && !facts.captureFailed() ? ResultFlag.OK : ResultFlag.FAILED;
-        CompletionEvidence evidence = facts.exit() instanceof ExitStatus.Exited status ? new CompletionEvidence.CommandExited(status.code()) : new CompletionEvidence.NoEvidence();
+        CompletionEvidence evidence = facts.exit() instanceof ExitStatus.Exited(int code) ? new CompletionEvidence.CommandExited(code) : new CompletionEvidence.NoEvidence();
         List<String> texts = new ArrayList<>();
         texts.add(describe(reason, exited, stopped));
         if (facts.processTreeCleanupConfirmed() && !exited) {

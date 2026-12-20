@@ -67,7 +67,7 @@ record OperandRules(int max, List<String> first, Predicate<String> each, Functio
                 return GrammarMatch.rejectedAt(operand);
             }
         }
-        int limit = max >= 0 ? max : 0;
+        int limit = Math.max(max, 0);
         if (operands.size() > limit) {
             return GrammarMatch.rejectedAt(operands.get(limit));
         }

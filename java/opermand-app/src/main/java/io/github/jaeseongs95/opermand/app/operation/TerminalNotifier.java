@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.app.operation;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 
@@ -13,7 +12,6 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
  * listener settles undone. {@code SettlementRecovery} finds those leftovers in the stored state (a pinned artifact, a submitted action of a staged file, whose operation is in a
  * final state) at the start and every minute, and tells the listeners again through this class, so a listener has to be idempotent.
  */
-@Component
 public class TerminalNotifier {
 
     private static final Logger LOG = LoggerFactory.getLogger(TerminalNotifier.class);

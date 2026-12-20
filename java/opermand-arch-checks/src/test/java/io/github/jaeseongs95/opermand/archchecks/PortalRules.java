@@ -4,7 +4,6 @@ import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaCall;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaCodeUnit;
-import com.tngtech.archunit.core.domain.JavaFieldAccess;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.domain.JavaParameter;
@@ -27,6 +26,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
+import java.util.stream.Stream;
 
 /**
  * The bytecode rules. Each rule names the section of "Java·Spring 개발원칙" it enforces (Principles X.Y) and the case id
@@ -136,7 +136,7 @@ final class PortalRules {
                 .should().callCodeUnitWhere(call("reads the wall clock without a Clock", c -> {
                     String owner = c.getTargetOwner().getName(), name = c.getTarget().getName();
                     List<JavaClass> parameters = c.getTarget().getRawParameterTypes();
-                    boolean clockParameter = parameters.size() == 1 && "java.time.Clock".equals(parameters.get(0).getName());
+                    boolean clockParameter = parameters.size() == 1 && "java.time.Clock".equals(parameters.getFirst().getName());
                     return NOW_OWNERS.contains(owner) && "now".equals(name) && !clockParameter
                         || "java.time.ZoneId".equals(owner) && "systemDefault".equals(name)
                         || "java.time.Clock".equals(owner) && "systemDefaultZone".equals(name)
@@ -152,7 +152,7 @@ final class PortalRules {
     static List<ArchRule> os() {
         return List.of(
             ArchRuleDefinition.noClasses()
-                .should().accessFieldWhere(DescribedPredicate.<JavaFieldAccess>describe("access a java.io.File separator field",
+                .should().accessFieldWhere(DescribedPredicate.describe("access a java.io.File separator field",
                     a -> "java.io.File".equals(a.getTarget().getOwner().getName()) && FILE_SEPARATOR_FIELDS.contains(a.getTarget().getName())))
                 .as("A-OS: no class reads File.separator or File.pathSeparator (Principles 1.1, 1.2)"),
             ArchRuleDefinition.noClasses()
@@ -291,10 +291,10 @@ final class PortalRules {
                     c -> targetOs.equals(c.getTargetOwner().getName()) && OS_BRANCH_METHODS.contains(c.getTarget().getName())))
                 .as("A-SSH-NO-PLATFORM-BRANCH: no class of opermand-ssh calls ordinal, values, valueOf, equals or compareTo on TargetOs (pattern 8.12)"),
             ArchRuleDefinition.noClasses().that().resideInAPackage(ssh)
-                .should().accessFieldWhere(DescribedPredicate.<JavaFieldAccess>describe("read the switch map of the target OS", a -> switchMap.equals(a.getTarget().getName())))
+                .should().accessFieldWhere(DescribedPredicate.describe("read the switch map of the target OS", a -> switchMap.equals(a.getTarget().getName())))
                 .as("A-SSH-NO-PLATFORM-BRANCH: no class of opermand-ssh switches on TargetOs (pattern 8.12)"),
             ArchRuleDefinition.noClasses().that().resideInAPackage(ssh).and().areNotAssignableTo(targetPlatform).and().areNotAssignableTo(commandLineGrammar)
-                .should().accessFieldWhere(DescribedPredicate.<JavaFieldAccess>describe("read a TargetOs constant",
+                .should().accessFieldWhere(DescribedPredicate.describe("read a TargetOs constant",
                     a -> targetOs.equals(a.getTarget().getOwner().getName())))
                 .as("A-SSH-NO-PLATFORM-BRANCH: only a TargetPlatform or CommandLineGrammar implementation of opermand-ssh reads a TargetOs constant (pattern 8.12)"));
     }
@@ -367,14 +367,14 @@ final class PortalRules {
         return rules;
     }
 
-    /** A-DOMAIN, Principles 3.2: the domain module uses only the JDK, Jackson annotations, Spring stereotypes (@Component), and itself. */
+    /** A-DOMAIN, Principles 3.2: the domain module uses only the JDK, Jackson annotations, and itself. */
     static List<ArchRule> domain(ModuleTable table) {
         String domain = table.packageOf("domain");
         return List.of(ArchRuleDefinition.classes().that().resideInAPackage(domain + "..")
             .should().onlyDependOnClassesThat().resideInAnyPackage(
-                "java..", "javax..", "com.fasterxml.jackson.annotation..", "org.springframework.stereotype..", domain + "..")
+                "java..", "javax..", "com.fasterxml.jackson.annotation..", domain + "..")
             .allowEmptyShould(true)
-            .as("A-DOMAIN: the domain module depends on the JDK, Jackson annotations, Spring stereotypes and itself only (Principles 3.2)"));
+            .as("A-DOMAIN: the domain module depends on the JDK, Jackson annotations and itself only (Principles 3.2)"));
     }
 
     /**
@@ -400,7 +400,7 @@ final class PortalRules {
                 }
                 List<JavaClass> parameters = c.getTarget().getRawParameterTypes();
                 return "intern".equals(c.getTarget().getName())
-                    || "<init>".equals(c.getTarget().getName()) && parameters.size() == 1 && "java.lang.String".equals(parameters.get(0).getName());
+                    || "<init>".equals(c.getTarget().getName()) && parameters.size() == 1 && "java.lang.String".equals(parameters.getFirst().getName());
             }))
             .as("A-STRING: no new String(String) and no String.intern (Principles 3.3)"));
     }
@@ -587,7 +587,7 @@ final class PortalRules {
                 List<JavaClass> parameters = c.getTarget().getRawParameterTypes();
                 boolean namesCharset = parameters.stream().anyMatch(type -> CHARSET_PARAMETER_TYPES.contains(type.getName()));
                 return "java.lang.String".equals(owner) && "getBytes".equals(name) && parameters.isEmpty()
-                    || "java.lang.String".equals(owner) && "<init>".equals(name) && !parameters.isEmpty() && parameters.get(0).isEquivalentTo(byte[].class) && !namesCharset
+                    || "java.lang.String".equals(owner) && "<init>".equals(name) && !parameters.isEmpty() && parameters.getFirst().isEquivalentTo(byte[].class) && !namesCharset
                     || Set.of("java.io.InputStreamReader", "java.io.OutputStreamWriter").contains(owner) && "<init>".equals(name) && !namesCharset;
             }))
             .as("A-CHARSET: no String.getBytes(), new String(byte[]...), new InputStreamReader or new OutputStreamWriter without a Charset (anti-patterns Z2)"));
@@ -628,7 +628,7 @@ final class PortalRules {
             .filter(module -> !"app".equals(module))
             .map(module -> table.packageOf(module) + "..")
             .toList();
-        List<String> noTxTypePackages = List.of("domain", "store", "ssh", "desktop", "web", "client").stream()
+        List<String> noTxTypePackages = Stream.of("domain", "store", "ssh", "desktop", "web", "client")
             .filter(module -> table.mayUse().containsKey(module))
             .map(module -> table.packageOf(module) + "..")
             .toList();
@@ -684,7 +684,7 @@ final class PortalRules {
             "org.springframework.transaction.support.TransactionOperations",
             "org.springframework.transaction.support.TransactionTemplate");
         rules.add(ArchRuleDefinition.classes()
-            .should(new ArchCondition<JavaClass>("not perform direct file I/O inside a programmatic transaction callback") {
+            .should(new ArchCondition<>("not perform direct file I/O inside a programmatic transaction callback") {
                 @Override
                 public void check(JavaClass javaClass, ConditionEvents events) {
                     for (JavaMethod method : javaClass.getMethods()) {
@@ -798,6 +798,90 @@ final class PortalRules {
                 .should().dependOnClassesThat().resideInAPackage(mcpPkg)
                 .allowEmptyShould(true)
                 .as("A-WEB-PORT-ISOLATION: no class in web.admin depends on web.mcp"));
+    }
+
+    /**
+     * A-EXPLICIT-WIRING: domain, app, ssh, desktop, and migrate never use Spring stereotypes, {@code @Autowired}, or
+     * {@code @ComponentScan}; store never uses them on concrete classes (keeping Spring Data JDBC repository interfaces).
+     */
+    static List<ArchRule> explicitWiring(ModuleTable table) {
+        String[] pureModules = {
+            table.packageOf("domain") + "..",
+            table.packageOf("app") + "..",
+            table.packageOf("ssh") + "..",
+            table.packageOf("desktop") + "..",
+            table.packageOf("migrate") + ".."
+        };
+        String storePkg = table.packageOf("store") + "..";
+        String[] forbiddenClassAnnotations = {
+            "org.springframework.stereotype.Component",
+            "org.springframework.stereotype.Service",
+            "org.springframework.stereotype.Repository",
+            "org.springframework.context.annotation.ComponentScan",
+            "org.springframework.context.annotation.ComponentScans"
+        };
+        String autowired = "org.springframework.beans.factory.annotation.Autowired";
+        List<ArchRule> rules = new ArrayList<>();
+        for (String ann : forbiddenClassAnnotations) {
+            rules.add(ArchRuleDefinition.noClasses()
+                .that().resideInAnyPackage(pureModules)
+                .should().beAnnotatedWith(ann)
+                .allowEmptyShould(true)
+                .as("A-EXPLICIT-WIRING: no @" + ann.substring(ann.lastIndexOf('.') + 1) + " in domain/app/ssh/desktop/migrate"));
+            rules.add(ArchRuleDefinition.noClasses()
+                .that().resideInAPackage(storePkg).and().areNotInterfaces()
+                .should().beAnnotatedWith(ann)
+                .allowEmptyShould(true)
+                .as("A-EXPLICIT-WIRING: no @" + ann.substring(ann.lastIndexOf('.') + 1) + " on concrete classes in store"));
+        }
+        rules.add(ArchRuleDefinition.noConstructors()
+            .that().areDeclaredInClassesThat().resideInAnyPackage(pureModules)
+            .should().beAnnotatedWith(autowired)
+            .allowEmptyShould(true)
+            .as("A-EXPLICIT-WIRING: no @Autowired constructors in domain/app/ssh/desktop/migrate"));
+        rules.add(ArchRuleDefinition.noConstructors()
+            .that().areDeclaredInClassesThat().resideInAPackage(storePkg)
+            .should().beAnnotatedWith(autowired)
+            .allowEmptyShould(true)
+            .as("A-EXPLICIT-WIRING: no @Autowired constructors in store"));
+        rules.add(ArchRuleDefinition.noFields()
+            .that().areDeclaredInClassesThat().resideInAnyPackage(pureModules)
+            .should().beAnnotatedWith(autowired)
+            .allowEmptyShould(true)
+            .as("A-EXPLICIT-WIRING: no @Autowired fields in domain/app/ssh/desktop/migrate"));
+        rules.add(ArchRuleDefinition.noFields()
+            .that().areDeclaredInClassesThat().resideInAPackage(storePkg)
+            .should().beAnnotatedWith(autowired)
+            .allowEmptyShould(true)
+            .as("A-EXPLICIT-WIRING: no @Autowired fields in store"));
+        rules.add(ArchRuleDefinition.noMethods()
+            .that().areDeclaredInClassesThat().resideInAnyPackage(pureModules)
+            .should().beAnnotatedWith(autowired)
+            .allowEmptyShould(true)
+            .as("A-EXPLICIT-WIRING: no @Autowired methods in domain/app/ssh/desktop/migrate"));
+        rules.add(ArchRuleDefinition.noMethods()
+            .that().areDeclaredInClassesThat().resideInAPackage(storePkg)
+            .should().beAnnotatedWith(autowired)
+            .allowEmptyShould(true)
+            .as("A-EXPLICIT-WIRING: no @Autowired methods in store"));
+        return rules;
+    }
+
+    /**
+     * A-WEB-NO-STORE: web child configurations ({@code McpWebConfiguration}, {@code AdminWebConfiguration}) must never
+     * import or depend on {@code opermand-store} configurations or adapters.
+     */
+    static List<ArchRule> noStoreInWebChildContexts(ModuleTable table) {
+        String serverPkg = table.packageOf("server");
+        String storePkg = table.packageOf("store") + "..";
+        return List.of(
+            ArchRuleDefinition.noClasses()
+                .that().haveSimpleName("McpWebConfiguration")
+                .or().haveSimpleName("AdminWebConfiguration")
+                .and().resideInAPackage(serverPkg + "..")
+                .should().dependOnClassesThat().resideInAPackage(storePkg)
+                .allowEmptyShould(true)
+                .as("A-WEB-NO-STORE: McpWebConfiguration and AdminWebConfiguration never depend on opermand-store"));
     }
 
     private static DescribedPredicate<JavaCall<?>> call(String description, Predicate<JavaCall<?>> predicate) {

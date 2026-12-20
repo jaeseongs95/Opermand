@@ -831,11 +831,92 @@ class McpSecurityConfigurationTest {
             charsetReq.setContent("{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
             MockFilterChain charsetChain = new MockFilterChain();
             bodyLimitFilter.doFilter(charsetReq, new MockHttpServletResponse(), charsetChain);
-            assertThat(((HttpServletRequest) charsetChain.getRequest()).getReader().readLine()).isEqualTo("{\"ok\":true}");
+            assertThat(charsetChain.getRequest().getReader().readLine()).isEqualTo("{\"ok\":true}");
         }
 
         assertThatThrownBy(() -> new McpSecurityConfiguration.McpRequestBodyLimitFilter(0L))
             .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    @DisplayName("OAuthEndpointCsrfFilter rejects Sec-Fetch-Site cross-site without Origin, extractHostOnly rejects control chars before trim, and malformed OAuth query params return RFC 6749 invalid_request")
+    void oauthCsrfHostControlAndMalformedQueryDefenses() throws Exception {
+        WebSecuritySettings settings = new WebSecuritySettings(
+            AdminAuthMode.TOKEN,
+            SecretValue.of(MCP_TOKEN),
+            SecretValue.of(ADMIN_TOKEN),
+            ADMIN_ORIGIN,
+            "", "", null, "", null, "", "", false
+        );
+        io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings enabledOAuth =
+            new io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings(
+                true,
+                false,
+                "https://mcp.opermand.test",
+                "https://admin.opermand.test",
+                "https://mcp.opermand.test",
+                null
+            );
+        ObjectProvider<io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings> oauthProvider = new ObjectProvider<>() {
+            @Override
+            public io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings getIfAvailable(
+                java.util.function.Supplier<io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings> defaultSupplier
+            ) {
+                return enabledOAuth;
+            }
+        };
+        ObjectProvider<io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings.RuntimePolicyHolder> policyProvider = new ObjectProvider<>() {
+            @Override
+            public io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings.RuntimePolicyHolder getIfAvailable() {
+                return null;
+            }
+        };
+        List<Filter> oauthFilters = new McpSecurityConfiguration()
+            .oauthEndpointsSecurityFilterChain(settings, oauthProvider, policyProvider)
+            .getFilters();
+        Filter hostFilter = oauthFilters.get(0);
+        Filter csrfFilter = oauthFilters.get(1);
+        Filter bodyFilter = oauthFilters.get(2);
+
+        // 1. OAuthEndpointCsrfFilter rejects Sec-Fetch-Site: cross-site even when Origin is absent
+        MockHttpServletRequest crossSitePost = new MockHttpServletRequest("POST", "/oauth/token");
+        crossSitePost.setServletPath("/oauth/token");
+        crossSitePost.addHeader("Sec-Fetch-Site", "cross-site");
+        MockHttpServletResponse crossSiteResp = new MockHttpServletResponse();
+        MockFilterChain crossSiteChain = new MockFilterChain();
+        csrfFilter.doFilter(crossSitePost, crossSiteResp, crossSiteChain);
+        assertThat(crossSiteChain.getRequest()).isNull();
+        assertThat(crossSiteResp.getStatus()).isEqualTo(403);
+        assertThat(crossSiteResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+
+        // 2. extractHostOnly rejects leading/trailing control characters before trim()
+        for (String ctrlHost : List.of("\nlocalhost", "localhost\r", "\t127.0.0.1", "\u202Elocalhost")) {
+            MockHttpServletRequest ctrlHostReq = new MockHttpServletRequest("POST", "/oauth/token");
+            ctrlHostReq.setServletPath("/oauth/token");
+            ctrlHostReq.addHeader(HttpHeaders.HOST, ctrlHost);
+            MockHttpServletResponse ctrlHostResp = new MockHttpServletResponse();
+            MockFilterChain ctrlHostChain = new MockFilterChain();
+            hostFilter.doFilter(ctrlHostReq, ctrlHostResp, ctrlHostChain);
+            assertThat(ctrlHostChain.getRequest()).isNull();
+            assertThat(ctrlHostResp.getStatus()).as("host=%s", ctrlHost).isEqualTo(403);
+            assertThat(ctrlHostResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+        }
+
+        // 3. Malformed percent-encoding in OAuth query string returns RFC 6749 400 invalid_request on both POST and GET
+        for (String method : List.of("POST", "GET")) {
+            MockHttpServletRequest badQueryReq = new MockHttpServletRequest(method, "/oauth/token");
+            badQueryReq.setServletPath("/oauth/token");
+            badQueryReq.setQueryString("grant_type=bad%GG");
+            MockHttpServletResponse badQueryResp = new MockHttpServletResponse();
+            MockFilterChain badQueryChain = new MockFilterChain();
+            bodyFilter.doFilter(badQueryReq, badQueryResp, badQueryChain);
+            assertThat(badQueryChain.getRequest()).isNull();
+            assertThat(badQueryResp.getStatus()).isEqualTo(400);
+            assertThat(badQueryResp.getContentType()).startsWith("application/json");
+            assertThat(badQueryResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+            assertThat(badQueryResp.getHeader(HttpHeaders.PRAGMA)).isEqualTo("no-cache");
+            assertThat(badQueryResp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
+        }
     }
 
     private static HttpServletRequest streamingPostRequest(

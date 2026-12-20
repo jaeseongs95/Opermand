@@ -42,11 +42,11 @@ public record PosixRemotePath(String value) implements RemotePath {
     @Override
     public boolean isWithin(RemotePath root) {
         Objects.requireNonNull(root, "root");
-        if (!(root instanceof PosixRemotePath posixRoot)) {
+        if (!(root instanceof PosixRemotePath(String rootValue))) {
             return false;
         }
         List<String> own = parts(value);
-        List<String> prefix = parts(posixRoot.value);
+        List<String> prefix = parts(rootValue);
         return !prefix.isEmpty() && own.size() >= prefix.size() && own.subList(0, prefix.size()).equals(prefix);
     }
 
@@ -56,8 +56,7 @@ public record PosixRemotePath(String value) implements RemotePath {
         while (end > 0 && value.charAt(end - 1) == '/') {
             end--;
         }
-        int slash = value.lastIndexOf('/', end - 1);
-        int directoryEnd = slash;
+        int directoryEnd = value.lastIndexOf('/', end - 1);
         while (directoryEnd > 0 && value.charAt(directoryEnd - 1) == '/') {
             directoryEnd--;
         }

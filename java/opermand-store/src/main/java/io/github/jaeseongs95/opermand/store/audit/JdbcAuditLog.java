@@ -7,7 +7,6 @@ import java.util.Objects;
 
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
 import io.github.jaeseongs95.opermand.app.audit.AuditFailedException;
@@ -19,7 +18,6 @@ import io.github.jaeseongs95.opermand.store.UtcTimestamps;
  * Declares no transactions (Principles 4.4): joins an active service transaction when present, or auto-commits otherwise.
  * Contains only {@code INSERT}; update and delete SQL against {@code audit_record} are forbidden by ArchUnit.
  */
-@Repository
 public class JdbcAuditLog implements AuditLog {
 
     private static final int ID_BYTES = 24;

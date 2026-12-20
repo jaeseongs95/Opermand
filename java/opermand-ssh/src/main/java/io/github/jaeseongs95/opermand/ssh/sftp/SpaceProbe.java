@@ -8,7 +8,6 @@ import org.apache.sshd.sftp.client.extensions.openssh.OpenSSHStatPathExtension;
 import org.apache.sshd.sftp.common.extensions.openssh.StatVfsExtensionParser;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 /**
  * Tells whether the file system of a directory has no space left, with {@code statvfs@openssh.com}. OpenSSH's {@code sftp-server} speaks SFTP version 3, which has no
@@ -22,7 +21,6 @@ import org.springframework.stereotype.Component;
  * free and the available blocks; a quota of the account is not part of that answer, so a full quota is not recognized and keeps the plain status). Checked against the
  * {@code latestw_all} branch of github.com/PowerShell/openssh-portable on 2026-11-21 and by {@code RealSftpTest} on a Windows server.
  */
-@Component
 public class SpaceProbe {
 
     private static final Logger LOG = LoggerFactory.getLogger(SpaceProbe.class);

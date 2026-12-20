@@ -14,7 +14,6 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -45,42 +44,31 @@ public final class ImportRunner implements ApplicationRunner {
     private final HistoryWriter writer;
     private final PlatformTransactionManager transactions;
     private final StorageRoots roots;
-    private final AttachmentWalker walker;
 
     @FunctionalInterface
     interface AttachmentWalker {
         void walk(Path root, FileVisitor<? super Path> visitor) throws IOException;
     }
 
-    @Autowired
     public ImportRunner(MigrationInput input, TargetSchema schema, ExistingHistory existing, HistoryWriter writer, PlatformTransactionManager transactions, StorageRoots roots) {
-        this(input, schema, existing, writer, transactions, roots, Files::walkFileTree);
-    }
-
-    ImportRunner(
-        MigrationInput input,
-        TargetSchema schema,
-        ExistingHistory existing,
-        HistoryWriter writer,
-        PlatformTransactionManager transactions,
-        StorageRoots roots,
-        AttachmentWalker walker
-    ) {
         this.input = input;
         this.schema = schema;
         this.existing = existing;
         this.writer = writer;
         this.transactions = transactions;
         this.roots = roots;
-        this.walker = walker;
     }
 
     @Override
     public void run(ApplicationArguments arguments) {
+        runWithWalker(arguments, Files::walkFileTree);
+    }
+
+    void runWithWalker(ApplicationArguments arguments, AttachmentWalker walker) {
         MigrationReport report = input.report();
         Set<Path> attachmentsBefore;
         try {
-            attachmentsBefore = snapshotAttachmentFiles();
+            attachmentsBefore = snapshotAttachmentFiles(walker);
         } catch (RuntimeException e) {
             report.error("the migration could not inspect existing attachments safely: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             return;
@@ -98,7 +86,7 @@ public final class ImportRunner implements ApplicationRunner {
             });
             report.imported(tally.written, tally.unknown);
         } catch (RuntimeException e) {
-            cleanupNewAttachments(attachmentsBefore);
+            cleanupNewAttachments(attachmentsBefore, walker);
             report.error("the migration failed and every write of this run was rolled back: " + e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
@@ -124,7 +112,7 @@ public final class ImportRunner implements ApplicationRunner {
         }
     }
 
-    private Set<Path> snapshotAttachmentFiles() {
+    private Set<Path> snapshotAttachmentFiles(AttachmentWalker walker) {
         Path attachments = roots.attachments();
         Set<Path> files = new HashSet<>();
         try {
@@ -161,7 +149,7 @@ public final class ImportRunner implements ApplicationRunner {
         return files;
     }
 
-    private void cleanupNewAttachments(Set<Path> before) {
+    private void cleanupNewAttachments(Set<Path> before, AttachmentWalker walker) {
         Path attachments = roots.attachments();
         try {
             Path safeAttachments = io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.validateNoLinkOrReparseInChain(attachments);

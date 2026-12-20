@@ -9,9 +9,6 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -44,7 +41,6 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
  * ended it. An operation that is {@code UNKNOWN} is not final and keeps its artifact: the owner may need the bytes to compare with the target. A maintenance reservation, or a
  * guard of the file stores that fails, holds the sweep back like it holds the reaper back, because settling a move deletes bytes.
  */
-@Component
 public class SettlementRecovery {
 
     private static final Logger LOG = LoggerFactory.getLogger(SettlementRecovery.class);
@@ -59,7 +55,6 @@ public class SettlementRecovery {
     private final Clock clock;
     private final TransactionOperations readTx;
 
-    @Autowired
     public SettlementRecovery(StagedFileService staged, ArtifactRegistry registry, OperationJournal journal, TerminalNotifier terminal, ReapGate gate, Clock clock,
                               PlatformTransactionManager transactionManager) {
         this(staged, registry, journal, terminal, gate, clock, readOnly(transactionManager));
@@ -98,7 +93,6 @@ public class SettlementRecovery {
     }
 
     /** One minute after the start and one minute after each sweep. */
-    @Scheduled(initialDelay = 90_000L, fixedDelay = 60_000L)
     public void sweepOnSchedule() {
         sweep(clock.instant().minus(SETTLE_GRACE));
     }

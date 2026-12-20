@@ -14,7 +14,6 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledFuture;
 
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.event.TransactionPhase;
 import org.springframework.transaction.event.TransactionalEventListener;
 
@@ -32,7 +31,6 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
  * is bounded by the observer capacity ({@code OPERATION_OBSERVER_CAPACITY}), and a multi-operation batch wait
  * ({@link #awaitAny(Map, Duration, CancelToken)}) consumes a single observer slot.
  */
-@Component
 public class ChangeWaiters {
 
     private final TaskScheduler scheduler;
@@ -42,7 +40,6 @@ public class ChangeWaiters {
     private final Map<OperationId, Set<Waiter>> byOperation = new HashMap<>();
     private int waiting;
 
-    @org.springframework.beans.factory.annotation.Autowired
     public ChangeWaiters(TaskScheduler scheduler, ConcurrencyLimitsSource limitsSource, Clock clock) {
         this.scheduler = Objects.requireNonNull(scheduler, "scheduler");
         this.limitsSource = Objects.requireNonNull(limitsSource, "limitsSource");

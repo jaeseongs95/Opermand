@@ -421,9 +421,15 @@ class ServerCoreCoverageTest {
         Environment plainEnv = (Environment) java.lang.reflect.Proxy.newProxyInstance(
             Environment.class.getClassLoader(),
             new Class<?>[] {Environment.class},
-            (proxy, method, args) -> "getProperty".equals(method.getName()) && args != null && args.length == 1
-                ? plainProps.get(args[0])
-                : null
+            (proxy, method, args) -> switch (method.getName()) {
+                case "getProperty" -> args != null && args.length == 1 && args[0] instanceof String key
+                    ? plainProps.get(key)
+                    : null;
+                case "equals" -> args != null && args.length == 1 && proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "toString" -> "PlainTestEnvironment";
+                default -> null;
+            }
         );
         assertThat(PortalServerApplication.resolveFailureDataDir(new String[0], plainEnv))
             .isEqualTo(fallbackDataDir);

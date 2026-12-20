@@ -6,8 +6,6 @@ import java.util.Objects;
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
@@ -49,7 +47,6 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
  * ({@code targets}, {@code submit}, {@code observe}, {@code cancel}, {@code files},
  * {@code artifact-*}, {@code desktop-*}).
  */
-@Component
 public class PublicToolDefinitions {
 
     private final McpToolCatalog catalog;
@@ -100,7 +97,6 @@ public class PublicToolDefinitions {
         );
     }
 
-    @Autowired
     public PublicToolDefinitions(
         McpToolCatalog catalog,
         McpEnvelopeFormatter formatter,

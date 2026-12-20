@@ -1,11 +1,18 @@
 package io.github.jaeseongs95.opermand.server.assembly;
 
-import org.springframework.context.annotation.ComponentScan;
+import java.time.Duration;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.annotation.SchedulingConfigurer;
+import org.springframework.scheduling.config.IntervalTask;
 
-import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
-import io.github.jaeseongs95.opermand.app.file.OperationUploadAdmission;
+import io.github.jaeseongs95.opermand.app.config.ExecutionAppConfiguration;
+import io.github.jaeseongs95.opermand.app.recovery.SettlementRecovery;
+import io.github.jaeseongs95.opermand.ssh.SshConfiguration;
 
 /**
  * Complete product assembly combining {@link CoreAssembly}, execution services, and the SSH adapter.
@@ -13,20 +20,21 @@ import io.github.jaeseongs95.opermand.app.file.OperationUploadAdmission;
  * {@link SettingsAssembly} in production or by test configurations.
  */
 @Configuration(proxyBeanMethods = false)
-@Import({CoreAssembly.class, OperationUploadAdmission.class, DirectTransferService.class})
-@ComponentScan(basePackages = {
-    "io.github.jaeseongs95.opermand.app.event",
-    "io.github.jaeseongs95.opermand.app.admission",
-    "io.github.jaeseongs95.opermand.app.operation",
-    "io.github.jaeseongs95.opermand.app.execution",
-    "io.github.jaeseongs95.opermand.app.recovery",
-    "io.github.jaeseongs95.opermand.app.target",
-    "io.github.jaeseongs95.opermand.ssh.session",
-    "io.github.jaeseongs95.opermand.ssh.exec",
-    "io.github.jaeseongs95.opermand.ssh.sftp",
-    "io.github.jaeseongs95.opermand.ssh.platform",
-    "io.github.jaeseongs95.opermand.ssh.profile",
-    "io.github.jaeseongs95.opermand.ssh.hostkey"
-})
+@Import({CoreAssembly.class, ExecutionAppConfiguration.class, SshConfiguration.class})
 public class PortalAssembly {
+
+    @Bean
+    public SchedulingConfigurer portalSchedulingConfigurer(
+        ObjectProvider<TaskScheduler> taskScheduler,
+        SettlementRecovery settlementRecovery
+    ) {
+        return registrar -> {
+            taskScheduler.ifAvailable(registrar::setTaskScheduler);
+            registrar.addFixedDelayTask(new IntervalTask(
+                settlementRecovery::sweepOnSchedule,
+                Duration.ofMillis(60_000L),
+                Duration.ofMillis(90_000L)
+            ));
+        };
+    }
 }

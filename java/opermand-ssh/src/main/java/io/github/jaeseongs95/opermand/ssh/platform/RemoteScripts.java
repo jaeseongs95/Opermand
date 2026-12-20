@@ -19,7 +19,6 @@ import java.util.zip.Deflater;
 import java.util.zip.GZIPOutputStream;
 
 import org.springframework.core.io.ClassPathResource;
-import org.springframework.stereotype.Component;
 
 /**
  * Holds the fixed sentences the portal sends to a target (PowerShell and Python text under {@code ssh/remote/} on the classpath) and fills their marks.
@@ -31,7 +30,6 @@ import org.springframework.stereotype.Component;
  * <p>All files are read when the object is made, so a missing or damaged file stops the start of the application and not the first command. The text is immutable
  * after that and the object can be shared by every thread.
  */
-@Component
 public final class RemoteScripts {
 
     private static final String DIRECTORY = "ssh/remote/";

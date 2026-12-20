@@ -15,7 +15,6 @@ import java.util.TreeSet;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import jakarta.validation.ConstraintViolation;
@@ -45,7 +44,6 @@ import tools.jackson.dataformat.toml.TomlMapper;
  * environment variables.
  * </ul>
  */
-@Component
 public final class TomlProfileLoader {
 
     private static final String VALIDATION_HEADER = "Config validation error:";

@@ -7,8 +7,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -27,7 +25,6 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
  * Use cases over {@link CommandPolicyStore}: reading, reviewing, and replacing the installation command policy
  * with optimistic revision locking and maintenance enforcement (Principles 4.4).
  */
-@Service
 public class CommandPolicyService {
 
     private final CommandPolicyStore store;
@@ -36,7 +33,6 @@ public class CommandPolicyService {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public CommandPolicyService(CommandPolicyStore store, MaintenanceStore maintenance, Digester digester, PlatformTransactionManager transactionManager) {
         this(store, maintenance, digester, readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }
@@ -101,7 +97,7 @@ public class CommandPolicyService {
             throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
         }
         String expectedToken = computeReviewToken(expectedRevision, next);
-        if (reviewToken == null || !expectedToken.equals(reviewToken)) {
+        if (!expectedToken.equals(reviewToken)) {
             throw new RequestRefusedException(RequestErrorCode.POLICY_REVISION_CONFLICT);
         }
         return Objects.requireNonNull(writeTx.execute(status -> {

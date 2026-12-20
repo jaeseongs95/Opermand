@@ -13,7 +13,6 @@ import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import java.io.IOException;
 import java.util.Objects;
 import org.apache.sshd.sftp.client.SftpClient;
-import org.springframework.stereotype.Component;
 
 /**
  * The checks of a path that come before any byte of a file is read or written (stage 3 design 4.3). There are two, and they ask different things.
@@ -31,7 +30,6 @@ import org.springframework.stereotype.Component;
  * downloads verify {@code fstat} on the open handle before reading a byte, and elevated {@code applyPermissions} verifies {@code fstat} before {@code fsetstat}. The
  * remaining protocol-level window is between ancestor {@code lstat} and the single {@code open}/{@code rename} call on a directory writable by an untrusted local account.
  */
-@Component
 public class RemotePathChecker {
 
     private final FilePathPolicy policy;

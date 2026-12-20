@@ -7,7 +7,6 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.output.FormatSpan;
 import io.github.jaeseongs95.opermand.app.output.OutputBinding;
@@ -28,7 +27,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
  * is the one place that knows both shapes. A row that does not fit the port types (a half-filled target, a completed stream without its columns) is corrupt data and
  * is reported as {@link IllegalStateException}, not as a business refusal.
  */
-@Component
 public class OutputMapper {
 
     /** A new {@code PENDING} row with no stream and the first version; the charge is the reserved size. */

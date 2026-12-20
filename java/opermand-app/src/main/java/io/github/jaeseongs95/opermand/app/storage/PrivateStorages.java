@@ -15,8 +15,6 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 /**
  * Picks the {@link PrivateStorage} rule that the file store of a path supports and applies it; the strategy beans are injected as a {@code List}, so a rule for another
@@ -25,7 +23,6 @@ import org.springframework.stereotype.Component;
  *
  * <p>Shared single implementation used by both {@code opermand-store} and {@code opermand-ssh}.
  */
-@Component
 public class PrivateStorages {
 
     private static final Set<String> UNPROTECTED_REMOVABLE_FS_TYPES = Set.of("fat", "fat16", "fat32", "vfat", "exfat", "msdos");
@@ -50,7 +47,6 @@ public class PrivateStorages {
     private final List<PrivateStorage> rules;
     private final FileStoreResolver storeResolver;
 
-    @Autowired
     public PrivateStorages(List<PrivateStorage> rules) {
         this(rules, Files::getFileStore);
     }

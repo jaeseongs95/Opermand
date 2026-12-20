@@ -15,6 +15,21 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseBackend;
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseService;
+import io.github.jaeseongs95.opermand.app.execution.SourcePlanRegistry;
+import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
+import io.github.jaeseongs95.opermand.app.file.StagedFileService;
+import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
+import io.github.jaeseongs95.opermand.app.operation.CurrentTargets;
+import io.github.jaeseongs95.opermand.app.operation.OperationIntake;
+import io.github.jaeseongs95.opermand.app.operation.OperationsService;
+import io.github.jaeseongs95.opermand.app.operation.OwnerReconciliation;
+import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
+import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.domain.id.OperationIdGenerator;
+import io.github.jaeseongs95.opermand.web.desktop.DesktopMcpPort;
 import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
@@ -30,14 +45,47 @@ import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
     ResultPresenter.class,
     OperationViewPresenter.class,
     UiTicketSigner.class,
-    CardResource.class,
     McpToolCatalog.class,
     McpEnvelopeFormatter.class,
     ArtifactChunkCodec.class,
-    PublicToolDefinitions.class,
     UiToolDefinitions.class
 })
 public class McpServerConfiguration {
+
+    @Bean
+    public CardResource cardResource(Digester digester) {
+        return new CardResource(digester);
+    }
+
+    @Bean
+    public PublicToolDefinitions publicToolDefinitions(
+        McpToolCatalog catalog,
+        McpEnvelopeFormatter formatter,
+        OperationViewPresenter presenter,
+        ArtifactChunkCodec chunkCodec,
+        JsonMapper jsonMapper,
+        ConfiguredTargets configuredTargets,
+        CurrentTargets currentTargets,
+        TargetPlatformRegistry platforms,
+        OperationIntake intake,
+        OperationsService operations,
+        OperationJournal journal,
+        OwnerReconciliation reconciliation,
+        SourcePlanRegistry sourcePlans,
+        StagedFileService stagedFiles,
+        DirectTransferService directTransfers,
+        DesktopLeaseService desktopLeases,
+        OperationIdGenerator operationIds,
+        Digester digester,
+        ObjectProvider<DesktopLeaseBackend> desktopBackendProvider,
+        ObjectProvider<DesktopMcpPort> desktopMcpPortProvider
+    ) {
+        return new PublicToolDefinitions(
+            catalog, formatter, presenter, chunkCodec, jsonMapper, configuredTargets, currentTargets,
+            platforms, intake, operations, journal, reconciliation, sourcePlans, stagedFiles,
+            directTransfers, desktopLeases, operationIds, digester, desktopBackendProvider, desktopMcpPortProvider
+        );
+    }
 
     @Bean
     public static BeanPostProcessor mcpServerPropertiesCustomizer(ObjectProvider<McpToolCatalog> catalogProvider) {

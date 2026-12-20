@@ -17,7 +17,6 @@ import java.util.stream.Stream;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentUnreadableException;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
@@ -33,7 +32,6 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  * <p>Files live at {@code <attachments>/<id[0..2]>/<id>} with zero path metadata in the database. Writes go to a temporary file in the same bucket created private to
  * the owner via {@link PrivateStorages}, are {@code force(true)}d, and are moved into place with {@code REPLACE_EXISTING} (never {@code ATOMIC_MOVE}).
  */
-@Component
 public class AttachmentFiles {
 
     private static final Logger LOG = LoggerFactory.getLogger(AttachmentFiles.class);

@@ -206,7 +206,7 @@ class RuleApprovalPolicyTest {
 
     /** The judge asks the target platform whether the deny list forbids the line; the tests ask the rule, which is what a Linux target does. */
     private DecisionReason decide(RuleLookup lookup, ApprovalSubject subject, boolean readOnly) {
-        boolean denied = lookup instanceof RuleLookup.Rule found && subject.deniedBy(found.rule());
+        boolean denied = lookup instanceof RuleLookup.Rule(TargetRule rule) && subject.deniedBy(rule);
         return policy.decideCommand(lookup, subject, denied, readOnly);
     }
 

@@ -6,8 +6,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.history.ExecutionTimelineStore;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionPhase;
@@ -20,7 +18,6 @@ import io.github.jaeseongs95.opermand.domain.id.OperationId;
  * Append-only {@link ExecutionTimelineStore} over {@code operation_execution_timeline} (V14), falling back to legacy V7 columns on
  * {@code operation_result} only when reading older rows. Inserts one row per reached phase without mutating {@code operation_result}.
  */
-@Repository
 public class JdbcExecutionTimelineStore implements ExecutionTimelineStore {
 
     private static final List<ExecutionPhase> STORED_PHASES = List.of(ExecutionPhase.CONNECTED, ExecutionPhase.REQUEST_SENT, ExecutionPhase.CLOSED);
@@ -28,7 +25,6 @@ public class JdbcExecutionTimelineStore implements ExecutionTimelineStore {
     private final OperationResultRowRepository results;
     private final OperationExecutionTimelineRowRepository timelines;
 
-    @Autowired
     public JdbcExecutionTimelineStore(OperationResultRowRepository results, OperationExecutionTimelineRowRepository timelines) {
         this.results = results;
         this.timelines = timelines;

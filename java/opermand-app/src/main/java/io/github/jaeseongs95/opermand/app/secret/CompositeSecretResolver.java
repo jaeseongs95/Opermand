@@ -5,7 +5,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
@@ -13,7 +12,6 @@ import io.github.jaeseongs95.opermand.domain.target.SecretReference;
 /**
  * Composite {@link SecretResolver} routing each {@link SecretReference} to the {@link SecretProvider} matching {@link SecretReference#provider()}.
  */
-@Component
 public class CompositeSecretResolver implements SecretResolver {
 
     private final Map<String, SecretProvider> providers;

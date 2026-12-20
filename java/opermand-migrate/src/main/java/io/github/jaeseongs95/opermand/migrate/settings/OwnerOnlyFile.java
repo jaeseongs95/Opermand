@@ -22,7 +22,7 @@ import org.slf4j.LoggerFactory;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
- * Creates a file that only its owner can use via the shared {@link PrivateStorages} and {@link PrivateFileVault} security rules.
+ * Creates a file that only its owner can use via the shared {@code PrivateStorages} and {@link PrivateFileVault} security rules.
  *
  * <p>The content is written to a fresh {@code CREATE_NEW} staging file in the same folder, {@code force(true)}d, and moved into
  * place without {@code ATOMIC_MOVE} and without overwriting an existing path ({@link FileAlreadyExistsException}, checked with
@@ -72,7 +72,9 @@ public final class OwnerOnlyFile {
             try (FileChannel channel = vault.openPrivateIo(staging, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
                 ByteBuffer rest = ByteBuffer.wrap(content);
                 while (rest.hasRemaining()) {
-                    channel.write(rest);
+                    if (channel.write(rest) <= 0) {
+                        throw new IOException("File channel write made no progress");
+                    }
                 }
                 channel.force(true);
             }

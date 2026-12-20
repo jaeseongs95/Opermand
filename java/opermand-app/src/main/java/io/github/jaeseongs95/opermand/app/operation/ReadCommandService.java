@@ -5,7 +5,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.concurrent.CompletionException;
 
-import org.springframework.stereotype.Service;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.target.TargetPlatform;
@@ -35,7 +34,6 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
  * not be started (denied by the owner's list) is {@code READ_COMMAND_NOT_STARTED}, one whose outcome is unknown is
  * {@code READ_COMMAND_EXECUTION_UNKNOWN}. The method blocks the calling thread while it waits.
  */
-@Service
 public class ReadCommandService {
 
     private final CurrentTargets targets;

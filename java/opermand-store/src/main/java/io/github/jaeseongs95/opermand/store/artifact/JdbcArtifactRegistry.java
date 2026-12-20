@@ -10,7 +10,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactBudget;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactDirection;
@@ -45,7 +44,6 @@ import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRowRepository;
  * Transaction boundaries belong to the calling service (Principles 4.4); this repository opens no transactions and performs no reservation disk I/O.
  * Every quota-changing mutation locks {@code storage_budget} first (Lock Order #1) before mutating {@code artifact}, preventing oversubscription and AB-BA deadlocks.
  */
-@Repository
 public class JdbcArtifactRegistry implements ArtifactRegistry {
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcArtifactRegistry.class);

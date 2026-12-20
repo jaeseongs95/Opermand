@@ -843,6 +843,28 @@ class TargetManagementServiceTest {
             .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
         assertThatThrownBy(() -> lazySvc.attach(directAttach(4L, "blankh", "   ", null, null), "o"))
             .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        for (String hiddenOnly : List.of("\n\r\t", "\uFEFF", "\u2028", "\u2029", "\u202E")) {
+            assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
+                4L, "hiddendn", hiddenOnly, TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+                null, null, false, null, false, null, null, null, null, null, null, null, null, null, null, null), "o"))
+                .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+            assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
+                4L, "hiddenvia", "Hidden Via", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, hiddenOnly, AuthMethod.KEY,
+                null, null, false, null, false, null, null, null, null, null, null, null, null, null, null, null), "o"))
+                .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+            assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
+                4L, "hiddenkr", "Hidden KR", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+                hiddenOnly, null, false, null, false, null, null, null, null, null, null, null, null, null, null, null), "o"))
+                .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+            assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
+                4L, "hiddenpy", "Hidden PY", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,
+                null, null, false, null, false, null, null, null, null, null, null, null, hiddenOnly, null, null, null), "o"))
+                .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+        }
         assertThatThrownBy(() -> lazySvc.attach(new TargetManagementPort.AttachTargetCommand(
             4L, "winpy", null, TargetOs.LINUX, true, ProfileMode.DIRECT,
             "h.internal", 22, "ops", PIN, null, AuthMethod.KEY,

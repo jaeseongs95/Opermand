@@ -9,7 +9,7 @@ import org.springframework.context.annotation.Configuration;
 
 /**
  * The migration of the schema as the product wires it: the {@link Migrations} over the product's data source and the {@link ExpandOnStart} that applies the expand scripts at every
- * start. Found by the component scan of {@code StoreConfiguration}.
+ * start. Imported explicitly by {@code StoreConfiguration}.
  */
 @Configuration(proxyBeanMethods = false)
 public class MigrationConfiguration {

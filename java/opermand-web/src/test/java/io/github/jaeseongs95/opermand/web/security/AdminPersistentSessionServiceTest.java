@@ -231,7 +231,7 @@ class AdminPersistentSessionServiceTest {
         MockHttpServletRequest loginReq = reqWithUa(CHROME_WIN);
         loginReq.setSession(httpSession);
         MockHttpServletResponse loginRes = new MockHttpServletResponse();
-        AdminSessionFamily fam = service.issueSession(loginReq, loginRes, "token-owner", AdminAuthMode.TOKEN, T0);
+        service.issueSession(loginReq, loginRes, "token-owner", AdminAuthMode.TOKEN, T0);
         String rawToken = extractCookieValue(loginRes);
 
         clock.advance(Duration.ofSeconds(10));
@@ -335,7 +335,7 @@ class AdminPersistentSessionServiceTest {
 
         // CAS loss in markTokenRotated: within 5s grace returns Authenticated(rotated=false), past grace revokes COMPROMISED
         MockHttpServletResponse casRes = new MockHttpServletResponse();
-        AdminSessionFamily casFam = service.issueSession(reqWithUa(CHROME_WIN), casRes, "token-owner", AdminAuthMode.TOKEN, clock.instant());
+        service.issueSession(reqWithUa(CHROME_WIN), casRes, "token-owner", AdminAuthMode.TOKEN, clock.instant());
         String casRaw = extractCookieValue(casRes);
         var casGraceStore = new io.github.jaeseongs95.opermand.app.session.AdminSessionStore() {
             @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy> readPolicy() { return store.readPolicy(); }

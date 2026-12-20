@@ -6,7 +6,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 
@@ -21,7 +20,6 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
  *       fixed path segment precedes it (forbidding {@code https://host/*}) and matches on undecoded {@code getRawPath()}.</li>
  * </ul>
  */
-@Component
 public final class OAuthUriPolicy {
 
     private static final String SCHEME_HTTPS = "https";
@@ -108,7 +106,7 @@ public final class OAuthUriPolicy {
         String regHost = lower(regUri.getHost());
         String candHost = lower(candidateUri.getHost());
         if (!SCHEME_HTTP.equals(lower(regUri.getScheme())) || !SCHEME_HTTP.equals(lower(candidateUri.getScheme()))
-            || regHost == null || !isLoopbackHost(regHost) || !regHost.equals(candHost)) {
+            || !isLoopbackHost(regHost) || !regHost.equals(candHost)) {
             return false;
         }
         String regPath = regUri.getRawPath() == null ? "" : regUri.getRawPath();

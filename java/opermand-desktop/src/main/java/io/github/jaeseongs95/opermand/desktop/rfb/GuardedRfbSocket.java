@@ -5,6 +5,7 @@ import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.io.Serial;
 import java.net.InetAddress;
 import java.net.Socket;
 import java.net.SocketAddress;
@@ -91,6 +92,7 @@ final class GuardedRfbSocket extends Socket {
 
     static final class RfbGuardException extends IOException {
 
+        @Serial
         private static final long serialVersionUID = 1L;
         private final transient DesktopFailure failure;
 
@@ -914,8 +916,7 @@ final class GuardedRfbSocket extends Socket {
                 case CLIENT_MSG_FB_UPDATE_REQUEST -> 10;
                 case CLIENT_MSG_KEY_EVENT -> 8;
                 case CLIENT_MSG_POINTER_EVENT -> 6;
-                case CLIENT_MSG_CUT_TEXT -> 8;
-                case CLIENT_MSG_SET_DESKTOP_SIZE -> 8;
+                case CLIENT_MSG_CUT_TEXT, CLIENT_MSG_SET_DESKTOP_SIZE -> 8;
                 default -> -1;
             };
         }

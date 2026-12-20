@@ -1117,7 +1117,7 @@ public final class ClientCommand {
                 "stateDir", stateDir.toString(),
                 "transport", daemon.transport()
             )));
-            runWithShutdownHook(stopLatch -> daemon.awaitShutdown(stopLatch), daemon::close);
+            runWithShutdownHook(daemon::awaitShutdown, daemon::close);
             return 0;
         } catch (IOException ex) {
             writeError("DAEMON_IO_ERROR", ex.getMessage());
@@ -1307,7 +1307,7 @@ public final class ClientCommand {
             JsonNode pendingNode = replyNode.path("pending");
             List<CompletionNotice> notices = parseDaemonNotices(pendingNode);
             long currentSeq = replyNode.path("currentSeq").asLong(-1L);
-            if (notices.isEmpty() && !recoveredReset && afterSeq > 0L && currentSeq >= 0L && currentSeq < afterSeq) {
+            if (notices.isEmpty() && !recoveredReset && currentSeq >= 0L && currentSeq < afterSeq) {
                 // Daemon state sequence was reset below the client's saved cursor; rewind cursor to 0 and re-query immediately.
                 afterSeq = 0L;
                 recoveredReset = true;
@@ -1506,11 +1506,8 @@ public final class ClientCommand {
                 out.println(writeJson(Map.of("mode", "server", "alreadyWatching", true, "host", host, "sessionId", sessionId)));
                 return 0;
             }
-            HookLauncher.WatcherLock watcherLock = acquired.orElseThrow();
-            try {
+            try (HookLauncher.WatcherLock _ = acquired.orElseThrow()) {
                 return executeWatch(parsed);
-            } finally {
-                watcherLock.close();
             }
         }
         return executeWatch(parsed);
@@ -2310,25 +2307,29 @@ public final class ClientCommand {
             if (token == null) {
                 continue;
             }
-            if ("--help".equals(token) || "-h".equals(token)) {
-                parsed.help = true;
-                continue;
-            }
-            if ("--wait".equals(token)) {
-                parsed.wait = true;
-                continue;
-            }
-            if ("--notify-hook".equals(token)) {
-                parsed.notifyHook = true;
-                continue;
-            }
-            if ("--token-stdin".equals(token)) {
-                parsed.tokenStdin = true;
-                continue;
-            }
-            if ("--stop".equals(token)) {
-                parsed.stop = true;
-                continue;
+            switch (token) {
+                case "--help", "-h" -> {
+                    parsed.help = true;
+                    continue;
+                }
+                case "--wait" -> {
+                    parsed.wait = true;
+                    continue;
+                }
+                case "--notify-hook" -> {
+                    parsed.notifyHook = true;
+                    continue;
+                }
+                case "--token-stdin" -> {
+                    parsed.tokenStdin = true;
+                    continue;
+                }
+                case "--stop" -> {
+                    parsed.stop = true;
+                    continue;
+                }
+                default -> {
+                }
             }
             String flag = token;
             String value = null;

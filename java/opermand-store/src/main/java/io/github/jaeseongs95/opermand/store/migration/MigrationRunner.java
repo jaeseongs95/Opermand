@@ -31,8 +31,8 @@ import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
 
 /**
- * The migration runner: the scripts of the jar ({@code V<number>__<description>.sql}) applied in number order, once each, with plain JDBC and Spring's script reader
- * ({@link ResourceDatabasePopulator}, which splits a script at its semicolons and knows quoted text and comments). What it needs from the database is the SQL standard: a history
+ * The migration runner: the scripts of the jar ({@code V<number>__<description>.sql}) applied in number order, once each, with plain JDBC and {@link #splitStatements}
+ * (which splits a script at its semicolons and knows quoted text and comments). What it needs from the database is the SQL standard: a history
  * table of ANSI types, {@code CREATE SCHEMA}, and the declaration of a long text column, which the dialect of {@link SqlBuilder} gives for the product of the connection
  * ({@link SqlBuilder#generateLongText}). The runner has no branch on the DBMS of its own: the history table is plain ANSI SQL and a script is changed in one place only,
  * {@code ${long_text}}.

@@ -12,11 +12,21 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.boot.Banner;
+import org.springframework.boot.WebApplicationType;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.context.support.GenericApplicationContext;
 
 import io.github.jaeseongs95.opermand.domain.operation.OperationEvent;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
+import io.github.jaeseongs95.opermand.migrate.target.MigrationTarget;
+import io.github.jaeseongs95.opermand.migrate.target.ReadOnlyTargetConfiguration;
+import io.github.jaeseongs95.opermand.migrate.target.WritableTargetConfiguration;
+import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
+import io.github.jaeseongs95.opermand.store.attachment.AttachmentRowRepository;
 
 /** Requirement 4 (rerun) and the dry run of requirement 9; and the 2.x files are never changed by any of them. */
 class MigrateRerunAndDryRunTest {
@@ -163,5 +173,36 @@ class MigrateRerunAndDryRunTest {
         assertThat(dryConflict.exitCode()).as(dryConflict.output()).isEqualTo(2);
         assertThat(dryConflict.output()).contains("CONFLICT REQUEST_KEY_IN_TARGET");
         assertThat(keyringDir).as("conflicting dry-run must never create a keyring folder or file").doesNotExist();
+    }
+
+    @Test
+    void dryRunAndMigrationContextsExcludeForbiddenBeans(@TempDir Path root) {
+        String dryDb = "jdbc:h2:mem:dry_wiring_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1";
+        try (ConfigurableApplicationContext dryCtx = new SpringApplicationBuilder(ReadOnlyTargetConfiguration.class)
+            .web(WebApplicationType.NONE)
+            .bannerMode(Banner.Mode.OFF)
+            .properties("spring.datasource.url=" + dryDb, "spring.datasource.username=sa", "spring.datasource.password=",
+                "spring.sql.init.mode=never", "logging.level.root=WARN")
+            .run()) {
+            assertThat(dryCtx.getBeansOfType(AttachmentKeyring.class)).isEmpty();
+            assertThat(dryCtx.getBeansOfType(AttachmentRowRepository.class)).isEmpty();
+            assertThat(dryCtx.getBeanNamesForType(Object.class))
+                .noneMatch(name -> name.toLowerCase(java.util.Locale.ROOT).contains("attachmentstore"));
+        }
+
+        String writeDb = "jdbc:h2:mem:write_wiring_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1";
+        try (ConfigurableApplicationContext writeCtx = new SpringApplicationBuilder(WritableTargetConfiguration.class)
+            .web(WebApplicationType.NONE)
+            .bannerMode(Banner.Mode.OFF)
+            .initializers(ctx -> ((GenericApplicationContext) ctx)
+                .registerBean(MigrationTarget.class, () -> new MigrationTarget(root.resolve("v3"))))
+            .properties("spring.datasource.url=" + writeDb, "spring.datasource.username=sa", "spring.datasource.password=",
+                "spring.sql.init.mode=never", "logging.level.root=WARN")
+            .run()) {
+            assertThat(writeCtx.getBeansOfType(AttachmentKeyring.class)).hasSize(1);
+            assertThat(writeCtx.getBeanDefinitionNames())
+                .contains("jdbcAttachmentStore", "operationAttachmentPreparer")
+                .noneMatch(name -> name.toLowerCase(java.util.Locale.ROOT).contains("attachmentreaper"));
+        }
     }
 }

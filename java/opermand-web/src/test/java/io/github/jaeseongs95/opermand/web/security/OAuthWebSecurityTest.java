@@ -250,7 +250,12 @@ class OAuthWebSecurityTest {
         PlatformTransactionManager noopTx = (PlatformTransactionManager) Proxy.newProxyInstance(
             PlatformTransactionManager.class.getClassLoader(),
             new Class<?>[]{PlatformTransactionManager.class},
-            (proxy, method, args) -> null
+            (proxy, method, args) -> switch (method.getName()) {
+                case "equals" -> args != null && args.length == 1 && proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "toString" -> "NoopTransactionManager";
+                default -> null;
+            }
         );
         KeyPair kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         byte[] x509 = kp.getPublic().getEncoded();
@@ -428,7 +433,7 @@ class OAuthWebSecurityTest {
             webSettings,
             providerOf(FIXED_CLOCK),
             providerOf(oauth),
-            providerOf((OAuthBearerAuthenticator) null)
+            providerOf(null)
         );
 
         for (OAuthOperatingMode mode : List.of(OAuthOperatingMode.OFF, OAuthOperatingMode.PAUSED, OAuthOperatingMode.ON)) {
@@ -512,7 +517,12 @@ class OAuthWebSecurityTest {
         PlatformTransactionManager noopTx = (PlatformTransactionManager) Proxy.newProxyInstance(
             PlatformTransactionManager.class.getClassLoader(),
             new Class<?>[]{PlatformTransactionManager.class},
-            (proxy, method, args) -> null
+            (proxy, method, args) -> switch (method.getName()) {
+                case "equals" -> args != null && args.length == 1 && proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "toString" -> "NoopTransactionManager";
+                default -> null;
+            }
         );
         OAuthServerRuntime consentRuntime = new OAuthServerRuntime(
             enabledOAuth,

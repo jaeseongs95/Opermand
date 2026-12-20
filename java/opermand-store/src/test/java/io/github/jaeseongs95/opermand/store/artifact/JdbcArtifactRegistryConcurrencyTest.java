@@ -45,7 +45,7 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
  */
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, FileArtifactPayloadStore.class, ArtifactTestStorage.class})
+@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactTestStorage.class})
 class JdbcArtifactRegistryConcurrencyTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcArtifactRegistryConcurrencyTest.class);

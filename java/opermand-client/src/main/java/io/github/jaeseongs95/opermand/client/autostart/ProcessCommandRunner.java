@@ -15,6 +15,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -61,6 +62,16 @@ public final class ProcessCommandRunner implements CommandRunner {
     public CommandResult run(List<String> command, Set<String> preserveEnvKeys) {
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(preserveEnvKeys, "preserveEnvKeys");
+        return runWithEnvScrubber(command, env -> scrubEnvironment(env, preserveEnvKeys));
+    }
+
+    @Override
+    public CommandResult runForAntigravityWake(List<String> command) {
+        Objects.requireNonNull(command, "command");
+        return runWithEnvScrubber(command, ProcessCommandRunner::scrubEnvironmentForAntigravityWake);
+    }
+
+    private CommandResult runWithEnvScrubber(List<String> command, Consumer<Map<String, String>> envScrubber) {
         if (command.isEmpty()) {
             throw new IllegalArgumentException("command must not be empty");
         }
@@ -69,7 +80,7 @@ public final class ProcessCommandRunner implements CommandRunner {
         CompletableFuture<String> stderrFuture = null;
         try {
             ProcessBuilder pb = new ProcessBuilder(command);
-            scrubEnvironment(pb.environment(), preserveEnvKeys);
+            envScrubber.accept(pb.environment());
             process = pb.start();
             closeQuietly(process.getOutputStream());
 
@@ -198,6 +209,10 @@ public final class ProcessCommandRunner implements CommandRunner {
 
     static void scrubEnvironment(Map<String, String> env, Set<String> preserveEnvKeys) {
         ClientEnvPolicy.defaultPolicy().scrubEnvironment(env, preserveEnvKeys);
+    }
+
+    static void scrubEnvironmentForAntigravityWake(Map<String, String> env) {
+        ClientEnvPolicy.defaultPolicy().scrubEnvironmentForAntigravityWake(env);
     }
 
     static String readBoundedUtf8(InputStream in) {

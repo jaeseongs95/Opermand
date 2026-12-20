@@ -7,8 +7,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -48,7 +46,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
  * The use case only reads. The size of an entry is the UTF-8 bytes of the texts it carries (the command, its contexts, the paths, the texts of the result) plus a fixed amount
  * for the rest; the answer envelope of stage 4 may measure more exactly, and that measure replaces this one when it exists.
  */
-@Service
 public class HistoryService {
 
     /** The page size of the history (2.x {@code HISTORY_PAGE_SIZE}). */
@@ -67,7 +64,6 @@ public class HistoryService {
     private final TargetSource targets;
     private final TransactionOperations readTx;
 
-    @Autowired
     public HistoryService(HistoryQuery query, TargetSource targets, PlatformTransactionManager transactionManager) {
         this(query, targets, readOnly(transactionManager));
     }
@@ -161,8 +157,8 @@ public class HistoryService {
     /** {@code Optional} here has the one meaning "not listed": the target is not registered. */
     private Optional<TargetStatus> statusOf(Operation operation) {
         return switch (targets.lookup(operation.targetId())) {
-            case TargetLookup.NotRegistered notRegistered -> Optional.empty();
-            case TargetLookup.Disabled disabled -> Optional.of(TargetStatus.DISABLED);
+            case TargetLookup.NotRegistered _ -> Optional.empty();
+            case TargetLookup.Disabled _ -> Optional.of(TargetStatus.DISABLED);
             case TargetLookup.Found found -> Optional.of(isAsItRan(operation, found.target()) ? TargetStatus.ACTIVE : TargetStatus.CHANGED);
         };
     }

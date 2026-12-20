@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.TimeoutException;
 import java.util.regex.Pattern;
 
@@ -25,7 +24,7 @@ import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 
 /**
  * Dispatches an opaque completion wake marker after a terminal {@code CompletionNotice} has been
- * durably committed to {@link CompletionInbox}, so idle host sessions (Claude Code, Codex, Antigravity)
+ * durably committed to {@link io.github.jaeseongs95.opermand.client.inbox.CompletionInbox}, so idle host sessions (Claude Code, Codex, Antigravity)
  * can wake up and consume the completion notice without polling.
  *
  * <p>Never includes remote command text, stdout/stderr, or credentials in the wake marker and never
@@ -38,12 +37,6 @@ public final class CompletionWaker {
         "^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[1-8][a-fA-F0-9]{3}-[89abAB][a-fA-F0-9]{3}-[a-fA-F0-9]{12}$"
     );
     private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
-    private static final Set<String> ANTIGRAVITY_ENV_ALLOWLIST = Set.of(
-        "ANTIGRAVITY_LS_ADDRESS",
-        "ANTIGRAVITY_CSRF_TOKEN",
-        "ANTIGRAVITY_PROJECT_ID",
-        "ANTIGRAVITY_AGENTAPI_EXE"
-    );
 
     private final Environment environment;
     private final CommandRunner commandRunner;
@@ -97,9 +90,8 @@ public final class CompletionWaker {
 
         CommandRunner.CommandResult sendResult;
         try {
-            sendResult = commandRunner.run(
-                List.of(exe.toString(), "agentapi", "send-message", sessionId, marker),
-                ANTIGRAVITY_ENV_ALLOWLIST
+            sendResult = commandRunner.runForAntigravityWake(
+                List.of(exe.toString(), "agentapi", "send-message", sessionId, marker)
             );
         } catch (RuntimeException ex) {
             return classifyRuntimeFailure(ex, "ANTIGRAVITY_SEND");
@@ -192,7 +184,7 @@ public final class CompletionWaker {
     private List<String> splitPathEntries(String pathEnv) {
         String configuredSep = trimToNull(environment.getProperty("path.separator"));
         String delimiter;
-        if (configuredSep != null && (";".equals(configuredSep) || ":".equals(configuredSep))) {
+        if (";".equals(configuredSep) || ":".equals(configuredSep)) {
             delimiter = configuredSep;
         } else if (pathEnv.indexOf(';') >= 0) {
             delimiter = ";";

@@ -6,6 +6,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
+import java.io.Serial;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
@@ -51,6 +52,7 @@ import org.springframework.web.filter.OncePerRequestFilter;
 
 import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.web.security.OAuthBearerAuthenticator.AuthResult;
 
 /**
@@ -282,13 +284,8 @@ public class McpSecurityConfiguration {
     }
 
     private static boolean isAllowedSecFetchSiteValue(String value) {
-        if (value == null) {
+        if (value == null || Utf8Text.hasInvalidOrHiddenCharacters(value)) {
             return false;
-        }
-        for (int i = 0; i < value.length(); i++) {
-            if (Character.isISOControl(value.charAt(i))) {
-                return false;
-            }
         }
         String trimmed = value.trim();
         return "same-origin".equalsIgnoreCase(trimmed)
@@ -296,24 +293,10 @@ public class McpSecurityConfiguration {
             || "none".equalsIgnoreCase(trimmed);
     }
 
-    private static String readSingleHeader(HttpServletRequest request, String headerName) {
-        Enumeration<String> headers = request.getHeaders(headerName);
-        if (headers == null) {
-            return request.getHeader(headerName);
-        }
-        String single = null;
-        int count = 0;
-        while (headers.hasMoreElements()) {
-            single = headers.nextElement();
-            count++;
-            if (count > 1) {
-                return null;
-            }
-        }
-        return single;
-    }
-
     private static String extractHostOnly(String rawHost) {
+        if (Utf8Text.hasInvalidOrHiddenCharacters(rawHost)) {
+            return null;
+        }
         String trimmed = rawHost.trim();
         if (trimmed.isEmpty() || containsForbiddenHostChars(trimmed)) {
             return null;
@@ -431,7 +414,9 @@ public class McpSecurityConfiguration {
             boolean isReadMethod = "GET".equalsIgnoreCase(method)
                 || "HEAD".equalsIgnoreCase(method)
                 || "OPTIONS".equalsIgnoreCase(method);
-            if (!isReadMethod && !(AdminRequestPolicy.readOriginHeader(request) instanceof AdminRequestPolicy.OriginHeader.Absent)) {
+            if (!isReadMethod
+                && (!(AdminRequestPolicy.readOriginHeader(request) instanceof AdminRequestPolicy.OriginHeader.Absent)
+                    || isCrossSiteFetch(request))) {
                 sendOriginRejected(response);
                 return;
             }
@@ -471,7 +456,7 @@ public class McpSecurityConfiguration {
                 return;
             }
             boolean oauthActive = oauthSettings.mcpOAuthEnabled() && oauthAuthenticator != null;
-            String presented = extractBearerToken(request);
+            String presented = AdminRequestPolicy.extractBearerToken(request);
             if (presented == null) {
                 rejectMissingBearer(response, hostAllowed, oauthActive);
                 return;
@@ -603,15 +588,6 @@ public class McpSecurityConfiguration {
             }
             return sb.toString();
         }
-
-        private static String extractBearerToken(HttpServletRequest request) {
-            String header = readSingleHeader(request, HttpHeaders.AUTHORIZATION);
-            if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
-                return null;
-            }
-            String token = header.substring(7).trim();
-            return token.isEmpty() ? null : token;
-        }
     }
 
     /**
@@ -633,6 +609,10 @@ public class McpSecurityConfiguration {
         @Override
         protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
             throws ServletException, IOException {
+            if (isOAuthEndpointPath(request) && !isValidOAuthQueryString(request)) {
+                sendMalformedFormBody(request, response);
+                return;
+            }
             String method = request.getMethod();
             if ("GET".equalsIgnoreCase(method) || "HEAD".equalsIgnoreCase(method) || "OPTIONS".equalsIgnoreCase(method)) {
                 filterChain.doFilter(request, response);
@@ -655,6 +635,19 @@ public class McpSecurityConfiguration {
                 return;
             }
             filterChain.doFilter(wrapped, response);
+        }
+
+        private static boolean isValidOAuthQueryString(HttpServletRequest request) {
+            String rawQuery = request.getQueryString();
+            if (rawQuery == null || rawQuery.isEmpty()) {
+                return true;
+            }
+            try {
+                BoundedBodyHttpServletRequest.parseFormBody(rawQuery, new LinkedHashMap<>());
+                return true;
+            } catch (MalformedFormBodyException ex) {
+                return false;
+            }
         }
 
         private boolean exceedsDeclaredContentLength(HttpServletRequest request) {
@@ -703,6 +696,7 @@ public class McpSecurityConfiguration {
     }
 
     static final class MalformedFormBodyException extends RuntimeException {
+        @Serial
         private static final long serialVersionUID = 1L;
 
         private MalformedFormBodyException(String message) {

@@ -21,7 +21,6 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -197,7 +196,7 @@ class OAuthControllersMockMvcTest {
         io.github.jaeseongs95.opermand.app.oauth.OAuthControlService controlService = new io.github.jaeseongs95.opermand.app.oauth.OAuthControlService(
             runtime, repo, bootstrap,
             new io.github.jaeseongs95.opermand.app.oauth.OAuthPruneService(repo, settings, keyStore, bootstrap, tx, FIXED_CLOCK),
-            singleProvider((io.github.jaeseongs95.opermand.app.oauth.OAuthControlPersistencePort) persistedControl::set),
+            singleProvider(persistedControl::set),
             auditLog, tx
         );
         io.github.jaeseongs95.opermand.web.admin.oauth.OAuthControlController controlController =
@@ -1162,7 +1161,7 @@ class OAuthControllersMockMvcTest {
         saturatedMvc.perform(get("/oauth/authorize")
                 .param("response_type", "code")
                 .param("client_id", validClient.clientId().value())
-                .param("redirect_uri", validClient.redirectUris().get(0))
+                .param("redirect_uri", validClient.redirectUris().getFirst())
                 .param("code_challenge", challenge503)
                 .param("code_challenge_method", "S256")
                 .param("resource", PUBLIC_URL))
@@ -1179,7 +1178,7 @@ class OAuthControllersMockMvcTest {
                 .principal(viewerAuth)
                 .param("response_type", "code")
                 .param("client_id", validClient.clientId().value())
-                .param("redirect_uri", validClient.redirectUris().get(0))
+                .param("redirect_uri", validClient.redirectUris().getFirst())
                 .param("code_challenge", challenge503)
                 .param("code_challenge_method", "S256")
                 .param("resource", PUBLIC_URL))
@@ -1443,7 +1442,7 @@ class OAuthControllersMockMvcTest {
             new io.github.jaeseongs95.opermand.app.oauth.OAuthControlService(
                 noKeyRuntime, repo, noKeyBs,
                 new io.github.jaeseongs95.opermand.app.oauth.OAuthPruneService(repo, noKeySettings, keyStore, noKeyBs, tx, FIXED_CLOCK),
-                singleProvider((io.github.jaeseongs95.opermand.app.oauth.OAuthControlPersistencePort) snap -> {
+                singleProvider(snap -> {
                     throw new IllegalStateException("disk full");
                 }),
                 auditEvents::add, tx

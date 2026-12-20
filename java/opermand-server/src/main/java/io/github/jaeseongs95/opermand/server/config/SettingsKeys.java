@@ -57,7 +57,7 @@ public final class SettingsKeys {
         }
     }
 
-    static SettingsKeys parse(InputStream stream) throws IOException {
+    static SettingsKeys parse(InputStream stream) {
         String prefix = "BRIDGE_";
         List<String> modes = List.of();
         Set<String> allowed = new LinkedHashSet<>();

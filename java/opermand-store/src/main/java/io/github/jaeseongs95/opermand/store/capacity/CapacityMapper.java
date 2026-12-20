@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.store.capacity;
 import java.util.ArrayList;
 import java.util.List;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.capacity.CapacityState;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
@@ -11,7 +10,6 @@ import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
 
 /** Converts between {@link CapacityState} and the rows of {@code runtime_capacity} and {@code runtime_capacity_target}. An inherited override is a null column. */
-@Component
 class CapacityMapper {
 
     /** The row of the global values with the given optimistic-locking version. */

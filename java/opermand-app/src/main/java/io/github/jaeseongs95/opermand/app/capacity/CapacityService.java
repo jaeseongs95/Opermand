@@ -10,10 +10,7 @@ import java.util.function.IntSupplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.annotation.Order;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,8 +35,6 @@ import io.github.jaeseongs95.opermand.domain.target.Target;
  * {@code version} the administrator saw. It is refused while a maintenance reservation holds the installation ({@code MAINTENANCE_ACTIVE}), for a stale
  * version ({@code CAPACITY_REVISION_CONFLICT}), or for a duplicate/unknown target, and no refusal changes the stored value.
  */
-@Service
-@Order(StartupStep.CAPACITY)
 public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
 
     private static final Logger LOG = LoggerFactory.getLogger(CapacityService.class);
@@ -58,7 +53,6 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     private final AtomicReference<CachedRuntime> cachedRuntimeState = new AtomicReference<>();
     private volatile ConcurrencyLimits baseLimits = ConcurrencyLimits.defaults();
 
-    @Autowired
     public CapacityService(RuntimeCapacityStore store, MaintenanceStore maintenance, ConfiguredTargets configuredTargets, IntSupplier availableCpus,
                            PlatformTransactionManager transactionManager) {
         this(store, maintenance, configuredTargets, availableCpus, repeatableReadOnly(transactionManager), new TransactionTemplate(transactionManager));

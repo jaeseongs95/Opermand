@@ -63,8 +63,8 @@ class ServerAssemblyHealthAndLifecycleTest {
             DataSource.class.getClassLoader(),
             new Class<?>[] { DataSource.class },
             (proxy, method, args) -> {
-                if ("getConnection".equals(method.getName())) {
-                    return Proxy.newProxyInstance(
+                return switch (method.getName()) {
+                    case "getConnection" -> Proxy.newProxyInstance(
                         Connection.class.getClassLoader(),
                         new Class<?>[] { Connection.class },
                         (cProxy, cMethod, cArgs) -> switch (cMethod.getName()) {
@@ -76,8 +76,11 @@ class ServerAssemblyHealthAndLifecycleTest {
                             default -> throw new SQLException("Vendor query should not run: " + cMethod.getName());
                         }
                     );
-                }
-                return null;
+                    case "equals" -> args != null && args.length == 1 && proxy == args[0];
+                    case "hashCode" -> System.identityHashCode(proxy);
+                    case "toString" -> "Jdbc4OnlyDataSource";
+                    default -> null;
+                };
             }
         );
         StorageHealthIndicator jdbc4Indicator = new StorageHealthIndicator(jdbc4Only, existingSettings);

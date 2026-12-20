@@ -26,17 +26,12 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.annotation.Order;
-import org.springframework.stereotype.Component;
 
 /**
  * {@link PrivateStorage} for a file store with the {@code acl} view (an NTFS volume), where there are no permission bits.
  * Replaces the ACL of newly created folders/files with full control for the owner only (locale-independent, no hardcoded English account names —);
  * existing paths are neither read nor changed (decision).
  */
-@Component
-@Order(2)
 public final class AclPrivateStorage implements PrivateStorage {
 
     private static final String ACL_VIEW = "acl";
@@ -51,7 +46,6 @@ public final class AclPrivateStorage implements PrivateStorage {
     private final AclViewReader aclViewReader;
     private final Supplier<String> processOwnerSupplier;
 
-    @Autowired
     public AclPrivateStorage() {
         this(
             path -> Files.getFileAttributeView(path, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS),

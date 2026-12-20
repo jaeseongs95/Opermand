@@ -18,6 +18,18 @@ public final class ClientEnvPolicy {
     private static final Pattern PRESERVED_ENV_NAME = Pattern.compile("^[A-Za-z_][A-Za-z0-9_]{1,63}$");
 
     /**
+     * Exact Antigravity host environment keys permitted solely on the trusted internal
+     * {@code CompletionWaker} wake invocation ({@link #scrubEnvironmentForAntigravityWake(Map)}).
+     * Untrusted {@code preserveEnvKeys} and {@code tokenEnv} checks still block all {@code ANTIGRAVITY_*} keys.
+     */
+    public static final Set<String> ANTIGRAVITY_WAKE_ENV_KEYS = Set.of(
+        "ANTIGRAVITY_LS_ADDRESS",
+        "ANTIGRAVITY_CSRF_TOKEN",
+        "ANTIGRAVITY_PROJECT_ID",
+        "ANTIGRAVITY_AGENTAPI_EXE"
+    );
+
+    /**
      * Minimal OS and non-secret runtime environment allowlist preserved by default for child processes.
      * Everything outside this allowlist (and outside {@link #ALLOWED_BASE_ENV_PREFIXES}) is stripped
      * unless explicitly requested via {@code preserveEnvKeys} and not forbidden.
@@ -77,6 +89,20 @@ public final class ClientEnvPolicy {
         "BRIDGE_MCP_AGENT_TOKENS",
         "BRIDGE_UI_TICKET_KEY",
         "BRIDGE_OIDC_CLIENT_SECRET",
+        "BRIDGE_OIDC_OWNER_SUBJECT",
+        "BRIDGE_VAULT_TOKEN_REF",
+        "BRIDGE_SIGNING_KEY",
+        "BRIDGE_DATA_DIR",
+        "BRIDGE_CONFIG_PATH",
+        "OPERMAND_SECRET_ENV_FILE",
+        "OPERMAND_ENV_FILE",
+        "OPERMAND_WAKE_EXECUTABLE",
+        "OPERMAND_ADMIN_TOKEN",
+        "OPERMAND_OPERATOR_TOKEN",
+        "OPERMAND_VIEWER_TOKEN",
+        "OPERMAND_MCP_TOKEN",
+        "OPERMAND_UI_TICKET_KEY",
+        "CODEX_MANAGED_PACKAGE_ROOT",
         "NODE_OPTIONS",
         "NODE_PATH",
         "NODE_EXTRA_CA_CERTS",
@@ -84,8 +110,30 @@ public final class ClientEnvPolicy {
         "JDK_JAVA_OPTIONS",
         "_JAVA_OPTIONS",
         "JAVA_OPTS",
+        "JAVA_HOME",
+        "JRE_HOME",
         "IBM_JAVA_OPTIONS",
         "CLASSPATH",
+        "MALLOC_CONF",
+        "MALLOC_CHECK_",
+        "MALLOC_PERTURB_",
+        "GRADLE_OPTS",
+        "MAVEN_OPTS",
+        "SBT_OPTS",
+        "ANT_OPTS",
+        "GOFLAGS",
+        "GOPATH",
+        "GOROOT",
+        "GOMODCACHE",
+        "RUSTFLAGS",
+        "CARGO_HOME",
+        "CARGO_BUILD_RUSTFLAGS",
+        "AWKPATH",
+        "EXECIGNORE",
+        "PATH_LOCALE",
+        "LOCPATH",
+        "NLSPATH",
+        "TZDIR",
         "DOTNET_STARTUP_HOOKS",
         "DOTNET_ADDITIONAL_DEPS",
         "ELECTRON_RUN_AS_NODE",
@@ -100,12 +148,57 @@ public final class ClientEnvPolicy {
         "GIT_PROXY_COMMAND",
         "GIT_ASKPASS",
         "SSH_ASKPASS",
+        "SUDO_ASKPASS",
         "COMSPEC",
         "PATHEXT",
         "SSL_CERT_FILE",
         "SSL_CERT_DIR",
         "CURL_CA_BUNDLE",
         "REQUESTS_CA_BUNDLE",
+        "SSLKEYLOGFILE",
+        "NETRC",
+        "WGETRC",
+        "CURL_HOME",
+        "INPUTRC",
+        "SHINIT",
+        "VIMINIT",
+        "EXINIT",
+        "LESSOPEN",
+        "LESSCLOSE",
+        "PAGER",
+        "MANPAGER",
+        "EDITOR",
+        "VISUAL",
+        "BROWSER",
+        "KUBECONFIG",
+        "CC",
+        "CXX",
+        "CFLAGS",
+        "CXXFLAGS",
+        "CPPFLAGS",
+        "LDFLAGS",
+        "MAKEFLAGS",
+        "PS1",
+        "PS2",
+        "PS3",
+        "PSMODULEPATH",
+        "PSMODULEANALYSISCACHEPATH",
+        "POWERSHELL_UPDATECHECK",
+        "DATABASE_URL",
+        "DB_PASSWORD",
+        "DB_PASS",
+        "PGPASSWORD",
+        "PGHOST",
+        "PGUSER",
+        "MYSQL_PWD",
+        "REDIS_URL",
+        "REDIS_PASSWORD",
+        "MONGO_URI",
+        "MONGODB_URI",
+        "JWT_SECRET",
+        "SESSION_SECRET",
+        "PRIVATE_KEY",
+        "SSH_PRIVATE_KEY",
         "BASH_ENV",
         "ENV",
         "PROMPT_COMMAND",
@@ -122,16 +215,153 @@ public final class ClientEnvPolicy {
     private static final List<String> FORBIDDEN_PRESERVED_ENV_PREFIXES = List.of(
         "LD_",
         "DYLD_",
+        "MALLOC_",
+        "JEMALLOC_",
         "OPENSSL_",
+        "NSS_",
+        "KRB5_",
+        "OPENSSH_",
+        "PKCS11_",
         "PERL",
         "PYTHON",
         "RUBY",
+        "LUA_",
+        "GEM_",
+        "BUNDLE_",
+        "PIP_",
+        "UV_",
+        "NPM_CONFIG_",
+        "NODE_REPL_",
+        "GRADLE_",
+        "MAVEN_",
+        "SBT_",
+        "ANT_",
+        "DOTNET_",
+        "CORECLR_",
+        "CLR_",
+        "MONO_",
+        "COMPLUS_",
+        "JDK_",
+        "JVM_",
+        "SPRING_",
+        "LOG4J_",
+        "LOGBACK_",
+        "ASAN_",
+        "UBSAN_",
+        "MSAN_",
+        "TSAN_",
+        "LSAN_",
+        "VALGRIND_",
+        "LLVM_",
+        "CMAKE_",
+        "GIT_",
+        "SSH_",
+        "GPG_",
+        "GNUPG",
         "BASH_FUNC_",
+        "BASH_",
+        "ZSH_",
+        "KSH_",
+        "POWERSHELL_",
+        "PSMODULE",
         "ANTIGRAVITY_",
+        "CODEX_",
+        "CLAUDE_",
+        "CLAUDECODE",
+        "CURSOR_",
+        "WINDSURF_",
+        "OPENCODE_",
+        "GEMINI_",
+        "AIDER_",
         "BRIDGE_ADMIN_",
+        "BRIDGE_OPERATOR_",
+        "BRIDGE_VIEWER_",
+        "BRIDGE_MCP_",
         "BRIDGE_OAUTH_",
+        "BRIDGE_OIDC_",
+        "BRIDGE_UI_",
+        "BRIDGE_VAULT_",
+        "BRIDGE_SECRET_",
+        "BRIDGE_SIGNING_",
+        "BRIDGE_TLS_",
+        "BRIDGE_SSL_",
+        "BRIDGE_CONFIG_",
+        "BRIDGE_DATA_",
+        "BRIDGE_BACKUP_",
+        "BRIDGE_MASTER_",
         "BRIDGE_DB_",
-        "BRIDGE_KEYSTORE_"
+        "BRIDGE_KEYSTORE_",
+        "OPERMAND_ADMIN_",
+        "OPERMAND_OPERATOR_",
+        "OPERMAND_VIEWER_",
+        "OPERMAND_MCP_",
+        "OPERMAND_OAUTH_",
+        "OPERMAND_OIDC_",
+        "OPERMAND_UI_",
+        "OPERMAND_VAULT_",
+        "OPERMAND_SECRET_",
+        "OPERMAND_SIGNING_",
+        "OPERMAND_TLS_",
+        "OPERMAND_SSL_",
+        "OPERMAND_WAKE_",
+        "OPERMAND_CONFIG_",
+        "OPERMAND_DATA_",
+        "OPERMAND_BACKUP_",
+        "OPERMAND_DB_",
+        "OPERMAND_KEYSTORE_",
+        "AWS_",
+        "AZURE_",
+        "GCP_",
+        "GOOGLE_",
+        "GCLOUD_",
+        "CLOUDFLARE_",
+        "CF_API_",
+        "DIGITALOCEAN_",
+        "HCLOUD_",
+        "LINODE_",
+        "VULTR_",
+        "VERCEL_",
+        "NETLIFY_",
+        "RAILWAY_",
+        "HEROKU_",
+        "RENDER_",
+        "GITHUB_",
+        "GH_",
+        "GITLAB_",
+        "GL_",
+        "BITBUCKET_",
+        "OPENAI_",
+        "ANTHROPIC_",
+        "MISTRAL_",
+        "COHERE_",
+        "GROQ_",
+        "DEEPSEEK_",
+        "OPENROUTER_",
+        "REPLICATE_",
+        "HF_",
+        "HUGGINGFACE_",
+        "NPM_",
+        "PYPI_",
+        "TWINE_",
+        "NUGET_",
+        "DOCKER_",
+        "KUBERNETES_",
+        "VAULT_",
+        "CONSUL_",
+        "NOMAD_",
+        "TERRAFORM_",
+        "TF_VAR_",
+        "STRIPE_",
+        "TWILIO_",
+        "SENDGRID_",
+        "RESEND_",
+        "SLACK_",
+        "DISCORD_",
+        "TELEGRAM_",
+        "SENTRY_",
+        "DATADOG_",
+        "DD_",
+        "NEW_RELIC_"
     );
 
     /**
@@ -248,6 +478,32 @@ public final class ClientEnvPolicy {
         });
     }
 
+    /**
+     * Scrubs a child-process environment exclusively for the trusted internal Antigravity host-wake
+     * command, keeping only the minimal base OS/runtime allowlist and the exact four keys in
+     * {@link #ANTIGRAVITY_WAKE_ENV_KEYS}. Untrusted callers using {@link #scrubEnvironment(Map, Set)}
+     * can never preserve any {@code ANTIGRAVITY_*} variable.
+     */
+    public void scrubEnvironmentForAntigravityWake(Map<String, String> env) {
+        env.keySet().removeIf(key -> {
+            if (key == null || hasControlChars(key)) {
+                return true;
+            }
+            String trimmed = key.trim();
+            if (trimmed.isEmpty() || !trimmed.equals(key)) {
+                return true;
+            }
+            String upper = trimmed.toUpperCase(Locale.ROOT);
+            if (ANTIGRAVITY_WAKE_ENV_KEYS.contains(upper)) {
+                return false;
+            }
+            if (isForbiddenPreservedEnvKey(upper)) {
+                return true;
+            }
+            return !isAllowedBaseEnvKey(upper);
+        });
+    }
+
     private boolean isAllowedBaseEnvKey(String upperKey) {
         if (ALLOWED_BASE_ENV_KEYS.contains(upperKey)) {
             return true;
@@ -274,8 +530,7 @@ public final class ClientEnvPolicy {
 
     private static boolean hasControlChars(String text) {
         for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c < 0x20 || c == 0x7F) {
+            if (Character.isISOControl(text.charAt(i))) {
                 return true;
             }
         }

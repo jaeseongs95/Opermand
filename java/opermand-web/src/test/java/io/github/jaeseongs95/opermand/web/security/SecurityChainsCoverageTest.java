@@ -587,12 +587,11 @@ class SecurityChainsCoverageTest {
         SecurityFilterAutoConfiguration.class
     })
     @Import({
+        AdminSecurityBeansConfiguration.class,
         AdminSecurityConfiguration.class,
-        TokenAdminAuthMethod.class,
         AdminRouteMatchers.class,
         AdminRequestPolicy.class,
         BearerTokenAuthenticationProvider.class,
-        BrowserSessionAdapter.class,
         LoginRefusalRecorder.class,
         LoginThrottle.class,
         OwnerSubjectPolicy.class,

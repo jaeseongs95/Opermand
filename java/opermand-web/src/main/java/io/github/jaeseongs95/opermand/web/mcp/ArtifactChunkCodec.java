@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.web.mcp;
 import java.util.Base64;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
@@ -13,7 +12,6 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
  * Canonical Base64 encoder/decoder for MCP {@code artifact-chunk}, {@code artifact-read}, and {@code ui-upload-chunk}
  * enforcing 1..262144 decoded byte bounds and canonical re-encode equality ({@code ARTIFACT_INVALID_CHUNK}).
  */
-@Component
 public class ArtifactChunkCodec {
 
     private static final Base64.Decoder STRICT_DECODER = Base64.getDecoder();

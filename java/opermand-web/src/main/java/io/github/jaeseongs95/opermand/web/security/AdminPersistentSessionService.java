@@ -26,7 +26,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.ResponseCookie;
-import org.springframework.stereotype.Service;
 
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
@@ -45,7 +44,6 @@ import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
  *   <li>Enforces strict absolute expiration (default 24h, configurable 15m..30d) with immediate downward policy capping and zero retroactive extension.</li>
  * </ul>
  */
-@Service
 public class AdminPersistentSessionService {
 
     public static final String FAMILY_ID_ATTR = "opermand.session.familyId";
@@ -108,8 +106,8 @@ public class AdminPersistentSessionService {
         Objects.requireNonNull(mode, "mode");
 
         // Defense against session fixation: revoke any stale persistent cookie attached to the login request.
-        if (extractCookie(request) instanceof CookieExtraction.Present stale) {
-            revokeByRawToken(stale.value(), AdminSessionRevocationReason.LOGOUT);
+        if (extractCookie(request) instanceof CookieExtraction.Present(String staleValue)) {
+            revokeByRawToken(staleValue, AdminSessionRevocationReason.LOGOUT);
         }
 
         Instant now = truncatedNow();
@@ -334,8 +332,8 @@ public class AdminPersistentSessionService {
             Object rawFamId = session != null ? session.getAttribute(FAMILY_ID_ATTR) : null;
             if (rawFamId instanceof String famId && !famId.isBlank()) {
                 store.revokeFamily(famId, now, AdminSessionRevocationReason.LOGOUT);
-            } else if (extractCookie(request) instanceof CookieExtraction.Present present) {
-                revokeByRawToken(present.value(), AdminSessionRevocationReason.LOGOUT);
+            } else if (extractCookie(request) instanceof CookieExtraction.Present(String presentValue)) {
+                revokeByRawToken(presentValue, AdminSessionRevocationReason.LOGOUT);
             }
         }
         clearAllSessionCookies(response);
@@ -468,10 +466,7 @@ public class AdminPersistentSessionService {
             return;
         }
         String hash = sha256Hex(rawToken);
-        AdminSessionToken tok = store.findToken(hash).orElse(null);
-        if (tok != null) {
-            store.revokeFamily(tok.familyId(), truncatedNow(), reason);
-        }
+        store.findToken(hash).ifPresent(tok -> store.revokeFamily(tok.familyId(), truncatedNow(), reason));
     }
 
     private void writeAuthCookie(HttpServletResponse response, String rawToken, long maxAgeSeconds) {
@@ -498,7 +493,7 @@ public class AdminPersistentSessionService {
 
     private int configuredDefaultTtlMinutes() {
         long seconds = settings.adminSessionMaxLifetime().toSeconds();
-        long minutes = Math.max(AdminSessionPolicy.MIN_TTL_MINUTES, Math.min(AdminSessionPolicy.MAX_TTL_MINUTES, seconds / 60L));
+        long minutes = Math.clamp(seconds / 60L, AdminSessionPolicy.MIN_TTL_MINUTES, AdminSessionPolicy.MAX_TTL_MINUTES);
         return (int) minutes;
     }
 

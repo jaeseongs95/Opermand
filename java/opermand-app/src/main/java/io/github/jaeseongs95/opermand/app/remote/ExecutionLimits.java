@@ -40,11 +40,10 @@ public record ExecutionLimits(Duration deadline, Duration stopGrace, DataSize ou
     }
 
     /** The one rule of a supervised duration, shared with {@link TransferLimits}: 1 millisecond to 2^31-1 milliseconds. */
-    static Duration requireSupervisable(Duration value, String name) {
+    static void requireSupervisable(Duration value, String name) {
         Objects.requireNonNull(value, name);
         if (value.compareTo(ONE_MILLISECOND) < 0 || value.compareTo(LONGEST) > 0) {
             throw new IllegalArgumentException("Invalid execution " + name + ": 1 to 2147483647 milliseconds");
         }
-        return value;
     }
 }

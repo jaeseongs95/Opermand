@@ -8,13 +8,11 @@ import java.util.Set;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
-import org.springframework.stereotype.Component;
 
 /**
  * Enforces {@code Origin == BRIDGE_ADMIN_ORIGIN} rules for browser mutations, token login, and Bearer requests carrying an {@code Origin} header,
  * and applies standard admin response headers ({@code Cache-Control: no-store}, {@code X-Content-Type-Options: nosniff}).
  */
-@Component
 public class AdminRequestPolicy {
 
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
@@ -109,5 +107,33 @@ public class AdminRequestPolicy {
     public void applyStandardHeaders(HttpServletResponse response) {
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
         response.setHeader("X-Content-Type-Options", "nosniff");
+    }
+
+    /** Reads a header value only when it appears at most once; returns {@code null} when absent or duplicated. */
+    public static String readSingleHeader(HttpServletRequest request, String headerName) {
+        Enumeration<String> headers = request.getHeaders(headerName);
+        if (headers == null) {
+            return request.getHeader(headerName);
+        }
+        String single = null;
+        int count = 0;
+        while (headers.hasMoreElements()) {
+            single = headers.nextElement();
+            count++;
+            if (count > 1) {
+                return null;
+            }
+        }
+        return single;
+    }
+
+    /** Extracts a single non-empty {@code Authorization: Bearer <token>} value, rejecting duplicate or malformed headers. */
+    public static String extractBearerToken(HttpServletRequest request) {
+        String header = readSingleHeader(request, HttpHeaders.AUTHORIZATION);
+        if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
+            return null;
+        }
+        String token = header.substring(7).trim();
+        return token.isEmpty() ? null : token;
     }
 }

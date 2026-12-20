@@ -27,7 +27,6 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.regex.Pattern;
-import org.springframework.stereotype.Component;
 import org.springframework.util.unit.DataSize;
 
 /**
@@ -42,7 +41,6 @@ import org.springframework.util.unit.DataSize;
  * {@code backupName} so {@link io.github.jaeseongs95.opermand.ssh.sftp.AtomicReplacer} can read back the replaced file
  * over SFTP and either delete the backup or roll back.
  */
-@Component
 public final class WindowsMetadataPreservingReplacer implements MetadataPreservingReplacer {
 
     private static final int EXIT_UNSAFE_PATH = 3;
@@ -157,9 +155,9 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
             frame -> new SinkResult.Accepted(),
             control).outcome();
         if (outcome.reason() == ExecutionReason.EXIT
-            && outcome.exit() instanceof ExitStatus.Exited exited
+            && outcome.exit() instanceof ExitStatus.Exited(int code)
             && outcome.failure().code() != ExecutionErrorCode.SSH_CONNECT_FAILED) {
-            return switch (exited.code()) {
+            return switch (code) {
                 case 0 -> new Replaced(ReplaceMethod.WINDOWS_REPLACE_FILE);
                 case EXIT_UNSAFE_PATH -> new Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None());
                 case EXIT_FILE_CHANGED -> new Refused(TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None());

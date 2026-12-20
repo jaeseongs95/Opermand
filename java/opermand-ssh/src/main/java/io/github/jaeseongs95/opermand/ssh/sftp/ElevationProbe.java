@@ -21,7 +21,6 @@ import io.github.jaeseongs95.opermand.domain.operation.ExecutionReason;
 import io.github.jaeseongs95.opermand.domain.operation.ExitStatus;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
 import java.util.Objects;
-import org.springframework.stereotype.Component;
 
 /**
  * Asks a target whether elevated file work is allowed (stage 3 design 6.1, decision Q8): it runs the fixed probe of the plan with the {@link RemoteExecutor} and reads
@@ -33,7 +32,6 @@ import org.springframework.stereotype.Component;
  * holds no user input. A plan without elevation is answered without a connection: {@code NotApplicable} with the operating system of the target, which the target source
  * knows.
  */
-@Component
 public class ElevationProbe {
 
     private final RemoteExecutor executor;

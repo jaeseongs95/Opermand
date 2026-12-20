@@ -581,14 +581,12 @@ final class VernacularRfbClient implements RfbClientPort {
         if (ex instanceof AuthenticationFailedException || ex instanceof AuthenticationRequiredException) {
             return classifier.classify(DesktopErrorCode.DESKTOP_AUTH_FAILED, false, ExecutionAttempt.NOT_ATTEMPTED, "");
         }
-        if (ex instanceof UnsupportedEncodingException) {
-            return classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_ENCODING, false, ExecutionAttempt.UNKNOWN, "");
-        }
-        if (ex instanceof UnknownMessageTypeException) {
-            return classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_MESSAGE, false, ExecutionAttempt.UNKNOWN, "");
-        }
-        if (ex instanceof InvalidMessageException) {
-            return classifier.classify(DesktopErrorCode.DESKTOP_INVALID_FRAME, false, ExecutionAttempt.UNKNOWN, "");
+        switch (ex) {
+            case UnsupportedEncodingException _ -> { return classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_ENCODING, false, ExecutionAttempt.UNKNOWN, ""); }
+            case UnknownMessageTypeException _ -> { return classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_MESSAGE, false, ExecutionAttempt.UNKNOWN, ""); }
+            case InvalidMessageException _ -> { return classifier.classify(DesktopErrorCode.DESKTOP_INVALID_FRAME, false, ExecutionAttempt.UNKNOWN, ""); }
+            default -> {
+            }
         }
         if (cause instanceof SocketTimeoutException) {
             return duringStartup ? classifier.startTimeout() : classifier.operationTimeout();

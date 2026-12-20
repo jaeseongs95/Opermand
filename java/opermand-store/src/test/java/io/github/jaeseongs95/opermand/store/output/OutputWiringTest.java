@@ -20,8 +20,7 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
 
 /** The adapters as the product wires them: scanned stereotypes with constructor injection and the limits bean of {@link OutputConfiguration}. */
 @StoreTest
-@Import({JdbcOutputManifestStore.class, FileOutputPayloadStore.class, OutputFiles.class, OutputStartupCheck.class, OutputMapper.class, OutputConfiguration.class,
-    OutputWiringBeans.class})
+@Import({OutputStoreConfiguration.class, OutputWiringBeans.class})
 class OutputWiringTest {
 
     private static final Instant T0 = Clock.fixed(Instant.parse("2026-11-12T00:00:00Z"), ZoneOffset.UTC).instant();

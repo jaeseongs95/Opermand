@@ -36,7 +36,7 @@ import io.github.jaeseongs95.opermand.store.TestSavepoints;
  * TC-D0124-03/04 & ..409: single optimistic lock via Spring Data JDBC {@code @Version} on {@code runtime_capacity}.
  */
 @StoreTest
-@Import({JdbcRuntimeCapacityStore.class, CapacityMapper.class})
+@Import(CapacityStoreConfiguration.class)
 class JdbcRuntimeCapacityStoreTest {
 
     private static final long WAIT_SECONDS = 30;

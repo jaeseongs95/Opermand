@@ -20,8 +20,6 @@ import java.util.Set;
 import java.util.function.LongConsumer;
 import java.util.regex.Pattern;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactPayloadStore;
 import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
@@ -46,7 +44,6 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  * <p>What is created is private to its owner ({@link PrivateStorages}); what exists is used as it is (decision). An append acquires a file lock, verifies the
  * logical plaintext offset, re-encrypts any trailing partial chunk with a fresh random IV, and calls {@code FileChannel#force(true)} before returning.
  */
-@Component
 public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedPayloads {
 
     /** Opaque 48-hex filename with no extension so file kind/purpose is not exposed on disk. */
@@ -75,7 +72,6 @@ public class FileArtifactPayloadStore implements ArtifactPayloadStore, RetainedP
     private final ChunkedAeadCodec codec;
     private final ChannelOpener channelOpener;
 
-    @Autowired
     public FileArtifactPayloadStore(StorageRoots roots, PrivateStorages storages, ChunkedAeadCodec codec) {
         this(roots, storages, codec, FileChannel::open);
     }

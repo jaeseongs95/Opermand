@@ -305,6 +305,11 @@ public final class DesktopSessionCoordinator {
                 throw terminationFailure(expiredDuringResolve);
             }
 
+            synchronized (fresh.ioLock) {
+                if (fresh.closed) {
+                    throw terminationFailure(fresh.expired);
+                }
+            }
             RfbClientPort client = endpointLifecycle.openTransport(
                 target, targetId, expectedRevision, lease.sessionId(), lease.expiresAt(), endpoint, cancelSource
             );
@@ -349,6 +354,17 @@ public final class DesktopSessionCoordinator {
         } finally {
             if (!completed) {
                 cleanupFailedOpen(fresh, openFailure);
+            }
+            boolean forgetAfterOpen = false;
+            synchronized (fresh.ioLock) {
+                fresh.openInFlight = false;
+                if (fresh.closed && fresh.teardownReceipt != null) {
+                    forgetAfterOpen = true;
+                }
+            }
+            if (forgetAfterOpen) {
+                drainLateForwardsIfAny(fresh.sessionId);
+                forwardRegistry.forgetSession(fresh.sessionId);
             }
         }
     }
@@ -585,8 +601,11 @@ public final class DesktopSessionCoordinator {
 
     /** Closes all live sessions and shuts down the asynchronous remote endpoint teardown executor. */
     public List<TeardownReceipt> closeAll() {
-        shuttingDown = true;
-        List<LiveDesktopSession> all = List.copyOf(sessions.values());
+        List<LiveDesktopSession> all;
+        synchronized (admissionLock) {
+            shuttingDown = true;
+            all = List.copyOf(sessions.values());
+        }
         List<TeardownReceipt> receipts = new ArrayList<>(all.size());
         for (LiveDesktopSession session : all) {
             synchronized (session.ioLock) {
@@ -618,7 +637,6 @@ public final class DesktopSessionCoordinator {
         }
         int reaped = 0;
         for (LiveDesktopSession session : candidates) {
-            boolean disposed = false;
             synchronized (session.ioLock) {
                 if (session.closed || sessions.get(session.sessionId) != session) {
                     continue;
@@ -629,12 +647,9 @@ public final class DesktopSessionCoordinator {
                     continue;
                 }
                 disposeLocked(session, false, true, true);
-                disposed = true;
             }
-            if (disposed) {
-                leaseSync.expireQuietly(session.sessionId);
-                reaped++;
-            }
+            leaseSync.expireQuietly(session.sessionId);
+            reaped++;
         }
         return reaped;
     }
@@ -892,8 +907,16 @@ public final class DesktopSessionCoordinator {
                 session.expired ? DesktopLeaseState.EXPIRED : DesktopLeaseState.CLOSED
             );
         }
-        forwardRegistry.forgetSession(session.sessionId);
+        if (!session.openInFlight) {
+            forwardRegistry.forgetSession(session.sessionId);
+        }
         return receipt;
+    }
+
+    private void drainLateForwardsIfAny(String sessionId) {
+        if (forwardRegistry.activeForwardCount(sessionId) > 0) {
+            forwardRegistry.teardownSession(sessionId, false);
+        }
     }
 
     private LiveDesktopSession requireLiveSession(String ownerId, String sessionId, long epoch) {

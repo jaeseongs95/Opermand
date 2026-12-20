@@ -58,7 +58,7 @@ import io.github.jaeseongs95.opermand.store.TestSavepoints;
  * disk of the machine is. The slice rolls every test back.
  */
 @StoreTest
-@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, FileArtifactPayloadStore.class, ArtifactTestStorage.class})
+@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactTestStorage.class})
 class JdbcArtifactRegistryTest {
 
     private static final long MAX_FILE = ArtifactLimits.MAX_FILE_BYTES;

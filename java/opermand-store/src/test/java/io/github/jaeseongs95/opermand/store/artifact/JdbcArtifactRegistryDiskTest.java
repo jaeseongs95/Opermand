@@ -21,7 +21,7 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
  * disk was short).
  */
 @StoreTest
-@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, FileArtifactPayloadStore.class, ArtifactTestStorage.class})
+@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactTestStorage.class})
 class JdbcArtifactRegistryDiskTest {
 
     @TestConfiguration(proxyBeanMethods = false)

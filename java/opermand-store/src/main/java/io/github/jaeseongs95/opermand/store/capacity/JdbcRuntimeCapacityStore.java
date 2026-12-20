@@ -6,12 +6,10 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
 import org.springframework.data.relational.core.conversion.DbActionExecutionException;
 import org.springframework.jdbc.core.JdbcOperations;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.capacity.CapacityState;
 import io.github.jaeseongs95.opermand.app.capacity.RuntimeCapacityStore;
@@ -23,7 +21,6 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
  * Transaction boundaries belong to the calling service (Principles 4.4); this repository opens no transactions and uses no savepoints.
  * {@link #initialize} lets {@link org.springframework.dao.DuplicateKeyException} propagate so the caller rolls back the transaction and reads the winner in a fresh read-only transaction.
  */
-@Repository
 public class JdbcRuntimeCapacityStore implements RuntimeCapacityStore {
 
     private static final int THE_ROW = 1;
@@ -41,7 +38,6 @@ public class JdbcRuntimeCapacityStore implements RuntimeCapacityStore {
         this(capacities, targets, aggregates, mapper, null);
     }
 
-    @Autowired
     public JdbcRuntimeCapacityStore(RuntimeCapacityRowRepository capacities, RuntimeCapacityTargetRowRepository targets, JdbcAggregateOperations aggregates,
                                     CapacityMapper mapper, JdbcOperations jdbcOperations) {
         this.capacities = capacities;

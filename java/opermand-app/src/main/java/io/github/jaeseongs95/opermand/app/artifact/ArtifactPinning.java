@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.app.artifact;
 
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
@@ -16,7 +15,6 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
  * <p>The call comes from the listener of the terminal operations, which is a call in memory; it is not the only way an artifact is given back. {@code SettlementRecovery} finds
  * the artifacts that are still pinned by an operation that is in a final state, at the start and every minute, and has this class called for them.
  */
-@Component
 public class ArtifactPinning {
 
     private final ArtifactRegistry registry;

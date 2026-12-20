@@ -12,7 +12,6 @@ import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentUnreadableException;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
@@ -24,7 +23,6 @@ import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
  * <p>Binary layout: {@code [magic "PAT1" 4B][ver 1B (=1)][keyIdLen 1B][keyId UTF-8][iv 12B][ciphertext + 16B GCM tag]}.
  * Associated Authenticated Data (AAD) binds {@code ver}, {@code keyId}, {@code attachmentId}, and {@code role}.
  */
-@Component
 public class Pat1Envelope {
 
     static final byte[] MAGIC = {'P', 'A', 'T', '1'};

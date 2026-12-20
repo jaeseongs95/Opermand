@@ -164,15 +164,15 @@ class OAuthEnvironmentEditorTest {
         var nullOAuth = new BridgeProperties.OAuth(false, null, null, null, null, null, null, null, null, null);
         assertThat(nullOAuth.toRuntimePolicy()).isEqualTo(OAuthRuntimePolicy.defaults());
         assertThat(new BridgeProperties.OAuth.UrlHolder(null).url()).isEmpty();
-        assertThat(new BridgeProperties.OAuth.TokenTtl((BridgeProperties.OAuth.TokenTtl.AccessToken) null).token().ttl().seconds())
+        assertThat(new BridgeProperties.OAuth.TokenTtl(null).token().ttl().seconds())
             .isEqualTo(OAuthRuntimePolicy.DEFAULT_ACCESS_TOKEN_TTL_SECONDS);
         assertThat(new BridgeProperties.OAuth.TokenTtl.AccessToken(null).ttl().seconds())
             .isEqualTo(OAuthRuntimePolicy.DEFAULT_ACCESS_TOKEN_TTL_SECONDS);
-        assertThat(new BridgeProperties.OAuth.RefreshTtl((BridgeProperties.OAuth.RefreshTtl.RefreshToken) null).token().ttl().seconds())
+        assertThat(new BridgeProperties.OAuth.RefreshTtl(null).token().ttl().seconds())
             .isEqualTo(OAuthRuntimePolicy.DEFAULT_REFRESH_TOKEN_TTL_SECONDS);
         assertThat(new BridgeProperties.OAuth.RefreshTtl.RefreshToken(null).ttl().seconds())
             .isEqualTo(OAuthRuntimePolicy.DEFAULT_REFRESH_TOKEN_TTL_SECONDS);
-        assertThat(new BridgeProperties.OAuth.AuthCode((BridgeProperties.OAuth.AuthCode.CodeTtl) null).code().ttl().seconds())
+        assertThat(new BridgeProperties.OAuth.AuthCode(null).code().ttl().seconds())
             .isEqualTo(OAuthRuntimePolicy.DEFAULT_AUTH_CODE_TTL_SECONDS);
         assertThat(new BridgeProperties.OAuth.AuthCode.CodeTtl(null).ttl().seconds())
             .isEqualTo(OAuthRuntimePolicy.DEFAULT_AUTH_CODE_TTL_SECONDS);

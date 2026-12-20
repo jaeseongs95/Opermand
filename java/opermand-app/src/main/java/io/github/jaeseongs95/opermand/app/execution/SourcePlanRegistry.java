@@ -6,8 +6,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.operation.TerminalOperationListener;
 import io.github.jaeseongs95.opermand.domain.approval.ApprovalPolicy;
@@ -24,7 +22,6 @@ import io.github.jaeseongs95.opermand.domain.text.SourceText;
  * {@link SourceOperationRunner} dispatches the operation, and is removed automatically when an operation reaches any terminal state (expired, denied,
  * cancelled, settled). Total memory is strictly bounded to {@code requestCapacity * SourceText.MAX_BYTES} (request capacity x 16 KiB).
  */
-@Component
 public class SourcePlanRegistry implements TerminalOperationListener {
 
     private final Object lock = new Object();
@@ -33,7 +30,6 @@ public class SourcePlanRegistry implements TerminalOperationListener {
     private final long maxBytes;
     private long totalBytes;
 
-    @Autowired
     public SourcePlanRegistry(ApprovalPolicy policy) {
         this(Objects.requireNonNull(policy, "policy").requestCapacity().value());
     }

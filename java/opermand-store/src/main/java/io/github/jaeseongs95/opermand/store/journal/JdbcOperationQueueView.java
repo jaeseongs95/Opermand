@@ -18,7 +18,6 @@ import java.util.function.Supplier;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.journal.OperationQueueView;
 import io.github.jaeseongs95.opermand.app.journal.TargetFilter;
@@ -40,7 +39,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
  * {@link OperationQueueView} over the journal tables: the counts and lists the scheduler's decision needs, read in one transaction and handed over as the domain's
  * {@code SchedulingView}. Nothing here decides; the decision is {@code OperationScheduler}'s.
  */
-@Repository
 public class JdbcOperationQueueView implements OperationQueueView {
 
     private final OperationRowRepository operations;

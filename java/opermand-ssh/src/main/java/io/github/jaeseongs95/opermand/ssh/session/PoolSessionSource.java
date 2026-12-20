@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.ssh.session;
 import java.util.Objects;
 
 import org.apache.sshd.client.session.ClientSession;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelToken;
 import io.github.jaeseongs95.opermand.app.remote.RemoteTarget;
@@ -20,7 +19,6 @@ import io.github.jaeseongs95.opermand.ssh.sftp.SessionSource;
  *
  * <p>The lease of the file adapter is the pool's {@link ChannelLease}: closing it gives the permit back, and discarding it says the transport is lost ({@code sessionLost}).
  */
-@Component
 public final class PoolSessionSource implements SessionSource {
 
     private final SshSessionPool pool;
@@ -35,9 +33,9 @@ public final class PoolSessionSource implements SessionSource {
         Objects.requireNonNull(cancel, "cancel");
         return switch (pool.acquire(target.profile(), cancel)) {
             case AcquireResult.Leased leased -> new SessionAcquisition.Acquired(new PooledLease(leased.lease()));
-            case AcquireResult.Failed failed -> new SessionAcquisition.Unavailable(TransferFailureCause.CONNECT_FAILED);
-            case AcquireResult.NoChannelPermit noPermit -> new SessionAcquisition.Unavailable(TransferFailureCause.CHANNEL_OPEN_FAILED);
-            case AcquireResult.Cancelled cancelled -> new SessionAcquisition.Unavailable(TransferFailureCause.CANCELLED);
+            case AcquireResult.Failed _ -> new SessionAcquisition.Unavailable(TransferFailureCause.CONNECT_FAILED);
+            case AcquireResult.NoChannelPermit _ -> new SessionAcquisition.Unavailable(TransferFailureCause.CHANNEL_OPEN_FAILED);
+            case AcquireResult.Cancelled _ -> new SessionAcquisition.Unavailable(TransferFailureCause.CANCELLED);
         };
     }
 

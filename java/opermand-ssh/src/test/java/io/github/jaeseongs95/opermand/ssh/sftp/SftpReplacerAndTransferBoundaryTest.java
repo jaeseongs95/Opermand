@@ -579,7 +579,7 @@ class SftpReplacerAndTransferBoundaryTest {
         sftpClientRef.set(sftpProxy((p, m, a) -> switch (m.getName()) {
             case "lstat" -> {
                 if (((String) a[0]).endsWith("file.txt")) {
-                    yield lstatCount.incrementAndGet() == 1 ? regularAttrs(5, 1000, 0644) : regularAttrs(5, 1000, 0644);
+                    yield regularAttrs(5, 1000, 0644);
                 }
                 yield dirAttrs();
             }

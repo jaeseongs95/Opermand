@@ -410,7 +410,7 @@ class AdminUiPlaywrightTest {
                 Locator deskObserveBtn = deskPanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Refresh frame"));
                 Locator deskCloseBtn = deskPanel.getByRole(AriaRole.BUTTON, new Locator.GetByRoleOptions().setName("Close session"));
                 deskOpenBtn.click();
-                page.waitForCondition(() -> Boolean.TRUE.equals(page.locator("#topbar-lang").isDisabled()));
+                page.waitForCondition(() -> page.locator("#topbar-lang").isDisabled());
                 assertThat(deskTarget.isDisabled()).isTrue();
                 assertThat(deskOpenBtn.isDisabled()).isTrue();
                 assertThat(deskStatusBtn.isDisabled()).isFalse();
@@ -424,7 +424,7 @@ class AdminUiPlaywrightTest {
                 deskCanvas.focus();
                 page.keyboard().press("Control+c");
                 page.waitForCondition(() -> !desktopBackend.inputBodies().isEmpty() && !deskCloseBtn.isDisabled());
-                assertThat(desktopBackend.inputBodies().get(0)).contains("\"type\":\"key\"").contains("65507");
+                assertThat(desktopBackend.inputBodies().getFirst()).contains("\"type\":\"key\"").contains("65507");
                 // WCAG 2.1.2 keyboard exit: Escape shifts focus out of canvasWrap to Close session without trapping
                 page.keyboard().press("Escape");
                 assertThat((String) page.evaluate("() => document.activeElement?.textContent")).isEqualTo("Close session");
@@ -432,7 +432,7 @@ class AdminUiPlaywrightTest {
                 page.keyboard().press("Tab");
                 assertThat((Boolean) page.evaluate("() => !document.activeElement?.classList?.contains('desktop-canvas-wrap')")).isTrue();
                 deskCloseBtn.click();
-                page.waitForCondition(() -> !Boolean.TRUE.equals(page.locator("#topbar-lang").isDisabled()));
+                page.waitForCondition(() -> !page.locator("#topbar-lang").isDisabled());
                 assertThat(deskTarget.isDisabled()).isFalse();
                 assertThat(deskOpenBtn.isDisabled()).isFalse();
                 assertThat(desktopBackend.calls()).contains("open", "status", "observe", "input", "close");
@@ -552,12 +552,12 @@ class AdminUiPlaywrightTest {
                     // HTTP 410 DESKTOP_EXPIRED, HTTP 409 DESKTOP_STALE_LEASE, and HTTP 404 DESKTOP_NOT_FOUND unlock controls and preserve panel
                     for (int i = 0; i < 3; i++) {
                         errOpen.click();
-                        deskErrPage.waitForCondition(() -> Boolean.TRUE.equals(deskErrPage.locator("#topbar-lang").isDisabled()));
+                        deskErrPage.waitForCondition(() -> deskErrPage.locator("#topbar-lang").isDisabled());
                         assertThat(errTarget.isDisabled()).isTrue();
                         assertThat(errOpen.isDisabled()).isTrue();
 
                         errStatus.click();
-                        deskErrPage.waitForCondition(() -> !Boolean.TRUE.equals(deskErrPage.locator("#topbar-lang").isDisabled()));
+                        deskErrPage.waitForCondition(() -> !deskErrPage.locator("#topbar-lang").isDisabled());
                         assertThat(errTarget.isDisabled()).isFalse();
                         assertThat(errOpen.isDisabled()).isFalse();
                         assertThat(errStatus.isDisabled()).isTrue();

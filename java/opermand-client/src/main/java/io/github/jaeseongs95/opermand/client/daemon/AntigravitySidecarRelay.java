@@ -81,7 +81,7 @@ public final class AntigravitySidecarRelay {
         }
         if (!reply.path("hasNotice").asBoolean(false)) {
             // If long-poll returned empty abnormally quickly (e.g. daemon shutting down), back off instead of spinning.
-            boolean abnormalFastEmpty = clampedWait >= 100L && elapsedMs < Math.min(50L, clampedWait / 2L);
+            boolean abnormalFastEmpty = clampedWait >= 100L && elapsedMs < 50L;
             return new PollOutcome(abnormalFastEmpty, false);
         }
         String sessionId = reply.path("sessionId").asString("");

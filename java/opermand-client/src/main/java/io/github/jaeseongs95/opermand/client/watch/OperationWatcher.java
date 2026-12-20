@@ -64,7 +64,7 @@ public final class OperationWatcher {
                 finalProbeDone = true;
                 remainingMs = 0L;
             }
-            long pollWaitMs = Math.min(Math.min(request.pollWaitMs(), HttpOperationObserver.MAX_SERVER_WAIT_MS), Math.max(0L, remainingMs));
+            long pollWaitMs = Math.min(Math.min(request.pollWaitMs(), HttpOperationObserver.MAX_SERVER_WAIT_MS), remainingMs);
             long cycleStartedMs = clock.millis();
             try {
                 OperationObserver.ObservedOperation obs = currentId != null && !currentId.isBlank()
@@ -87,7 +87,7 @@ public final class OperationWatcher {
                 }
                 long elapsedMs = Math.max(0L, afterMs - cycleStartedMs);
                 if (elapsedMs < MIN_POLL_INTERVAL_MS) {
-                    long pauseMs = Math.min(MIN_POLL_INTERVAL_MS - elapsedMs, Math.max(0L, deadlineMs - afterMs));
+                    long pauseMs = Math.min(MIN_POLL_INTERVAL_MS - elapsedMs, deadlineMs - afterMs);
                     if (pauseMs > 0L) {
                         sleeper.sleep(pauseMs);
                     }
@@ -100,7 +100,7 @@ public final class OperationWatcher {
                 if (nowMs >= deadlineMs) {
                     return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
                 }
-                long sleepMs = Math.min(backoffMs, Math.max(0L, deadlineMs - nowMs));
+                long sleepMs = Math.min(backoffMs, deadlineMs - nowMs);
                 backoffMs = Math.min(backoffMs * 2L, MAX_BACKOFF_MS);
                 try {
                     if (sleepMs > 0L) {

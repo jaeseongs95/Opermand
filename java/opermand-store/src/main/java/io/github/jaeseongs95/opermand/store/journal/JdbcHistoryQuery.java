@@ -8,7 +8,6 @@ import java.util.Optional;
 import java.util.function.Supplier;
 
 import org.springframework.data.domain.PageRequest;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.journal.HistoryCursor;
 import io.github.jaeseongs95.opermand.app.journal.HistoryFilter;
@@ -27,7 +26,6 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
  * <p>{@link #fetchPage} and {@link #fetchPublicMetadata} perform SQL queries only (inside the caller's read-only transaction) and return a supplier that decrypts
  * operation body attachments outside the transaction with per-row masked fallback on unreadable bodies (stage 4 design B-15, Principles 4.4).
  */
-@Repository
 public class JdbcHistoryQuery implements HistoryQuery {
 
     private final OperationRowRepository operations;

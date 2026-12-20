@@ -117,7 +117,7 @@ public final class PortalServerApplication {
             env.getPropertySources().addFirst(new SimpleCommandLinePropertySource(safeArgs));
         }
         try {
-            new SecretEnvFileLoader().postProcessEnvironment(env, null);
+            new SecretEnvFileLoader().loadFromEnvironment(env);
         } catch (IllegalArgumentException | IllegalStateException | UncheckedIOException | UnsafeStorageException ex) {
             LOG.debug("Ignoring invalid secret env file while resolving startup failure dataDir", ex);
         }
@@ -261,9 +261,7 @@ public final class PortalServerApplication {
             throw ex;
         } finally {
             if (!started) {
-                closeQuietly(admin, startupFailure);
-                closeQuietly(mcp, startupFailure);
-                closeQuietly(parent, startupFailure);
+                closeContextsInOrder(admin, mcp, parent, startupFailure);
             }
         }
     }
@@ -299,6 +297,17 @@ public final class PortalServerApplication {
         }
     }
 
+    static void closeContextsInOrder(
+        ConfigurableApplicationContext admin,
+        ConfigurableApplicationContext mcp,
+        ConfigurableApplicationContext parent,
+        Throwable primaryFailure
+    ) {
+        closeQuietly(admin, primaryFailure);
+        closeQuietly(mcp, primaryFailure);
+        closeQuietly(parent, primaryFailure);
+    }
+
     /** Handle to a running two-port Opermand instance; closing closes the parent and both children. */
     public record RunningPortal(
         ConfigurableApplicationContext parent,
@@ -313,18 +322,24 @@ public final class PortalServerApplication {
         }
 
         public int mcpPort() {
-            return ((WebServerApplicationContext) mcp).getWebServer().getPort();
+            return webServerPort(mcp, "MCP");
         }
 
         public int adminPort() {
-            return ((WebServerApplicationContext) admin).getWebServer().getPort();
+            return webServerPort(admin, "Admin");
+        }
+
+        private static int webServerPort(ConfigurableApplicationContext ctx, String label) {
+            var server = ((WebServerApplicationContext) ctx).getWebServer();
+            if (server == null) {
+                throw new IllegalStateException(label + " web server is not initialized");
+            }
+            return server.getPort();
         }
 
         @Override
         public void close() {
-            if (parent.isActive()) {
-                parent.close();
-            }
+            closeContextsInOrder(admin, mcp, parent, null);
         }
     }
 }

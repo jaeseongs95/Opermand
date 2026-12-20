@@ -2,12 +2,20 @@ package io.github.jaeseongs95.opermand.web.admin;
 
 import java.time.Clock;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
+import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
+import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
+import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService;
+import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
+import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
  * Registers all Admin HTTP API controllers, helper beans, and default extension fallbacks inside the admin child context.
@@ -15,7 +23,6 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 @Configuration(proxyBeanMethods = false)
 @Import({
     OperationViewPresenter.class,
-    AdminRequestHelper.class,
     TargetAdminController.class,
     OperationAdminController.class,
     ReconciliationAdminController.class,
@@ -31,6 +38,22 @@ import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
     TargetManagementAdminController.class
 })
 public class AdminApiConfiguration {
+
+    @Bean
+    public AdminRequestHelper adminRequestHelper(
+        JsonMapper jsonMapper,
+        DeviceTokenService deviceTokens,
+        BrowserSessionAdapter sessionAdapter,
+        WebSecuritySettings securitySettings,
+        ConfiguredTargets configuredTargets,
+        TargetSource targetSource,
+        ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider
+    ) {
+        return new AdminRequestHelper(
+            jsonMapper, deviceTokens, sessionAdapter, securitySettings,
+            configuredTargets, targetSource, persistentSessionServiceProvider
+        );
+    }
 
     public static final String CURRENT_VERSION = "4.5.4";
 

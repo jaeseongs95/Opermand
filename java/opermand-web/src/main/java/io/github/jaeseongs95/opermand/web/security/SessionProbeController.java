@@ -551,9 +551,10 @@ public class SessionProbeController {
         if (persistentSessionService != null) {
             return persistentSessionService.currentPolicy();
         }
-        long minutes = Math.max(
+        long minutes = Math.clamp(
+            sessionAdapter.effectiveMaxLifetime().toMinutes(),
             AdminSessionPolicy.MIN_TTL_MINUTES,
-            Math.min(AdminSessionPolicy.MAX_TTL_MINUTES, sessionAdapter.effectiveMaxLifetime().toMinutes())
+            AdminSessionPolicy.MAX_TTL_MINUTES
         );
         return new AdminSessionPolicy((int) minutes, "system", Instant.EPOCH);
     }

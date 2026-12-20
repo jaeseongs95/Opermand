@@ -102,7 +102,7 @@ final class SharedCommandUtilityRules {
         try {
             URI uri = URI.create(value);
             String scheme = uri.getScheme();
-            if (scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
                 return false;
             }
             String host = uri.getHost();

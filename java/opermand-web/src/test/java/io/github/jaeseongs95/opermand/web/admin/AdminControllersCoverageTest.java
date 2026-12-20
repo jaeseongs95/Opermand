@@ -29,6 +29,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -1005,10 +1006,10 @@ class AdminControllersCoverageTest {
             @Override
             public ReconcileOutcome reconcile(OperationId id, ReconciliationEvidence evidence) {
                 ReconcileOutcome custom = nextReconcile.getAndSet(null);
-                if (custom != null) {
-                    return custom;
-                }
-                return new ReconcileOutcome.Reconciled(opSrc, new ReconciliationBacklog(0, 10));
+                return Objects.requireNonNullElseGet(
+                    custom,
+                    () -> new ReconcileOutcome.Reconciled(opSrc, new ReconciliationBacklog(0, 10))
+                );
             }
         };
 
@@ -1928,7 +1929,7 @@ class AdminControllersCoverageTest {
         assertThat(controller.trackedWatchPrincipalCount()).isZero();
 
         // Non-expired OPERATION_OBSERVER_ABORTED wrapped in CompletionException propagates 409; null-cause CompletionException maps to 409
-        nextAwaitAny.set(cancel -> CompletableFuture.<Void>completedFuture(null).<WaitResult>thenApply(ignored -> {
+        nextAwaitAny.set(cancel -> CompletableFuture.<Void>completedFuture(null).thenApply(ignored -> {
             throw new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED);
         }));
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth)
@@ -1985,7 +1986,7 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
         // observeById unwraps CompletionException with PortalException cause and handles null-cause CompletionException
-        nextObserve.set(() -> CompletableFuture.<Void>completedFuture(null).<Observation>thenApply(ignored -> {
+        nextObserve.set(() -> CompletableFuture.<Void>completedFuture(null).thenApply(ignored -> {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
         }));
         performAsync(mvc, get("/api/" + opPendingId.value() + "?observe=1").principal(ownerAuth))

@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.app.file;
 
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactPinning;
 import io.github.jaeseongs95.opermand.app.operation.TerminalOperationListener;
@@ -14,7 +13,6 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
  * listener of {@link TerminalOperationListener}, so the dispatcher does not know about artifacts. An operation of another kind is not its business; an {@code UNKNOWN} one keeps
  * the artifact (see {@link ArtifactPinning}); telling it twice, as {@code SettlementRecovery} does for an operation whose first call was lost, is harmless.
  */
-@Component
 public class UploadArtifactRelease implements TerminalOperationListener {
 
     private final ArtifactPinning pinning;

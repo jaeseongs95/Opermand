@@ -8,7 +8,6 @@ import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.core.AuthenticationException;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenVerification;
@@ -19,7 +18,6 @@ import io.github.jaeseongs95.opermand.app.device.DeviceTokenVerification;
  * for an active {@code pdt1.<id>.<secret>} device token. Revoked device tokens fold into {@code DEVICE_TOKEN_REFUSED};
  * malformed or unknown tokens return 401 with no audit write.
  */
-@Component
 public class BearerTokenAuthenticationProvider implements AuthenticationProvider {
 
     public static final String ROLE_OWNER = "ROLE_OWNER";

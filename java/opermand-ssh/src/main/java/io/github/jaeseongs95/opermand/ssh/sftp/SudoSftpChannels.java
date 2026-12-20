@@ -13,9 +13,7 @@ import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.common.SftpException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.core.NestedExceptionUtils;
-import org.springframework.stereotype.Component;
 
 /**
  * Opens an SFTP channel with elevated rights on a POSIX target: the SFTP server of the target started with {@code sudo -n} on an {@code exec} channel and spoken to with
@@ -36,7 +34,6 @@ import org.springframework.stereotype.Component;
  * not there, as on the plain path (the caller has no other use for telling them apart, so they are one result); only a session that is gone is {@link Opening.Lost}.
  * The failure to close the channel that looked is the channel's own and does not change what the look found.
  */
-@Component
 public class SudoSftpChannels {
 
     private static final Logger LOG = LoggerFactory.getLogger(SudoSftpChannels.class);
@@ -111,7 +108,6 @@ public class SudoSftpChannels {
      * @param classifier the meaning of an SFTP failure
      * @param serverPaths the places to look for the server program of a target, in order
      */
-    @Autowired
     public SudoSftpChannels(SftpChannels plain, SftpFailureClassifier classifier, SftpServerPaths serverPaths) {
         this.plain = Objects.requireNonNull(plain, "plain");
         this.classifier = Objects.requireNonNull(classifier, "classifier");

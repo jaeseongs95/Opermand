@@ -4,8 +4,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -45,7 +43,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
  * effect has begun before the first byte is sent; a failure to store it stops the operation with {@code PERSISTENCE_FAILED} at the start. Nothing has been sent when
  * this throws.
  */
-@Component
 public class DispatchChecks {
 
     private final OperationJournal journal;
@@ -59,7 +56,6 @@ public class DispatchChecks {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public DispatchChecks(OperationJournal journal, TargetSource targets, MaintenanceView maintenance, ApprovalPolicy approvalPolicy, ApprovalJudge judge,
                           AuditGate audit, OperationEvents events, Clock clock, PlatformTransactionManager transactionManager) {
         this(journal, targets, maintenance, approvalPolicy, judge, audit, events, clock, readOnly(transactionManager), new TransactionTemplate(transactionManager));

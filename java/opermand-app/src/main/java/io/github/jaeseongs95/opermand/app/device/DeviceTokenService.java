@@ -9,7 +9,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.regex.Pattern;
 
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
@@ -28,7 +27,6 @@ import io.github.jaeseongs95.opermand.domain.id.Digester;
  * Use cases for scoped device tokens ({@code pdt1.<id>.<secret>}): issuing, listing, idempotent revoking, and constant-time verification
  *. Owns all transaction boundaries above {@link DeviceTokenStore} (Principles 4.4).
  */
-@Service
 public class DeviceTokenService {
 
     public static final String PREFIX = "pdt1.";

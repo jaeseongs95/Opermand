@@ -14,8 +14,6 @@ import java.util.concurrent.locks.ReentrantLock;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.annotation.Order;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -30,8 +28,6 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
  * Strictly obeys {@code A-TX-NO-FILE-IO}: all file I/O runs outside database transactions,
  * followed by short DB synchronization transactions and atomic publication into {@link OAuthServerSettings.KeyRingHolder}.
  */
-@Component
-@Order(StartupStep.OAUTH)
 public final class OAuthKeyBootstrapService implements StartupStep {
 
     private static final Logger LOG = LoggerFactory.getLogger(OAuthKeyBootstrapService.class);

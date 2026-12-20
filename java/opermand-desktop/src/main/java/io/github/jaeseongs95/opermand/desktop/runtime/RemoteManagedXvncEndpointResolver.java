@@ -186,9 +186,9 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         }
         TargetLookup lookup = targetSource.lookup(target.id());
         RemoteTarget remoteTarget;
-        if (lookup instanceof TargetLookup.Found found) {
-            Target current = found.target().target();
-            remoteTarget = new RemoteTarget(current.id(), found.target().revision(), current.writeProfile(), AccessMode.READ_WRITE);
+        if (lookup instanceof TargetLookup.Found(var resolved)) {
+            Target current = resolved.target();
+            remoteTarget = new RemoteTarget(current.id(), resolved.revision(), current.writeProfile(), AccessMode.READ_WRITE);
         } else if (lookup instanceof TargetLookup.Disabled) {
             TargetRevision teardownRevision = targetRevision != null ? targetRevision : TargetRevision.of("0".repeat(64));
             remoteTarget = new RemoteTarget(target.id(), teardownRevision, target.writeProfile(), AccessMode.READ_WRITE);
@@ -214,8 +214,8 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
             );
             ExecutionOutcome outcome = report.outcome();
             if (outcome.reason() != ExecutionReason.EXIT
-                || !(outcome.exit() instanceof ExitStatus.Exited exited)
-                || exited.code() != 0) {
+                || !(outcome.exit() instanceof ExitStatus.Exited(int code))
+                || code != 0) {
                 LOG.warn(
                     "Remote Xvnc teardown for target {} (display={}, pid={}) did not exit cleanly: reason={}, exit={}, stderr={}",
                     target.id().value(),
@@ -245,7 +245,7 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
 
     private void verifyTargetRevision(TargetId targetId, TargetRevision expectedRevision) {
         TargetLookup lookup = targetSource.lookup(targetId);
-        if (!(lookup instanceof TargetLookup.Found found) || !found.target().revision().equals(expectedRevision)) {
+        if (!(lookup instanceof TargetLookup.Found(var resolved)) || !resolved.revision().equals(expectedRevision)) {
             throw new DispatchRefusedException(
                 DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD)
             );
@@ -271,7 +271,7 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
                 classifier.classify(DesktopErrorCode.DESKTOP_TUNNEL_UNAVAILABLE, true, ExecutionAttempt.UNKNOWN, "")
             );
         }
-        if (outcome.exit() instanceof ExitStatus.Exited exited && exited.code() == 0) {
+        if (outcome.exit() instanceof ExitStatus.Exited(int code) && code == 0) {
             return parseEndpoint(capture.stdoutText(), vncPassword);
         }
         String safeStderr = classifier.sanitizeDetail(capture.stderrText());

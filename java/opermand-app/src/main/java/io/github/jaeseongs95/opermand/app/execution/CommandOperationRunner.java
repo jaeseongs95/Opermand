@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.app.execution;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
@@ -27,7 +26,6 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
  * operating system and no SSH library: the platform and the executor are the two extension points. The executor sends the request at most once; this class has no path
  * that sends it again.
  */
-@Component
 public class CommandOperationRunner implements OperationRunner {
 
     private final RemoteCommandRun run;

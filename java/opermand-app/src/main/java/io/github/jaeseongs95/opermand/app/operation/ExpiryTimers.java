@@ -8,7 +8,6 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.operation.Deadline;
@@ -18,7 +17,6 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
  * Arms the timer that expires a waiting operation at its deadline, so a waiter is woken without a reaper that polls (2.x approval-queue, cases A-146, A-147). The timer
  * tracks one scheduled future per {@link OperationId} and cancels superseded or terminal timers cleanly.
  */
-@Component
 public class ExpiryTimers {
 
     private static final Duration TIMER_MARGIN = Duration.ofMillis(10);

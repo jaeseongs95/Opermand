@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.app.file;
 
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.operation.TerminalOperationListener;
 import io.github.jaeseongs95.opermand.domain.operation.CompletionEvidence;
@@ -17,7 +16,6 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
  * of staged files. The evidence is the one the executor recorded with the result; an operation that ended without an executor (denied, expired, refused by a guard) has none,
  * which is a settled action that consumed nothing. An {@code UNKNOWN} operation is not final and leaves the action open (see {@link StagedFileService}).
  */
-@Component
 public class StagedActionSettlement implements TerminalOperationListener {
 
     private final StagedFileService staged;

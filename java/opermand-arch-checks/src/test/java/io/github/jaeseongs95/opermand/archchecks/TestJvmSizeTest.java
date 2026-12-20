@@ -45,15 +45,15 @@ class TestJvmSizeTest {
             assertThat(flags).isSubsetOf("-Xmx512m");
         } else {
             assertThat(flags).containsExactly("-Xmx" + STATED_HEAP);
-            long stated = bytes(STATED_HEAP);
+            long stated = bytes();
             // The collector may leave one survivor space out of Runtime.maxMemory, so the value lies a little under -Xmx, never over.
             assertThat(Runtime.getRuntime().maxMemory()).isLessThanOrEqualTo(stated).isGreaterThan(stated / 10 * 9);
         }
     }
 
-    private static long bytes(String size) {
-        Matcher matcher = SIZE.matcher(size);
-        assertThat(matcher.matches()).as(size).isTrue();
+    private static long bytes() {
+        Matcher matcher = SIZE.matcher(STATED_HEAP);
+        assertThat(matcher.matches()).as(STATED_HEAP).isTrue();
         long number = Long.parseLong(matcher.group(1));
         return switch (matcher.group(2).toLowerCase(java.util.Locale.ROOT)) {
             case "k" -> number * 1024;

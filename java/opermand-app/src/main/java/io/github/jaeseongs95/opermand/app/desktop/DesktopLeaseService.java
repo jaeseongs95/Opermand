@@ -8,9 +8,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -30,7 +28,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
  * Use cases over {@link DesktopLeaseStore} (stage 4 design B-13). Enforces strict {@code operationKey} idempotency for {@code desktop-open},
  * input conflict detection, and permanent non-reopen semantics once closed, expired, or restarted.
  */
-@Service
 public class DesktopLeaseService {
 
     public static final Duration DEFAULT_LEASE_TTL = Duration.ofMinutes(15);
@@ -42,7 +39,6 @@ public class DesktopLeaseService {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public DesktopLeaseService(DesktopLeaseStore store, Digester digester, Clock clock, PlatformTransactionManager transactionManager) {
         this(store, digester, clock, readOnly(transactionManager), new TransactionTemplate(transactionManager));
     }

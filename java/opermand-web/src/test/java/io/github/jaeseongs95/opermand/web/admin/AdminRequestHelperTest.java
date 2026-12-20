@@ -353,6 +353,26 @@ class AdminRequestHelperTest {
         assertAdminApiError(() -> helper.requireContentTypeAndEncoding(gzipEnc, "application/json", true, "JSON_REQUIRED"),
             HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
 
+        MockHttpServletRequest multiEnc = new MockHttpServletRequest();
+        multiEnc.setContentType("application/json");
+        multiEnc.addHeader(HttpHeaders.CONTENT_ENCODING, "identity");
+        multiEnc.addHeader(HttpHeaders.CONTENT_ENCODING, "gzip");
+        assertAdminApiError(() -> helper.requireContentTypeAndEncoding(multiEnc, "application/json", true, "JSON_REQUIRED"),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+
+        MockHttpServletRequest dupIdentityEnc = new MockHttpServletRequest();
+        dupIdentityEnc.setContentType("application/json");
+        dupIdentityEnc.addHeader(HttpHeaders.CONTENT_ENCODING, "identity");
+        dupIdentityEnc.addHeader(HttpHeaders.CONTENT_ENCODING, "identity");
+        assertAdminApiError(() -> helper.requireContentTypeAndEncoding(dupIdentityEnc, "application/json", true, "JSON_REQUIRED"),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+
+        MockHttpServletRequest ctrlEnc = new MockHttpServletRequest();
+        ctrlEnc.setContentType("application/json");
+        ctrlEnc.addHeader(HttpHeaders.CONTENT_ENCODING, "identity\u202E");
+        assertAdminApiError(() -> helper.requireContentTypeAndEncoding(ctrlEnc, "application/json", true, "JSON_REQUIRED"),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+
         // readBoundedBytes: Content-Length too large, stream too large, IOException
         MockHttpServletRequest bigHeader = new MockHttpServletRequest();
         bigHeader.setContent("123456".getBytes(StandardCharsets.UTF_8));

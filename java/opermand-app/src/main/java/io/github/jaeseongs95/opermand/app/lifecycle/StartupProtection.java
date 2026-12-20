@@ -1,7 +1,5 @@
 package io.github.jaeseongs95.opermand.app.lifecycle;
 
-import org.springframework.core.annotation.Order;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.storage.ProtectionCheck;
 import io.github.jaeseongs95.opermand.app.storage.StorageProtection;
@@ -15,8 +13,6 @@ import io.github.jaeseongs95.opermand.app.storage.StorageProtection;
  * <p>It is the first {@link StartupStep} ({@link StartupSequence} runs it when every singleton exists) and not Boot's {@code ApplicationRunner}: opermand-app depends on Spring
  * Framework only, and the failure has to be in the refresh of the context to be a refused start.
  */
-@Component
-@Order(StartupStep.PROTECTION)
 public class StartupProtection implements StartupStep {
 
     private final StorageProtection storageProtection;

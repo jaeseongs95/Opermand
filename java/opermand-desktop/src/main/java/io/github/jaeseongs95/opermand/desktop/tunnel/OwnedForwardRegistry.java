@@ -90,7 +90,7 @@ public final class OwnedForwardRegistry {
         return switch (result) {
             case ForwardOpenResult.Opened opened -> attachHandle(sessionId, ownership, opened.handle(), leaseExpiresAt);
             case ForwardOpenResult.Refused refused -> throw mapRefusal(refused.cause(), leaseExpiresAt);
-            case ForwardOpenResult.Unconfirmed unconfirmed -> throw new DesktopFailureException(
+            case ForwardOpenResult.Unconfirmed _ -> throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, "")
             );
         };

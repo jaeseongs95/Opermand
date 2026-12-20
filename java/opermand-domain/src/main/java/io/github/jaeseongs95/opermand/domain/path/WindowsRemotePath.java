@@ -42,12 +42,12 @@ public record WindowsRemotePath(String value) implements RemotePath {
     @Override
     public boolean isWithin(RemotePath root) {
         Objects.requireNonNull(root, "root");
-        if (!(root instanceof WindowsRemotePath windowsRoot)) {
+        if (!(root instanceof WindowsRemotePath(String rootValue))) {
             return false;
         }
         String[] own = SEPARATOR.split(value.substring(3), -1);
-        String[] prefix = SEPARATOR.split(windowsRoot.value.substring(3), -1);
-        if (!value.substring(0, 1).equalsIgnoreCase(windowsRoot.value.substring(0, 1)) || own.length < prefix.length) {
+        String[] prefix = SEPARATOR.split(rootValue.substring(3), -1);
+        if (!value.substring(0, 1).equalsIgnoreCase(rootValue.substring(0, 1)) || own.length < prefix.length) {
             return false;
         }
         for (int index = 0; index < prefix.length; index++) {

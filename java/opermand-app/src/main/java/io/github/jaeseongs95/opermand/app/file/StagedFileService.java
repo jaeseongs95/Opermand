@@ -12,8 +12,6 @@ import java.util.Optional;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -95,7 +93,6 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
  *
  * <p>While a maintenance reservation holds the installation no staged file is begun, changed or sent.
  */
-@Service
 public class StagedFileService {
 
     private static final Logger LOG = LoggerFactory.getLogger(StagedFileService.class);
@@ -116,7 +113,6 @@ public class StagedFileService {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public StagedFileService(ArtifactRegistry registry, ArtifactPayloadStore payloads, ArtifactImporter importer, MaintenanceStore maintenance, UploadAdmission admission,
                              OperationJournal journal, StagingTimes times, ArtifactUuidGenerator uuids, OperationIdGenerator operationIds, Digester digester, Clock clock,
                              ObjectProvider<StagedRemoveStore> stagedRemoves, ObjectProvider<AuditLog> auditLog, PlatformTransactionManager transactionManager) {

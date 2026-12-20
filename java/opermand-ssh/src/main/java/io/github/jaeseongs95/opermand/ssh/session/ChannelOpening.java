@@ -15,7 +15,6 @@ import org.apache.sshd.common.channel.exception.SshChannelOpenException;
 import org.apache.sshd.common.session.Session;
 import org.apache.sshd.common.session.SessionListener;
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.stereotype.Component;
 
 /**
  * Waits for the answer of the server to one channel open and decides what becomes of a channel whose open the owner gave up (stage 3 design 3.2 P2, the late channel of
@@ -33,7 +32,6 @@ import org.springframework.stereotype.Component;
  * </ul>
  * The session stays in the pool in every case but a closed one: giving up an open is not a reason to drop a live session.
  */
-@Component
 public final class ChannelOpening {
 
     /** What the wait found. */

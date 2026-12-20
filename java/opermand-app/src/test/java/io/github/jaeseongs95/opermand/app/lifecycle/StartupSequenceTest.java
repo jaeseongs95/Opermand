@@ -11,7 +11,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.annotation.Order;
 
-import io.github.jaeseongs95.opermand.app.recovery.StartupRecovery;
+import io.github.jaeseongs95.opermand.app.config.CoreAppConfiguration;
+import io.github.jaeseongs95.opermand.app.config.ExecutionAppConfiguration;
+import java.lang.reflect.Method;
+import java.util.Arrays;
 
 /**
  * The start-up steps run in the order they declare, not in the order their beans were registered. The first test registers the steps in the wrong order on
@@ -49,8 +52,19 @@ class StartupSequenceTest {
     void theRealStepsDeclareTheirPlaces() {
         assertThat(StartupStep.PROTECTION).isLessThan(StartupStep.STORAGE);
         assertThat(StartupStep.STORAGE).isLessThan(StartupStep.JOURNAL);
-        assertThat(StartupProtection.class.getAnnotation(Order.class).value()).isEqualTo(StartupStep.PROTECTION);
-        assertThat(StartupRecovery.class.getAnnotation(Order.class).value()).isEqualTo(StartupStep.JOURNAL);
+        assertThat(orderOfFactory(CoreAppConfiguration.class, "startupProtection")).isEqualTo(StartupStep.PROTECTION);
+        assertThat(orderOfFactory(CoreAppConfiguration.class, "capacityService")).isEqualTo(StartupStep.CAPACITY);
+        assertThat(orderOfFactory(ExecutionAppConfiguration.class, "startupRecovery")).isEqualTo(StartupStep.JOURNAL);
+    }
+
+    private static int orderOfFactory(Class<?> config, String methodName) {
+        Method factory = Arrays.stream(config.getDeclaredMethods())
+            .filter(m -> m.getName().equals(methodName))
+            .findFirst()
+            .orElseThrow();
+        Order order = factory.getAnnotation(Order.class);
+        assertThat(order).as("@Order on %s.%s", config.getSimpleName(), methodName).isNotNull();
+        return order.value();
     }
 
     @Order(100)

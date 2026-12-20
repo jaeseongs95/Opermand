@@ -74,7 +74,7 @@ class CompletionWakerTest {
         Files.writeString(fakeAgentApi, "bin", StandardCharsets.UTF_8);
 
         List<List<String>> calls = new ArrayList<>();
-        List<java.util.Set<String>> preservedEnvs = new ArrayList<>();
+        List<List<String>> wakeCalls = new ArrayList<>();
         CommandRunner okRunner = new CommandRunner() {
             @Override
             public CommandResult run(List<String> command) {
@@ -82,9 +82,8 @@ class CompletionWakerTest {
                 return new CommandResult(0, "{}", "");
             }
             @Override
-            public CommandResult run(List<String> command, java.util.Set<String> preserveEnvKeys) {
-                calls.add(command);
-                preservedEnvs.add(preserveEnvKeys);
+            public CommandResult runForAntigravityWake(List<String> command) {
+                wakeCalls.add(command);
                 return new CommandResult(0, "{}", "");
             }
             @Override public long spawnDetached(List<String> command, Path workingDirectory) { return 0L; }
@@ -100,13 +99,10 @@ class CompletionWakerTest {
         CompletionWaker waker = new CompletionWaker(env, JSON, okRunner);
         CompletionWaker.WakeResult result = waker.wake("antigravity", SESSION_UUID, RECEIPT_UUID, null);
         assertThat(result).isEqualTo(CompletionWaker.WakeResult.requested());
-        assertThat(calls).hasSize(1);
-        assertThat(calls.get(0)).containsExactly(
+        assertThat(calls).isEmpty();
+        assertThat(wakeCalls).hasSize(1);
+        assertThat(wakeCalls.get(0)).containsExactly(
             fakeAgentApi.toString(), "agentapi", "send-message", SESSION_UUID, "[opermand:completion:" + RECEIPT_UUID + "]"
-        );
-        assertThat(preservedEnvs).hasSize(1);
-        assertThat(preservedEnvs.get(0)).containsExactlyInAnyOrder(
-            "ANTIGRAVITY_LS_ADDRESS", "ANTIGRAVITY_CSRF_TOKEN", "ANTIGRAVITY_PROJECT_ID", "ANTIGRAVITY_AGENTAPI_EXE"
         );
 
         // Missing executable or forbidden script extensions (.ps1/.cmd/.vbs/.js) fail closed

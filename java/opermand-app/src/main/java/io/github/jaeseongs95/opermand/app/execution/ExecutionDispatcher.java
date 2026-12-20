@@ -13,12 +13,10 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -66,7 +64,6 @@ import io.github.jaeseongs95.opermand.domain.schedule.SchedulingDecision;
  * <p><b>An operation is never run twice.</b> There is no retry anywhere: a claim that fails is decided again from the store, an execution that fails is settled as it
  * ended (or unknown), and a result that cannot be stored leaves the operation to the recovery after a restart, which settles it unknown and never sends it again.
  */
-@Component
 public class ExecutionDispatcher implements ApplicationListener<ContextClosedEvent> {
 
     private static final Logger LOG = LoggerFactory.getLogger(ExecutionDispatcher.class);
@@ -100,7 +97,6 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
     private volatile boolean drainInProgress;
     private Thread drainThread;
 
-    @Autowired
     public ExecutionDispatcher(OperationJournal journal, OperationQueueView queueView, ClaimStore claims, OperationScheduler scheduler,
                                ConcurrencyLimitsSource limitsSource, OperationExpiry expiry, OperationWrites writes, OutcomeAudit outcomes,
                                OperationEvents events, RunningExecutions running, DispatchChecks checks, ExecutionTimelineStore timelines,

@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.server.config;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -58,9 +59,7 @@ public class LegacyKeyGuard implements EnvironmentPostProcessor, Ordered {
         Set<String> seenKeys = new LinkedHashSet<>();
         for (PropertySource<?> source : environment.getPropertySources()) {
             if (source instanceof EnumerablePropertySource<?> enumerable) {
-                for (String name : enumerable.getPropertyNames()) {
-                    seenKeys.add(name);
-                }
+                Collections.addAll(seenKeys, enumerable.getPropertyNames());
             }
         }
 

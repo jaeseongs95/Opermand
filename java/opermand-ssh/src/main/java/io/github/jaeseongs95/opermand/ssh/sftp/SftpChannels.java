@@ -11,8 +11,6 @@ import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 /**
  * Opens the SFTP subsystem channel of a session and closes the channels and streams of the file transfer. It is the one place that touches MINA's
@@ -20,14 +18,12 @@ import org.springframework.stereotype.Component;
  * that is not offered). The SFTP version is negotiated by MINA: the highest both sides speak (OpenSSH's {@code sftp-server} speaks 3, which is why the adapter never uses an
  * operation that needs a newer one).
  */
-@Component
 public class SftpChannels {
 
     private static final Logger LOG = LoggerFactory.getLogger(SftpChannels.class);
 
     private final Duration stopGrace;
 
-    @Autowired
     public SftpChannels() {
         this(ExecutionLimits.DEFAULT_STOP_GRACE);
     }
@@ -71,12 +67,12 @@ public class SftpChannels {
      * a close exception from masking the result of a read). Nothing happens for {@code null}.
      *
      * <p>The JDK has no such method (principle 2.1, the official text checked on 2026-11-15). {@code Closeable} declares {@code close()} alone and {@code close()} "throws
-     * IOException" ({@code java.io.Closeable}: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Closeable.html); {@code AutoCloseable} declares
+     * IOException" ({@code java.io.Closeable}: <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/io/Closeable.html">java.io.Closeable</a>); {@code AutoCloseable} declares
      * {@code close()} alone, "throws Exception" if the resource cannot be closed
-     * (https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html). {@code try}-with-resources does not discard the failure of {@code close()}:
+     * (<a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/lang/AutoCloseable.html">java.lang.AutoCloseable</a>). {@code try}-with-resources does not discard the failure of {@code close()}:
      * "If the initialization of the resource completes normally, and the {@code try} block completes normally, and the automatic closing of the resource completes abruptly
      * because of a {@code throw} of a value V, then the {@code try}-with-resources statement completes abruptly because of a {@code throw} of the value V" (JLS section
-     * 14.20.3.1, https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3.1); the failure is only added to the suppressed list of the primary exception when
+     * 14.20.3.1, <a href="https://docs.oracle.com/javase/specs/jls/se25/html/jls-14.html#jls-14.20.3.1">JLS 14.20.3.1</a>); the failure is only added to the suppressed list of the primary exception when
      * the {@code try} block threw. That is what this method keeps from covering a result. Not checked: a class-by-class search of the whole JDK API for another type that
      * closes quietly (the two interfaces above are the ones the transfer code closes through).
      *

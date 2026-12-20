@@ -125,7 +125,10 @@ class TargetTest {
     void displayNames() {
         assertThat(TargetDisplayName.of("  Production  ").value()).isEqualTo("Production");
         assertThat(TargetDisplayName.of("x".repeat(80)).value()).hasSize(80);
-        for (String bad : new String[] {"", "   ", "x".repeat(81), "a\nb", "a\u200bb", "a\u2028b", "a" + (char) 0x7f}) {
+        for (String bad : new String[] {
+            "", "   ", "x".repeat(81), "a\nb", "a\u200bb", "a\u2028b", "a" + (char) 0x7f,
+            "\nProduction", "Production\r", "\tProduction", "\uFEFFProduction", "\u2028Production", "Production\u2029", "\n\r\t"
+        }) {
             assertThatThrownBy(() -> TargetDisplayName.of(bad)).as("name '%s'", bad).isInstanceOf(IllegalArgumentException.class);
         }
         assertThatThrownBy(() -> new TargetDisplayName(" padded")).isInstanceOf(IllegalArgumentException.class);
@@ -211,7 +214,7 @@ class TargetTest {
 
     @Test
     @DisplayName("S2-CO-04 the wire values of the target enums and of the switch are those of 2.x")
-    void wireValues() throws Exception {
+    void wireValues() {
         JsonMapper mapper = new JsonMapper();
         assertThat(mapper.writeValueAsString(TargetOs.LINUX)).isEqualTo("\"linux\"");
         assertThat(mapper.writeValueAsString(TargetOs.WINDOWS)).isEqualTo("\"windows\"");

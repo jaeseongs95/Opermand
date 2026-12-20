@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.app.file;
 
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.ElevationPlan;
 import io.github.jaeseongs95.opermand.app.remote.FileAccess;
@@ -17,7 +16,6 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
  * What both transfer services ask of the target's platform: the platform itself and the rights a file operation runs with. The choice of the platform is a lookup in
  * the registry, never a branch on the operating system here (design patterns 8.12).
  */
-@Component
 public class TransferSupport {
 
     private final TargetPlatformRegistry platforms;

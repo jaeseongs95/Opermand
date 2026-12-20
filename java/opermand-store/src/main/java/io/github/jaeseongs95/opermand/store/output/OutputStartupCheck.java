@@ -7,7 +7,6 @@ import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.output.OutputId;
 import io.github.jaeseongs95.opermand.app.output.OutputManifest;
@@ -25,7 +24,6 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
  * <p>It is split in two so that a caller can honour a maintenance window: {@link #recover} never deletes an output, {@link #reap} does, and {@link #reconcile} runs both.
  * A file or a row that cannot be handled is logged and skipped: one bad output must not stop the start of the portal, and a restart never re-executes a command.
  */
-@Component
 public class OutputStartupCheck {
 
     private static final Logger LOG = LoggerFactory.getLogger(OutputStartupCheck.class);

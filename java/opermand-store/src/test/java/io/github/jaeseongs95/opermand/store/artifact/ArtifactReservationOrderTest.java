@@ -14,6 +14,7 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.context.annotation.Primary;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactPayloadStore;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
@@ -54,6 +55,7 @@ class ArtifactReservationOrderTest {
         }
 
         @Bean
+        @Primary
         ScriptedDisk scriptedDisk() {
             return new ScriptedDisk();
         }

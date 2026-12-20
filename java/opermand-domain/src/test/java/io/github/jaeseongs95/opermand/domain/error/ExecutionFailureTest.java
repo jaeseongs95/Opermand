@@ -125,7 +125,7 @@ class ExecutionFailureTest {
 
     @Test
     @DisplayName("S2-CO-04 the wire values of stages, remote outcomes, reasons and remote states are those of 2.x")
-    void wireValues() throws Exception {
+    void wireValues() {
         assertThat(Arrays.stream(ExecutionStage.values()).map(ExecutionStage::wire)).containsExactly("ssh_connect", "ssh_channel", "ssh_execution", "output_reservation",
             "output_capture", "operation");
         assertThat(Arrays.stream(RemoteOutcome.values()).map(RemoteOutcome::wire)).containsExactly("not_started", "unknown", "completed");

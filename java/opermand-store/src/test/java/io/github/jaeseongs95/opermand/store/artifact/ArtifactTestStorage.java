@@ -62,4 +62,9 @@ class ArtifactTestStorage {
     Digester digester() {
         return new Sha256Digester();
     }
+
+    @Bean
+    FileArtifactPayloadStore fileArtifactPayloadStore(StorageRoots roots, PrivateStorages storages, ChunkedAeadCodec codec) {
+        return new FileArtifactPayloadStore(roots, storages, codec);
+    }
 }

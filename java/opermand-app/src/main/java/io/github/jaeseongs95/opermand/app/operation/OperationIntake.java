@@ -8,9 +8,7 @@ import java.util.function.Supplier;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -61,7 +59,6 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
  *   <li>{@link #deny}: the owner refuses a pending operation; the audit of the outcome follows the stored outcome.
  * </ul>
  */
-@Service
 public class OperationIntake {
 
     private static final Logger LOG = LoggerFactory.getLogger(OperationIntake.class);
@@ -85,7 +82,6 @@ public class OperationIntake {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public OperationIntake(OperationJournal journal, OperationQueueView queueView, MaintenanceView maintenance, CurrentTargets targets, ApprovalPolicy approvalPolicy,
                            ApprovalJudge judge, OperationIdGenerator ids, OperationScheduler scheduler, ConcurrencyLimitsSource limitsSource, AdmissionGate gate, AuditGate audit,
                            OutcomeAudit outcomes, OperationWrites writes, OperationAttachmentPreparer attachments, IntakeRateLimiter rateLimiter, Clock clock,
@@ -264,8 +260,8 @@ public class OperationIntake {
             switch (admission) {
                 case Admission.Queue queue ->
                     audit.appendBefore(DispatchStage.DECISION_AUDIT, new AuditEvent(AuditAction.EXECUTION_QUEUED, id, "authority " + queue.authority().mode().wire()));
-                case Admission.Deny deny -> audit.appendBefore(DispatchStage.DECISION_AUDIT, new AuditEvent(AuditAction.DENIED, id, ""));
-                case Admission.Review review -> {
+                case Admission.Deny _ -> audit.appendBefore(DispatchStage.DECISION_AUDIT, new AuditEvent(AuditAction.DENIED, id, ""));
+                case Admission.Review _ -> {
                     // Waits for the owner; nothing more to audit.
                 }
             }

@@ -310,7 +310,9 @@ public final class CompletionInbox {
         )) {
             ByteBuffer buf = ByteBuffer.wrap(lineBytes);
             while (buf.hasRemaining()) {
-                ch.write(buf);
+                if (ch.write(buf) <= 0) {
+                    throw new IOException("Completion inbox file channel write made no progress");
+                }
             }
             ch.force(true);
         } catch (IOException ex) {

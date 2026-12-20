@@ -7,10 +7,8 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.simple.JdbcClient;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.target.ManagedProfileRecord;
 import io.github.jaeseongs95.opermand.app.target.ManagedTargetRecord;
@@ -45,7 +43,6 @@ import io.github.jaeseongs95.opermand.store.UtcTimestamps;
  * JDBC persistence adapter for {@link ManagedTargetStore} over {@code managed_target_state}, {@code managed_profile},
  * and {@code managed_target}. Declares no transactions (Principles 4.4).
  */
-@Repository
 public class JdbcManagedTargetStore implements ManagedTargetStore {
 
     private record StateRow(long version, Instant updatedAt) {
@@ -61,7 +58,6 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
         this(jdbc, null, timestamps);
     }
 
-    @Autowired
     public JdbcManagedTargetStore(JdbcClient jdbc, JdbcOperations jdbcOperations, UtcTimestamps timestamps) {
         this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
         this.jdbcOperations = jdbcOperations;

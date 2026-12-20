@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.app.lifecycle;
 
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.SmartInitializingSingleton;
-import org.springframework.stereotype.Component;
 
 /**
  * Runs the {@link StartupStep}s of the application once, in the order they declare ({@link org.springframework.core.annotation.Order}), when every singleton exists. It is the
@@ -11,7 +10,6 @@ import org.springframework.stereotype.Component;
  *
  * <p>It belongs to the factory that owns it, like the callbacks it replaces, so the steps run once per application and not once per child context.
  */
-@Component
 public class StartupSequence implements SmartInitializingSingleton {
 
     private final ObjectProvider<StartupStep> steps;

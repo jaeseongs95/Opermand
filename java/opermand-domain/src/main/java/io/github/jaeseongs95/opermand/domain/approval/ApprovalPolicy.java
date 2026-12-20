@@ -44,8 +44,8 @@ public final class ApprovalPolicy {
         Objects.requireNonNull(maintenance, "maintenance");
         Objects.requireNonNull(counts, "counts");
         return switch (maintenance) {
-            case MaintenanceState.Reserved reserved -> new AdmissionDecision.RejectedMaintenance();
-            case MaintenanceState.Open open -> counts.open() >= requestCapacity.value()
+            case MaintenanceState.Reserved _ -> new AdmissionDecision.RejectedMaintenance();
+            case MaintenanceState.Open _ -> counts.open() >= requestCapacity.value()
                 ? new AdmissionDecision.RejectedCapacity(CapacityKind.REQUEST_STORE) : new AdmissionDecision.Admit();
         };
     }

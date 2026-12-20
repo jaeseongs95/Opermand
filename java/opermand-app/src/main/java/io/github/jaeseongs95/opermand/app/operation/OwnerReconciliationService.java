@@ -5,8 +5,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -33,7 +31,6 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
  * {@code UNKNOWN}, keeping the recorded result); this service persists the transition and {@code OPERATION_RECONCILED} audit record in one transaction (audit failure
  * rolls back the reconciliation), then announces the committed state via {@link OperationWrites#announce(Operation)}.
  */
-@Service
 public class OwnerReconciliationService implements OwnerReconciliation {
 
     private final OperationJournal journal;
@@ -45,7 +42,6 @@ public class OwnerReconciliationService implements OwnerReconciliation {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public OwnerReconciliationService(OperationJournal journal, OperationQueueView queueView, ConcurrencyLimitsSource limitsSource, OperationWrites writes,
                                       AuditLog auditLog, Clock clock, PlatformTransactionManager transactionManager) {
         this(journal, queueView, limitsSource, writes, auditLog, clock, readOnly(transactionManager), new TransactionTemplate(transactionManager));
@@ -121,9 +117,9 @@ public class OwnerReconciliationService implements OwnerReconciliation {
 
     private static String nameOf(ReconciliationEvidence evidence) {
         return switch (evidence) {
-            case ReconciliationEvidence.Completed completed -> "completed";
-            case ReconciliationEvidence.Failed failed -> "failed";
-            case ReconciliationEvidence.NeverRan neverRan -> "never-ran";
+            case ReconciliationEvidence.Completed _ -> "completed";
+            case ReconciliationEvidence.Failed _ -> "failed";
+            case ReconciliationEvidence.NeverRan _ -> "never-ran";
         };
     }
 }

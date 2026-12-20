@@ -4,8 +4,6 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Optional;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -20,7 +18,6 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 /**
  * Expires an operation whose approval deadline has passed before it was dispatched (2.x: no reaper, the deadline wakes the waiters, cases A-146, A-147, B-196).
  */
-@Component
 public class OperationExpiry {
 
     private final OperationJournal journal;
@@ -30,7 +27,6 @@ public class OperationExpiry {
     private final Clock clock;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public OperationExpiry(OperationJournal journal, OperationEvents events, TerminalNotifier terminal, OutcomeAudit outcomes, Clock clock,
                            PlatformTransactionManager transactionManager) {
         this(journal, events, terminal, outcomes, clock, new TransactionTemplate(transactionManager));

@@ -114,7 +114,7 @@ final class OutputPump {
             return;
         }
         long room = cap - retained.get();
-        int size = (int) Math.min(count, Math.max(room, 0));
+        int size = Math.clamp(room, 0, count);
         if (size <= 0) {
             return;
         }
@@ -124,9 +124,9 @@ final class OutputPump {
         } catch (RuntimeException e) {
             result = new SinkResult.Failed(e);
         }
-        if (result instanceof SinkResult.Failed failed) {
+        if (result instanceof SinkResult.Failed(Throwable cause)) {
             sinkFailed.set(true);
-            LOG.warn("The output sink failed while consuming the {} stream; remaining bytes are drained without retention", kind, failed.cause());
+            LOG.warn("The output sink failed while consuming the {} stream; remaining bytes are drained without retention", kind, cause);
         } else {
             retained.addAndGet(size);
         }

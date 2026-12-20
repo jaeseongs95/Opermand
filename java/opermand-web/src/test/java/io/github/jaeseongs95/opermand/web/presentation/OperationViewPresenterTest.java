@@ -674,8 +674,8 @@ class OperationViewPresenterTest {
 
         // SeekableByteChannel cursor > 0 & early EOF in both skipChannel and readFormatRange
         OutputPayloadStore seekableAndShortStore = new OutputPayloadStore() {
-            boolean useSeekable = true;
-            boolean shortStream = false;
+            final boolean useSeekable = true;
+            final boolean shortStream = false;
 
             @Override
             public long append(OutputId id, StreamFrame frame) {
@@ -1096,8 +1096,8 @@ class OperationViewPresenterTest {
                 };
                 return new PayloadRead(failing, bytes.length);
             }
-            int start = span != null ? (int) Math.min(span.offsetBytes(), (long) bytes.length) : 0;
-            int end = span != null ? (int) Math.min((long) bytes.length, span.offsetBytes() + span.sizeBytes()) : bytes.length;
+            int start = span != null ? (int) Math.min(span.offsetBytes(), bytes.length) : 0;
+            int end = span != null ? (int) Math.min(bytes.length, span.offsetBytes() + span.sizeBytes()) : bytes.length;
             byte[] slice = java.util.Arrays.copyOfRange(bytes, start, end);
             ReadableByteChannel nonSeekable = Channels.newChannel(new ByteArrayInputStream(slice));
             return new PayloadRead(nonSeekable, slice.length);

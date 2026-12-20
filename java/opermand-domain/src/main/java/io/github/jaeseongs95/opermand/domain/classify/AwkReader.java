@@ -140,11 +140,10 @@ final class AwkReader {
     /** True when a {@code /} after this token starts a regular expression and does not divide (AW-04). */
     private boolean regexCanStart(AwkToken previous) {
         return switch (previous.kind()) {
-            case NONE -> true;
+            case NONE, NEWLINE -> true;
             case NUMBER, STRING, REGEX -> false;
             case WORD -> KEYWORDS.contains(previous.value());
             case PUNCT -> !NOT_BEFORE_REGEX.contains(previous.value());
-            case NEWLINE -> true;
         };
     }
 

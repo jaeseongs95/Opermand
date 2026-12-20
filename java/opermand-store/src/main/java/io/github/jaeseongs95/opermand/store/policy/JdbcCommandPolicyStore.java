@@ -6,11 +6,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
 import org.springframework.jdbc.core.JdbcOperations;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
 import io.github.jaeseongs95.opermand.domain.command.CommandPolicyDocument;
@@ -28,7 +26,6 @@ import io.github.jaeseongs95.opermand.domain.id.TargetId;
  * writer wait for the first commit and then match no row), and the winner replaces the child rows in the same transaction, so the child rows always belong to
  * the revision that is stored. The rules come back ordered by target id.
  */
-@Repository
 public class JdbcCommandPolicyStore implements CommandPolicyStore {
 
     private static final int THE_ROW = 1;
@@ -46,7 +43,6 @@ public class JdbcCommandPolicyStore implements CommandPolicyStore {
         this(policies, rules, names, aggregates, mapper, null);
     }
 
-    @Autowired
     public JdbcCommandPolicyStore(CommandPolicyRowRepository policies, PolicyRuleRowRepository rules, PolicyNameRowRepository names,
                                   JdbcAggregateOperations aggregates, PolicyMapper mapper, JdbcOperations jdbcOperations) {
         this.policies = policies;

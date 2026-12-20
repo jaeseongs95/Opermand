@@ -279,7 +279,9 @@ public class StartupFailureGuard {
                     }
                     buffer.flip();
                     while (buffer.hasRemaining()) {
-                        out.write(buffer);
+                        if (out.write(buffer) <= 0) {
+                            throw new IOException("Restore file channel write made no progress");
+                        }
                     }
                 }
                 out.force(true);
@@ -312,7 +314,9 @@ public class StartupFailureGuard {
     private static void writeAll(FileChannel channel, byte[] bytes) throws IOException {
         ByteBuffer buf = ByteBuffer.wrap(bytes);
         while (buf.hasRemaining()) {
-            channel.write(buf);
+            if (channel.write(buf) <= 0) {
+                throw new IOException("File channel write made no progress");
+            }
         }
     }
 

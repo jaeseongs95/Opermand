@@ -10,7 +10,6 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -46,7 +45,6 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
  * without throwing exceptions, re-querying CAS losers under {@code ISOLATION_READ_COMMITTED} in a fresh transaction,
  * and isolating audit-log writes from revocation commits.
  */
-@Service
 public final class OAuthTokenService {
 
     private static final Logger LOG = LoggerFactory.getLogger(OAuthTokenService.class);

@@ -41,7 +41,7 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
  * a transaction, so it removes its rows itself. The version column decides: one writer wins and the other is refused, whichever of the two reads the row first.
  */
 @StoreTest
-@Import({JdbcOutputManifestStore.class, FileOutputPayloadStore.class, OutputFiles.class, OutputMapper.class, OutputConfiguration.class, OutputWiringBeans.class})
+@Import({OutputStoreConfiguration.class, OutputWiringBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 class OutputConcurrencyTest {
 

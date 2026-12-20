@@ -2,8 +2,6 @@ package io.github.jaeseongs95.opermand.app.file;
 
 import java.util.Objects;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -50,7 +48,6 @@ import io.github.jaeseongs95.opermand.domain.target.AccessMode;
  * <p>Permission bits: a target whose platform cannot set them (Windows) refuses an explicit mode before anything is sent, with {@code TARGET_CAPABILITY_UNSUPPORTED}; a
  * request that names no mode is published with the platform's default and the step is skipped where there is none (design 4.6).
  */
-@Service
 public class UploadService {
 
     private final ArtifactRegistry registry;
@@ -61,7 +58,6 @@ public class UploadService {
     private final TransferLimits limits;
     private final TransactionOperations readTx;
 
-    @Autowired
     public UploadService(ArtifactRegistry registry, ArtifactPayloadStore payloads, RemoteFileTransfer transfer, TransferSupport support, TransferOutcomes outcomes,
                          TransferLimits limits, PlatformTransactionManager transactionManager) {
         this(registry, payloads, transfer, support, outcomes, limits, readOnly(transactionManager));
@@ -135,14 +131,14 @@ public class UploadService {
     /** An artifact that has a destination must have the approved path and, when the operation is bound to a target, the same target and revision. */
     private boolean destinationMatches(ArtifactDestination destination, UploadInput input) {
         return switch (destination) {
-            case ArtifactDestination.Unassigned unassigned -> !(input.binding() instanceof FileBinding.Bound);
+            case ArtifactDestination.Unassigned _ -> !(input.binding() instanceof FileBinding.Bound);
             case ArtifactDestination.Assigned assigned -> assigned.path().equals(input.remotePath()) && bindingMatches(assigned, input.binding());
         };
     }
 
     private boolean bindingMatches(ArtifactDestination.Assigned assigned, FileBinding binding) {
         return switch (binding) {
-            case FileBinding.Unbound unbound -> assigned.binding() == BindingKind.UNBOUND;
+            case FileBinding.Unbound _ -> assigned.binding() == BindingKind.UNBOUND;
             case FileBinding.Bound bound -> assigned.binding() == BindingKind.BOUND && assigned.targetId().equals(bound.binding().targetId())
                 && assigned.targetRevision().equals(bound.binding().targetRevision());
         };

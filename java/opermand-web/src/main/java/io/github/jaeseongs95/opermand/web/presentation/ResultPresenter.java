@@ -7,7 +7,6 @@ import java.util.Objects;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ProblemDetail;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
 import io.github.jaeseongs95.opermand.domain.contract.Envelope;
@@ -20,7 +19,6 @@ import io.github.jaeseongs95.opermand.domain.contract.ErrorData;
  * <p>{@link ArtifactReservation.Failure} numbers are included only in the admin {@link ProblemDetail} {@code detail} extension
  * and never leak into the 3-field MCP {@link ErrorData} envelope.
  */
-@Component
 public class ResultPresenter {
 
     public static final String ERROR_TYPE_PREFIX = "urn:opermand:error:";

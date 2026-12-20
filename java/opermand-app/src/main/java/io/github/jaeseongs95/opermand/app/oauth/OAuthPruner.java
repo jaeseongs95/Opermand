@@ -4,8 +4,6 @@ import java.util.Objects;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.scheduling.annotation.Scheduled;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.storage.ReapGate;
 import io.github.jaeseongs95.opermand.app.storage.ReapPermission;
@@ -13,7 +11,6 @@ import io.github.jaeseongs95.opermand.app.storage.ReapPermission;
 /**
  * Scheduled OAuth 2.1 pruner respecting {@link ReapGate} maintenance reservations and live {@link OAuthRuntimePolicy}.
  */
-@Component
 public final class OAuthPruner {
 
     private static final Logger LOG = LoggerFactory.getLogger(OAuthPruner.class);
@@ -35,7 +32,6 @@ public final class OAuthPruner {
         this.reapGate = Objects.requireNonNull(reapGate, "reapGate");
     }
 
-    @Scheduled(fixedDelayString = "${opermand.oauth.prune-interval-ms:300000}", initialDelayString = "${opermand.oauth.prune-initial-delay-ms:60000}")
     public void runScheduled() {
         if (!settings.anyOAuthEnabled()) {
             return;

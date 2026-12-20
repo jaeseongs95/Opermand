@@ -4,7 +4,6 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactDestination;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactOrigin;
@@ -37,7 +36,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
  * {@link ArtifactRow} become sealed values: no destination, no submission, no consumption, no provenance, a pending digest. A row whose groups are only partly
  * filled is a damaged row and is reported as {@link IllegalStateException}; the table's CHECK constrains the staged group only.
  */
-@Component
 public class ArtifactMapper {
 
     /** The new row of a reservation, in state {@code STAGING}, version 0, expiring {@code timeToLive} after {@code at}. */

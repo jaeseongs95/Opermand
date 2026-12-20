@@ -40,11 +40,11 @@ public sealed interface ApprovalSubject permits ApprovalSubject.ShellCommand, Ap
 
         @Override
         public Screening screen(RuleLookup lookup) {
-            boolean sudoAllowed = lookup instanceof RuleLookup.Rule found && found.rule().automaticSudo().isOn();
+            boolean sudoAllowed = lookup instanceof RuleLookup.Rule(TargetRule rule) && rule.automaticSudo().isOn();
             if (analysis.usesSudo() && !sudoAllowed) {
                 return new Screening.Decided(DecisionReason.SUDO_NOT_ENABLED);
             }
-            if (lookup instanceof RuleLookup.Rule found && found.rule().approves(analysis)) {
+            if (lookup instanceof RuleLookup.Rule(TargetRule rule) && rule.approves(analysis)) {
                 return new Screening.Decided(DecisionReason.COMMAND_SET);
             }
             return new Screening.Undecided();
@@ -79,10 +79,9 @@ public sealed interface ApprovalSubject permits ApprovalSubject.ShellCommand, Ap
 
         @Override
         public Screening screen(RuleLookup lookup) {
-            if (!(lookup instanceof RuleLookup.Rule found) || found.rule().sourceExecutionContract() != SourceContract.PYTHON_SOURCE_V1) {
+            if (!(lookup instanceof RuleLookup.Rule(TargetRule rule)) || rule.sourceExecutionContract() != SourceContract.PYTHON_SOURCE_V1) {
                 return new Screening.Decided(DecisionReason.SOURCE_EXECUTION_NOT_ENABLED);
             }
-            TargetRule rule = found.rule();
             if (!rule.automaticSudo().isOn()) {
                 return new Screening.Decided(DecisionReason.SOURCE_PRIVILEGE_POLICY_REVIEW);
             }

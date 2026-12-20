@@ -69,6 +69,7 @@ import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService;
 import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
+import io.github.jaeseongs95.opermand.web.security.AdminSecurityBeansConfiguration;
 import io.github.jaeseongs95.opermand.web.security.AdminSecurityConfiguration;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
@@ -79,7 +80,6 @@ import io.github.jaeseongs95.opermand.web.security.OwnerSubjectPolicy;
 import io.github.jaeseongs95.opermand.web.security.PreAuthSessionGuard;
 import io.github.jaeseongs95.opermand.web.security.SecurityRefusal;
 import io.github.jaeseongs95.opermand.web.security.SessionProbeController;
-import io.github.jaeseongs95.opermand.web.security.TokenAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 import io.github.jaeseongs95.opermand.web.ui.WebUiAndReleaseConfiguration;
@@ -113,14 +113,12 @@ import io.github.jaeseongs95.opermand.web.ui.WebUiAndReleaseConfiguration;
     LoginThrottle.class,
     LoginRefusalRecorder.class,
     PreAuthSessionGuard.class,
-    BrowserSessionAdapter.class,
     AdminRequestPolicy.class,
     OwnerSubjectPolicy.class,
     UiTicketSigner.class,
     BearerTokenAuthenticationProvider.class,
-    TokenAdminAuthMethod.class,
-    OidcAdminAuthMethod.class,
     AdminRouteMatchers.class,
+    AdminSecurityBeansConfiguration.class,
     AdminSecurityConfiguration.class,
     SessionProbeController.class,
     AdminApiConfiguration.class,

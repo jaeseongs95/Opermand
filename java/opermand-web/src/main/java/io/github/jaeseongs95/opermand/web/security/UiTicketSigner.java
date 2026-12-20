@@ -18,7 +18,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import javax.crypto.Mac;
 import javax.crypto.spec.SecretKeySpec;
 
-import org.springframework.stereotype.Component;
 
 /**
  * HMAC-SHA256 signer and one-time verifier for download capability tickets and MCP Apps card tickets
@@ -28,7 +27,6 @@ import org.springframework.stereotype.Component;
  * and expiry (capped at 10 minutes or the artifact's expiry, whichever is earlier). {@code GET} claims and consumes the
  * ticket once; {@code HEAD} verifies without consuming.
  */
-@Component
 public class UiTicketSigner {
 
     public static final Duration MAX_DOWNLOAD_TTL = Duration.ofMinutes(10);

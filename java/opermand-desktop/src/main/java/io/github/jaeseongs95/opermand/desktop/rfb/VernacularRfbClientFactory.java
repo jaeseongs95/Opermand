@@ -103,7 +103,7 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
 
     private static Socket defaultConnect(String host, int port, Duration timeout) throws IOException {
         Socket socket = new Socket();
-        int timeoutMs = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, timeout.toMillis()));
+        int timeoutMs = (int) Math.clamp(timeout.toMillis(), 1L, Integer.MAX_VALUE);
         try {
             socket.connect(new InetSocketAddress(host, port), timeoutMs);
             return socket;

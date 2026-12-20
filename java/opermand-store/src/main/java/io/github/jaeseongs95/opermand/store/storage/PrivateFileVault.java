@@ -347,10 +347,7 @@ public final class PrivateFileVault {
             throw new FileAlreadyExistsException(safeFile.toString());
         }
         try (FileChannel channel = storages.open(safeFile, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            ByteBuffer buf = ByteBuffer.wrap(bytes);
-            while (buf.hasRemaining()) {
-                channel.write(buf);
-            }
+            writeFully(channel, bytes);
             channel.force(true);
         }
         return safeFile;
@@ -470,10 +467,7 @@ public final class PrivateFileVault {
         boolean moved = false;
         try {
             try (FileChannel channel = storages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                ByteBuffer buffer = ByteBuffer.wrap(bytes);
-                while (buffer.hasRemaining()) {
-                    channel.write(buffer);
-                }
+                writeFully(channel, bytes);
                 channel.force(true);
             }
             moveWithTransientRetry(() -> mover.move(tmp, safeTarget, StandardCopyOption.REPLACE_EXISTING));
@@ -506,10 +500,7 @@ public final class PrivateFileVault {
         boolean moved = false;
         try {
             try (FileChannel channel = storages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                ByteBuffer buffer = ByteBuffer.wrap(bytes);
-                while (buffer.hasRemaining()) {
-                    channel.write(buffer);
-                }
+                writeFully(channel, bytes);
                 channel.force(true);
             }
             moveWithTransientRetry(() -> mover.move(tmp, safeTarget));
@@ -676,6 +667,15 @@ public final class PrivateFileVault {
         if (Files.getFileStore(directory).supportsFileAttributeView("posix")) {
             try (FileChannel folder = FileChannel.open(directory, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
                 folder.force(true);
+            }
+        }
+    }
+
+    private static void writeFully(FileChannel channel, byte[] bytes) throws IOException {
+        ByteBuffer buffer = ByteBuffer.wrap(bytes);
+        while (buffer.hasRemaining()) {
+            if (channel.write(buffer) <= 0) {
+                throw new IOException("File channel write made no progress");
             }
         }
     }

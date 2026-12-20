@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import io.github.jaeseongs95.opermand.app.i18n.PortalMessages;
+import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
@@ -328,21 +329,37 @@ class ServerConfigCoverageTest {
             }
         };
         StandardEnvironment mockEnv = new StandardEnvironment();
+        ObjectProvider<OAuthServerSettings.RuntimePolicyHolder> emptyPolicyHolder = new ObjectProvider<>() {
+            @Override
+            public OAuthServerSettings.RuntimePolicyHolder getIfAvailable() {
+                return null;
+            }
+
+            @Override
+            public OAuthServerSettings.RuntimePolicyHolder getIfUnique() {
+                return null;
+            }
+
+            @Override
+            public OAuthServerSettings.RuntimePolicyHolder getObject() {
+                return null;
+            }
+        };
         EnvironmentEditorConfiguration.EditorSupport support = cfg.environmentEditorSupport(
             storages, failureGuard, requester, Clock.systemUTC(), emptyProvider, jsonMapperProvider
         );
-        EnvironmentFileEditor built = cfg.environmentFileEditor(envProps, propsNoData, SettingsKeys.loadDefault(), support, mockEnv);
+        EnvironmentFileEditor built = cfg.environmentFileEditor(envProps, propsNoData, SettingsKeys.loadDefault(), support, emptyPolicyHolder, mockEnv);
         assertThat(built).isNotNull();
         EnvironmentFileEditor builtExplicitBackup = cfg.environmentFileEditor(
             new EnvironmentEditorProperties(true, tempDir.resolve("opermand.env"), tempDir.resolve("explicit-backups")),
-            propsNoData, SettingsKeys.loadDefault(), support, mockEnv);
+            propsNoData, SettingsKeys.loadDefault(), support, emptyPolicyHolder, mockEnv);
         assertThat(builtExplicitBackup).isNotNull();
         // Managed override mode resolves <dataDir>/opermand-overrides.env when explicit file is null
         StandardEnvironment dataDirEnv = new StandardEnvironment();
         dataDirEnv.getPropertySources().addFirst(new MapPropertySource("dataDirOnly", Map.of("BRIDGE_DATA_DIR", tempDir.toString())));
         EnvironmentFileEditor builtManaged = cfg.environmentFileEditor(
             new EnvironmentEditorProperties(null, null, null),
-            propsNoData, SettingsKeys.loadDefault(), support, dataDirEnv);
+            propsNoData, SettingsKeys.loadDefault(), support, emptyPolicyHolder, dataDirEnv);
         assertThat(builtManaged).isNotNull();
         assertThatThrownBy(() -> cfg.environmentAdminController(built, null))
             .isInstanceOf(NullPointerException.class);

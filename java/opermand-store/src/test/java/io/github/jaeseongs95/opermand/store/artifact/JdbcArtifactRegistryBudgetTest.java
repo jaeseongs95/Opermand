@@ -27,7 +27,7 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
  * disk is never short here, so a refusal is always the budget's or the per-file limit's (asked for exactly that separation).
  */
 @StoreTest
-@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, FileArtifactPayloadStore.class, ArtifactTestStorage.class})
+@Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactTestStorage.class})
 class JdbcArtifactRegistryBudgetTest {
 
     @TestConfiguration(proxyBeanMethods = false)

@@ -6,9 +6,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.function.Supplier;
 
-import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DuplicateKeyException;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.attachment.PreparedOperationAttachments;
 import io.github.jaeseongs95.opermand.app.journal.JournalInsert;
@@ -34,7 +32,6 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
  * {@link #accept} with zero follow-up SQL so the caller's transaction rolls back cleanly (PostgreSQL-safe, no {@code 25P02}), and the caller reads the winner in a fresh
  * read-only transaction.
  */
-@Repository
 public class JdbcOperationJournal implements OperationJournal {
 
     private final OperationRowRepository operations;
@@ -43,7 +40,6 @@ public class JdbcOperationJournal implements OperationJournal {
     private final OperationIdGenerator ids;
     private final Clock clock;
 
-    @Autowired
     public JdbcOperationJournal(OperationRowRepository operations, OperationEventRowRepository events, OperationStorage storage,
                                 OperationIdGenerator ids, Clock clock) {
         this.operations = operations;

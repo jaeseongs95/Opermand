@@ -11,7 +11,6 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ScheduledFuture;
 
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelToken;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
@@ -33,7 +32,6 @@ import io.github.jaeseongs95.opermand.domain.schedule.AdmissionLimits;
  * <p>Every refusal is a {@link RequestRefusedException} with a {@link CapacityErrorCode}: {@code REQUEST_QUEUE_FULL}, {@code REQUEST_QUEUE_TIMEOUT},
  * {@code REQUEST_ABORTED}, {@code REQUEST_QUEUE_CLOSED}, {@code REQUEST_WAIT_LIMIT}.
  */
-@Component
 public class RequestAdmission {
 
     private final AdmissionLimits limits;

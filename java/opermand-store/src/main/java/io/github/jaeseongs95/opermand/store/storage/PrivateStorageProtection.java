@@ -5,7 +5,6 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.ProtectionCheck;
@@ -19,7 +18,6 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
  * owner segment-by-segment after pre-validating every area so a linked {@code BRIDGE_DATA_DIR} is rejected with zero side effects.
  * Existing real directories are accepted as they are. Nothing is thrown: a guard that fails returns {@link ProtectionCheck.Unprotected}.
  */
-@Component
 public class PrivateStorageProtection implements StorageProtection {
 
     private final StorageRoots roots;

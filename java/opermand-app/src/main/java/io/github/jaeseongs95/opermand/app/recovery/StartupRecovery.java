@@ -8,9 +8,6 @@ import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.core.annotation.Order;
-import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -49,8 +46,6 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
  * {@code OPERATION_STORE_FAILED} and the dispatcher stays closed: serving requests over a journal that was not recovered would claim operations that the last run
  * still holds.
  */
-@Component
-@Order(StartupStep.JOURNAL)
 public class StartupRecovery implements StartupStep {
 
     private static final Logger LOG = LoggerFactory.getLogger(StartupRecovery.class);
@@ -68,7 +63,6 @@ public class StartupRecovery implements StartupStep {
     private final TransactionOperations readTx;
     private final TransactionOperations writeTx;
 
-    @Autowired
     public StartupRecovery(RestartRecovery recovery, OperationQueueView queueView, OperationEvents events, TerminalNotifier terminal, SettlementRecovery settlements,
                            ExpiryTimers timers, ExecutionDispatcher dispatcher, ConcurrencyLimitsSource limitsSource, Clock clock,
                            ObjectProvider<DesktopLeaseService> desktopLeases, PlatformTransactionManager transactionManager) {

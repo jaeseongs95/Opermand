@@ -17,7 +17,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
-import org.springframework.stereotype.Component;
 
 /**
  * Reads the program and cmdlet names out of a Windows PowerShell 5.1 command line, as far as the line is plain literal text: a list of commands separated by
@@ -33,7 +32,6 @@ import org.springframework.stereotype.Component;
  * <p>The reading keeps state (the position in the line, the names found), so every call to {@link #analyze(CommandText)} makes a reader of its own; the bean
  * itself holds nothing that changes. It runs inside the JVM and starts no program.
  */
-@Component
 public final class WindowsCommandLineGrammar implements CommandLineGrammar {
 
     /** PowerShell 5.1 reads ASCII and Unicode quotes (U+2018..U+201E) and dashes (U+2013..U+2015) specially. */

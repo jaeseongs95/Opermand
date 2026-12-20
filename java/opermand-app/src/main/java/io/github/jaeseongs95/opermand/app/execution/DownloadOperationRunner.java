@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.app.execution;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.file.DownloadJob;
 import io.github.jaeseongs95.opermand.app.file.DownloadService;
@@ -29,7 +28,6 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
  * before the service, inside it or from the adapter) is a failure of the portal that left the target as it was: a read-only local failure that needs no reconciliation, with its
  * cause in the log.
  */
-@Component
 public class DownloadOperationRunner implements OperationRunner {
 
     private static final Logger LOG = LoggerFactory.getLogger(DownloadOperationRunner.class);

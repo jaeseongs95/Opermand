@@ -464,14 +464,13 @@ public final class DaemonStateStore implements Closeable {
                             n.seq(), n.receipt(), n.claim(), n.routeName(), n.host(), n.sessionId(),
                             n.requestId(), n.operationKey(), n.target(), n.outcome(), n.exitCode(), n.terminal(),
                             n.createdAt(), WakeState.DISPATCHING.wireValue(), now.plusMillis(clampedLeaseMs).toString(),
-                            n.wakeAttempts() + 1, n.wakeReason(), n.ackedAt()
+                            n.wakeAttempts() + 1, n.wakeReason(), null
                         );
                         applyAndPersistLocked(DaemonWalOp.UPSERT_NOTICE, claimed);
                         return Optional.of(claimed);
                     }
                     if (currentWakeState == WakeState.DISPATCHING
-                        && n.wakeAttempts() < MAX_WAKE_ATTEMPTS
-                        && leaseUntil != null) {
+                        && n.wakeAttempts() < MAX_WAKE_ATTEMPTS) {
                         long untilMs = Math.max(1L, leaseUntil.toEpochMilli() - now.toEpochMilli());
                         nearestExpiryWaitMs = Math.min(nearestExpiryWaitMs, untilMs);
                     }
@@ -514,7 +513,7 @@ public final class DaemonStateStore implements Closeable {
                 NoticeEntry exhausted = new NoticeEntry(
                     current.seq(), current.receipt(), current.claim(), current.routeName(), current.host(), current.sessionId(),
                     current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
-                    current.createdAt(), WakeState.FAILED.wireValue(), null, current.wakeAttempts(), reason, current.ackedAt()
+                    current.createdAt(), WakeState.FAILED.wireValue(), null, current.wakeAttempts(), reason, null
                 );
                 applyAndPersistLocked(DaemonWalOp.UPSERT_NOTICE, exhausted);
                 return Optional.of(exhausted);
@@ -525,7 +524,7 @@ public final class DaemonStateStore implements Closeable {
             NoticeEntry updated = new NoticeEntry(
                 current.seq(), current.receipt(), current.claim(), current.routeName(), current.host(), current.sessionId(),
                 current.requestId(), current.operationKey(), current.target(), current.outcome(), current.exitCode(), current.terminal(),
-                current.createdAt(), nextState.wireValue(), nextLease, current.wakeAttempts(), reason, current.ackedAt()
+                current.createdAt(), nextState.wireValue(), nextLease, current.wakeAttempts(), reason, null
             );
             applyAndPersistLocked(DaemonWalOp.UPSERT_NOTICE, updated);
             monitor.notifyAll();
@@ -803,7 +802,9 @@ public final class DaemonStateStore implements Closeable {
             long prePos = walChannel.position();
             try {
                 while (frame.hasRemaining()) {
-                    walChannel.write(frame);
+                    if (walChannel.write(frame) <= 0) {
+                        throw new IOException("WAL file channel write made no progress");
+                    }
                 }
                 walChannel.force(true);
             } catch (IOException ex) {
@@ -897,7 +898,7 @@ public final class DaemonStateStore implements Closeable {
         while (snapJson.getBytes(StandardCharsets.UTF_8).length > maxSnapshotBytes
             && (noticesByReceipt.size() + watchesById.size() > 1)) {
             int total = noticesByReceipt.size() + watchesById.size();
-            int dropBudget = Math.min(total - 1, Math.max(1, total / 4));
+            int dropBudget = Math.clamp(total / 4, 1, total - 1);
             dropBudget = removeMatchingEntries(noticesByReceipt, dropBudget, n -> n.ackedAt() != null);
             dropBudget = removeMatchingEntries(watchesById, dropBudget, w -> !isActiveWatch(w));
             dropBudget = removeMatchingEntries(noticesByReceipt, dropBudget, n -> true);

@@ -354,6 +354,103 @@ class ProcessCommandRunnerTest {
         assertThat(ProcessHandle.of(grandchildPid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
     }
 
+    @Test
+    @DisplayName("runForAntigravityWake delivers exact 4 Antigravity vars to real child process while run(preserveEnvKeys) strips them and all forbidden secrets")
+    void realChildProcessSeparatesAntigravityWakeFromUntrustedPreserve() throws Exception {
+        String javaExe = ProcessHandle.current().info().command().orElseThrow();
+        String classpath = System.getProperty("java.class.path");
+        ProcessBuilder parent = new ProcessBuilder(
+            javaExe, "-cp", classpath, WakeScrubProbeParent.class.getName(), javaExe, classpath
+        );
+        java.util.Map<String, String> env = parent.environment();
+        env.put("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234");
+        env.put("ANTIGRAVITY_CSRF_TOKEN", "csrf-probe-val");
+        env.put("ANTIGRAVITY_PROJECT_ID", "proj-probe-val");
+        env.put("ANTIGRAVITY_AGENTAPI_EXE", "/bin/agentapi");
+        env.put("ANTIGRAVITY_EXTRA_SECRET", "must-drop-extra");
+        env.put("MALLOC_CONF", "prof:true");
+        env.put("GRADLE_OPTS", "-showversion");
+        env.put("OPERMAND_SECRET_ENV_FILE", "/tmp/secret.env");
+        env.put("BRIDGE_VAULT_TOKEN_REF", "vault-ref");
+        env.put("BRIDGE_OIDC_OWNER_SUBJECT", "sub-123");
+        env.put("CODEX_MANAGED_PACKAGE_ROOT", "/tmp/codex");
+        env.put("AWS_SECRET_ACCESS_KEY", "aws-secret");
+        env.put("GITHUB_TOKEN", "ghp-secret");
+        env.put("OPENAI_API_KEY", "openai-secret");
+        parent.redirectErrorStream(true);
+
+        Process started = parent.start();
+        String output;
+        try (InputStream in = started.getInputStream()) {
+            output = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        }
+        assertThat(started.waitFor(15, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(started.exitValue()).as("probe output: %s", output).isZero();
+        String[] lines = output.trim().split("\\R");
+        assertThat(lines).hasSize(2);
+        assertThat(lines[0]).isEqualTo(
+            "WAKE:LS=127.0.0.1:41234,CSRF=csrf-probe-val,PROJ=proj-probe-val,EXE=/bin/agentapi,"
+                + "EXTRA=null,MALLOC=null,GRADLE=null,SECRET_FILE=null,VAULT=null,OIDC_SUB=null,"
+                + "CODEX=null,AWS=null,GH=null,OPENAI=null"
+        );
+        assertThat(lines[1]).isEqualTo(
+            "UNTRUSTED:LS=null,CSRF=null,PROJ=null,EXE=null,"
+                + "EXTRA=null,MALLOC=null,GRADLE=null,SECRET_FILE=null,VAULT=null,OIDC_SUB=null,"
+                + "CODEX=null,AWS=null,GH=null,OPENAI=null"
+        );
+    }
+
+    public static final class WakeScrubProbeParent {
+        public static void main(String[] args) {
+            ProcessCommandRunner runner = new ProcessCommandRunner();
+            List<String> childCmd = List.of(args[0], "-cp", args[1], EnvDumpChild.class.getName());
+            CommandRunner.CommandResult wake = runner.runForAntigravityWake(childCmd);
+            CommandRunner.CommandResult untrusted = runner.run(childCmd, java.util.Set.of(
+                "ANTIGRAVITY_LS_ADDRESS",
+                "ANTIGRAVITY_CSRF_TOKEN",
+                "ANTIGRAVITY_PROJECT_ID",
+                "ANTIGRAVITY_AGENTAPI_EXE",
+                "ANTIGRAVITY_EXTRA_SECRET",
+                "MALLOC_CONF",
+                "GRADLE_OPTS",
+                "OPERMAND_SECRET_ENV_FILE",
+                "BRIDGE_VAULT_TOKEN_REF",
+                "BRIDGE_OIDC_OWNER_SUBJECT",
+                "CODEX_MANAGED_PACKAGE_ROOT",
+                "AWS_SECRET_ACCESS_KEY",
+                "GITHUB_TOKEN",
+                "OPENAI_API_KEY"
+            ));
+            if (wake.exitCode() != 0 || untrusted.exitCode() != 0) {
+                System.err.println("child failed wake=" + wake.exitCode() + " untrusted=" + untrusted.exitCode());
+                System.exit(2);
+            }
+            System.out.println("WAKE:" + wake.stdout().trim());
+            System.out.println("UNTRUSTED:" + untrusted.stdout().trim());
+        }
+    }
+
+    public static final class EnvDumpChild {
+        public static void main(String[] args) {
+            System.out.println(
+                "LS=" + System.getenv("ANTIGRAVITY_LS_ADDRESS")
+                    + ",CSRF=" + System.getenv("ANTIGRAVITY_CSRF_TOKEN")
+                    + ",PROJ=" + System.getenv("ANTIGRAVITY_PROJECT_ID")
+                    + ",EXE=" + System.getenv("ANTIGRAVITY_AGENTAPI_EXE")
+                    + ",EXTRA=" + System.getenv("ANTIGRAVITY_EXTRA_SECRET")
+                    + ",MALLOC=" + System.getenv("MALLOC_CONF")
+                    + ",GRADLE=" + System.getenv("GRADLE_OPTS")
+                    + ",SECRET_FILE=" + System.getenv("OPERMAND_SECRET_ENV_FILE")
+                    + ",VAULT=" + System.getenv("BRIDGE_VAULT_TOKEN_REF")
+                    + ",OIDC_SUB=" + System.getenv("BRIDGE_OIDC_OWNER_SUBJECT")
+                    + ",CODEX=" + System.getenv("CODEX_MANAGED_PACKAGE_ROOT")
+                    + ",AWS=" + System.getenv("AWS_SECRET_ACCESS_KEY")
+                    + ",GH=" + System.getenv("GITHUB_TOKEN")
+                    + ",OPENAI=" + System.getenv("OPENAI_API_KEY")
+            );
+        }
+    }
+
     public static final class SpawningGrandchildParent {
         public static void main(String[] args) throws Exception {
             ProcessBuilder grandchild = new ProcessBuilder(args[0], "-cp", args[1], HangingChildWithPid.class.getName(), args[2]);

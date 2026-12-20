@@ -7,8 +7,6 @@ import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Objects;
 
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
@@ -19,7 +17,6 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
  * Uses an injected {@link Clock} and throws {@link RequestRefusedException} with {@link CapacityErrorCode#REQUEST_CAPACITY_EXCEEDED}
  * (and {@link ExecutionAttempt#NOT_ATTEMPTED}) when the submission rate exceeds the configured bound.
  */
-@Component
 public class IntakeRateLimiter {
 
     public static final int DEFAULT_MAX_PER_WINDOW = 1000;
@@ -30,7 +27,6 @@ public class IntakeRateLimiter {
     private final Duration window;
     private final Deque<Instant> recentTimestamps = new ArrayDeque<>();
 
-    @Autowired
     public IntakeRateLimiter(Clock clock) {
         this(clock, DEFAULT_MAX_PER_WINDOW, DEFAULT_WINDOW);
     }

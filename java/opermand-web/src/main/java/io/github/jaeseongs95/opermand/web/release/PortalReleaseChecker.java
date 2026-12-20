@@ -216,7 +216,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
                 payload.publishedAt(),
                 now.toEpochMilli()
             );
-        } catch (RestClientException | JacksonException | IOException | IllegalArgumentException ex) {
+        } catch (RestClientException | JacksonException | IllegalArgumentException ex) {
             LOG.warn("Release check against {} failed", releaseApiUrl, ex);
             return unavailable(now);
         }
@@ -242,7 +242,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
             }
             String rawPath = parsed.getRawPath();
             String decodedPath = parsed.getPath();
-            if (rawPath == null || decodedPath == null
+            if (rawPath == null
                 || !rawPath.equals(decodedPath)
                 || !SAFE_RELEASE_PATH.matcher(rawPath).matches()
                 || !hasOnlySafePathSegments(rawPath)) {
@@ -279,7 +279,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
         );
     }
 
-    private static ReleasePayload parseReleasePayload(byte[] jsonBytes) throws IOException {
+    private static ReleasePayload parseReleasePayload(byte[] jsonBytes) {
         String tagName = null;
         String htmlUrl = null;
         String publishedAt = null;

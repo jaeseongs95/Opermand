@@ -1,7 +1,7 @@
 package io.github.jaeseongs95.opermand.web.error;
 
 /**
- * HTTP-boundary refusal error codes emitted by admin REST endpoints via {@link AdminApiException}
+ * HTTP-boundary refusal error codes emitted by admin REST endpoints via {@link io.github.jaeseongs95.opermand.web.presentation.AdminApiException}
  * or {@code application/problem+json} responses. Domain error codes live in {@code opermand-domain}
  * and web security filter codes live in {@code WebLayerErrorCode}.
  */

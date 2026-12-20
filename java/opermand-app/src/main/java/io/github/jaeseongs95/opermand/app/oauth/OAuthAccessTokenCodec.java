@@ -11,7 +11,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
@@ -25,7 +24,6 @@ import tools.jackson.databind.json.JsonMapper;
 /**
  * Ed25519 ({@code EdDSA}) JWT access-token codec ({@code typ: at+jwt}) using JDK 25 native Ed25519 and Jackson 3.
  */
-@Component
 public final class OAuthAccessTokenCodec {
 
     private static final String ALG_EDDSA = "EdDSA";

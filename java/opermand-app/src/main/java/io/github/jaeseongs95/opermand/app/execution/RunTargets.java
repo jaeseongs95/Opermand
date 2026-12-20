@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.app.execution;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.domain.error.DispatchFailure;
@@ -16,7 +15,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
  * revision the operation was approved for; the use case and the adapter's guard compare the two before anything is sent. A target that is gone or switched off is a
  * refusal before dispatch ({@code TARGET_CHANGED} at the target guard), not an unknown result.
  */
-@Component
 public class RunTargets {
 
     private final TargetSource targets;

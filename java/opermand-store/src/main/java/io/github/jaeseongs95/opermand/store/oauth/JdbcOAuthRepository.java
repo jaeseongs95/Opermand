@@ -13,7 +13,6 @@ import org.springframework.jdbc.core.PreparedStatementCallback;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.jdbc.core.namedparam.MapSqlParameterSource;
 import org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate;
-import org.springframework.stereotype.Repository;
 
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.AuthCodeRow;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow;
@@ -37,7 +36,6 @@ import tools.jackson.databind.json.JsonMapper;
  * Portable 7-DBMS JDBC implementation of {@link OAuthRepository}.
  * Owns no transaction or savepoint boundaries ({@code A-TX-BOUNDARY}).
  */
-@Repository
 public class JdbcOAuthRepository implements OAuthRepository {
 
     private static final TypeReference<List<String>> STRING_LIST = new TypeReference<>() {

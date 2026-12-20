@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.app.admission;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.domain.approval.AdmissionDecision;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
@@ -15,13 +14,12 @@ import io.github.jaeseongs95.opermand.domain.schedule.SaturationReason;
  * closed window of maintenance and a lost transport are five different answers (2.x answered the first with the code-less text "Queue full").
  * Every refusal here is given before anything was sent to a target ({@link ExecutionAttempt#NOT_ATTEMPTED}), and the ones that a later try can overcome say so.
  */
-@Component
 public class AdmissionGate {
 
     /** Lets an admitted request pass and refuses the others with the code of the limit that stopped them. */
     public void require(AdmissionDecision decision) {
         switch (decision) {
-            case AdmissionDecision.Admit admit -> {
+            case AdmissionDecision.Admit _ -> {
             }
             case AdmissionDecision.RejectedMaintenance rejected -> throw refused(rejected.errorCode());
             case AdmissionDecision.RejectedCapacity rejected -> throw refused(rejected.errorCode());

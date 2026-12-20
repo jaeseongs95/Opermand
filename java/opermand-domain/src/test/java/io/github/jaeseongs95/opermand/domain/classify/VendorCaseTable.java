@@ -48,7 +48,7 @@ public final class VendorCaseTable {
                     continue;
                 }
                 List<String> cells = List.of(text.split("\t", -1));
-                rows.add(new Row(cells.get(0), line, cells));
+                rows.add(new Row(cells.getFirst(), line, cells));
             }
             return rows;
         } catch (IOException e) {

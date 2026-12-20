@@ -4,7 +4,6 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
 import io.github.jaeseongs95.opermand.app.remote.DownloadResult;
@@ -50,7 +49,6 @@ import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
  *
  * <p>The sentences are fixed: a code name, a short sentence of the portal and typed numbers, never the text of a server or of an exception.
  */
-@Component
 public class TransferOutcomes {
 
     private static final ExecutionFailure OPERATION_NOT_STARTED = new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.OPERATION_FAILED,

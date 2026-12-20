@@ -42,7 +42,7 @@ import io.github.jaeseongs95.opermand.store.TestSavepoints;
 
 /** Store-level verification for {@link JdbcStagedRemoveStore} and unified staging features in {@link JdbcArtifactRegistry}. */
 @StoreTest
-@Import({JdbcArtifactRegistry.class, JdbcStagedRemoveStore.class, ArtifactMapper.class, FileArtifactPayloadStore.class, ArtifactTestStorage.class})
+@Import({JdbcArtifactRegistry.class, JdbcStagedRemoveStore.class, ArtifactMapper.class, ArtifactTestStorage.class})
 class JdbcStagedRemoveAndUnifiedStagingTest {
 
     @TestConfiguration(proxyBeanMethods = false)

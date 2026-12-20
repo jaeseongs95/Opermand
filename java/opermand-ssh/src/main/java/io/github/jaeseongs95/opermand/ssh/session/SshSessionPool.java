@@ -25,7 +25,6 @@ import org.springframework.beans.factory.DisposableBean;
 import org.springframework.beans.factory.InitializingBean;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
-import org.springframework.stereotype.Component;
 
 /**
  * The live SSH sessions, one per connection profile (stage 3 design 3.5), and the one place a session is made.
@@ -45,7 +44,6 @@ import org.springframework.stereotype.Component;
  *
  * <p>Making a connection runs on the injected executor (it blocks for the connection timeout); a caller waits for it together with its {@link CancelToken}.
  */
-@Component
 public final class SshSessionPool implements InitializingBean, DisposableBean, SessionPoolControl {
 
     private static final Logger LOG = LoggerFactory.getLogger(SshSessionPool.class);
@@ -103,8 +101,8 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
     /** One sweep: a live session nobody leases and nobody used for {@code idleAfter} leaves the pool and is closed; a session with a channel in use is left alone. */
     void closeIdleSessions() {
         for (CompletableFuture<SlotValue> slot : slots.values()) {
-            if (slot.isDone() && slot.join() instanceof SlotValue.Live live) {
-                live.session().tryRetireIfIdle(reap.idleAfter());
+            if (slot.isDone() && slot.join() instanceof SlotValue.Live(PooledSession session)) {
+                session.tryRetireIfIdle(reap.idleAfter());
             }
         }
     }
@@ -115,13 +113,13 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
      */
     public AcquireResult acquire(ProfileAlias alias, CancelToken cancel) {
         Pick first = pick(alias, cancel);
-        if (first instanceof Pick.Ready ready) {
-            return ready.result();
+        if (first instanceof Pick.Ready(AcquireResult result)) {
+            return result;
         }
         // The session was dead. The one reconnect of design 3.5, item 2: a second pass makes (or joins) a new connection; a second dead session is a failed connection.
         Pick second = pick(alias, cancel);
-        if (second instanceof Pick.Ready ready) {
-            return ready.result();
+        if (second instanceof Pick.Ready(AcquireResult result)) {
+            return result;
         }
         return new AcquireResult.Failed(new ConnectFailure(ConnectFailureCause.UNREACHABLE, alias));
     }
@@ -275,8 +273,8 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
         CompletableFuture<SlotValue> slot = slots.remove(alias);
         if (slot != null) {
             slot.whenComplete((val, err) -> {
-                if (val instanceof SlotValue.Live live) {
-                    live.session().unfit();
+                if (val instanceof SlotValue.Live(PooledSession session)) {
+                    session.unfit();
                 }
             });
         }
@@ -293,8 +291,8 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
         slots.clear();
         for (CompletableFuture<SlotValue> slot : snapshot) {
             slot.whenComplete((val, err) -> {
-                if (val instanceof SlotValue.Live live) {
-                    live.session().stop();
+                if (val instanceof SlotValue.Live(PooledSession session)) {
+                    session.stop();
                 }
             });
         }

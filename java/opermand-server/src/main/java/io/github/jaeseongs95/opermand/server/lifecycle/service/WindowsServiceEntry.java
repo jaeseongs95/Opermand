@@ -127,7 +127,9 @@ public class WindowsServiceEntry {
         Thread shutdownHook = new CustomizableThreadFactory("opermand-win-service-shutdown").newThread(() -> {
             signalStop();
             try {
-                stoppedLatch.await(15L, TimeUnit.SECONDS);
+                if (!stoppedLatch.await(15L, TimeUnit.SECONDS)) {
+                    LOG.warn("Timed out waiting for Windows service shutdown to complete");
+                }
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }

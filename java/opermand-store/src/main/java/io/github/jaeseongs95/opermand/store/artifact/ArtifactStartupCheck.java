@@ -11,7 +11,6 @@ import java.util.function.Consumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactPayloadStore;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
@@ -39,7 +38,6 @@ import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayload
  * tombstone for the reason it recorded (it used to be only reported and kept its charge for good). A deletion that fails is logged and left to the reap; it never refuses the start. The check does file I/O and several short registry calls and is not called inside a transaction (Principles 4.4); stage 3 calls
  * {@link #reconcile()} once at start-up. A refusal in the middle leaves the repairs already made in place; they are idempotent, so a second run continues.
  */
-@Component
 public class ArtifactStartupCheck {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtifactStartupCheck.class);

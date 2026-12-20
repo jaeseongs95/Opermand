@@ -35,6 +35,11 @@ public class SecretEnvFileLoader implements EnvironmentPostProcessor, Ordered {
 
     @Override
     public void postProcessEnvironment(ConfigurableEnvironment environment, SpringApplication application) {
+        loadFromEnvironment(environment);
+    }
+
+    /** Loads {@code opermand.secret-env-file} entries into {@code environment} when the property is configured. */
+    public void loadFromEnvironment(ConfigurableEnvironment environment) {
         Objects.requireNonNull(environment, "environment");
         String configured = environment.getProperty(FILE_PROPERTY);
         if (configured == null || configured.isBlank()) {

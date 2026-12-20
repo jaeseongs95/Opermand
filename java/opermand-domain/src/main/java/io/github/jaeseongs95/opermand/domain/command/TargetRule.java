@@ -79,8 +79,7 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
         if (os == TargetOs.WINDOWS) {
             return deniesWindowsWords(analysis, text);
         }
-        Set<String> words = new HashSet<>();
-        words.addAll(List.of(NOT_A_NAME_CHARACTER.split(text)));
+        Set<String> words = new HashSet<>(List.of(NOT_A_NAME_CHARACTER.split(text)));
         String stripped = POSIX_OBFUSCATION.matcher(text).replaceAll("");
         words.addAll(List.of(NOT_A_NAME_CHARACTER.split(stripped)));
         words.addAll(analysis.names());

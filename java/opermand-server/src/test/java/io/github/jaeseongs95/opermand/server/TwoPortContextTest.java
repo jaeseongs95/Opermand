@@ -19,12 +19,16 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
+import org.springframework.aop.support.AopUtils;
+import org.springframework.transaction.interceptor.BeanFactoryTransactionAttributeSourceAdvisor;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
+import io.github.jaeseongs95.opermand.app.operation.ApprovalJudge;
 
 /**
  * verifies the real two-port {@link PortalServerApplication}
@@ -88,6 +92,11 @@ class TwoPortContextTest {
             assertThat(portal.admin().getBeansOfType(McpSyncServer.class)).isEmpty();
             assertThat(portal.mcp().getBeansOfType(ClientRegistrationRepository.class)).isEmpty();
             assertThat(portal.admin().getBeansOfType(ClientRegistrationRepository.class)).isEmpty();
+
+            // Production parent context must enable @Transactional proxy advice for app services
+            assertThat(portal.parent().getBeansOfType(BeanFactoryTransactionAttributeSourceAdvisor.class)).isNotEmpty();
+            assertThat(AopUtils.isAopProxy(portal.parent().getBean(DeviceTokenService.class))).isTrue();
+            assertThat(AopUtils.isAopProxy(portal.parent().getBean(ApprovalJudge.class))).isTrue();
 
             mcpHttp = RestClient.create("http://127.0.0.1:" + portal.mcpPort());
             adminHttp = RestClient.create("http://127.0.0.1:" + portal.adminPort());
