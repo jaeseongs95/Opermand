@@ -27,6 +27,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.Base64;
 import java.util.Objects;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.util.unit.DataSize;
 
 /**
@@ -43,6 +45,7 @@ import org.springframework.util.unit.DataSize;
  */
 public final class WindowsMetadataPreservingReplacer implements MetadataPreservingReplacer {
 
+    private static final Logger LOG = LoggerFactory.getLogger(WindowsMetadataPreservingReplacer.class);
     private static final int EXIT_UNSAFE_PATH = 3;
     private static final int EXIT_FILE_CHANGED = 4;
     private static final int EXIT_PERMISSION_DENIED = 5;
@@ -99,7 +102,7 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
         catch{exit %d};
         if($bakExists){if($ba -band [IO.FileAttributes]::ReparsePoint){exit %d};exit %d};
         # Best-effort TakeOwnership grant for non-elevated tokens lacking SeRestorePrivilege; File.Replace below fails closed.
-        try{$fi=New-Object IO.FileInfo($src);$sc=$fi.GetAccessControl([Security.AccessControl.AccessControlSections]::Access);$sc.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,[Security.AccessControl.FileSystemRights]::TakeOwnership,[Security.AccessControl.AccessControlType]::Allow)));$fi.SetAccessControl($sc)}catch{$null=$_};
+        try{$fi=New-Object IO.FileInfo($src);$sc=$fi.GetAccessControl([Security.AccessControl.AccessControlSections]::Access);$sc.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,[Security.AccessControl.FileSystemRights]::TakeOwnership,[Security.AccessControl.AccessControlType]::Allow)));$fi.SetAccessControl($sc)}catch{Write-Verbose ('TakeOwnership grant skipped: ' + $_.Exception.GetType().Name)};
         try{[IO.File]::Replace($src,$dst,$bak,$false);exit 0}
         catch [UnauthorizedAccessException]{$bp=$true;try{[void][IO.File]::GetAttributes($bak)}catch [IO.FileNotFoundException]{$bp=$false}catch{$bp=$true};if($bp){exit %d};exit %d}
         catch{$bp=$true;try{[void][IO.File]::GetAttributes($bak)}catch [IO.FileNotFoundException]{$bp=$false}catch{$bp=$true};if($bp){exit %d};exit %d}
@@ -166,6 +169,14 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
                 // Exit code 7 (backup present after failed replace) and any unexpected exit fail closed as unconfirmed.
                 default -> new Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(backupName));
             };
+        }
+        if (outcome.failure() instanceof io.github.jaeseongs95.opermand.domain.error.ExecutionFailure.Classified classified
+            && classified.code() == ExecutionErrorCode.SSH_CONNECT_FAILED) {
+            LOG.warn("Windows metadata-preserving replace could not connect to target {} (stage={}, remoteOutcome={}, backup={})",
+                target.id().value(), classified.stage(), classified.remoteOutcome(), backupName);
+        } else {
+            LOG.warn("Windows metadata-preserving replace ended unconfirmed for target {} (reason={}, exit={}, failure={}, backup={})",
+                target.id().value(), outcome.reason(), outcome.exit(), outcome.failure(), backupName);
         }
         return new Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(backupName));
     }

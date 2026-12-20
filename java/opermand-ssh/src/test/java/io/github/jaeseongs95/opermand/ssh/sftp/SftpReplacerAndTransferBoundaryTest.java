@@ -233,6 +233,43 @@ class SftpReplacerAndTransferBoundaryTest {
         });
         assertThat(replacer.replace(new ReplaceJob(renameFailNoTarget, LOC, ".opermand-t.part", origAbsent, OverwriteMode.FAIL_IF_EXISTS, 5, DIGEST)))
             .isInstanceOf(UploadResult.Refused.class);
+
+        // 7. renameFailed probe distinguishes transport loss and permission denied from SSH_FX_NO_SUCH_FILE
+        AtomicInteger probeLostCalls = new AtomicInteger();
+        SftpClient renameFailProbeLost = sftpProxy((p, m, a) -> switch (m.getName()) {
+            case "lstat" -> {
+                if (((String) a[0]).endsWith("file.txt")) {
+                    if (probeLostCalls.incrementAndGet() == 1) {
+                        throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
+                    }
+                    throw new IOException("connection dropped during target probe");
+                }
+                yield dirAttrs();
+            }
+            case "rename" -> throw new SftpException(SftpConstants.SSH_FX_FAILURE, "exists");
+            case "remove" -> null;
+            default -> null;
+        });
+        assertThat(replacer.replace(new ReplaceJob(renameFailProbeLost, LOC, ".opermand-t.part", origAbsent, OverwriteMode.FAIL_IF_EXISTS, 5, DIGEST)))
+            .isEqualTo(new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE));
+
+        AtomicInteger probeDeniedCalls = new AtomicInteger();
+        SftpClient renameFailProbeDenied = sftpProxy((p, m, a) -> switch (m.getName()) {
+            case "lstat" -> {
+                if (((String) a[0]).endsWith("file.txt")) {
+                    if (probeDeniedCalls.incrementAndGet() == 1) {
+                        throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
+                    }
+                    throw new SftpException(SftpConstants.SSH_FX_PERMISSION_DENIED, "stat denied");
+                }
+                yield dirAttrs();
+            }
+            case "rename" -> throw new SftpException(SftpConstants.SSH_FX_FILE_ALREADY_EXISTS, "exists");
+            case "remove" -> null;
+            default -> null;
+        });
+        assertThat(replacer.replace(new ReplaceJob(renameFailProbeDenied, LOC, ".opermand-t.part", origAbsent, OverwriteMode.FAIL_IF_EXISTS, 5, DIGEST)))
+            .isInstanceOfSatisfying(UploadResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.PERMISSION_DENIED));
     }
 
     @Test

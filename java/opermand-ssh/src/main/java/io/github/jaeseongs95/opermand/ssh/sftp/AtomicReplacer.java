@@ -18,6 +18,8 @@ import java.util.Objects;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.client.extensions.openssh.OpenSSHFsyncExtension;
 import org.apache.sshd.sftp.client.extensions.openssh.OpenSSHPosixRenameExtension;
+import org.apache.sshd.sftp.common.SftpConstants;
+import org.apache.sshd.sftp.common.SftpException;
 import org.apache.sshd.sftp.common.extensions.openssh.FsyncExtensionParser;
 import org.apache.sshd.sftp.common.extensions.openssh.PosixRenameExtensionParser;
 import org.slf4j.Logger;
@@ -352,10 +354,21 @@ public class AtomicReplacer {
             return new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE);
         }
         boolean refusedByExistingFile = failure.kind() == SftpFailure.Kind.ALREADY_EXISTS || failure.kind() == SftpFailure.Kind.PLAIN_FAILURE;
-        if (refusedByExistingFile && targetExists(job)) {
-            // Where the transfer wanted no replacement the server did what was asked; where it did, a file appeared that was not there a moment ago.
-            return refuse(job, job.overwrite() == OverwriteMode.FAIL_IF_EXISTS ? TransferErrorCode.DESTINATION_EXISTS : TransferErrorCode.FILE_CHANGED,
-                new FileDiagnostic.SftpStatus(failure.status()));
+        if (refusedByExistingFile) {
+            boolean exists;
+            try {
+                exists = targetExists(job);
+            } catch (IOException probeFailure) {
+                return switch (classifier.verdict(probeFailure, SftpFailureClassifier.Site.TARGET_FILE)) {
+                    case SftpFailureClassifier.Verdict.Refusal refusal -> refuse(job, refusal.code(), refusal.diagnostic());
+                    case SftpFailureClassifier.Verdict.Lost lost -> new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE);
+                };
+            }
+            if (exists) {
+                // Where the transfer wanted no replacement the server did what was asked; where it did, a file appeared that was not there a moment ago.
+                return refuse(job, job.overwrite() == OverwriteMode.FAIL_IF_EXISTS ? TransferErrorCode.DESTINATION_EXISTS : TransferErrorCode.FILE_CHANGED,
+                    new FileDiagnostic.SftpStatus(failure.status()));
+            }
         }
         return switch (classifier.verdict(failure, SftpFailureClassifier.Site.OWN_FILE)) {
             case SftpFailureClassifier.Verdict.Refusal refusal -> refuse(job, refusal.code(), refusal.diagnostic());
@@ -363,13 +376,16 @@ public class AtomicReplacer {
         };
     }
 
-    private boolean targetExists(ReplaceJob job) {
+    private boolean targetExists(ReplaceJob job) throws IOException {
         try {
             job.client().lstat(job.location().file());
             return true;
         } catch (IOException e) {
-            LOG.debug("lstat probe while diagnosing rename failure found no existing target", e);
-            return false;
+            if (e instanceof SftpException sftp && sftp.getStatus() == SftpConstants.SSH_FX_NO_SUCH_FILE) {
+                LOG.debug("lstat probe while diagnosing rename failure confirmed target does not exist", e);
+                return false;
+            }
+            throw e;
         }
     }
 

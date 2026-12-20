@@ -1168,6 +1168,38 @@ class SftpComponentsBoundaryTest {
             }
         }
         assertThat(discards.get()).isEqualTo(1);
+
+        // 5. General (non-sudo) cleanup channel open() IOException discards the session lease and reports CleanupUnconfirmed
+        SftpChannels failingPlain = new SftpChannels() {
+            @Override public SftpClient open(ClientSession session) throws IOException {
+                throw new IOException("cleanup channel open dropped");
+            }
+        };
+        SftpUploader failingPlainUploader = new SftpUploader(checker, replacer, classifier, failingPlain, spaceProbe, stubSudo);
+        CancelSource plainOpenFailCancel = new CancelSource();
+        try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), plainOpenFailCancel)) {
+            SftpClient stopOnWrite = sftpProxy((p, m, a) -> switch (m.getName()) {
+                case "lstat" -> {
+                    if (((String) a[0]).endsWith("out.bin")) {
+                        throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
+                    }
+                    yield dirAttrs();
+                }
+                case "open" -> dummyHandle((String) a[0]);
+                case "write" -> {
+                    plainOpenFailCancel.cancel();
+                    yield null;
+                }
+                default -> null;
+            });
+            UploadResult result = failingPlainUploader.upload(stopOnWrite, lease, watch, directReq, okSource);
+            assertThat(result).isInstanceOfSatisfying(UploadResult.Unconfirmed.class, u -> {
+                assertThat(u.cleanup()).isEqualTo(CleanupState.INCOMPLETE);
+                assertThat(u.cause()).isInstanceOfSatisfying(UnconfirmedCause.CleanupUnconfirmed.class, c ->
+                    assertThat(c.leftoverName()).startsWith(".opermand-").endsWith(".part"));
+            });
+            assertThat(discards.get()).isEqualTo(2);
+        }
     }
 
     @Test

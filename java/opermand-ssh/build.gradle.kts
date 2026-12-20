@@ -9,7 +9,7 @@ plugins {
 
 dependencies {
     api(project(":opermand-app"))
-    // Not in the Spring Boot BOM (spring-boot-dependencies-4.1.2.pom has no org.apache.sshd entry). 2.20.1 is the newest 2.x GA release on Maven Central
+    // Not in the Spring Boot BOM (spring-boot-dependencies-4.1.3.pom has no org.apache.sshd entry). 2.20.1 is the newest 2.x GA release on Maven Central
     // (maven-metadata.xml of org.apache.sshd:sshd-core, 2026-11-12); the 3.0.0 line is milestones only (M7), which Principles 8.1 does not allow.
     implementation("org.apache.sshd:sshd-core:2.20.1")
     implementation("org.apache.sshd:sshd-sftp:2.20.1")
@@ -17,7 +17,7 @@ dependencies {
     // sshd-core has no EdDSA signature of its own, so BuiltinSignatures.ed25519.isSupported() is false without one (pilot P3-3). MINA 2.20.1 registers either BouncyCastle
     // (BouncyCastleSecurityProviderRegistrar, BouncyCastleEdDSASupport) or net.i2p.crypto:eddsa (unmaintained); BouncyCastle is the maintained one and is what the MINA 2.20.1
     // build itself supports (upgraded to 1.87 to include current security fixes). It is not in the Spring Boot BOM
-    // (spring-boot-dependencies-4.1.2.pom has no org.bouncycastle entry). Runtime only: MINA loads it by reflection, no product code names a BouncyCastle class.
+    // (spring-boot-dependencies-4.1.3.pom has no org.bouncycastle entry). Runtime only: MINA loads it by reflection, no product code names a BouncyCastle class.
     // bcpkix is not added: it is needed only for encrypted PEM key files, which the profile design does not use.
     runtimeOnly("org.bouncycastle:bcprov-jdk18on:1.87")
     // ssh.profile.TomlProfileLoader reads the 2.x profile TOML with Jackson's TOML data format (no hand-written parser, Principles 2.2 category 13); the version is the one of the

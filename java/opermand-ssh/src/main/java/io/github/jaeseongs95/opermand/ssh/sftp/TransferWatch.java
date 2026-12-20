@@ -21,8 +21,9 @@ import org.springframework.scheduling.TaskScheduler;
  * <p>The watch can be disarmed. The adapter does that when the replacement of a file begins: a few steps that must run to their end, so that an owner's cancel does not
  * leave a half-replaced file. A cancel is a request, and the result of the transfer says what became of it.
  *
- * <p>One watch serves one transfer and is closed with it. It is thread safe: the scheduler's thread and the cancelling thread call into it while the transfer thread
- * reads it.
+ * <p>One watch serves one transfer and is closed with it. Because {@link CancelToken#whenRequested()} returns a {@code CompletionStage} without an unregister hook,
+ * callers must supply a single-request {@link CancelToken} (never a long-lived shared token reused across unrelated transfers) so completed-stage callbacks cannot accumulate.
+ * It is thread safe: the scheduler's thread and the cancelling thread call into it while the transfer thread reads it.
  */
 public final class TransferWatch implements AutoCloseable {
 

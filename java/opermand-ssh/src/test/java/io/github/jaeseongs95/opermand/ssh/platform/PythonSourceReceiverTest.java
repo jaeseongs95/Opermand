@@ -47,7 +47,7 @@ class PythonSourceReceiverTest {
 
     private static final String WINDOWS_PREFIX = "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"";
     private static final Pattern PACKED = Pattern.compile("FromBase64String\\('([A-Za-z0-9+/=]+)'\\)");
-    private static final Pattern FILE_NAME = Pattern.compile("\\$s\\.FileName=\\[Text\\.Encoding\\]::UTF8\\.GetString\\(\\[Convert\\]::FromBase64String\\('([A-Za-z0-9+/=]+)'\\)\\)");
+    private static final Pattern FILE_NAME = Pattern.compile("\\$s\\.FileName=\\[Text\\.UTF8Encoding]::new\\(\\$false,\\$true\\)\\.GetString\\(\\[Convert]::FromBase64String\\('([A-Za-z0-9+/=]+)'\\)\\)");
     private static final String PYTHON = "C:\\Program Files\\Python\\python.exe";
 
     private final RemoteScripts scripts = new RemoteScripts();
@@ -219,7 +219,9 @@ class PythonSourceReceiverTest {
         PreparedCommand command = windows("print('x')\n", List.of("a\"b", "$(ignored); &"), "C:\\", PYTHON, false);
         String line = command.commandLine();
         assertThat(line).matches("powershell\\.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"& \\(.+\\)\"");
-        assertThat(bootstrapOf(command)).doesNotContainPattern("[\"$`%\\r\\n]");
+        assertThat(bootstrapOf(command)).doesNotContainPattern("[\"$`%\\r\\n]")
+            .contains("[Text.UTF8Encoding]::new([bool]0,[bool]1)")
+            .contains(".Dispose()");
         assertThat(line.length()).isLessThanOrEqualTo(8000);
     }
 
@@ -233,7 +235,8 @@ class PythonSourceReceiverTest {
         assertThat(launcher).doesNotContain("source stays on stdin").doesNotContain("ignored").doesNotContain("tail").doesNotContain("work folder").doesNotContain("한글");
         assertThat(launcher).doesNotContainPattern("StandardInput\\.(?:Write|WriteLine)\\s*\\(");
         assertThat(launcher).contains("$i=$p.StandardInput.BaseStream;$b=[byte[]]::new(8192);try{while(($n=[SshApproval.Stdin]::Read($b,0,$b.Length)) -gt 0){$i.Write($b,0,$n)}}")
-            .contains("finally{$i.Close()}");
+            .contains("finally{$i.Dispose()}")
+            .contains("finally{if($p){$p.Dispose()}}");
         assertThat(launcher).doesNotContainPattern("Console\\]::OpenStandardInput|ConsoleStream").doesNotContain("StandardInput.Close()").doesNotContainPattern("RunAs|Verb|sudo");
         assertThat(launcher).contains(scripts.line(RemoteScript.WINDOWS_STDIN_READER));
         Matcher fileName = FILE_NAME.matcher(launcher);

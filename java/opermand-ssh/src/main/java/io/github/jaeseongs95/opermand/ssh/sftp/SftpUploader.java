@@ -430,7 +430,8 @@ public class SftpUploader {
         try {
             fresh = channels.open(lease.session());
         } catch (IOException e) {
-            LOG.warn("A channel for removing the temporary file of a stopped upload could not be opened; the file may remain", e);
+            LOG.warn("A channel for removing the temporary file of a stopped upload could not be opened; the session is discarded and the file may remain", e);
+            lease.discard();
             return CleanupState.INCOMPLETE;
         }
         try {

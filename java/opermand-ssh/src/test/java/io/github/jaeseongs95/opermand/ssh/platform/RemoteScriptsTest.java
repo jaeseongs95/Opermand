@@ -44,8 +44,8 @@ class RemoteScriptsTest {
         Map.entry(RemoteScript.WINDOWS_WRAPPED_COMMAND, "83032b4bd7d8318cb2c6cf12d53cc4e192c2d39f3a8800f9cb04ce72c7517960"),
         Map.entry(RemoteScript.WINDOWS_COMMAND_RECEIVER, "914c25ef468de3224afefd68fc329ba7ecb6c3b2aee9682d3e99d3c1705357bb"),
         Map.entry(RemoteScript.WINDOWS_RECEIVER_STUB, "54d527ab8b7e12eff3d36cad5ee99e5684c5b6086088ab2b6f7c99d523c42d57"),
-        Map.entry(RemoteScript.WINDOWS_SOURCE_LAUNCHER, "109aa3f4f1857297cd57811476672362bbc694e1d83e52c34f6eca559165babc"),
-        Map.entry(RemoteScript.WINDOWS_SOURCE_BOOTSTRAP, "746012c1cf4470338b827c47bb9eff6040e48f7781932f8b90d311280a050355"),
+        Map.entry(RemoteScript.WINDOWS_SOURCE_LAUNCHER, "5bd91b6a6a8159ff791158dbb56372e72b98f5ebd504e6413fa894732079a443"),
+        Map.entry(RemoteScript.WINDOWS_SOURCE_BOOTSTRAP, "cef82f30e4f20bb6f8d29f42e5ca15a0c99ccc78aec24b55638e3bac0ec5b1f5"),
         Map.entry(RemoteScript.PYTHON_RECEIVER_POSIX, "02361b80c0ea0e67f2f45509dc621ae5cc1c2dff58c7de7e2fd1c346aaa67ad4"),
         Map.entry(RemoteScript.PYTHON_RECEIVER_WINDOWS, "6ada027eea7943d7245b149b78449a2a6142ab3e2905fe2467e334f7ed8b0ce9"));
 

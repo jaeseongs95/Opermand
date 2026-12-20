@@ -53,6 +53,9 @@ import org.springframework.scheduling.TaskScheduler;
  * and by three timers on the injected scheduler (the deadline, the steps of a stop, the guards that keep every wait finite); the calling thread only waits for the outcome.
  * All state is guarded by this object's monitor; calls into MINA (a signal, a close) are made after the monitor is released.
  *
+ * <p>Callers must pass a single-request {@code CancelToken} on {@code control}: {@code whenRequested()} returns a {@code CompletionStage} with no unregister hook,
+ * so sharing one token across unrelated executions would retain completed-stage callbacks.
+ *
  * <p><b>The request is sent at most once.</b> There is no retry anywhere here. Before the exec request is written the run can be stopped with certainty that nothing was sent
  * ({@link SupervisedExecChannel#abandonIfNotSent()}); after it, the end of the command is known only from evidence (an exit status or signal), and the close of a channel is
  * not evidence (the stop procedure, 3.3: INT at once, TERM after a third of the grace, KILL after two thirds, then a graceful close).
