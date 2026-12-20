@@ -14,19 +14,19 @@ public enum RemoteScript {
     /** The line that stops the autoloading of modules. */
     WINDOWS_AUTOLOAD_OFF("windows-autoload-off.ps1"),
     /** The line that loads one module of the PowerShell installation by its fixed path. Mark: MODULE. */
-    WINDOWS_IMPORT_MODULE("windows-import-module.ps1"),
+    WINDOWS_IMPORT_MODULE("windows-import-module.ps1.tmpl"),
     /** The lines that move into the working directory, given as base64 data. Marks: IMPORT_MANAGEMENT, WORKDIR_BASE64. */
-    WINDOWS_WORKDIR("windows-workdir.ps1"),
+    WINDOWS_WORKDIR("windows-workdir.ps1.tmpl"),
     /** The frame of a fixed portal sentence run directly. Marks: PRELUDE, COMMAND, ERROR_REPORT. */
-    WINDOWS_WRAPPED_COMMAND("windows-wrapped-command.ps1"),
+    WINDOWS_WRAPPED_COMMAND("windows-wrapped-command.ps1.tmpl"),
     /** The receiver of a user command: reads the bytes through the end, checks length and hash, then compiles. Marks: STDIN_READER, BUFFER_LENGTH, BYTE_COUNT, SHA256, PRELUDE, ERROR_REPORT. */
-    WINDOWS_COMMAND_RECEIVER("windows-command-receiver.ps1"),
+    WINDOWS_COMMAND_RECEIVER("windows-command-receiver.ps1.tmpl"),
     /** The stub that unpacks a gzip receiver and runs it. Marks: PACKED, ERROR_REPORT. */
-    WINDOWS_RECEIVER_STUB("windows-receiver-stub.ps1"),
+    WINDOWS_RECEIVER_STUB("windows-receiver-stub.ps1.tmpl"),
     /** The script that starts the Python of a Windows target and copies its standard input byte by byte. Marks: STDIN_READER, INTERPRETER_BASE64, ARGUMENTS, ERROR_REPORT. */
-    WINDOWS_SOURCE_LAUNCHER("windows-source-launcher.ps1"),
+    WINDOWS_SOURCE_LAUNCHER("windows-source-launcher.ps1.tmpl"),
     /** The outer expression of the launcher: unpacks a gzip text and runs it. Mark: PACKED. */
-    WINDOWS_SOURCE_BOOTSTRAP("windows-source-bootstrap.ps1"),
+    WINDOWS_SOURCE_BOOTSTRAP("windows-source-bootstrap.ps1.tmpl"),
     /** The Python receiver of a POSIX target: reads the source through the end, checks length and hash, then compiles. No marks. */
     PYTHON_RECEIVER_POSIX("python-receiver-posix.py"),
     /** The Python receiver of a Windows target: reads a frame (header and source), checks both, then compiles. No marks. */
