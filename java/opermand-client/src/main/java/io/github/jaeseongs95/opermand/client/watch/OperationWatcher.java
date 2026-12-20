@@ -47,14 +47,14 @@ public final class OperationWatcher {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(inbox, "inbox");
 
-        long deadlineMs = clock.millis() + Math.max(0L, request.maxWaitMs());
+        long deadlineMs = saturatingAdd(clock.millis(), Math.max(0L, request.maxWaitMs()));
         long backoffMs = INITIAL_BACKOFF_MS;
         String currentId = request.requestId();
         String lastState = null;
         boolean finalProbeDone = false;
 
         while (true) {
-            long remainingMs = deadlineMs - clock.millis();
+            long remainingMs = saturatingSub(deadlineMs, clock.millis());
             if (remainingMs < 0L) {
                 if (finalProbeDone) {
                     return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
@@ -85,9 +85,9 @@ public final class OperationWatcher {
                 if (afterMs >= deadlineMs) {
                     return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
                 }
-                long elapsedMs = Math.max(0L, afterMs - cycleStartedMs);
+                long elapsedMs = Math.max(0L, saturatingSub(afterMs, cycleStartedMs));
                 if (elapsedMs < MIN_POLL_INTERVAL_MS) {
-                    long pauseMs = Math.min(MIN_POLL_INTERVAL_MS - elapsedMs, deadlineMs - afterMs);
+                    long pauseMs = Math.min(MIN_POLL_INTERVAL_MS - elapsedMs, saturatingSub(deadlineMs, afterMs));
                     if (pauseMs > 0L) {
                         sleeper.sleep(pauseMs);
                     }
@@ -100,7 +100,7 @@ public final class OperationWatcher {
                 if (nowMs >= deadlineMs) {
                     return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
                 }
-                long sleepMs = Math.min(backoffMs, deadlineMs - nowMs);
+                long sleepMs = Math.min(backoffMs, saturatingSub(deadlineMs, nowMs));
                 backoffMs = Math.min(backoffMs * 2L, MAX_BACKOFF_MS);
                 try {
                     if (sleepMs > 0L) {
@@ -152,6 +152,22 @@ public final class OperationWatcher {
             Instant.now(clock).toString(),
             null
         );
+    }
+
+    private static long saturatingAdd(long a, long b) {
+        long sum = a + b;
+        if (((a ^ sum) & (b ^ sum)) < 0L) {
+            return a >= 0L ? Long.MAX_VALUE : Long.MIN_VALUE;
+        }
+        return sum;
+    }
+
+    private static long saturatingSub(long a, long b) {
+        long diff = a - b;
+        if (((a ^ b) & (a ^ diff)) < 0L) {
+            return a >= 0L ? Long.MAX_VALUE : Long.MIN_VALUE;
+        }
+        return diff;
     }
 
     public record WatchRequest(

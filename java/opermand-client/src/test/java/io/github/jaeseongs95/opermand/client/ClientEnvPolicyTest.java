@@ -94,7 +94,82 @@ class ClientEnvPolicyTest {
         "DATABASE_URL",
         "PGPASSWORD",
         "JWT_SECRET",
-        "STRIPE_API_KEY"
+        "STRIPE_API_KEY",
+        // Build/runtime/shell injection variants and lowercase forms
+        "RUSTC_WRAPPER",
+        "rustc_wrapper",
+        "RUSTC_WORKSPACE_WRAPPER",
+        "CARGO_BUILD_TARGET",
+        "CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER",
+        "CARGO_HTTP_PROXY",
+        "CARGO_REGISTRIES_CRATES_IO_TOKEN",
+        "cargo_build_target",
+        "NODE_TLS_REJECT_UNAUTHORIZED",
+        "NODE_V8_COVERAGE",
+        "NODE_COMPILE_CACHE",
+        "NODE_ICU_DATA",
+        "NODE_REDIRECT_WARNINGS",
+        "node_tls_reject_unauthorized",
+        "PROMPT",
+        "prompt",
+        // Internal Opermand/Bridge privileged and secret keys (symmetric across both namespaces)
+        "OPERMAND_MASTER_KEY",
+        "operMAND_master_key",
+        "OPERMAND_PRIVATE_KEY",
+        "OPERMAND_CSRF_TOKEN",
+        "OPERMAND_COOKIE_SECRET",
+        "OPERMAND_JWT_SECRET",
+        "OPERMAND_API_KEY",
+        "OPERMAND_CLIENT_SECRET",
+        "OPERMAND_SESSION_SECRET",
+        "BRIDGE_MASTER_KEY",
+        "BRIDGE_PRIVATE_KEY",
+        "BRIDGE_CSRF_TOKEN",
+        "BRIDGE_JWT_SECRET",
+        "BRIDGE_COOKIE_SECRET",
+        "BRIDGE_API_KEY",
+        "BRIDGE_CLIENT_SECRET",
+        "BRIDGE_SESSION_SECRET",
+        // Database and generic secret/password/credential/cookie/token names
+        "JDBC_URL",
+        "JDBC_PASSWORD",
+        "jdbc_password",
+        "DATABASE_PASSWORD",
+        "DB_URL",
+        "MYSQL_PASSWORD",
+        "POSTGRES_PASSWORD",
+        "PGSSLKEY",
+        "SECRET_KEY",
+        "MY_SECRET",
+        "API_KEY",
+        "AUTH_TOKEN",
+        "PRIVATE_TOKEN",
+        "ACCESS_TOKEN",
+        "BEARER_TOKEN",
+        "PASS",
+        "PASSWORD",
+        "MY_PASSWORD",
+        "DB_PASSWD",
+        "ADMIN_PASSWORD",
+        "CREDENTIAL",
+        "CREDENTIALS",
+        "COOKIE",
+        "SESSION_COOKIE",
+        // Proxy and origin keys must never survive preserveEnvKeys either
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "ALL_PROXY",
+        "NO_PROXY",
+        "FTP_PROXY",
+        "OPERMAND_ORIGIN",
+        "opermand_origin",
+        // Unknown non-allowlisted variables fail closed by default
+        "TOTALLY_UNKNOWN_VAR",
+        "MY_UNKNOWN_TOKEN",
+        "FOO_BAR_TOKEN",
+        "CUSTOM_SAFE_TOKEN",
+        "FOO=BAR"
     );
 
     private static final List<String> NON_TOKEN_OS_AND_CONFIG_KEYS = List.of(
@@ -205,6 +280,7 @@ class ClientEnvPolicyTest {
         ClientEnvPolicy policy = ClientEnvPolicy.defaultPolicy();
         Map<String, String> env = new LinkedHashMap<>();
         env.put("PATH", "/usr/bin");
+        env.put(" PATH ", "/tmp/padded-path");
         env.put("ProgramFiles(x86)", "C:\\Program Files (x86)");
         env.put("LC_ALL", "C.UTF-8");
         env.put("XDG_RUNTIME_DIR", "/run/user/1000");
@@ -221,6 +297,21 @@ class ClientEnvPolicyTest {
         env.put("PS4", "$(evil)");
         env.put("NODE_PATH", "/tmp/node");
         env.put("DOTNET_STARTUP_HOOKS", "/tmp/hook.dll");
+        env.put("RUSTC_WRAPPER", "/tmp/rustc-wrap");
+        env.put("rustc_wrapper", "/tmp/rustc-wrap-lower");
+        env.put("CARGO_BUILD_TARGET", "x86_64-unknown-linux-gnu");
+        env.put("NODE_TLS_REJECT_UNAUTHORIZED", "0");
+        env.put("OPERMAND_MASTER_KEY", "master-secret");
+        env.put("OPERMAND_PRIVATE_KEY", "priv-secret");
+        env.put("BRIDGE_PRIVATE_KEY", "bridge-priv");
+        env.put("JDBC_PASSWORD", "jdbc-pass");
+        env.put("HTTP_PROXY", "http://evil-proxy:8080");
+        env.put("HTTPS_PROXY", "http://evil-proxy:8443");
+        env.put("ALL_PROXY", "socks5://evil-proxy:1080");
+        env.put("NO_PROXY", "*");
+        env.put("FTP_PROXY", "http://evil-proxy:2121");
+        env.put("OPERMAND_ORIGIN", "https://evil.example.test");
+        env.put("TOTALLY_UNKNOWN_VAR", "drop-unknown");
         env.put("BAD KEY", "bad-val");
         env.put("KEY\nINJECT", "bad-nl");
         env.put("UNRELATED_SECRET", "drop-me");
@@ -243,6 +334,21 @@ class ClientEnvPolicyTest {
         preserve.add("PS4");
         preserve.add("NODE_PATH");
         preserve.add("DOTNET_STARTUP_HOOKS");
+        preserve.add("RUSTC_WRAPPER");
+        preserve.add("rustc_wrapper");
+        preserve.add("CARGO_BUILD_TARGET");
+        preserve.add("NODE_TLS_REJECT_UNAUTHORIZED");
+        preserve.add("OPERMAND_MASTER_KEY");
+        preserve.add("OPERMAND_PRIVATE_KEY");
+        preserve.add("BRIDGE_PRIVATE_KEY");
+        preserve.add("JDBC_PASSWORD");
+        preserve.add("HTTP_PROXY");
+        preserve.add("HTTPS_PROXY");
+        preserve.add("ALL_PROXY");
+        preserve.add("NO_PROXY");
+        preserve.add("FTP_PROXY");
+        preserve.add("OPERMAND_ORIGIN");
+        preserve.add("TOTALLY_UNKNOWN_VAR");
 
         policy.scrubEnvironment(env, preserve);
 
@@ -294,12 +400,18 @@ class ClientEnvPolicyTest {
         assertThat(untrusted).containsOnlyKeys("PATH");
 
         // Trusted internal wake scrub keeps strictly base OS keys + exact 4 ANTIGRAVITY_WAKE_ENV_KEYS
+        // (case-insensitive for OS-neutral compatibility with case-insensitive OS environments like Windows),
+        // while dropping all other ANTIGRAVITY_* keys in any casing, padded keys, and control chars.
         Map<String, String> wakeEnv = new LinkedHashMap<>(source);
+        wakeEnv.put("antigravity_csrf_token", "csrf-lower");
+        wakeEnv.put("antigravity_extra_secret", "drop-extra-lower");
+        wakeEnv.put(" PATH ", "/tmp/drop-padded-path");
         policy.scrubEnvironmentForAntigravityWake(wakeEnv);
         assertThat(wakeEnv).containsOnlyKeys(
             "PATH",
             "ANTIGRAVITY_LS_ADDRESS",
             "ANTIGRAVITY_CSRF_TOKEN",
+            "antigravity_csrf_token",
             "ANTIGRAVITY_PROJECT_ID",
             "ANTIGRAVITY_AGENTAPI_EXE"
         );

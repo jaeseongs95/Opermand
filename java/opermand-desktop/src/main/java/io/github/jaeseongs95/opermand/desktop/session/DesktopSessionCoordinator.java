@@ -70,7 +70,11 @@ public final class DesktopSessionCoordinator {
     private final Map<String, LiveDesktopSession> sessions = new ConcurrentHashMap<>();
     private final Map<String, String> activeResources = new ConcurrentHashMap<>();
     private final Map<String, DesktopLeaseState> retiredSessions = new LinkedHashMap<>();
+    private final ThreadLocal<Integer> preReserveDepth = new ThreadLocal<>();
+    private int inFlightPreReserveOpens;
     private volatile boolean shuttingDown;
+    // Package-private test seam used to pause deterministically between the shuttingDown check and slot insertion.
+    volatile Runnable beforeReservePutForTest;
 
     /** Resolved managed Xvnc endpoint metadata used for authenticated connection and deterministic remote cleanup. */
     public record ManagedXvncEndpoint(
@@ -230,56 +234,73 @@ public final class DesktopSessionCoordinator {
         Objects.requireNonNull(expectedRevision, "expectedRevision");
         Objects.requireNonNull(operationKey, "operationKey");
 
-        if (shuttingDown) {
-            throw new DesktopFailureException(
-                classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
-            );
-        }
-        reapExpiredSessions();
-
-        ResolvedTarget resolved = endpointLifecycle.requireTargetAt(targetId, expectedRevision);
-        Target target = resolved.target();
-        DesktopLeaseBackend backend = endpointLifecycle.resolveBackendAndPreflight(target);
-
-        DesktopLeaseRecord lease = leaseSync.open(operationKey, new OwnerId(ownerId), targetId, expectedRevision, backend);
-        LiveDesktopSession existing = sessions.get(lease.sessionId());
-        if (existing != null) {
-            return recoverExistingSession(existing, ownerId);
-        }
-
+        acquirePreReserveSlot();
+        boolean preReserveActive = true;
+        Target target;
+        DesktopLeaseBackend backend;
+        DesktopLeaseRecord lease;
         LiveDesktopSession fresh;
-        LiveDesktopSession joined;
         CancelSource cancelSource = new CancelSource();
-        boolean expiredBeforeReserve = false;
         try {
-            String resourceKey = endpointLifecycle.computeResourceKey(target, lease.sessionId(), backend);
-            Instant now = clock.instant();
-            if (!lease.expiresAt().isAfter(now)) {
-                expiredBeforeReserve = true;
-                throw new DesktopFailureException(classifier.leaseExpired());
+            reapExpiredSessions();
+
+            ResolvedTarget resolved = endpointLifecycle.requireTargetAt(targetId, expectedRevision);
+            target = resolved.target();
+            backend = endpointLifecycle.resolveBackendAndPreflight(target);
+            synchronized (admissionLock) {
+                if (shuttingDown) {
+                    throw terminationFailure(false);
+                }
             }
-            Instant idleDeadline = minInstant(lease.expiresAt(), now.plus(settings.idleTtl()));
-            fresh = new LiveDesktopSession(
-                lease.sessionId(),
-                ownerId,
-                target,
-                targetId,
-                expectedRevision,
-                backend,
-                lease.epoch(),
-                resourceKey,
-                lease.expiresAt(),
-                idleDeadline,
-                cancelSource,
-                DesktopReadiness.transportReady(now)
-            );
-            joined = reserveLiveSlotOrJoin(fresh);
-        } catch (RuntimeException | Error ex) {
-            cleanupUnreservedLease(lease, expiredBeforeReserve);
-            throw ex;
-        }
-        if (joined != null) {
-            return recoverExistingSession(joined, ownerId);
+
+            lease = leaseSync.open(operationKey, new OwnerId(ownerId), targetId, expectedRevision, backend);
+            LiveDesktopSession existing = sessions.get(lease.sessionId());
+            if (existing != null) {
+                releasePreReserveSlot();
+                preReserveActive = false;
+                return recoverExistingSession(existing, ownerId);
+            }
+
+            LiveDesktopSession joined;
+            boolean expiredBeforeReserve = false;
+            try {
+                String resourceKey = endpointLifecycle.computeResourceKey(target, lease.sessionId(), backend);
+                Instant now = clock.instant();
+                if (!lease.expiresAt().isAfter(now)) {
+                    expiredBeforeReserve = true;
+                    throw new DesktopFailureException(classifier.leaseExpired());
+                }
+                Instant idleDeadline = minInstant(lease.expiresAt(), now.plus(settings.idleTtl()));
+                fresh = new LiveDesktopSession(
+                    lease.sessionId(),
+                    ownerId,
+                    target,
+                    targetId,
+                    expectedRevision,
+                    backend,
+                    lease.epoch(),
+                    resourceKey,
+                    lease.expiresAt(),
+                    idleDeadline,
+                    cancelSource,
+                    DesktopReadiness.transportReady(now)
+                );
+                joined = reserveLiveSlotOrJoin(fresh);
+            } catch (RuntimeException | Error ex) {
+                cleanupUnreservedLease(lease, expiredBeforeReserve);
+                throw ex;
+            }
+            if (joined != null) {
+                releasePreReserveSlot();
+                preReserveActive = false;
+                return recoverExistingSession(joined, ownerId);
+            }
+            // Pre-reserve counter was decremented atomically with slot insertion under admissionLock.
+            preReserveActive = false;
+        } finally {
+            if (preReserveActive) {
+                releasePreReserveSlot();
+            }
         }
         boolean completed = false;
         Throwable openFailure = null;
@@ -601,10 +622,22 @@ public final class DesktopSessionCoordinator {
 
     /** Closes all live sessions and shuts down the asynchronous remote endpoint teardown executor. */
     public List<TeardownReceipt> closeAll() {
+        int selfDepth = currentPreReserveDepth();
+        boolean interrupted = false;
         List<LiveDesktopSession> all;
         synchronized (admissionLock) {
             shuttingDown = true;
+            while (inFlightPreReserveOpens > selfDepth) {
+                try {
+                    admissionLock.wait();
+                } catch (InterruptedException ex) {
+                    interrupted = true;
+                }
+            }
             all = List.copyOf(sessions.values());
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
         List<TeardownReceipt> receipts = new ArrayList<>(all.size());
         for (LiveDesktopSession session : all) {
@@ -791,10 +824,59 @@ public final class DesktopSessionCoordinator {
                 }
                 return null;
             }
+            Runnable hook = beforeReservePutForTest;
+            if (hook != null) {
+                hook.run();
+            }
             sessions.put(fresh.sessionId, fresh);
             activeResources.put(fresh.resourceKey, fresh.sessionId);
+            decrementPreReserveLocked();
             return fresh;
         }
+    }
+
+    private int currentPreReserveDepth() {
+        Integer depth = preReserveDepth.get();
+        return depth != null ? depth : 0;
+    }
+
+    private void restorePreReserveDepth(int depth) {
+        if (depth <= 0) {
+            preReserveDepth.remove();
+        } else {
+            preReserveDepth.set(depth);
+        }
+    }
+
+    private void acquirePreReserveSlot() {
+        int prevDepth = currentPreReserveDepth();
+        preReserveDepth.set(prevDepth + 1);
+        boolean acquired = false;
+        try {
+            synchronized (admissionLock) {
+                if (shuttingDown) {
+                    throw terminationFailure(false);
+                }
+                inFlightPreReserveOpens++;
+                acquired = true;
+            }
+        } finally {
+            if (!acquired) {
+                restorePreReserveDepth(prevDepth);
+            }
+        }
+    }
+
+    private void releasePreReserveSlot() {
+        synchronized (admissionLock) {
+            decrementPreReserveLocked();
+        }
+    }
+
+    private void decrementPreReserveLocked() {
+        inFlightPreReserveOpens--;
+        restorePreReserveDepth(currentPreReserveDepth() - 1);
+        admissionLock.notifyAll();
     }
 
     private void cleanupUnreservedLease(DesktopLeaseRecord lease, boolean expired) {

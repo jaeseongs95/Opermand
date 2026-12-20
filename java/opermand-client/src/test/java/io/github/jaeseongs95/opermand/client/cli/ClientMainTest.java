@@ -1105,7 +1105,7 @@ class ClientMainTest {
         StandardEnvironment env = testEnv(Map.of(
             "OPERMAND_CLIENT_JAR", fakeJar.toString(),
             "BRIDGE_ORIGIN", "http://127.0.0.1:8080",
-            "MY_CUSTOM_TOK", "env-tok-val"
+            "MY_CUSTOM_AUTH_TOKEN", "env-tok-val"
         ));
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--token-file", goodTok.toString()).out).contains("\"tokenConfigured\":true");
@@ -1130,9 +1130,9 @@ class ClientMainTest {
             "No token received on stdin"
         );
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-env", "MY_CUSTOM_TOK").out).contains("\"tokenConfigured\":true");
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "MY_CUSTOM_AUTH_TOKEN").out).contains("\"tokenConfigured\":true");
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-env", "UNSET_VAR").out).contains("\"tokenConfigured\":false");
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "UNSET_ROUTE_TOKEN").out).contains("\"tokenConfigured\":false");
         assertCliError(
             invoke(env, InputStream.nullInputStream(), new StubTransport(),
                 "doctor", "--inbox", inboxFile.toString(), "--token-env", "bad-var-name"),
@@ -1307,7 +1307,7 @@ class ClientMainTest {
         );
 
         Path cfgFile = tempDir.resolve("routes-bound.json");
-        Files.writeString(cfgFile, "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"MISSING_PROD_TOK\"}]}", StandardCharsets.UTF_8);
+        Files.writeString(cfgFile, "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"OPERMAND_MISSING_ROUTE_TOKEN\"}]}", StandardCharsets.UTF_8);
         assertCliError(
             invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
                 "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "unknown", "--inbox", inboxFile.toString()),

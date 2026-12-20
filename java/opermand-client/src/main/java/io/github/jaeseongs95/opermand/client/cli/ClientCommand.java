@@ -2111,14 +2111,14 @@ public final class ClientCommand {
         return sb.toString();
     }
 
-    private static String sanitizeSingleLine(String raw) {
+    static String sanitizeSingleLine(String raw) {
         if (raw == null) {
             return "";
         }
         StringBuilder clean = new StringBuilder(raw.length());
         for (int i = 0; i < raw.length(); i++) {
             char c = raw.charAt(i);
-            clean.append((c < 0x20 || c == 0x7F) ? ' ' : c);
+            clean.append(Character.isISOControl(c) ? ' ' : c);
         }
         return clean.toString().trim();
     }

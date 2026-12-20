@@ -94,13 +94,13 @@ class ResidentDaemonBoundaryTest {
         Path oversizedTokFile = Files.writeString(dir.resolve("oversized.tok"), "x".repeat(SafeFilesystem.MAX_TOKEN_FILE_BYTES + 1), StandardCharsets.UTF_8);
 
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("blank-sources", "https://blank.example.test", blankTokFile.toString(), "BLANK_ENV_TOK", null, List.of(), List.of()),
+            new WatchRouteConfig.Route("blank-sources", "https://blank.example.test", blankTokFile.toString(), "BLANK_ROUTE_TOKEN", null, List.of(), List.of()),
             new WatchRouteConfig.Route("oversized-file", "https://big.example.test", oversizedTokFile.toString(), null, null, List.of(), List.of()),
             new WatchRouteConfig.Route("no-global", "https://noglobal.example.test", null, null, null, List.of(), List.of())
         ), null);
 
         StandardEnvironment blankEnv = envOf(Map.of(
-            "BLANK_ENV_TOK", "   ",
+            "BLANK_ROUTE_TOKEN", "   ",
             "OPERMAND_DEVICE_TOKEN", "   ",
             "BRIDGE_DEVICE_TOKEN", "   "
         ));
@@ -171,9 +171,9 @@ class ResidentDaemonBoundaryTest {
     void applyBatchResultsAndObservedOperationEdgeCases(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("batch-edge-state");
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "ROUTE_TOK", null, List.of(), List.of())
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "OPERMAND_ROUTE_TOKEN", null, List.of(), List.of())
         ), null);
-        StandardEnvironment env = envOf(Map.of("ROUTE_TOK", "secret-tok"));
+        StandardEnvironment env = envOf(Map.of("OPERMAND_ROUTE_TOKEN", "secret-tok"));
 
         String keyOnly = "batch_key_only_watch_0001";
         String idUnchanged = "2".repeat(48);
@@ -298,9 +298,9 @@ class ResidentDaemonBoundaryTest {
             """.formatted(SESSION_ID, keyWithBlankId, SESSION_ID, idWithBlankKey));
 
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "PROD_TOK", null, List.of(), List.of())
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "OPERMAND_PROD_TOKEN", null, List.of(), List.of())
         ), null);
-        StandardEnvironment env = envOf(Map.of("PROD_TOK", "tok"));
+        StandardEnvironment env = envOf(Map.of("OPERMAND_PROD_TOKEN", "tok"));
 
         AtomicInteger round = new AtomicInteger();
         OperationObserver obs = new OperationObserver() {
@@ -357,9 +357,9 @@ class ResidentDaemonBoundaryTest {
     void legacyPollErrorClassificationBoundaries(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("legacy-err-state");
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("leg", "https://leg.example.test", null, "LEG_TOK", null, List.of(), List.of())
+            new WatchRouteConfig.Route("leg", "https://leg.example.test", null, "LEGACY_ROUTE_TOKEN", null, List.of(), List.of())
         ), null);
-        StandardEnvironment env = envOf(Map.of("LEG_TOK", "tok"));
+        StandardEnvironment env = envOf(Map.of("LEGACY_ROUTE_TOKEN", "tok"));
 
         String id503 = "1".repeat(48);
         String id404 = "2".repeat(48);
@@ -453,9 +453,9 @@ class ResidentDaemonBoundaryTest {
             """.formatted(SESSION_ID, "a".repeat(48), SESSION_ID, "b".repeat(48), SESSION_ID, "c".repeat(48)));
 
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "PROD_TOK", null, List.of(), List.of())
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "OPERMAND_PROD_TOKEN", null, List.of(), List.of())
         ), null);
-        StandardEnvironment env = envOf(Map.of("PROD_TOK", "tok"));
+        StandardEnvironment env = envOf(Map.of("OPERMAND_PROD_TOKEN", "tok"));
 
         OperationObserver completeOneObs = new OperationObserver() {
             @Override
@@ -561,11 +561,11 @@ class ResidentDaemonBoundaryTest {
         WatchRouteConfig multiCfg = new WatchRouteConfig(List.of(
             new WatchRouteConfig.Route("crashing-route", "https://crash.example.test", null, null, null, List.of(), List.of()),
             new WatchRouteConfig.Route("healthy-route", "https://healthy.example.test", null, null, null, List.of(), List.of()),
-            new WatchRouteConfig.Route("bad-tok-route", "https://badtok.example.test", null, "BAD_ROUTE_TOK", null, List.of(), List.of())
+            new WatchRouteConfig.Route("bad-tok-route", "https://badtok.example.test", null, "BAD_ROUTE_TOKEN", null, List.of(), List.of())
         ), null);
         StandardEnvironment legacyEnv = envOf(Map.of(
             "BRIDGE_DEVICE_TOKEN", "legacy-bridge-tok",
-            "BAD_ROUTE_TOK", "invalid token with space\r\n"
+            "BAD_ROUTE_TOKEN", "invalid token with space\r\n"
         ));
         java.util.concurrent.atomic.AtomicReference<String> capturedAuth = new java.util.concurrent.atomic.AtomicReference<>();
         AtomicInteger badRouteCalls = new AtomicInteger();
@@ -611,9 +611,9 @@ class ResidentDaemonBoundaryTest {
         // 2. Transient RuntimeException inside watchLoop iteration is caught, logged with sanitization, and daemon stays alive
         Path stateDir2 = dir.resolve("watchloop-exception-state");
         WatchRouteConfig singleCfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "PROD_TOK", null, List.of(), List.of())
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "OPERMAND_PROD_TOKEN", null, List.of(), List.of())
         ), null);
-        StandardEnvironment prodEnv = envOf(Map.of("PROD_TOK", "tok-prod"));
+        StandardEnvironment prodEnv = envOf(Map.of("OPERMAND_PROD_TOKEN", "tok-prod"));
         CountDownLatch loopThrew = new CountDownLatch(1);
         AtomicInteger clockReads = new AtomicInteger();
         Clock flakyClock = new Clock() {

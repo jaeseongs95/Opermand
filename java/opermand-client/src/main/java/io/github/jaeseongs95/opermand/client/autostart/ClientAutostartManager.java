@@ -114,7 +114,7 @@ public final class ClientAutostartManager {
 
     String resolveWindowsRegExe() {
         String root = systemRoot != null && !systemRoot.isBlank() ? systemRoot.trim() : "C:\\Windows";
-        if (root.indexOf('\0') >= 0 || root.indexOf('\r') >= 0 || root.indexOf('\n') >= 0) {
+        if (hasControlChars(root)) {
             throw new IllegalArgumentException("SystemRoot contains control characters");
         }
         String normalized = root.replace('/', '\\');
@@ -183,7 +183,7 @@ public final class ClientAutostartManager {
         StringBuilder sb = new StringBuilder(raw.length());
         for (int i = 0; i < raw.length(); i++) {
             char ch = raw.charAt(i);
-            if (ch < 0x20 || ch == 0x7F) {
+            if (Character.isISOControl(ch)) {
                 throw new IllegalArgumentException("Systemd WorkingDirectory must not contain control characters");
             }
             if (ch == '%') {
@@ -196,7 +196,7 @@ public final class ClientAutostartManager {
     }
 
     private static String quoteToken(String value) {
-        if (value.contains("\"") || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\0') >= 0) {
+        if (value.contains("\"") || hasControlChars(value)) {
             throw new IllegalArgumentException("Autostart token must not contain embedded double quotes or control characters");
         }
         if (value.isEmpty()) {
@@ -213,7 +213,7 @@ public final class ClientAutostartManager {
     }
 
     private static String quoteSystemdToken(String value) {
-        if (value.contains("\"") || value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0 || value.indexOf('\0') >= 0) {
+        if (value.contains("\"") || hasControlChars(value)) {
             throw new IllegalArgumentException("Systemd unit token must not contain embedded double quotes or control characters");
         }
         if (value.isEmpty()) {
@@ -252,6 +252,10 @@ public final class ClientAutostartManager {
             }
         }
         return needsQuotes ? "\"" + escaped + "\"" : escaped.toString();
+    }
+
+    private static boolean hasControlChars(String text) {
+        return text.codePoints().anyMatch(Character::isISOControl);
     }
 
     public record Registration(ClientPlatform platform, String location, String definition) {

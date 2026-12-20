@@ -1196,7 +1196,7 @@ class ResidentDaemonAndRelayTest {
         WatchRouteConfig routeConfig = new WatchRouteConfig(List.of(
             new WatchRouteConfig.Route("global-fallback", "https://legacy.example.test", null, null, null, List.of("legacy_mcp"), List.of()),
             new WatchRouteConfig.Route("global-fallback-2", "https://legacy2.example.test", null, null, null, List.of("legacy2_mcp"), List.of()),
-            new WatchRouteConfig.Route("second", "https://second.example.test", null, "SECOND_TOK", null, List.of("second_mcp"), List.of())
+            new WatchRouteConfig.Route("second", "https://second.example.test", null, "SECOND_ROUTE_TOKEN", null, List.of("second_mcp"), List.of())
         ), null);
 
         String idDone = "1".repeat(48);
@@ -1395,7 +1395,7 @@ class ResidentDaemonAndRelayTest {
                 {
                   "name": "prod",
                   "origin": "https://prod.opermand.test",
-                  "tokenEnv": "OPERMAND_PROD_TOK",
+                  "tokenEnv": "OPERMAND_PROD_TOKEN",
                   "servers": ["ssh-test-mcp"],
                   "tools": []
                 }
@@ -1403,7 +1403,7 @@ class ResidentDaemonAndRelayTest {
             }
             """, StandardCharsets.UTF_8);
         WatchRouteConfig routeConfig = WatchRouteConfig.load(watchCfg, JSON);
-        StandardEnvironment env = envOf(Map.of("OPERMAND_PROD_TOK", "prod-secret"));
+        StandardEnvironment env = envOf(Map.of("OPERMAND_PROD_TOKEN", "prod-secret"));
         SafeFilesystem fs = new SafeFilesystem();
         Clock clock = Clock.systemUTC();
         CommandRunner noopRunner = new CommandRunner() {
@@ -1646,11 +1646,11 @@ class ResidentDaemonAndRelayTest {
         };
 
         WatchRouteConfig multiCfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("bad-route", "https://bad.opermand.test", null, "OPERMAND_TEST_TOK", null, List.of("bad-mcp"), List.of()),
-            new WatchRouteConfig.Route("good-route", "https://good.opermand.test", null, "OPERMAND_TEST_TOK", null, List.of("good-mcp"), List.of())
+            new WatchRouteConfig.Route("bad-route", "https://bad.opermand.test", null, "OPERMAND_TEST_TOKEN", null, List.of("bad-mcp"), List.of()),
+            new WatchRouteConfig.Route("good-route", "https://good.opermand.test", null, "OPERMAND_TEST_TOKEN", null, List.of("good-mcp"), List.of())
         ), null);
         StandardEnvironment env = envOf(Map.of(
-            "OPERMAND_TEST_TOK", "route-tok",
+            "OPERMAND_TEST_TOKEN", "route-tok",
             "OPERMAND_WAKE_EXECUTABLE", fakeCodex.toString()
         ));
 
@@ -1750,7 +1750,7 @@ class ResidentDaemonAndRelayTest {
         //    and Codex wake handles UNAVAILABLE and MAX_TRANSIENT_WAKE_ATTEMPTS exhaustion -> FAILED
         Path catchAllDir = dir.resolve("catchall-codex-state");
         WatchRouteConfig catchAllCfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("solo", "https://solo.opermand.test", null, "OPERMAND_TEST_TOK", null, List.of(), List.of())
+            new WatchRouteConfig.Route("solo", "https://solo.opermand.test", null, "OPERMAND_TEST_TOKEN", null, List.of(), List.of())
         ), null);
         CommandRunner alwaysFailCodex = new CommandRunner() {
             @Override public CommandResult run(List<String> command) { return new CommandResult(1, "", "persistent failure"); }
@@ -1797,11 +1797,11 @@ class ResidentDaemonAndRelayTest {
         // and explicit --route flag registers directly on the named route
         Path toolPinnedDir = dir.resolve("tool-pinned-state");
         WatchRouteConfig toolPinnedCfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("tool-only", "https://tool.opermand.test", null, "OPERMAND_TEST_TOK", null, List.of(), List.of("custom_submit"))
+            new WatchRouteConfig.Route("tool-only", "https://tool.opermand.test", null, "OPERMAND_TEST_TOKEN", null, List.of(), List.of("custom_submit"))
         ), null);
         Path toolPinnedFile = dir.resolve("tool-pinned.json");
         Files.writeString(toolPinnedFile,
-            "{\"routes\":[{\"name\":\"tool-only\",\"origin\":\"https://tool.opermand.test\",\"tokenEnv\":\"OPERMAND_TEST_TOK\",\"servers\":[],\"tools\":[\"custom_submit\"]}]}",
+            "{\"routes\":[{\"name\":\"tool-only\",\"origin\":\"https://tool.opermand.test\",\"tokenEnv\":\"OPERMAND_TEST_TOKEN\",\"servers\":[],\"tools\":[\"custom_submit\"]}]}",
             StandardCharsets.UTF_8);
         try (ResidentDaemon tpDaemon = ResidentDaemon.tryStart(
             toolPinnedDir, toolPinnedCfg, isolatingObserver, new CompletionWaker(env, JSON, alwaysFailCodex),
@@ -2390,13 +2390,15 @@ class ResidentDaemonAndRelayTest {
             int executedBefore = executedCount.get();
             daemon.store().recordTerminalNotice("prod", "codex", "sess-rej", "b".repeat(48), null, "t1", "COMPLETED", 0);
             daemon.drainPendingCodexWakes();
-            assertThat(rejectedCount.get()).isGreaterThanOrEqualTo(1);
+            awaitCondition(() -> rejectedCount.get() >= 1
+                && daemon.store().listPending("codex", "sess-rej", 0L).stream()
+                    .anyMatch(n -> "EXECUTOR_REJECTED".equals(n.wakeReason())));
             assertThat(executedCount.get()).isEqualTo(executedBefore);
             // Advance only 2 seconds (well below 30s CODEX_LEASE_MS): released lease must be retried immediately once executor recovers
             rejectWakes.set(false);
             clockRef.set(clockRef.get().plusSeconds(2));
             daemon.drainPendingCodexWakes();
-            assertThat(executedCount.get()).isGreaterThan(executedBefore);
+            awaitCondition(() -> executedCount.get() > executedBefore);
         } finally {
             rejectWakes.set(false);
             backing.shutdownNow();

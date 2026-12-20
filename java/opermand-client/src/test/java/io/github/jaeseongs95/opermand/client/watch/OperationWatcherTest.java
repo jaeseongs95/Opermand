@@ -411,6 +411,48 @@ class OperationWatcherTest {
         assertThat(preDeadlineProbes.get()).isEqualTo(2);
     }
 
+    @Test
+    @DisplayName("OperationWatcher clamps maxWaitMs addition and subtraction without overflowing into immediate TIMEOUT")
+    void watcherClampsMaxWaitOverflowSafely(@TempDir Path tempDir) {
+        for (Instant start : List.of(Instant.parse("2026-12-03T10:00:00Z"), Instant.ofEpochMilli(-1_000L))) {
+            MutableClock clock = new MutableClock(start);
+            CompletionInbox inbox = new CompletionInbox(tempDir.resolve("ovf-" + Math.abs(start.toEpochMilli()) + ".jsonl"), JSON, clock);
+            AtomicInteger calls = new AtomicInteger();
+            OperationObserver twoStep = new OperationObserver() {
+                @Override
+                public ObservedOperation observeById(URI o, String a, String id, long waitMs) {
+                    int n = calls.incrementAndGet();
+                    if (n == 1) {
+                        return new ObservedOperation(id, OP_KEY, "default", "running", null, null, null, true);
+                    }
+                    return new ObservedOperation(id, OP_KEY, "default", "completed", false, null, 0, false);
+                }
+
+                @Override
+                public ObservedOperation observeByKey(URI o, String a, String k, long w) {
+                    return observeById(o, a, OP_ID, w);
+                }
+            };
+            OperationWatcher watcher = new OperationWatcher(twoStep, clock, clock::advanceMillis);
+            long[] maxWaits = start.toEpochMilli() >= 0L
+                ? new long[]{Long.MAX_VALUE, Long.MAX_VALUE - start.toEpochMilli(), Long.MAX_VALUE - start.toEpochMilli() + 1L}
+                : new long[]{Long.MAX_VALUE};
+            for (int i = 0; i < maxWaits.length; i++) {
+                calls.set(0);
+                OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
+                    new OperationWatcher.WatchRequest(
+                        URI.create("https://approve.example.test"), "Bearer tok", "codex", "s-ovf-" + i,
+                        OP_ID, null, null, null, null, 1_000L, maxWaits[i]
+                    ),
+                    inbox
+                );
+                assertThat(outcome.reachedTerminal()).as("start=%s maxWait=%d", start, maxWaits[i]).isTrue();
+                assertThat(outcome.stopReason()).isEqualTo("TERMINAL");
+                assertThat(calls.get()).isEqualTo(2);
+            }
+        }
+    }
+
     private static final class MutableClock extends Clock {
         private Instant current;
 

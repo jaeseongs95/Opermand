@@ -133,7 +133,7 @@ class ClientCommandBoundaryTest {
             {
               "cloudflared": "%s",
               "routes": [
-                {"name": "prod", "origin": "https://prod.example.test", "tokenEnv": "PROD_TOK"}
+                {"name": "prod", "origin": "https://prod.example.test", "tokenEnv": "OPERMAND_PROD_TOKEN"}
               ]
             }
             """.formatted(escapeJson(fakeCf)), StandardCharsets.UTF_8);
@@ -141,7 +141,7 @@ class ClientCommandBoundaryTest {
         ByteArrayOutputStream out1 = new ByteArrayOutputStream();
         ByteArrayOutputStream err1 = new ByteArrayOutputStream();
         ClientCommand fgCmd1 = new ClientCommand(
-            envOf(Map.of("PROD_TOK", "tok-1")),
+            envOf(Map.of("OPERMAND_PROD_TOKEN", "tok-1")),
             JSON,
             FIXED_CLOCK,
             new PrintStream(out1, true, StandardCharsets.UTF_8),
@@ -243,8 +243,8 @@ class ClientCommandBoundaryTest {
                 {
                   "cloudflared": "%s",
                   "routes": [
-                    {"name": "default-cf", "origin": "%s", "tokenEnv": "PROD_TOK"},
-                    {"name": "override-cf", "origin": "%s", "tokenEnv": "PROD_TOK", "cloudflared": "%s"}
+                    {"name": "default-cf", "origin": "%s", "tokenEnv": "OPERMAND_PROD_TOKEN"},
+                    {"name": "override-cf", "origin": "%s", "tokenEnv": "OPERMAND_PROD_TOKEN", "cloudflared": "%s"}
                   ]
                 }
                 """.formatted(escapeJson(fakeCfDefault), origin, origin, escapeJson(fakeCfOverride)), StandardCharsets.UTF_8);
@@ -255,7 +255,7 @@ class ClientCommandBoundaryTest {
             ByteArrayOutputStream out1 = new ByteArrayOutputStream();
             ByteArrayOutputStream err1 = new ByteArrayOutputStream();
             ClientCommand cmd1 = new ClientCommand(
-                envOf(Map.of("PROD_TOK", "tok-1")),
+                envOf(Map.of("OPERMAND_PROD_TOKEN", "tok-1")),
                 JSON,
                 FIXED_CLOCK,
                 new PrintStream(out1, true, StandardCharsets.UTF_8),
@@ -299,7 +299,7 @@ class ClientCommandBoundaryTest {
                 }
             };
             ClientCommand cmd2 = new ClientCommand(
-                envOf(Map.of("PROD_TOK", "tok-2")),
+                envOf(Map.of("OPERMAND_PROD_TOKEN", "tok-2")),
                 JSON,
                 FIXED_CLOCK,
                 new PrintStream(out2, true, StandardCharsets.UTF_8),
@@ -418,7 +418,7 @@ class ClientCommandBoundaryTest {
         Path fakeJar = Files.writeString(dir.resolve("client.jar"), "jar", StandardCharsets.UTF_8);
         Path fakeCf = Files.writeString(dir.resolve("cloudflared"), "bin", StandardCharsets.UTF_8);
         Path validCfg = Files.writeString(dir.resolve("valid-watch.json"),
-            "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"PROD_TOK\"}]}",
+            "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"OPERMAND_PROD_TOKEN\"}]}",
             StandardCharsets.UTF_8);
         List<List<String>> spawned = new ArrayList<>();
         CommandRunner recordingRunner = new CommandRunner() {
@@ -527,7 +527,7 @@ class ClientCommandBoundaryTest {
             {
               "routes": [
                 {"name": "file-route", "origin": "https://file.example.test", "tokenFile": "%s", "cloudflared": "%s", "servers": ["file_srv"]},
-                {"name": "env-route", "origin": "https://env.example.test", "tokenEnv": "ENV_ROUTE_TOK", "servers": ["env_srv"]}
+                {"name": "env-route", "origin": "https://env.example.test", "tokenEnv": "OPERMAND_ENV_ROUTE_TOKEN", "servers": ["env_srv"]}
               ]
             }
             """.formatted(escapeJson(tokFile), escapeJson(fakeCf)), StandardCharsets.UTF_8);
@@ -545,7 +545,7 @@ class ClientCommandBoundaryTest {
             "OPERMAND_CLIENT_JAR", fakeJar.toString(),
             "BRIDGE_ORIGIN", "https://portal.example.test",
             "OPERMAND_DEVICE_TOKEN", "dev-tok",
-            "ENV_ROUTE_TOK", "env-route-secret"
+            "OPERMAND_ENV_ROUTE_TOKEN", "env-route-secret"
         ));
 
         // Ignored payloads: non-object data, content array with non-text / blank / array / bad JSON, missing state, blank tool_name, non-object Arguments, invalid operationKey.
@@ -603,7 +603,7 @@ class ClientCommandBoundaryTest {
         assertThat(runWith(env, streamOf(envRouteHook), noopObserver(), spy,
             "--inbox", inboxFile.toString(), "--host", "antigravity", "--watch-config", watchCfg.toString()).exitCode()).isZero();
         assertThat(spawned).hasSize(2);
-        assertThat(spawned.get(1)).contains("--token-env", "ENV_ROUTE_TOK");
+        assertThat(spawned.get(1)).contains("--token-env", "OPERMAND_ENV_ROUTE_TOKEN");
     }
 
     @Test
@@ -714,7 +714,7 @@ class ClientCommandBoundaryTest {
         };
         StandardEnvironment watchEnv = envOf(Map.of(
             "OPERMAND_DEVICE_TOKEN", "global-dev-tok",
-            "ROUTE_ENV_TOK", "route-env-secret"
+            "MY_ENV_ROUTE_TOKEN", "route-env-secret"
         ));
         CliResult timedOut = runWith(watchEnv, InputStream.nullInputStream(), timeoutObserver, noopRunner(),
             "watch", "a".repeat(48), "--host", "codex", "--session", "s-to",
@@ -743,7 +743,7 @@ class ClientCommandBoundaryTest {
             {
               "routes": [
                 {"name": "global-fb", "origin": "https://fb.example.test"},
-                {"name": "env-only", "origin": "https://env.example.test", "tokenEnv": "ROUTE_ENV_TOK"}
+                {"name": "env-only", "origin": "https://env.example.test", "tokenEnv": "MY_ENV_ROUTE_TOKEN"}
               ]
             }
             """, StandardCharsets.UTF_8);
@@ -854,7 +854,7 @@ class ClientCommandBoundaryTest {
 
         // Route with explicit tokenEnv merges it into preserved daemon env keys
         Path withTokenEnvCfg = Files.writeString(dir.resolve("with-token-env.json"),
-            "{\"routes\":[{\"name\":\"custom\",\"origin\":\"https://custom.example.test\",\"tokenEnv\":\"CUSTOM_ROUTE_TOK\"}]}",
+            "{\"routes\":[{\"name\":\"custom\",\"origin\":\"https://custom.example.test\",\"tokenEnv\":\"CUSTOM_ROUTE_TOKEN\"}]}",
             StandardCharsets.UTF_8);
         StandardEnvironment customStartEnv = envOf(Map.of(
             "OPERMAND_WATCH_CONFIG", withTokenEnvCfg.toString(),
@@ -865,7 +865,7 @@ class ClientCommandBoundaryTest {
             "--state-dir", dir.resolve("state-custom").toString(), "--host", "codex");
         assertThat(customStart.exitCode()).isZero();
         assertThat(spawnedEnvKeys).hasSize(2);
-        assertThat(spawnedEnvKeys.get(1)).contains("CUSTOM_ROUTE_TOK", "OPERMAND_DEVICE_TOKEN");
+        assertThat(spawnedEnvKeys.get(1)).contains("CUSTOM_ROUTE_TOKEN", "OPERMAND_DEVICE_TOKEN");
 
         // 5. --terminal accepts false strictly, rejects invalid boolean text, and unknown --flag=secret omits secret from error
         CliResult falseTerm = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
@@ -1115,10 +1115,10 @@ class ClientCommandBoundaryTest {
         mixedExtra.add("KEY\nINJECT");
         mixedExtra.add("KEY\0NUL");
         mixedExtra.addAll(forbiddenTokenEnvs);
-        mixedExtra.add(" CUSTOM_SAFE_TOKEN ");
+        mixedExtra.add(" CUSTOM_ROUTE_TOKEN ");
         java.util.Set<String> built = ClientCommand.buildPreservedDaemonEnvKeys(mixedExtra);
         assertThat(built)
-            .contains("CUSTOM_SAFE_TOKEN", "OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET")
+            .contains("CUSTOM_ROUTE_TOKEN", "OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET")
             .doesNotContain(
                 "LD_PRELOAD", "JAVA_TOOL_OPTIONS", "BRIDGE_ADMIN_TOKEN", "BRIDGE_UI_TICKET_KEY",
                 "BRIDGE_OIDC_CLIENT_SECRET", "ANTIGRAVITY_CSRF_TOKEN", "CLASSPATH", "OPENSSL_CONF",
@@ -1127,6 +1127,7 @@ class ClientCommandBoundaryTest {
             );
         assertThat(ClientCommand.buildPreservedDaemonEnvKeys(null))
             .containsExactlyInAnyOrder("OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET");
+        assertThat(ClientCommand.sanitizeSingleLine("alpha\u0085beta\n\u007Fgamma")).isEqualTo("alpha beta  gamma");
 
         // All forbidden tokenEnv names are rejected identically by ClientCommand, CLI --token-env, and WatchRouteConfig
         for (String forbiddenEnv : forbiddenTokenEnvs) {

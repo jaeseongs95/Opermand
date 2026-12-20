@@ -219,8 +219,8 @@ class ClientAutostartManagerTest {
         assertThat(new ClientAutostartManager(runner, "D:\\").resolveWindowsRegExe()).isEqualTo("D:\\System32\\reg.exe");
         assertThat(new ClientAutostartManager(runner, "D:/WinCustom//").resolveWindowsRegExe()).isEqualTo("D:\\WinCustom\\System32\\reg.exe");
 
-        // Control characters rejected fail-closed
-        for (String badControl : List.of("C:\\Win\0dow", "C:\\Win\rdow", "C:\\Win\ndow")) {
+        // Control characters (including C1 ISO control U+0085 NEL) rejected fail-closed
+        for (String badControl : List.of("C:\\Win\0dow", "C:\\Win\rdow", "C:\\Win\ndow", "C:\\Win\u0085dow")) {
             ClientAutostartManager mgr = new ClientAutostartManager(runner, badControl);
             assertThatThrownBy(mgr::resolveWindowsRegExe)
                 .isInstanceOf(IllegalArgumentException.class)
@@ -259,6 +259,9 @@ class ClientAutostartManagerTest {
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("control characters");
         assertThatThrownBy(() -> new AutostartConfig("good", abs, List.of("bad\u0007bel"), abs, abs))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("control characters");
+        assertThatThrownBy(() -> new AutostartConfig("good", abs, List.of("bad\u0085nel"), abs, abs))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("control characters");
 
@@ -328,6 +331,9 @@ class ClientAutostartManagerTest {
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("control characters");
         assertThatThrownBy(() -> ClientAutostartManager.formatSystemdWorkingDirectory(absoluteSyntheticPath("/opt/\u007Fdir")))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("control characters");
+        assertThatThrownBy(() -> ClientAutostartManager.formatSystemdWorkingDirectory(absoluteSyntheticPath("/opt/app\u0085ExecStart=/bin/evil")))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("control characters");
         assertThat(ClientAutostartManager.formatSystemdWorkingDirectory(absoluteSyntheticPath("/opt/app 100% dir")))

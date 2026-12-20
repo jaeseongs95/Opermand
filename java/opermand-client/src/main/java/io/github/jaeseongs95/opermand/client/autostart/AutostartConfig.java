@@ -49,7 +49,7 @@ public record AutostartConfig(
     private static void requireNoControlChars(String value, String fieldName) {
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (c < 0x20 || c == 0x7F) {
+            if (Character.isISOControl(c)) {
                 throw new IllegalArgumentException("Autostart " + fieldName + " must not contain control characters");
             }
         }

@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.client.daemon;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.net.ConnectException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.StandardProtocolFamily;
@@ -10,12 +11,15 @@ import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
@@ -26,6 +30,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public final class DaemonIpcClient {
 
+    private static final Logger LOG = LoggerFactory.getLogger(DaemonIpcClient.class);
     static final long DEFAULT_READ_TIMEOUT_BUFFER_MS = 5_000L;
     private static final long MAX_IPC_WAIT_HINT_MS = 60_000L;
     private static final int MAX_ENDPOINT_FILE_BYTES = 16_384;
@@ -67,11 +72,13 @@ public final class DaemonIpcClient {
             }
             JsonNode endpoint = jsonMapper.readTree(fs.readBoundedUtf8File(endpointFile, MAX_ENDPOINT_FILE_BYTES));
             if (endpoint == null || !endpoint.isObject()) {
+                LOG.warn("Daemon IPC endpoint metadata is not a JSON object");
                 return Optional.empty();
             }
             String transport = endpoint.path("transport").asString("");
             String nonce = endpoint.path("nonce").asString("");
             if (nonce.isBlank()) {
+                LOG.warn("Daemon IPC endpoint metadata is missing required nonce");
                 return Optional.empty();
             }
             Map<String, Object> request = new LinkedHashMap<>();
@@ -89,7 +96,16 @@ public final class DaemonIpcClient {
                 JsonNode reply = jsonMapper.readTree(new String(replyBytes, StandardCharsets.UTF_8));
                 return reply != null && reply.isObject() ? Optional.of(reply) : Optional.empty();
             }
-        } catch (IOException | JacksonException | IllegalArgumentException | UncheckedIOException ex) {
+        } catch (NoSuchFileException | ConnectException ex) {
+            return Optional.empty();
+        } catch (IllegalArgumentException ex) {
+            LOG.warn("Daemon IPC endpoint rejected by safety check ({})", ex.getClass().getSimpleName());
+            return Optional.empty();
+        } catch (JacksonException ex) {
+            LOG.warn("Daemon IPC endpoint or response JSON is malformed ({})", ex.getClass().getSimpleName());
+            return Optional.empty();
+        } catch (IOException | UncheckedIOException ex) {
+            LOG.debug("Daemon IPC request unavailable ({})", ex.getClass().getSimpleName());
             return Optional.empty();
         }
     }

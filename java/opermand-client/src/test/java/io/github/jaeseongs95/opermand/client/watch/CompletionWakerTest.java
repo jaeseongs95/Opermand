@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.io.File;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.net.SocketTimeoutException;
 import java.net.http.HttpTimeoutException;
@@ -25,6 +26,7 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
 import io.github.jaeseongs95.opermand.client.autostart.CommandTimeoutException;
+import io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner;
 
 class CompletionWakerTest {
 
@@ -332,6 +334,127 @@ class CompletionWakerTest {
         assertThat(new CompletionWaker(agEnv, JSON, throwingRun(misleadingMessage))
             .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_EXEC_FAILED"));
+    }
+
+    @Test
+    @DisplayName("CompletionWaker integrates with real ProcessCommandRunner so child receives exact 4 Antigravity wake env vars and no untrusted secrets")
+    void wakesAntigravityThroughRealProcessCommandRunnerWithExactAllowlist(@TempDir Path tempDir) throws Exception {
+        String javaExe = ProcessHandle.current().info().command().orElseThrow();
+        String classpath = System.getProperty("java.class.path");
+        Path fakeAgentApi = tempDir.resolve("antigravity-agentapi.exe");
+        Files.writeString(fakeAgentApi, "bin", StandardCharsets.UTF_8);
+        Path dumpFile = tempDir.resolve("wake-env.txt");
+
+        ProcessBuilder parent = new ProcessBuilder(
+            javaExe, "-cp", classpath,
+            WakeIntegrationProbeParent.class.getName(),
+            javaExe, classpath, fakeAgentApi.toString(), dumpFile.toString()
+        );
+        Map<String, String> env = parent.environment();
+        env.put("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234");
+        env.put("ANTIGRAVITY_CSRF_TOKEN", "csrf-waker-val");
+        env.put("ANTIGRAVITY_PROJECT_ID", "proj-waker-val");
+        env.put("ANTIGRAVITY_AGENTAPI_EXE", fakeAgentApi.toString());
+        env.put("ANTIGRAVITY_EXTRA_SECRET", "drop-extra");
+        env.put("OPERMAND_MASTER_KEY", "drop-master");
+        env.put("RUSTC_WRAPPER", "/tmp/drop-rustc");
+        env.put("MALLOC_CONF", "prof:true");
+        env.put("GRADLE_OPTS", "-showversion");
+        env.put("AWS_SECRET_ACCESS_KEY", "drop-aws");
+        env.put("GITHUB_TOKEN", "drop-gh");
+        env.put("OPENAI_API_KEY", "drop-openai");
+        parent.redirectErrorStream(true);
+
+        Process started = parent.start();
+        String output;
+        try (InputStream in = started.getInputStream()) {
+            output = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        assertThat(started.waitFor(15, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+        assertThat(started.exitValue()).as("probe output: %s", output).isZero();
+        assertThat(output.trim()).isEqualTo(
+            "RESULT=REQUESTED,CALLS=1,RUN_CALLS=0,"
+                + "ENV=LS=127.0.0.1:41234,CSRF=csrf-waker-val,PROJ=proj-waker-val,EXE=" + fakeAgentApi
+                + ",EXTRA=null,MASTER=null,RUSTC=null,MALLOC=null,GRADLE=null,AWS=null,GH=null,OPENAI=null"
+        );
+
+        // Also confirm direct unmodified ProcessCommandRunner wiring executes the wake path cleanly.
+        StandardEnvironment directEnv = envOf(Map.of(
+            "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234",
+            "ANTIGRAVITY_CSRF_TOKEN", "csrf-waker-val",
+            "ANTIGRAVITY_PROJECT_ID", "proj-waker-val",
+            "ANTIGRAVITY_AGENTAPI_EXE", javaExe
+        ));
+        CompletionWaker.WakeResult directResult = new CompletionWaker(directEnv, JSON, new ProcessCommandRunner())
+            .wake("antigravity", SESSION_UUID, RECEIPT_UUID, null);
+        assertThat(directResult).isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_EXIT_NONZERO"));
+    }
+
+    public static final class WakeIntegrationProbeParent {
+        public static void main(String[] args) throws Exception {
+            String javaExe = args[0];
+            String classpath = args[1];
+            String fakeAgentApi = args[2];
+            Path dumpFile = Path.of(args[3]);
+            StandardEnvironment env = envOf(Map.of(
+                "ANTIGRAVITY_LS_ADDRESS", System.getenv("ANTIGRAVITY_LS_ADDRESS"),
+                "ANTIGRAVITY_CSRF_TOKEN", System.getenv("ANTIGRAVITY_CSRF_TOKEN"),
+                "ANTIGRAVITY_PROJECT_ID", System.getenv("ANTIGRAVITY_PROJECT_ID"),
+                "ANTIGRAVITY_AGENTAPI_EXE", fakeAgentApi
+            ));
+            ProcessCommandRunner realRunner = new ProcessCommandRunner();
+            List<List<String>> wakeCalls = new ArrayList<>();
+            List<List<String>> plainCalls = new ArrayList<>();
+            CommandRunner delegating = new CommandRunner() {
+                @Override
+                public CommandResult run(List<String> command) {
+                    plainCalls.add(command);
+                    return realRunner.run(List.of(javaExe, "-cp", classpath, WakeEnvDumpChild.class.getName(), dumpFile.toString()));
+                }
+
+                @Override
+                public CommandResult runForAntigravityWake(List<String> command) {
+                    wakeCalls.add(command);
+                    return realRunner.runForAntigravityWake(
+                        List.of(javaExe, "-cp", classpath, WakeEnvDumpChild.class.getName(), dumpFile.toString())
+                    );
+                }
+
+                @Override
+                public long spawnDetached(List<String> command, Path workingDirectory) {
+                    return realRunner.spawnDetached(command, workingDirectory);
+                }
+            };
+            CompletionWaker waker = new CompletionWaker(env, new JsonMapper(), delegating);
+            CompletionWaker.WakeResult res = waker.wake("antigravity", SESSION_UUID, RECEIPT_UUID, null);
+            List<String> expectedArgs = List.of(
+                fakeAgentApi, "agentapi", "send-message", SESSION_UUID, "[opermand:completion:" + RECEIPT_UUID + "]"
+            );
+            if (wakeCalls.size() != 1 || !wakeCalls.getFirst().equals(expectedArgs)) {
+                System.err.println("unexpected wake calls: " + wakeCalls);
+                System.exit(2);
+            }
+            String dumped = Files.readString(dumpFile, StandardCharsets.UTF_8).trim();
+            System.out.println("RESULT=" + res.state() + ",CALLS=" + wakeCalls.size() + ",RUN_CALLS=" + plainCalls.size() + ",ENV=" + dumped);
+        }
+    }
+
+    public static final class WakeEnvDumpChild {
+        public static void main(String[] args) throws Exception {
+            String line = "LS=" + System.getenv("ANTIGRAVITY_LS_ADDRESS")
+                + ",CSRF=" + System.getenv("ANTIGRAVITY_CSRF_TOKEN")
+                + ",PROJ=" + System.getenv("ANTIGRAVITY_PROJECT_ID")
+                + ",EXE=" + System.getenv("ANTIGRAVITY_AGENTAPI_EXE")
+                + ",EXTRA=" + System.getenv("ANTIGRAVITY_EXTRA_SECRET")
+                + ",MASTER=" + System.getenv("OPERMAND_MASTER_KEY")
+                + ",RUSTC=" + System.getenv("RUSTC_WRAPPER")
+                + ",MALLOC=" + System.getenv("MALLOC_CONF")
+                + ",GRADLE=" + System.getenv("GRADLE_OPTS")
+                + ",AWS=" + System.getenv("AWS_SECRET_ACCESS_KEY")
+                + ",GH=" + System.getenv("GITHUB_TOKEN")
+                + ",OPENAI=" + System.getenv("OPENAI_API_KEY");
+            Files.writeString(Path.of(args[0]), line, StandardCharsets.UTF_8);
+        }
     }
 
     private static CommandRunner fixedRun(CommandRunner.CommandResult result) {

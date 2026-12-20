@@ -477,12 +477,34 @@ class DaemonStateStoreAndIpcTest {
         DaemonIpcClient client = new DaemonIpcClient(stateDir, json, fs);
 
         // 1. Corrupt JSON -> Optional.empty() (no JacksonException propagation)
-        fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "{corrupt-json");
-        assertThat(client.send("status", Map.of())).isEmpty();
+        ch.qos.logback.classic.Logger ipcLogger =
+            (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(DaemonIpcClient.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+            new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        ipcLogger.addAppender(appender);
+        try {
+            // Normal missing endpoint -> empty without WARN diagnostic
+            Path missingDir = dir.resolve("missing-ep-state");
+            assertThat(new DaemonIpcClient(missingDir, json, fs).send("status", Map.of())).isEmpty();
+            assertThat(appender.list).noneMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN);
 
-        // 2. Non-object JSON array -> Optional.empty()
-        fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "[1,2,3]");
-        assertThat(client.send("status", Map.of())).isEmpty();
+            // Corrupt JSON containing a secret-like nonce -> WARN emitted without echoing the nonce
+            fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "{\"nonce\":\"SECRET_IPC_NONCE_42\",corrupt");
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(appender.list)
+                .anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN
+                    && e.getFormattedMessage().contains("malformed")
+                    && !e.getFormattedMessage().contains("SECRET_IPC_NONCE_42"));
+
+            // 2. Non-object JSON array -> Optional.empty() with WARN
+            appender.list.clear();
+            fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "[1,2,3]");
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(appender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN);
+        } finally {
+            ipcLogger.detachAppender(appender);
+        }
 
         // 3. AF_UNIX socket path escaping stateDir -> rejected cleanly with Optional.empty()
         Path outsideSock = dir.resolve("outside.sock");

@@ -760,57 +760,278 @@ class DesktopSessionCoordinatorTest {
         ResolvedTarget target = resolvedRfbTarget("alpha-closeall", 5901, Toggle.ON);
         TargetSource targetSource = id -> id.equals(target.target().id()) ? new TargetLookup.Found(target) : new TargetLookup.NotRegistered(id);
 
-        for (int iter = 0; iter < 50; iter++) {
-            InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
-            DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
-            java.util.concurrent.atomic.AtomicInteger fwdOpens = new java.util.concurrent.atomic.AtomicInteger();
-            java.util.concurrent.atomic.AtomicInteger fwdReleases = new java.util.concurrent.atomic.AtomicInteger();
-            RemoteForwarder forwarder = (req, ctrl) -> {
-                ctrl.guard().beforeDispatch();
-                fwdOpens.incrementAndGet();
-                return new ForwardOpenResult.Opened(new ForwardHandle() {
-                    @Override
-                    public int localPort() {
-                        return 45901;
-                    }
-
-                    @Override
-                    public CleanupState release() {
-                        fwdReleases.incrementAndGet();
-                        return CleanupState.COMPLETE;
-                    }
-                });
-            };
-            DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
-                leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
-                new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
-                classifier, digester, clock, testSettings(tmpDir)
-            );
-            java.util.concurrent.CountDownLatch startGate = new java.util.concurrent.CountDownLatch(1);
-            var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
-            try {
-                String opKey = String.format("op-closeall-race-%04d", iter);
-                java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(() -> {
-                    startGate.await();
-                    return coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey(opKey));
-                });
-                java.util.concurrent.Future<List<TeardownReceipt>> closeAllFuture = exec.submit(() -> {
-                    startGate.await();
-                    return coordinator.closeAll();
-                });
-                startGate.countDown();
-                closeAllFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
-                try {
-                    openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
-                } catch (java.util.concurrent.ExecutionException ex) {
-                    assertThat(ex.getCause()).isInstanceOf(DesktopFailureException.class);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        java.util.concurrent.atomic.AtomicInteger fwdOpens = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger fwdReleases = new java.util.concurrent.atomic.AtomicInteger();
+        RemoteForwarder forwarder = (req, ctrl) -> {
+            ctrl.guard().beforeDispatch();
+            fwdOpens.incrementAndGet();
+            return new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override
+                public int localPort() {
+                    return 45901;
                 }
-                assertThat(coordinator.activeSessionCount()).as("iter=%d activeSessions", iter).isZero();
-                assertThat(leaseStore.countOpen()).as("iter=%d dbOpenCount", iter).isZero();
-                assertThat(fwdReleases.get()).as("iter=%d fwdReleases vs opens=%d", iter, fwdOpens.get()).isEqualTo(fwdOpens.get());
-            } finally {
-                exec.shutdownNow();
+
+                @Override
+                public CleanupState release() {
+                    fwdReleases.incrementAndGet();
+                    return CleanupState.COMPLETE;
+                }
+            });
+        };
+        DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
+            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir)
+        );
+        java.util.concurrent.CountDownLatch passedShutdownCheck = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch closeAllReturnedEarly = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean openCompletedReserve = new java.util.concurrent.atomic.AtomicBoolean();
+        coordinator.beforeReservePutForTest = () -> {
+            passedShutdownCheck.countDown();
+            try {
+                // Under intact admissionLock fencing, closeAll blocks here until open inserts and releases the lock.
+                closeAllReturnedEarly.await(250, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
             }
+            openCompletedReserve.set(true);
+        };
+
+        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
+                () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-closeall-race-0001"))
+            );
+            assertThat(passedShutdownCheck.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            java.util.concurrent.atomic.AtomicBoolean reserveDoneAtCloseAllReturn = new java.util.concurrent.atomic.AtomicBoolean();
+            java.util.concurrent.Future<List<TeardownReceipt>> closeAllFuture = exec.submit(() -> {
+                try {
+                    List<TeardownReceipt> receipts = coordinator.closeAll();
+                    reserveDoneAtCloseAllReturn.set(openCompletedReserve.get());
+                    return receipts;
+                } finally {
+                    closeAllReturnedEarly.countDown();
+                }
+            });
+            closeAllFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            try {
+                openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (java.util.concurrent.ExecutionException ex) {
+                assertThat(ex.getCause()).isInstanceOf(DesktopFailureException.class);
+            }
+            assertThat(reserveDoneAtCloseAllReturn.get())
+                .as("closeAll must wait for an in-flight admissionLock reservation before snapshotting sessions")
+                .isTrue();
+            assertThat(coordinator.activeSessionCount()).isZero();
+            assertThat(leaseStore.countOpen()).isZero();
+            assertThat(fwdReleases.get()).isEqualTo(fwdOpens.get());
+        } finally {
+            closeAllReturnedEarly.countDown();
+            exec.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("closeAll waits for pre-reserve open to roll back DB lease so dbOpenCount is zero upon return, and supports same-thread re-entry")
+    void closeAllWaitsForPreReserveOpenAndObservesZeroOpenLeases(@TempDir Path tmpDir) throws Exception {
+        MutableClock clock = new MutableClock(T0);
+        ResolvedTarget target = resolvedRfbTarget("alpha-prereserve", 5901, Toggle.ON);
+        TargetSource targetSource = id -> id.equals(target.target().id()) ? new TargetLookup.Found(target) : new TargetLookup.NotRegistered(id);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        java.util.concurrent.atomic.AtomicInteger fwdOpens = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger fwdReleases = new java.util.concurrent.atomic.AtomicInteger();
+        RemoteForwarder forwarder = (req, ctrl) -> {
+            ctrl.guard().beforeDispatch();
+            fwdOpens.incrementAndGet();
+            return new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override public int localPort() { return 45902; }
+                @Override public CleanupState release() {
+                    fwdReleases.incrementAndGet();
+                    return CleanupState.COMPLETE;
+                }
+            });
+        };
+
+        java.util.concurrent.CountDownLatch preReserveEntered = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowPreReserveFinish = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean pausedOnce = new java.util.concurrent.atomic.AtomicBoolean();
+        Digester pausingDigester = new Digester() {
+            @Override
+            public io.github.jaeseongs95.opermand.domain.id.Digest digest(byte[] bytes) {
+                if (leaseStore.countOpen() == 1 && pausedOnce.compareAndSet(false, true)) {
+                    preReserveEntered.countDown();
+                    try {
+                        assertThat(allowPreReserveFinish.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(ex);
+                    }
+                }
+                return digester.digest(bytes);
+            }
+
+            @Override
+            public io.github.jaeseongs95.opermand.domain.id.Digest digestUtf8(String text) {
+                return digester.digestUtf8(text);
+            }
+        };
+        DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
+            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, pausingDigester, clock, testSettings(tmpDir)
+        );
+        java.util.concurrent.atomic.AtomicReference<Thread> closeAllThread = new java.util.concurrent.atomic.AtomicReference<>();
+        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
+                () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-prereserve-00001"))
+            );
+            assertThat(preReserveEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            assertThat(leaseStore.countOpen()).isEqualTo(1);
+            assertThat(coordinator.activeSessionCount()).isZero();
+
+            java.util.concurrent.Future<List<TeardownReceipt>> closeAllFuture = exec.submit(() -> {
+                closeAllThread.set(Thread.currentThread());
+                return coordinator.closeAll();
+            });
+            long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (System.nanoTime() < waitDeadline) {
+                Thread t = closeAllThread.get();
+                if (t != null && t.getState() == Thread.State.WAITING) {
+                    break;
+                }
+                Thread.onSpinWait();
+            }
+            assertThat(closeAllFuture.isDone()).isFalse();
+            allowPreReserveFinish.countDown();
+
+            // Immediately upon closeAll() return, before awaiting openFuture, DB and live counts must already be zero.
+            closeAllFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+            assertThat(coordinator.activeSessionCount()).isZero();
+            assertThat(leaseStore.countOpen()).isZero();
+            assertThat(fwdReleases.get()).isEqualTo(fwdOpens.get());
+
+            assertThatThrownBy(() -> openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                .hasCauseInstanceOf(DesktopFailureException.class)
+                .satisfies(ex -> assertThat(((DesktopFailureException) ex.getCause()).errorCode())
+                    .isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+        } finally {
+            allowPreReserveFinish.countDown();
+            exec.shutdownNow();
+        }
+
+        // Same-thread re-entry into closeAll() during pre-reserve open() must never self-deadlock.
+        InMemoryLeaseStore reentryStore = new InMemoryLeaseStore();
+        DesktopLeaseService reentryLeaseService = new DesktopLeaseService(reentryStore, digester, clock);
+        java.util.concurrent.atomic.AtomicReference<DesktopSessionCoordinator> holder = new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicBoolean reentered = new java.util.concurrent.atomic.AtomicBoolean();
+        Digester reentryDigester = new Digester() {
+            @Override
+            public io.github.jaeseongs95.opermand.domain.id.Digest digest(byte[] bytes) {
+                if (reentryStore.countOpen() == 1 && reentered.compareAndSet(false, true)) {
+                    holder.get().closeAll();
+                }
+                return digester.digest(bytes);
+            }
+
+            @Override
+            public io.github.jaeseongs95.opermand.domain.id.Digest digestUtf8(String text) {
+                return digester.digestUtf8(text);
+            }
+        };
+        DesktopSessionCoordinator reentryCoordinator = new DesktopSessionCoordinator(
+            reentryLeaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, reentryDigester, clock, testSettings(tmpDir)
+        );
+        holder.set(reentryCoordinator);
+        assertThatThrownBy(() -> reentryCoordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-reentry-00000001")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+        assertThat(reentered.get()).isTrue();
+        assertThat(reentryCoordinator.activeSessionCount()).isZero();
+        assertThat(reentryStore.countOpen()).isZero();
+    }
+
+    @Test
+    @DisplayName("close between open closed check and OwnedForwardRegistry.openAndTrack preserves closed tombstone so no forward is ever opened")
+    void closeBetweenClosedCheckAndForwardTrackPreservesTombstone(@TempDir Path tmpDir) throws Exception {
+        MutableClock baseClock = new MutableClock(T0);
+        java.util.concurrent.CountDownLatch atOpenAndTrack = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch allowOpenAndTrack = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean pausedOnce = new java.util.concurrent.atomic.AtomicBoolean();
+        Clock pausingClock = new Clock() {
+            @Override public java.time.ZoneId getZone() { return baseClock.getZone(); }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() {
+                boolean insideOpenAndTrack = StackWalker.getInstance().walk(frames ->
+                    frames.anyMatch(f -> f.getClassName().equals(OwnedForwardRegistry.class.getName())
+                        && "openAndTrack".equals(f.getMethodName()))
+                );
+                if (insideOpenAndTrack && pausedOnce.compareAndSet(false, true)) {
+                    atOpenAndTrack.countDown();
+                    try {
+                        assertThat(allowOpenAndTrack.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(ex);
+                    }
+                }
+                return baseClock.instant();
+            }
+        };
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, baseClock);
+        ResolvedTarget target = resolvedRfbTarget("alpha-tombstone-window", 5901, Toggle.ON);
+        TargetSource targetSource = id -> id.equals(target.target().id()) ? new TargetLookup.Found(target) : new TargetLookup.NotRegistered(id);
+
+        java.util.concurrent.atomic.AtomicInteger fwdOpens = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger fwdReleases = new java.util.concurrent.atomic.AtomicInteger();
+        RemoteForwarder forwarder = (req, ctrl) -> {
+            ctrl.guard().beforeDispatch();
+            fwdOpens.incrementAndGet();
+            return new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override public int localPort() { return 45912; }
+                @Override public CleanupState release() {
+                    fwdReleases.incrementAndGet();
+                    return CleanupState.COMPLETE;
+                }
+            });
+        };
+        OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, pausingClock);
+        DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
+            leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
+            registry, new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, baseClock, testSettings(tmpDir)
+        );
+        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            RequestKey opKey = new RequestKey("op-tombstone-window-1");
+            java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
+                () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), opKey)
+            );
+            assertThat(atOpenAndTrack.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            DesktopLeaseRecord lease = leaseStore.findByOperationKey(opKey).orElseThrow();
+
+            CloseResult closeResult = coordinator.close(OWNER_1, lease.sessionId(), lease.epoch());
+            assertThat(closeResult.teardown().isClean()).isTrue();
+            allowOpenAndTrack.countDown();
+
+            assertThatThrownBy(() -> openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                .hasCauseInstanceOf(DesktopFailureException.class)
+                .satisfies(ex -> assertThat(((DesktopFailureException) ex.getCause()).errorCode())
+                    .isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+            assertThat(fwdOpens.get()).isZero();
+            assertThat(fwdReleases.get()).isZero();
+            assertThat(registry.activeForwardCount(lease.sessionId())).isZero();
+            assertThat(coordinator.activeSessionCount()).isZero();
+            assertThat(leaseStore.countOpen()).isZero();
+        } finally {
+            allowOpenAndTrack.countDown();
+            exec.shutdownNow();
         }
     }
 
