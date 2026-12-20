@@ -5,8 +5,8 @@
 // Flyway keeps a list of the databases it knows and, from version 10, has the support of each database in a module of its own (flyway-database-postgresql, flyway-mysql ...),
 // so the product would have to carry a module for every database a user may choose, and a database without one could not be migrated: that ties the product to the vendors
 // Flyway lists. The scripts (db/expand, db/contract) are applied by the runner of the package ...store.migration, the same runner and history table as the other two products
-// of the owner. No JDBC driver other than H2 is a dependency of the product here and none is a test dependency: which drivers ship is the
-// user's part (Principles 7.3: the support of other DBMSs is not tested).
+// of the owner. No JDBC driver other than H2 is a product or default unit-test dependency: which drivers ship is the
+// user's part. Real PostgreSQL 18 verification lives strictly in the isolated opt-in externalDbmsTest source set.
 dependencies {
     api(project(":opermand-app"))
     api("org.springframework.boot:spring-boot-starter-data-jdbc")
@@ -41,4 +41,51 @@ tasks.named<Test>("test") {
         excludeTags("zone")
     }
     finalizedBy(zoneTest)
+}
+
+val externalDbmsSourceSet = extensions.getByType<JavaPluginExtension>().sourceSets.create("externalDbmsTest") {
+    compileClasspath += testSourceSet.get().compileClasspath
+    runtimeClasspath += testSourceSet.get().runtimeClasspath
+}
+
+configurations.named("externalDbmsTestImplementation") {
+    extendsFrom(configurations.getByName("testImplementation"))
+}
+configurations.named("externalDbmsTestRuntimeOnly") {
+    extendsFrom(configurations.getByName("testRuntimeOnly"))
+}
+
+dependencies {
+    "externalDbmsTestRuntimeOnly"("org.postgresql:postgresql:42.7.15")
+}
+
+val localTestDbDir = rootProject.projectDir.parentFile.resolve("dev/test-db")
+tasks.register<Test>("externalDbmsTest") {
+    description = "Runs real PostgreSQL 18 migration and store verification against dev/test-db/compose.yaml; not part of check."
+    group = "verification"
+    testClassesDirs = externalDbmsSourceSet.output.classesDirs
+    classpath = externalDbmsSourceSet.runtimeClasspath
+    maxParallelForks = 1
+    failOnNoDiscoveredTests = true
+    doNotTrackState("Depends on running local Docker Compose PostgreSQL test database")
+    systemProperty(
+        "opermand.test.db.jdbc-url",
+        providers.gradleProperty("opermand.test.db.jdbc-url").orElse("jdbc:postgresql://127.0.0.1:55433/opermand_test").get()
+    )
+    systemProperty(
+        "opermand.test.db.user",
+        providers.gradleProperty("opermand.test.db.user").orElse("opermand_test").get()
+    )
+    systemProperty(
+        "opermand.test.db.password-file",
+        providers.gradleProperty("opermand.test.db.password-file").orElse(localTestDbDir.resolve("owner.pw").absolutePath).get()
+    )
+    systemProperty(
+        "opermand.test.db.app-user",
+        providers.gradleProperty("opermand.test.db.app-user").orElse("opermand_test_app").get()
+    )
+    systemProperty(
+        "opermand.test.db.app-password-file",
+        providers.gradleProperty("opermand.test.db.app-password-file").orElse(localTestDbDir.resolve("app.pw").absolutePath).get()
+    )
 }

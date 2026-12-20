@@ -1,0 +1,52 @@
+name: opermand-test-db
+
+services:
+  postgres:
+    image: postgres:18-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:55433:5432"
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+      TZ: UTC
+    command:
+      - postgres
+      - -c
+      - fsync=off
+      - -c
+      - synchronous_commit=off
+      - -c
+      - full_page_writes=off
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - timezone=UTC
+      - -c
+      - log_timezone=UTC
+    tmpfs:
+      - /var/lib/postgresql:size=512m
+    secrets:
+      - postgres
+      - opermand_owner
+      - opermand_app
+    volumes:
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d opermand_test"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 3s
+
+secrets:
+  postgres:
+    file: ./postgres.pw
+  opermand_owner:
+    file: ./owner.pw
+  opermand_app:
+    file: ./app.pw
