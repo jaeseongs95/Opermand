@@ -8,7 +8,7 @@ plugins {
 
 // A Gradle service a build script takes by injection, for the work a task does when it runs (FileSystemOperations: the isolated test folders are emptied before a test run).
 interface InjectedFileSystem {
-    @get:javax.inject.Inject
+    @get:Inject
     val fileSystem: FileSystemOperations
 }
 
@@ -79,7 +79,7 @@ val excludedFsTags: Set<String> = run {
     val supportsPosix = store.supportsFileAttributeView("posix")
     val supportsAcl = store.supportsFileAttributeView("acl")
     val probeDir = java.nio.file.Files.createTempDirectory(probeBase, "fs-probe-")
-    var supportsLinks = false
+    var supportsLinks: Boolean
     var supportsAclDeleteBlocked = false
     try {
         val target = probeDir.resolve("t")
@@ -175,7 +175,7 @@ subprojects {
             "implementation"("ch.qos.logback:logback-core:1.6.8")
             "implementation"("net.minidev:json-smart:2.6.1")
             "implementation"("org.apache.commons:commons-lang3:3.20.0")
-            "implementation"("org.bouncycastle:bcprov-jdk18on:1.86")
+            "implementation"("org.bouncycastle:bcprov-jdk18on:1.87")
         }
         "testImplementation"("org.junit.jupiter:junit-jupiter")
         "testImplementation"("org.assertj:assertj-core")
@@ -264,7 +264,7 @@ subprojects {
         }
     }
 
-    tasks.named<org.gradle.testing.jacoco.tasks.JacocoReport>("jacocoTestReport") {
+    tasks.named<JacocoReport>("jacocoTestReport") {
         dependsOn(tasks.named("test"))
         reports {
             xml.required.set(true)
@@ -284,7 +284,7 @@ subprojects {
     }
 }
 
-val jacocoRootReport = tasks.register<org.gradle.testing.jacoco.tasks.JacocoReport>("jacocoRootReport") {
+val jacocoRootReport = tasks.register<JacocoReport>("jacocoRootReport") {
     description = "Aggregates JaCoCo coverage across all modules from every executed test task."
     group = "verification"
     val javaSubprojects = subprojects.filter { it.name != "opermand-arch-checks" }

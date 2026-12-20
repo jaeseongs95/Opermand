@@ -31,7 +31,7 @@ gradle.beforeProject {
                 because("Require non-vulnerable commons-lang3 in build and plugin classpaths")
             }
             if (requested.group == "org.bouncycastle" && requested.name == "bcprov-jdk18on") {
-                useVersion("1.86")
+                useVersion("1.87")
                 because("Require non-vulnerable BouncyCastle provider in build and plugin classpaths")
             }
         }
