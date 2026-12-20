@@ -873,6 +873,10 @@ tbody tr:hover {
   box-shadow: none;
 }
 
+.card-feedback {
+  scroll-margin-block: 16px;
+}
+
 .card-feedback:not(:empty) {
   margin-top: 10px;
 }
