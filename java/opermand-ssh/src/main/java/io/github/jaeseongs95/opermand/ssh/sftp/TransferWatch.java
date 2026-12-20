@@ -57,13 +57,22 @@ public final class TransferWatch implements AutoCloseable {
      * {@code ChannelOpening} uses for abandoned channels). The scheduled task is cancelled as soon as the channel closes.
      */
     void forceCloseAfterGrace(ClientChannel channel, Duration grace) {
+        forceCloseAfterGrace(channel, grace, () -> channel.close(true));
+    }
+
+    /**
+     * Schedules a local forced close action after {@code grace} if the server has not completed the graceful close by then.
+     * The scheduled task is cancelled as soon as {@code channel} closes.
+     */
+    void forceCloseAfterGrace(ClientChannel channel, Duration grace, Runnable forceClose) {
         Objects.requireNonNull(channel, "channel");
         Objects.requireNonNull(grace, "grace");
+        Objects.requireNonNull(forceClose, "forceClose");
         if (channel.isClosed()) {
             return;
         }
-        ScheduledFuture<?> force = scheduler.schedule(() -> channel.close(true), clock.instant().plus(grace));
-        channel.addCloseFutureListener(closed -> force.cancel(false));
+        ScheduledFuture<?> force = scheduler.schedule(forceClose, clock.instant().plus(grace));
+        channel.addCloseFutureListener(_ -> force.cancel(false));
         if (channel.isClosed()) {
             force.cancel(false);
         }

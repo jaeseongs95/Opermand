@@ -2,11 +2,15 @@ package io.github.jaeseongs95.opermand.ssh.sftp;
 
 import java.io.IOException;
 import java.time.Duration;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import org.apache.sshd.client.channel.ChannelSubsystem;
 import org.apache.sshd.client.channel.ClientChannel;
 import org.apache.sshd.client.future.OpenFuture;
 import org.apache.sshd.client.session.ClientSession;
+import org.apache.sshd.common.Closeable;
+import org.apache.sshd.common.session.Session;
+import org.apache.sshd.common.util.closeable.SimpleCloseable;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.client.SftpErrorDataHandler;
 import org.apache.sshd.sftp.client.SftpVersionSelector;
@@ -118,6 +122,22 @@ class GuardedSftpClient extends DefaultSftpClient {
      * {@code DefaultSftpClient.init()} awaits {@code SSH_FXP_VERSION}), and schedules a local forced close after {@code grace} if the peer never finishes closing it.
      */
     static void giveUp(Opening opening, TransferWatch watch, Duration grace) {
+        if (opening.channel() instanceof NotedChannel noted) {
+            // DefaultSftpClient's constructor calls channel.close(true) if init() throws; keep that from
+            // skipping SSH_MSG_CHANNEL_CLOSE until the scheduled grace period expires.
+            noted.markGracefulClosePending();
+            boolean scheduled = false;
+            try {
+                giveUp(opening);
+                watch.forceCloseAfterGrace(noted, grace, noted::forceCloseImmediately);
+                scheduled = true;
+            } finally {
+                if (!scheduled) {
+                    noted.allowForceClose();
+                }
+            }
+            return;
+        }
         giveUp(opening);
         watch.forceCloseAfterGrace(opening.channel(), grace);
     }
@@ -136,8 +156,11 @@ class GuardedSftpClient extends DefaultSftpClient {
         return new NotedChannel();
     }
 
-    /** MINA's SFTP channel that notes the future of its open for {@link #guarding}. */
+    /** MINA's SFTP channel that notes the future of its open for {@link #guarding} and preserves graceful close during cancel. */
     protected class NotedChannel extends SftpChannelSubsystem {
+
+        private final AtomicBoolean gracefulClosePending = new AtomicBoolean();
+        private final AtomicBoolean forceCloseAllowed = new AtomicBoolean();
 
         @Override
         public synchronized OpenFuture open() throws IOException {
@@ -149,6 +172,54 @@ class GuardedSftpClient extends DefaultSftpClient {
                 hook.accept(noted);
             }
             return opening;
+        }
+
+        void markGracefulClosePending() {
+            gracefulClosePending.set(true);
+        }
+
+        void allowForceClose() {
+            forceCloseAllowed.set(true);
+        }
+
+        void forceCloseImmediately() {
+            forceCloseAllowed.set(true);
+            super.close(true);
+            if (!gracefulFuture.isClosed()) {
+                if (asyncIn != null) {
+                    asyncIn.close(true);
+                }
+                if (asyncOut != null) {
+                    asyncOut.close(true);
+                }
+                if (asyncErr != null) {
+                    asyncErr.close(true);
+                }
+                gracefulFuture.setClosed();
+            }
+        }
+
+        @Override
+        protected Closeable getInnerCloseable() {
+            Closeable inner = super.getInnerCloseable();
+            return new SimpleCloseable(toString(), futureLock) {
+                @Override
+                protected void doClose(boolean immediately) {
+                    boolean redirectGraceful = immediately
+                        && gracefulClosePending.get()
+                        && !forceCloseAllowed.get()
+                        && getRecipient() >= 0
+                        && !gracefulFuture.isClosed()
+                        && isSessionOpen();
+                    inner.close(!redirectGraceful && immediately)
+                        .addListener(_ -> future.setClosed());
+                }
+            };
+        }
+
+        private boolean isSessionOpen() {
+            Session session = getSession();
+            return session != null && session.isOpen();
         }
     }
 }

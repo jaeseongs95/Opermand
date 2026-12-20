@@ -7,6 +7,7 @@ import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.remote.TransferFailureCause;
 import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
 import io.github.jaeseongs95.opermand.ssh.testkit.SshTestClient;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -15,10 +16,21 @@ import java.time.Clock;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import org.apache.sshd.client.channel.ChannelSubsystem;
+import org.apache.sshd.client.future.OpenFuture;
 import org.apache.sshd.client.session.ClientSession;
+import org.apache.sshd.common.SshConstants;
 import org.apache.sshd.common.channel.Channel;
+import org.apache.sshd.common.channel.ChannelAsyncOutputStream;
 import org.apache.sshd.common.channel.ChannelListener;
+import org.apache.sshd.common.future.CancelFuture;
+import org.apache.sshd.common.future.CloseFuture;
+import org.apache.sshd.common.future.DefaultCloseFuture;
+import org.apache.sshd.common.future.SshFutureListener;
+import org.apache.sshd.common.session.Session;
+import org.apache.sshd.common.util.buffer.Buffer;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.ExitCallback;
 import org.apache.sshd.server.channel.ChannelSession;
@@ -173,6 +185,257 @@ class SftpChannelLeakTest {
         } finally {
             scheduler.shutdown();
         }
+    }
+
+    @Test
+    @DisplayName("DefaultSftpClient init failure calling close(true) after cancel before handleOpenSuccess runs close(false) still sends SSH_MSG_CHANNEL_CLOSE")
+    void closeImmediatelyDuringInitAfterCancelStillSendsChannelClose() throws Exception {
+        SftpModuleProperties.SFTP_CHANNEL_OPEN_TIMEOUT.set(client.sshClient(), Duration.ofSeconds(20));
+        SubsystemFactory silentSftp = silentSftpSubsystem(new CompletableFuture<>());
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setDaemon(true);
+        scheduler.initialize();
+        try (EmbeddedSshServer silentServer = EmbeddedSshServer.builder()
+                .password(TestSessions.USER, TestSessions.PASSWORD)
+                .customize(sshd -> sshd.setSubsystemFactories(List.of(silentSftp)))
+                .start();
+             ClientSession silentSession = client.open(silentServer, TestSessions.USER, TestSessions.PASSWORD)) {
+            CancelSource cancel = new CancelSource();
+            try (TransferWatch watch = new TransferWatch(scheduler, Clock.systemUTC(), Duration.ofSeconds(120), cancel)) {
+                // Simulate handleOpenSuccess having already set opened (waking DefaultSftpClient.init()) while
+                // still preempted before calling channel.close(false): giveUp sees isOpened()==false and only cancels
+                // the OpenFuture, then DefaultSftpClient's catch block immediately calls channel.close(true).
+                assertThatThrownBy(() -> GuardedSftpClient.whenOpening(
+                    opening -> watch.interruptWith(() -> GuardedSftpClient.giveUp(
+                        new GuardedSftpClient.Opening(opening.channel(), notYetOpenedView(opening.future())),
+                        watch,
+                        Duration.ofSeconds(5)
+                    )),
+                    () -> GuardedSftpClient.guarding(() -> new GuardedSftpClient(silentSession) {
+                        @Override
+                        protected Buffer waitForInitResponse(CompletableFuture<Buffer> reply, Duration initializationTimeout) throws IOException {
+                            cancel.cancel();
+                            throw new EOFException("simulated init failure winning race over handleOpenSuccess close(false)");
+                        }
+                    })
+                )).isInstanceOf(IOException.class);
+
+                assertThat(watch.fired()).contains(TransferFailureCause.CANCELLED);
+                assertThat(silentServer.closedChannels().await(1, Duration.ofSeconds(3)))
+                    .as("DefaultSftpClient's close(true) must not suppress SSH_MSG_CHANNEL_CLOSE after cancel")
+                    .hasSize(1);
+            }
+        } finally {
+            scheduler.shutdown();
+        }
+    }
+
+    private static OpenFuture notYetOpenedView(OpenFuture delegate) {
+        return new OpenFuture() {
+            @Override
+            public boolean isOpened() {
+                return false;
+            }
+
+            @Override
+            public Throwable getException() {
+                return delegate.getException();
+            }
+
+            @Override
+            public void setOpened() {
+                delegate.setOpened();
+            }
+
+            @Override
+            public void setException(Throwable exception) {
+                delegate.setException(exception);
+            }
+
+            @Override
+            public CancelFuture cancel() {
+                return delegate.cancel();
+            }
+
+            @Override
+            public boolean isCanceled() {
+                return delegate.isCanceled();
+            }
+
+            @Override
+            public CancelFuture getCancellation() {
+                return delegate.getCancellation();
+            }
+
+            @Override
+            public boolean isDone() {
+                return delegate.isDone();
+            }
+
+            @Override
+            public Object getId() {
+                return delegate.getId();
+            }
+
+            @Override
+            public OpenFuture addListener(SshFutureListener<OpenFuture> listener) {
+                delegate.addListener(listener);
+                return this;
+            }
+
+            @Override
+            public OpenFuture removeListener(SshFutureListener<OpenFuture> listener) {
+                delegate.removeListener(listener);
+                return this;
+            }
+
+            @Override
+            public OpenFuture verify(long timeoutMillis) throws IOException {
+                delegate.verify(timeoutMillis);
+                return this;
+            }
+
+            @Override
+            public OpenFuture verify(long timeoutMillis, org.apache.sshd.common.future.CancelOption... options) throws IOException {
+                delegate.verify(timeoutMillis, options);
+                return this;
+            }
+
+            @Override
+            public boolean await(long timeoutMillis) throws IOException {
+                return delegate.await(timeoutMillis);
+            }
+
+            @Override
+            public boolean await(long timeoutMillis, org.apache.sshd.common.future.CancelOption... options) throws IOException {
+                return delegate.await(timeoutMillis, options);
+            }
+
+            @Override
+            public boolean awaitUninterruptibly(long timeoutMillis) {
+                return delegate.awaitUninterruptibly(timeoutMillis);
+            }
+
+            @Override
+            public boolean awaitUninterruptibly(long timeoutMillis, org.apache.sshd.common.future.CancelOption... options) {
+                return delegate.awaitUninterruptibly(timeoutMillis, options);
+            }
+        };
+    }
+
+    @Test
+    @DisplayName("an abandoned SFTP channel whose async EOF never completes after cancel is still force-closed locally after stop grace")
+    void stalledAsyncEofAfterCancelIsStillForcedAfterGrace() throws Exception {
+        SftpModuleProperties.SFTP_CHANNEL_OPEN_TIMEOUT.set(client.sshClient(), Duration.ofSeconds(20));
+        CountDownLatch eofEntered = new CountDownLatch(1);
+        CountDownLatch releaseEof = new CountDownLatch(1);
+        CompletableFuture<Void> closed = new CompletableFuture<>();
+        SubsystemFactory silentSftp = silentSftpSubsystem(new CompletableFuture<>());
+        ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
+        scheduler.setDaemon(true);
+        scheduler.initialize();
+        try (EmbeddedSshServer silentServer = EmbeddedSshServer.builder()
+                .password(TestSessions.USER, TestSessions.PASSWORD)
+                .customize(sshd -> sshd.setSubsystemFactories(List.of(silentSftp)))
+                .start();
+             ClientSession silentSession = client.open(silentServer, TestSessions.USER, TestSessions.PASSWORD)) {
+            silentSession.addChannelListener(new ChannelListener() {
+                @Override
+                public void channelInitialized(Channel channel) {
+                    channel.addCloseFutureListener(future -> closed.complete(null));
+                }
+            });
+            CancelSource cancel = new CancelSource();
+            try (TransferWatch watch = new TransferWatch(scheduler, Clock.systemUTC(), Duration.ofSeconds(120), cancel)) {
+                assertThatThrownBy(() -> GuardedSftpClient.whenOpening(
+                    opening -> watch.interruptWith(() -> GuardedSftpClient.giveUp(opening, watch, Duration.ofMillis(250))),
+                    () -> GuardedSftpClient.guarding(() -> new GuardedSftpClient(silentSession) {
+                        @Override
+                        protected ChannelSubsystem createSftpChannelSubsystem(ClientSession session) {
+                            return new NotedChannel() {
+                                @Override
+                                protected ChannelAsyncOutputStream createAsyncInput(Session s) {
+                                    return new ChannelAsyncOutputStream(this, SshConstants.SSH_MSG_CHANNEL_DATA) {
+                                        @Override
+                                        protected CloseFuture doCloseGracefully() {
+                                            DefaultCloseFuture result = new DefaultCloseFuture(getChannelId(), futureLock);
+                                            eofEntered.countDown();
+                                            Thread.ofVirtual().start(() -> {
+                                                try {
+                                                    if (releaseEof.await(10, TimeUnit.SECONDS)) {
+                                                        result.setClosed();
+                                                    }
+                                                } catch (InterruptedException ex) {
+                                                    Thread.currentThread().interrupt();
+                                                }
+                                            });
+                                            return result;
+                                        }
+                                    };
+                                }
+                            };
+                        }
+
+                        @Override
+                        protected Buffer waitForInitResponse(CompletableFuture<Buffer> reply, Duration initializationTimeout) throws IOException {
+                            cancel.cancel();
+                            try {
+                                assertThat(eofEntered.await(5, TimeUnit.SECONDS)).isTrue();
+                            } catch (InterruptedException ex) {
+                                Thread.currentThread().interrupt();
+                                throw new IOException("interrupted waiting for async EOF close hook", ex);
+                            }
+                            throw new EOFException("simulated init failure while async EOF stays stalled");
+                        }
+                    })
+                )).isInstanceOf(IOException.class);
+
+                closed.get(5, TimeUnit.SECONDS);
+                assertThat(closed).isCompleted();
+            }
+        } finally {
+            releaseEof.countDown();
+            scheduler.shutdown();
+        }
+    }
+
+    private static SubsystemFactory silentSftpSubsystem(CompletableFuture<Void> initStarted) {
+        return new SubsystemFactory() {
+            @Override
+            public String getName() {
+                return "sftp";
+            }
+
+            @Override
+            public Command createSubsystem(ChannelSession channel) {
+                return new Command() {
+                    @Override
+                    public void setInputStream(InputStream in) {
+                    }
+
+                    @Override
+                    public void setOutputStream(OutputStream out) {
+                    }
+
+                    @Override
+                    public void setErrorStream(OutputStream err) {
+                    }
+
+                    @Override
+                    public void setExitCallback(ExitCallback callback) {
+                    }
+
+                    @Override
+                    public void start(ChannelSession sessionChannel, Environment env) {
+                        initStarted.complete(null);
+                    }
+
+                    @Override
+                    public void destroy(ChannelSession sessionChannel) {
+                    }
+                };
+            }
+        };
     }
 
     @Test
