@@ -335,8 +335,14 @@ class SafeFilesystemTest {
             assertThatThrownBy(() -> fs.isSafeRegularFile(bad)).isInstanceOf(IllegalArgumentException.class);
         }
 
-        // applyAclOwnerPermissions builds single owner-only ALLOW entry for files and inheritable entry for directories
-        SafeFilesystem.applyAclOwnerPermissions(null, false);
+        // applyAclOwnerPermissions fails closed when neither POSIX nor ACL views are available,
+        // and builds a single owner-only ALLOW entry for files and inheritable entry for directories
+        assertThatThrownBy(() -> SafeFilesystem.applyAclOwnerPermissions(null, false))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("ACL");
+        assertThatThrownBy(() -> SafeFilesystem.applyAclOwnerPermissions(null, true))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("ACL");
         UserPrincipal owner = () -> "opermand-owner";
         AtomicReference<List<AclEntry>> capturedAcl = new AtomicReference<>();
         AclFileAttributeView stubAcl = new AclFileAttributeView() {

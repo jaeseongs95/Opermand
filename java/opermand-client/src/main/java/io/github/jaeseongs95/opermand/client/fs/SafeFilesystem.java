@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.client.fs;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.Serial;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
@@ -323,7 +324,9 @@ public final class SafeFilesystem {
 
     static void applyAclOwnerPermissions(AclFileAttributeView acl, boolean directory) throws IOException {
         if (acl == null) {
-            return;
+            throw new IOException(
+                "Filesystem supports neither POSIX permissions nor ACLs; refusing to leave owner-only data unprotected"
+            );
         }
         UserPrincipal owner = acl.getOwner();
         AclEntry.Builder builder = AclEntry.newBuilder()
@@ -353,7 +356,9 @@ public final class SafeFilesystem {
                 try (FileChannel ch = FileChannel.open(temp, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING, LinkOption.NOFOLLOW_LINKS)) {
                     ByteBuffer buf = ByteBuffer.wrap(bytes);
                     while (buf.hasRemaining()) {
-                        ch.write(buf);
+                        if (ch.write(buf) <= 0) {
+                            throw new IOException("File channel write made no progress");
+                        }
                     }
                     ch.force(true);
                 }
@@ -373,25 +378,24 @@ public final class SafeFilesystem {
     }
 
     public void atomicMoveWithRetry(Path source, Path target) throws IOException {
-        IOException lastError = null;
-        for (int attempt = 1; attempt <= ATOMIC_MOVE_MAX_ATTEMPTS; attempt++) {
+        for (int attempt = 1; ; attempt++) {
             try {
                 Files.move(source, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                 return;
             } catch (IOException ex) {
-                lastError = ex;
-                if (attempt == ATOMIC_MOVE_MAX_ATTEMPTS) {
-                    break;
+                if (attempt >= ATOMIC_MOVE_MAX_ATTEMPTS) {
+                    throw ex;
                 }
                 try {
-                    new CountDownLatch(1).await(ATOMIC_MOVE_RETRY_BASE_MS * attempt, TimeUnit.MILLISECONDS);
+                    if (new CountDownLatch(1).await(ATOMIC_MOVE_RETRY_BASE_MS * attempt, TimeUnit.MILLISECONDS)) {
+                        throw new IllegalStateException("Unexpected latch release during atomic move retry");
+                    }
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                     throw new IOException("Interrupted during atomic move retry", ie);
                 }
             }
         }
-        throw lastError != null ? lastError : new IOException("Atomic move failed for " + target);
     }
 
     public boolean isSafeRegularFile(Path file) {
@@ -407,6 +411,7 @@ public final class SafeFilesystem {
     /** Thrown when a bounded file read exceeds the configured maximum byte limit. */
     public static final class FileTooLargeException extends IllegalArgumentException {
 
+        @Serial
         private static final long serialVersionUID = 1L;
 
         public FileTooLargeException(Path path, int maxBytes) {
