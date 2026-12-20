@@ -8,7 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
-## [4.5.4] - 2026-12-15
+## [4.5.4] - 2026-12-20
 
 > Detailed EN/KO release notes for `v4.5.4` are available in [docs/releases/v4.5.4.md](docs/releases/v4.5.4.md) ([한국어](docs/releases/v4.5.4.ko.md)).
 
@@ -18,9 +18,11 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Changed
 - **Concurrency, Storage & Lifecycle Reliability**: Separated target post-commit cleanup from database transactions, serialized OAuth signing-key ring updates, added striped JVM + OS file locking and atomic reloads to the attachment keyring, batched large SQL lookup queries, capped retained environment-file backups, ensured Windows services complete asynchronous shutdown reliably, added O(1) bounded inbox compaction in `opermand-client`, and aligned `4.5.4` packaging and bilingual documentation.
+- **Build, Wiring & Runtime Boundaries**: Upgraded to Gradle `9.9.4` and Bouncy Castle `1.87`, added opt-in PostgreSQL 18 Docker verification (`:opermand-store:externalDbmsTest`; product JARs and default `./gradlew check` remain H2-only), adopted explicit Spring bean wiring with stricter UTF-8/startup/shutdown/scheduling bounds, and renamed templated Windows remote scripts to `.ps1.tmpl` with strict UTF-8 decoding and stream/process disposal.
 
 ### Fixed
 - **Admin Console, MCP Card & Operational Edge Cases**: Completed frozen enum contracts and prototype-safe lookups in Admin Console scripts, fixed MCP card job-switch resets and upload progress retention across re-renders, guarded OAuth polling/step-up button states and device revocation handling, improved unknown CLI flag and interrupted child-process cleanup, prevented orphan signing keys on bootstrap races, and refined migration recovery and self-update redirect diagnostics.
+- **SFTP Cancel, Mobile Viewport & Client Fail-Closed Fixes**: Fixed SFTP cancel close-packet ordering and deduplication (at most one close packet, none after stop grace), kept inline card feedback inside the mobile viewport, and made `opermand-client` fail closed when storage lacks POSIX or ACL support.
 
 ## [4.5.3] - 2026-12-14
 

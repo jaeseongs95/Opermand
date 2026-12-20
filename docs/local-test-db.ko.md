@@ -1,5 +1,7 @@
 # 로컬 PostgreSQL 시험 DB
 
+[English](local-test-db.md) | **한국어** · [README](../README.ko.md)
+
 이 문서는 저장소의 Docker Compose 시험 DB(`dev/test-db/compose.yaml`)를 사용해 선택형 PostgreSQL 18 통합 검증(`:opermand-store:externalDbmsTest`)을 실행하고, IntelliJ IDEA Database 도구로 연결하는 방법을 안내합니다.
 
 제품 JAR과 기본 단위 테스트(`./gradlew check`)는 계속 H2 전용이며 PostgreSQL JDBC 드라이버를 포함하지 않습니다.
@@ -14,7 +16,7 @@ docker compose -f dev/test-db/compose.yaml ps
 docker compose -f dev/test-db/compose.yaml down
 ```
 
-컨테이너는 `127.0.0.1:55433` 루프백에만 열리며, 속도 향상을 위해 `tmpfs`와 내구성 끔 옵션을 사용하고, UTC·UTF-8 환경에서 `dev/test-db/`의 공개 시험용 비밀번호 파일로 비밀번호 인증을 유지합니다.
+컨테이너는 `127.0.0.1:55433` 루프백에만 열리며, 속도 향상을 위해 `tmpfs`와 내구성 끔 옵션을 사용하고, UTC·UTF-8 환경에서 `dev/test-db/`의 공개 시험용 비밀번호 파일로 `scram-sha-256` 비밀번호 인증을 강제합니다(컨테이너 내부 `local`, `127.0.0.1/32`, `::1/128` 접속 포함).
 
 ## 외부 DB 검증 실행
 
@@ -30,7 +32,7 @@ Windows PowerShell:
 .\gradlew.bat :opermand-store:externalDbmsTest
 ```
 
-실행할 때마다 격리된 임시 데이터베이스(`opermand_it_<epoch>_<hex>`)를 만들고, 비밀번호 인증 거부·UTC/UTF-8 설정·전체 expand 마이그레이션 멱등 실행·`SqlBuilder` 카탈로그 조회·`JdbcAuditLog`·`JdbcDeviceTokenStore`·SQL `CHECK` 제약을 검증한 뒤 임시 DB를 삭제합니다.
+실행할 때마다 격리된 임시 데이터베이스(`opermand_it_<epoch>_<hex>`)를 만들고, 오비밀번호 인증 거부·UTC/UTF-8 설정·전체 expand 마이그레이션 멱등 실행·마이그레이션 후 append-only 테이블(`audit_record`, `operation_execution_timeline`)에 대한 `opermand_test_app`의 `UPDATE`/`DELETE` 권한 회수·`SqlBuilder` 카탈로그 조회·핵심 JDBC 저장소(`JdbcAuditLog`, `JdbcDeviceTokenStore`, `DesktopLeaseStore`, `StagedRemoveStore`, `JdbcAdminSessionStore`, `JdbcRefusalStreakLog`)·SQL `CHECK` 제약을 검증한 뒤 임시 DB를 삭제합니다.
 
 다른 PostgreSQL 인스턴스를 지정할 때 사용하는 Gradle 속성:
 

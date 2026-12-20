@@ -1,5 +1,7 @@
 # Local PostgreSQL Test Database
 
+**English** | [한국어](local-test-db.ko.md) · [README](../README.md)
+
 This guide explains how to run the opt-in PostgreSQL 18 integration test suite (`:opermand-store:externalDbmsTest`) against the repository's Docker Compose test database (`dev/test-db/compose.yaml`) and inspect it from IntelliJ IDEA.
 
 The product JARs and the default unit-test suite (`./gradlew check`) remain H2-only and do not bundle or depend on the PostgreSQL JDBC driver.
@@ -14,7 +16,7 @@ docker compose -f dev/test-db/compose.yaml ps
 docker compose -f dev/test-db/compose.yaml down
 ```
 
-The container binds strictly to `127.0.0.1:55433`, stores data on `tmpfs` with durability settings turned off for test speed, runs in UTC with UTF-8 encoding, and keeps password authentication enabled using the public test-only password files in `dev/test-db/`.
+The container binds strictly to `127.0.0.1:55433`, stores data on `tmpfs` with durability settings turned off for test speed, runs in UTC with UTF-8 encoding, and enforces `scram-sha-256` password authentication (including container-internal `local`, `127.0.0.1/32`, and `::1/128` connections) using the public test-only password files in `dev/test-db/`.
 
 ## Run the External DBMS Verification
 
@@ -30,7 +32,7 @@ On Windows PowerShell:
 .\gradlew.bat :opermand-store:externalDbmsTest
 ```
 
-Each run creates a fresh isolated database (`opermand_it_<epoch>_<hex>`), verifies password authentication, UTC/UTF-8 configuration, idempotent execution of all expand migrations, `SqlBuilder` catalog queries, `JdbcAuditLog`, `JdbcDeviceTokenStore`, and SQL `CHECK` constraints, then drops the temporary database.
+Each run creates a fresh isolated database (`opermand_it_<epoch>_<hex>`), verifies wrong-password rejection, UTC/UTF-8 configuration, idempotent execution of all expand migrations, post-migration revocation of `UPDATE`/`DELETE` on append-only tables (`audit_record`, `operation_execution_timeline`) from `opermand_test_app`, `SqlBuilder` catalog queries, core JDBC stores (`JdbcAuditLog`, `JdbcDeviceTokenStore`, `DesktopLeaseStore`, `StagedRemoveStore`, `JdbcAdminSessionStore`, `JdbcRefusalStreakLog`), and SQL `CHECK` constraints, then drops the temporary database.
 
 Override defaults when targeting another PostgreSQL instance:
 

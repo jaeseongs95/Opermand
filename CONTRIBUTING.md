@@ -30,6 +30,8 @@ cd java
 ./gradlew --no-daemon :opermand-server:uiPlaywrightTest
 ```
 
+Optional PostgreSQL 18 integration suite (product JARs and `./gradlew check` remain H2-only): see [Local PostgreSQL Test Database](docs/local-test-db.md).
+
 Non-Java packaging and native tooling outside the `java/` SonarQube project root (`packaging/release/*.mjs`, `packaging/windows/*.ps1`, `native/freerdp-input/*.py`) is verified by dedicated syntax, unit, and smoke checks in local development and CI (`Packaging & Install Smoke` and `Release` workflows):
 
 ```bash

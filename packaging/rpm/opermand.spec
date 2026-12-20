@@ -102,10 +102,11 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
-* Tue Dec 15 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.4-1
+* Sun Dec 20 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.4-1
 - Harden shell command-line grammar fail-closed analysis, Windows denylist normalization, OAuth browser origin and cookie scoping, strict JSON integer/array validation, and non-link filesystem chain verification across server, storage, migration, and client components.
 - Isolate post-commit target secret cleanup, serialize OAuth signing-key keyring updates and cross-process attachment keyring locking, ensure asynchronous shutdown completion for Windows services, and prevent bearer credential echoing in client diagnostics.
 - Stabilize Admin Console UI state transitions and frozen enum contracts, add O(1) bounded client completion inbox compaction, and synchronize packaging and bilingual release documentation for 4.5.4.
+- Upgrade to Gradle 9.9.4 and Bouncy Castle 1.87, add opt-in PostgreSQL 18 Docker integration verification, transition server wiring to explicit beans with stricter runtime bounds, make opermand-client fail closed without POSIX/ACL support, keep mobile inline card feedback within viewport, and harden SFTP cancel close-packet handling.
 
 * Mon Dec 14 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.3-1
 - Harden OAuth token parsing, dynamic client registration rate limiting, revocation auditing, and non-link filesystem open guards across server, storage, migration, and client components; align Bouncy Castle provider to 1.86 across all subprojects.

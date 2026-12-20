@@ -30,6 +30,8 @@ cd java
 ./gradlew --no-daemon :opermand-server:uiPlaywrightTest
 ```
 
+선택형 PostgreSQL 18 통합 검증(제품 JAR과 `./gradlew check`는 계속 H2 전용): [로컬 PostgreSQL 시험 DB](docs/local-test-db.ko.md)를 참고하세요.
+
 `java/` SonarQube 프로젝트 루트 외부에 있는 비-Java 패키징·네이티브 도구(`packaging/release/*.mjs`, `packaging/windows/*.ps1`, `native/freerdp-input/*.py`)는 로컬 및 CI(`Packaging & Install Smoke`, `Release` 워크플로)의 전용 구문·단위·스모크 검사로 검증합니다.
 
 ```bash

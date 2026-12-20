@@ -2,3 +2,4 @@ packaging/** text eol=lf
 java/ci/*.sh text eol=lf
 *.sh text eol=lf
 dev/test-db/** text eol=lf
+native/freerdp-input/** text eol=lf
