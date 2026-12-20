@@ -39,13 +39,14 @@ public class DeviceTokenService {
     private final AuditLog auditLog;
     private final Digester digester;
     private final Clock clock;
-    private final SecureRandom random = new SecureRandom();
+    private final SecureRandom random;
 
-    public DeviceTokenService(DeviceTokenStore store, AuditLog auditLog, Digester digester, Clock clock) {
+    public DeviceTokenService(DeviceTokenStore store, AuditLog auditLog, Digester digester, Clock clock, SecureRandom random) {
         this.store = Objects.requireNonNull(store, "store");
         this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
         this.digester = Objects.requireNonNull(digester, "digester");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.random = Objects.requireNonNull(random, "random");
     }
 
     /** Issues a new device token, persists only its SHA-256 digest, and appends {@code DEVICE_TOKEN_ISSUED} in one transaction. */

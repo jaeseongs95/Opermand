@@ -84,6 +84,20 @@ class PrivateStorageProtectionTest {
     }
 
     @Test
+    @DisplayName("propagates unexpected programming exceptions instead of wrapping them as Unprotected")
+    void propagatesUnexpectedRuntimeExceptions(@TempDir Path base) {
+        PrivateStorages buggyStorages = new PrivateStorages(List.of(), _ -> {
+            throw new IllegalStateException("unexpected bug");
+        });
+        PrivateStorageProtection protection = new PrivateStorageProtection(
+            new StorageRoots(base.resolve("artifacts"), base.resolve("outputs")), buggyStorages
+        );
+        org.assertj.core.api.Assertions.assertThatThrownBy(protection::check)
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("unexpected bug");
+    }
+
+    @Test
     @DisplayName("refuses linked data directory (NTFS junction on Windows, symlink on POSIX) with zero directories created inside external target")
     void linkedDataDirectoryIsRejectedWithoutCreatingSubdirectories(@TempDir Path base) throws Exception {
         Path externalTarget = Files.createDirectories(base.resolve("external-target"));

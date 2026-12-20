@@ -10,7 +10,6 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
-import java.util.Enumeration;
 import java.util.List;
 import java.util.Objects;
 
@@ -38,6 +37,7 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService.TokenExchangeR
 import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService.TokenRequest;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
+import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.web.security.LoginThrottle;
 import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.security.SourceAddressKey;
@@ -185,6 +185,7 @@ public final class OAuthTokenController {
         oauthTokenThrottle.recordSuccess(throttleKey);
         return ResponseEntity.ok()
             .cacheControl(CacheControl.noStore())
+            .header(HttpHeaders.PRAGMA, HEADER_NO_CACHE)
             .build();
     }
 
@@ -210,6 +211,7 @@ public final class OAuthTokenController {
         if (result instanceof DcrResult.Registered reg) {
             return ResponseEntity.status(HttpStatus.CREATED)
                 .cacheControl(CacheControl.noStore())
+                .header(HttpHeaders.PRAGMA, HEADER_NO_CACHE)
                 .body(new DcrResponse(
                     reg.clientId(), reg.clientName(), reg.redirectUris(),
                     reg.tokenEndpointAuthMethod(), reg.clientIdIssuedAt()
@@ -341,6 +343,7 @@ public final class OAuthTokenController {
         return ResponseEntity.status(HttpStatus.TOO_MANY_REQUESTS)
             .header(HttpHeaders.RETRY_AFTER, Long.toString(retryAfter))
             .cacheControl(CacheControl.noStore())
+            .header(HttpHeaders.PRAGMA, HEADER_NO_CACHE)
             .body(new OAuthErrorBody(OAuthProtocolError.TEMPORARILY_UNAVAILABLE.wire()));
     }
 
@@ -375,21 +378,15 @@ public final class OAuthTokenController {
     }
 
     private static ClientCreds extractClientCreds(HttpServletRequest request, String formClientId, String formClientSecret) {
-        Enumeration<String> authHeaders = request.getHeaders(HttpHeaders.AUTHORIZATION);
-        String authHeader = null;
-        if (authHeaders != null) {
-            int count = 0;
-            while (authHeaders.hasMoreElements()) {
-                authHeader = authHeaders.nextElement();
-                count++;
-                if (count > 1) {
-                    return null;
-                }
-            }
-        } else {
-            authHeader = request.getHeader(HttpHeaders.AUTHORIZATION);
+        String authHeader = switch (AdminRequestPolicy.readHeaderValue(request, HttpHeaders.AUTHORIZATION)) {
+            case AdminRequestPolicy.HeaderValue.Duplicate ignored -> null;
+            case AdminRequestPolicy.HeaderValue.Absent ignored -> "";
+            case AdminRequestPolicy.HeaderValue.Single(String value) -> value;
+        };
+        if (authHeader == null) {
+            return null;
         }
-        boolean hasBasic = authHeader != null && authHeader.regionMatches(true, 0, "Basic ", 0, 6);
+        boolean hasBasic = authHeader.regionMatches(true, 0, "Basic ", 0, 6);
         boolean hasFormSecret = formClientSecret != null && !formClientSecret.isBlank();
         if (hasBasic && hasFormSecret) {
             return null;
@@ -406,7 +403,10 @@ public final class OAuthTokenController {
     private static ClientCreds parseBasicAuth(String authHeader, String formClientId) {
         try {
             byte[] decoded = Base64.getDecoder().decode(authHeader.substring(6).trim());
-            String pair = new String(decoded, StandardCharsets.UTF_8);
+            String pair = decodeStrictUtf8(decoded);
+            if (pair == null) {
+                return null;
+            }
             int sep = pair.indexOf(':');
             if (sep <= 0) {
                 return null;

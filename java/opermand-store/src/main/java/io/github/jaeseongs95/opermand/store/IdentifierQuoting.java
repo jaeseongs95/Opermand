@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.store;
 
+import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.data.relational.core.mapping.RelationalMappingContext;
 
@@ -8,7 +9,7 @@ import org.springframework.data.relational.core.mapping.RelationalMappingContext
  * The migration scripts name tables and columns without quotes, and every DBMS folds an unquoted name by its own rule (H2 to upper case, PostgreSQL to lower case,
  * MariaDB and MySQL as the file system and the settings say). A generated statement that quotes {@code "operation"} in lower case would not find the table H2 stored
  * as {@code OPERATION}. With the quoting off the generated SQL is folded the same way as the scripts, on every DBMS
- * (https://docs.spring.io/spring-data/relational/reference/jdbc/mapping.html, "Naming Strategy" and the {@code forceQuote} setting of the mapping context;
+ * (<a href="https://docs.spring.io/spring-data/relational/reference/jdbc/mapping.html">Spring Data Relational mapping reference</a>, "Naming Strategy" and the {@code forceQuote} setting of the mapping context;
  * the Javadoc of {@code RelationalMappingContext#setForceQuote}).
  *
  * <p>It is a post processor because Boot builds the mapping context in its own auto-configuration and offers no property for this setting; the setting must be made
@@ -17,7 +18,7 @@ import org.springframework.data.relational.core.mapping.RelationalMappingContext
 class IdentifierQuoting implements BeanPostProcessor {
 
     @Override
-    public Object postProcessBeforeInitialization(Object bean, String beanName) {
+    public Object postProcessBeforeInitialization(@NonNull Object bean, @NonNull String beanName) {
         if (bean instanceof RelationalMappingContext context) {
             context.setForceQuote(false);
         }

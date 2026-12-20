@@ -265,8 +265,10 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
         try {
             while (open.get() && requested.getAndSet(false)) {
                 int steps = 0;
-                while (open.get() && steps++ < MAX_STEPS && step()) {
-                    // each step that made progress asks the store again
+                boolean progressed = true;
+                while (open.get() && steps < MAX_STEPS && progressed) {
+                    steps++;
+                    progressed = step();
                 }
             }
         } catch (RuntimeException e) {

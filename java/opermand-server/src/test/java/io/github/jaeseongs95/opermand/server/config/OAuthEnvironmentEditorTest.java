@@ -484,4 +484,31 @@ class OAuthEnvironmentEditorTest {
           .hasMessageContaining("INVALID_OPERATION_INPUT");
         assertThat(Files.readString(envBadPolicy, StandardCharsets.UTF_8)).isEqualTo("BRIDGE_DISPLAY_NAME=BeforeBadPolicy\n");
     }
+
+    @Test
+    void invalidPreExistingDcrRedirectHostsMapsToBadRequestAdminApiException(@TempDir Path tmp) throws Exception {
+        PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
+        Path envFile = tmp.resolve("invalid-hosts.env");
+        try (FileChannel ch = storages.open(envFile, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ch.write(ByteBuffer.wrap("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS=ok.example, bad host!\n".getBytes(StandardCharsets.UTF_8)));
+        }
+        EnvironmentFileEditor editor = new EnvironmentFileEditor(
+            new EnvironmentFileEditor.StorageLocations(envFile, tmp.resolve("backups-invalid-hosts"), SettingsKeys.loadDefault(), storages),
+            new EnvironmentFileEditor.LifecycleHooks(
+                new StartupFailureGuard(tmp.resolve("pending-invalid-hosts")),
+                reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of()),
+                Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC),
+                new PortalMessages(PortalMessages.defaultMessageSource())
+            )
+        );
+        editor.setOAuthPolicyHolder(new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults()));
+        String rev = editor.get().revision();
+        assertThatThrownBy(() -> editor.save(
+            "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{"
+                + "\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"600\"}}"
+        )).isInstanceOfSatisfying(AdminApiException.class, ex -> {
+            assertThat(ex.code()).isEqualTo("INVALID_OPERATION_INPUT");
+            assertThat(ex.status().value()).isEqualTo(400);
+        });
+    }
 }

@@ -27,7 +27,6 @@ public class JournalStoreConfiguration {
     @Bean
     OperationStorage operationStorage(
         OperationRowRepository operations,
-        OperationEventRowRepository events,
         OperationCommandRowRepository commands,
         OperationSourceRowRepository sources,
         OperationUploadRowRepository uploads,
@@ -43,13 +42,13 @@ public class JournalStoreConfiguration {
         OperationAttachmentPreparer preparer
     ) {
         return new OperationStorage(
-            operations, events, commands, sources, uploads, downloads, decisions,
+            operations, commands, sources, uploads, downloads, decisions,
             results, reconciliations, slots, fences, aggregates, mapper, attachments, preparer
         );
     }
 
     @Bean
-    public JdbcOperationJournal jdbcOperationJournal(
+    JdbcOperationJournal jdbcOperationJournal(
         OperationRowRepository operations,
         OperationEventRowRepository events,
         OperationStorage storage,
@@ -60,7 +59,7 @@ public class JournalStoreConfiguration {
     }
 
     @Bean
-    public JdbcClaimStore jdbcClaimStore(
+    JdbcClaimStore jdbcClaimStore(
         OperationRowRepository operations,
         OperationSlotRowRepository slots,
         OperationStorage storage,
@@ -71,7 +70,7 @@ public class JournalStoreConfiguration {
     }
 
     @Bean
-    public JdbcExecutionTimelineStore jdbcExecutionTimelineStore(
+    JdbcExecutionTimelineStore jdbcExecutionTimelineStore(
         OperationResultRowRepository results,
         OperationExecutionTimelineRowRepository timelines
     ) {
@@ -79,12 +78,12 @@ public class JournalStoreConfiguration {
     }
 
     @Bean
-    public JdbcHistoryQuery jdbcHistoryQuery(OperationRowRepository operations, OperationStorage storage) {
+    JdbcHistoryQuery jdbcHistoryQuery(OperationRowRepository operations, OperationStorage storage) {
         return new JdbcHistoryQuery(operations, storage);
     }
 
     @Bean
-    public JdbcOperationQueueView jdbcOperationQueueView(
+    JdbcOperationQueueView jdbcOperationQueueView(
         OperationRowRepository operations,
         OperationStorage storage,
         Digester digester,
@@ -94,7 +93,7 @@ public class JournalStoreConfiguration {
     }
 
     @Bean
-    public JdbcRestartRecovery jdbcRestartRecovery(OperationRowRepository operations, OperationStorage storage) {
+    JdbcRestartRecovery jdbcRestartRecovery(OperationRowRepository operations, OperationStorage storage) {
         return new JdbcRestartRecovery(operations, storage);
     }
 }

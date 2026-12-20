@@ -278,6 +278,34 @@ class ServerAssemblyHealthAndLifecycleTest {
         assertThat(recovered.get()).isTrue();
     }
 
+    @Test
+    @DisplayName("CoreAssembly rejects non-positive or excessive OAuth prune interval and initial delay bounds")
+    void coreAssemblyValidatesOAuthPruneScheduleBounds() {
+        CoreAssembly assembly = new CoreAssembly();
+        ObjectProvider<org.springframework.scheduling.TaskScheduler> emptyScheduler = new ObjectProvider<>() {
+            @Override public org.springframework.scheduling.TaskScheduler getObject(Object... args) { return null; }
+            @Override public org.springframework.scheduling.TaskScheduler getIfAvailable() { return null; }
+            @Override public org.springframework.scheduling.TaskScheduler getIfUnique() { return null; }
+            @Override public org.springframework.scheduling.TaskScheduler getObject() { return null; }
+        };
+
+        for (String prop : new String[] {"opermand.oauth.prune-interval-ms", "opermand.oauth.prune-initial-delay-ms"}) {
+            for (String invalid : new String[] {"0", "-1", String.valueOf(CoreAssembly.MAX_OAUTH_PRUNE_DELAY_MS + 1L)}) {
+                MockEnvironment env = new MockEnvironment().withProperty(prop, invalid);
+                assertThatThrownBy(() -> assembly.coreSchedulingConfigurer(emptyScheduler, null, null, null, null, env))
+                    .as("%s=%s", prop, invalid)
+                    .isInstanceOf(IllegalArgumentException.class)
+                    .hasMessageContaining(prop);
+            }
+            for (String valid : new String[] {"1", String.valueOf(CoreAssembly.MAX_OAUTH_PRUNE_DELAY_MS)}) {
+                MockEnvironment env = new MockEnvironment().withProperty(prop, valid);
+                assertThat(assembly.coreSchedulingConfigurer(emptyScheduler, null, null, null, null, env))
+                    .as("%s=%s", prop, valid)
+                    .isNotNull();
+            }
+        }
+    }
+
     private static DataSource h2DataSource(String url) {
         return new DataSource() {
             @Override

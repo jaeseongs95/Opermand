@@ -9,6 +9,8 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.http.HttpHeaders;
 
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+
 /**
  * Enforces {@code Origin == BRIDGE_ADMIN_ORIGIN} rules for browser mutations, token login, and Bearer requests carrying an {@code Origin} header,
  * and applies standard admin response headers ({@code Cache-Control: no-store}, {@code X-Content-Type-Options: nosniff}).
@@ -109,11 +111,24 @@ public class AdminRequestPolicy {
         response.setHeader("X-Content-Type-Options", "nosniff");
     }
 
-    /** Reads a header value only when it appears at most once; returns {@code null} when absent or duplicated. */
-    public static String readSingleHeader(HttpServletRequest request, String headerName) {
+    /** Outcome of inspecting all occurrences of a single-valued HTTP header. */
+    public sealed interface HeaderValue permits HeaderValue.Absent, HeaderValue.Single, HeaderValue.Duplicate {
+        record Absent() implements HeaderValue {
+        }
+
+        record Single(String value) implements HeaderValue {
+        }
+
+        record Duplicate() implements HeaderValue {
+        }
+    }
+
+    /** Reads a header value while distinguishing absent, single, and duplicated occurrences. */
+    public static HeaderValue readHeaderValue(HttpServletRequest request, String headerName) {
         Enumeration<String> headers = request.getHeaders(headerName);
         if (headers == null) {
-            return request.getHeader(headerName);
+            String single = request.getHeader(headerName);
+            return single == null ? new HeaderValue.Absent() : new HeaderValue.Single(single);
         }
         String single = null;
         int count = 0;
@@ -121,19 +136,62 @@ public class AdminRequestPolicy {
             single = headers.nextElement();
             count++;
             if (count > 1) {
-                return null;
+                return new HeaderValue.Duplicate();
             }
         }
-        return single;
+        if (count == 0) {
+            return new HeaderValue.Absent();
+        }
+        return single == null ? new HeaderValue.Duplicate() : new HeaderValue.Single(single);
     }
 
-    /** Extracts a single non-empty {@code Authorization: Bearer <token>} value, rejecting duplicate or malformed headers. */
+    /** Reads a header value only when it appears at most once; returns {@code null} when absent or duplicated. */
+    public static String readSingleHeader(HttpServletRequest request, String headerName) {
+        return readHeaderValue(request, headerName) instanceof HeaderValue.Single(String value) ? value : null;
+    }
+
+    /** Returns {@code true} when {@code Content-Encoding} is absent or a single safe blank/{@code identity} value without control or hidden characters. */
+    public static boolean hasAllowedContentEncoding(HttpServletRequest request) {
+        Enumeration<String> encodings = request.getHeaders(HttpHeaders.CONTENT_ENCODING);
+        if (encodings == null) {
+            return isAllowedContentEncoding(request.getHeader(HttpHeaders.CONTENT_ENCODING));
+        }
+        int count = 0;
+        while (encodings.hasMoreElements()) {
+            String contentEncoding = encodings.nextElement();
+            count++;
+            if (count > 1 || contentEncoding == null || !isAllowedContentEncoding(contentEncoding)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isAllowedContentEncoding(String contentEncoding) {
+        if (contentEncoding == null) {
+            return true;
+        }
+        if (Utf8Text.hasInvalidOrHiddenCharacters(contentEncoding)) {
+            return false;
+        }
+        return contentEncoding.isBlank() || "identity".equalsIgnoreCase(contentEncoding.trim());
+    }
+
+    /** Extracts a single non-empty {@code Authorization: Bearer <token>} value, rejecting duplicate, hidden/control, or whitespace-containing tokens. */
     public static String extractBearerToken(HttpServletRequest request) {
         String header = readSingleHeader(request, HttpHeaders.AUTHORIZATION);
-        if (header == null || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
+        if (header == null || Utf8Text.hasInvalidOrHiddenCharacters(header) || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
             return null;
         }
         String token = header.substring(7).trim();
-        return token.isEmpty() ? null : token;
+        if (token.isEmpty()) {
+            return null;
+        }
+        for (int i = 0; i < token.length(); i++) {
+            if (Character.isWhitespace(token.charAt(i))) {
+                return null;
+            }
+        }
+        return token;
     }
 }

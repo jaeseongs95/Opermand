@@ -2,13 +2,19 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import vm from 'node:vm';
+import { initCard } from '../../main/js/card-app.mjs';
 
+const cardAppPath = path.resolve(import.meta.dirname, '../../main/js/card-app.mjs');
 const cardHtmlPath = path.resolve(import.meta.dirname, '../../main/resources/mcp/card.html');
-const html = fs.readFileSync(cardHtmlPath, 'utf8');
+const cardAppSource = fs.readFileSync(cardAppPath, 'utf8').replace(/\r\n/g, '\n');
+const html = fs.readFileSync(cardHtmlPath, 'utf8').replace(/\r\n/g, '\n');
 const match = html.match(/<script>([\s\S]*?)<\/script>/);
 assert.ok(match, 'card.html should contain an inline <script> block');
-const scriptCode = match[1];
+const inlineScript = match[1].trim();
+const expectedMarker = 'export function initCard(';
+assert.ok(cardAppSource.startsWith(expectedMarker), 'card-app.mjs must export initCard');
+const expectedInline = `(() => {\nfunction initCard(${cardAppSource.slice(expectedMarker.length).trimEnd()}\ninitCard(globalThis);\n})();`;
+assert.equal(inlineScript, expectedInline, 'card.html inline <script> must stay byte-for-byte synced with card-app.mjs');
 
 function harness() {
   const listeners = {};
@@ -86,7 +92,7 @@ function harness() {
   };
   const elements = new Map();
   const warnings = [];
-  const context = vm.createContext({
+  const fakeEnv = {
     window: fakeWindow,
     parent: parentWin,
     console: {
@@ -107,7 +113,6 @@ function harness() {
     Uint8Array,
     btoa: globalThis.btoa,
     URL,
-    URLSearchParams,
     TextEncoder,
     setTimeout: () => 1,
     clearTimeout: () => {},
@@ -120,19 +125,15 @@ function harness() {
       clearIntervalCalls += 1;
       intervals.delete(id);
     },
-    Math,
-    Date,
-    Object,
-    Array,
-    Error,
-    Promise,
-    JSON
-  });
-  vm.runInContext(scriptCode, context);
+  };
+  initCard(fakeEnv);
   const onMessage = listeners.message?.[0];
+  const onPageHide = listeners.pagehide?.[0];
   assert.ok(typeof onMessage === 'function', 'window message listener must be registered');
+  assert.ok(typeof onPageHide === 'function', 'window pagehide listener must be registered');
   return {
     onMessage,
+    onPageHide,
     parentWin,
     parentMessages,
     elements,
@@ -649,8 +650,12 @@ test('card.html keeps live progress bar visible and updated across multi-chunk u
 });
 
 test('card.html surfaces poll errors, blocks unsafe download URL schemes, surfaces open-link failures, and defines expired/reduced-motion CSS', async () => {
-  assert.match(html, /\.status\[data-state="expired"\]/);
+  assert.match(html, /\.status\[data-state="expired"]/);
   assert.match(html, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
+  assert.match(html, /--accent-btn-bg:\s*#2563eb/);
+  assert.match(html, /word-break:\s*keep-all/);
+  assert.match(html, /min-height:\s*44px/);
+  assert.doesNotMatch(cardAppSource, /\bnode:vm\b|\beval\s*\(|\bnew\s+Function\b/);
 
   // 1. Poll error logs warning and shows error banner
   const pollH = harness();
@@ -878,4 +883,170 @@ test('card.html ignores partial job tool-result payloads missing an id and prese
   await assert.doesNotReject(() => elements.get('lang-toggle').trigger('click'));
   const buttonsKo = elements.get('controls').queryAll(n => n.tagName === 'BUTTON').map(n => n.textContent);
   assert.deepEqual(buttonsKo, ['승인', '거부']);
+});
+
+test('card.html disables output format select while busy and preserves output buffer until idle', async () => {
+  const { onMessage, parentWin, parentMessages, elements } = harness();
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: { id: 'job-fmt', kind: 'command', state: 'completed', target: 'alpha', result: { structuredContent: { output: { id: 'out-fmt' } } } },
+        _meta: { sshApproval: { outputTicket: 'tk-fmt' } },
+      },
+    },
+  });
+
+  const readBtn = elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Read Output')[0];
+  const readPromise = readBtn.trigger('click');
+  await new Promise(r => setTimeout(r, 10));
+  const outReq = parentMessages.find(m => m.msg?.params?.name === 'ui-read-command-output');
+  assert.ok(outReq);
+
+  const busySelect = elements.get('output-panel').queryAll(n => n.tagName === 'SELECT')[0];
+  assert.equal(busySelect.disabled, true, 'formatSelect must be disabled while busy');
+  busySelect.value = 'json';
+  await busySelect.trigger('change');
+  assert.equal(busySelect.value, 'text', 'formatSelect must ignore changes while busy');
+
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      id: outReq.msg.id,
+      result: { structuredContent: { eof: true, nextOffset: 5 }, _meta: { sshOutput: { text: 'hello' } } },
+    },
+  });
+  await readPromise;
+  await new Promise(r => setTimeout(r, 15));
+  const idleSelect = elements.get('output-panel').queryAll(n => n.tagName === 'SELECT')[0];
+  assert.equal(idleSelect.disabled, false, 'formatSelect must re-enable after RPC finishes');
+  assert.equal(elements.get('output-panel').queryAll(n => n.tagName === 'PRE')[0].textContent, 'hello');
+});
+
+test('card.html preserves upload file input DOM node and selected files across language toggle and resets on transfer switch', async () => {
+  const { onMessage, parentWin, elements } = harness();
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 1024,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/keep.bin', elevate: false, overwrite: true },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-keep-1' } },
+      },
+    },
+  });
+
+  const inputBefore = elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
+  const chosenFile = { name: 'keep.bin', size: 12, async arrayBuffer() { return new ArrayBuffer(12); } };
+  inputBefore.files = [chosenFile];
+
+  await elements.get('lang-toggle').trigger('click');
+  const inputAfterLang = elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
+  assert.equal(inputAfterLang, inputBefore, 'file input DOM node must persist across language toggle');
+  assert.equal(inputAfterLang.files[0], chosenFile, 'selected file must persist across language toggle');
+
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 1024,
+          transfer: { direction: 'upload', target: 'beta', remotePath: '/tmp/other.bin', elevate: false, overwrite: true },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-keep-2' } },
+      },
+    },
+  });
+  const inputAfterSwitch = elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
+  assert.notEqual(inputAfterSwitch, inputBefore, 'switching transfers must create a fresh file input node');
+});
+
+test('card.html surfaces localized error when ui-upload-begin omits transferId or uploadTicket', async () => {
+  const { onMessage, parentWin, parentMessages, elements } = harness();
+  onMessage({
+    source: parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 1024,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/bad-begin.txt', elevate: false, overwrite: true },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-bad-begin' } },
+      },
+    },
+  });
+  const fileInput = elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
+  const uploadBtn = elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File')[0];
+  fileInput.files = [{ name: 'bad.txt', size: 0, async arrayBuffer() { return new ArrayBuffer(0); } }];
+
+  const uploadPromise = uploadBtn.trigger('click');
+  const answered = new Set();
+  const deadline = Date.now() + 5000;
+  while (Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 5));
+    const pendingCall = parentMessages.at(-1)?.msg;
+    if (!pendingCall || pendingCall.method !== 'tools/call' || answered.has(pendingCall.id)) continue;
+    answered.add(pendingCall.id);
+    if (pendingCall.params.name === 'show-file-transfer') {
+      onMessage({ source: parentWin, data: { jsonrpc: '2.0', id: pendingCall.id, result: { structuredContent: { uiEnabled: true }, _meta: { sshApproval: { bootstrapTicket: 'boot-2' } } } } });
+    } else if (pendingCall.params.name === 'ui-upload-begin') {
+      onMessage({ source: parentWin, data: { jsonrpc: '2.0', id: pendingCall.id, result: { structuredContent: {}, _meta: {} } } });
+      break;
+    }
+  }
+  await uploadPromise;
+  const errDeadline = Date.now() + 2000;
+  while (!elements.get('message').className.includes('error') && Date.now() < errDeadline) {
+    await new Promise(r => setTimeout(r, 5));
+  }
+  assert.equal(elements.get('message').hidden, false);
+  assert.match(elements.get('message').className, /error/);
+  assert.equal(elements.get('message').textContent, 'Upload initialization response was incomplete.');
+});
+
+test('card.html clears active poll interval on pagehide and pins non-opaque parent origin', () => {
+  const { onMessage, onPageHide, parentWin, parentMessages, elements, intervals, getClearIntervalCalls } = harness();
+  const initReq = parentMessages.find(m => m.msg?.method === 'ui/initialize');
+  assert.equal(initReq.origin, '*');
+
+  onMessage({
+    source: parentWin,
+    origin: 'https://host.example',
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: { structuredContent: { id: 'job-pin', kind: 'command', state: 'running', target: 'alpha' }, _meta: { sshApproval: {} } },
+    },
+  });
+  assert.equal(intervals.size, 1);
+
+  // Spoofed origin after pinning must be ignored
+  onMessage({
+    source: parentWin,
+    origin: 'https://evil.example',
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: { structuredContent: { probe: 'spoof-origin', uiEnabled: false } },
+    },
+  });
+  assert.equal(elements.get('status').getAttribute('data-state'), 'running');
+
+  onPageHide();
+  assert.equal(intervals.size, 0, 'pagehide must clear active poll timer');
+  assert.ok(getClearIntervalCalls() >= 1);
 });

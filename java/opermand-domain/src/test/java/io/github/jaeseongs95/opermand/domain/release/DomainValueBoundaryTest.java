@@ -108,7 +108,9 @@ class DomainValueBoundaryTest {
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DeviceToken(id, "ok", digest, created, "a".repeat(129), null, null))
             .isInstanceOf(IllegalArgumentException.class);
-        for (String hiddenActor : List.of("own\u202Eer", "own\u200Ber", "own\u3164er", "own\u034Fer", "own\uFFA0er", "own\u0085er")) {
+        String filler3164 = Character.toString(0x3164);
+        String fillerFFA0 = Character.toString(0xFFA0);
+        for (String hiddenActor : List.of("own\u202Eer", "own\u200Ber", "own" + filler3164 + "er", "own\u034Fer", "own" + fillerFFA0 + "er", "own\u0085er")) {
             assertThatThrownBy(() -> new DeviceToken(id, "ok", digest, created, hiddenActor, null, null))
                 .as("createdBy %s", hiddenActor)
                 .isInstanceOf(IllegalArgumentException.class);
@@ -159,18 +161,85 @@ class DomainValueBoundaryTest {
     @Test
     @DisplayName("Utf8Text detects all hidden filler code points and ECMAScript whitespace code points")
     void utf8TextHiddenAndWhitespaceBoundaries() {
-        int[] fillers = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180E, 0x3164, 0xFFA0, 0xFFF0, 0xFFFB, 0x2028, 0x2029};
+        int[] fillers = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180E, 0x2800, 0x3164, 0xFFA0,
+            0xFE00, 0xFE0F, 0xFFF0, 0xFFFB, 0xFFFC, 0x2028, 0x2029, 0xE0000, 0xE0001, 0xE007F, 0xE0100, 0xE01EF};
         for (int cp : fillers) {
             String s = "a" + Character.toString(cp) + "b";
             assertThat(new Utf8Text(s).hasHiddenCharacters()).as("codepoint U+%04X", cp).isTrue();
+            assertThat(Utf8Text.hasInvalidOrHiddenCharacters(s)).as("static codepoint U+%04X", cp).isTrue();
         }
-        // Code point just outside 0xFFF0..0xFFFB (0xFFFC object replacement is not in range, nor 0xFFEF)
-        assertThat(new Utf8Text("a\uFFFCb").hasHiddenCharacters()).isFalse();
+        // Code points just outside the blocked ranges remain allowed.
+        assertThat(new Utf8Text("a" + Character.toString(0xFFEF) + "b").hasHiddenCharacters()).isFalse();
+        assertThat(new Utf8Text("a" + Character.toString(0xFDFF) + "b").hasHiddenCharacters()).isFalse();
+        assertThat(new Utf8Text("a" + Character.toString(0xFE10) + "b").hasHiddenCharacters()).isFalse();
+        assertThat(new Utf8Text("a" + Character.toString(0xE00FF) + "b").hasHiddenCharacters()).isFalse();
+        assertThat(new Utf8Text("a" + Character.toString(0xE01F0) + "b").hasHiddenCharacters()).isFalse();
 
         String ws = "\t\n\u000B\u000C\r\uFEFF\u2028\u2029\u00A0";
         assertThat(new Utf8Text(ws).isBlank()).isTrue();
         assertThat(new Utf8Text(ws + "x" + ws).trimmed().value()).isEqualTo("x");
         assertThat(new Utf8Text("x").hasOuterWhitespace()).isFalse();
+    }
+
+    @Test
+    @DisplayName("All eight domain value types reject Braille blank, variation selectors, U+E0000, and U+FFFC")
+    void allDomainValueTypesRejectNewlyBlockedHiddenCodePoints() {
+        int[] codePoints = {0x2800, 0xFE00, 0xFE0F, 0xE0100, 0xE01EF, 0xE0000, 0xFFFC};
+        DeviceTokenId tokId = new DeviceTokenId("abcdefghijklmnopqrstuv");
+        DeviceTokenSecretDigest digest = new DeviceTokenSecretDigest("a".repeat(64));
+        Instant created = Instant.parse("2026-01-01T00:00:00Z");
+
+        for (int cp : codePoints) {
+            String hidden = Character.toString(cp);
+            String label = String.format("U+%04X", cp);
+
+            // 1. Utf8Text
+            assertThat(new Utf8Text("a" + hidden + "b").hasHiddenCharacters()).as("Utf8Text %s", label).isTrue();
+            assertThat(Utf8Text.hasInvalidOrHiddenCharacters("a" + hidden + "b")).as("Utf8Text.static %s", label).isTrue();
+
+            // 2. TargetDisplayName (middle, leading, whitespace-padded, canonical constructor)
+            assertThatThrownBy(() -> io.github.jaeseongs95.opermand.domain.target.TargetDisplayName.of("Prod" + hidden + "Server"))
+                .as("TargetDisplayName.of mid %s", label).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> io.github.jaeseongs95.opermand.domain.target.TargetDisplayName.of(hidden + "Prod"))
+                .as("TargetDisplayName.of lead %s", label).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> io.github.jaeseongs95.opermand.domain.target.TargetDisplayName.of("  " + hidden + "  "))
+                .as("TargetDisplayName.of padded %s", label).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.target.TargetDisplayName("Prod" + hidden))
+                .as("TargetDisplayName ctor %s", label).isInstanceOf(IllegalArgumentException.class);
+
+            // 3. PosixPythonExecutable
+            assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.target.PosixPythonExecutable("/usr/bin/" + hidden + "/python3"))
+                .as("PosixPythonExecutable %s", label).isInstanceOf(IllegalArgumentException.class);
+
+            // 4. PosixRemotePath
+            assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.path.PosixRemotePath("/tmp/" + hidden + "/file.txt"))
+                .as("PosixRemotePath %s", label).isInstanceOf(IllegalArgumentException.class);
+
+            // 5. WindowsRemotePath
+            assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath("C:\\temp\\" + hidden + "\\file.txt"))
+                .as("WindowsRemotePath %s", label).isInstanceOf(IllegalArgumentException.class);
+
+            // 6. WindowsPolicyName
+            assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.command.WindowsPolicyName("C:\\tools\\" + hidden + "\\app.exe"))
+                .as("WindowsPolicyName %s", label).isInstanceOf(IllegalArgumentException.class);
+            assertThat(io.github.jaeseongs95.opermand.domain.command.WindowsPolicyName.parse("C:\\tools\\" + hidden + "\\app.exe"))
+                .as("WindowsPolicyName.parse %s", label)
+                .isInstanceOf(io.github.jaeseongs95.opermand.domain.command.NormalizedName.Rejected.class);
+
+            // 7. DeviceToken
+            assertThatThrownBy(() -> new DeviceToken(tokId, "lap" + hidden + "top", digest, created, "owner", null, null))
+                .as("DeviceToken.name %s", label).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new DeviceToken(tokId, "laptop", digest, created, "own" + hidden + "er", null, null))
+                .as("DeviceToken.createdBy %s", label).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new DeviceToken(tokId, "laptop", digest, created, "owner", created, "rev" + hidden + "oker"))
+                .as("DeviceToken.revokedBy %s", label).isInstanceOf(IllegalArgumentException.class);
+
+            // 8. CallerContext
+            assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.command.CallerContext("safe" + hidden + "reason"))
+                .as("CallerContext %s", label)
+                .isInstanceOfSatisfying(RequestRefusedException.class,
+                    ex -> assertThat(ex.code()).isEqualTo(RequestErrorCode.INVALID_COMMAND_CONTEXT));
+        }
     }
 
     @Test
@@ -253,19 +322,20 @@ class DomainValueBoundaryTest {
         // Small domain value guards
         assertThatThrownBy(() -> new ConflictKey.Of("")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new ConflictKey.Of("a".repeat(513))).isInstanceOf(IllegalArgumentException.class);
-        for (String badKey : List.of("key\0x", "key\nx", "key\u202Ex", "key\u200Bx", "key\u3164x", "key\u034Fx", "key\uD800x")) {
+        String filler3164 = Character.toString(0x3164);
+        for (String badKey : List.of("key\0x", "key\nx", "key\u202Ex", "key\u200Bx", "key" + filler3164 + "x", "key\u034Fx", "key\uD800x")) {
             assertThatThrownBy(() -> new ConflictKey.Of(badKey)).as("conflict key %s", badKey).isInstanceOf(IllegalArgumentException.class);
         }
         assertThat(Utf8Text.hasInvalidOrHiddenCharacters("plain-visible")).isFalse();
         assertThat(Utf8Text.hasInvalidOrHiddenCharacters("bad\uD800surrogate")).isTrue();
-        assertThat(Utf8Text.hasInvalidOrHiddenCharacters("bad\u3164filler")).isTrue();
+        assertThat(Utf8Text.hasInvalidOrHiddenCharacters("bad" + filler3164 + "filler")).isTrue();
 
         // DeviceToken rejects control-padded names and lone surrogates before trimming while still trimming ASCII spaces
         DeviceTokenId tokId = new DeviceTokenId("abcdefghijklmnopqrstuv");
         DeviceTokenSecretDigest digest = new DeviceTokenSecretDigest("b".repeat(64));
         DeviceToken spaced = new DeviceToken(tokId, " laptop ", digest, now, "owner", null, null);
         assertThat(spaced.name()).isEqualTo("laptop");
-        for (String badName : List.of("\0laptop\n", "\u001Blaptop", "\tlaptop", "laptop\u3164", "laptop\u202E", "laptop\uD800")) {
+        for (String badName : List.of("\0laptop\n", "\u001Blaptop", "\tlaptop", "laptop" + filler3164, "laptop\u202E", "laptop\uD800")) {
             assertThatThrownBy(() -> new DeviceToken(tokId, badName, digest, now, "owner", null, null))
                 .as("device name %s", badName)
                 .isInstanceOf(IllegalArgumentException.class);

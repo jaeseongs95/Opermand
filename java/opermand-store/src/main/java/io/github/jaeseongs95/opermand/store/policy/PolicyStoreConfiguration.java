@@ -15,7 +15,7 @@ public class PolicyStoreConfiguration {
     }
 
     @Bean
-    public JdbcCommandPolicyStore jdbcCommandPolicyStore(
+    JdbcCommandPolicyStore jdbcCommandPolicyStore(
         CommandPolicyRowRepository policies,
         PolicyRuleRowRepository rules,
         PolicyNameRowRepository names,

@@ -39,7 +39,7 @@ class WellKnownSidLookupTest {
     @Tag("fs-acl")
     @DisplayName("TC-D0140-03: well-known Windows SIDs resolve to UserPrincipals on an ACL store and unknown SIDs fail fast without silent fallback or cache pollution")
     void resolvesWellKnownSidsAndFailsFastOnUnknownSid() throws IOException {
-        TestStorage.requireOrSkip("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
+        TestStorage.requireAbility("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
             "the file store of the test folder has no acl view (it is a posix store)");
 
         for (String sid : List.of("S-1-1-0", "S-1-3-4", "S-1-5-18", "S-1-5-32-544")) {
@@ -64,7 +64,7 @@ class WellKnownSidLookupTest {
     @Tag("fs-acl")
     @DisplayName("TC-D0140-03: stderr output from a subprocess never pollutes stdout in resolveWellKnownSid")
     void stderrIsIsolatedFromStdout() throws IOException {
-        TestStorage.requireOrSkip("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
+        TestStorage.requireAbility("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
             "the file store of the test folder has no acl view (it is a posix store)");
         String first = TestStorage.resolveWellKnownSid("S-1-1-0");
         // Must be a single clean line with no error/warning lines mixed in.

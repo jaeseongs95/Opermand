@@ -87,7 +87,7 @@ class AdminRequestHelperTest {
     @DisplayName("requirePrincipal, ownerIdOf, and reverifyPrincipal validate OwnerToken, Device, and OwnerSession principals")
     void principalAndReverificationPaths() {
         InMemoryDeviceStore store = new InMemoryDeviceStore();
-        DeviceTokenService deviceService = new DeviceTokenService(store, event -> { }, digester, clock);
+        DeviceTokenService deviceService = new DeviceTokenService(store, event -> { }, digester, clock, new java.security.SecureRandom());
         BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(clock);
         AdminRequestHelper helper = helperWith(List.of(), id -> new TargetLookup.NotRegistered(id), deviceService, sessionAdapter);
 
@@ -512,7 +512,7 @@ class AdminRequestHelperTest {
     @DisplayName("requireStepUpIfHighRisk allows fresh sessions and low-risk ops but rejects stale browser sessions on high-risk ops")
     void enforcesStepUpWindowOnHighRiskApprovals() {
         InMemoryDeviceStore store = new InMemoryDeviceStore();
-        DeviceTokenService deviceService = new DeviceTokenService(store, e -> { }, digester, clock);
+        DeviceTokenService deviceService = new DeviceTokenService(store, e -> { }, digester, clock, new java.security.SecureRandom());
         BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(clock);
         AdminRequestHelper helper = helperWith(List.of(), id -> new TargetLookup.NotRegistered(id), deviceService, sessionAdapter);
         io.github.jaeseongs95.opermand.domain.classify.VendorCommandClassifier classifier =
@@ -775,7 +775,7 @@ class AdminRequestHelperTest {
     }
 
     private AdminRequestHelper defaultHelper(List<Target> targets, TargetSource source) {
-        return helperWith(targets, source, new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, digester, clock), new BrowserSessionAdapter(clock));
+        return helperWith(targets, source, new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, digester, clock, new java.security.SecureRandom()), new BrowserSessionAdapter(clock));
     }
 
     private AdminRequestHelper helperWith(List<Target> targets, TargetSource source, DeviceTokenService devices, BrowserSessionAdapter sessionAdapter) {

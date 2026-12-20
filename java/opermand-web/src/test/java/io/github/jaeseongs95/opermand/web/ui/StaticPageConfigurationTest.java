@@ -61,12 +61,10 @@ import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProv
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.LoginRefusalRecorder;
 import io.github.jaeseongs95.opermand.web.security.LoginThrottle;
-import io.github.jaeseongs95.opermand.web.security.OidcAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.OwnerSubjectPolicy;
 import io.github.jaeseongs95.opermand.web.security.PreAuthSessionGuard;
 import io.github.jaeseongs95.opermand.web.security.SecurityRefusal;
 import io.github.jaeseongs95.opermand.web.security.SessionProbeController;
-import io.github.jaeseongs95.opermand.web.security.TokenAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
@@ -423,7 +421,8 @@ class StaticPageConfigurationTest {
                 event -> {
                 },
                 digester,
-                clock
+                clock,
+                new java.security.SecureRandom()
             );
         }
     }

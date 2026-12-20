@@ -425,6 +425,25 @@ class FileOutputPayloadStoreTest {
         assertThat(alwaysDeniedCalls).hasValue(5);
     }
 
+    @Test
+    @DisplayName("finish immediately deletes the temporary part file when moving it into place fails")
+    void finishCleansUpPartFileOnMoveFailure(@TempDir Path folder) {
+        StorageRoots roots = new StorageRoots(folder, folder);
+        OutputLimits limits = new OutputLimits(Duration.ofHours(1), 4096, 32768, 1000, 0L);
+        SecureRandom random = new SecureRandom();
+        AttachmentKeyring keyring = new AttachmentKeyring(roots.keyring().resolve(AttachmentKeyring.DEFAULT_FILE_NAME), TestStorage.rules(), random, Clock.systemUTC());
+        OutputFiles failingFiles = new OutputFiles(roots, TestStorage.rules(), (src, dst, opts) -> {
+            throw new IOException("simulated move failure");
+        }, dir -> { });
+        FileOutputPayloadStore payloadStore = new FileOutputPayloadStore(failingFiles, new Sha256Digester(), limits, new ChunkedAeadCodec(keyring, random));
+        OutputId outputId = id("e");
+
+        assertThatThrownBy(() -> payloadStore.finish(outputId, utf8("{}"), utf8("text")))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+        assertThat(Files.exists(failingFiles.path(outputId, OutputFiles.PayloadKind.PART))).isFalse();
+        assertThat(Files.exists(failingFiles.path(outputId, OutputFiles.PayloadKind.OUT))).isFalse();
+    }
+
     private static Path createDirectoryLink(Path link, Path target) throws Exception {
         return io.github.jaeseongs95.opermand.store.TestStorage.createDirectoryLink(link, target);
     }

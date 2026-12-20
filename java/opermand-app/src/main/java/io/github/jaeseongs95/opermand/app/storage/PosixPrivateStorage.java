@@ -20,6 +20,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 
 /**
@@ -51,10 +52,19 @@ public final class PosixPrivateStorage implements PrivateStorage {
         Object uidOf(Path path) throws IOException;
     }
 
+    /** Reads the owner principal name of a path when numeric UID attributes are unavailable. */
+    @FunctionalInterface
+    interface OwnerNameReader {
+
+        String ownerOf(Path path) throws IOException;
+    }
+
     private final PermissionReader reader;
     private final PermissionReader existingFileReader;
     private final UidReader uidReader;
     private final UidReader processUidReader;
+    private final OwnerNameReader ownerNameReader;
+    private final Supplier<String> processOwnerSupplier;
 
     /** The rule of the product: the permissions are what the file store reports. */
     public PosixPrivateStorage() {
@@ -62,7 +72,9 @@ public final class PosixPrivateStorage implements PrivateStorage {
             path -> Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS),
             path -> Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS),
             path -> Files.getAttribute(path, UNIX_UID_ATTR, LinkOption.NOFOLLOW_LINKS),
-            PosixPrivateStorage::readCurrentProcessUid
+            PosixPrivateStorage::readCurrentProcessUid,
+            PosixPrivateStorage::readFileOwnerName,
+            PosixPrivateStorage::readCurrentProcessUser
         );
     }
 
@@ -71,22 +83,33 @@ public final class PosixPrivateStorage implements PrivateStorage {
      * or to exercise POSIX private-key verification cleanly on non-POSIX hosts.
      */
     public PosixPrivateStorage(PermissionReader reader) {
-        this(reader, reader, path -> Files.getAttribute(path, UNIX_UID_ATTR, LinkOption.NOFOLLOW_LINKS), PosixPrivateStorage::readCurrentProcessUid);
+        this(reader, reader, path -> Files.getAttribute(path, UNIX_UID_ATTR, LinkOption.NOFOLLOW_LINKS),
+            PosixPrivateStorage::readCurrentProcessUid, PosixPrivateStorage::readFileOwnerName, PosixPrivateStorage::readCurrentProcessUser);
     }
 
     public PosixPrivateStorage(PermissionReader reader, UidReader uidReader) {
-        this(reader, reader, uidReader, PosixPrivateStorage::readCurrentProcessUid);
+        this(reader, reader, uidReader, PosixPrivateStorage::readCurrentProcessUid,
+            PosixPrivateStorage::readFileOwnerName, PosixPrivateStorage::readCurrentProcessUser);
     }
 
     public PosixPrivateStorage(PermissionReader reader, UidReader uidReader, UidReader processUidReader) {
-        this(reader, reader, uidReader, processUidReader);
+        this(reader, reader, uidReader, processUidReader,
+            PosixPrivateStorage::readFileOwnerName, PosixPrivateStorage::readCurrentProcessUser);
     }
 
-    private PosixPrivateStorage(PermissionReader reader, PermissionReader existingFileReader, UidReader uidReader, UidReader processUidReader) {
+    PosixPrivateStorage(PermissionReader reader, UidReader uidReader, UidReader processUidReader,
+                        OwnerNameReader ownerNameReader, Supplier<String> processOwnerSupplier) {
+        this(reader, reader, uidReader, processUidReader, ownerNameReader, processOwnerSupplier);
+    }
+
+    private PosixPrivateStorage(PermissionReader reader, PermissionReader existingFileReader, UidReader uidReader,
+                                UidReader processUidReader, OwnerNameReader ownerNameReader, Supplier<String> processOwnerSupplier) {
         this.reader = Objects.requireNonNull(reader, "reader");
         this.existingFileReader = Objects.requireNonNull(existingFileReader, "existingFileReader");
         this.uidReader = Objects.requireNonNull(uidReader, "uidReader");
         this.processUidReader = Objects.requireNonNull(processUidReader, "processUidReader");
+        this.ownerNameReader = Objects.requireNonNull(ownerNameReader, "ownerNameReader");
+        this.processOwnerSupplier = Objects.requireNonNull(processOwnerSupplier, "processOwnerSupplier");
     }
 
     @Override
@@ -197,14 +220,27 @@ public final class PosixPrivateStorage implements PrivateStorage {
         return Files.isDirectory(PROC_SELF) ? Files.getAttribute(PROC_SELF, UNIX_UID_ATTR) : null;
     }
 
-    private static void verifyOwnerNameMatchesProcess(Path target, String label) throws IOException {
-        String procUser = ProcessHandle.current().info().user().orElse(null);
-        if (procUser != null && !procUser.isBlank()) {
-            String owner = Files.getOwner(target, LinkOption.NOFOLLOW_LINKS).getName();
-            if (!AclPrivateStorage.principalMatchesProcessUser(owner, procUser)) {
-                throw new UnsafeStorageException(target.toString(),
-                    label + " owner " + owner + " does not match current process user " + procUser);
-            }
+    private static String readFileOwnerName(Path target) throws IOException {
+        return Files.getOwner(target, LinkOption.NOFOLLOW_LINKS).getName();
+    }
+
+    private static String readCurrentProcessUser() {
+        return ProcessHandle.current().info().user().orElse(null);
+    }
+
+    private void verifyOwnerNameMatchesProcess(Path target, String label) throws IOException {
+        String procUser = processOwnerSupplier.get();
+        if (procUser == null || procUser.isBlank()) {
+            throw new UnsafeStorageException(target.toString(),
+                "cannot determine current process user to verify " + label + " ownership");
+        }
+        String owner = ownerNameReader.ownerOf(target);
+        if (owner == null || owner.isBlank()) {
+            throw new UnsafeStorageException(target.toString(), label + " has no owner principal");
+        }
+        if (!AclPrivateStorage.principalMatchesProcessUser(owner, procUser)) {
+            throw new UnsafeStorageException(target.toString(),
+                label + " owner " + owner + " does not match current process user " + procUser);
         }
     }
 

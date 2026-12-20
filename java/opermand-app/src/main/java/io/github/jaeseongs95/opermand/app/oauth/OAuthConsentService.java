@@ -31,6 +31,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthOwnerIdFormat;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * Browser-bound OAuth 2.1 consent &amp; handoff service (Consent Fixation / Open Redirect defense).
@@ -227,7 +228,8 @@ public final class OAuthConsentService {
         if (client == null || client.isRevoked()) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_CLIENT, "Unknown or revoked client");
         }
-        if (!uriPolicy.matchesRegisteredRedirectUri(req.redirectUri(), client.redirectUris(), client.registrationKind())) {
+        if (req.redirectUri() == null || Utf8Text.hasInvalidOrHiddenCharacters(req.redirectUri())
+            || !uriPolicy.matchesRegisteredRedirectUri(req.redirectUri(), client.redirectUris(), client.registrationKind())) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI, "redirect_uri is not registered for client");
         }
         if (client.registrationKind() == OAuthRegistrationKind.DCR

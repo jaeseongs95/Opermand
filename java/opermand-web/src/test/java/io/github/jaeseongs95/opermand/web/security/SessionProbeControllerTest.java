@@ -958,6 +958,50 @@ class SessionProbeControllerTest {
         assertDualHostCookieDeletion(revokeCurrRes.getHeaders("Set-Cookie"));
     }
 
+    @Test
+    @DisplayName("POST /api/session/reauth, /policy, and /revoke reject duplicate, blank+compressed, and hidden/control Content-Encoding variants with 415")
+    void postEndpointsRejectAmbiguousOrHiddenContentEncodingVariants() throws Exception {
+        BrowserSessionAdapter adapter = new BrowserSessionAdapter(Clock.fixed(BASE_TIME, ZoneOffset.UTC));
+        SessionProbeController controller = new SessionProbeController(settings(AdminAuthMode.TOKEN), adapter);
+        MockHttpSession session = new MockHttpSession();
+        adapter.markAuthenticated(session, BASE_TIME);
+
+        List<List<String>> badVariants = List.of(
+            List.of("identity", "gzip"),
+            List.of("identity", "identity"),
+            List.of("", "gzip"),
+            List.of("\tidentity"),
+            List.of("identity\u0000"),
+            List.of("identity\r\n"),
+            List.of("identity\u200B"),
+            List.of("\u202Eidentity")
+        );
+
+        for (List<String> encodings : badVariants) {
+            MockHttpServletRequest reauthReq = new MockHttpServletRequest("POST", "/api/session/reauth");
+            reauthReq.setSession(session);
+            reauthReq.setContentType("application/json");
+            reauthReq.setContent(("{\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
+            encodings.forEach(v -> reauthReq.addHeader("Content-Encoding", v));
+            assertProblem(controller.reauth(reauthReq, ownerAuth()), HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+
+            MockHttpServletRequest policyReq = new MockHttpServletRequest("POST", "/api/session/policy");
+            policyReq.setSession(session);
+            policyReq.setContentType("application/json");
+            policyReq.setContent("{\"ttlMinutes\":120}".getBytes(StandardCharsets.UTF_8));
+            encodings.forEach(v -> policyReq.addHeader("Content-Encoding", v));
+            assertProblem(controller.updatePolicy(policyReq, ownerAuth()), HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+
+            MockHttpServletRequest revokeReq = new MockHttpServletRequest("POST", "/api/session/revoke");
+            revokeReq.setSession(session);
+            revokeReq.setContentType("application/json");
+            revokeReq.setContent("{\"familyId\":\"00000000-0000-0000-0000-000000000001\"}".getBytes(StandardCharsets.UTF_8));
+            encodings.forEach(v -> revokeReq.addHeader("Content-Encoding", v));
+            assertProblem(controller.revokeSession(revokeReq, new MockHttpServletResponse(), ownerAuth()),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+        }
+    }
+
     private static void assertDualHostCookieDeletion(List<String> setCookieHeaders) {
         assertThat(setCookieHeaders).hasSize(2);
         assertThat(setCookieHeaders)

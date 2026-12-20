@@ -4,6 +4,7 @@ import java.time.Clock;
 
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
@@ -18,7 +19,7 @@ public class AuditStoreConfiguration {
     }
 
     @Bean
-    public JdbcRefusalStreakLog jdbcRefusalStreakLog(JdbcClient jdbc, UtcTimestamps timestamps) {
-        return new JdbcRefusalStreakLog(jdbc, timestamps);
+    public JdbcRefusalStreakLog jdbcRefusalStreakLog(JdbcClient jdbc, JdbcOperations jdbcOperations, UtcTimestamps timestamps) {
+        return new JdbcRefusalStreakLog(jdbc, jdbcOperations, timestamps);
     }
 }

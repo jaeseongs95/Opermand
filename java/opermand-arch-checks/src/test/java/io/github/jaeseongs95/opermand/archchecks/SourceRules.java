@@ -38,10 +38,11 @@ final class SourceRules {
         "src/test/java",
         "src/testFixtures/java",
         "src/uiPlaywright/java",
-        "src/realOpenSsh/java"
+        "src/realOpenSsh/java",
+        "src/externalDbmsTest/java"
     );
     private static final Pattern SWALLOWED_CATCH = Pattern.compile(
-        "\\bcatch\\s*+\\([^)]*+\\)\\s*+\\{\\s*+(?:(?://[^\\r\\n]*+|/\\*[^*]*+(?:\\*(?!/)[^*]*+)*+\\*/)\\s*+)*+\\}"
+        "\\bcatch\\s*+\\([^)]*+\\)\\s*+\\{\\s*+(?:(?://[^\\r\\n]*+|/\\*[^*]*+(?:\\*(?!/)[^*]*+)*+\\*/)\\s*+)*+}"
     );
 
     private final ModuleTable table;
@@ -73,13 +74,13 @@ final class SourceRules {
                 String text = Files.readString(file);
                 // The system property key is a string literal. A value named "os" whose enum name() is read (os.name()) is no operating system judgement.
                 if (OS_SNIFFING_PATTERN.matcher(text).find()) {
-                    violations.add(new Violation("A-OS", file, "uses OS name/platform sniffing instead of capability detection (Principles 1.1)"));
+                    violations.add(new Violation(RuleIds.OS, file, "uses OS name/platform sniffing instead of capability detection (Principles 1.1)"));
                 }
                 if (mainTree && LOMBOK_PATTERN.matcher(text).find()) {
-                    violations.add(new Violation("A-LOMBOK", file, "refers to lombok (Principles 8.2)"));
+                    violations.add(new Violation(RuleIds.LOMBOK, file, "refers to lombok (Principles 8.2)"));
                 }
                 if (mainTree && SWALLOWED_CATCH.matcher(text).find()) {
-                    violations.add(new Violation("A-SWALLOWED-CATCH", file, "has an empty catch block (Principles 6)"));
+                    violations.add(new Violation(RuleIds.SWALLOWED_CATCH, file, "has an empty catch block (Principles 6)"));
                 }
             }
         } catch (IOException e) {
@@ -100,14 +101,14 @@ final class SourceRules {
         }
         List<Violation> violations = new ArrayList<>();
         if (OS_SNIFFING_PATTERN.matcher(text).find()) {
-            violations.add(new Violation("A-OS", buildFile, "uses OS name/platform sniffing instead of capability detection (Principles 1.1)"));
+            violations.add(new Violation(RuleIds.OS, buildFile, "uses OS name/platform sniffing instead of capability detection (Principles 1.1)"));
         }
         if (text.toLowerCase(Locale.ROOT).contains("lombok")) {
-            violations.add(new Violation("A-LOMBOK", buildFile, "mentions lombok (Principles 8.2)"));
+            violations.add(new Violation(RuleIds.LOMBOK, buildFile, "mentions lombok (Principles 8.2)"));
         }
         for (String flag : Set.of("add-opens", "enable-preview")) {
             if (text.contains(flag)) {
-                violations.add(new Violation("A-REFLECT", buildFile, "uses " + flag + " (Principles 8.1, 8.2)"));
+                violations.add(new Violation(RuleIds.REFLECT, buildFile, "uses " + flag + " (Principles 8.1, 8.2)"));
             }
         }
         if (module != null && table.mayUse().containsKey(module)) {
@@ -115,7 +116,7 @@ final class SourceRules {
             while (matcher.find()) {
                 String used = matcher.group(1);
                 if (!table.mayUse().get(module).contains(used)) {
-                    violations.add(new Violation("A-DIR", buildFile, "opermand-" + module + " depends on opermand-" + used + " (Principles 3.2)"));
+                    violations.add(new Violation(RuleIds.DIR, buildFile, "opermand-" + module + " depends on opermand-" + used + " (Principles 3.2)"));
                 }
             }
         }

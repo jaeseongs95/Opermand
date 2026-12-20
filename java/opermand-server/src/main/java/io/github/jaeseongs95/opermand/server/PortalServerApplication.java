@@ -5,6 +5,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -20,6 +21,7 @@ import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.SimpleCommandLinePropertySource;
 import org.springframework.core.env.StandardEnvironment;
+import org.springframework.core.task.SimpleAsyncTaskExecutor;
 
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.server.config.SecretEnvFileLoader;
@@ -38,6 +40,7 @@ public final class PortalServerApplication {
 
     private static final Logger LOG = LoggerFactory.getLogger(PortalServerApplication.class);
     static final String WINDOWS_SERVICE_FLAG = "--opermand.windows-service=true";
+    public static final long SHUTDOWN_PHASE_SECONDS = 30L;
 
     private static final String MCP_EXCLUDES = String.join(",",
         "org.springframework.boot.security.oauth2.client.autoconfigure.OAuth2ClientAutoConfiguration",
@@ -208,7 +211,7 @@ public final class PortalServerApplication {
             Map<String, Object> mcpProps = new LinkedHashMap<>();
             mcpProps.put("spring.main.banner-mode", "off");
             mcpProps.put("server.shutdown", "graceful");
-            mcpProps.put("spring.lifecycle.timeout-per-shutdown-phase", "30s");
+            mcpProps.put("spring.lifecycle.timeout-per-shutdown-phase", SHUTDOWN_PHASE_SECONDS + "s");
             mcpProps.put("spring.ai.mcp.server.enabled", "true");
             mcpProps.put("spring.ai.mcp.server.protocol", "STREAMABLE");
             mcpProps.put("spring.ai.mcp.server.version", resolveVersion());
@@ -236,7 +239,7 @@ public final class PortalServerApplication {
             Map<String, Object> adminProps = new LinkedHashMap<>();
             adminProps.put("spring.main.banner-mode", "off");
             adminProps.put("server.shutdown", "graceful");
-            adminProps.put("spring.lifecycle.timeout-per-shutdown-phase", "30s");
+            adminProps.put("spring.lifecycle.timeout-per-shutdown-phase", SHUTDOWN_PHASE_SECONDS + "s");
             adminProps.put("spring.ai.mcp.server.enabled", "false");
             adminProps.put("spring.autoconfigure.exclude", ADMIN_EXCLUDES);
             if (adminOverrides != null) {
@@ -284,16 +287,22 @@ public final class PortalServerApplication {
     }
 
     static void closeQuietly(ConfigurableApplicationContext ctx, Throwable primaryFailure) {
+        Throwable failure = closeQuietlyReturningFailure(ctx);
+        if (failure != null && primaryFailure != null) {
+            primaryFailure.addSuppressed(failure);
+        }
+    }
+
+    private static Throwable closeQuietlyReturningFailure(ConfigurableApplicationContext ctx) {
         if (ctx == null || !ctx.isActive()) {
-            return;
+            return null;
         }
         try {
             ctx.close();
+            return null;
         } catch (RuntimeException | Error ex) {
-            if (primaryFailure != null) {
-                primaryFailure.addSuppressed(ex);
-            }
             LOG.warn("Failed closing application context during startup failure cleanup", ex);
+            return ex;
         }
     }
 
@@ -303,8 +312,24 @@ public final class PortalServerApplication {
         ConfigurableApplicationContext parent,
         Throwable primaryFailure
     ) {
-        closeQuietly(admin, primaryFailure);
-        closeQuietly(mcp, primaryFailure);
+        if (admin != null && admin.isActive() && mcp != null && mcp.isActive()) {
+            SimpleAsyncTaskExecutor shutdownExecutor = new SimpleAsyncTaskExecutor("portal-shutdown-");
+            shutdownExecutor.setVirtualThreads(true);
+            CompletableFuture<Throwable> closeAdmin = CompletableFuture.supplyAsync(() -> closeQuietlyReturningFailure(admin), shutdownExecutor);
+            CompletableFuture<Throwable> closeMcp = CompletableFuture.supplyAsync(() -> closeQuietlyReturningFailure(mcp), shutdownExecutor);
+            CompletableFuture.allOf(closeAdmin, closeMcp).join();
+            Throwable adminFailure = closeAdmin.join();
+            if (adminFailure != null && primaryFailure != null) {
+                primaryFailure.addSuppressed(adminFailure);
+            }
+            Throwable mcpFailure = closeMcp.join();
+            if (mcpFailure != null && primaryFailure != null) {
+                primaryFailure.addSuppressed(mcpFailure);
+            }
+        } else {
+            closeQuietly(admin, primaryFailure);
+            closeQuietly(mcp, primaryFailure);
+        }
         closeQuietly(parent, primaryFailure);
     }
 

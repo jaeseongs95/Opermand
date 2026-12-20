@@ -61,10 +61,10 @@ public final class ImportRunner implements ApplicationRunner {
 
     @Override
     public void run(ApplicationArguments arguments) {
-        runWithWalker(arguments, Files::walkFileTree);
+        runWithWalker(Files::walkFileTree);
     }
 
-    void runWithWalker(ApplicationArguments arguments, AttachmentWalker walker) {
+    void runWithWalker(AttachmentWalker walker) {
         MigrationReport report = input.report();
         Set<Path> attachmentsBefore;
         try {
@@ -80,7 +80,7 @@ public final class ImportRunner implements ApplicationRunner {
                 return;
             }
             Tally tally = new Tally();
-            new TransactionTemplate(transactions).executeWithoutResult(status -> {
+            new TransactionTemplate(transactions).executeWithoutResult(_ -> {
                 writeAll(alreadyMoved, tally);
                 requireSourcesUnchanged();
             });
@@ -95,8 +95,7 @@ public final class ImportRunner implements ApplicationRunner {
         Set<String> seen = new HashSet<>();
         for (LegacySource source : input.sources()) {
             source.forEachRow(row -> {
-                if (input.translator().translate(row) instanceof Translation.Import moved) {
-                    ImportPlan plan = moved.plan();
+                if (input.translator().translate(row) instanceof Translation.Import(ImportPlan plan)) {
                     if (seen.add(plan.id().value()) && !alreadyMoved.contains(plan.id().value())) {
                         writer.write(plan);
                         tally.add(plan);
@@ -123,7 +122,7 @@ public final class ImportRunner implements ApplicationRunner {
             io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.defaultVault().requireDirectoryNonLink(safeAttachments);
             walker.walk(safeAttachments, new SimpleFileVisitor<>() {
                 @Override
-                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) throws IOException {
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
                     if (attrs.isSymbolicLink() || attrs.isOther()) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
@@ -171,6 +170,12 @@ public final class ImportRunner implements ApplicationRunner {
                     if (attrs.isRegularFile() && !attrs.isSymbolicLink() && !attrs.isOther() && !before.contains(candidate)) {
                         Files.deleteIfExists(candidate);
                     }
+                    return FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                    LOG.warn("Best-effort rollback attachment cleanup skipped unreadable path {}", file, exc);
                     return FileVisitResult.CONTINUE;
                 }
             });

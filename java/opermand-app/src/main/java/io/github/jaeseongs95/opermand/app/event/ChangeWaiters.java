@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.transaction.event.TransactionPhase;
@@ -84,15 +85,23 @@ public class ChangeWaiters {
                 throw new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_CAPACITY);
             }
             for (OperationId id : waiter.afterVersions.keySet()) {
-                byOperation.computeIfAbsent(id, key -> new LinkedHashSet<>()).add(waiter);
+                byOperation.computeIfAbsent(id, ignored -> new LinkedHashSet<>()).add(waiter);
             }
             waiting++;
         }
-        result.whenComplete((value, failure) -> forget(waiter));
+        // Clear the waiter/result reference once settled so a reused CancelToken cannot retain completed waits.
+        AtomicReference<Runnable> onCancel = new AtomicReference<>(
+            () -> result.completeExceptionally(new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED))
+        );
+        result.whenComplete((ignoredValue, ignoredFailure) -> {
+            onCancel.set(null);
+            forget(waiter);
+        });
         ScheduledFuture<?> scheduled;
         try {
             scheduled = scheduler.schedule(() -> result.complete(new WaitResult.TimedOut()), clock.instant().plus(timeout));
         } catch (RuntimeException ex) {
+            onCancel.set(null);
             forget(waiter);
             throw ex;
         }
@@ -101,10 +110,15 @@ public class ChangeWaiters {
             waiter.timer = scheduled;
             cancelNow = !waiter.active;
         }
-        if (cancelNow && scheduled != null) {
+        if (cancelNow) {
             scheduled.cancel(false);
         }
-        cancel.whenRequested().thenRun(() -> result.completeExceptionally(new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED)));
+        cancel.whenRequested().thenRun(() -> {
+            Runnable action = onCancel.getAndSet(null);
+            if (action != null) {
+                action.run();
+            }
+        });
         return result;
     }
 

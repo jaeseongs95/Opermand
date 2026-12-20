@@ -44,7 +44,7 @@ class AclPrivateStorageTest {
 
     @BeforeEach
     void onlyWhereTheFileStoreHasAnAcl() throws IOException {
-        TestStorage.requireOrSkip("acl", rule.supports(Files.getFileStore(directory)),
+        TestStorage.requireAbility("acl", rule.supports(Files.getFileStore(directory)),
             "the file store of the test folder has no acl view (it is a posix store); a run on a machine with ACLs states -Pportal.test.require=acl and fails instead of skipping");
     }
 

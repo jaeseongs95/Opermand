@@ -197,7 +197,7 @@ class SecurityChainsCoverageTest {
             ORIGIN, "", "", null, "", null, "", "", false
         );
         InMemoryDeviceStore store = new InMemoryDeviceStore();
-        DeviceTokenService devices = new DeviceTokenService(store, e -> { }, new Sha256Digester(), clock);
+        DeviceTokenService devices = new DeviceTokenService(store, e -> { }, new Sha256Digester(), clock, new java.security.SecureRandom());
         LoginRefusalRecorder recorder = new LoginRefusalRecorder(new NoopStreakLog(), clock);
         BearerTokenAuthenticationProvider provider = new BearerTokenAuthenticationProvider(settings, devices, recorder);
 
@@ -634,7 +634,7 @@ class SecurityChainsCoverageTest {
 
         @Bean
         DeviceTokenService deviceTokenService(DeviceTokenStore store, Digester digester, Clock testClock) {
-            return new DeviceTokenService(store, e -> { }, digester, testClock);
+            return new DeviceTokenService(store, e -> { }, digester, testClock, new java.security.SecureRandom());
         }
 
         @Bean

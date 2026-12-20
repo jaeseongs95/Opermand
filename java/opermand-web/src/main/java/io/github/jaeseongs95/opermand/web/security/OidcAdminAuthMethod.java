@@ -362,7 +362,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
             response.setStatus(HttpServletResponse.SC_FORBIDDEN);
             response.setContentType(MediaType.TEXT_HTML_VALUE);
             response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.setHeader("Content-Security-Policy", "default-src 'none'");
+            response.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
             response.setContentLength(body.length);
             response.getOutputStream().write(body);
             return;

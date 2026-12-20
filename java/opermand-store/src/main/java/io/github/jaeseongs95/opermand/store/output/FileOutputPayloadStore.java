@@ -106,12 +106,26 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
         spans.put(OutputFormat.JSON, span(0L, json));
         spans.put(OutputFormat.TEXT, span(json.length, text));
         Path part = files.path(id, PayloadKind.PART);
-        try (FileChannel channel = files.openFreshReadWrite(part)) {
-            codec.writeAll(channel, ChunkedAeadCodec.Scope.OUTPUT_OUT, id.value(), json, text);
-        } catch (CorruptedEncryptedPayloadException | IOException e) {
-            throw new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED, e);
+        boolean partOpened = false;
+        boolean moved = false;
+        Throwable primary = null;
+        try {
+            try (FileChannel channel = files.openFreshReadWrite(part)) {
+                partOpened = true;
+                codec.writeAll(channel, ChunkedAeadCodec.Scope.OUTPUT_OUT, id.value(), json, text);
+            } catch (CorruptedEncryptedPayloadException | IOException e) {
+                throw new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED, e);
+            }
+            files.moveIntoPlace(part, out);
+            moved = true;
+        } catch (RuntimeException | Error ex) {
+            primary = ex;
+            throw ex;
+        } finally {
+            if (partOpened && !moved) {
+                cleanupPart(id, part, primary);
+            }
         }
-        files.moveIntoPlace(part, out);
         removeSpool(id);
         return new OutputFormats(spans);
     }
@@ -266,6 +280,16 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
         }
     }
 
+    private void cleanupPart(OutputId id, Path part, Throwable primary) {
+        try {
+            files.delete(part);
+        } catch (RuntimeException cleanupEx) {
+            if (primary != null) {
+                primary.addSuppressed(cleanupEx);
+            }
+            LOG.warn("The temporary part file of output {} could not be removed", id.value(), cleanupEx);
+        }
+    }
     private RequestRefusedException damaged(OutputId id, OutputFormat format, String reason) {
         LOG.warn("The {} rendering of the output {} failed verification: {}", format, id.value(), reason);
         return new RequestRefusedException(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);

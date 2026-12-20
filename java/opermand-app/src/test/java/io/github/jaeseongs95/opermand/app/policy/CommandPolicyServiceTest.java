@@ -17,6 +17,7 @@ import io.github.jaeseongs95.opermand.domain.command.CommandPolicyDocument;
 import io.github.jaeseongs95.opermand.domain.command.PolicySnapshot;
 import io.github.jaeseongs95.opermand.domain.command.SourceContract;
 import io.github.jaeseongs95.opermand.domain.command.TargetRule;
+import io.github.jaeseongs95.opermand.domain.command.WindowsPolicyName;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
@@ -99,6 +100,78 @@ class CommandPolicyServiceTest {
         PolicySnapshot replaced = new PolicySnapshot(2L, doc);
         when(store.replace(doc, 1L)).thenReturn(replaced);
         assertThat(service.set(doc, 1L, review.reviewToken(), true)).isSameAs(replaced);
+    }
+
+    @Test
+    @DisplayName("review token encodes command list boundaries injectively for both allowed and denied Windows command names")
+    void reviewTokenRejectsCommaBoundaryCollision() {
+        TargetRule singleEntryWithComma = windowsRule(
+            "t-win",
+            new CommandNames(List.of(new WindowsPolicyName("C:\\dir\\safe.exe,powershell.exe"))),
+            CommandNames.none()
+        );
+        TargetRule splitEntries = windowsRule(
+            "t-win",
+            new CommandNames(List.of(
+                new WindowsPolicyName("C:\\dir\\safe.exe"),
+                new WindowsPolicyName("powershell.exe")
+            )),
+            CommandNames.none()
+        );
+        CommandPolicyDocument docSingle = new CommandPolicyDocument(List.of(singleEntryWithComma));
+        CommandPolicyDocument docSplit = new CommandPolicyDocument(List.of(splitEntries));
+        when(store.current()).thenReturn(new PolicySnapshot(1L, CommandPolicyDocument.empty()));
+
+        PolicyReview reviewSingle = service.review(docSingle, 1L);
+        PolicyReview reviewSplit = service.review(docSplit, 1L);
+        assertThat(reviewSingle.reviewToken()).isNotEqualTo(reviewSplit.reviewToken());
+
+        assertThatThrownBy(() -> service.set(docSplit, 1L, reviewSingle.reviewToken(), true))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.POLICY_REVISION_CONFLICT);
+        assertThatThrownBy(() -> service.set(docSingle, 1L, reviewSplit.reviewToken(), true))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.POLICY_REVISION_CONFLICT);
+
+        TargetRule deniedSingle = windowsRule(
+            "t-win",
+            CommandNames.none(),
+            new CommandNames(List.of(new WindowsPolicyName("C:\\dir\\safe.exe,powershell.exe")))
+        );
+        TargetRule deniedSplit = windowsRule(
+            "t-win",
+            CommandNames.none(),
+            new CommandNames(List.of(
+                new WindowsPolicyName("C:\\dir\\safe.exe"),
+                new WindowsPolicyName("powershell.exe")
+            ))
+        );
+        CommandPolicyDocument docDeniedSingle = new CommandPolicyDocument(List.of(deniedSingle));
+        CommandPolicyDocument docDeniedSplit = new CommandPolicyDocument(List.of(deniedSplit));
+        PolicyReview reviewDeniedSingle = service.review(docDeniedSingle, 1L);
+        PolicyReview reviewDeniedSplit = service.review(docDeniedSplit, 1L);
+        assertThat(reviewDeniedSingle.reviewToken()).isNotEqualTo(reviewDeniedSplit.reviewToken());
+        assertThatThrownBy(() -> service.set(docDeniedSplit, 1L, reviewDeniedSingle.reviewToken(), true))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(RequestErrorCode.POLICY_REVISION_CONFLICT);
+    }
+
+    private static TargetRule windowsRule(String id, CommandNames commands, CommandNames denied) {
+        return new TargetRule(
+            new TargetId(id),
+            new TargetConnection(DIGESTER.digestUtf8("conn-" + id)),
+            new ProfileAlias("rw"),
+            TargetOs.WINDOWS,
+            commands,
+            denied,
+            Toggle.OFF,
+            Toggle.OFF,
+            Toggle.OFF,
+            Toggle.OFF,
+            SourceContract.NONE);
     }
 
     private static TargetRule rule(String id, Toggle uploads) {

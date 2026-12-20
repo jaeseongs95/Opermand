@@ -189,14 +189,91 @@ class PrivateStoragesPolicyTest {
         );
         assertThatCode(() -> nullProcUidPosix.verifyOwnerOnly(key)).doesNotThrowAnyException();
 
-        assertThat(AclPrivateStorage.principalMatchesProcessUser("DOMAIN\\alice", "alice")).isTrue();
-        assertThat(AclPrivateStorage.principalMatchesProcessUser("alice", "DOMAIN\\alice")).isTrue();
+        PosixPrivateStorage posixMissingProcUser = new PosixPrivateStorage(
+            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            p -> 1000,
+            p -> null,
+            p -> "alice",
+            () -> null
+        );
+        assertThatThrownBy(() -> posixMissingProcUser.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("cannot determine current process user");
+
+        PosixPrivateStorage posixBlankProcUser = new PosixPrivateStorage(
+            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            p -> 1000,
+            p -> null,
+            p -> "alice",
+            () -> "   "
+        );
+        assertThatThrownBy(() -> posixBlankProcUser.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("cannot determine current process user");
+
+        PosixPrivateStorage posixMissingOwner = new PosixPrivateStorage(
+            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            p -> 1000,
+            p -> null,
+            p -> null,
+            () -> "alice"
+        );
+        assertThatThrownBy(() -> posixMissingOwner.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("no owner principal");
+
+        PosixPrivateStorage posixCrossDomainOwner = new PosixPrivateStorage(
+            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            p -> 1000,
+            p -> null,
+            p -> "EVIL\\alice",
+            () -> "alice"
+        );
+        assertThatThrownBy(() -> posixCrossDomainOwner.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("does not match current process user");
+
+        PosixPrivateStorage posixExactDomainOwner = new PosixPrivateStorage(
+            p -> Set.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            p -> 1000,
+            p -> null,
+            p -> "DOMAIN\\alice",
+            () -> "domain\\alice"
+        );
+        assertThatCode(() -> posixExactDomainOwner.verifyOwnerOnly(key)).doesNotThrowAnyException();
+
+        assertThat(AclPrivateStorage.principalMatchesProcessUser("DOMAIN\\alice", "domain\\alice")).isTrue();
+        assertThat(AclPrivateStorage.principalMatchesProcessUser("EVIL\\alice", "alice")).isFalse();
+        assertThat(AclPrivateStorage.principalMatchesProcessUser("alice", "EVIL\\alice")).isFalse();
         assertThat(AclPrivateStorage.principalMatchesProcessUser("DOMAIN\\alice", "OTHER\\alice")).isFalse();
+        assertThat(AclPrivateStorage.principalMatchesProcessUser(null, "alice")).isFalse();
+        assertThat(AclPrivateStorage.principalMatchesProcessUser("alice", null)).isFalse();
+        assertThat(AclPrivateStorage.principalMatchesProcessUser("   ", "   ")).isFalse();
+
+        AclPrivateStorage nullProcOwnerAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
+            AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
+                .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())), () -> null);
+        assertThatThrownBy(() -> nullProcOwnerAcl.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("cannot determine current process user");
+        assertThatThrownBy(() -> nullProcOwnerAcl.verifyOwnerOnlyDirectory(dir))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("cannot determine current process user");
 
         AclPrivateStorage blankProcOwnerAcl = new AclPrivateStorage(p -> fakeAclView(owner, List.of(
             AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(owner)
-                .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())), () -> "");
-        assertThatCode(() -> blankProcOwnerAcl.verifyOwnerOnly(key)).doesNotThrowAnyException();
+                .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())), () -> "   ");
+        assertThatThrownBy(() -> blankProcOwnerAcl.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("cannot determine current process user");
+
+        UserPrincipal evilDomainOwner = () -> "EVIL\\alice";
+        AclPrivateStorage crossDomainAcl = new AclPrivateStorage(p -> fakeAclView(evilDomainOwner, List.of(
+            AclEntry.newBuilder().setType(AclEntryType.ALLOW).setPrincipal(evilDomainOwner)
+                .setPermissions(EnumSet.of(AclEntryPermission.READ_DATA)).build())), () -> "alice");
+        assertThatThrownBy(() -> crossDomainAcl.verifyOwnerOnly(key))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("does not match current process user");
 
         AclPrivateStorage missingOwnerPrincipalAcl = new AclPrivateStorage(p -> fakeAclView(null, List.of()), () -> "alice");
         assertThatThrownBy(() -> missingOwnerPrincipalAcl.verifyOwnerOnly(key))

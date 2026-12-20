@@ -62,7 +62,7 @@ public final class PrivateFileVault {
     private static final long INITIAL_MOVE_RETRY_DELAY_MS = 10L;
     private static final long MAX_MOVE_RETRY_DELAY_MS = 80L;
     private static final Set<String> RESERVED_WINDOWS_DEVICES = Set.of(
-        "CON", "PRN", "AUX", "NUL",
+        "CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9"
     );
@@ -123,7 +123,7 @@ public final class PrivateFileVault {
             }
         }
         String upper = p.replace('/', '\\').toUpperCase(Locale.ROOT);
-        if (upper.startsWith("\\\\?\\") || upper.startsWith("\\\\.\\")) {
+        if (upper.startsWith("\\\\?\\") || upper.startsWith("\\\\.\\") || upper.startsWith("\\??\\")) {
             return true;
         }
         int start = 0;
@@ -315,6 +315,9 @@ public final class PrivateFileVault {
 
     /** Reads a regular non-link file up to {@code maxBytes} bytes without following symlinks or NTFS junctions. */
     public byte[] readBoundedRegularFile(Path file, int maxBytes) throws IOException {
+        if (maxBytes < 0) {
+            throw new IllegalArgumentException("maxBytes must not be negative: " + maxBytes);
+        }
         Path safeFile = validateNoLinkOrReparseInChain(file);
         requireRegularNonLink(safeFile);
         try (FileChannel channel = FileChannel.open(safeFile, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS)) {
@@ -328,6 +331,16 @@ public final class PrivateFileVault {
             while (buf.hasRemaining()) {
                 if (channel.read(buf) < 0) {
                     break;
+                }
+            }
+            if (!buf.hasRemaining()) {
+                ByteBuffer extra = ByteBuffer.allocate(1);
+                if (channel.read(extra) > 0) {
+                    long currentSize = channel.size();
+                    if (currentSize > maxBytes) {
+                        throw new BoundedFileTooLargeException(currentSize, maxBytes, String.valueOf(safeFile.getFileName()));
+                    }
+                    throw new IOException("File grew while reading: " + safeFile.getFileName());
                 }
             }
             return buf.position() == len ? out : java.util.Arrays.copyOf(out, buf.position());
@@ -472,7 +485,10 @@ public final class PrivateFileVault {
             }
             moveWithTransientRetry(() -> mover.move(tmp, safeTarget, StandardCopyOption.REPLACE_EXISTING));
             moved = true;
-            syncDirectoryBestEffort(safeDir);
+            Path targetParent = safeTarget.getParent();
+            if (targetParent != null) {
+                syncDirectoryBestEffort(targetParent);
+            }
         } finally {
             if (!moved) {
                 try {
@@ -505,7 +521,10 @@ public final class PrivateFileVault {
             }
             moveWithTransientRetry(() -> mover.move(tmp, safeTarget));
             moved = true;
-            syncDirectoryBestEffort(safeDir);
+            Path targetParent = safeTarget.getParent();
+            if (targetParent != null) {
+                syncDirectoryBestEffort(targetParent);
+            }
         } finally {
             if (!moved) {
                 try {

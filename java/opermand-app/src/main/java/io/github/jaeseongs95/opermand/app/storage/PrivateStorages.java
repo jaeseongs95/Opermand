@@ -18,8 +18,9 @@ import java.util.Set;
 
 /**
  * Picks the {@link PrivateStorage} rule that the file store of a path supports and applies it; the strategy beans are injected as a {@code List}, so a rule for another
- * kind of file store is a new bean and no change here. The rules are tried in their {@code @Order} (permission bits first). A file store that no rule supports is
- * refused with {@link UnsafeStorageException}: a path is never created with wide rights because the store cannot narrow them.
+ * kind of file store is a new bean and no change here. The rules are tried in the list order supplied to the constructor (explicitly wired as POSIX before ACL in
+ * {@link PrivateStorageConfiguration}). A file store that no rule supports is refused with {@link UnsafeStorageException}: a path is never created with wide rights
+ * because the store cannot narrow them.
  *
  * <p>Shared single implementation used by both {@code opermand-store} and {@code opermand-ssh}.
  */

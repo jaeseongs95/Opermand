@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.springframework.scheduling.TaskScheduler;
 
@@ -94,10 +95,18 @@ public class RequestAdmission {
             waiter.timer = scheduled;
             cancelNow = waiter.done;
         }
-        if (cancelNow && scheduled != null) {
+        if (cancelNow) {
             scheduled.cancel(false);
         }
-        cancel.whenRequested().thenRun(() -> leave(waiter, CapacityErrorCode.REQUEST_ABORTED));
+        // Clear the waiter reference once this request settles so a reused CancelToken cannot retain completed waiters.
+        AtomicReference<Runnable> onCancel = new AtomicReference<>(() -> leave(waiter, CapacityErrorCode.REQUEST_ABORTED));
+        waiter.future.whenComplete((ignoredTicket, ignoredFailure) -> onCancel.set(null));
+        cancel.whenRequested().thenRun(() -> {
+            Runnable action = onCancel.getAndSet(null);
+            if (action != null) {
+                action.run();
+            }
+        });
         return waiter.future;
     }
 

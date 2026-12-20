@@ -149,7 +149,7 @@ export async function renderHistoryView(root, options = {}) {
 }
 
 export async function renderDevicesView(root, { isStale = () => false, signal = undefined, session = null, onSessionUpdated = null } = {}) {
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { className: 'card-feedback', 'aria-live': 'polite' });
   const issuedSlot = el('div');
   const tableSlot = el('div', {}, createLoadingState());
   let loadSeq = 0;
@@ -411,7 +411,11 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
         el('div', { className: 'actions inline-controls' }, confirmBtn, cancelBtn)
       )
     );
-    confirmBtn.focus?.();
+    if (outcome === RECONCILIATION_OUTCOME.FAILED) {
+      cancelBtn.focus?.();
+    } else {
+      confirmBtn.focus?.();
+    }
   }
 
   async function load() {

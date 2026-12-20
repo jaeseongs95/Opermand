@@ -264,43 +264,57 @@ public class AttachmentKeyring {
 
     private List<KeyRecord> parse(List<String> lines) {
         List<KeyRecord> parsed = new ArrayList<>();
-        boolean seenHeader = false;
-        int activeCount = 0;
-        for (String raw : lines) {
-            String line = raw.trim();
-            if (line.isEmpty()) {
-                continue;
+        boolean completed = false;
+        try {
+            boolean seenHeader = false;
+            int activeCount = 0;
+            for (String raw : lines) {
+                String line = raw.trim();
+                if (line.isEmpty()) {
+                    continue;
+                }
+                if (!seenHeader && HEADER.equals(line)) {
+                    seenHeader = true;
+                    continue;
+                }
+                if (line.startsWith("#")) {
+                    continue;
+                }
+                String[] parts = WHITESPACE.split(line);
+                if (parts.length != 4) {
+                    throw new IllegalStateException("Malformed attachment keyring entry in " + keyFile);
+                }
+                String id = parts[0];
+                if (id.isEmpty() || id.getBytes(StandardCharsets.UTF_8).length > 255) {
+                    throw new IllegalStateException("Invalid key id length in " + keyFile);
+                }
+                if (id.indexOf('|') >= 0) {
+                    throw new IllegalStateException("Attachment key id must not contain '|' in " + keyFile);
+                }
+                KeyStatus status = KeyStatus.valueOf(parts[1]);
+                Instant createdAt = Instant.parse(parts[2]);
+                byte[] keyBytes = Base64.getDecoder().decode(parts[3]);
+                if (keyBytes.length != KEY_BYTES) {
+                    Arrays.fill(keyBytes, (byte) 0);
+                    throw new IllegalStateException("Attachment key " + id + " must be 32 bytes (AES-256)");
+                }
+                if (status == KeyStatus.ACTIVE) {
+                    activeCount++;
+                }
+                parsed.add(new KeyRecord(id, status, createdAt, keyBytes));
             }
-            if (!seenHeader && HEADER.equals(line)) {
-                seenHeader = true;
-                continue;
+            if (!seenHeader || activeCount != 1) {
+                throw new IllegalStateException("Attachment keyring " + keyFile + " must have header and exactly one ACTIVE key (found " + activeCount + ")");
             }
-            if (line.startsWith("#")) {
-                continue;
+            completed = true;
+            return parsed;
+        } finally {
+            if (!completed) {
+                for (KeyRecord record : parsed) {
+                    Arrays.fill(record.rawKey(), (byte) 0);
+                }
             }
-            String[] parts = WHITESPACE.split(line);
-            if (parts.length != 4) {
-                throw new IllegalStateException("Malformed attachment keyring entry in " + keyFile);
-            }
-            String id = parts[0];
-            if (id.isEmpty() || id.getBytes(StandardCharsets.UTF_8).length > 255) {
-                throw new IllegalStateException("Invalid key id length in " + keyFile);
-            }
-            KeyStatus status = KeyStatus.valueOf(parts[1]);
-            Instant createdAt = Instant.parse(parts[2]);
-            byte[] keyBytes = Base64.getDecoder().decode(parts[3]);
-            if (keyBytes.length != KEY_BYTES) {
-                throw new IllegalStateException("Attachment key " + id + " must be 32 bytes (AES-256)");
-            }
-            if (status == KeyStatus.ACTIVE) {
-                activeCount++;
-            }
-            parsed.add(new KeyRecord(id, status, createdAt, keyBytes));
         }
-        if (!seenHeader || activeCount != 1) {
-            throw new IllegalStateException("Attachment keyring " + keyFile + " must have header and exactly one ACTIVE key (found " + activeCount + ")");
-        }
-        return parsed;
     }
 
     private void applyLoaded(List<KeyRecord> records) {

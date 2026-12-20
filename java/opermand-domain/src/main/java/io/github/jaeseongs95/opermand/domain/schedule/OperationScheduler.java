@@ -41,7 +41,7 @@ public final class OperationScheduler {
         }
         Map<TargetId, List<QueuedOperation>> byTarget = new LinkedHashMap<>();
         view.queued().stream().sorted(Comparator.comparingLong(QueuedOperation::readySequence))
-            .forEach(entry -> byTarget.computeIfAbsent(entry.targetId(), target -> new ArrayList<>()).add(entry));
+            .forEach(entry -> byTarget.computeIfAbsent(entry.targetId(), _ -> new ArrayList<>()).add(entry));
         Comparator<TargetId> fairness = Comparator.<TargetId, Boolean>comparing(target -> view.lastStartedAt().containsKey(target))
             .thenComparing(target -> view.lastStartedAt().getOrDefault(target, Instant.MIN))
             .thenComparingLong(target -> byTarget.get(target).getFirst().readySequence());

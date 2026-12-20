@@ -160,7 +160,7 @@ class OidcAdminAuthMethodTest {
                         .param("state", nonOwnerStart.state()))
                     .andExpect(status().isForbidden())
                     .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
-                    .andExpect(header().string("Content-Security-Policy", "default-src 'none'"))
+                    .andExpect(header().string("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"))
                     .andExpect(header().string(HttpHeaders.CACHE_CONTROL, "no-store"))
                     .andExpect(content().string(org.hamcrest.Matchers.containsString("403 Forbidden")))
                     .andReturn();
@@ -339,7 +339,7 @@ class OidcAdminAuthMethodTest {
                         .param("code", "auth-code-3")
                         .param("state", start.state()))
                     .andExpect(status().isForbidden())
-                    .andExpect(header().string("Content-Security-Policy", "default-src 'none'"));
+                    .andExpect(header().string("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"));
 
                 assertThat(streakLog.recorded).hasSize(1);
                 assertThat(streakLog.recorded.getFirst().subjectKey()).isEqualTo("OWNER_MISMATCH:|" + OWNER_SUB);
@@ -1116,7 +1116,8 @@ class OidcAdminAuthMethodTest {
                 event -> {
                 },
                 digester,
-                clock
+                clock,
+                new java.security.SecureRandom()
             );
         }
     }

@@ -87,6 +87,12 @@ class McpSecurityConfigurationTest {
         "[::1]:-1",
         "127.0.0.1:80:90",
         "127.0.0.1:",
+        "127.0.0.1:0",
+        "127.0.0.1:080",
+        "127.0.0.1:65536",
+        "127.0.0.1:999999999999",
+        "[::1]:0",
+        "[::1]:65536",
         "127.0.0.1:abc",
         "127.0.0.1:-1",
         "evil.example",
@@ -519,6 +525,109 @@ class McpSecurityConfigurationTest {
         MockFilterChain nullEnumAuthChain = new MockFilterChain();
         filter.doFilter(nullEnumAuth, new MockHttpServletResponse(), nullEnumAuthChain);
         assertThat(nullEnumAuthChain.getRequest()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("McpRequestBodyLimitFilter enforces parameter count, duplicate key, Content-Encoding, and Content-Length bounds")
+    void bodyLimitFilterEnforcesFormLimitsEncodingAndContentLength() throws Exception {
+        Filter bodyLimitFilter = new McpSecurityConfiguration.McpRequestBodyLimitFilter(McpSecurityConfiguration.MAX_MCP_REQUEST_BYTES);
+
+        // 1MB form body with ~500,000 'a' parameters fails closed with 400 invalid_request
+        String hugeForm = "a&".repeat(499_999) + "a";
+        MockHttpServletRequest hugeReq = new MockHttpServletRequest("POST", "/oauth/token");
+        hugeReq.setServletPath("/oauth/token");
+        hugeReq.setContentType("application/x-www-form-urlencoded");
+        hugeReq.setContent(hugeForm.getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse hugeResp = new MockHttpServletResponse();
+        MockFilterChain hugeChain = new MockFilterChain();
+        bodyLimitFilter.doFilter(hugeReq, hugeResp, hugeChain);
+        assertThat(hugeChain.getRequest()).isNull();
+        assertThat(hugeResp.getStatus()).isEqualTo(400);
+        assertThat(hugeResp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
+
+        // > MAX_DUPLICATE_KEY_VALUES occurrences of a single key -> 400 invalid_request
+        MockHttpServletRequest dupKeyReq = new MockHttpServletRequest("POST", "/oauth/token");
+        dupKeyReq.setServletPath("/oauth/token");
+        dupKeyReq.setContentType("application/x-www-form-urlencoded");
+        dupKeyReq.setContent(("a=1&".repeat(McpSecurityConfiguration.MAX_DUPLICATE_KEY_VALUES) + "a=2").getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse dupKeyResp = new MockHttpServletResponse();
+        bodyLimitFilter.doFilter(dupKeyReq, dupKeyResp, new MockFilterChain());
+        assertThat(dupKeyResp.getStatus()).isEqualTo(400);
+        assertThat(dupKeyResp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
+
+        // Query + form combined exceeding MAX_FORM_PARAMETERS -> 400 invalid_request
+        StringBuilder query = new StringBuilder();
+        for (int i = 0; i < McpSecurityConfiguration.MAX_FORM_PARAMETERS; i++) {
+            if (i > 0) {
+                query.append('&');
+            }
+            query.append('q').append(i).append("=1");
+        }
+        MockHttpServletRequest combinedReq = new MockHttpServletRequest("POST", "/oauth/token");
+        combinedReq.setServletPath("/oauth/token");
+        combinedReq.setQueryString(query.toString());
+        combinedReq.setContentType("application/x-www-form-urlencoded");
+        combinedReq.setContent("extra=1".getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse combinedResp = new MockHttpServletResponse();
+        bodyLimitFilter.doFilter(combinedReq, combinedResp, new MockFilterChain());
+        assertThat(combinedResp.getStatus()).isEqualTo(400);
+        assertThat(combinedResp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
+
+        // Compressed Content-Encoding on OAuth POST -> 415
+        MockHttpServletRequest gzipReq = new MockHttpServletRequest("POST", "/oauth/token");
+        gzipReq.setServletPath("/oauth/token");
+        gzipReq.addHeader(HttpHeaders.CONTENT_ENCODING, "gzip");
+        gzipReq.setContentType("application/x-www-form-urlencoded");
+        gzipReq.setContent("grant_type=authorization_code".getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse gzipResp = new MockHttpServletResponse();
+        bodyLimitFilter.doFilter(gzipReq, gzipResp, new MockFilterChain());
+        assertThat(gzipResp.getStatus()).isEqualTo(415);
+        assertThat(gzipResp.getHeader(HttpHeaders.PRAGMA)).isEqualTo("no-cache");
+
+        // Duplicate Content-Length or leading '+' oversized value -> 413
+        MockHttpServletRequest plusClReq = new MockHttpServletRequest("POST", "/oauth/token");
+        plusClReq.setServletPath("/oauth/token");
+        plusClReq.addHeader(HttpHeaders.CONTENT_LENGTH, "+9999999999999999999999999");
+        MockHttpServletResponse plusClResp = new MockHttpServletResponse();
+        bodyLimitFilter.doFilter(plusClReq, plusClResp, new MockFilterChain());
+        assertThat(plusClResp.getStatus()).isEqualTo(413);
+
+        MockHttpServletRequest dupClReq = new MockHttpServletRequest("POST", "/oauth/token");
+        dupClReq.setServletPath("/oauth/token");
+        dupClReq.addHeader(HttpHeaders.CONTENT_LENGTH, "10");
+        dupClReq.addHeader(HttpHeaders.CONTENT_LENGTH, "999999999999");
+        MockHttpServletResponse dupClResp = new MockHttpServletResponse();
+        bodyLimitFilter.doFilter(dupClReq, dupClResp, new MockFilterChain());
+        assertThat(dupClResp.getStatus()).isEqualTo(413);
+    }
+
+    @Test
+    @DisplayName("extractBearerToken rejects control, hidden Unicode, and internal whitespace, and fallback serverName rejects hidden chars")
+    void rejectsHiddenAndWhitespaceBearerTokensAndHiddenServerNames() throws Exception {
+        for (String badAuth : List.of(
+            "Bearer abc\r\n",
+            "Bearer abc\u0000",
+            "Bearer abc\u200B",
+            "Bearer a b",
+            "Bearer   "
+        )) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/mcp");
+            req.addHeader(HttpHeaders.AUTHORIZATION, badAuth);
+            assertThat(AdminRequestPolicy.extractBearerToken(req)).isNull();
+        }
+        MockHttpServletRequest validBearer = new MockHttpServletRequest("POST", "/mcp");
+        validBearer.addHeader(HttpHeaders.AUTHORIZATION, "Bearer valid-token-123");
+        assertThat(AdminRequestPolicy.extractBearerToken(validBearer)).isEqualTo("valid-token-123");
+
+        Filter filter = mcpFilter(ADMIN_ORIGIN);
+        for (String badServerName : List.of("localhost\u200B", "127.0.0.1\u0000")) {
+            MockHttpServletRequest req = new MockHttpServletRequest("GET", "/health");
+            req.setServletPath("/health");
+            req.setServerName(badServerName);
+            MockHttpServletResponse resp = new MockHttpServletResponse();
+            filter.doFilter(req, resp, new MockFilterChain());
+            assertThat(resp.getStatus()).isEqualTo(403);
+        }
     }
 
     @Test

@@ -9,7 +9,7 @@ import org.springframework.data.jdbc.core.JdbcAggregateOperations;
 public class MaintenanceStoreConfiguration {
 
     @Bean
-    public JdbcMaintenanceStore jdbcMaintenanceStore(MaintenanceReservationRowRepository reservations, JdbcAggregateOperations aggregates) {
+    JdbcMaintenanceStore jdbcMaintenanceStore(MaintenanceReservationRowRepository reservations, JdbcAggregateOperations aggregates) {
         return new JdbcMaintenanceStore(reservations, aggregates);
     }
 }

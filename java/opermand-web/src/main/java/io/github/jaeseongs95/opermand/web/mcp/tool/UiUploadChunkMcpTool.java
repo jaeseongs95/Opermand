@@ -15,7 +15,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
-import io.github.jaeseongs95.opermand.web.mcp.ArtifactChunkCodec;
+import io.github.jaeseongs95.opermand.web.codec.ArtifactChunkCodec;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;

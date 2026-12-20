@@ -58,7 +58,7 @@ final class OutcomeReader {
         ResultFlag flag = Boolean.TRUE.equals(result.bool("failed")) ? ResultFlag.FAILED : ResultFlag.OK;
         List<String> recorded = result.strings("texts");
         List<String> texts = recorded == null ? List.of() : recorded;
-        CompletionEvidence evidence = remote == RemoteState.EXITED && exit instanceof ExitStatus.Exited exited ? new CompletionEvidence.CommandExited(exited.code())
+        CompletionEvidence evidence = remote == RemoteState.EXITED && exit instanceof ExitStatus.Exited(int code) ? new CompletionEvidence.CommandExited(code)
             : new CompletionEvidence.NoEvidence();
         return new ExecutionOutcome(reason, remote, exit, delivery, cleanup, reconciliation, output, capture, limit, streamOf(execution.object("stdout"), "stdout"),
             streamOf(execution.object("stderr"), "stderr"), failureOf(result.object("failure")), flag, texts, evidence);

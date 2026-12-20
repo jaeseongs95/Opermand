@@ -29,7 +29,7 @@ export function renderCommandPolicyPanel(
   container,
   { targets = [], policySnapshot, session = null, onSessionUpdated = null, isStale = () => false, signal = undefined } = {}
 ) {
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { className: 'card-feedback' });
   const reviewSlot = el('div');
   const formHost = el('div');
 

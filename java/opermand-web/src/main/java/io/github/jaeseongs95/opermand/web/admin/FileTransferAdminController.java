@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.web.admin;
 
 import java.io.IOException;
 import java.security.SecureRandom;
-import java.util.Base64;
 import java.util.HexFormat;
 import java.util.Objects;
 import java.util.Set;
@@ -21,7 +20,6 @@ import tools.jackson.databind.JsonNode;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactDestination;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
 import io.github.jaeseongs95.opermand.app.artifact.BindingKind;
-import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
 import io.github.jaeseongs95.opermand.app.artifact.ContentDigest;
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.app.operation.OperationIntake;
@@ -49,6 +47,7 @@ import io.github.jaeseongs95.opermand.domain.path.RemotePath;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
+import io.github.jaeseongs95.opermand.web.codec.ArtifactChunkCodec;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.presentation.AdminOperationView;
 import io.github.jaeseongs95.opermand.web.presentation.ArtifactRefusedException;
@@ -67,6 +66,7 @@ public class FileTransferAdminController {
     private static final int MAX_BASE64_LENGTH = 349_528;
     private static final int MAX_CHUNK_BODY_BYTES = MAX_BASE64_LENGTH + 512;
     private static final HexFormat HEX = HexFormat.of();
+    private static final ArtifactChunkCodec CHUNK_CODEC = new ArtifactChunkCodec();
 
     private final DirectTransferService directTransfer;
     private final OperationIntake intake;
@@ -309,22 +309,14 @@ public class FileTransferAdminController {
     }
 
     private static byte[] decodeCanonicalChunkBase64(String b64) {
-        if (b64.isEmpty() || b64.length() > MAX_BASE64_LENGTH || (b64.length() % 4) != 0) {
+        if (b64.length() > MAX_BASE64_LENGTH) {
             throw new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
         }
-        byte[] decoded;
         try {
-            decoded = Base64.getDecoder().decode(b64);
-        } catch (IllegalArgumentException ex) {
+            return CHUNK_CODEC.decodeCanonicalChunk(b64);
+        } catch (RequestRefusedException ex) {
             throw new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK, ex);
         }
-        if (decoded.length < 1 || decoded.length > ChunkDigest.MAX_CHUNK_BYTES) {
-            throw new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
-        }
-        if (!Base64.getEncoder().encodeToString(decoded).equals(b64)) {
-            throw new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
-        }
-        return decoded;
     }
 
     private static FileName parseFileName(String raw) {

@@ -743,7 +743,14 @@ public class StagedFileService {
         try (PayloadRead read = payloads.open(record.id())) {
             ByteBuffer buffer = ByteBuffer.allocate(ChunkDigest.MAX_CHUNK_BYTES);
             long remaining = record.spec().sizeBytes();
-            while (remaining > 0 && read.channel().read(buffer) >= 0) {
+            while (remaining > 0) {
+                int n = read.channel().read(buffer);
+                if (n < 0) {
+                    break;
+                }
+                if (n == 0) {
+                    throw new IOException("Payload channel returned 0 bytes before reaching end-of-stream");
+                }
                 buffer.flip();
                 int take = (int) Math.min(buffer.remaining(), remaining);
                 whole.update(buffer.array(), 0, take);

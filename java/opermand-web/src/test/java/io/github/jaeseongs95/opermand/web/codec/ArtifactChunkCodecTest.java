@@ -1,4 +1,4 @@
-package io.github.jaeseongs95.opermand.web.mcp;
+package io.github.jaeseongs95.opermand.web.codec;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -18,6 +18,8 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.web.mcp.CardResource;
+import io.github.jaeseongs95.opermand.web.mcp.McpToolCatalog;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
 
 /** Unit tests for {@link ArtifactChunkCodec} and {@link McpToolCatalog}. */

@@ -1,14 +1,18 @@
 package io.github.jaeseongs95.opermand.archchecks;
 
 import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.Dependency;
+import com.tngtech.archunit.core.domain.JavaAnnotation;
 import com.tngtech.archunit.core.domain.JavaCall;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaCodeUnit;
+import com.tngtech.archunit.core.domain.JavaField;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.domain.JavaParameter;
 import com.tngtech.archunit.core.domain.JavaParameterizedType;
 import com.tngtech.archunit.core.domain.JavaType;
+import com.tngtech.archunit.core.domain.properties.CanBeAnnotated;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
@@ -17,11 +21,16 @@ import com.tngtech.archunit.lang.syntax.ArchRuleDefinition;
 import com.tngtech.archunit.library.GeneralCodingRules;
 import com.tngtech.archunit.library.dependencies.SlicesRuleDefinition;
 import java.lang.reflect.AccessibleObject;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.Date;
+import java.util.Deque;
 import java.util.GregorianCalendar;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -801,8 +810,10 @@ final class PortalRules {
     }
 
     /**
-     * A-EXPLICIT-WIRING: domain, app, ssh, desktop, and migrate never use Spring stereotypes, {@code @Autowired}, or
-     * {@code @ComponentScan}; store never uses them on concrete classes (keeping Spring Data JDBC repository interfaces).
+     * A-EXPLICIT-WIRING: domain, app, ssh, desktop, and migrate never use Spring stereotypes, JSR-330/Jakarta injection
+     * stereotypes, {@code @ComponentScan}, {@code @ImportResource}, or injection annotations (directly, via meta-annotations,
+     * or via inherited members); store never uses class stereotypes/scans/imports on concrete classes (keeping Spring Data
+     * JDBC repository interfaces) and never uses injection annotations on members (declared or inherited).
      */
     static List<ArchRule> explicitWiring(ModuleTable table) {
         String[] pureModules = {
@@ -813,75 +824,249 @@ final class PortalRules {
             table.packageOf("migrate") + ".."
         };
         String storePkg = table.packageOf("store") + "..";
-        String[] forbiddenClassAnnotations = {
+        List<String> forbiddenClassAnnotations = List.of(
             "org.springframework.stereotype.Component",
             "org.springframework.stereotype.Service",
             "org.springframework.stereotype.Repository",
+            "org.springframework.stereotype.Controller",
+            "org.springframework.web.bind.annotation.RestController",
             "org.springframework.context.annotation.ComponentScan",
-            "org.springframework.context.annotation.ComponentScans"
-        };
-        String autowired = "org.springframework.beans.factory.annotation.Autowired";
+            "org.springframework.context.annotation.ComponentScans",
+            "org.springframework.context.annotation.ImportResource",
+            "jakarta.inject.Named",
+            "javax.inject.Named",
+            "jakarta.annotation.Resource",
+            "javax.annotation.Resource"
+        );
+        List<String> forbiddenInjectionAnnotations = List.of(
+            "org.springframework.beans.factory.annotation.Autowired",
+            "jakarta.inject.Inject",
+            "javax.inject.Inject",
+            "jakarta.annotation.Resource",
+            "javax.annotation.Resource"
+        );
         List<ArchRule> rules = new ArrayList<>();
+        String springComponent = "org.springframework.stereotype.Component";
+        String springConfiguration = "org.springframework.context.annotation.Configuration";
+        ArchCondition<JavaClass> noDirectOrNonConfigMetaComponent = new ArchCondition<>(
+            "not be annotated with @Component directly or via non-@Configuration meta-annotations"
+        ) {
+            @Override
+            public void check(JavaClass javaClass, ConditionEvents events) {
+                for (JavaAnnotation<JavaClass> annotation : javaClass.getAnnotations()) {
+                    String annName = annotation.getRawType().getName();
+                    if (springConfiguration.equals(annName)) {
+                        continue;
+                    }
+                    if (springComponent.equals(annName) || hasMetaAnnotation(annotation.getRawType(), springComponent, new HashSet<>())) {
+                        events.add(SimpleConditionEvent.violated(javaClass,
+                            javaClass.getName() + " is annotated with @Component directly or via @" + annotation.getRawType().getSimpleName()));
+                    }
+                }
+            }
+        };
         for (String ann : forbiddenClassAnnotations) {
+            String simple = ann.substring(ann.lastIndexOf('.') + 1);
+            if (springComponent.equals(ann)) {
+                rules.add(ArchRuleDefinition.classes()
+                    .that().resideInAnyPackage(pureModules)
+                    .should(noDirectOrNonConfigMetaComponent)
+                    .allowEmptyShould(true)
+                    .as("A-EXPLICIT-WIRING: no @" + simple + " (direct or non-@Configuration meta) in domain/app/ssh/desktop/migrate"));
+                rules.add(ArchRuleDefinition.classes()
+                    .that().resideInAPackage(storePkg).and().areNotInterfaces()
+                    .should(noDirectOrNonConfigMetaComponent)
+                    .allowEmptyShould(true)
+                    .as("A-EXPLICIT-WIRING: no @" + simple + " (direct or non-@Configuration meta) on concrete classes in store"));
+                continue;
+            }
             rules.add(ArchRuleDefinition.noClasses()
                 .that().resideInAnyPackage(pureModules)
                 .should().beAnnotatedWith(ann)
+                .orShould().beMetaAnnotatedWith(ann)
                 .allowEmptyShould(true)
-                .as("A-EXPLICIT-WIRING: no @" + ann.substring(ann.lastIndexOf('.') + 1) + " in domain/app/ssh/desktop/migrate"));
+                .as("A-EXPLICIT-WIRING: no @" + simple + " (direct or meta) in domain/app/ssh/desktop/migrate"));
             rules.add(ArchRuleDefinition.noClasses()
                 .that().resideInAPackage(storePkg).and().areNotInterfaces()
                 .should().beAnnotatedWith(ann)
+                .orShould().beMetaAnnotatedWith(ann)
                 .allowEmptyShould(true)
-                .as("A-EXPLICIT-WIRING: no @" + ann.substring(ann.lastIndexOf('.') + 1) + " on concrete classes in store"));
+                .as("A-EXPLICIT-WIRING: no @" + simple + " (direct or meta) on concrete classes in store"));
         }
-        rules.add(ArchRuleDefinition.noConstructors()
-            .that().areDeclaredInClassesThat().resideInAnyPackage(pureModules)
-            .should().beAnnotatedWith(autowired)
+        ArchCondition<JavaClass> noInjectionMembers = new ArchCondition<>("have no declared or inherited @Autowired/@Inject/@Resource members") {
+            @Override
+            public void check(JavaClass javaClass, ConditionEvents events) {
+                for (JavaField field : javaClass.getAllFields()) {
+                    if ("java.lang.Object".equals(field.getOwner().getName())) {
+                        continue;
+                    }
+                    String matched = firstMatchingAnnotation(field, forbiddenInjectionAnnotations);
+                    if (matched != null) {
+                        events.add(SimpleConditionEvent.violated(javaClass,
+                            javaClass.getName() + " has field " + field.getFullName() + " annotated with @" + matched));
+                    }
+                }
+                for (JavaMethod method : javaClass.getAllMethods()) {
+                    if ("java.lang.Object".equals(method.getOwner().getName())) {
+                        continue;
+                    }
+                    String matched = firstMatchingAnnotation(method, forbiddenInjectionAnnotations);
+                    if (matched != null) {
+                        events.add(SimpleConditionEvent.violated(javaClass,
+                            javaClass.getName() + " has method " + method.getFullName() + " annotated with @" + matched));
+                    }
+                }
+            }
+        };
+        rules.add(ArchRuleDefinition.classes()
+            .that().resideInAnyPackage(pureModules)
+            .should(noInjectionMembers)
             .allowEmptyShould(true)
-            .as("A-EXPLICIT-WIRING: no @Autowired constructors in domain/app/ssh/desktop/migrate"));
-        rules.add(ArchRuleDefinition.noConstructors()
-            .that().areDeclaredInClassesThat().resideInAPackage(storePkg)
-            .should().beAnnotatedWith(autowired)
+            .as("A-EXPLICIT-WIRING: no declared or inherited @Autowired/@Inject/@Resource fields or methods in domain/app/ssh/desktop/migrate"));
+        rules.add(ArchRuleDefinition.classes()
+            .that().resideInAPackage(storePkg)
+            .should(noInjectionMembers)
             .allowEmptyShould(true)
-            .as("A-EXPLICIT-WIRING: no @Autowired constructors in store"));
-        rules.add(ArchRuleDefinition.noFields()
-            .that().areDeclaredInClassesThat().resideInAnyPackage(pureModules)
-            .should().beAnnotatedWith(autowired)
-            .allowEmptyShould(true)
-            .as("A-EXPLICIT-WIRING: no @Autowired fields in domain/app/ssh/desktop/migrate"));
-        rules.add(ArchRuleDefinition.noFields()
-            .that().areDeclaredInClassesThat().resideInAPackage(storePkg)
-            .should().beAnnotatedWith(autowired)
-            .allowEmptyShould(true)
-            .as("A-EXPLICIT-WIRING: no @Autowired fields in store"));
-        rules.add(ArchRuleDefinition.noMethods()
-            .that().areDeclaredInClassesThat().resideInAnyPackage(pureModules)
-            .should().beAnnotatedWith(autowired)
-            .allowEmptyShould(true)
-            .as("A-EXPLICIT-WIRING: no @Autowired methods in domain/app/ssh/desktop/migrate"));
-        rules.add(ArchRuleDefinition.noMethods()
-            .that().areDeclaredInClassesThat().resideInAPackage(storePkg)
-            .should().beAnnotatedWith(autowired)
-            .allowEmptyShould(true)
-            .as("A-EXPLICIT-WIRING: no @Autowired methods in store"));
+            .as("A-EXPLICIT-WIRING: no declared or inherited @Autowired/@Inject/@Resource fields or methods in store"));
+        for (String ann : forbiddenInjectionAnnotations) {
+            String simple = ann.substring(ann.lastIndexOf('.') + 1);
+            rules.add(ArchRuleDefinition.noConstructors()
+                .that().areDeclaredInClassesThat().resideInAnyPackage(pureModules)
+                .should().beAnnotatedWith(ann)
+                .orShould().beMetaAnnotatedWith(ann)
+                .allowEmptyShould(true)
+                .as("A-EXPLICIT-WIRING: no @" + simple + " constructors in domain/app/ssh/desktop/migrate"));
+            rules.add(ArchRuleDefinition.noConstructors()
+                .that().areDeclaredInClassesThat().resideInAPackage(storePkg)
+                .should().beAnnotatedWith(ann)
+                .orShould().beMetaAnnotatedWith(ann)
+                .allowEmptyShould(true)
+                .as("A-EXPLICIT-WIRING: no @" + simple + " constructors in store"));
+        }
         return rules;
     }
 
     /**
+     * Verified transitive leaf edges in the server parent-context bridge where a pure value record or static
+     * filesystem-safety helper happens to reside in {@code opermand-store}. Direct edges from web child
+     * configurations and all other transitive edges into {@code opermand-store} remain forbidden.
+     */
+    private static final Map<String, Set<String>> ALLOWED_LEGACY_TRANSITIVE_STORE_EDGES = Map.of(
+        "io.github.jaeseongs95.opermand.server.assembly.StorageSettings",
+        Set.of("io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits"),
+        "io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard",
+        Set.of("io.github.jaeseongs95.opermand.store.storage.PrivateFileVault"),
+        "io.github.jaeseongs95.opermand.server.lifecycle.PortalReleaseUpdater",
+        Set.of("io.github.jaeseongs95.opermand.store.storage.PrivateFileVault")
+    );
+
+    /**
      * A-WEB-NO-STORE: web child configurations ({@code McpWebConfiguration}, {@code AdminWebConfiguration}) must never
-     * import or depend on {@code opermand-store} configurations or adapters.
+     * depend directly or transitively on {@code opermand-store} configurations or adapters.
      */
     static List<ArchRule> noStoreInWebChildContexts(ModuleTable table) {
         String serverPkg = table.packageOf("server");
-        String storePkg = table.packageOf("store") + "..";
+        String storePkg = table.packageOf("store");
+        List<String> projectPackages = table.mayUse().keySet().stream().map(table::packageOf).toList();
+        DescribedPredicate<JavaClass> isWebChildConfig = DescribedPredicate.describe(
+            "are McpWebConfiguration or AdminWebConfiguration in " + serverPkg,
+            c -> isInPackageOrSubpackage(c.getPackageName(), serverPkg)
+                && ("McpWebConfiguration".equals(c.getSimpleName()) || "AdminWebConfiguration".equals(c.getSimpleName())));
+        ArchCondition<JavaClass> noDirectOrTransitiveStore = new ArchCondition<>("not depend directly or transitively on " + storePkg) {
+            @Override
+            public void check(JavaClass root, ConditionEvents events) {
+                Deque<JavaClass> queue = new ArrayDeque<>();
+                Set<String> visited = new HashSet<>();
+                Map<String, String> parent = new HashMap<>();
+                queue.add(root);
+                visited.add(root.getName());
+                while (!queue.isEmpty()) {
+                    JavaClass current = queue.poll();
+                    for (Dependency dep : current.getDirectDependenciesFromSelf()) {
+                        JavaClass target = dep.getTargetClass();
+                        if (target.getName().equals(current.getName())) {
+                            continue;
+                        }
+                        if (isInPackageOrSubpackage(target.getPackageName(), storePkg)) {
+                            boolean isDirect = current.getName().equals(root.getName());
+                            if (isDirect || !isAllowedLegacyTransitiveStoreEdge(current.getName(), target.getName())) {
+                                events.add(SimpleConditionEvent.violated(root,
+                                    formatDependencyChain(root.getName(), current.getName(), target.getName(), parent)));
+                            }
+                            continue;
+                        }
+                        if (isInAnyPackage(target.getPackageName(), projectPackages) && visited.add(target.getName())) {
+                            parent.put(target.getName(), current.getName());
+                            queue.add(target);
+                        }
+                    }
+                }
+            }
+        };
         return List.of(
-            ArchRuleDefinition.noClasses()
-                .that().haveSimpleName("McpWebConfiguration")
-                .or().haveSimpleName("AdminWebConfiguration")
-                .and().resideInAPackage(serverPkg + "..")
-                .should().dependOnClassesThat().resideInAPackage(storePkg)
+            ArchRuleDefinition.classes()
+                .that(isWebChildConfig)
+                .should(noDirectOrTransitiveStore)
                 .allowEmptyShould(true)
-                .as("A-WEB-NO-STORE: McpWebConfiguration and AdminWebConfiguration never depend on opermand-store"));
+                .as("A-WEB-NO-STORE: McpWebConfiguration and AdminWebConfiguration never depend directly or transitively on opermand-store"));
+    }
+
+    private static boolean hasAnnotationOrMeta(CanBeAnnotated target, String annotationType) {
+        return target.isAnnotatedWith(annotationType) || target.isMetaAnnotatedWith(annotationType);
+    }
+
+    private static boolean hasMetaAnnotation(JavaClass annotationType, String targetName, Set<String> visited) {
+        if (!visited.add(annotationType.getName())) {
+            return false;
+        }
+        for (JavaAnnotation<JavaClass> meta : annotationType.getAnnotations()) {
+            String metaName = meta.getRawType().getName();
+            if (targetName.equals(metaName) || hasMetaAnnotation(meta.getRawType(), targetName, visited)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String firstMatchingAnnotation(CanBeAnnotated target, List<String> annotationTypes) {
+        for (String ann : annotationTypes) {
+            if (hasAnnotationOrMeta(target, ann)) {
+                return ann;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isInPackageOrSubpackage(String packageName, String basePackage) {
+        return packageName.equals(basePackage) || packageName.startsWith(basePackage + ".");
+    }
+
+    private static boolean isInAnyPackage(String packageName, List<String> basePackages) {
+        for (String base : basePackages) {
+            if (isInPackageOrSubpackage(packageName, base)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isAllowedLegacyTransitiveStoreEdge(String fromClass, String toStoreClass) {
+        Set<String> allowed = ALLOWED_LEGACY_TRANSITIVE_STORE_EDGES.get(fromClass);
+        return allowed != null && allowed.contains(toStoreClass);
+    }
+
+    private static String formatDependencyChain(String rootName, String lastFrom, String storeTarget, Map<String, String> parent) {
+        Deque<String> chain = new ArrayDeque<>();
+        chain.push(storeTarget);
+        String cursor = lastFrom;
+        while (cursor != null) {
+            chain.push(cursor);
+            if (cursor.equals(rootName)) {
+                break;
+            }
+            cursor = parent.get(cursor);
+        }
+        return "web child configuration reaches opermand-store via " + String.join(" -> ", chain);
     }
 
     private static DescribedPredicate<JavaCall<?>> call(String description, Predicate<JavaCall<?>> predicate) {

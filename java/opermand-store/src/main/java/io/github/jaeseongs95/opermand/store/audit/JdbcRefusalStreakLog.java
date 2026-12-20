@@ -1,5 +1,10 @@
 package io.github.jaeseongs95.opermand.store.audit;
 
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
+import java.sql.Savepoint;
+import java.sql.Types;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -9,6 +14,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
@@ -29,6 +37,8 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
     private static final int MAX_SOURCE_CHARS = 64;
     private static final int MAX_SUBJECT_CHARS = 255;
     private static final int MAX_RACE_RETRIES = 32;
+    private static final int MAX_CAUSE_DEPTH = 16;
+    private static final String UNIQUE_VIOLATION_SQL_STATE = "23505";
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcRefusalStreakLog.class);
 
@@ -74,6 +84,11 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
         VALUES (:kind, :sourceKey, :subjectKey, :streakNo, 1, :at, :at, 'OPEN', 1)
         """;
 
+    private static final String INSERT_STREAK_PS_SQL = """
+        INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state, open_flag)
+        VALUES (?, ?, ?, ?, 1, ?, ?, 'OPEN', 1)
+        """;
+
     private static final String CLOSE_OPEN_SQL = """
         UPDATE audit_refusal_streak
         SET state = 'DONE',
@@ -84,10 +99,21 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
         """;
 
     private final JdbcClient jdbc;
+    private final JdbcOperations jdbcOperations;
     private final UtcTimestamps timestamps;
 
+    /**
+     * Creates a logger without savepoint isolation (intended for auto-commit callers and unit tests).
+     * Prefer {@link #JdbcRefusalStreakLog(JdbcClient, JdbcOperations, UtcTimestamps)} so unique-key races inside
+     * an active PostgreSQL transaction never abort the surrounding transaction.
+     */
     public JdbcRefusalStreakLog(JdbcClient jdbc, UtcTimestamps timestamps) {
+        this(jdbc, null, timestamps);
+    }
+
+    public JdbcRefusalStreakLog(JdbcClient jdbc, JdbcOperations jdbcOperations, UtcTimestamps timestamps) {
         this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
+        this.jdbcOperations = jdbcOperations;
         this.timestamps = Objects.requireNonNull(timestamps, "timestamps");
     }
 
@@ -113,10 +139,16 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
             }
             insertOrExtendOnRace(kind, effectiveSource, boundedSubject, now, cutoff);
         } catch (DataAccessException ex) {
-            LOG.warn("Failed to record refusal streak for kind={} source={}: {}", kind, boundedSource, ex.getMessage(), ex);
+            LOG.warn("Failed to record refusal streak for kind={} source={} error={} sqlState={}",
+                kind, boundedSource, ex.getClass().getSimpleName(), extractSqlState(ex));
         }
     }
 
+    /**
+     * Marks open streaks for {@code (kind, sourceKey)} as {@code DONE}. {@code at} is validated non-null per the
+     * {@link RefusalStreakLog} contract; {@code audit_refusal_streak} has no separate {@code closed_at} column, so
+     * {@code last_at} is preserved as the last refusal timestamp and open rows are closed regardless of clock skew.
+     */
     @Override
     public void closeOpen(RefusalStreakKind kind, String sourceKey, Instant at) {
         Objects.requireNonNull(kind, "kind");
@@ -128,7 +160,8 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
                 .param("sourceKey", boundedSource)
                 .update();
         } catch (DataAccessException ex) {
-            LOG.warn("Failed to close open refusal streak for kind={} source={}: {}", kind, boundedSource, ex.getMessage(), ex);
+            LOG.warn("Failed to close open refusal streak for kind={} source={} error={} sqlState={}",
+                kind, boundedSource, ex.getClass().getSimpleName(), extractSqlState(ex));
         }
     }
 
@@ -173,25 +206,101 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
                 .param("subjectKey", subjectKey)
                 .query(Long.class)
                 .single();
-            try {
-                jdbc.sql(INSERT_STREAK_SQL)
-                    .param("kind", kind.name())
-                    .param("sourceKey", sourceKey)
-                    .param("subjectKey", subjectKey)
-                    .param("streakNo", nextStreakNo)
-                    .param("at", at)
-                    .update();
+            if (tryInsertStreak(kind, sourceKey, subjectKey, nextStreakNo, at)) {
                 return;
-            } catch (DataIntegrityViolationException race) {
-                if (tryExtendOpen(kind, sourceKey, subjectKey, at, cutoff)) {
-                    return;
-                }
+            }
+            if (tryExtendOpen(kind, sourceKey, subjectKey, at, cutoff)) {
+                return;
             }
         }
         LOG.warn("Exhausted {} race retries recording refusal streak for kind={} source={}", MAX_RACE_RETRIES, kind, sourceKey);
     }
 
+    private boolean tryInsertStreak(RefusalStreakKind kind, String sourceKey, String subjectKey, long streakNo, LocalDateTime at) {
+        if (jdbcOperations != null) {
+            Boolean inserted = jdbcOperations.execute((ConnectionCallback<Boolean>) conn -> {
+                Savepoint savepoint = conn.getAutoCommit() ? null : conn.setSavepoint();
+                try (PreparedStatement ps = conn.prepareStatement(INSERT_STREAK_PS_SQL)) {
+                    ps.setString(1, kind.name());
+                    ps.setString(2, sourceKey);
+                    ps.setString(3, subjectKey);
+                    ps.setLong(4, streakNo);
+                    ps.setObject(5, at, Types.TIMESTAMP);
+                    ps.setObject(6, at, Types.TIMESTAMP);
+                    ps.executeUpdate();
+                    if (savepoint != null) {
+                        releaseSavepointQuietly(conn, savepoint);
+                    }
+                    return Boolean.TRUE;
+                } catch (SQLException ex) {
+                    if (UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
+                        if (savepoint != null) {
+                            conn.rollback(savepoint);
+                        }
+                        return Boolean.FALSE;
+                    }
+                    if (savepoint != null) {
+                        try {
+                            conn.rollback(savepoint);
+                        } catch (SQLException rollbackEx) {
+                            ex.addSuppressed(rollbackEx);
+                        }
+                    }
+                    throw ex;
+                }
+            });
+            return Boolean.TRUE.equals(inserted);
+        }
+        try {
+            jdbc.sql(INSERT_STREAK_SQL)
+                .param("kind", kind.name())
+                .param("sourceKey", sourceKey)
+                .param("subjectKey", subjectKey)
+                .param("streakNo", streakNo)
+                .param("at", at)
+                .update();
+            return true;
+        } catch (DuplicateKeyException race) {
+            return false;
+        } catch (DataIntegrityViolationException ex) {
+            if (isUniqueViolation(ex)) {
+                return false;
+            }
+            throw ex;
+        }
+    }
+
+    private static void releaseSavepointQuietly(java.sql.Connection conn, Savepoint savepoint) throws SQLException {
+        try {
+            conn.releaseSavepoint(savepoint);
+        } catch (SQLFeatureNotSupportedException ex) {
+            LOG.debug("Savepoint release is unsupported by JDBC driver; commit cleans up");
+        }
+    }
+
+    private static boolean isUniqueViolation(Throwable ex) {
+        return UNIQUE_VIOLATION_SQL_STATE.equals(extractSqlState(ex));
+    }
+
+    private static String extractSqlState(Throwable ex) {
+        Throwable current = ex;
+        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+            if (current instanceof SQLException sqlEx && sqlEx.getSQLState() != null) {
+                return sqlEx.getSQLState();
+            }
+            current = current.getCause();
+        }
+        return "unknown";
+    }
+
     private static String bound(String value, int maxLength) {
-        return value.length() <= maxLength ? value : value.substring(0, maxLength);
+        if (value.length() <= maxLength) {
+            return value;
+        }
+        int end = maxLength;
+        if (end > 0 && Character.isHighSurrogate(value.charAt(end - 1)) && Character.isLowSurrogate(value.charAt(end))) {
+            end--;
+        }
+        return value.substring(0, end);
     }
 }

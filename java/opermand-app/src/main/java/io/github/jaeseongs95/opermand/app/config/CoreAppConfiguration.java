@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.app.config;
 
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.util.List;
 import java.util.function.IntSupplier;
@@ -54,6 +55,7 @@ import io.github.jaeseongs95.opermand.app.policy.CommandPolicyService;
 import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
 import io.github.jaeseongs95.opermand.app.remote.RemoteFileTransfer;
 import io.github.jaeseongs95.opermand.app.remote.TransferLimits;
+import io.github.jaeseongs95.opermand.app.risk.CommandRiskCatalogLoader;
 import io.github.jaeseongs95.opermand.app.secret.CompositeSecretResolver;
 import io.github.jaeseongs95.opermand.app.secret.SecretProvider;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorageConfiguration;
@@ -262,9 +264,10 @@ public class CoreAppConfiguration {
         DeviceTokenStore store,
         AuditLog auditLog,
         Digester digester,
-        Clock clock
+        Clock clock,
+        SecureRandom secureRandom
     ) {
-        return new DeviceTokenService(store, auditLog, digester, clock);
+        return new DeviceTokenService(store, auditLog, digester, clock, secureRandom);
     }
 
     @Bean
@@ -280,6 +283,11 @@ public class CoreAppConfiguration {
         PlatformTransactionManager tx
     ) {
         return new CommandPolicyService(store, maintenance, digester, tx);
+    }
+
+    @Bean
+    public CommandRiskCatalogLoader commandRiskCatalogLoader(JsonMapper jsonMapper) {
+        return new CommandRiskCatalogLoader(jsonMapper);
     }
 
     @Bean

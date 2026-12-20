@@ -214,13 +214,20 @@ public class AdminWebConfiguration {
             .scope("openid");
         if (settings.oidcClientSecret() != null && settings.oidcClientSecret().length() > 0) {
             char[] revealed = settings.oidcClientSecret().reveal();
+            ByteBuffer buf = null;
+            byte[] bytes = null;
             try {
-                ByteBuffer buf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(revealed));
-                byte[] bytes = new byte[buf.remaining()];
+                buf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(revealed));
+                bytes = new byte[buf.remaining()];
                 buf.get(bytes);
                 builder.clientSecret(new String(bytes, StandardCharsets.UTF_8));
-                Arrays.fill(bytes, (byte) 0);
             } finally {
+                if (bytes != null) {
+                    Arrays.fill(bytes, (byte) 0);
+                }
+                if (buf != null && buf.hasArray()) {
+                    Arrays.fill(buf.array(), (byte) 0);
+                }
                 Arrays.fill(revealed, '\0');
             }
         }

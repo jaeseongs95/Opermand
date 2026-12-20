@@ -8,6 +8,7 @@ import java.util.Objects;
 
 
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * OAuth 2.1 redirect URI and RFC 8707 resource URI policy.
@@ -28,7 +29,11 @@ public final class OAuthUriPolicy {
     private static final String LABEL_REDIRECT_URI = "Redirect URI";
 
     public void validateRedirectUriForRegistration(String rawUri, OAuthRegistrationKind registrationKind) {
-        if (rawUri == null || rawUri.isBlank() || rawUri.length() > 2000) {
+        if (rawUri == null) {
+            throw new IllegalArgumentException("Redirect URI must be 1..2000 characters");
+        }
+        rejectInvalidOrHidden(rawUri, LABEL_REDIRECT_URI);
+        if (rawUri.isBlank() || rawUri.length() > 2000) {
             throw new IllegalArgumentException("Redirect URI must be 1..2000 characters");
         }
         Objects.requireNonNull(registrationKind, "registrationKind");
@@ -154,8 +159,11 @@ public final class OAuthUriPolicy {
      * host on the owner's exact-host allowlist ({@code BRIDGE_OAUTH_DCR_REDIRECT_HOSTS}); an empty list means loopback only.
      */
     public boolean isAllowedDcrRedirect(String rawUri, OAuthRuntimePolicy policy) {
-        URI uri = tryParseStrictUri(rawUri == null ? "" : rawUri.trim());
-        if (uri == null || policy == null) {
+        if (rawUri == null || policy == null || Utf8Text.hasInvalidOrHiddenCharacters(rawUri)) {
+            return false;
+        }
+        URI uri = tryParseStrictUri(rawUri.trim());
+        if (uri == null) {
             return false;
         }
         String scheme = lower(uri.getScheme());
@@ -180,6 +188,15 @@ public final class OAuthUriPolicy {
         boolean mcpEnabled,
         boolean adminEnabled
     ) {
+        if (publicUrl != null) {
+            rejectInvalidOrHidden(publicUrl, "BRIDGE_OAUTH_PUBLIC_URL");
+        }
+        if (authorizationUrl != null) {
+            rejectInvalidOrHidden(authorizationUrl, "BRIDGE_OAUTH_AUTHORIZATION_URL");
+        }
+        if (adminMcpResourceUrl != null) {
+            rejectInvalidOrHidden(adminMcpResourceUrl, "BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL");
+        }
         String pub = publicUrl == null ? "" : publicUrl.trim();
         String auth = authorizationUrl == null ? "" : authorizationUrl.trim();
         String adminRes = adminMcpResourceUrl == null ? "" : adminMcpResourceUrl.trim();
@@ -232,7 +249,11 @@ public final class OAuthUriPolicy {
     }
 
     private static String normalizeOptionalResourceUrl(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null) {
+            return null;
+        }
+        rejectInvalidOrHidden(raw, "Resource URL");
+        if (raw.isBlank()) {
             return null;
         }
         return normalizeResourceUrlValue(raw);
@@ -251,7 +272,11 @@ public final class OAuthUriPolicy {
     }
 
     private static String normalizeResourceUrlValue(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null) {
+            throw new IllegalArgumentException("Resource URL must not be blank");
+        }
+        rejectInvalidOrHidden(raw, "Resource URL");
+        if (raw.isBlank()) {
             throw new IllegalArgumentException("Resource URL must not be blank");
         }
         URI uri = parseStrictUri(raw.trim());
@@ -272,7 +297,11 @@ public final class OAuthUriPolicy {
     }
 
     private static String originOfValue(String rawUrl) {
-        if (rawUrl == null || rawUrl.isBlank()) {
+        if (rawUrl == null) {
+            throw new IllegalArgumentException("URL must not be blank");
+        }
+        rejectInvalidOrHidden(rawUrl, "URL");
+        if (rawUrl.isBlank()) {
             throw new IllegalArgumentException("URL must not be blank");
         }
         URI uri = parseStrictUri(rawUrl.trim());
@@ -282,7 +311,11 @@ public final class OAuthUriPolicy {
     }
 
     public String hostOf(String rawUrl) {
-        if (rawUrl == null || rawUrl.isBlank()) {
+        if (rawUrl == null) {
+            throw new IllegalArgumentException("URL must not be blank");
+        }
+        rejectInvalidOrHidden(rawUrl, "URL");
+        if (rawUrl.isBlank()) {
             throw new IllegalArgumentException("URL must not be blank");
         }
         URI uri = parseStrictUri(rawUrl.trim());
@@ -359,8 +392,18 @@ public final class OAuthUriPolicy {
         return false;
     }
 
+    private static void rejectInvalidOrHidden(String raw, String label) {
+        if (Utf8Text.hasInvalidOrHiddenCharacters(raw)) {
+            throw new IllegalArgumentException(label + " must not contain control, format, or invalid Unicode characters");
+        }
+    }
+
     private static URI parseStrictUri(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null) {
+            throw new IllegalArgumentException("URI must not be blank");
+        }
+        rejectInvalidOrHidden(raw, "URI");
+        if (raw.isBlank()) {
             throw new IllegalArgumentException("URI must not be blank");
         }
         try {

@@ -206,4 +206,63 @@ class WindowsServiceEntryTest {
             pool.shutdownNow();
         }
     }
+
+    @Test
+    @DisplayName("overlapping start() calls keep Windows service active flag true until all invocations exit and wait timeout covers shutdown phase")
+    void overlappingStartsKeepServiceModeActiveUntilLastExits() throws Exception {
+        assertThat(WindowsServiceEntry.SHUTDOWN_WAIT_SECONDS)
+            .isGreaterThanOrEqualTo(io.github.jaeseongs95.opermand.server.PortalServerApplication.SHUTDOWN_PHASE_SECONDS);
+
+        java.util.concurrent.atomic.AtomicInteger invocation = new java.util.concurrent.atomic.AtomicInteger();
+        CountDownLatch bothEntered = new CountDownLatch(2);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch releaseSecond = new CountDownLatch(1);
+        WindowsServiceEntry entry = new WindowsServiceEntry(args -> {
+            int id = invocation.incrementAndGet();
+            bothEntered.countDown();
+            if (id == 1) {
+                releaseFirst.await();
+            } else {
+                releaseSecond.await();
+            }
+            return () -> { };
+        });
+        entry.signalStop();
+        WindowsServiceEntry.registerActive(entry);
+
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> first = pool.submit(() -> {
+                try {
+                    WindowsServiceEntry.start(new String[0]);
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+            });
+            Future<?> second = pool.submit(() -> {
+                try {
+                    WindowsServiceEntry.start(new String[0]);
+                } catch (Exception ex) {
+                    throw new RuntimeException(ex);
+                }
+            });
+
+            assertThat(bothEntered.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(WindowsServiceEntry.isWindowsServiceActive()).isTrue();
+
+            releaseFirst.countDown();
+            first.get(5, TimeUnit.SECONDS);
+            assertThat(WindowsServiceEntry.isWindowsServiceActive())
+                .as("first start() returning must not clear service mode while second start() is still active")
+                .isTrue();
+
+            releaseSecond.countDown();
+            second.get(5, TimeUnit.SECONDS);
+            assertThat(WindowsServiceEntry.isWindowsServiceActive()).isFalse();
+        } finally {
+            releaseFirst.countDown();
+            releaseSecond.countDown();
+            pool.shutdownNow();
+        }
+    }
 }

@@ -590,7 +590,8 @@ class OAuthWebSecurityTest {
             },
             event -> {},
             new io.github.jaeseongs95.opermand.domain.id.Sha256Digester(),
-            FIXED_CLOCK
+            FIXED_CLOCK,
+            new java.security.SecureRandom()
         );
         var refusalRecorder = new LoginRefusalRecorder(
             new io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog() {

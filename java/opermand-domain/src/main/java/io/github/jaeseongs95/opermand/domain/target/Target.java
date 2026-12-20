@@ -100,7 +100,7 @@ public record Target(TargetId id, TargetDisplayName displayName, ProfileAlias re
     }
 
     /** Writes every field into a canonical form, for the revision of the target. */
-    CanonicalForm describeTo(CanonicalForm form) {
+    void describeTo(CanonicalForm form) {
         form.field("target.id", id.value()).field("target.displayName", displayName.value()).field("target.readProfile", readProfile.value())
             .field("target.writeProfile", writeProfile.value()).field("target.credentialRevision", credentialRevision.value()).field("target.enabled", enabled.name())
             .field("target.os", os.name());
@@ -111,6 +111,6 @@ public record Target(TargetId id, TargetDisplayName displayName, ProfileAlias re
         }
         queueCapacity.describeTo(form, "target.queueCapacity");
         maxConcurrency.describeTo(form, "target.maxConcurrency");
-        return desktop.describeTo(form);
+        desktop.describeTo(form);
     }
 }

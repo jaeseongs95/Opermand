@@ -271,7 +271,8 @@ class OptionalAdminControllersTest {
             },
             event -> { },
             digester,
-            java.time.Clock.systemUTC()
+            java.time.Clock.systemUTC(),
+            new java.security.SecureRandom()
         );
         ConfiguredTargets targets = List::of;
         TargetSource source = id -> new TargetLookup.NotRegistered(id);

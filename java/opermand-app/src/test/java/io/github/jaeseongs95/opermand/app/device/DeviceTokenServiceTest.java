@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -46,7 +47,7 @@ class DeviceTokenServiceTest {
 
     private DeviceTokenService service() {
         AuditLog audit = auditEvents::add;
-        return new DeviceTokenService(store, audit, digester, Clock.fixed(START, ZoneOffset.UTC));
+        return new DeviceTokenService(store, audit, digester, Clock.fixed(START, ZoneOffset.UTC), new SecureRandom());
     }
 
     @Test
@@ -145,7 +146,7 @@ class DeviceTokenServiceTest {
                 return false;
             }
         };
-        DeviceTokenService racedSvc = new DeviceTokenService(racedWithTimestamp, auditEvents::add, digester, Clock.fixed(START, ZoneOffset.UTC));
+        DeviceTokenService racedSvc = new DeviceTokenService(racedWithTimestamp, auditEvents::add, digester, Clock.fixed(START, ZoneOffset.UTC), new SecureRandom());
         assertThat(racedSvc.revoke(id, "owner")).isEqualTo(new DeviceTokenRevocationResult.Revoked(id, earlier, true));
 
         DeviceTokenStore racedFallbackNow = new DeviceTokenStore() {
@@ -168,7 +169,7 @@ class DeviceTokenServiceTest {
                 return false;
             }
         };
-        DeviceTokenService fallbackSvc = new DeviceTokenService(racedFallbackNow, auditEvents::add, digester, Clock.fixed(START, ZoneOffset.UTC));
+        DeviceTokenService fallbackSvc = new DeviceTokenService(racedFallbackNow, auditEvents::add, digester, Clock.fixed(START, ZoneOffset.UTC), new SecureRandom());
         assertThat(fallbackSvc.revoke(id, "owner")).isEqualTo(new DeviceTokenRevocationResult.Revoked(id, START, true));
     }
 

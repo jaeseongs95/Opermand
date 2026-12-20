@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.server.config;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -84,7 +83,7 @@ public class SecretEnvFileLoader implements EnvironmentPostProcessor, Ordered {
         try {
             PrivateFileVault.defaultVault().requireRegularNonLink(file);
             byte[] bytes = PrivateFileVault.defaultVault().readBoundedRegularFile(file, EnvironmentFileEditor.MAX_ENV_FILE_BYTES);
-            String text = new String(bytes, StandardCharsets.UTF_8);
+            String text = EnvironmentFileEditor.decodeUtf8Strict(bytes);
             return new LinkedHashMap<>(new SystemdEnvCodec().parse(text, true));
         } catch (IOException | UnsafeStorageException ex) {
             IOException io = ex instanceof IOException ioEx ? ioEx : new IOException(ex.getMessage(), ex);

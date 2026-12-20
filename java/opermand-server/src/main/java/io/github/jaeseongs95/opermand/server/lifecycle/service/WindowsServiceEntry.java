@@ -38,9 +38,10 @@ public class WindowsServiceEntry {
     }
 
     private static final Logger LOG = LoggerFactory.getLogger(WindowsServiceEntry.class);
+    /** Matches the parallel child-context graceful shutdown phase timeout plus parent teardown slack. */
+    static final long SHUTDOWN_WAIT_SECONDS = PortalServerApplication.SHUTDOWN_PHASE_SECONDS + 5L;
 
     private static final AtomicReference<WindowsServiceEntry> ACTIVE = new AtomicReference<>();
-    private static final AtomicBoolean SERVICE_MODE = new AtomicBoolean(false);
     private static final AtomicReference<ServiceRunner> DEFAULT_RUNNER = new AtomicReference<>(WindowsServiceEntry::startDefaultPortal);
     private static final AtomicReference<PortalStarter> PORTAL_STARTER =
         new AtomicReference<>((args, parentProps, mcpProps, adminProps) ->
@@ -58,7 +59,7 @@ public class WindowsServiceEntry {
 
     /** Returns {@code true} when the JVM was started via the Windows Service entry point. */
     public static boolean isWindowsServiceActive() {
-        return SERVICE_MODE.get();
+        return WindowsServiceState.DEFAULT.isActive();
     }
 
     /** Static entry point invoked by procrun {@code --StartMethod=start} or service-mode launcher. */
@@ -74,11 +75,11 @@ public class WindowsServiceEntry {
                 entry = ACTIVE.get();
             }
         }
-        SERVICE_MODE.set(true);
+        WindowsServiceState.DEFAULT.enter();
         try {
             entry.startBlocking(args);
         } finally {
-            SERVICE_MODE.set(false);
+            WindowsServiceState.DEFAULT.exit();
             if (autoRegistered) {
                 ACTIVE.compareAndSet(entry, null);
             }
@@ -127,7 +128,7 @@ public class WindowsServiceEntry {
         Thread shutdownHook = new CustomizableThreadFactory("opermand-win-service-shutdown").newThread(() -> {
             signalStop();
             try {
-                if (!stoppedLatch.await(15L, TimeUnit.SECONDS)) {
+                if (!stoppedLatch.await(SHUTDOWN_WAIT_SECONDS, TimeUnit.SECONDS)) {
                     LOG.warn("Timed out waiting for Windows service shutdown to complete");
                 }
             } catch (InterruptedException ex) {

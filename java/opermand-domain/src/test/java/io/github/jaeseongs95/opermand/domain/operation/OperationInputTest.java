@@ -80,7 +80,7 @@ class OperationInputTest {
     }
 
     @Test
-    @DisplayName("S2-CO-04 TC-D0122-01 the wire values of the kind, approval mode, decision kind, 12 rule-based decision reasons, and review reason are lowercase names")
+    @DisplayName("S2-CO-04 TC-D0122-01 the wire values of the kind, approval mode, decision kind, 11 rule-based decision reasons, and review reason are lowercase names")
     void wireValues() {
         assertThat(Arrays.stream(OperationKind.values()).map(OperationKind::wire)).containsExactly("command", "source", "upload", "download");
         assertThat(Arrays.stream(ApprovalMode.values()).map(ApprovalMode::wire)).containsExactly("owner", "automatic", "not_decided");

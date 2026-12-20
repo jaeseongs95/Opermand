@@ -406,6 +406,25 @@ class ChunkedAeadCodecEdgeCasesTest {
             assertThatThrownBy(() -> badKeyCodec.readRange(ch, Scope.ARTIFACT, FILE_ID, 0L, 3))
                     .isInstanceOfSatisfying(CorruptedEncryptedPayloadException.class, e -> assertThat(e.reason()).isEqualTo(Reason.INVALID_HEADER));
         }
+
+        // Key id containing AAD delimiter '|' is rejected before writing header
+        AttachmentKeyring pipeKeyRing = stubKeyring(dir, "k|bad", validKey);
+        ChunkedAeadCodec pipeCodec = new ChunkedAeadCodec(pipeKeyRing, new SecureRandom());
+        Path f5 = dir.resolve("pipe-key.bin");
+        try (FileChannel ch = FileChannel.open(f5, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE)) {
+            assertThatThrownBy(() -> pipeCodec.append(ch, Scope.ARTIFACT, FILE_ID, 0L, new byte[] {1}))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("|");
+        }
+
+        // Zero-progress FileChannel.write throws IOException instead of looping forever
+        Path f6 = dir.resolve("zero-write.bin");
+        try (FileChannel raw = FileChannel.open(f6, StandardOpenOption.CREATE_NEW, StandardOpenOption.READ, StandardOpenOption.WRITE);
+             FileChannel stuck = new ZeroWriteFileChannel(raw)) {
+            assertThatThrownBy(() -> goodCodec.append(stuck, Scope.ARTIFACT, FILE_ID, 0L, new byte[] {1, 2, 3}))
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("no progress");
+        }
     }
 
     private AttachmentKeyring stubKeyring(Path dir, String keyId, SecretKey key) {
@@ -484,6 +503,17 @@ class ChunkedAeadCodecEdgeCasesTest {
         @Override
         public int read(ByteBuffer dst, long position) {
             return -1;
+        }
+    }
+
+    private static final class ZeroWriteFileChannel extends DelegatingFileChannel {
+        ZeroWriteFileChannel(FileChannel delegate) {
+            super(delegate);
+        }
+
+        @Override
+        public int write(ByteBuffer src, long position) {
+            return 0;
         }
     }
 }

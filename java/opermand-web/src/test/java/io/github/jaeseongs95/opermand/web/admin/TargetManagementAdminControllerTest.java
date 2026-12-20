@@ -73,7 +73,8 @@ class TargetManagementAdminControllerTest {
             },
             ev -> {},
             new Sha256Digester(),
-            Clock.systemUTC()
+            Clock.systemUTC(),
+            new java.security.SecureRandom()
         );
         WebSecuritySettings settings = new WebSecuritySettings(
             AdminAuthMode.TOKEN,

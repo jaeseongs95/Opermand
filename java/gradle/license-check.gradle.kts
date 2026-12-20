@@ -200,7 +200,6 @@ val checkDependencyLicenses = tasks.register("checkDependencyLicenses") {
 
         subprojects.forEach { sp ->
             val runtimeCfg = sp.configurations.findByName("runtimeClasspath") ?: return@forEach
-            runtimeCfg.resolvedConfiguration.lenientConfiguration.allModuleDependencies
             val artifacts = runtimeCfg.resolvedConfiguration.resolvedArtifacts
             artifacts.forEach { artifact ->
                 val id = artifact.id.componentIdentifier

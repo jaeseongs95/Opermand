@@ -49,15 +49,12 @@ class PortalExceptionTest {
             ExecutionAttempt expected = switch (code) {
                 case RequestErrorCode request -> request == RequestErrorCode.READ_COMMAND_EXECUTION_UNKNOWN ? ExecutionAttempt.ATTEMPTED
                     : request == RequestErrorCode.OPERATION_ACCEPTANCE_NOT_CONFIRMED ? ExecutionAttempt.UNKNOWN : ExecutionAttempt.NOT_ATTEMPTED;
-                case ArtifactErrorCode _ -> ExecutionAttempt.NOT_ATTEMPTED;
-                case HistoryErrorCode _ -> ExecutionAttempt.NOT_ATTEMPTED;
-                case CapacityErrorCode _ -> ExecutionAttempt.NOT_ATTEMPTED;
+                case ArtifactErrorCode _, HistoryErrorCode _, CapacityErrorCode _ -> ExecutionAttempt.NOT_ATTEMPTED;
                 case OperationErrorCode operation -> Set.of(OperationErrorCode.OPERATION_STORE_FAILED, OperationErrorCode.OPERATION_OUTCOME_PERSISTENCE_FAILED,
                     OperationErrorCode.OPERATION_DISPATCH_PERSISTENCE_FAILED, OperationErrorCode.OPERATION_NOTIFICATION_FAILED, OperationErrorCode.OPERATION_OBSERVER_ABORTED,
                     OperationErrorCode.OPERATION_CONTRACT_IMMUTABLE, OperationErrorCode.OPERATION_VERSION_CONFLICT, OperationErrorCode.INVALID_OPERATION_TRANSITION,
                     OperationErrorCode.INVALID_OPERATION_RECORD, OperationErrorCode.OUTPUT_VERSION_CONFLICT).contains(operation) ? ExecutionAttempt.UNKNOWN : ExecutionAttempt.NOT_ATTEMPTED;
-                case DesktopErrorCode _ -> ExecutionAttempt.UNKNOWN;
-                case TransferErrorCode _ -> ExecutionAttempt.UNKNOWN;
+                case DesktopErrorCode _, TransferErrorCode _ -> ExecutionAttempt.UNKNOWN;
                 case ExecutionErrorCode execution -> Set.of(ExecutionErrorCode.ARTIFACT_QUOTA, ExecutionErrorCode.ARTIFACT_STORAGE_FULL).contains(execution)
                     ? ExecutionAttempt.NOT_ATTEMPTED : ExecutionAttempt.UNKNOWN;
             };

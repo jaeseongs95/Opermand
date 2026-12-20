@@ -160,6 +160,17 @@ class PrivateFileVaultTest {
         // Empty file reads cleanly with maxBytes=0
         Path emptyFile = vault.createNewOwnerOnly(dir.resolve("empty.bin"), new byte[0]);
         assertThat(vault.readBoundedRegularFile(emptyFile, 0)).isEmpty();
+        assertThatThrownBy(() -> vault.readBoundedRegularFile(emptyFile, -1))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        // writePrivateTempAndReplace / writePrivateTempCreateNew sync target's parent directory rather than temp directory
+        List<Path> syncedDirs = new ArrayList<>();
+        PrivateFileVault syncRecordingVault = new PrivateFileVault(rules, Files::move, syncedDirs::add, ms -> { });
+        Path tempDir = dir.resolve("tmp-stage");
+        Path targetDir = Files.createDirectories(dir.resolve("target-stage"));
+        syncRecordingVault.writePrivateTempAndReplace(tempDir, "r", targetDir.resolve("a.bin"), new byte[] {1}, new SecureRandom());
+        syncRecordingVault.writePrivateTempCreateNew(tempDir, "n", targetDir.resolve("b.bin"), new byte[] {2}, new SecureRandom());
+        assertThat(syncedDirs).containsExactly(targetDir.toAbsolutePath().normalize(), targetDir.toAbsolutePath().normalize());
 
         // Missing file and directory rejected as UnsafeStorageException (and translated to IOException by *Io)
         Path missing = dir.resolve("missing.bin");
@@ -341,7 +352,10 @@ class PrivateFileVaultTest {
             "/tmp/LPT1.txt:ads",
             "/tmp/AUX . :stream",
             "/tmp/PRN   :data",
-            "/tmp/CON   "
+            "/tmp/CON   ",
+            "\\??\\C:\\temp\\opermand",
+            "C:\\temp\\CONIN$",
+            "/tmp/CONOUT$.txt"
         )) {
             assertThat(PrivateFileVault.isUncOrDevicePath(unsafeRaw)).as("raw=%s", unsafeRaw).isTrue();
             assertThatThrownBy(() -> PrivateFileVault.requireLocalPath(unsafeRaw))

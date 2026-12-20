@@ -334,6 +334,9 @@ test('styles.css mobile breakpoint enforces >= 44px touch targets for inline car
     assert.ok(mobileBlock.includes(selector), `Expected mobile 44px touch target selector ${selector} in styles.css`);
   }
   assert.match(mobileBlock, /min-height:\s*44px/);
+  assert.match(mobileBlock, /\.toast-region\s*\{[^}]*top:\s*max\(12px,\s*env\(safe-area-inset-top,\s*12px\)\)[^}]*bottom:\s*auto/);
+  assert.match(css, /\.toast\s*\{[^}]*overflow-wrap:\s*anywhere/);
+  assert.match(css, /\.input-with-action\s+\.btn\s*\{[^}]*white-space:\s*nowrap/);
 
   // Every var(--token) referenced in styles.css must be defined in styles.css
   const declared = new Set([...css.matchAll(/(--[A-Za-z0-9_-]+)\s*:/g)].map(m => m[1]));
@@ -370,6 +373,23 @@ test('reconciliation view replaces blocking confirm() with inline confirmation a
     const btnFailed = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Mark failed')[0];
     const btnNever = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Mark never ran')[0];
     assert.ok(btnCompleted && btnFailed && btnNever);
+
+    // Destructive FAILED outcome must focus Cancel initially rather than Confirm
+    const origFocus = FakeElement.prototype.focus;
+    const focusedLabels = [];
+    FakeElement.prototype.focus = function () {
+      focusedLabels.push(this.textContent);
+      return origFocus?.call(this);
+    };
+    try {
+      await btnFailed.click();
+      assert.equal(focusedLabels.at(-1), 'Cancel', 'Destructive FAILED reconcile prompt must initially focus Cancel');
+      const cancelBtnForFailed = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Cancel')[0];
+      assert.ok(cancelBtnForFailed);
+      await cancelBtnForFailed.click();
+    } finally {
+      FakeElement.prototype.focus = origFocus;
+    }
 
     await btnCompleted.click();
     assert.equal(nativeConfirmCalled, false, 'Reconcile must not call blocking globalThis.confirm()');

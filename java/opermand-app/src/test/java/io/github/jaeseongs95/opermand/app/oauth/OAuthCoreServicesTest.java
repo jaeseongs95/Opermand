@@ -171,4 +171,62 @@ class OAuthCoreServicesTest {
             .isInstanceOf(IllegalArgumentException.class);
         assertThat(policy.normalizeResourceUrl("HTTPS://MCP.Example:443/mcp/")).isEqualTo("https://mcp.example/mcp");
     }
+
+    @Test
+    void uriPolicyAndSettingsSnapshotRejectHiddenAndInvalidUnicodeCharacters() {
+        OAuthUriPolicy policy = new OAuthUriPolicy();
+        OAuthRuntimePolicy runtimePolicy = new OAuthRuntimePolicy(
+            Duration.ofSeconds(900), Duration.ofSeconds(3600), Duration.ofSeconds(120), Duration.ofSeconds(300),
+            true, 32, Duration.ofSeconds(86_400), List.of("client.example")
+        );
+        List<String> hiddenTokens = List.of(
+            "\u200B",
+            "\u202E",
+            "\uFEFF",
+            "\u3164",
+            "\u034F",
+            "\uFFA0",
+            "\uDB40\uDC20",
+            "\uD800",
+            "\n\r\t"
+        );
+        for (String token : hiddenTokens) {
+            String redirect = "https://client.example/cb" + token;
+            String resource = "https://mcp.example/" + token + "/mcp";
+            String auth = "https://admin.example/" + token + "/oauth/authorize";
+
+            assertThatThrownBy(() -> policy.validateRedirectUriForRegistration(redirect, OAuthRegistrationKind.MANUAL))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> policy.validateRedirectUriForRegistration(token, OAuthRegistrationKind.MANUAL))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThat(policy.matchesRegisteredRedirectUri(redirect, List.of("https://client.example/cb"), OAuthRegistrationKind.MANUAL))
+                .isFalse();
+            assertThat(policy.matchesRegisteredRedirectUri(redirect, List.of(redirect), OAuthRegistrationKind.MANUAL))
+                .isFalse();
+            assertThat(policy.isAllowedDcrRedirect(redirect, runtimePolicy)).isFalse();
+            assertThatThrownBy(() -> OAuthUriPolicy.validateConfiguredUrls(resource, "https://admin.example/oauth/authorize", "https://mcp.example/mcp", true, true))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> OAuthUriPolicy.validateConfiguredUrls(token, "https://admin.example/oauth/authorize", "https://mcp.example/mcp", false, false))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> OAuthUriPolicy.validateNonEmptyUrlCrossInvariants("https://mcp.example/mcp", auth, "https://mcp.example/mcp"))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> OAuthUriPolicy.validateNonEmptyUrlCrossInvariants(token, "", ""))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> policy.normalizeResourceUrl(resource))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> policy.originOf(resource))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> policy.hostOf(resource))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new OAuthServerSettings.Snapshot(false, false, false, resource, "", ""))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new OAuthServerSettings.Snapshot(false, false, false, "", auth, ""))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new OAuthServerSettings.Snapshot(false, false, false, "", "", resource))
+                .isInstanceOf(IllegalArgumentException.class);
+            OAuthServerSettings.Snapshot clean = new OAuthServerSettings.Snapshot(false, false, false, "", "", "");
+            assertThatThrownBy(() -> clean.withUrls(resource, "", ""))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+    }
 }

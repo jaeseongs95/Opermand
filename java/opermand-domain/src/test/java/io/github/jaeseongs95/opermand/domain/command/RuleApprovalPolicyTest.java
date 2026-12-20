@@ -153,7 +153,7 @@ class RuleApprovalPolicyTest {
             "remove-item C:\\temp\\x",
             "REMOVE-ITEM C:\\temp\\x",
             "Re`move-I`tem C:\\temp\\x",
-            "remove\u2019-item C:\\temp\\x",
+            "remove" + Character.toString(0x2019) + "-item C:\\temp\\x",
             "in'voke-ex\"pression 'whoami'",
             "Microsoft.PowerShell.Utility\\Invoke-Expression 'whoami'"
         )) {
@@ -171,7 +171,7 @@ class RuleApprovalPolicyTest {
             "C:\\Python312\\python.exe -I - [\"& ('cm'+'d.exe') /c whoami\"]",
             "C:\\Python312\\python.exe -I - [\"Microsoft.PowerShell.Utility\\Invoke-Expression\"]",
             "C:\\Python312\\python.exe -I - [\"Re`move-I`tem\"]",
-            "C:\\Python312\\python.exe -I - [\"remove\u2019-item\"]"
+            "C:\\Python312\\python.exe -I - [\"remove" + Character.toString(0x2019) + "-item\"]"
         )) {
             ApprovalSubject source = new ApprovalSubject.SubmittedSource(
                 new CommandText("C:\\Python312\\python.exe -I -"),

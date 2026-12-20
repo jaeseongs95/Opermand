@@ -173,7 +173,8 @@ class OAuthControllersMockMvcTest {
             },
             auditLog,
             new io.github.jaeseongs95.opermand.domain.id.Sha256Digester(),
-            FIXED_CLOCK
+            FIXED_CLOCK,
+            new java.security.SecureRandom()
         );
         ConfiguredTargets configuredTargets = List::of;
         TargetSource targetSource = id -> new io.github.jaeseongs95.opermand.domain.target.TargetLookup.NotRegistered(id);
@@ -272,12 +273,22 @@ class OAuthControllersMockMvcTest {
         // 2. Authorize with invalid or duplicate params returns 400 HTML + CSP none
         mockMvc.perform(get("/oauth/authorize").param("client_id", "unknown"))
             .andExpect(status().isBadRequest())
-            .andExpect(header().string("Content-Security-Policy", "default-src 'none'"))
+            .andExpect(header().string("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"))
             .andExpect(content().string(containsString("Authorization Request Rejected")));
         mockMvc.perform(get("/oauth/authorize").param("client_id", clientId).param("client_id", "other"))
             .andExpect(status().isBadRequest())
-            .andExpect(header().string("Content-Security-Policy", "default-src 'none'"))
+            .andExpect(header().string("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"))
             .andExpect(content().string(containsString("invalid_request")));
+        for (String badRawQuery : List.of("client_id=bad%GG", "client_id=a%00b", "state=x%0D%0Ay", "client_id=%u0041")) {
+            mockMvc.perform(get("/oauth/authorize")
+                    .with(req -> {
+                        req.setQueryString(badRawQuery);
+                        return req;
+                    }))
+                .andExpect(status().isBadRequest())
+                .andExpect(header().string("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"))
+                .andExpect(content().string(containsString("invalid_request")));
+        }
 
         // 3. Valid authorize redirects to /login when unauthenticated, /oauth when authenticated
         String verifier = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_";
@@ -492,12 +503,18 @@ class OAuthControllersMockMvcTest {
             .andExpect(status().isOk());
 
         // 8c. Malformed Basic Authorization headers on /oauth/token -> 401 invalid_client
+        // Use a dedicated source address so these 4 auth-failure probes do not share the throttle bucket with step 9.
         for (String badAuth : List.of(
             "Basic !!!not-base64!!!",
             "Basic " + Base64.getEncoder().encodeToString("nocolon".getBytes(StandardCharsets.UTF_8)),
-            "Basic " + Base64.getEncoder().encodeToString(":secret".getBytes(StandardCharsets.UTF_8))
+            "Basic " + Base64.getEncoder().encodeToString(":secret".getBytes(StandardCharsets.UTF_8)),
+            "Basic " + Base64.getEncoder().encodeToString(new byte[] {(byte) 0xFF, ':', 's'})
         )) {
             mockMvc.perform(post("/oauth/token")
+                    .with(req -> {
+                        req.setRemoteAddr("198.51.100.8");
+                        return req;
+                    })
                     .header(HttpHeaders.AUTHORIZATION, badAuth)
                     .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                     .param("grant_type", "authorization_code")
@@ -528,7 +545,8 @@ class OAuthControllersMockMvcTest {
                 .header(HttpHeaders.AUTHORIZATION, basicAuth)
                 .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                 .param("token", refreshToken))
-            .andExpect(status().isOk());
+            .andExpect(status().isOk())
+            .andExpect(header().string(HttpHeaders.PRAGMA, "no-cache"));
 
         mockMvc.perform(post("/oauth/revoke")
                 .header(HttpHeaders.AUTHORIZATION, basicAuth)
@@ -587,6 +605,7 @@ class OAuthControllersMockMvcTest {
                     {"client_name":"Dynamic MCP","redirect_uris":["http://127.0.0.1/dcr"],"token_endpoint_auth_method":"none"}
                     """))
             .andExpect(status().isCreated())
+            .andExpect(header().string(HttpHeaders.PRAGMA, "no-cache"))
             .andExpect(jsonPath("$.client_id").isNotEmpty())
             .andExpect(jsonPath("$.token_endpoint_auth_method").value("none"));
     }
@@ -653,6 +672,16 @@ class OAuthControllersMockMvcTest {
         mockMvc.perform(put("/api/oauth/control/urls").session(ownerSession).principal(ownerAuth)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"publicUrl\":\"https://x.example/" + "a".repeat(1000) + "\",\"authorizationUrl\":\"\",\"adminMcpResourceUrl\":\"\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("OAUTH_INVALID_URL"));
+        mockMvc.perform(put("/api/oauth/control/urls").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"publicUrl\":\"https://mcp2.example/mcp\\u200B\",\"authorizationUrl\":\"\",\"adminMcpResourceUrl\":\"\"}"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.code").value("OAUTH_INVALID_URL"));
+        mockMvc.perform(put("/api/oauth/control/urls").session(ownerSession).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"publicUrl\":\"\\thttps://mcp2.example/mcp\",\"authorizationUrl\":\"\",\"adminMcpResourceUrl\":\"\"}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("OAUTH_INVALID_URL"));
         mockMvc.perform(put("/api/oauth/control/urls").session(ownerSession).principal(ownerAuth)
@@ -1034,6 +1063,7 @@ class OAuthControllersMockMvcTest {
                 .param("token", "ort_any"))
             .andExpect(status().isTooManyRequests())
             .andExpect(header().exists(HttpHeaders.RETRY_AFTER))
+            .andExpect(header().string(HttpHeaders.PRAGMA, "no-cache"))
             .andExpect(jsonPath("$.error").value("temporarily_unavailable"));
 
         // Empty body on /oauth/register -> 400 invalid_client_metadata
@@ -1065,7 +1095,8 @@ class OAuthControllersMockMvcTest {
                     },
                     e -> {},
                     new io.github.jaeseongs95.opermand.domain.id.Sha256Digester(),
-                    FIXED_CLOCK
+                    FIXED_CLOCK,
+                    new java.security.SecureRandom()
                 ),
                 sessionAdapter,
                 webSecuritySettings,

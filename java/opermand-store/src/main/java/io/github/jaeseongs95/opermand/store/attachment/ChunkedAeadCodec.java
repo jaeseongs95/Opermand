@@ -335,6 +335,9 @@ public class ChunkedAeadCodec {
         if (keyIdBytes.length == 0 || keyIdBytes.length > 255) {
             throw new IllegalStateException("Key id length out of range: " + keyIdBytes.length);
         }
+        if (active.keyId().indexOf('|') >= 0) {
+            throw new IllegalStateException("Key id must not contain AAD delimiter '|'");
+        }
         int headerLength = FIXED_HEADER_PREFIX + keyIdBytes.length;
         ByteBuffer buf = ByteBuffer.allocate(headerLength);
         buf.put(MAGIC).put(version).putInt(CHUNK_PLAIN_BYTES).put((byte) keyIdBytes.length).put(keyIdBytes).flip();
@@ -555,7 +558,11 @@ public class ChunkedAeadCodec {
     private static void writeFullyAt(FileChannel channel, long position, ByteBuffer src) throws IOException {
         long pos = position;
         while (src.hasRemaining()) {
-            pos += channel.write(src, pos);
+            int written = channel.write(src, pos);
+            if (written <= 0) {
+                throw new IOException("File channel write made no progress at offset " + pos);
+            }
+            pos += written;
         }
     }
 

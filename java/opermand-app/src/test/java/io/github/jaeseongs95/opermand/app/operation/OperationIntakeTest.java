@@ -14,6 +14,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Optional;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -222,16 +223,16 @@ class OperationIntakeTest {
     private static PlatformTransactionManager noOpTxManager() {
         return new PlatformTransactionManager() {
             @Override
-            public TransactionStatus getTransaction(TransactionDefinition definition) {
+            public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) {
                 return new SimpleTransactionStatus();
             }
 
             @Override
-            public void commit(TransactionStatus status) {
+            public void commit(@NonNull TransactionStatus status) {
             }
 
             @Override
-            public void rollback(TransactionStatus status) {
+            public void rollback(@NonNull TransactionStatus status) {
             }
         };
     }

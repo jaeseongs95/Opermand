@@ -104,7 +104,14 @@ public class ArtifactImporter {
         }
         try (read) {
             ByteBuffer buffer = ByteBuffer.allocate(ChunkDigest.MAX_CHUNK_BYTES);
-            while (read.channel().read(buffer) >= 0) {
+            while (true) {
+                int readBytes = read.channel().read(buffer);
+                if (readBytes < 0) {
+                    break;
+                }
+                if (readBytes == 0) {
+                    throw new IOException("Source channel returned 0 bytes without reaching end-of-stream");
+                }
                 buffer.flip();
                 byte[] piece = new byte[buffer.remaining()];
                 buffer.get(piece);

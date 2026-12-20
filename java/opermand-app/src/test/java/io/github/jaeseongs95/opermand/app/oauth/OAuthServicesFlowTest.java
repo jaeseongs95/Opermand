@@ -20,6 +20,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -31,6 +32,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -318,7 +320,7 @@ class OAuthServicesFlowTest {
 
 
     @Test
-    void tokensAndAccessTokenCodecRejectMalformedInputs() throws Exception {
+    void tokensAndAccessTokenCodecRejectMalformedInputs() {
         assertThat(OAuthTokens.constantTimeEquals(null, "a")).isFalse();
         assertThat(OAuthTokens.constantTimeEquals("a", null)).isFalse();
         assertThat(OAuthTokens.constantTimeEquals("abc", "abcd")).isFalse();
@@ -557,11 +559,11 @@ class OAuthServicesFlowTest {
     }
 
     @Test
-    void keyAdminAndTokenServiceAndPruneCoverErrorAndFallbackPaths() throws Exception {
+    void keyAdminAndTokenServiceAndPruneCoverErrorAndFallbackPaths() {
         // KeyAdmin listKeys + retire / forceRetire boundaries
         List<SigningKeyRow> keys = keyAdminService.listKeys();
         assertThat(keys).hasSize(1);
-        OAuthKeyId activeId = keys.get(0).keyId();
+        OAuthKeyId activeId = keys.getFirst().keyId();
 
         assertThatThrownBy(() -> keyAdminService.retireKey(new OAuthKeyId("ok_missing"), "admin")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> keyAdminService.forceRetireKey(new OAuthKeyId("ok_missing"), "admin")).isInstanceOf(IllegalArgumentException.class);
@@ -656,7 +658,7 @@ class OAuthServicesFlowTest {
 
 
     @Test
-    void keyRingSnapshotAndAdditionalServiceBranches() throws Exception {
+    void keyRingSnapshotAndAdditionalServiceBranches() {
         // OAuthKeyRingSnapshot null/blank/containsKey/jwksKeys branches
         OAuthKeyRingSnapshot emptySnap = new OAuthKeyRingSnapshot(null, null);
         assertThat(emptySnap.activeKey()).isEmpty();
@@ -751,7 +753,7 @@ class OAuthServicesFlowTest {
     }
 
     private static OAuthProtocolError rejected(Object result) {
-        if (result instanceof TokenExchangeResult.Rejected r) return r.error();
+        if (result instanceof TokenExchangeResult.Rejected(OAuthProtocolError error)) return error;
         if (result instanceof DcrResult.Rejected r) return r.error();
         if (result instanceof HandoffResult.Rejected r) return r.error();
         if (result instanceof ConsentDecisionResult.Rejected r) return r.error();
@@ -1317,13 +1319,13 @@ class OAuthServicesFlowTest {
         // Simulate concurrent revocation occurring between rotateRefreshTokenIfActive and updateTokenFamilyRefreshed
         AtomicBoolean rolledBack = new AtomicBoolean(false);
         PlatformTransactionManager trackingTx = new PlatformTransactionManager() {
-            @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
-            @Override public void commit(TransactionStatus status) {
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+            @Override public void commit(@NonNull TransactionStatus status) {
                 if (status.isRollbackOnly()) {
                     rolledBack.set(true);
                 }
             }
-            @Override public void rollback(TransactionStatus status) { rolledBack.set(true); }
+            @Override public void rollback(@NonNull TransactionStatus status) { rolledBack.set(true); }
         };
         InMemoryOAuthRepository racingRepo = new InMemoryOAuthRepository() {
             @Override
@@ -1348,13 +1350,13 @@ class OAuthServicesFlowTest {
         // Simulate missing refresh token row after rotation -> rolls back & rejects INVALID_GRANT
         AtomicBoolean missingRolledBack = new AtomicBoolean(false);
         PlatformTransactionManager missingTx = new PlatformTransactionManager() {
-            @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
-            @Override public void commit(TransactionStatus status) {
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+            @Override public void commit(@NonNull TransactionStatus status) {
                 if (status.isRollbackOnly()) {
                     missingRolledBack.set(true);
                 }
             }
-            @Override public void rollback(TransactionStatus status) { missingRolledBack.set(true); }
+            @Override public void rollback(@NonNull TransactionStatus status) { missingRolledBack.set(true); }
         };
         InMemoryOAuthRepository missingRowRepo = new InMemoryOAuthRepository() {
             @Override
@@ -1478,10 +1480,10 @@ class OAuthServicesFlowTest {
             }
         };
         PlatformTransactionManager barrierTx = new PlatformTransactionManager() {
-            @Override public TransactionStatus getTransaction(TransactionDefinition definition) {
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) {
                 return new SimpleTransactionStatus();
             }
-            @Override public void commit(TransactionStatus status) {
+            @Override public void commit(@NonNull TransactionStatus status) {
                 if (pauseAfterWriteCommit.compareAndSet(true, false)) {
                     writeTxDone.countDown();
                     try {
@@ -1492,7 +1494,7 @@ class OAuthServicesFlowTest {
                     }
                 }
             }
-            @Override public void rollback(TransactionStatus status) {}
+            @Override public void rollback(@NonNull TransactionStatus status) {}
         };
         OAuthKeyAdminService delayedRetireAdmin = new OAuthKeyAdminService(
             settings, syncKeyStore, markingRepo, sharedBootstrap, auditEvents::add, barrierTx, clock
@@ -1579,15 +1581,15 @@ class OAuthServicesFlowTest {
             }
         };
         PlatformTransactionManager forceRetireTx = new PlatformTransactionManager() {
-            @Override public TransactionStatus getTransaction(TransactionDefinition definition) {
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) {
                 return new SimpleTransactionStatus();
             }
-            @Override public void commit(TransactionStatus status) {
+            @Override public void commit(@NonNull TransactionStatus status) {
                 if (markForceRetireCommit.compareAndSet(true, false)) {
                     threadBDbCommitted.countDown();
                 }
             }
-            @Override public void rollback(TransactionStatus status) {}
+            @Override public void rollback(@NonNull TransactionStatus status) {}
         };
         OAuthKeyBootstrapService lockedBootstrap = new OAuthKeyBootstrapService(
             settings, lockingProbeKeyStore, syncRepo, keyRingHolder, txManager, clock, new SecureRandom()
@@ -1671,6 +1673,47 @@ class OAuthServicesFlowTest {
         }
     }
 
+    @Test
+    void controlUpdateUrlsAndConsentCreateHandoffRejectHiddenAndInvalidUnicode() throws Exception {
+        AtomicReference<OAuthServerSettings.Snapshot> saved = new AtomicReference<>();
+        OAuthControlService control = controlService(saved);
+        RegisteredClient client = adminService.registerManualClient(
+            "Hidden Uri Test Client", List.of("https://client.example/cb"), OAuthClientAuthMethod.NONE, "owner"
+        );
+        String verifier = "v".repeat(48);
+        String challenge = pkceChallenge(verifier);
+        List<String> hiddenTokens = List.of("\u200B", "\u202E", "\uFEFF", "\u3164", "\u034F", "\uFFA0", "\uDB40\uDC20", "\uD800");
+
+        for (String token : hiddenTokens) {
+            String badRedirect = "https://client.example/cb" + token;
+            String badResource = "https://mcp.example/" + token + "/mcp";
+            assertThat(consentService.createHandoff(new AuthorizeRequest(
+                client.client().clientId().value(), badRedirect, "code", challenge, "S256",
+                PUBLIC_URL, "mcp:tools", "st"
+            ))).isInstanceOfSatisfying(HandoffResult.Rejected.class,
+                r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_REDIRECT_URI));
+            assertThat(consentService.createHandoff(new AuthorizeRequest(
+                client.client().clientId().value(), "https://client.example/cb", "code", challenge, "S256",
+                badResource, "mcp:tools", "st"
+            ))).isInstanceOfSatisfying(HandoffResult.Rejected.class,
+                r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_TARGET));
+        }
+
+        control.changeMode(OAuthOperatingMode.OFF, "owner");
+        String beforePublic = settings.publicUrl();
+        for (String token : hiddenTokens) {
+            String badPublic = "https://mcp.example/" + token + "/mcp";
+            String badAuth = "https://admin.example/" + token + "/oauth/authorize";
+            assertThatThrownBy(() -> control.updateUrls(badPublic, AUTH_URL, badPublic, "owner"))
+                .isInstanceOfSatisfying(ControlRefusedException.class,
+                    e -> assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL));
+            assertThatThrownBy(() -> control.updateUrls(PUBLIC_URL, badAuth, PUBLIC_URL, "owner"))
+                .isInstanceOfSatisfying(ControlRefusedException.class,
+                    e -> assertThat(e.refusal()).isEqualTo(Refusal.INVALID_URL));
+            assertThat(settings.publicUrl()).isEqualTo(beforePublic);
+        }
+    }
+
     private List<TokenFamilyRow> families() {
         return List.copyOf(repo.families.values());
     }
@@ -1693,8 +1736,8 @@ class OAuthServicesFlowTest {
 
     private static <T> ObjectProvider<T> singleProvider(T instance) {
         return new ObjectProvider<>() {
-            @Override public T getObject() { return instance; }
-            @Override public T getObject(Object... args) { return instance; }
+            @Override public @NonNull T getObject() { return Objects.requireNonNull(instance, "instance"); }
+            @Override public @NonNull T getObject(Object @NonNull ... args) { return Objects.requireNonNull(instance, "instance"); }
             @Override public T getIfAvailable() { return instance; }
             @Override public T getIfUnique() { return instance; }
         };
@@ -1710,9 +1753,9 @@ class OAuthServicesFlowTest {
     }
 
     private static final class NoopTxManager implements PlatformTransactionManager {
-        @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
-        @Override public void commit(TransactionStatus status) {}
-        @Override public void rollback(TransactionStatus status) {}
+        @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+        @Override public void commit(@NonNull TransactionStatus status) {}
+        @Override public void rollback(@NonNull TransactionStatus status) {}
     }
 
     private static final class InMemoryKeyStore implements OAuthSigningKeyStore {
@@ -1878,7 +1921,7 @@ class OAuthServicesFlowTest {
         @Override public int updateTokenFamilyRefreshed(OAuthFamilyId familyId, Instant refreshedAt, Instant newExpiresAt) {
             TokenFamilyRow f = families.get(familyId);
             if (f == null || f.revokedAt() != null || isClientRevoked(f.clientId())) return 0;
-            families.put(familyId, new TokenFamilyRow(f.familyId(), f.clientId(), f.ownerId(), f.resourceUri(), f.grantedScopes(), f.approvedBy(), f.createdAt(), refreshedAt, newExpiresAt, f.revokedAt(), f.revokedBy(), f.revocationReason()));
+            families.put(familyId, new TokenFamilyRow(f.familyId(), f.clientId(), f.ownerId(), f.resourceUri(), f.grantedScopes(), f.approvedBy(), f.createdAt(), refreshedAt, newExpiresAt, null, f.revokedBy(), f.revocationReason()));
             return 1;
         }
         @Override public int revokeTokenFamily(OAuthFamilyId familyId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason) {

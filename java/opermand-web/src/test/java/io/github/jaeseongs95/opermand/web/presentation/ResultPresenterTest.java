@@ -50,11 +50,13 @@ class ResultPresenterTest {
 
         ProblemDetail problem = presenter.toProblemDetail(refusal);
         assertThat(problem.getStatus()).isEqualTo(507);
-        assertThat(problem.getType().toString()).isEqualTo("urn:opermand:error:ARTIFACT_QUOTA");
-        assertThat(problem.getProperties()).containsEntry("code", "ARTIFACT_QUOTA")
+        assertThat(problem.getType()).isNotNull().hasToString("urn:opermand:error:ARTIFACT_QUOTA");
+        Map<String, Object> properties = problem.getProperties();
+        assertThat(properties).isNotNull()
+            .containsEntry("code", "ARTIFACT_QUOTA")
             .containsEntry("retryable", true)
             .containsEntry("executionAttempted", false);
-        Object rawDetail = problem.getProperties().get("detail");
+        Object rawDetail = properties.get("detail");
         assertThat(rawDetail).isInstanceOf(Map.class);
         Map<?, ?> detail = (Map<?, ?>) rawDetail;
         assertThat(detail.get("kind")).isEqualTo("budget");

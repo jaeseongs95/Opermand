@@ -41,7 +41,7 @@ class PosixPrivateStorageTest {
 
     @BeforeEach
     void onlyWhereTheFileStoreHasPermissionBits() throws IOException {
-        TestStorage.requireOrSkip("posix", rule.supports(Files.getFileStore(directory)),
+        TestStorage.requireAbility("posix", rule.supports(Files.getFileStore(directory)),
             "the file store of the test folder has no posix view (it is an NTFS volume); the Linux CI requires it (-Pportal.test.require=posix) and fails instead of skipping");
     }
 

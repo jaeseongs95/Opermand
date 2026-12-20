@@ -40,6 +40,7 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 
 /**
@@ -569,12 +570,11 @@ public class SessionProbeController {
     }
 
     private static boolean isJsonContentType(HttpServletRequest request) {
-        String encoding = request.getHeader(HttpHeaders.CONTENT_ENCODING);
-        if (encoding != null && !encoding.isBlank() && !"identity".equalsIgnoreCase(encoding.trim())) {
+        if (!AdminRequestPolicy.hasAllowedContentEncoding(request)) {
             return false;
         }
         String ct = request.getContentType();
-        if (ct == null) {
+        if (ct == null || Utf8Text.hasInvalidOrHiddenCharacters(ct)) {
             return false;
         }
         String normalized = ct.trim().toLowerCase(Locale.ROOT);

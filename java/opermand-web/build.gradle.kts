@@ -43,11 +43,44 @@ extensions.configure<org.sonarqube.gradle.SonarExtension> {
     }
 }
 
+val cardAppFile = layout.projectDirectory.file("src/main/js/card-app.mjs").asFile
+tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") {
+    inputs.file(cardAppFile)
+    doLast {
+        val cardHtmlOut = destinationDir.resolve("mcp/card.html")
+        if (!cardHtmlOut.isFile) {
+            throw GradleException("Missing processed resource mcp/card.html")
+        }
+        val moduleSource = cardAppFile.readText(Charsets.UTF_8).replace("\r\n", "\n")
+        if (Regex("</script", RegexOption.IGNORE_CASE).containsMatchIn(moduleSource)) {
+            throw GradleException("src/main/js/card-app.mjs must not contain a closing script tag sequence")
+        }
+        val marker = "export function initCard("
+        if (!moduleSource.startsWith(marker)) {
+            throw GradleException("src/main/js/card-app.mjs must start with '$marker'")
+        }
+        val body = "function initCard(" + moduleSource.removePrefix(marker).trimEnd()
+        val inlineScript = "(() => {\n$body\ninitCard(globalThis);\n})();"
+        val html = cardHtmlOut.readText(Charsets.UTF_8).replace("\r\n", "\n")
+        val openTag = "<script>"
+        val closeTag = "</script>"
+        val openIdx = html.indexOf(openTag)
+        val closeIdx = if (openIdx >= 0) html.indexOf(closeTag, openIdx + openTag.length) else -1
+        if (openIdx < 0 || closeIdx < 0) {
+            throw GradleException("mcp/card.html must contain a <script>...</script> block")
+        }
+        val updated = html.substring(0, openIdx + openTag.length) + "\n" + inlineScript + "\n  " + html.substring(closeIdx)
+        cardHtmlOut.writeText(updated, Charsets.UTF_8)
+    }
+}
+
 val jsTest = tasks.register<Exec>("jsTest") {
     group = "verification"
     description = "Runs Admin UI JavaScript unit tests (including oauth-view.test.mjs) via node --test and emits LCOV on Node 20+."
     workingDir = webProjectDir
     inputs.files(fileTree("src/main/resources/static/assets") { include("*.js") })
+    inputs.files(fileTree("src/main/js") { include("*.mjs") })
+    inputs.file("src/main/resources/mcp/card.html")
     inputs.files(fileTree("src/test/js") { include("*.mjs") })
     outputs.upToDateWhen { false }
     val testFiles = fileTree("src/test/js") { include("*.mjs") }.files.sortedBy { it.name }

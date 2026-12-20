@@ -28,6 +28,8 @@ services:
       - timezone=UTC
       - -c
       - log_timezone=UTC
+      - -c
+      - password_encryption=scram-sha-256
     tmpfs:
       - /var/lib/postgresql:size=512m
     secrets:

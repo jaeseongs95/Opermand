@@ -196,7 +196,9 @@ class ManagedTargetStoreAndSecretTest {
             @Override public List<DesktopLeaseRecord> listOpen() { return openLeases; }
             @Override public long countOpen() { return openLeases.size(); }
         };
-        JdbcActiveTargetWorkCheck busyCheck = new JdbcActiveTargetWorkCheck(jdbcClient, new SimpleProvider<>(leaseStore));
+        assertThatThrownBy(() -> new JdbcActiveTargetWorkCheck(jdbcClient, null))
+            .isInstanceOf(NullPointerException.class);
+        JdbcActiveTargetWorkCheck busyCheck = new JdbcActiveTargetWorkCheck(jdbcClient, leaseStore);
         assertThat(busyCheck.check(new TargetId("lin")).busy()).isFalse();
 
         String opId = "1".repeat(48);
@@ -504,7 +506,8 @@ class ManagedTargetStoreAndSecretTest {
             .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
         assertThatThrownBy(() -> fileRootStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
             .isInstanceOf(UncheckedIOException.class);
-        fileRootStore.deleteIfExists("b".repeat(48));
+        assertThatThrownBy(() -> fileRootStore.deleteIfExists("b".repeat(48)))
+            .isInstanceOf(UnsafeStorageException.class);
 
         // 6. Destination path already occupied by a directory is rejected before atomic move
         SecureRandom deterministicIdRandom = new SecureRandom() {
@@ -730,7 +733,8 @@ class ManagedTargetStoreAndSecretTest {
             .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
         assertThatThrownBy(() -> ancestorStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked-ancestor")))
             .isInstanceOf(UncheckedIOException.class);
-        ancestorStore.deleteIfExists(realId);
+        assertThatThrownBy(() -> ancestorStore.deleteIfExists(realId))
+            .isInstanceOf(UnsafeStorageException.class);
         assertThat(Files.isRegularFile(realInside)).isTrue();
     }
 
@@ -759,7 +763,8 @@ class ManagedTargetStoreAndSecretTest {
             .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
         assertThatThrownBy(() -> directStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
             .isInstanceOf(UncheckedIOException.class);
-        directStore.deleteIfExists(secretId);
+        assertThatThrownBy(() -> directStore.deleteIfExists(secretId))
+            .isInstanceOf(UnsafeStorageException.class);
         assertThat(Files.isRegularFile(realSecretFile)).isTrue();
 
         // 2. Ancestor NTFS junction above target-secrets folder
@@ -770,7 +775,8 @@ class ManagedTargetStoreAndSecretTest {
             .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
         assertThatThrownBy(() -> ancestorStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked-ancestor")))
             .isInstanceOf(UncheckedIOException.class);
-        ancestorStore.deleteIfExists(secretId);
+        assertThatThrownBy(() -> ancestorStore.deleteIfExists(secretId))
+            .isInstanceOf(UnsafeStorageException.class);
         assertThat(Files.isRegularFile(realSecretFile)).isTrue();
     }
 
@@ -815,7 +821,8 @@ class ManagedTargetStoreAndSecretTest {
                 .isInstanceOf(UncheckedIOException.class);
             assertThat(traversalStore.resolve(storedId, alias, TargetSecretKind.PASSWORD))
                 .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
-            traversalStore.deleteIfExists(storedId);
+            assertThatThrownBy(() -> traversalStore.deleteIfExists(storedId))
+                .isInstanceOf(UnsafeStorageException.class);
             assertThat(Files.isRegularFile(encFile)).isTrue();
         } finally {
             Files.deleteIfExists(linked);
@@ -846,31 +853,77 @@ class ManagedTargetStoreAndSecretTest {
         }
     }
 
-    private static final class SimpleProvider<T> implements org.springframework.beans.factory.ObjectProvider<T> {
-        private final T instance;
+    @Test
+    @DisplayName("FileTargetSecretStore.deleteIfExists propagates IOException wrapped in UncheckedIOException with cause preserved")
+    void deleteIfExistsPropagatesIoFailure(@TempDir Path dir) {
+        StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
+        PrivateStorages storages = TestStorage.rules();
+        SecureRandom random = new SecureRandom();
+        AttachmentKeyring keyring = new AttachmentKeyring(roots, storages, random, Clock.fixed(NOW, ZoneOffset.UTC), null);
+        FileTargetSecretStore store = new FileTargetSecretStore(
+            roots,
+            keyring,
+            storages,
+            random,
+            Files::move,
+            _ -> {
+                throw new IOException("simulated delete failure");
+            }
+        );
+        ProfileAlias alias = new ProfileAlias("del_rw");
+        String secretId = store.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("keep-on-delete-fail"));
+        assertThatThrownBy(() -> store.deleteIfExists(secretId))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasCauseInstanceOf(IOException.class)
+            .satisfies(ex -> assertThat(ex.getCause().getMessage()).isEqualTo("simulated delete failure"));
+    }
 
-        SimpleProvider(T instance) {
-            this.instance = instance;
-        }
+    @Test
+    @DisplayName("JdbcManagedTargetStore atomic upserts insert and update via Savepoint without SELECT COUNT(*) TOCTOU")
+    void atomicUpsertsWorkWithJdbcOperations() {
+        JdbcManagedTargetStore store = new JdbcManagedTargetStore(jdbcClient, jdbc, timestamps);
+        store.initializeSeed(new ManagedTargetSnapshot(1L, NOW, List.of(), List.of()));
 
-        @Override
-        public T getObject() {
-            return instance;
-        }
+        ManagedProfileRecord profile = new ManagedProfileRecord(
+            new ProfileAlias("atomic_ro"), new TargetId("atomic_node"), TargetOrigin.MANAGED,
+            new ConnectionProfile("10.0.0.9", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.given("/srv"), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord writeProfile = new ManagedProfileRecord(
+            new ProfileAlias("atomic_rw"), new TargetId("atomic_node"), TargetOrigin.MANAGED,
+            new ConnectionProfile("10.0.0.9", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.given("/srv"), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        store.upsertProfile(profile);
+        store.upsertProfile(writeProfile);
+        store.upsertProfile(new ManagedProfileRecord(
+            profile.alias(), profile.ownerTargetId(), TargetOrigin.MANAGED, profile.connection(), true, Setting.unset(), null, null, null, NOW.plusSeconds(5)
+        ));
+        Target target = new Target(
+            new TargetId("atomic_node"), TargetDisplayName.of("Atomic Node"),
+            new ProfileAlias("atomic_ro"), new ProfileAlias("atomic_rw"), new ProfileAlias("v1"),
+            Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+            Setting.unset(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(),
+            new DesktopSettings.NoDesktop(), Setting.unset()
+        );
+        store.upsertTarget(new ManagedTargetRecord(target, TargetOrigin.MANAGED, NOW));
+        store.upsertTarget(new ManagedTargetRecord(
+            new Target(
+                target.id(), TargetDisplayName.of("Atomic Node Updated"),
+                target.readProfile(), target.writeProfile(), new ProfileAlias("v2"),
+                Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+                Setting.unset(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(),
+                new DesktopSettings.NoDesktop(), Setting.unset()
+            ),
+            TargetOrigin.MANAGED, NOW.plusSeconds(5)
+        ));
 
-        @Override
-        public T getObject(Object... args) {
-            return instance;
-        }
-
-        @Override
-        public T getIfAvailable() {
-            return instance;
-        }
-
-        @Override
-        public T getIfUnique() {
-            return instance;
-        }
+        ManagedTargetSnapshot loaded = store.loadAll();
+        assertThat(loaded.profiles()).hasSize(2);
+        assertThat(loaded.profiles().stream().filter(p -> p.alias().value().equals("atomic_ro")).findFirst().orElseThrow().cert()).isTrue();
+        assertThat(loaded.targets()).hasSize(1);
+        assertThat(loaded.targets().getFirst().target().displayName().value()).isEqualTo("Atomic Node Updated");
     }
 }

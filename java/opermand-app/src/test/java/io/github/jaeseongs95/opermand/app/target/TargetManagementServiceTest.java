@@ -14,6 +14,7 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -23,9 +24,7 @@ import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import io.github.jaeseongs95.opermand.app.audit.AuditAction;
 import io.github.jaeseongs95.opermand.app.audit.AuditEvent;
-import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
-import io.github.jaeseongs95.opermand.app.remote.SessionPoolControl;
 import io.github.jaeseongs95.opermand.app.remote.SshConnectionTester;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
@@ -153,18 +152,18 @@ class TargetManagementServiceTest {
         }
 
         @Override
-        public TransactionStatus getTransaction(TransactionDefinition definition) {
+        public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) {
             checkpoint = store.checkpoint();
             return new SimpleTransactionStatus();
         }
 
         @Override
-        public void commit(TransactionStatus status) {
+        public void commit(@NonNull TransactionStatus status) {
             checkpoint = null;
         }
 
         @Override
-        public void rollback(TransactionStatus status) {
+        public void rollback(@NonNull TransactionStatus status) {
             if (checkpoint != null) {
                 store.restore(checkpoint);
                 checkpoint = null;
@@ -209,11 +208,11 @@ class TargetManagementServiceTest {
         TargetManagementService svc = new TargetManagementService(
             registry, store, secretStore,
             id -> busy.get() ? new ActiveTargetWorkCheck.TargetBusyStatus(1, 0) : new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            (SessionPoolControl) evicted::add,
+            evicted::add,
             alias -> failProbe.get()
                 ? new SshConnectionTester.ConnectionTestResult.Unreachable("AUTHENTICATION_FAILED", "denied")
                 : new SshConnectionTester.ConnectionTestResult.Reachable(12L),
-            (AuditLog) audits::add,
+            audits::add,
             new InMemoryTxManager(store),
             new Sha256Digester(),
             Clock.fixed(NOW, ZoneOffset.UTC),
@@ -1839,5 +1838,110 @@ class TargetManagementServiceTest {
         assertThat(audits.getLast().correlationKey()).isNull();
         svc.testConnection(new TargetId("node02"), "owner\uD800spoof");
         assertThat(audits.getLast().correlationKey()).isNull();
+    }
+
+    @Test
+    @DisplayName("rejects control and hidden Unicode across every target string field before blank checks")
+    void rejectsHiddenUnicodeMatrixAcrossAllStringFields() {
+        ManagedProfileRecord ro = new ManagedProfileRecord(
+            new ProfileAlias("ex_ro"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ex.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord rw = new ManagedProfileRecord(
+            new ProfileAlias("ex_rw"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("ex.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(1L, NOW, List.of(ro, rw), List.of());
+        LiveTargetRegistry registry = new LiveTargetRegistry(seed, new Sha256Digester());
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        TargetManagementService svc = new TargetManagementService(
+            registry, store, new MemorySecretStore(),
+            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            alias -> {},
+            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            ev -> {},
+            new InMemoryTxManager(store),
+            new Sha256Digester(),
+            Clock.fixed(NOW, ZoneOffset.UTC),
+            seed
+        );
+        svc.run();
+
+        List<String> hiddenValues = List.of("\n\r\t", "\u200B", "\u202E", "\uFEFF", "\u3164", "\u034F", "\uFFA0", "\uDB40\uDC20", "\uD800");
+        for (String bad : hiddenValues) {
+            assertInvalidFieldMessage(svc, "targetId", new TargetManagementPort.AttachTargetCommand(
+                1L, bad, "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, "/srv", false, null, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "host", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-host", "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                bad, 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, "/srv", false, null, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "user", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-user", "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, bad, PIN, null, AuthMethod.AGENT,
+                null, "/srv", false, null, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "trustedHostKey", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-pin", "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", bad, null, AuthMethod.AGENT,
+                null, "/srv", false, null, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "keychainEntry", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-kc", "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, "/srv", false, bad, false, null, null, null,
+                null, null, "/srv", null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "allowedRoot", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-root", "Node", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, "/srv", false, null, false, null, null, null,
+                null, null, bad, null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "windowsWorkdir", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-wwd", "Node", TargetOs.WINDOWS, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, null, false, null, false, null, null, null,
+                null, null, null, null, bad, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "windowsPython", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-wpy", "Node", TargetOs.WINDOWS, true, ProfileMode.DIRECT,
+                "10.0.0.10", 22, "ops", PIN, null, AuthMethod.AGENT,
+                null, null, false, null, false, null, null, null,
+                null, null, null, null, null, bad, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "readProfile", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-rp", "Node", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+                null, 22, null, null, null, null,
+                null, null, false, null, false, null, null, null,
+                "ex_ro".equals(bad) ? "other" : bad, "ex_rw", null, null, null, null, 10, 4
+            ));
+            assertInvalidFieldMessage(svc, "writeProfile", new TargetManagementPort.AttachTargetCommand(
+                1L, "node-wp", "Node", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+                null, 22, null, null, null, null,
+                null, null, false, null, false, null, null, null,
+                "ex_ro", bad, null, null, null, null, 10, 4
+            ));
+        }
+    }
+
+    private static void assertInvalidFieldMessage(TargetManagementService svc, String field, TargetManagementPort.AttachTargetCommand cmd) {
+        assertThatThrownBy(() -> svc.attach(cmd, "owner"))
+            .as("field %s", field)
+            .isInstanceOfSatisfying(TargetManagementException.class, ex -> {
+                assertThat(ex.error()).isEqualTo(TargetManagementError.INVALID_CONFIG);
+                assertThat(ex.getMessage()).isEqualTo(field + " has invalid characters");
+            });
     }
 }

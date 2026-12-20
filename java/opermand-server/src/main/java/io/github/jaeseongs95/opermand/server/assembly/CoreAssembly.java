@@ -34,6 +34,8 @@ import io.github.jaeseongs95.opermand.store.StoreConfiguration;
 @EnableScheduling
 public class CoreAssembly {
 
+    static final long MAX_OAUTH_PRUNE_DELAY_MS = Duration.ofDays(30).toMillis();
+
     @Bean
     public SchedulingConfigurer coreSchedulingConfigurer(
         ObjectProvider<TaskScheduler> taskScheduler,
@@ -43,8 +45,14 @@ public class CoreAssembly {
         OAuthPruner oAuthPruner,
         Environment environment
     ) {
-        long pruneIntervalMs = environment.getProperty("opermand.oauth.prune-interval-ms", Long.class, 300_000L);
-        long pruneInitialDelayMs = environment.getProperty("opermand.oauth.prune-initial-delay-ms", Long.class, 60_000L);
+        long pruneIntervalMs = validatePositiveBoundedMillis(
+            "opermand.oauth.prune-interval-ms",
+            environment.getProperty("opermand.oauth.prune-interval-ms", Long.class, 300_000L)
+        );
+        long pruneInitialDelayMs = validatePositiveBoundedMillis(
+            "opermand.oauth.prune-initial-delay-ms",
+            environment.getProperty("opermand.oauth.prune-initial-delay-ms", Long.class, 60_000L)
+        );
         return registrar -> {
             taskScheduler.ifAvailable(registrar::setTaskScheduler);
             registrar.addFixedDelayTask(new IntervalTask(
@@ -56,5 +64,12 @@ public class CoreAssembly {
             registrar.addFixedDelayTask(new IntervalTask(
                 oAuthPruner::runScheduled, Duration.ofMillis(pruneIntervalMs), Duration.ofMillis(pruneInitialDelayMs)));
         };
+    }
+
+    private static long validatePositiveBoundedMillis(String propertyName, long value) {
+        if (value <= 0L || value > MAX_OAUTH_PRUNE_DELAY_MS) {
+            throw new IllegalArgumentException(propertyName + " must be between 1 and " + MAX_OAUTH_PRUNE_DELAY_MS + " ms, got: " + value);
+        }
+        return value;
     }
 }

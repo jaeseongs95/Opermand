@@ -25,7 +25,7 @@ public record Ipv6Literal(String text) {
         }
         String head = compress >= 0 ? text.substring(0, compress) : text;
         String tail = compress >= 0 ? text.substring(compress + 2) : "";
-        if (!isRun(head) || !isRun(tail)) {
+        if (isNotRun(head) || isNotRun(tail)) {
             return false;
         }
         int[] first = values(head);
@@ -46,17 +46,17 @@ public record Ipv6Literal(String text) {
         return serialize(pieces).equals(text);
     }
 
-    /** True for an empty run or colon separated pieces of one to four lowercase hex digits. */
-    private static boolean isRun(String run) {
+    /** True when a run is neither empty nor colon separated pieces of one to four lowercase hex digits. */
+    private static boolean isNotRun(String run) {
         if (run.isEmpty()) {
-            return true;
+            return false;
         }
         for (String part : run.split(":", -1)) {
             if (!PIECE.matcher(part).matches()) {
-                return false;
+                return true;
             }
         }
-        return true;
+        return false;
     }
 
     private static int[] values(String run) {

@@ -170,8 +170,8 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
             if (pos < 0) {
                 return false;
             }
-            boolean leftOk = pos == 0 || !isLowerNameCharacter(haystack.charAt(pos - 1));
-            boolean rightOk = pos + needleLen == hayLen || !isLowerNameCharacter(haystack.charAt(pos + needleLen));
+            boolean leftOk = pos == 0 || isNotLowerNameCharacter(haystack.charAt(pos - 1));
+            boolean rightOk = pos + needleLen == hayLen || isNotLowerNameCharacter(haystack.charAt(pos + needleLen));
             if (leftOk && rightOk) {
                 return true;
             }
@@ -180,8 +180,8 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
         return false;
     }
 
-    private static boolean isLowerNameCharacter(char c) {
-        return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '+' || c == '-';
+    private static boolean isNotLowerNameCharacter(char c) {
+        return !((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '+' || c == '-');
     }
 
     /**

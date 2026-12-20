@@ -25,7 +25,8 @@ public final class TestMigrateFsLinks {
             Files.createSymbolicLink(link, target);
             return link;
         } catch (UnsupportedOperationException | IOException e) {
-            if (!Files.getFileStore(target).supportsFileAttributeView("acl")
+            Path storeProbe = link.getParent() != null ? link.getParent() : link.toAbsolutePath().getParent();
+            if (!Files.getFileStore(storeProbe).supportsFileAttributeView("acl")
                 || FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
                 throw e;
             }
@@ -35,7 +36,9 @@ public final class TestMigrateFsLinks {
 
     /** Creates an unprivileged Windows NTFS junction through the single isolated fixture boundary. */
     public static Path createNtfsJunction(Path link, Path target) throws IOException, InterruptedException {
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+        String linkAbs = requireSafeMklinkArgument(link.toAbsolutePath().toString(), "link");
+        String targetAbs = requireSafeMklinkArgument(target.toAbsolutePath().toString(), "target");
+        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkAbs, targetAbs)
             .redirectErrorStream(true)
             .start();
         CompletableFuture<String> outFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(p.getInputStream()));
@@ -46,7 +49,7 @@ public final class TestMigrateFsLinks {
                 p.destroyForcibly();
                 throw new IOException("mklink /J timed out after 10s: " + readBoundedOutput(outFuture));
             }
-            String out = outFuture.join();
+            String out = readBoundedOutput(outFuture);
             assertThat(p.exitValue()).as("mklink /J output: %s", out).isZero();
             return link;
         } catch (InterruptedException e) {
@@ -58,6 +61,16 @@ public final class TestMigrateFsLinks {
                 p.destroyForcibly();
             }
         }
+    }
+
+    private static String requireSafeMklinkArgument(String value, String label) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < 0x20 || "&|^%!\"()<>".indexOf(c) >= 0) {
+                throw new IllegalArgumentException("Unsafe character for mklink /J in " + label);
+            }
+        }
+        return value;
     }
 
     private static String readStreamUtf8(InputStream in) {

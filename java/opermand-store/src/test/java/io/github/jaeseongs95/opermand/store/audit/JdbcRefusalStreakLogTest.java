@@ -18,8 +18,10 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.jdbc.datasource.SingleConnectionDataSource;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
 import io.github.jaeseongs95.opermand.store.StoreTest;
@@ -34,11 +36,13 @@ class JdbcRefusalStreakLogTest {
     private final JdbcClient jdbcClient;
     private final JdbcTemplate jdbc;
     private final UtcTimestamps timestamps;
+    private final TransactionTemplate tx;
 
-    JdbcRefusalStreakLogTest(JdbcClient jdbcClient, JdbcTemplate jdbc, UtcTimestamps timestamps) {
+    JdbcRefusalStreakLogTest(JdbcClient jdbcClient, JdbcTemplate jdbc, UtcTimestamps timestamps, PlatformTransactionManager txManager) {
         this.jdbcClient = jdbcClient;
         this.jdbc = jdbc;
         this.timestamps = timestamps;
+        this.tx = new TransactionTemplate(txManager);
     }
 
     @AfterEach
@@ -49,7 +53,7 @@ class JdbcRefusalStreakLogTest {
     @Test
     @DisplayName("100 concurrent refusals from the same source aggregate into one OPEN streak with attempt_count=100")
     void concurrentRefusalsAggregateIntoSingleStreak() throws Exception {
-        JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(jdbcClient, timestamps);
+        JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(jdbcClient, jdbc, timestamps);
         int threads = 100;
         for (int round = 0; round < 5; round++) {
             String source = "198.51.100." + (10 + round);
@@ -145,6 +149,65 @@ class JdbcRefusalStreakLogTest {
             broken.closeOpen(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "127.0.0.1", T0);
         } finally {
             emptyDb.destroy();
+        }
+    }
+
+    @Test
+    @DisplayName("bounds() never splits UTF-16 surrogate pairs when truncating oversized subject keys")
+    void boundsNeverSplitsSurrogatePairs() {
+        JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(jdbcClient, jdbc, timestamps);
+        String emoji = "\uD83D\uDE00";
+        String subjectWithBoundaryEmoji = "a".repeat(254) + emoji + "tail";
+        log.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.99", subjectWithBoundaryEmoji, T0);
+
+        String stored = jdbc.queryForObject(
+            "SELECT subject_key FROM audit_refusal_streak WHERE source_key = '10.0.0.99'",
+            String.class
+        );
+        assertThat(stored).hasSize(254);
+        assertThat(Character.isHighSurrogate(stored.charAt(stored.length() - 1))).isFalse();
+    }
+
+    @Test
+    @DisplayName("savepoint rollback preserves active transaction and extends row on concurrent insert race")
+    void savepointProtectsActiveTransactionOnRace() {
+        JdbcRefusalStreakLog seed = new JdbcRefusalStreakLog(jdbcClient, jdbc, timestamps);
+        // Insert row via a separate committed statement once the racing caller selects NEXT_STREAK_NO
+        java.util.concurrent.atomic.AtomicBoolean injected = new java.util.concurrent.atomic.AtomicBoolean(false);
+        JdbcClient raceClient = MockitoJdbcClients.beforeNextStreakNo(jdbcClient, () -> {
+            if (injected.compareAndSet(false, true)) {
+                jdbc.update(
+                    "INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state, open_flag) "
+                        + "VALUES ('ADMIN_LOGIN_REFUSED', '10.0.0.55', 'tx-owner', 1, 1, ?, ?, 'OPEN', 1)",
+                    timestamps.write(T0), timestamps.write(T0)
+                );
+            }
+        });
+        JdbcRefusalStreakLog racingLog = new JdbcRefusalStreakLog(raceClient, jdbc, timestamps);
+        Long countAfter = tx.execute(_ -> {
+            // Force seed visibility only after initial miss via injected insert on separate transaction
+            racingLog.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.55", "tx-owner", T0.plusSeconds(1));
+            return jdbc.queryForObject(
+                "SELECT attempt_count FROM audit_refusal_streak WHERE source_key = '10.0.0.55' AND subject_key = 'tx-owner'",
+                Long.class
+            );
+        });
+        assertThat(injected).isTrue();
+        assertThat(countAfter).isEqualTo(2L);
+        assertThat(seed).isNotNull();
+    }
+
+    private static final class MockitoJdbcClients {
+        static JdbcClient beforeNextStreakNo(JdbcClient delegate, Runnable hook) {
+            JdbcClient spy = org.mockito.Mockito.mock(JdbcClient.class);
+            org.mockito.Mockito.when(spy.sql(org.mockito.ArgumentMatchers.anyString())).thenAnswer(inv -> {
+                String sql = inv.getArgument(0, String.class);
+                if (sql.contains("COALESCE(MAX(streak_no)")) {
+                    hook.run();
+                }
+                return delegate.sql(sql);
+            });
+            return spy;
         }
     }
 }

@@ -24,6 +24,7 @@ import java.nio.file.attribute.PosixFilePermissions;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -236,17 +237,9 @@ class ImportRunnerUnitTest {
         if (store.supportsFileAttributeView("posix")) {
             Files.setPosixFilePermissions(unreadable, PosixFilePermissions.fromString("---------"));
             try {
-                boolean osEnforcedDeny;
-                try (var stream = Files.newDirectoryStream(unreadable)) {
-                    stream.iterator().hasNext();
-                    osEnforcedDeny = false;
-                } catch (IOException denied) {
-                    osEnforcedDeny = true;
-                }
-                if (osEnforcedDeny) {
-                    unreadableRunner.run(new DefaultApplicationArguments());
-                    assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
-                }
+                Assumptions.assumeTrue(isDirectoryReadDenied(unreadable), "OS account bypasses POSIX directory read deny; covered by deterministic test");
+                unreadableRunner.run(new DefaultApplicationArguments());
+                assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
             } finally {
                 Files.setPosixFilePermissions(unreadable, PosixFilePermissions.fromString("rwx------"));
             }
@@ -256,38 +249,85 @@ class ImportRunnerUnitTest {
             List<AclEntry> original = aclView.getAcl();
             aclView.setAcl(List.of());
             try {
-                boolean osEnforcedDeny;
-                try (var stream = Files.newDirectoryStream(unreadable)) {
-                    stream.iterator().hasNext();
-                    osEnforcedDeny = false;
-                } catch (IOException denied) {
-                    osEnforcedDeny = true;
-                }
-                if (osEnforcedDeny) {
-                    unreadableRunner.run(new DefaultApplicationArguments());
-                    assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
-                }
+                Assumptions.assumeTrue(isDirectoryReadDenied(unreadable), "OS account bypasses ACL directory read deny; covered by deterministic test");
+                unreadableRunner.run(new DefaultApplicationArguments());
+                assertThat(unreadableReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
             } finally {
                 aclView.setAcl(original);
             }
         }
+    }
 
-        // Deterministic visitFileFailed check (runs identically across standard and elevated accounts on every OS)
-        MigrationReport deterministicReport = new MigrationReport(MigrationReport.Mode.IMPORT);
-        MigrationInput deterministicInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of(), 10, deterministicReport);
-        ImportRunner deterministicRunner = new ImportRunner(
-            deterministicInput,
-            () -> { },
-            new EmptyHistory(),
-            null,
-            null,
-            roots2
-        );
-        deterministicRunner.runWithWalker(
-            new DefaultApplicationArguments(),
-            (root, visitor) -> visitor.visitFileFailed(unreadable, new java.nio.file.AccessDeniedException(unreadable.toString()))
-        );
-        assertThat(deterministicReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
+    @Test
+    @DisplayName("ImportRunner deterministically aborts on snapshot visitFileFailed and continues deleting remaining orphans on cleanup visitFileFailed")
+    void deterministicVisitFileFailedDuringSnapshotAndCleanup(@TempDir Path tempDir) throws Exception {
+        Path legacyDir = Files.createDirectories(tempDir.resolve("legacy"));
+        LegacyDirectory directory = new LegacyDirectory(legacyDir);
+        LegacyTranslator translator = new LegacyTranslator(JsonParserFactory.getJsonParser(), new Sha256Digester());
+
+        Path snapRoot = tempDir.resolve("data-snap");
+        StorageRoots snapRoots = new StorageRoots(snapRoot.resolve("artifacts"), snapRoot.resolve("outputs"));
+        Path unreadable = Files.createDirectories(snapRoots.attachments().resolve("unreadable"));
+        MigrationReport snapReport = new MigrationReport(MigrationReport.Mode.IMPORT);
+        MigrationInput snapInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of(), 10, snapReport);
+        new ImportRunner(snapInput, () -> { }, new EmptyHistory(), null, null, snapRoots)
+            .runWithWalker((_, visitor) -> visitor.visitFileFailed(unreadable, new java.nio.file.AccessDeniedException(unreadable.toString())));
+        assertThat(snapReport.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
+
+        // During rollback cleanup, one unreadable subdirectory must not prevent deleting remaining newly created attachments.
+        Path cleanRoot = tempDir.resolve("data-clean");
+        StorageRoots cleanRoots = new StorageRoots(cleanRoot.resolve("artifacts"), cleanRoot.resolve("outputs"));
+        Files.createDirectories(cleanRoots.attachments());
+        Path preExisting = Files.writeString(cleanRoots.attachments().resolve("keep.bin"), "keep", StandardCharsets.UTF_8);
+        Path orphan = cleanRoots.attachments().resolve("orphan.bin");
+        Path blockedSub = Files.createDirectories(cleanRoots.attachments().resolve("blocked"));
+        MigrationReport cleanReport = new MigrationReport(MigrationReport.Mode.IMPORT);
+        MigrationInput cleanInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of("operations.sqlite", "stale"), 10, cleanReport);
+        PlatformTransactionManager txManager = new PlatformTransactionManager() {
+            @Override
+            public TransactionStatus getTransaction(TransactionDefinition definition) {
+                try {
+                    Files.writeString(orphan, "new-orphan", StandardCharsets.UTF_8);
+                } catch (IOException e) {
+                    throw new UncheckedIOException(e);
+                }
+                return new SimpleTransactionStatus();
+            }
+
+            @Override
+            public void commit(TransactionStatus status) {
+                // Not reached on failure.
+            }
+
+            @Override
+            public void rollback(TransactionStatus status) {
+                // Simulated rollback.
+            }
+        };
+        java.util.concurrent.atomic.AtomicInteger walkCount = new java.util.concurrent.atomic.AtomicInteger();
+        new ImportRunner(cleanInput, () -> { }, new EmptyHistory(), null, txManager, cleanRoots)
+            .runWithWalker((root, visitor) -> {
+                if (walkCount.incrementAndGet() == 1) {
+                    Files.walkFileTree(root, visitor);
+                    return;
+                }
+                visitor.visitFileFailed(blockedSub, new java.nio.file.AccessDeniedException(blockedSub.toString()));
+                visitor.visitFile(orphan, Files.readAttributes(orphan, java.nio.file.attribute.BasicFileAttributes.class));
+            });
+        assertThat(cleanReport.errorMessage()).contains("rolled back");
+        assertThat(preExisting).exists();
+        assertThat(orphan).doesNotExist();
+    }
+
+    private static boolean isDirectoryReadDenied(Path dir) {
+        try (var stream = Files.newDirectoryStream(dir)) {
+            for (Path _ : stream) {
+                return false;
+            }
+            return false;
+        } catch (IOException denied) {
+            return true;
+        }
     }
 
     private static Path createDirectoryLink(Path link, Path target) throws Exception {

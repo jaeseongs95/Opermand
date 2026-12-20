@@ -288,3 +288,18 @@ test('createCommandLineImport UI extracts, filters blocked/allowed entries, guar
   assert.equal(importer.panel.open, true);
   assert.equal(importer.source.value, '');
 });
+
+test('windowsPolicyName and windowsCommandLineNames reject hidden, filler, variation selector, tag, and lone surrogate characters', () => {
+  const hiddenChars = [
+    '\u00ad', '\u034f', '\u115f', '\u1160', '\u180e',
+    '\u200c', '\u200d', '\u3164', '\uffa0',
+    '\u2800', '\ufe00', '\ufe0f', '\ufffc',
+    '\u{e0000}', '\u{e0100}', '\u{e01ef}',
+    '\u17b4', '\u17b5', '\u200b', '\u202e', '\ufeff',
+    '\ud800',
+  ];
+  for (const ch of hiddenChars) {
+    assert.equal(windowsPolicyName(`who${ch}ami.exe`), null, `expected windowsPolicyName to reject U+${ch.codePointAt(0).toString(16)}`);
+    assert.equal(windowsCommandLineNames(`who${ch}ami.exe`).complete, false, `expected windowsCommandLineNames to reject U+${ch.codePointAt(0).toString(16)}`);
+  }
+});

@@ -64,11 +64,18 @@ public class FileTargetSecretStore implements TargetSecretStore {
         void move(Path source, Path target, CopyOption... options) throws IOException;
     }
 
+    /** Seam for deterministic testing of secret deletion I/O failures. */
+    @FunctionalInterface
+    interface FileDeleter {
+        boolean deleteIfExists(Path target) throws IOException;
+    }
+
     private final Path rootFolder;
     private final AttachmentKeyring keyring;
     private final PrivateStorages storages;
     private final PrivateFileVault vault;
     private final SecureRandom random;
+    private final FileDeleter fileDeleter;
 
     public FileTargetSecretStore(
         StorageRoots roots,
@@ -76,7 +83,7 @@ public class FileTargetSecretStore implements TargetSecretStore {
         PrivateStorages storages,
         SecureRandom random
     ) {
-        this(roots, keyring, storages, random, Files::move);
+        this(roots, keyring, storages, random, Files::move, Files::deleteIfExists);
     }
 
     FileTargetSecretStore(
@@ -85,6 +92,17 @@ public class FileTargetSecretStore implements TargetSecretStore {
         PrivateStorages storages,
         SecureRandom random,
         FileMover fileMover
+    ) {
+        this(roots, keyring, storages, random, fileMover, Files::deleteIfExists);
+    }
+
+    FileTargetSecretStore(
+        StorageRoots roots,
+        AttachmentKeyring keyring,
+        PrivateStorages storages,
+        SecureRandom random,
+        FileMover fileMover,
+        FileDeleter fileDeleter
     ) {
         Path rawRoot = Objects.requireNonNull(roots, "roots").targetSecrets();
         PrivateFileVault.requireLocalPath(rawRoot);
@@ -95,6 +113,7 @@ public class FileTargetSecretStore implements TargetSecretStore {
         this.storages = Objects.requireNonNull(storages, "storages");
         this.random = Objects.requireNonNull(random, "random");
         FileMover mover = Objects.requireNonNull(fileMover, "fileMover");
+        this.fileDeleter = Objects.requireNonNull(fileDeleter, "fileDeleter");
         this.vault = new PrivateFileVault(this.storages, mover::move);
     }
 
@@ -173,10 +192,12 @@ public class FileTargetSecretStore implements TargetSecretStore {
             }
             Path file = realRoot.resolve(secretId + ".enc");
             if (isSafeRegularSecretFile(realRoot, file)) {
-                Files.deleteIfExists(file);
+                fileDeleter.deleteIfExists(file);
+            } else if (Files.exists(file, LinkOption.NOFOLLOW_LINKS)) {
+                LOG.warn("Refusing to delete non-regular or symlinked target secret entry for secretId {}", secretId);
             }
-        } catch (IOException | UnsafeStorageException ex) {
-            LOG.debug("Best-effort secret blob delete failed for secretId {}", secretId, ex);
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed to delete target secret blob for secretId " + secretId, ex);
         }
     }
 

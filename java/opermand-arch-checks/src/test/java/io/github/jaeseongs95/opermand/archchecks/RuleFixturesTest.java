@@ -40,6 +40,9 @@ class RuleFixturesTest {
         Map.of("domain", Set.of(), "app", Set.of("domain"), "store", Set.of("app", "domain"),
             "ssh", Set.of("app", "domain"), "desktop", Set.of("app", "domain"), "migrate", Set.of("store", "domain"),
             "server", Set.of("app", "domain", "store")));
+    private static final ModuleTable DI_TRANSITIVE_TABLE = new ModuleTable(FIXTURES + ".di2",
+        Map.of("domain", Set.of(), "app", Set.of("domain"), "store", Set.of("app", "domain"),
+            "server", Set.of("app", "domain", "store")));
     private static final ModuleTable PRODUCT_TABLE = ModuleTable.product();
     private static final Set<String> NEVER_FLAGGED = Set.of("Clean", "GoodApp", "PureDomain", "Counter", "GoodAdvice", "GoodController", "Answer", "Order", "GammaUser",
         "MinaAdapter", "PlainExec", "PosixPlatform", "GoodPort", "CancelToken", "ConvertsAuditFailure", "CleanStore", "GoodSampleMcpTool",
@@ -292,16 +295,116 @@ class RuleFixturesTest {
     }
 
     @Test
-    @DisplayName("A-EXPLICIT-WIRING catches stereotypes in app and concrete store classes while sparing repository interfaces")
+    @DisplayName("A-EXPLICIT-WIRING catches stereotypes, scans, @ImportResource, meta-annotations, and declared/inherited injection across modules while sparing repository interfaces")
     void a_explicitWiring() {
         List<ArchRule> rules = PortalRules.explicitWiring(DI_TABLE);
-        assertThat(flagged(rules)).contains("BadAppComponent", "BadStoreComponent").doesNotContain("CleanCrudRepo");
+        assertThat(flagged(rules)).contains(
+            "BadAppComponent",
+            "BadStoreComponent",
+            "BadServiceInApp",
+            "BadControllerInApp",
+            "BadRestControllerInApp",
+            "BadComponentScanInApp",
+            "BadComponentScansInApp",
+            "BadImportResourceInApp",
+            "BadMetaAnnotatedInApp",
+            "BadInheritedAutowiredInApp",
+            "BadAutowiredCtorInApp",
+            "BadAutowiredFieldInApp",
+            "BadAutowiredMethodInApp",
+            "BadServiceInDomain",
+            "BadServiceInSsh",
+            "BadServiceInDesktop",
+            "BadServiceInMigrate"
+        ).doesNotContain("CleanCrudRepo");
     }
 
     @Test
-    @DisplayName("A-WEB-NO-STORE catches web child configurations depending on store")
+    @DisplayName("A-EXPLICIT-WIRING catches JSR-330/Jakarta/javax @Named, @Inject, and @Resource annotations on classes, fields, methods, and constructors")
+    void a_explicitWiring_flagsJsrAndJakartaAnnotations(@TempDir Path tempDir) throws IOException {
+        List<ArchRule> rules = PortalRules.explicitWiring(DI_TABLE);
+        for (String classAnn : List.of(
+            "jakarta.inject.Named",
+            "javax.inject.Named",
+            "jakarta.annotation.Resource",
+            "javax.annotation.Resource"
+        )) {
+            String simple = "SyntheticClass_" + classAnn.replace('.', '_');
+            String fqcn = FIXTURES + ".di.app." + simple;
+            byte[] bytes = java.lang.classfile.ClassFile.of().build(
+                java.lang.constant.ClassDesc.of(fqcn),
+                cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_FINAL)
+                    .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                        java.lang.classfile.Annotation.of(java.lang.constant.ClassDesc.of(classAnn))
+                    ))
+            );
+            Path classFile = tempDir.resolve(simple + ".class");
+            Files.write(classFile, bytes);
+            JavaClasses imported = new ClassFileImporter().importPath(classFile);
+            assertThat(rules.stream().anyMatch(rule -> rule.allowEmptyShould(true).evaluate(imported).hasViolation()))
+                .as("class annotation %s in app must be flagged", classAnn)
+                .isTrue();
+        }
+        for (String memberAnn : List.of(
+            "jakarta.inject.Inject",
+            "javax.inject.Inject",
+            "jakarta.annotation.Resource",
+            "javax.annotation.Resource"
+        )) {
+            String fieldSimple = "SyntheticField_" + memberAnn.replace('.', '_');
+            String fieldFqcn = FIXTURES + ".di.app." + fieldSimple;
+            byte[] fieldBytes = java.lang.classfile.ClassFile.of().build(
+                java.lang.constant.ClassDesc.of(fieldFqcn),
+                cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_FINAL)
+                    .withField("dep", java.lang.constant.ConstantDescs.CD_Object, fb -> fb
+                        .withFlags(java.lang.classfile.ClassFile.ACC_PRIVATE)
+                        .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                            java.lang.classfile.Annotation.of(java.lang.constant.ClassDesc.of(memberAnn))
+                        )))
+            );
+            Path fieldFile = tempDir.resolve(fieldSimple + ".class");
+            Files.write(fieldFile, fieldBytes);
+            JavaClasses importedField = new ClassFileImporter().importPath(fieldFile);
+            assertThat(rules.stream().anyMatch(rule -> rule.allowEmptyShould(true).evaluate(importedField).hasViolation()))
+                .as("field annotation %s in app must be flagged", memberAnn)
+                .isTrue();
+
+            String ctorSimple = "SyntheticCtor_" + memberAnn.replace('.', '_');
+            String ctorFqcn = FIXTURES + ".di.store." + ctorSimple;
+            byte[] ctorBytes = java.lang.classfile.ClassFile.of().build(
+                java.lang.constant.ClassDesc.of(ctorFqcn),
+                cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_FINAL)
+                    .withMethod("<init>", java.lang.constant.MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_void),
+                        java.lang.classfile.ClassFile.ACC_PUBLIC, mb -> mb
+                            .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                                java.lang.classfile.Annotation.of(java.lang.constant.ClassDesc.of(memberAnn))
+                            ))
+                            .withCode(code -> code.aload(0)
+                                .invokespecial(java.lang.constant.ConstantDescs.CD_Object, "<init>",
+                                    java.lang.constant.MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_void))
+                                .return_()))
+            );
+            Path ctorFile = tempDir.resolve(ctorSimple + ".class");
+            Files.write(ctorFile, ctorBytes);
+            JavaClasses importedCtor = new ClassFileImporter().importPath(ctorFile);
+            assertThat(rules.stream().anyMatch(rule -> rule.allowEmptyShould(true).evaluate(importedCtor).hasViolation()))
+                .as("constructor annotation %s in store must be flagged", memberAnn)
+                .isTrue();
+        }
+    }
+
+    @Test
+    @DisplayName("A-WEB-NO-STORE catches direct and transitive store dependencies from McpWebConfiguration and AdminWebConfiguration while ignoring classes outside server")
     void a_noStoreInWebChildContexts() {
-        assertFlags(PortalRules.noStoreInWebChildContexts(DI_TABLE), "McpWebConfiguration");
+        assertFlags(PortalRules.noStoreInWebChildContexts(DI_TABLE), "McpWebConfiguration", "AdminWebConfiguration");
+        List<ArchRule> transitiveRules = PortalRules.noStoreInWebChildContexts(DI_TRANSITIVE_TABLE);
+        JavaClasses di2AndOther = new ClassFileImporter().importPackages(FIXTURES + ".di2", FIXTURES + ".diother");
+        List<String> details = transitiveRules.stream()
+            .flatMap(rule -> rule.evaluate(di2AndOther).getFailureReport().getDetails().stream())
+            .toList();
+        assertThat(details)
+            .anyMatch(d -> d.contains("fixtures.di2.server.McpWebConfiguration") && d.contains("McpStoreHelper") && d.contains("IndirectStoreTarget"))
+            .noneMatch(d -> d.contains("fixtures.diother.other.McpWebConfiguration"));
     }
 
     @Test
@@ -346,6 +449,8 @@ class RuleFixturesTest {
         all.addAll(PortalRules.startupSequence(S3_TABLE));
         all.addAll(PortalRules.oauthAppIsolation(S3_TABLE));
         all.addAll(PortalRules.webPortIsolation(S3_TABLE));
+        all.addAll(PortalRules.explicitWiring(DI_TABLE));
+        all.addAll(PortalRules.noStoreInWebChildContexts(DI_TABLE));
         assertThat(flagged(all)).doesNotContainAnyElementsOf(NEVER_FLAGGED);
     }
 
@@ -361,7 +466,7 @@ class RuleFixturesTest {
         Files.writeString(wrong, "val os = System.getProperty(\"os.name\")\ndependencies { api(project(\":opermand-app\")) ; compileOnly(\"org.projectlombok:lombok\") }\ntasks { jvmArgs(\"--add-opens=a/b=ALL-UNNAMED\", \"--enable-preview\") }\n");
         SourceRules sources = new SourceRules(PRODUCT_TABLE);
         assertThat(sources.scanBuildFile(wrong, "domain")).extracting(SourceRules.Violation::rule)
-            .containsExactlyInAnyOrder("A-OS", "A-DIR", "A-LOMBOK", "A-REFLECT", "A-REFLECT");
+            .containsExactlyInAnyOrder(RuleIds.OS, RuleIds.DIR, RuleIds.LOMBOK, RuleIds.REFLECT, RuleIds.REFLECT);
         Path right = directory.resolve("right.gradle.kts");
         Files.writeString(right, "dependencies { api(project(\":opermand-domain\")) }\n");
         assertThat(sources.scanBuildFile(right, "app")).isEmpty();
@@ -380,8 +485,11 @@ class RuleFixturesTest {
         Files.writeString(testSource.resolve("TestEnabledOnOs.java"), "package p;\n@EnabledOnOs(OS.WINDOWS)\nclass TestEnabledOnOs { }\n");
         Files.writeString(testSource.resolve("TestOtherOsEnum.java"), "package p;\nclass TestOtherOsEnum { Object o = OS.FREEBSD; }\n");
         Files.writeString(testSource.resolve("TestCleanFsUtils.java"), "package p;\nimport org.springframework.util.FileSystemUtils;\nclass TestCleanFsUtils { }\n");
+        Path externalDbmsSource = directory.resolve("opermand-x/src/externalDbmsTest/java/p");
+        Files.createDirectories(externalDbmsSource);
+        Files.writeString(externalDbmsSource.resolve("ExternalDbmsOsSniff.java"), "package p;\nclass ExternalDbmsOsSniff { String a = \"os.name\"; }\n");
         assertThat(sources.scanSources(directory.resolve("opermand-x"))).extracting(SourceRules.Violation::rule)
-            .containsExactlyInAnyOrder("A-OS", "A-OS", "A-OS", "A-OS", "A-LOMBOK", "A-SWALLOWED-CATCH", "A-SWALLOWED-CATCH");
+            .containsExactlyInAnyOrder(RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.LOMBOK, RuleIds.SWALLOWED_CATCH, RuleIds.SWALLOWED_CATCH);
     }
 
     @Test

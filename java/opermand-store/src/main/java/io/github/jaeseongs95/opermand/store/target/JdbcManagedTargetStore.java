@@ -1,5 +1,9 @@
 package io.github.jaeseongs95.opermand.store.target;
 
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.SQLFeatureNotSupportedException;
+import java.sql.Savepoint;
 import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalDateTime;
@@ -7,6 +11,11 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.DuplicateKeyException;
+import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
@@ -48,7 +57,27 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
     private record StateRow(long version, Instant updatedAt) {
     }
 
+    private static final Logger LOG = LoggerFactory.getLogger(JdbcManagedTargetStore.class);
     private static final int BATCH_SIZE = 200;
+    private static final int MAX_CAUSE_DEPTH = 16;
+    private static final String UNIQUE_VIOLATION_SQL_STATE = "23505";
+
+    private static final String INSERT_PROFILE_PS_SQL = """
+        INSERT INTO managed_profile (
+            alias, owner_target_id, origin, host, port, username, trusted_host_key, via_alias,
+            auth_method, key_ref, keychain_entry, workdir, access_mode, tty_mode, cert_flag,
+            key_secret_id, password_secret_id, passphrase_secret_id, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """;
+
+    private static final String INSERT_TARGET_PS_SQL = """
+        INSERT INTO managed_target (
+            id, display_name, origin, read_profile, write_profile, credential_revision, enabled_flag,
+            os, posix_python, allowed_root, windows_workdir, windows_python, queue_capacity, max_concurrency,
+            desktop_backend, desktop_enabled, desktop_port, desktop_width, desktop_height, desktop_credential_ref,
+            updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        """;
 
     private final JdbcClient jdbc;
     private final JdbcOperations jdbcOperations;
@@ -193,74 +222,16 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
             .update();
         if (jdbcOperations != null) {
             jdbcOperations.batchUpdate(
-                """
-                INSERT INTO managed_profile (
-                    alias, owner_target_id, origin, host, port, username, trusted_host_key, via_alias,
-                    auth_method, key_ref, keychain_entry, workdir, access_mode, tty_mode, cert_flag,
-                    key_secret_id, password_secret_id, passphrase_secret_id, updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+                INSERT_PROFILE_PS_SQL,
                 initial.profiles(),
                 BATCH_SIZE,
-                (ps, profile) -> {
-                    ConnectionProfile conn = profile.connection();
-                    ps.setString(1, profile.alias().value());
-                    ps.setString(2, profile.ownerTargetId() != null ? profile.ownerTargetId().value() : null);
-                    ps.setString(3, profile.origin().name());
-                    ps.setString(4, conn.host());
-                    ps.setInt(5, conn.port());
-                    ps.setString(6, conn.user());
-                    ps.setString(7, conn.pinnedHostKey() instanceof Setting.Given<String> g ? g.value() : null);
-                    ps.setString(8, conn.via() instanceof Setting.Given<ProfileAlias> g ? g.value().value() : null);
-                    ps.setString(9, conn.auth().name());
-                    ps.setString(10, conn.keyRef() instanceof Setting.Given<String> g ? g.value() : null);
-                    ps.setString(11, profile.keychainEntry() instanceof Setting.Given<String> g ? g.value() : null);
-                    ps.setString(12, conn.workdir() instanceof Setting.Given<String> g ? g.value() : null);
-                    ps.setString(13, conn.access().name());
-                    ps.setString(14, conn.tty().name());
-                    ps.setInt(15, profile.cert() ? 1 : 0);
-                    ps.setString(16, profile.keySecretId());
-                    ps.setString(17, profile.passwordSecretId());
-                    ps.setString(18, profile.passphraseSecretId());
-                    ps.setObject(19, timestamps.write(profile.updatedAt()), Types.TIMESTAMP);
-                }
+                (ps, profile) -> bindProfileInsert(ps, profile, timestamps)
             );
             jdbcOperations.batchUpdate(
-                """
-                INSERT INTO managed_target (
-                    id, display_name, origin, read_profile, write_profile, credential_revision, enabled_flag,
-                    os, posix_python, allowed_root, windows_workdir, windows_python, queue_capacity, max_concurrency,
-                    desktop_backend, desktop_enabled, desktop_port, desktop_width, desktop_height, desktop_credential_ref,
-                    updated_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """,
+                INSERT_TARGET_PS_SQL,
                 initial.targets(),
                 BATCH_SIZE,
-                (ps, targetRecord) -> {
-                    Target t = targetRecord.target();
-                    DesktopColumns desktop = toDesktopColumns(t.desktop());
-                    ps.setString(1, t.id().value());
-                    ps.setString(2, t.displayName().value());
-                    ps.setString(3, targetRecord.origin().name());
-                    ps.setString(4, t.readProfile().value());
-                    ps.setString(5, t.writeProfile().value());
-                    ps.setString(6, t.credentialRevision().value());
-                    ps.setInt(7, t.isEnabled() ? 1 : 0);
-                    ps.setString(8, t.os().name());
-                    ps.setString(9, t.posixPython() instanceof Setting.Given<PosixPythonExecutable> g ? g.value().value() : null);
-                    ps.setString(10, t.allowedRoot() instanceof Setting.Given<PosixRemotePath> g ? g.value().value() : null);
-                    ps.setString(11, t.windows().workdir() instanceof Setting.Given<WindowsDirectory> g ? g.value().value() : null);
-                    ps.setString(12, t.windows().python() instanceof Setting.Given<WindowsPythonExecutable> g ? g.value().value() : null);
-                    ps.setObject(13, t.queueCapacity() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null, Types.INTEGER);
-                    ps.setObject(14, t.maxConcurrency() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null, Types.INTEGER);
-                    ps.setString(15, desktop.backend());
-                    ps.setInt(16, desktop.enabled() ? 1 : 0);
-                    ps.setObject(17, desktop.port(), Types.INTEGER);
-                    ps.setObject(18, desktop.width(), Types.INTEGER);
-                    ps.setObject(19, desktop.height(), Types.INTEGER);
-                    ps.setString(20, desktop.credentialRef());
-                    ps.setObject(21, timestamps.write(targetRecord.updatedAt()), Types.TIMESTAMP);
-                }
+                (ps, targetRecord) -> bindTargetInsert(ps, targetRecord, timestamps)
             );
             return;
         }
@@ -289,10 +260,15 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
     @Override
     public void upsertProfile(ManagedProfileRecord profile) {
         Objects.requireNonNull(profile, "profile");
-        Integer existing = jdbc.sql("SELECT COUNT(*) FROM managed_profile WHERE alias = :alias")
-            .param("alias", profile.alias().value(), Types.VARCHAR)
-            .query(Integer.class)
-            .single();
+        if (updateProfile(profile) > 0) {
+            return;
+        }
+        if (!tryInsertProfile(profile)) {
+            updateProfile(profile);
+        }
+    }
+
+    private int updateProfile(ManagedProfileRecord profile) {
         ConnectionProfile conn = profile.connection();
         String ownerTargetId = profile.ownerTargetId() != null ? profile.ownerTargetId().value() : null;
         String pinned = conn.pinnedHostKey() instanceof Setting.Given<String> g ? g.value() : null;
@@ -301,50 +277,62 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
         String workdir = conn.workdir() instanceof Setting.Given<String> g ? g.value() : null;
         String keychain = profile.keychainEntry() instanceof Setting.Given<String> g ? g.value() : null;
 
-        if (existing != null && existing > 0) {
-            jdbc.sql("""
-                UPDATE managed_profile
-                SET owner_target_id = :ownerTargetId,
-                    origin = :origin,
-                    host = :host,
-                    port = :port,
-                    username = :username,
-                    trusted_host_key = :trustedHostKey,
-                    via_alias = :viaAlias,
-                    auth_method = :authMethod,
-                    key_ref = :keyRef,
-                    keychain_entry = :keychainEntry,
-                    workdir = :workdir,
-                    access_mode = :accessMode,
-                    tty_mode = :ttyMode,
-                    cert_flag = :certFlag,
-                    key_secret_id = :keySecretId,
-                    password_secret_id = :passwordSecretId,
-                    passphrase_secret_id = :passphraseSecretId,
-                    updated_at = :updatedAt
-                WHERE alias = :alias
-                """)
-                .param("alias", profile.alias().value(), Types.VARCHAR)
-                .param("ownerTargetId", ownerTargetId, Types.VARCHAR)
-                .param("origin", profile.origin().name(), Types.VARCHAR)
-                .param("host", conn.host(), Types.VARCHAR)
-                .param("port", conn.port(), Types.INTEGER)
-                .param("username", conn.user(), Types.VARCHAR)
-                .param("trustedHostKey", pinned, Types.VARCHAR)
-                .param("viaAlias", via, Types.VARCHAR)
-                .param("authMethod", conn.auth().name(), Types.VARCHAR)
-                .param("keyRef", keyRef, Types.VARCHAR)
-                .param("keychainEntry", keychain, Types.VARCHAR)
-                .param("workdir", workdir, Types.VARCHAR)
-                .param("accessMode", conn.access().name(), Types.VARCHAR)
-                .param("ttyMode", conn.tty().name(), Types.VARCHAR)
-                .param("certFlag", profile.cert() ? 1 : 0, Types.SMALLINT)
-                .param("keySecretId", profile.keySecretId(), Types.CHAR)
-                .param("passwordSecretId", profile.passwordSecretId(), Types.CHAR)
-                .param("passphraseSecretId", profile.passphraseSecretId(), Types.CHAR)
-                .param("updatedAt", timestamps.write(profile.updatedAt()), Types.TIMESTAMP)
-                .update();
-        } else {
+        return jdbc.sql("""
+            UPDATE managed_profile
+            SET owner_target_id = :ownerTargetId,
+                origin = :origin,
+                host = :host,
+                port = :port,
+                username = :username,
+                trusted_host_key = :trustedHostKey,
+                via_alias = :viaAlias,
+                auth_method = :authMethod,
+                key_ref = :keyRef,
+                keychain_entry = :keychainEntry,
+                workdir = :workdir,
+                access_mode = :accessMode,
+                tty_mode = :ttyMode,
+                cert_flag = :certFlag,
+                key_secret_id = :keySecretId,
+                password_secret_id = :passwordSecretId,
+                passphrase_secret_id = :passphraseSecretId,
+                updated_at = :updatedAt
+            WHERE alias = :alias
+            """)
+            .param("alias", profile.alias().value(), Types.VARCHAR)
+            .param("ownerTargetId", ownerTargetId, Types.VARCHAR)
+            .param("origin", profile.origin().name(), Types.VARCHAR)
+            .param("host", conn.host(), Types.VARCHAR)
+            .param("port", conn.port(), Types.INTEGER)
+            .param("username", conn.user(), Types.VARCHAR)
+            .param("trustedHostKey", pinned, Types.VARCHAR)
+            .param("viaAlias", via, Types.VARCHAR)
+            .param("authMethod", conn.auth().name(), Types.VARCHAR)
+            .param("keyRef", keyRef, Types.VARCHAR)
+            .param("keychainEntry", keychain, Types.VARCHAR)
+            .param("workdir", workdir, Types.VARCHAR)
+            .param("accessMode", conn.access().name(), Types.VARCHAR)
+            .param("ttyMode", conn.tty().name(), Types.VARCHAR)
+            .param("certFlag", profile.cert() ? 1 : 0, Types.SMALLINT)
+            .param("keySecretId", profile.keySecretId(), Types.CHAR)
+            .param("passwordSecretId", profile.passwordSecretId(), Types.CHAR)
+            .param("passphraseSecretId", profile.passphraseSecretId(), Types.CHAR)
+            .param("updatedAt", timestamps.write(profile.updatedAt()), Types.TIMESTAMP)
+            .update();
+    }
+
+    private boolean tryInsertProfile(ManagedProfileRecord profile) {
+        if (jdbcOperations != null) {
+            return tryInsertWithSavepoint(INSERT_PROFILE_PS_SQL, ps -> bindProfileInsert(ps, profile, timestamps));
+        }
+        ConnectionProfile conn = profile.connection();
+        String ownerTargetId = profile.ownerTargetId() != null ? profile.ownerTargetId().value() : null;
+        String pinned = conn.pinnedHostKey() instanceof Setting.Given<String> g ? g.value() : null;
+        String via = conn.via() instanceof Setting.Given<ProfileAlias> g ? g.value().value() : null;
+        String keyRef = conn.keyRef() instanceof Setting.Given<String> g ? g.value() : null;
+        String workdir = conn.workdir() instanceof Setting.Given<String> g ? g.value() : null;
+        String keychain = profile.keychainEntry() instanceof Setting.Given<String> g ? g.value() : null;
+        try {
             jdbc.sql("""
                 INSERT INTO managed_profile (
                     alias, owner_target_id, origin, host, port, username, trusted_host_key, via_alias,
@@ -376,75 +364,99 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                 .param("passphraseSecretId", profile.passphraseSecretId(), Types.CHAR)
                 .param("updatedAt", timestamps.write(profile.updatedAt()), Types.TIMESTAMP)
                 .update();
+            return true;
+        } catch (DuplicateKeyException concurrent) {
+            return false;
+        } catch (DataIntegrityViolationException ex) {
+            if (hasUniqueViolationSqlState(ex)) {
+                return false;
+            }
+            throw ex;
         }
     }
 
     @Override
     public void upsertTarget(ManagedTargetRecord targetRecord) {
         Objects.requireNonNull(targetRecord, "targetRecord");
-        Target t = targetRecord.target();
-        Integer existing = jdbc.sql("SELECT COUNT(*) FROM managed_target WHERE id = :id")
-            .param("id", t.id().value(), Types.VARCHAR)
-            .query(Integer.class)
-            .single();
+        if (updateTarget(targetRecord) > 0) {
+            return;
+        }
+        if (!tryInsertTarget(targetRecord)) {
+            updateTarget(targetRecord);
+        }
+    }
 
+    private int updateTarget(ManagedTargetRecord targetRecord) {
+        Target t = targetRecord.target();
         String posixPython = t.posixPython() instanceof Setting.Given<PosixPythonExecutable> g ? g.value().value() : null;
         String allowedRoot = t.allowedRoot() instanceof Setting.Given<PosixRemotePath> g ? g.value().value() : null;
         String windowsWorkdir = t.windows().workdir() instanceof Setting.Given<WindowsDirectory> g ? g.value().value() : null;
         String windowsPython = t.windows().python() instanceof Setting.Given<WindowsPythonExecutable> g ? g.value().value() : null;
         Integer queueCap = t.queueCapacity() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null;
         Integer maxConc = t.maxConcurrency() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null;
-
         DesktopColumns desktop = toDesktopColumns(t.desktop());
 
-        if (existing != null && existing > 0) {
-            jdbc.sql("""
-                UPDATE managed_target
-                SET display_name = :displayName,
-                    origin = :origin,
-                    read_profile = :readProfile,
-                    write_profile = :writeProfile,
-                    credential_revision = :credentialRevision,
-                    enabled_flag = :enabledFlag,
-                    os = :os,
-                    posix_python = :posixPython,
-                    allowed_root = :allowedRoot,
-                    windows_workdir = :windowsWorkdir,
-                    windows_python = :windowsPython,
-                    queue_capacity = :queueCapacity,
-                    max_concurrency = :maxConcurrency,
-                    desktop_backend = :desktopBackend,
-                    desktop_enabled = :desktopEnabled,
-                    desktop_port = :desktopPort,
-                    desktop_width = :desktopWidth,
-                    desktop_height = :desktopHeight,
-                    desktop_credential_ref = :desktopCredRef,
-                    updated_at = :updatedAt
-                WHERE id = :id
-                """)
-                .param("id", t.id().value(), Types.VARCHAR)
-                .param("displayName", t.displayName().value(), Types.VARCHAR)
-                .param("origin", targetRecord.origin().name(), Types.VARCHAR)
-                .param("readProfile", t.readProfile().value(), Types.VARCHAR)
-                .param("writeProfile", t.writeProfile().value(), Types.VARCHAR)
-                .param("credentialRevision", t.credentialRevision().value(), Types.VARCHAR)
-                .param("enabledFlag", t.isEnabled() ? 1 : 0, Types.SMALLINT)
-                .param("os", t.os().name(), Types.VARCHAR)
-                .param("posixPython", posixPython, Types.VARCHAR)
-                .param("allowedRoot", allowedRoot, Types.VARCHAR)
-                .param("windowsWorkdir", windowsWorkdir, Types.VARCHAR)
-                .param("windowsPython", windowsPython, Types.VARCHAR)
-                .param("queueCapacity", queueCap, Types.INTEGER)
-                .param("maxConcurrency", maxConc, Types.INTEGER)
-                .param("desktopBackend", desktop.backend(), Types.VARCHAR)
-                .param("desktopEnabled", desktop.enabled() ? 1 : 0, Types.SMALLINT)
-                .param("desktopPort", desktop.port(), Types.INTEGER)
-                .param("desktopWidth", desktop.width(), Types.INTEGER)
-                .param("desktopHeight", desktop.height(), Types.INTEGER)
-                .param("desktopCredRef", desktop.credentialRef(), Types.VARCHAR)
-                .param("updatedAt", timestamps.write(targetRecord.updatedAt()), Types.TIMESTAMP)
-                .update();
-        } else {
+        return jdbc.sql("""
+            UPDATE managed_target
+            SET display_name = :displayName,
+                origin = :origin,
+                read_profile = :readProfile,
+                write_profile = :writeProfile,
+                credential_revision = :credentialRevision,
+                enabled_flag = :enabledFlag,
+                os = :os,
+                posix_python = :posixPython,
+                allowed_root = :allowedRoot,
+                windows_workdir = :windowsWorkdir,
+                windows_python = :windowsPython,
+                queue_capacity = :queueCapacity,
+                max_concurrency = :maxConcurrency,
+                desktop_backend = :desktopBackend,
+                desktop_enabled = :desktopEnabled,
+                desktop_port = :desktopPort,
+                desktop_width = :desktopWidth,
+                desktop_height = :desktopHeight,
+                desktop_credential_ref = :desktopCredRef,
+                updated_at = :updatedAt
+            WHERE id = :id
+            """)
+            .param("id", t.id().value(), Types.VARCHAR)
+            .param("displayName", t.displayName().value(), Types.VARCHAR)
+            .param("origin", targetRecord.origin().name(), Types.VARCHAR)
+            .param("readProfile", t.readProfile().value(), Types.VARCHAR)
+            .param("writeProfile", t.writeProfile().value(), Types.VARCHAR)
+            .param("credentialRevision", t.credentialRevision().value(), Types.VARCHAR)
+            .param("enabledFlag", t.isEnabled() ? 1 : 0, Types.SMALLINT)
+            .param("os", t.os().name(), Types.VARCHAR)
+            .param("posixPython", posixPython, Types.VARCHAR)
+            .param("allowedRoot", allowedRoot, Types.VARCHAR)
+            .param("windowsWorkdir", windowsWorkdir, Types.VARCHAR)
+            .param("windowsPython", windowsPython, Types.VARCHAR)
+            .param("queueCapacity", queueCap, Types.INTEGER)
+            .param("maxConcurrency", maxConc, Types.INTEGER)
+            .param("desktopBackend", desktop.backend(), Types.VARCHAR)
+            .param("desktopEnabled", desktop.enabled() ? 1 : 0, Types.SMALLINT)
+            .param("desktopPort", desktop.port(), Types.INTEGER)
+            .param("desktopWidth", desktop.width(), Types.INTEGER)
+            .param("desktopHeight", desktop.height(), Types.INTEGER)
+            .param("desktopCredRef", desktop.credentialRef(), Types.VARCHAR)
+            .param("updatedAt", timestamps.write(targetRecord.updatedAt()), Types.TIMESTAMP)
+            .update();
+    }
+
+    private boolean tryInsertTarget(ManagedTargetRecord targetRecord) {
+        if (jdbcOperations != null) {
+            return tryInsertWithSavepoint(INSERT_TARGET_PS_SQL, ps -> bindTargetInsert(ps, targetRecord, timestamps));
+        }
+        Target t = targetRecord.target();
+        String posixPython = t.posixPython() instanceof Setting.Given<PosixPythonExecutable> g ? g.value().value() : null;
+        String allowedRoot = t.allowedRoot() instanceof Setting.Given<PosixRemotePath> g ? g.value().value() : null;
+        String windowsWorkdir = t.windows().workdir() instanceof Setting.Given<WindowsDirectory> g ? g.value().value() : null;
+        String windowsPython = t.windows().python() instanceof Setting.Given<WindowsPythonExecutable> g ? g.value().value() : null;
+        Integer queueCap = t.queueCapacity() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null;
+        Integer maxConc = t.maxConcurrency() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null;
+        DesktopColumns desktop = toDesktopColumns(t.desktop());
+        try {
             jdbc.sql("""
                 INSERT INTO managed_target (
                     id, display_name, origin, read_profile, write_profile, credential_revision, enabled_flag,
@@ -480,7 +492,118 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                 .param("desktopCredRef", desktop.credentialRef(), Types.VARCHAR)
                 .param("updatedAt", timestamps.write(targetRecord.updatedAt()), Types.TIMESTAMP)
                 .update();
+            return true;
+        } catch (DuplicateKeyException concurrent) {
+            return false;
+        } catch (DataIntegrityViolationException ex) {
+            if (hasUniqueViolationSqlState(ex)) {
+                return false;
+            }
+            throw ex;
         }
+    }
+
+    @FunctionalInterface
+    private interface StatementBinder {
+        void bind(PreparedStatement ps) throws SQLException;
+    }
+
+    private boolean tryInsertWithSavepoint(String sql, StatementBinder binder) {
+        Boolean inserted = jdbcOperations.execute((ConnectionCallback<Boolean>) conn -> {
+            Savepoint savepoint = conn.getAutoCommit() ? null : conn.setSavepoint();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                binder.bind(ps);
+                ps.executeUpdate();
+                if (savepoint != null) {
+                    releaseSavepointQuietly(conn, savepoint);
+                }
+                return Boolean.TRUE;
+            } catch (SQLException ex) {
+                if (UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
+                    if (savepoint != null) {
+                        conn.rollback(savepoint);
+                    }
+                    return Boolean.FALSE;
+                }
+                if (savepoint != null) {
+                    try {
+                        conn.rollback(savepoint);
+                    } catch (SQLException rollbackEx) {
+                        ex.addSuppressed(rollbackEx);
+                    }
+                }
+                throw ex;
+            }
+        });
+        return Boolean.TRUE.equals(inserted);
+    }
+
+    private static void releaseSavepointQuietly(java.sql.Connection conn, Savepoint savepoint) throws SQLException {
+        try {
+            conn.releaseSavepoint(savepoint);
+        } catch (SQLFeatureNotSupportedException ex) {
+            LOG.debug("Savepoint release is unsupported by JDBC driver; commit cleans up");
+        }
+    }
+
+    private static boolean hasUniqueViolationSqlState(Throwable ex) {
+        Throwable current = ex;
+        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+            if (current instanceof SQLException sqlEx && UNIQUE_VIOLATION_SQL_STATE.equals(sqlEx.getSQLState())) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
+    }
+
+    private static void bindProfileInsert(PreparedStatement ps, ManagedProfileRecord profile, UtcTimestamps timestamps) throws SQLException {
+        ConnectionProfile conn = profile.connection();
+        ps.setString(1, profile.alias().value());
+        ps.setString(2, profile.ownerTargetId() != null ? profile.ownerTargetId().value() : null);
+        ps.setString(3, profile.origin().name());
+        ps.setString(4, conn.host());
+        ps.setInt(5, conn.port());
+        ps.setString(6, conn.user());
+        ps.setString(7, conn.pinnedHostKey() instanceof Setting.Given<String> g ? g.value() : null);
+        ps.setString(8, conn.via() instanceof Setting.Given<ProfileAlias> g ? g.value().value() : null);
+        ps.setString(9, conn.auth().name());
+        ps.setString(10, conn.keyRef() instanceof Setting.Given<String> g ? g.value() : null);
+        ps.setString(11, profile.keychainEntry() instanceof Setting.Given<String> g ? g.value() : null);
+        ps.setString(12, conn.workdir() instanceof Setting.Given<String> g ? g.value() : null);
+        ps.setString(13, conn.access().name());
+        ps.setString(14, conn.tty().name());
+        ps.setInt(15, profile.cert() ? 1 : 0);
+        ps.setString(16, profile.keySecretId());
+        ps.setString(17, profile.passwordSecretId());
+        ps.setString(18, profile.passphraseSecretId());
+        ps.setObject(19, timestamps.write(profile.updatedAt()), Types.TIMESTAMP);
+    }
+
+    private static void bindTargetInsert(PreparedStatement ps, ManagedTargetRecord targetRecord, UtcTimestamps timestamps) throws SQLException {
+        Target t = targetRecord.target();
+        DesktopColumns desktop = toDesktopColumns(t.desktop());
+        ps.setString(1, t.id().value());
+        ps.setString(2, t.displayName().value());
+        ps.setString(3, targetRecord.origin().name());
+        ps.setString(4, t.readProfile().value());
+        ps.setString(5, t.writeProfile().value());
+        ps.setString(6, t.credentialRevision().value());
+        ps.setInt(7, t.isEnabled() ? 1 : 0);
+        ps.setString(8, t.os().name());
+        ps.setString(9, t.posixPython() instanceof Setting.Given<PosixPythonExecutable> g ? g.value().value() : null);
+        ps.setString(10, t.allowedRoot() instanceof Setting.Given<PosixRemotePath> g ? g.value().value() : null);
+        ps.setString(11, t.windows().workdir() instanceof Setting.Given<WindowsDirectory> g ? g.value().value() : null);
+        ps.setString(12, t.windows().python() instanceof Setting.Given<WindowsPythonExecutable> g ? g.value().value() : null);
+        ps.setObject(13, t.queueCapacity() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null, Types.INTEGER);
+        ps.setObject(14, t.maxConcurrency() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null, Types.INTEGER);
+        ps.setString(15, desktop.backend());
+        ps.setInt(16, desktop.enabled() ? 1 : 0);
+        ps.setObject(17, desktop.port(), Types.INTEGER);
+        ps.setObject(18, desktop.width(), Types.INTEGER);
+        ps.setObject(19, desktop.height(), Types.INTEGER);
+        ps.setString(20, desktop.credentialRef());
+        ps.setObject(21, timestamps.write(targetRecord.updatedAt()), Types.TIMESTAMP);
     }
 
     @Override

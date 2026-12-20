@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.store.target;
 
 import java.security.SecureRandom;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.jdbc.core.JdbcOperations;
@@ -29,7 +28,7 @@ public class TargetStoreConfiguration {
     }
 
     @Bean
-    public JdbcActiveTargetWorkCheck jdbcActiveTargetWorkCheck(JdbcClient jdbc, ObjectProvider<DesktopLeaseStore> desktopLeases) {
+    public JdbcActiveTargetWorkCheck jdbcActiveTargetWorkCheck(JdbcClient jdbc, DesktopLeaseStore desktopLeases) {
         return new JdbcActiveTargetWorkCheck(jdbc, desktopLeases);
     }
 

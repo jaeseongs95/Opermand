@@ -8,7 +8,7 @@ import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.util.Enumeration;
+import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -275,26 +275,18 @@ public class AdminRequestHelper {
         }
     }
 
+    /** Returns {@code true} when {@code Content-Encoding} is absent or a single safe blank/{@code identity} value without control or hidden characters. */
+    public static boolean hasAllowedContentEncoding(HttpServletRequest request) {
+        return AdminRequestPolicy.hasAllowedContentEncoding(request);
+    }
+
     /** Checks {@code Content-Type} strictly equals {@code expectedMediaType} (no parameters when {@code exact} is true) and {@code Content-Encoding} is absent or {@code identity}. */
     public void requireContentTypeAndEncoding(HttpServletRequest request, String expectedMediaType, boolean exact, String errorCode) {
-        Enumeration<String> encodings = request.getHeaders(HttpHeaders.CONTENT_ENCODING);
-        if (encodings == null) {
-            String contentEncoding = request.getHeader(HttpHeaders.CONTENT_ENCODING);
-            if (!isAllowedContentEncoding(contentEncoding)) {
-                throw new AdminApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, errorCode);
-            }
-        } else {
-            int count = 0;
-            while (encodings.hasMoreElements()) {
-                String contentEncoding = encodings.nextElement();
-                count++;
-                if (count > 1 || contentEncoding == null || !isAllowedContentEncoding(contentEncoding)) {
-                    throw new AdminApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, errorCode);
-                }
-            }
+        if (!hasAllowedContentEncoding(request)) {
+            throw new AdminApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, errorCode);
         }
         String contentType = request.getContentType();
-        if (contentType == null) {
+        if (contentType == null || Utf8Text.hasInvalidOrHiddenCharacters(contentType)) {
             throw new AdminApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, errorCode);
         }
         String normalized = contentType.trim().toLowerCase(Locale.ROOT);
@@ -395,10 +387,9 @@ public class AdminRequestHelper {
             throw new RequestRefusedException(RequestErrorCode.TARGET_UNAVAILABLE);
         }
         TargetLookup lookup = targetSource.lookup(new TargetId(effectiveId));
-        if (!(lookup instanceof TargetLookup.Found found)) {
+        if (!(lookup instanceof TargetLookup.Found(ResolvedTarget resolved))) {
             throw new RequestRefusedException(RequestErrorCode.TARGET_UNAVAILABLE);
         }
-        ResolvedTarget resolved = found.target();
         if (expectedRevision != null) {
             if (!HEX64_PATTERN.matcher(expectedRevision).matches()) {
                 throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
@@ -450,16 +441,6 @@ public class AdminRequestHelper {
             .findFirst()
             .map(t -> t.id().value())
             .orElse(null);
-    }
-
-    private static boolean isAllowedContentEncoding(String contentEncoding) {
-        if (contentEncoding == null) {
-            return true;
-        }
-        if (Utf8Text.hasInvalidOrHiddenCharacters(contentEncoding)) {
-            return false;
-        }
-        return contentEncoding.isBlank() || "identity".equalsIgnoreCase(contentEncoding.trim());
     }
 
     private static String decodeStrictUtf8(byte[] bytes, String invalidJsonCode) {

@@ -15,7 +15,7 @@ public class CapacityStoreConfiguration {
     }
 
     @Bean
-    public JdbcRuntimeCapacityStore jdbcRuntimeCapacityStore(
+    JdbcRuntimeCapacityStore jdbcRuntimeCapacityStore(
         RuntimeCapacityRowRepository capacities,
         RuntimeCapacityTargetRowRepository targets,
         JdbcAggregateOperations aggregates,

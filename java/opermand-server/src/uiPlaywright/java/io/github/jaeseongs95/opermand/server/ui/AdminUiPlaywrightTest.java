@@ -1311,6 +1311,7 @@ class AdminUiPlaywrightTest {
         }
 
         private static void generateKeystore(Path keystorePath) throws Exception {
+            // Test-only fixture: invokes JDK keytool (from java.home) to generate an ephemeral loopback TLS keystore.
             Path binDir = Path.of(System.getProperty("java.home"), "bin");
             Path keytoolExe = binDir.resolve("keytool.exe");
             Path keytool = Files.isRegularFile(keytoolExe) ? keytoolExe : binDir.resolve("keytool");

@@ -19,7 +19,6 @@ import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.core.annotation.Order;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
@@ -61,7 +60,6 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
  * SSH session eviction, and atomic hot-reload of {@link LiveTargetRegistry}.
  * All file writes and deletions happen strictly outside {@link TransactionTemplate} boundaries ({@code A-TX-NO-FILE-IO}).
  */
-@Order(StartupStep.TARGETS)
 public class TargetManagementService implements TargetManagementPort, StartupStep {
 
     private static final Logger LOG = LoggerFactory.getLogger(TargetManagementService.class);
@@ -1190,10 +1188,13 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     }
 
     private static TargetId parseTargetId(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null) {
             throw invalidConfig("targetId is required");
         }
         String cleaned = stripClean(raw, "targetId");
+        if (cleaned.isEmpty()) {
+            throw invalidConfig("targetId is required");
+        }
         try {
             return new TargetId(cleaned);
         } catch (IllegalArgumentException ex) {
@@ -1202,10 +1203,13 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     }
 
     private static ProfileAlias parseProfileAlias(String raw, String field) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null) {
             throw invalidConfig(field + " is required");
         }
         String cleaned = stripClean(raw, field);
+        if (cleaned.isEmpty()) {
+            throw invalidConfig(field + " is required");
+        }
         try {
             return new ProfileAlias(cleaned);
         } catch (IllegalArgumentException ex) {

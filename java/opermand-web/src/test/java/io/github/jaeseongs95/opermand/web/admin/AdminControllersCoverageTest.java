@@ -676,7 +676,7 @@ class AdminControllersCoverageTest {
         );
         UiTicketSigner ticketSigner = new UiTicketSigner(sec, CLOCK);
         OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(), registry, new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK, emptyProvider(), emptyProvider());
-        AdminRequestHelper helper = new AdminRequestHelper(JSON, new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, DIGESTER, CLOCK), new BrowserSessionAdapter(CLOCK), sec, ct, source);
+        AdminRequestHelper helper = new AdminRequestHelper(JSON, new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, DIGESTER, CLOCK, new java.security.SecureRandom()), new BrowserSessionAdapter(CLOCK), sec, ct, source);
 
         DownloadCapabilityController downloadController = new DownloadCapabilityController(directTransfer, ticketSigner);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
@@ -1014,7 +1014,7 @@ class AdminControllersCoverageTest {
         };
 
         InMemoryDeviceStore deviceStore = new InMemoryDeviceStore();
-        DeviceTokenService deviceService = new DeviceTokenService(deviceStore, e -> { }, DIGESTER, CLOCK);
+        DeviceTokenService deviceService = new DeviceTokenService(deviceStore, e -> { }, DIGESTER, CLOCK, new java.security.SecureRandom());
         OperationQueueView queueView = new OperationQueueView() {
             @Override
             public StateCounts counts() {
@@ -1815,7 +1815,7 @@ class AdminControllersCoverageTest {
                 return List.of(opPending);
             }
         };
-        DeviceTokenService deviceService = new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, DIGESTER, CLOCK);
+        DeviceTokenService deviceService = new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, DIGESTER, CLOCK, new java.security.SecureRandom());
         WebSecuritySettings sec = new WebSecuritySettings(
             AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
             "", "", null, "", null, "", "", false
@@ -2191,7 +2191,7 @@ class AdminControllersCoverageTest {
             AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
             "", "", null, "", null, "", "", false
         );
-        return new AdminRequestHelper(JSON, new DeviceTokenService(deviceStore, e -> { }, DIGESTER, CLOCK), new BrowserSessionAdapter(CLOCK), sec, ct, source);
+        return new AdminRequestHelper(JSON, new DeviceTokenService(deviceStore, e -> { }, DIGESTER, CLOCK, new java.security.SecureRandom()), new BrowserSessionAdapter(CLOCK), sec, ct, source);
     }
 
     private static OperationIntake newIntake(

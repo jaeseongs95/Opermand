@@ -20,6 +20,7 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService.ControlStatu
 import io.github.jaeseongs95.opermand.app.oauth.OAuthOperatingMode;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
 import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
@@ -158,7 +159,11 @@ public final class OAuthControlController {
         if (node == null || !node.isString()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }
-        String value = node.asString("").trim();
+        String raw = node.asString("");
+        if (Utf8Text.hasInvalidOrHiddenCharacters(raw)) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.OAUTH_INVALID_URL.wireCode());
+        }
+        String value = raw.trim();
         if (value.length() > MAX_URL_LENGTH) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.OAUTH_INVALID_URL.wireCode());
         }

@@ -97,6 +97,7 @@ body {
   font: 14.5px/1.55 system-ui, -apple-system, "Segoe UI", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
   background: var(--bg);
   color: var(--ink);
+  word-break: keep-all;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -631,6 +632,7 @@ body.is-unauthenticated .view-root {
   font-weight: 600;
   cursor: pointer;
   text-decoration: none;
+  white-space: nowrap;
   touch-action: manipulation;
   transition: background-color 140ms ease, border-color 140ms ease, opacity 140ms ease;
 }
@@ -705,6 +707,11 @@ body.is-unauthenticated .view-root {
 .input-with-action input {
   flex: 1 1 auto;
   min-width: 0;
+}
+
+.input-with-action .btn {
+  flex: none;
+  white-space: nowrap;
 }
 
 input,
@@ -823,6 +830,16 @@ td {
   padding: 9px 10px;
   border-bottom: 1px solid var(--line);
   vertical-align: middle;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+th {
+  white-space: nowrap;
+}
+
+td.cell-action .btn {
+  white-space: nowrap;
 }
 
 tbody tr:hover {
@@ -1627,6 +1644,8 @@ tbody tr:hover {
   box-shadow: var(--shadow-md);
   font-size: 13px;
   font-weight: 600;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .toast.success {
@@ -1850,9 +1869,10 @@ tbody tr:hover {
   }
 
   .toast-region {
+    top: max(12px, env(safe-area-inset-top, 12px));
     right: 12px;
     left: 12px;
-    bottom: 12px;
+    bottom: auto;
     max-width: none;
   }
 }

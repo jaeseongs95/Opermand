@@ -1,5 +1,7 @@
 package io.github.jaeseongs95.opermand.web.mcp;
 
+import io.github.jaeseongs95.opermand.web.codec.ArtifactChunkCodec;
+
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.ByteArrayInputStream;

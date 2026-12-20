@@ -151,8 +151,11 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
 
     private static final String PRUNE_FAMILIES_SQL = """
         DELETE FROM admin_session_family
-        WHERE expires_at <= :cutoff
-           OR (revoked_at IS NOT NULL AND revoked_at <= :cutoff)
+        WHERE (expires_at <= :cutoff
+           OR (revoked_at IS NOT NULL AND revoked_at <= :cutoff))
+          AND NOT EXISTS (
+              SELECT 1 FROM admin_session_token t WHERE t.family_id = admin_session_family.family_id
+          )
         """;
 
     private final JdbcClient jdbc;
@@ -358,6 +361,12 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
             .list();
     }
 
+    /**
+     * Deletes expired/revoked tokens followed by empty expired/revoked families.
+     * Callers must wrap invocations in a single database transaction for strict atomicity; this store declares no
+     * transactions directly per architectural boundary rules. The {@code NOT EXISTS} guard prevents foreign-key
+     * failures if a concurrent writer inserts a token between the two statements in a non-transactional call.
+     */
     @Override
     public int pruneExpired(Instant cutoff) {
         Objects.requireNonNull(cutoff, "cutoff");

@@ -68,7 +68,8 @@ class AttachmentKeyringTest {
             "k-no-header ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\n",
             "# PAT1-KEYRING v1\nk-ret RETIRED 2026-12-01T00:00:00Z " + goodKeyB64 + "\n",
             "# PAT1-KEYRING v1\nk-a ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\nk-b ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\n",
-            "# PAT1-KEYRING v1\nk-dup ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\nk-dup RETIRED 2026-12-01T00:00:00Z " + goodKeyB64 + "\n"
+            "# PAT1-KEYRING v1\nk-dup ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\nk-dup RETIRED 2026-12-01T00:00:00Z " + goodKeyB64 + "\n",
+            "# PAT1-KEYRING v1\nk|bad ACTIVE 2026-12-01T00:00:00Z " + goodKeyB64 + "\n"
         };
         for (int i = 0; i < badContents.length; i++) {
             Path bad = dir.resolve("bad-" + i + ".keys");

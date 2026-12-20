@@ -41,7 +41,7 @@ export async function renderWorkView(
     signal = undefined,
   } = {}
 ) {
-  const statusSlot = el('div', { 'aria-live': 'polite' });
+  const statusSlot = el('div', { className: 'card-feedback' });
   const metricsSlot = el('div', { className: 'metrics-row' });
   const pendingSlot = el('div', {}, createLoadingState());
   const detailSlot = el('div');
@@ -54,6 +54,7 @@ export async function renderWorkView(
   const lastUpdatedEl = el('span', { className: 'muted small-meta' });
   refreshBtn.addEventListener('click', () => void runLocked(refreshBtn, () => {
     activePrompts.clear();
+    activeErrors.clear();
     return load();
   }));
 
@@ -66,6 +67,7 @@ export async function renderWorkView(
   let closeInspector = null;
   let lastTargetKey = '';
   const activePrompts = new Set();
+  const activeErrors = new Set();
 
   function cleanupView() {
     if (autoTimer) {
@@ -77,6 +79,7 @@ export async function renderWorkView(
     inspectAbort?.controller.abort();
     inspectAbort = null;
     activePrompts.clear();
+    activeErrors.clear();
     closeInspector?.();
     closeInspector = null;
   }
@@ -88,7 +91,15 @@ export async function renderWorkView(
     }
     if (autoRefreshCheck.checked) {
       autoTimer = globalThis.setInterval(() => {
-        if (!document.hidden && root.isConnected && !isStale() && activePrompts.size === 0 && !loadInFlight) {
+        if (
+          !document.hidden
+          && root.isConnected
+          && !isStale()
+          && activePrompts.size === 0
+          && activeErrors.size === 0
+          && statusSlot.children.length === 0
+          && !loadInFlight
+        ) {
           void load();
         }
       }, 10000);
@@ -210,6 +221,7 @@ export async function renderWorkView(
       return;
     }
     activePrompts.delete(opId);
+    activeErrors.add(opId);
     const msg = err?.message || String(err);
     targetSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, msg));
     targetSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
@@ -220,6 +232,7 @@ export async function renderWorkView(
     onPendingCountChange?.(items?.length ?? 0);
     if (!items?.length) {
       activePrompts.clear();
+      activeErrors.clear();
       pendingSlot.replaceChildren(createEmptyState({
         title: t('noPending'),
         description: t('noPendingHint'),
@@ -232,10 +245,15 @@ export async function renderWorkView(
         activePrompts.delete(promptId);
       }
     }
+    for (const errId of [...activeErrors]) {
+      if (!currentIds.has(errId)) {
+        activeErrors.delete(errId);
+      }
+    }
     const list = el('div');
     for (const op of items) {
       const shortId = op.id.slice(0, 12);
-      const cardFeedbackSlot = el('div', { className: 'card-feedback', 'aria-live': 'polite' });
+      const cardFeedbackSlot = el('div', { className: 'card-feedback' });
       const approveBtn = el('button', {
         type: 'button',
         className: 'btn small',
@@ -252,6 +270,7 @@ export async function renderWorkView(
         statusSlot.replaceChildren();
         cardFeedbackSlot.replaceChildren();
         activePrompts.delete(op.id);
+        activeErrors.delete(op.id);
         try {
           await apiRequest(`/api/${op.id}/${DECISION_ACTION.APPROVE}`, { method: 'POST' });
           if (isStale()) return;
@@ -267,6 +286,7 @@ export async function renderWorkView(
         statusSlot.replaceChildren();
         cardFeedbackSlot.replaceChildren();
         activePrompts.delete(op.id);
+        activeErrors.delete(op.id);
         try {
           await apiRequest(`/api/${op.id}/${DECISION_ACTION.DENY}`, { method: 'POST' });
           if (isStale()) return;
@@ -385,6 +405,7 @@ export async function renderWorkView(
 
   targetSelect.addEventListener('change', () => {
     activePrompts.clear();
+    activeErrors.clear();
     void load();
   });
   await load();

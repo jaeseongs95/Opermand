@@ -267,4 +267,32 @@ class StartupFailureGuardTest {
                 .noneMatch(name -> name.contains(".tmp-"));
         }
     }
+
+    @Test
+    @DisplayName("returns exit code 78 instead of throwing when rollback atomicCopy succeeds but marker update throws UncheckedIOException")
+    void handleStartupFailureReturnsConfigErrorWhenMarkerUpdateThrowsUncheckedIo(@TempDir Path dir) throws Exception {
+        Path dataDir = Files.createDirectories(dir.resolve("data"));
+        Path target = Files.writeString(dir.resolve("opermand.env"), "BROKEN=true\n", StandardCharsets.UTF_8);
+        Path backup = Files.writeString(dir.resolve("opermand.env.bak"), "GOOD=true\n", StandardCharsets.UTF_8);
+        StartupFailureGuard seedGuard = new StartupFailureGuard(dataDir);
+        seedGuard.writePending(target, backup);
+
+        StartupFailureGuard failingMarkerGuard = new StartupFailureGuard(dataDir) {
+            @Override
+            void atomicMove(Path source, Path destination) throws IOException {
+                if (destination.equals(markerPath())) {
+                    throw new IOException("simulated marker update failure");
+                }
+                super.atomicMove(source, destination);
+            }
+        };
+
+        int exitStatus = failingMarkerGuard.handleStartupFailure(new IllegalStateException("bad config"));
+        assertThat(exitStatus).isEqualTo(ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS);
+        assertThat(Files.readString(target, StandardCharsets.UTF_8)).isEqualTo("GOOD=true\n");
+        try (Stream<Path> entries = Files.list(dataDir)) {
+            assertThat(entries.map(p -> p.getFileName().toString()).toList())
+                .noneMatch(name -> name.contains(".tmp-"));
+        }
+    }
 }

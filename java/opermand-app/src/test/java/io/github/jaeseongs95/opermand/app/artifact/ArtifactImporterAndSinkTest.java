@@ -109,6 +109,24 @@ class ArtifactImporterAndSinkTest {
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("commit error");
         verify(payloads, org.mockito.Mockito.atLeastOnce()).delete(ART_ID);
+
+        // 5. Source channel returning 0 bytes without EOF -> SOURCE_FAILED (no spin or empty chunk append)
+        assertThat(importer.importStream(spec, () -> new PayloadRead(new ReadableByteChannel() {
+            @Override
+            public int read(ByteBuffer dst) {
+                return 0;
+            }
+
+            @Override
+            public boolean isOpen() {
+                return true;
+            }
+
+            @Override
+            public void close() {
+            }
+        }, data.length)))
+            .isEqualTo(new ImportResult.Failed(ImportResult.Reason.SOURCE_FAILED));
     }
 
     @Test

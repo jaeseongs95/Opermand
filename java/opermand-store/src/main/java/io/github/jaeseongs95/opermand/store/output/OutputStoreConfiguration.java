@@ -42,7 +42,7 @@ public class OutputStoreConfiguration {
     }
 
     @Bean
-    public JdbcOutputManifestStore jdbcOutputManifestStore(
+    JdbcOutputManifestStore jdbcOutputManifestStore(
         CommandOutputRowRepository outputs,
         CommandOutputFormatRowRepository formats,
         CommandOutputPageRowRepository pages,

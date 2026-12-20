@@ -68,8 +68,12 @@ public record Utf8Text(String value) {
     }
 
     /**
-     * Rejects control (Cc), format (Cf — including BiDi marks/overrides, ZWSP/ZWNJ/ZWJ, soft hyphen, BOM, Unicode Tag block U+E0000..U+E007F),
-     * line/paragraph separators (Zl/Zp), and invisible filler code points that can disguise commands, contexts, or filenames in approval UIs.
+     * Rejects control (Cc), format (Cf — including BiDi marks/overrides, ZWSP/ZWNJ/ZWJ, soft hyphen, BOM, Unicode Tag characters),
+     * line/paragraph separators (Zl/Zp), Unicode Tag block {@code U+E0000..U+E007F} (including unassigned {@code U+E0000}),
+     * Variation Selectors ({@code U+FE00..U+FE0F} and {@code U+E0100..U+E01EF}), Braille Pattern Blank ({@code U+2800}),
+     * Object Replacement Character ({@code U+FFFC}), interlinear annotations/specials ({@code U+FFF0..U+FFFB}),
+     * and invisible filler code points ({@code U+034F}, {@code U+115F}, {@code U+1160}, {@code U+17B4}, {@code U+17B5},
+     * {@code U+180E}, {@code U+3164}, {@code U+FFA0}) that can disguise commands, contexts, or filenames in approval UIs.
      */
     private static boolean isHiddenCodePoint(int cp) {
         int type = Character.getType(cp);
@@ -78,8 +82,11 @@ public record Utf8Text(String value) {
             return true;
         }
         return cp == 0x034F || cp == 0x115F || cp == 0x1160 || cp == 0x17B4 || cp == 0x17B5
-            || cp == 0x180E || cp == 0x3164 || cp == 0xFFA0
-            || (cp >= 0xFFF0 && cp <= 0xFFFB);
+            || cp == 0x180E || cp == 0x2800 || cp == 0x3164 || cp == 0xFFA0
+            || (cp >= 0xFE00 && cp <= 0xFE0F)
+            || (cp >= 0xFFF0 && cp <= 0xFFFC)
+            || (cp >= 0xE0000 && cp <= 0xE007F)
+            || (cp >= 0xE0100 && cp <= 0xE01EF);
     }
 
     private static boolean isEcmaWhitespace(int codePoint) {

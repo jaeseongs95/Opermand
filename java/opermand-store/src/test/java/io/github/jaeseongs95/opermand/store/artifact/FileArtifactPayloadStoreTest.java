@@ -173,7 +173,7 @@ class FileArtifactPayloadStoreTest {
         Path real = Files.createDirectory(dir.resolve("real"));
         Path sentinel = Files.writeString(real.resolve("keep.txt"), "untouched", StandardCharsets.UTF_8);
         Path root = dir.resolve("artifacts");
-        TestStorage.requireOrSkip("links", canLink(dir, root, real), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
+        TestStorage.requireAbility("links", canLink(dir, root, real), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
         FileArtifactPayloadStore store = storeIn(dir);
         ArtifactId id = ids.next();
 
@@ -194,7 +194,7 @@ class FileArtifactPayloadStoreTest {
         Path target = dir.resolve("target.bin");
         Files.move(link, target);
         byte[] before = Files.readAllBytes(target);
-        TestStorage.requireOrSkip("links", canLink(dir, link, target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
+        TestStorage.requireAbility("links", canLink(dir, link, target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
         assertRefused(store::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> store.length(id), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
@@ -257,7 +257,7 @@ class FileArtifactPayloadStoreTest {
         store.stored();
         ArtifactId id = ids.next();
         Path dangling = dir.resolve("artifacts").resolve(id.value());
-        TestStorage.requireOrSkip("links", canLink(dir, dangling, dir.resolve("no-such-target.bin")),
+        TestStorage.requireAbility("links", canLink(dir, dangling, dir.resolve("no-such-target.bin")),
             "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
         assertRefused(store::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);

@@ -86,7 +86,7 @@ import io.github.jaeseongs95.opermand.server.lifecycle.ShutdownHandler;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
 import io.github.jaeseongs95.opermand.server.lifecycle.service.SystemdEntry;
-import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceEntry;
+import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceState;
 import io.github.jaeseongs95.opermand.server.secret.LocalFileSecretStore;
 import io.github.jaeseongs95.opermand.server.secret.VaultSecretStore;
 import io.github.jaeseongs95.opermand.ssh.profile.ProfileCatalog;
@@ -488,7 +488,7 @@ public class SettingsAssembly {
 
     @Bean
     public RestartRequester restartRequester(RestartGate gate, SystemdEntry systemdEntry, Environment environment, ShutdownHandler shutdownHandler) {
-        SupervisorKind supervisor = systemdEntry.detectSupervisor(environment, WindowsServiceEntry.isWindowsServiceActive());
+        SupervisorKind supervisor = systemdEntry.detectSupervisor(environment, WindowsServiceState.DEFAULT.isActive());
         return new ExitCodeRestartRequester(gate, supervisor, shutdownHandler);
     }
 

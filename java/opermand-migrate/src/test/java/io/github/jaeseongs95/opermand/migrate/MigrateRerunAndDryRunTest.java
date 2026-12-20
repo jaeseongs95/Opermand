@@ -35,9 +35,7 @@ class MigrateRerunAndDryRunTest {
 
     private final MigrationKit kit = new MigrationKit();
 
-    private static String id(int number) {
-        return String.format("%048x", number);
-    }
+    private static final String FIRST_ID = String.format("%048x", 1);
 
     private static LegacyJob done(int number) {
         return job(number).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
@@ -52,7 +50,7 @@ class MigrateRerunAndDryRunTest {
         List<OperationEvent> eventsBefore;
         try (Store store = kit.open(target)) {
             countsBefore = store.counts();
-            eventsBefore = store.events(id(1));
+            eventsBefore = store.events(FIRST_ID);
         }
 
         Run again = kit.run(kit.importArgs(legacy.folder(), target));
@@ -61,7 +59,7 @@ class MigrateRerunAndDryRunTest {
         assertThat(again.output()).contains("already moved 3").contains("moved now: 0");
         try (Store store = kit.open(target)) {
             assertThat(store.counts()).as("no operation was moved twice").isEqualTo(countsBefore);
-            assertThat(store.events(id(1))).as("no transition was added to a moved operation").isEqualTo(eventsBefore);
+            assertThat(store.events(FIRST_ID)).as("no transition was added to a moved operation").isEqualTo(eventsBefore);
         }
     }
 
@@ -121,7 +119,7 @@ class MigrateRerunAndDryRunTest {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1)));
         Path target = root.resolve("v3");
         assertThat(kit.run(kit.importArgs(legacy.folder(), target)).exitCode()).isZero();
-        LegacyFixture clash = new LegacyFixture(root.resolve("legacy-2")).operations(List.of(done(2).key("key-" + id(1))));
+        LegacyFixture clash = new LegacyFixture(root.resolve("legacy-2")).operations(List.of(done(2).key("key-" + FIRST_ID)));
         Map<String, String> storeBefore = kit.fingerprint(target);
 
         Run run = kit.run(kit.dryRunArgs(clash.folder(), target));

@@ -9,7 +9,7 @@ import org.springframework.data.jdbc.core.JdbcAggregateOperations;
 public class DesktopStoreConfiguration {
 
     @Bean
-    public JdbcDesktopLeaseStore jdbcDesktopLeaseStore(DesktopLeaseRowRepository rows, JdbcAggregateOperations aggregates) {
+    JdbcDesktopLeaseStore jdbcDesktopLeaseStore(DesktopLeaseRowRepository rows, JdbcAggregateOperations aggregates) {
         return new JdbcDesktopLeaseStore(rows, aggregates);
     }
 }

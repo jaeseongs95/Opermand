@@ -229,6 +229,14 @@ const WIN_MODULE_COMMAND = /^[a-z0-9_][a-z0-9_.-]*\\[a-z][a-z0-9]*-[a-z][a-z0-9]
 const WIN_EXECUTABLE = /^[a-z0-9_][a-z0-9_.+-]*\.(?:exe|com|cmd|bat)$/i;
 const WIN_ABS_EXECUTABLE = /^[a-z]:[\\/].+\.(?:exe|com|cmd|bat|ps1)$/i;
 const CURVED_QUOTE = /[\u2018\u2019\u201c\u201d]/;
+const HIDDEN_OR_CONTROL_CHAR = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\u034f\u115f\u1160\u17b4\u17b5\u180e\u2800\u3164\ufe00-\ufe0f\uffa0\ufff0-\ufffc\u{e0000}-\u{e007f}\u{e0100}-\u{e01ef}]/u;
+
+function hasInvalidOrHiddenChars(text) {
+  if (typeof text.isWellFormed === 'function' && !text.isWellFormed()) {
+    return true;
+  }
+  return HIDDEN_OR_CONTROL_CHAR.test(text);
+}
 
 export function windowsPolicyName(value) {
   if (
@@ -236,7 +244,7 @@ export function windowsPolicyName(value) {
     || !utf8WithinLimit(value, 512)
     || value !== value.trim()
     || CURVED_QUOTE.test(value)
-    || /[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/.test(value)
+    || hasInvalidOrHiddenChars(value)
   ) {
     return null;
   }
@@ -296,7 +304,7 @@ export function windowsCommandLineNames(source) {
     return { text, quoted: Boolean(quote) };
   }
 
-  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES) || !source.trim() || CURVED_QUOTE.test(source) || /[\u0000-\u001f\u007f-\u009f]/.test(source)) {
+  if (!utf8WithinLimit(source, COMMAND_MAX_BYTES) || !source.trim() || CURVED_QUOTE.test(source) || hasInvalidOrHiddenChars(source)) {
     return { names: [...names], complete: false, usesSudo: false };
   }
   while (i < source.length) {

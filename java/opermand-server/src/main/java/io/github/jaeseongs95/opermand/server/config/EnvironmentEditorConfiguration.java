@@ -4,7 +4,6 @@ import java.nio.file.Path;
 import java.time.Clock;
 
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
@@ -18,9 +17,6 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
-import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
-import io.github.jaeseongs95.opermand.web.admin.EnvironmentAdminController;
-import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
 
 /**
  * Standalone configuration registering {@link EnvironmentFileEditor} either for an explicit
@@ -106,15 +102,5 @@ public class EnvironmentEditorConfiguration {
         );
         editor.setOAuthPolicyHolder(oauthPolicyHolderProvider.getIfAvailable());
         return editor;
-    }
-
-    @Bean
-    @ConditionalOnBean(AdminRequestHelper.class)
-    @ConditionalOnMissingBean(EnvironmentAdminController.class)
-    public EnvironmentAdminController environmentAdminController(
-        EnvironmentEditorPort editor,
-        AdminRequestHelper helper
-    ) {
-        return new EnvironmentAdminController(editor, helper);
     }
 }

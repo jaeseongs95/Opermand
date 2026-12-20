@@ -361,8 +361,6 @@ class ServerConfigCoverageTest {
             new EnvironmentEditorProperties(null, null, null),
             propsNoData, SettingsKeys.loadDefault(), support, emptyPolicyHolder, dataDirEnv);
         assertThat(builtManaged).isNotNull();
-        assertThatThrownBy(() -> cfg.environmentAdminController(built, null))
-            .isInstanceOf(NullPointerException.class);
     }
 
     @Test

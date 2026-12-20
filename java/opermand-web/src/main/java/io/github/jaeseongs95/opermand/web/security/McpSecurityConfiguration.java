@@ -69,6 +69,8 @@ public class McpSecurityConfiguration {
 
     public static final String ROLE_MCP = "ROLE_MCP";
     public static final long MAX_MCP_REQUEST_BYTES = 1_048_576L;
+    static final int MAX_FORM_PARAMETERS = 128;
+    static final int MAX_DUPLICATE_KEY_VALUES = 8;
     private static final String CACHE_CONTROL_NO_STORE = "no-store";
     private static final String HEADER_PRAGMA_NO_CACHE = "no-cache";
     private static final String HEADER_CONTENT_TYPE_OPTIONS = "X-Content-Type-Options";
@@ -192,6 +194,27 @@ public class McpSecurityConfiguration {
         response.getWriter().write("{\"code\":\"PAYLOAD_TOO_LARGE\"}");
     }
 
+    /**
+     * Parses a raw URL query string strictly using UTF-8 percent-decoding and the shared parameter count limits.
+     * Throws {@link MalformedFormBodyException} on malformed percent-encoding, invalid UTF-8, or limit overflow.
+     */
+    public static Map<String, List<String>> parseStrictQueryParameters(String rawQuery) {
+        Map<String, List<String>> parsed = new LinkedHashMap<>();
+        if (rawQuery != null && !rawQuery.isEmpty()) {
+            BoundedBodyHttpServletRequest.parseFormBody(rawQuery, parsed);
+        }
+        return parsed;
+    }
+
+    private static void sendUnsupportedMediaType(HttpServletResponse response) throws IOException {
+        response.setStatus(HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE);
+        response.setContentType(CONTENT_TYPE_JSON);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        applySecurityHeaders(response);
+        response.setHeader(HttpHeaders.PRAGMA, HEADER_PRAGMA_NO_CACHE);
+        response.getWriter().write("{\"error\":\"invalid_request\"}");
+    }
+
     private static void sendMalformedFormBody(HttpServletRequest request, HttpServletResponse response) throws IOException {
         response.setStatus(HttpServletResponse.SC_BAD_REQUEST);
         response.setContentType(CONTENT_TYPE_JSON);
@@ -283,6 +306,12 @@ public class McpSecurityConfiguration {
         return !isAllowedSecFetchSiteValue(single);
     }
 
+    /**
+     * Allows {@code same-origin}, {@code same-site}, and {@code none} for direct/sibling-subdomain callers;
+     * rejects {@code cross-site}, blank, malformed, hidden/control, and unknown tokens.
+     * State-changing OAuth requests additionally reject any present {@code Origin} header, and MCP Bearer
+     * requests require any present {@code Origin} header to match {@code BRIDGE_ADMIN_ORIGIN}.
+     */
     private static boolean isAllowedSecFetchSiteValue(String value) {
         if (value == null || Utf8Text.hasInvalidOrHiddenCharacters(value)) {
             return false;
@@ -341,19 +370,22 @@ public class McpSecurityConfiguration {
     }
 
     private static boolean isValidPortSuffix(String rest) {
-        if (rest.length() < 2 || rest.charAt(0) != ':') {
+        if (rest.length() < 2 || rest.length() > 6 || rest.charAt(0) != ':' || rest.charAt(1) == '0') {
             return false;
         }
+        int port = 0;
         for (int i = 1; i < rest.length(); i++) {
-            if (rest.charAt(i) < '0' || rest.charAt(i) > '9') {
+            char c = rest.charAt(i);
+            if (c < '0' || c > '9') {
                 return false;
             }
+            port = (port * 10) + (c - '0');
         }
-        return true;
+        return port >= 1 && port <= 65_535;
     }
 
     private static String normalizeHost(String host) {
-        if (host == null) {
+        if (host == null || Utf8Text.hasInvalidOrHiddenCharacters(host)) {
             return null;
         }
         String trimmed = host.trim();
@@ -618,6 +650,10 @@ public class McpSecurityConfiguration {
                 filterChain.doFilter(request, response);
                 return;
             }
+            if (isOAuthEndpointPath(request) && !AdminRequestPolicy.hasAllowedContentEncoding(request)) {
+                sendUnsupportedMediaType(response);
+                return;
+            }
             if (exceedsDeclaredContentLength(request)) {
                 sendPayloadTooLarge(response);
                 return;
@@ -655,22 +691,36 @@ public class McpSecurityConfiguration {
             if (contentLength > maxBytes) {
                 return true;
             }
-            if (contentLength < 0L) {
-                String rawHeader = request.getHeader(HttpHeaders.CONTENT_LENGTH);
-                if (rawHeader != null && !rawHeader.isBlank()) {
-                    try {
-                        long parsed = Long.parseLong(rawHeader.trim());
-                        return parsed > maxBytes;
-                    } catch (NumberFormatException ex) {
-                        return isOversizedPositiveDecimal(rawHeader.trim());
-                    }
+            Enumeration<String> headers = request.getHeaders(HttpHeaders.CONTENT_LENGTH);
+            if (headers == null) {
+                return exceedsSingleContentLengthHeader(request.getHeader(HttpHeaders.CONTENT_LENGTH));
+            }
+            while (headers.hasMoreElements()) {
+                if (exceedsSingleContentLengthHeader(headers.nextElement())) {
+                    return true;
                 }
             }
             return false;
         }
 
+        private boolean exceedsSingleContentLengthHeader(String rawHeader) {
+            if (rawHeader == null || rawHeader.isBlank()) {
+                return false;
+            }
+            String trimmed = rawHeader.trim();
+            try {
+                return Long.parseLong(trimmed) > maxBytes;
+            } catch (NumberFormatException ex) {
+                return isOversizedPositiveDecimal(trimmed);
+            }
+        }
+
         private static boolean isOversizedPositiveDecimal(String value) {
-            for (int i = 0; i < value.length(); i++) {
+            int start = (!value.isEmpty() && value.charAt(0) == '+') ? 1 : 0;
+            if (start >= value.length()) {
+                return false;
+            }
+            for (int i = start; i < value.length(); i++) {
                 char c = value.charAt(i);
                 if (c < '0' || c > '9') {
                     return false;
@@ -695,7 +745,7 @@ public class McpSecurityConfiguration {
         }
     }
 
-    static final class MalformedFormBodyException extends RuntimeException {
+    public static final class MalformedFormBodyException extends RuntimeException {
         @Serial
         private static final long serialVersionUID = 1L;
 
@@ -721,7 +771,8 @@ public class McpSecurityConfiguration {
             if (body.length > 0 && isFormUrlEncoded(request.getContentType())) {
                 String encoded = decodeStrictUtf8(body);
                 Map<String, List<String>> parsed = new LinkedHashMap<>();
-                parseFormBody(encoded, parsed);
+                int queryCount = countQueryParameters(request.getQueryString());
+                parseFormBody(encoded, parsed, queryCount);
                 this.formParameters = parsed;
             } else {
                 this.formParameters = Collections.emptyMap();
@@ -780,17 +831,31 @@ public class McpSecurityConfiguration {
                 return cachedParameters;
             }
             Map<String, List<String>> merged = new LinkedHashMap<>();
+            int totalCount = 0;
             Map<String, String[]> parentParams = super.getParameterMap();
             if (parentParams != null) {
                 for (Map.Entry<String, String[]> entry : parentParams.entrySet()) {
                     if (entry.getKey() != null && entry.getValue() != null) {
                         List<String> list = merged.computeIfAbsent(entry.getKey(), k -> new ArrayList<>());
-                        Collections.addAll(list, entry.getValue());
+                        for (String value : entry.getValue()) {
+                            totalCount++;
+                            if (totalCount > MAX_FORM_PARAMETERS || list.size() >= MAX_DUPLICATE_KEY_VALUES) {
+                                throw new MalformedFormBodyException("Too many request parameters");
+                            }
+                            list.add(value);
+                        }
                     }
                 }
             }
             for (Map.Entry<String, List<String>> entry : formParameters.entrySet()) {
-                merged.computeIfAbsent(entry.getKey(), k -> new ArrayList<>()).addAll(entry.getValue());
+                List<String> list = merged.computeIfAbsent(entry.getKey(), k -> new ArrayList<>());
+                for (String value : entry.getValue()) {
+                    totalCount++;
+                    if (totalCount > MAX_FORM_PARAMETERS || list.size() >= MAX_DUPLICATE_KEY_VALUES) {
+                        throw new MalformedFormBodyException("Too many request parameters");
+                    }
+                    list.add(value);
+                }
             }
             Map<String, String[]> built = new LinkedHashMap<>(merged.size());
             for (Map.Entry<String, List<String>> entry : merged.entrySet()) {
@@ -809,19 +874,56 @@ public class McpSecurityConfiguration {
             return FORM_URLENCODED.equalsIgnoreCase(mediaType);
         }
 
+        private static int countQueryParameters(String rawQuery) {
+            if (rawQuery == null || rawQuery.isEmpty()) {
+                return 0;
+            }
+            int count = 0;
+            int start = 0;
+            int len = rawQuery.length();
+            while (start <= len) {
+                int amp = rawQuery.indexOf('&', start);
+                int end = amp >= 0 ? amp : len;
+                if (end > start) {
+                    count++;
+                    if (count > MAX_FORM_PARAMETERS) {
+                        throw new MalformedFormBodyException("Too many query parameters");
+                    }
+                }
+                if (amp < 0) {
+                    break;
+                }
+                start = amp + 1;
+            }
+            return count;
+        }
+
         private static void parseFormBody(String encoded, Map<String, List<String>> target) {
+            parseFormBody(encoded, target, 0);
+        }
+
+        private static void parseFormBody(String encoded, Map<String, List<String>> target, int initialCount) {
             int start = 0;
             int len = encoded.length();
+            int totalCount = initialCount;
             while (start <= len) {
                 int amp = encoded.indexOf('&', start);
                 String pair = amp >= 0 ? encoded.substring(start, amp) : encoded.substring(start);
                 if (!pair.isEmpty()) {
+                    totalCount++;
+                    if (totalCount > MAX_FORM_PARAMETERS) {
+                        throw new MalformedFormBodyException("Too many parameters in form body");
+                    }
                     int eq = pair.indexOf('=');
                     String rawKey = eq >= 0 ? pair.substring(0, eq) : pair;
                     String rawVal = eq >= 0 ? pair.substring(eq + 1) : "";
                     String key = decodeFormComponent(rawKey);
                     String val = decodeFormComponent(rawVal);
-                    target.computeIfAbsent(key, k -> new ArrayList<>()).add(val);
+                    List<String> values = target.computeIfAbsent(key, k -> new ArrayList<>());
+                    if (values.size() >= MAX_DUPLICATE_KEY_VALUES) {
+                        throw new MalformedFormBodyException("Too many duplicate parameter values in form body");
+                    }
+                    values.add(val);
                 }
                 if (amp < 0) {
                     break;

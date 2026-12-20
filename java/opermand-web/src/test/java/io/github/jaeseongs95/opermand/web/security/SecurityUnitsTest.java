@@ -170,7 +170,10 @@ class SecurityUnitsTest {
         assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "A".repeat(42) + "/")).isFalse();
         assertThat(signer.isValidUnexpiredDownloadTicketFormat(futureExp + "." + "Az09-_".repeat(7) + "X")).isTrue();
 
-        for (String overflowTicket : List.of("999999999999999999." + "A".repeat(43), "-999999999999999999." + "A".repeat(43))) {
+        assertThat(signer.isValidUnexpiredDownloadTicketFormat("+" + expiring)).isFalse();
+        assertThat(signer.verifyDownloadTicket("+" + ticket, "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
+
+        for (String overflowTicket : List.of("999999999999999999." + "A".repeat(43), "-999999999999999999." + "A".repeat(43), "+" + futureExp + "." + "A".repeat(43))) {
             assertThat(signer.isValidUnexpiredDownloadTicketFormat(overflowTicket)).isFalse();
             assertThat(signer.verifyDownloadTicket(overflowTicket, "a".repeat(48), "b".repeat(64), "c".repeat(32), "prod", "d".repeat(64), false)).isFalse();
             assertThat(signer.verifyCardTicket(overflowTicket, CardTicketScope.APPROVAL_DECIDE, "op-1")).isFalse();

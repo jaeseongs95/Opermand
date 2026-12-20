@@ -198,8 +198,9 @@ public final class OAuthControlService {
             if (current.mode() != OAuthOperatingMode.OFF) {
                 throw new ControlRefusedException(Refusal.URLS_LOCKED, "Turn OAuth off before changing its addresses");
             }
-            OAuthServerSettings.Snapshot next = current.withUrls(publicUrl, authorizationUrl, adminMcpResourceUrl);
+            OAuthServerSettings.Snapshot next;
             try {
+                next = current.withUrls(publicUrl, authorizationUrl, adminMcpResourceUrl);
                 OAuthUriPolicy.validateNonEmptyUrlCrossInvariants(
                     next.publicUrl(), next.authorizationUrl(), next.adminMcpResourceUrl()
                 );

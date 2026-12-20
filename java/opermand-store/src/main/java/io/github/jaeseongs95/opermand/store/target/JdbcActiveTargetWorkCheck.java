@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.store.target;
 import java.sql.Types;
 import java.util.Objects;
 
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseStore;
@@ -25,9 +24,9 @@ public class JdbcActiveTargetWorkCheck implements ActiveTargetWorkCheck {
     private final JdbcClient jdbc;
     private final DesktopLeaseStore desktopLeases;
 
-    public JdbcActiveTargetWorkCheck(JdbcClient jdbc, ObjectProvider<DesktopLeaseStore> desktopLeases) {
+    public JdbcActiveTargetWorkCheck(JdbcClient jdbc, DesktopLeaseStore desktopLeases) {
         this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
-        this.desktopLeases = Objects.requireNonNull(desktopLeases, "desktopLeases").getIfAvailable();
+        this.desktopLeases = Objects.requireNonNull(desktopLeases, "desktopLeases");
     }
 
     @Override
@@ -37,7 +36,7 @@ public class JdbcActiveTargetWorkCheck implements ActiveTargetWorkCheck {
             .param("targetId", targetId.value(), Types.VARCHAR)
             .query(Long.class)
             .single();
-        long openLeases = desktopLeases != null ? desktopLeases.countOpenForTarget(targetId) : 0L;
+        long openLeases = desktopLeases.countOpenForTarget(targetId);
         return new TargetBusyStatus(activeOps != null ? activeOps : 0L, openLeases);
     }
 }

@@ -29,7 +29,7 @@ public class ArtifactStoreConfiguration {
     }
 
     @Bean
-    public JdbcArtifactRegistry jdbcArtifactRegistry(
+    JdbcArtifactRegistry jdbcArtifactRegistry(
         ArtifactRowRepository artifacts,
         ArtifactChunkRowRepository chunks,
         StagedActionRowRepository actions,
@@ -45,7 +45,7 @@ public class ArtifactStoreConfiguration {
     }
 
     @Bean
-    public JdbcStagedRemoveStore jdbcStagedRemoveStore(StagedRemoveRowRepository rows) {
+    JdbcStagedRemoveStore jdbcStagedRemoveStore(StagedRemoveRowRepository rows) {
         return new JdbcStagedRemoveStore(rows);
     }
 

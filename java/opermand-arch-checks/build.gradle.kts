@@ -48,6 +48,7 @@ tasks.named<Test>("test") {
             "opermand-*/src/testFixtures/**",
             "opermand-*/src/uiPlaywright/**",
             "opermand-*/src/realOpenSsh/**",
+            "opermand-*/src/externalDbmsTest/**",
             "opermand-*/build.gradle.kts",
             "build.gradle.kts",
             "settings.gradle.kts"

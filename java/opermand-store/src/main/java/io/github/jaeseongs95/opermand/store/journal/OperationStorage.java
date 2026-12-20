@@ -68,7 +68,6 @@ class OperationStorage {
         .collect(Collectors.toCollection(() -> EnumSet.noneOf(OperationState.class)));
 
     private final OperationRowRepository operations;
-    private final OperationEventRowRepository events;
     private final OperationCommandRowRepository commands;
     private final OperationSourceRowRepository sources;
     private final OperationUploadRowRepository uploads;
@@ -83,13 +82,12 @@ class OperationStorage {
     private final AttachmentStore attachments;
     private final OperationAttachmentPreparer preparer;
 
-    OperationStorage(OperationRowRepository operations, OperationEventRowRepository events, OperationCommandRowRepository commands, OperationSourceRowRepository sources,
+    OperationStorage(OperationRowRepository operations, OperationCommandRowRepository commands, OperationSourceRowRepository sources,
                      OperationUploadRowRepository uploads, OperationDownloadRowRepository downloads, OperationDecisionRowRepository decisions,
                      OperationResultRowRepository results, OperationReconciliationRowRepository reconciliations, OperationSlotRowRepository slots,
                      OperationFenceRowRepository fences, JdbcAggregateOperations aggregates, OperationMapper mapper, AttachmentStore attachments,
                      OperationAttachmentPreparer preparer) {
         this.operations = operations;
-        this.events = events;
         this.commands = commands;
         this.sources = sources;
         this.uploads = uploads;
@@ -474,7 +472,12 @@ class OperationStorage {
         if (!(s.settlement() instanceof Settlement.Settled settled)) {
             return;
         }
-        if (settled.result() instanceof RecordedResult.NoResult) {
+        Function<AttachmentId, OperationResultRow> rowFactory = switch (settled.result()) {
+            case RecordedResult.NoResult ignored -> null;
+            case RecordedResult.Executed executed -> id -> mapper.resultRow(s.id(), executed, id);
+            case RecordedResult.Refused refused -> id -> mapper.resultRow(s.id(), refused, id);
+        };
+        if (rowFactory == null) {
             return;
         }
         Optional<OperationResultRow> stored = results.findById(s.id().value());
@@ -503,22 +506,12 @@ class OperationStorage {
                 throw e;
             }
         }
-        OperationResultRow row = switch (settled.result()) {
-            case RecordedResult.NoResult noResult -> null;
-            case RecordedResult.Executed executed -> mapper.resultRow(s.id(), executed, attachmentId);
-            case RecordedResult.Refused refused -> mapper.resultRow(s.id(), refused, attachmentId);
-        };
-        if (row == null) {
-            return;
-        }
+        OperationResultRow row = rowFactory.apply(attachmentId);
         // The timeline of the execution is written after the outcome (ExecutionTimelineStore) and is not part of it: a result stored again keeps the instants it has.
         OperationResultRow candidate = stored.map(old -> row.withTimeline(old.execConnectedAt(), old.execDispatchedAt(), old.execClosedAt())).orElse(row);
         if (stored.isPresent()) {
             if (stored.orElseThrow().equals(candidate)) {
                 return;
-            }
-            if (locallyPrepared != null) {
-                preparer.discard(locallyPrepared);
             }
             throw brokenRecord();
         }

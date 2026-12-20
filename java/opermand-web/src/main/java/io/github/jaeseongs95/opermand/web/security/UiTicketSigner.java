@@ -31,6 +31,7 @@ public class UiTicketSigner {
 
     public static final Duration MAX_DOWNLOAD_TTL = Duration.ofMinutes(10);
     private static final String HMAC_ALGORITHM = "HmacSHA256";
+    private static final int EXPECTED_SIG_LENGTH = 43;
     private static final Base64.Encoder BASE64_URL = Base64.getUrlEncoder().withoutPadding();
 
     private final byte[] signingKey;
@@ -70,7 +71,7 @@ public class UiTicketSigner {
         Instant maxExpiry = now.plus(MAX_DOWNLOAD_TTL);
         Instant effectiveExpiry = artifactExpiresAt.isBefore(maxExpiry) ? artifactExpiresAt : maxExpiry;
         long expEpoch = effectiveExpiry.getEpochSecond();
-        String sig = hmacHex("dl:" + artifactId + ":" + sha256 + ":" + nonce + ":" + targetId + ":" + targetRevision + ":" + expEpoch);
+        String sig = hmacBase64Url("dl:" + artifactId + ":" + sha256 + ":" + nonce + ":" + targetId + ":" + targetRevision + ":" + expEpoch);
         return expEpoch + "." + sig;
     }
 
@@ -95,10 +96,14 @@ public class UiTicketSigner {
         if (dot <= 0 || dot != ticket.lastIndexOf('.')) {
             return false;
         }
+        String expPart = ticket.substring(0, dot);
+        if (!isUnsignedAsciiDigits(expPart)) {
+            return false;
+        }
         long expEpoch;
         Instant expiresAt;
         try {
-            expEpoch = Long.parseLong(ticket.substring(0, dot));
+            expEpoch = Long.parseLong(expPart);
             expiresAt = Instant.ofEpochSecond(expEpoch);
         } catch (NumberFormatException | DateTimeException | ArithmeticException ex) {
             return false;
@@ -108,7 +113,7 @@ public class UiTicketSigner {
             return false;
         }
         String presentedSig = ticket.substring(dot + 1);
-        String expectedSig = hmacHex("dl:" + artifactId + ":" + sha256 + ":" + nonce + ":" + targetId + ":" + targetRevision + ":" + expEpoch);
+        String expectedSig = hmacBase64Url("dl:" + artifactId + ":" + sha256 + ":" + nonce + ":" + targetId + ":" + targetRevision + ":" + expEpoch);
         if (!MessageDigest.isEqual(presentedSig.getBytes(StandardCharsets.US_ASCII), expectedSig.getBytes(StandardCharsets.US_ASCII))) {
             return false;
         }
@@ -126,29 +131,29 @@ public class UiTicketSigner {
         Objects.requireNonNull(subjectId, "subjectId");
         Objects.requireNonNull(ttl, "ttl");
         long expEpoch = clock.instant().plus(ttl).getEpochSecond();
-        String sig = hmacHex("ui:" + scope.wireValue() + ":" + subjectId + ":" + expEpoch);
+        String sig = hmacBase64Url("ui:" + scope.wireValue() + ":" + subjectId + ":" + expEpoch);
         return expEpoch + "." + sig;
     }
 
     /** Verifies a scoped UI card capability token. */
     public boolean verifyCardTicket(String ticket, CardTicketScope scope, String subjectId) {
         Objects.requireNonNull(scope, "scope");
-        if (!isValidUnexpiredShape(ticket, 43)) {
+        if (!isValidUnexpiredShape(ticket)) {
             return false;
         }
         int dot = ticket.indexOf('.');
         String expPart = ticket.substring(0, dot);
         String presentedSig = ticket.substring(dot + 1);
-        String expectedSig = hmacHex("ui:" + scope.wireValue() + ":" + subjectId + ":" + expPart);
+        String expectedSig = hmacBase64Url("ui:" + scope.wireValue() + ":" + subjectId + ":" + expPart);
         return MessageDigest.isEqual(presentedSig.getBytes(StandardCharsets.US_ASCII), expectedSig.getBytes(StandardCharsets.US_ASCII));
     }
 
     /** Performs fast syntax and expiry pre-validation on a download ticket before any DB or file I/O. */
     public boolean isValidUnexpiredDownloadTicketFormat(String ticket) {
-        return isValidUnexpiredShape(ticket, 43);
+        return isValidUnexpiredShape(ticket);
     }
 
-    private boolean isValidUnexpiredShape(String ticket, int expectedSigLength) {
+    private boolean isValidUnexpiredShape(String ticket) {
         if (ticket == null || ticket.isBlank()) {
             return false;
         }
@@ -156,9 +161,13 @@ public class UiTicketSigner {
         if (dot <= 0 || dot != ticket.lastIndexOf('.')) {
             return false;
         }
+        String expPart = ticket.substring(0, dot);
+        if (!isUnsignedAsciiDigits(expPart)) {
+            return false;
+        }
         Instant expiresAt;
         try {
-            long expEpoch = Long.parseLong(ticket.substring(0, dot));
+            long expEpoch = Long.parseLong(expPart);
             expiresAt = Instant.ofEpochSecond(expEpoch);
         } catch (NumberFormatException | DateTimeException | ArithmeticException ex) {
             return false;
@@ -167,7 +176,7 @@ public class UiTicketSigner {
             return false;
         }
         String sig = ticket.substring(dot + 1);
-        if (sig.length() != expectedSigLength) {
+        if (sig.length() != EXPECTED_SIG_LENGTH) {
             return false;
         }
         for (int i = 0; i < sig.length(); i++) {
@@ -180,7 +189,20 @@ public class UiTicketSigner {
         return true;
     }
 
-    private String hmacHex(String message) {
+    private static boolean isUnsignedAsciiDigits(String value) {
+        if (value.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private String hmacBase64Url(String message) {
         try {
             Mac mac = Mac.getInstance(HMAC_ALGORITHM);
             mac.init(new SecretKeySpec(signingKey, HMAC_ALGORITHM));

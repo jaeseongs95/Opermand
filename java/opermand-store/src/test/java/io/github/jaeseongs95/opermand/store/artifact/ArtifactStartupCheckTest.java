@@ -372,7 +372,7 @@ class ArtifactStartupCheckTest {
         Path target = Files.write(roots.artifacts().getParent().resolve("symlink-target.bin"), new byte[] {9, 9});
         ArtifactId id = new ArtifactId("e".repeat(48));
         Path link = roots.artifacts().resolve(id.value());
-        TestStorage.requireOrSkip("links", canLink(link, target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
+        TestStorage.requireAbility("links", canLink(link, target), "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
         try {
             assertRefused(startup::reconcile, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);

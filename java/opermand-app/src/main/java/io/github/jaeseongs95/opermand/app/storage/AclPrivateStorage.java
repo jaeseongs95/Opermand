@@ -164,7 +164,8 @@ public final class AclPrivateStorage implements PrivateStorage {
         }
         String procUser = processOwnerSupplier.get();
         if (procUser == null || procUser.isBlank()) {
-            return;
+            throw new UnsafeStorageException(target.toString(),
+                "cannot determine current process user to verify " + label + " ownership");
         }
         if (!principalMatchesProcessUser(owner.getName(), procUser)) {
             throw new UnsafeStorageException(target.toString(),
@@ -172,21 +173,18 @@ public final class AclPrivateStorage implements PrivateStorage {
         }
     }
 
+    /**
+     * Compares an ACL owner principal against the current process user using case-insensitive exact matching.
+     * Domain or machine prefixes are never stripped, so principals from different domains with the same account
+     * name cannot match one another or an unqualified name.
+     */
     static boolean principalMatchesProcessUser(String aclOwner, String procUser) {
+        if (aclOwner == null || procUser == null) {
+            return false;
+        }
         String a = aclOwner.trim().toLowerCase(Locale.ROOT);
         String b = procUser.trim().toLowerCase(Locale.ROOT);
-        if (a.equals(b)) {
-            return true;
-        }
-        int aSlash = a.lastIndexOf('\\');
-        int bSlash = b.lastIndexOf('\\');
-        if (aSlash >= 0 && bSlash < 0) {
-            return a.substring(aSlash + 1).equals(b);
-        }
-        if (bSlash >= 0 && aSlash < 0) {
-            return b.substring(bSlash + 1).equals(a);
-        }
-        return false;
+        return !a.isEmpty() && a.equals(b);
     }
 
     private UnsafeStorageException refusal(Path path, Exception cause, List<Path> left) {

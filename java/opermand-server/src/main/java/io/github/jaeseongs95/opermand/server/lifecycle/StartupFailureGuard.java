@@ -129,8 +129,9 @@ public class StartupFailureGuard {
                 LOG.error("Startup failed after environment change; restored backup '{}' to '{}' and exiting with code {} for single retry",
                     state.backup(), state.target(), ExitCodeRestartRequester.RESTART_EXIT_STATUS, failure);
                 return ExitCodeRestartRequester.RESTART_EXIT_STATUS;
-            } catch (IOException | UnsafeStorageException ex) {
-                LOG.error("Failed to restore environment backup '{}'; exiting with code {}", state.backup(), ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS, ex);
+            } catch (IOException | UncheckedIOException | UnsafeStorageException ex) {
+                LOG.error("Failed to restore environment backup '{}' or update pending marker '{}'; exiting with code {}",
+                    state.backup(), markerPath, ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS, ex);
                 return ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS;
             }
         }

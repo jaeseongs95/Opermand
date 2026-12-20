@@ -121,7 +121,7 @@ val excludedFsTags: Set<String> = run {
                 supportsAclDeleteBlocked = try {
                     java.nio.file.Files.delete(probe)
                     false
-                } catch (_: java.io.IOException) {
+                } catch (_: java.nio.file.AccessDeniedException) {
                     true
                 } finally {
                     view.acl = listOf(
@@ -155,8 +155,8 @@ val excludedFsTags: Set<String> = run {
 val hostSessionVariable = Regex("(CLAUDE|CODEX|GEMINI|ANTHROPIC|OPENAI|BRIDGE_|PORTAL_|OPERMAND_|JEV_).*", RegexOption.IGNORE_CASE)
 
 subprojects {
-    apply(plugin = "java-library")
-    apply(plugin = "jacoco")
+    pluginManager.apply("java-library")
+    pluginManager.apply("jacoco")
 
     extensions.configure<JavaPluginExtension> {
         toolchain {
@@ -245,9 +245,12 @@ subprojects {
         // A test run is run again and not replayed from the build cache (org.gradle.caching): the tests start real processes and read the machine, and their point is that they ran
         // here and now. Task.outputs.doNotCacheIf: https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/TaskOutputs.html
         outputs.doNotCacheIf("a test run is run, not replayed: it starts processes and reads the machine") { true }
-        // Suppress JDK CDS bootstrap-classpath warnings caused by test/coverage agents
-        // and JDK 25 restricted-native-access warnings from sqlite-jdbc in opermand-migrate tests.
-        jvmArgs("-Xshare:off", "--enable-native-access=ALL-UNNAMED")
+        // Suppress JDK CDS bootstrap-classpath warnings caused by test/coverage agents;
+        // scope JDK 25 restricted-native-access strictly to modules that require it (opermand-server sets it in its own build file).
+        jvmArgs("-Xshare:off")
+        if (project.name == "opermand-migrate") {
+            jvmArgs("--enable-native-access=ALL-UNNAMED")
+        }
         // The sizes are the run's to state (see the top of this file); without a statement the JVM and Gradle defaults apply.
         testCpus?.let { jvmArgs("-XX:ActiveProcessorCount=$it") }
         testHeap?.let { maxHeapSize = it }

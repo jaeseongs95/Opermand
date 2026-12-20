@@ -67,7 +67,7 @@ class DispatchFailureTest {
     }
 
     @Test
-    @DisplayName("S2-FA-01 TC-D0122-01 of the 15 x 18 combinations exactly the 23 pairs are accepted, in both forms; every other is refused")
+    @DisplayName("S2-FA-01 TC-D0122-01 of the 16 x 17 combinations exactly the 22 pairs are accepted, in both forms; every other is refused")
     void onlyTheKnownPairsAreAccepted() {
         int accepted = 0;
         for (DispatchStage stage : DispatchStage.values()) {
@@ -141,7 +141,7 @@ class DispatchFailureTest {
     }
 
     @Test
-    @DisplayName("S2-CO-04 TC-D0122-01 the wire values of reasons and stages are the lowercase 15 and 18 values without EVALUATION_PERSISTENCE")
+    @DisplayName("S2-CO-04 TC-D0122-01 the wire values of reasons and stages are the lowercase 16 and 17 values without EVALUATION_PERSISTENCE")
     void wireValues() {
         assertThat(Arrays.stream(DispatchReason.values()).map(DispatchReason::wire)).containsExactly("unknown", "maintenance", "request_state", "authority", "invalid_command",
             "private_plan", "target_changed", "policy_changed", "policy_denied", "busy", "queue_full", "claim_failed", "audit_failed", "persistence_failed",

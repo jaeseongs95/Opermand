@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -237,7 +239,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         synchronized (envLock) {
             byte[] raw = readCurrentBytes();
             String revision = revisionMacHex(raw);
-            Map<String, String> values = parseEnv(new String(raw, StandardCharsets.UTF_8));
+            Map<String, String> values = parseEnv(decodeUtf8Strict(raw));
             PropertyResolver baseEnvironment = runtimeBaseResolver();
             List<EnvironmentEntryView> entries = new ArrayList<>();
             for (String key : settingsKeys.allowedKeys()) {
@@ -285,7 +287,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
                 throw new AdminApiException(HttpStatus.CONFLICT, AdminApiErrorCode.ENV_REVISION_CONFLICT.wireCode());
             }
 
-            Map<String, String> updated = parseEnv(new String(currentBytes, StandardCharsets.UTF_8));
+            Map<String, String> updated = parseEnv(decodeUtf8Strict(currentBytes));
             if (managedOverrideMode) {
                 updated.keySet().retainAll(OVERRIDE_FILE_KEYS);
             }
@@ -499,7 +501,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         synchronized (envLock) {
             byte[] currentBytes = readCurrentBytes();
             String currentRevision = revisionMacHex(currentBytes);
-            Map<String, String> updated = parseEnv(new String(currentBytes, StandardCharsets.UTF_8));
+            Map<String, String> updated = parseEnv(decodeUtf8Strict(currentBytes));
             if (managedOverrideMode) {
                 updated.keySet().retainAll(OVERRIDE_FILE_KEYS);
             }
@@ -538,7 +540,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         synchronized (envLock) {
             byte[] currentBytes = readCurrentBytes();
             String currentRevision = revisionMacHex(currentBytes);
-            Map<String, String> updated = parseEnv(new String(currentBytes, StandardCharsets.UTF_8));
+            Map<String, String> updated = parseEnv(decodeUtf8Strict(currentBytes));
             if (managedOverrideMode) {
                 updated.keySet().retainAll(OVERRIDE_FILE_KEYS);
             }
@@ -603,8 +605,8 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
         int dcrMax = (int) parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_DCR_MAX_CLIENTS", baseEnvironment), cur.dcrMaxClients());
         long prune = parseLongOr(effectiveCombinationValue(updated, "BRIDGE_OAUTH_PRUNE_RETENTION_SECONDS", baseEnvironment), cur.pruneRetention().toSeconds());
         String hostsRaw = effectiveCombinationValue(updated, "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS", baseEnvironment);
-        java.util.List<String> dcrHosts = hostsRaw == null ? cur.dcrRedirectHosts() : OAuthRuntimePolicy.parseHostList(hostsRaw);
         try {
+            java.util.List<String> dcrHosts = hostsRaw == null ? cur.dcrRedirectHosts() : OAuthRuntimePolicy.parseHostList(hostsRaw);
             return new OAuthRuntimePolicy(
                 java.time.Duration.ofSeconds(access),
                 java.time.Duration.ofSeconds(refresh),
@@ -905,6 +907,18 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
         } catch (AtomicMoveNotSupportedException ex) {
             Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    static String decodeUtf8Strict(byte[] bytes) {
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString();
+        } catch (CharacterCodingException ex) {
+            throw new UncheckedIOException("Environment file is not valid UTF-8", ex);
         }
     }
 

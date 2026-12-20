@@ -1,4 +1,4 @@
-package io.github.jaeseongs95.opermand.web.mcp;
+package io.github.jaeseongs95.opermand.web.codec;
 
 import java.util.Base64;
 import java.util.Objects;

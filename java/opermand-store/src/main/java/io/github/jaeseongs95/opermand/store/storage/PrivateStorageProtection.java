@@ -10,6 +10,7 @@ import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.ProtectionCheck;
 import io.github.jaeseongs95.opermand.app.storage.StorageArea;
 import io.github.jaeseongs95.opermand.app.storage.StorageProtection;
+import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 
 /**
@@ -35,14 +36,14 @@ public class PrivateStorageProtection implements StorageProtection {
         for (StorageArea area : StorageArea.values()) {
             try {
                 PrivateFileVault.requireNoLinkOrReparseInChain(folderOf(area));
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | UnsafeStorageException e) {
                 return new ProtectionCheck.Unprotected(area, e);
             }
         }
         for (StorageArea area : StorageArea.values()) {
             try {
                 requireUsable(folderOf(area));
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | UnsafeStorageException e) {
                 return new ProtectionCheck.Unprotected(area, e);
             }
         }

@@ -60,7 +60,7 @@ public final class TestStorage {
      * Asserts that a file-system ability ({@code posix}, {@code links}, or {@code acl}) is available when a test tagged {@code fs-<ability>} runs.
      * Tests for unsupported abilities are excluded by Gradle via JUnit Platform tags instead of skipped via {@code Assumptions.assumeTrue}.
      */
-    public static void requireOrSkip(String ability, boolean available, String message) {
+    public static void requireAbility(String ability, boolean available, String message) {
         assertThat(available).as("this test requires file-system ability '%s' (%s)", ability, message).isTrue();
     }
 

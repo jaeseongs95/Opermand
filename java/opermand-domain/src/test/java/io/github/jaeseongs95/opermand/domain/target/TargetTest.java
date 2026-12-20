@@ -258,13 +258,17 @@ class TargetTest {
     @Test
     @DisplayName("PosixPythonExecutable and TargetDisplayName reject hidden Unicode format, BiDi, and invisible filler characters")
     void posixPythonExecutableAndDisplayNameRejectHiddenUnicode() {
+        String filler3164 = Character.toString(0x3164);
+        String filler115F = Character.toString(0x115F);
+        String filler1160 = Character.toString(0x1160);
+        String fillerFFA0 = Character.toString(0xFFA0);
         for (String badPath : List.of(
             "/usr/bin/\u202E/python3",
             "/usr/bin/\u200B/python3",
-            "/usr/bin/\u3164/python3",
+            "/usr/bin/" + filler3164 + "/python3",
             "/usr/bin/\u034F/python3",
-            "/usr/bin/\u115F/python3",
-            "/usr/bin/\uFFA0/python3"
+            "/usr/bin/" + filler115F + "/python3",
+            "/usr/bin/" + fillerFFA0 + "/python3"
         )) {
             assertThatThrownBy(() -> new PosixPythonExecutable(badPath))
                 .as(badPath)
@@ -272,10 +276,10 @@ class TargetTest {
         }
         for (String badDisplayName : List.of(
             "Prod\u034FServer",
-            "Prod\u115FServer",
-            "Prod\u1160Server",
-            "Prod\u3164Server",
-            "Prod\uFFA0Server",
+            "Prod" + filler115F + "Server",
+            "Prod" + filler1160 + "Server",
+            "Prod" + filler3164 + "Server",
+            "Prod" + fillerFFA0 + "Server",
             "Prod\u202EServer",
             "Prod\u200BServer"
         )) {
@@ -283,7 +287,7 @@ class TargetTest {
                 .as(badDisplayName)
                 .isInstanceOf(IllegalArgumentException.class);
         }
-        for (String badValue : List.of("val\u3164x", "val\u202Ex", "val\0x", "val\uD800x")) {
+        for (String badValue : List.of("val" + filler3164 + "x", "val\u202Ex", "val\0x", "val\uD800x")) {
             assertThatThrownBy(() -> new ConnectionProfile("host.internal", 22, "ops", Setting.given(badValue), Setting.unset(),
                 AuthMethod.KEY, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY))
                 .as("pinnedHostKey %s", badValue).isInstanceOf(IllegalArgumentException.class);

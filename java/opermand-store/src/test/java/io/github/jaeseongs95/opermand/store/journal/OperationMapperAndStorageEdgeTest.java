@@ -473,7 +473,6 @@ class OperationMapperAndStorageEdgeTest {
 
     private static final class Mocks {
         final OperationRowRepository operations = Mockito.mock(OperationRowRepository.class);
-        final OperationEventRowRepository events = Mockito.mock(OperationEventRowRepository.class);
         final OperationCommandRowRepository commands = Mockito.mock(OperationCommandRowRepository.class);
         final OperationSourceRowRepository sources = Mockito.mock(OperationSourceRowRepository.class);
         final OperationUploadRowRepository uploads = Mockito.mock(OperationUploadRowRepository.class);
@@ -489,7 +488,7 @@ class OperationMapperAndStorageEdgeTest {
         final OperationStorage storage;
 
         Mocks(OperationMapper mapper) {
-            this.storage = new OperationStorage(operations, events, commands, sources, uploads, downloads, decisions,
+            this.storage = new OperationStorage(operations, commands, sources, uploads, downloads, decisions,
                     results, reconciliations, slots, fences, aggregates, mapper, attachments, preparer);
         }
     }

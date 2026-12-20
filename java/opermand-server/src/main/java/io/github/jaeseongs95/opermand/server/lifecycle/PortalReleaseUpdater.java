@@ -44,7 +44,7 @@ import org.springframework.scheduling.TaskScheduler;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.server.lifecycle.service.SystemdEntry;
-import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceEntry;
+import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceState;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort;
@@ -104,7 +104,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             restartRequester,
             restartGate,
             failureGuard,
-            systemdEntry.detectSupervisor(environment, WindowsServiceEntry.isWindowsServiceActive()),
+            systemdEntry.detectSupervisor(environment, WindowsServiceState.DEFAULT.isActive()),
             taskScheduler,
             clock,
             HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NEVER).connectTimeout(Duration.ofSeconds(15)).build(),

@@ -150,4 +150,15 @@ class SecretEnvFileLoaderTest {
             .isInstanceOf(IllegalStateException.class)
             .hasCauseInstanceOf(UnsafeStorageException.class);
     }
+
+    @Test
+    @DisplayName("Rejects malformed UTF-8 bytes fail-closed instead of substituting replacement characters")
+    void rejectsMalformedUtf8Bytes(@TempDir Path dir) throws Exception {
+        Path malformed = dir.resolve("malformed.env");
+        Files.write(malformed, new byte[] {'A', '=', (byte) 0xC3, (byte) 0x28, '\n'});
+
+        assertThatThrownBy(() -> loader.parseFile(malformed))
+            .isInstanceOf(java.io.UncheckedIOException.class)
+            .hasCauseInstanceOf(java.nio.charset.CharacterCodingException.class);
+    }
 }

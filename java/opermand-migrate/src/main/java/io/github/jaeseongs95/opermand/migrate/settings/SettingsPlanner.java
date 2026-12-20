@@ -10,6 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.migrate.settings.EnvText.Entry;
 import io.github.jaeseongs95.opermand.migrate.settings.SettingsPlan.Problem;
 import io.github.jaeseongs95.opermand.store.storage.BoundedFileTooLargeException;
@@ -72,8 +73,8 @@ public final class SettingsPlanner {
         notes.addFirst("carried over unchanged (" + moved.size() + "): " + String.join(", ", moved));
         if (dataDir != null) {
             String normalizedDir = dataDir.toAbsolutePath().toString().replace('\\', '/');
-            if (normalizedDir.indexOf('\r') >= 0 || normalizedDir.indexOf('\n') >= 0 || normalizedDir.indexOf('\0') >= 0) {
-                problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path contains a forbidden control character"));
+            if (Utf8Text.hasInvalidOrHiddenCharacters(normalizedDir)) {
+                problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path contains a forbidden control or hidden character"));
                 return new SettingsPlan(out, null, List.of(), List.of(), problems);
             }
             lines.add(SettingsContract.DATA_DIR + "=" + normalizedDir);
@@ -104,6 +105,9 @@ public final class SettingsPlanner {
     }
 
     private String profileFileState(String configured) {
+        if (Utf8Text.hasInvalidOrHiddenCharacters(configured)) {
+            return "the SSH profile file: BRIDGE_CONFIG_PATH contains a forbidden control or hidden character; 3.0 refuses to start with it";
+        }
         if (PrivateFileVault.isUncOrDevicePath(configured)) {
             return "the SSH profile file: BRIDGE_CONFIG_PATH names an unsafe UNC, drive-relative, or Windows device path; 3.0 refuses to start with it";
         }

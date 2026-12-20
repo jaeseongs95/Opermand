@@ -896,18 +896,17 @@ class EnvironmentFileEditorTest {
             assertThat(backups).contains(pinnedBackup);
         }
 
-        // persistControl must reject disallowed control characters and oversized values in URL fields
-        var badControl = new io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings.Snapshot(
+        // Snapshot constructor now rejects disallowed control characters before persistControl is even reached.
+        assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings.Snapshot(
             true,
             false,
             false,
             "https://mcp.example/mcp\nINJECTED=1",
             "https://admin.example/oauth/authorize",
             ""
-        );
-        assertThatThrownBy(() -> editor.persistControl(badControl))
+        ))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("cannot be stored");
+            .hasMessageContaining("control, format, or invalid Unicode");
 
         var oversizedControl = new io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings.Snapshot(
             true,
@@ -1165,6 +1164,24 @@ class EnvironmentFileEditorTest {
         try (var stream = Files.list(outsideBackupTarget)) {
             assertThat(stream.toList()).isEmpty();
         }
+    }
+
+    @Test
+    @DisplayName("rejects malformed UTF-8 bytes fail-closed instead of substituting replacement characters")
+    void rejectsMalformedUtf8Bytes(@TempDir Path root) throws Exception {
+        byte[] badBytes = new byte[] {'B', 'R', 'I', 'D', 'G', 'E', '_', 'D', 'I', 'S', 'P', 'L', 'A', 'Y', '_', 'N', 'A', 'M', 'E', '=', (byte) 0xC3, (byte) 0x28, '\n'};
+        assertThatThrownBy(() -> EnvironmentFileEditor.decodeUtf8Strict(badBytes))
+            .isInstanceOf(UncheckedIOException.class)
+            .hasCauseInstanceOf(java.nio.charset.CharacterCodingException.class);
+
+        Path envFile = root.resolve("malformed.env");
+        try (FileChannel ch = PRIVATE_STORAGES.open(envFile, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ch.write(ByteBuffer.wrap(badBytes));
+        }
+        EnvironmentFileEditor editor = newEditor(envFile, root.resolve("backups-bad-utf8"), new StartupFailureGuard(root.resolve("data-bad-utf8")));
+        assertThatThrownBy(editor::get)
+            .isInstanceOf(UncheckedIOException.class)
+            .hasCauseInstanceOf(java.nio.charset.CharacterCodingException.class);
     }
 
     private static final class PartialWriteFailingChannel extends FileChannel {

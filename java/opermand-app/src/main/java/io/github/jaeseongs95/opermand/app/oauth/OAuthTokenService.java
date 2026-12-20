@@ -403,7 +403,7 @@ public final class OAuthTokenService {
             return contextCheck.rejection();
         }
         ValidatedExchangeContext ctx = contextCheck.context();
-        if (!authenticateClientReadOnly(ctx.clientId(), req.clientSecret(), req.presentedAuthMethod())) {
+        if (clientAuthFailedReadOnly(ctx.clientId(), req.clientSecret(), req.presentedAuthMethod())) {
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT);
         }
 
@@ -482,7 +482,7 @@ public final class OAuthTokenService {
             return false;
         }
         OAuthClientId clientId = parseClientIdOrNull(clientIdRaw);
-        if (clientId == null || !authenticateClientReadOnly(clientId, clientSecret, authMethod)) {
+        if (clientId == null || clientAuthFailedReadOnly(clientId, clientSecret, authMethod)) {
             return false;
         }
         if (isBlank(token)) {
@@ -580,8 +580,8 @@ public final class OAuthTokenService {
         ));
     }
 
-    private boolean authenticateClientReadOnly(OAuthClientId clientId, String clientSecret, OAuthClientAuthMethod authMethod) {
-        return Boolean.TRUE.equals(readOnlyTx.execute(status -> {
+    private boolean clientAuthFailedReadOnly(OAuthClientId clientId, String clientSecret, OAuthClientAuthMethod authMethod) {
+        return !Boolean.TRUE.equals(readOnlyTx.execute(status -> {
             ClientRow client = repository.findClient(clientId).orElse(null);
             return authenticateClient(client, clientSecret, authMethod);
         }));
