@@ -46,7 +46,7 @@ import java.util.regex.Pattern;
 public final class WindowsTargetPlatform implements TargetPlatform {
 
     /** The two cmdlets, qualified by their module, that are read only without arguments (2.x target-platform.mjs:20-28). */
-    private static final Pattern READ_ONLY = Pattern.compile("(?:Microsoft\\.PowerShell\\.Utility\\\\Get-Date|Microsoft\\.PowerShell\\.Management\\\\Get-Location)",
+    private static final Pattern READ_ONLY = Pattern.compile("Microsoft\\.PowerShell\\.Utility\\\\Get-Date|Microsoft\\.PowerShell\\.Management\\\\Get-Location",
         Pattern.CASE_INSENSITIVE);
     /** Ends with 0 when the connection's token is the administrator's, with 1 when it is not. */
     private static final String ADMINISTRATOR_PROBE = "$p=[Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent();"

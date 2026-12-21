@@ -530,6 +530,39 @@ function initCard(env = globalThis) {
     [CARD_KIND.DOWNLOAD]: 'kindDownload',
   });
 
+  /**
+   * @type {{
+   *   lang: string,
+   *   mode: string,
+   *   job: any,
+   *   transfer: any,
+   *   probe: any,
+   *   meta: {
+   *     ticket?: string,
+   *     decisionTicket?: string,
+   *     approvalTicket?: string,
+   *     outputTicket?: string,
+   *     viewTicket?: string,
+   *     downloadTicket?: string,
+   *     bootstrapTicket?: string,
+   *     uiEnabled?: boolean,
+   *     maxBytes?: number | null,
+   *     [key: string]: any,
+   *   },
+   *   busy: boolean,
+   *   outputFormat: string,
+   *   outputText: string,
+   *   outputEof: boolean,
+   *   outputNextOffset: number,
+   *   uploadActive: boolean,
+   *   uploadPct: number,
+   *   contextSeq: number,
+   *   pollSeq: number,
+   *   pollTimer: any,
+   *   pollJobId: any,
+   *   pollInFlight: boolean,
+   * }}
+   */
   const state = {
     lang: (nav.language || '').toLowerCase().startsWith(CARD_LOCALE.KO) ? CARD_LOCALE.KO : CARD_LOCALE.EN,
     mode: CARD_MODE.EMPTY,
@@ -1259,7 +1292,7 @@ function initCard(env = globalThis) {
         if (myContextSeq !== state.contextSeq) return;
         const digest = new Uint8ArrayRef(await cryptoRef.subtle.digest('SHA-256', buf));
         if (myContextSeq !== state.contextSeq) return;
-        const sha256 = [...digest].map(b => b.toString(16).padStart(2, '0')).join('');
+        const sha256 = Array.from(digest, b => b.toString(16).padStart(2, '0')).join('');
 
         const fresh = await callTool('show-file-transfer', transfer);
         if (myContextSeq !== state.contextSeq) return;

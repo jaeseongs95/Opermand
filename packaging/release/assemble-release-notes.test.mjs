@@ -185,13 +185,13 @@ test('rejects UTF-8 BOM, invalid UTF-8 bytes, replacement char U+FFFD, and disal
             TextDecoder.prototype.decode = originalDecode;
         }
 
-        fs.writeFileSync(enPath, original.toString('utf8') + '\uFFFD', 'utf8');
+        fs.writeFileSync(enPath, new TextDecoder('utf-8').decode(original) + '\uFFFD', 'utf8');
         assert.throws(
             () => assembleReleaseNotes({ rootDir: dir, tag: 'v1.2.4', repo: 'owner/repo' }),
             /control or replacement characters/
         );
 
-        fs.writeFileSync(enPath, original.toString('utf8') + '\x07', 'utf8');
+        fs.writeFileSync(enPath, new TextDecoder('utf-8').decode(original) + '\x07', 'utf8');
         assert.throws(
             () => assembleReleaseNotes({ rootDir: dir, tag: 'v1.2.4', repo: 'owner/repo' }),
             /control or replacement characters/
@@ -357,7 +357,7 @@ test('CLI writes BOM-free UTF-8 LF release notes file and rejects option-like va
         assert.match(stdout, /Assembled bilingual release notes for v3\.9\.0 \(2026-12-13\)/);
         const bytes = fs.readFileSync(outPath);
         assert.notEqual(bytes[0], 0xEF);
-        const text = bytes.toString('utf8');
+        const text = new TextDecoder('utf-8').decode(bytes);
         assert.equal(text.includes('\r'), false);
         assert.ok(text.includes('# Opermand v3.9.0\n'));
         assert.ok(text.includes('# Opermand v3.9.0 (한국어)\n'));
@@ -501,7 +501,7 @@ test('release.yml enforces CI-only atomic publishing, SHA pinning, main-ancestry
     const workflow = fs.readFileSync(RELEASE_WORKFLOW_PATH, 'utf8').replace(/\r\n/g, '\n');
 
     // Top-level zero permissions
-    assert.match(workflow, /^permissions:\s*\{\}\s*$/m);
+    assert.match(workflow, /^permissions:\s*{}\s*$/m);
 
     // Every external uses: must be pinned to a 40-char lowercase hex commit SHA
     const usesMatches = [...workflow.matchAll(/^\s*-?\s*uses:\s*([^\s#]+)/gm)];
@@ -523,7 +523,7 @@ test('release.yml enforces CI-only atomic publishing, SHA pinning, main-ancestry
     assert.match(workflow, /fetch-depth:\s*0/);
     assert.match(workflow, /git merge-base --is-ancestor/);
     assert.match(workflow, /assemble-release-notes\.mjs --check-gate/);
-    assert.match(workflow, /\[\s*-f "docs\/releases\/\$\{RELEASE_TAG\}\.md"\s*\]\s*\|\|\s*\[\s*-f "docs\/releases\/\$\{RELEASE_TAG\}\.ko\.md"\s*\]/);
+    assert.match(workflow, /\[\s*-f "docs\/releases\/\${RELEASE_TAG}\.md"\s*]\s*\|\|\s*\[\s*-f "docs\/releases\/\${RELEASE_TAG}\.ko\.md"\s*]/);
 
     // Never interpolate untrusted/event/input expressions directly in run: blocks
     const lines = workflow.split('\n');

@@ -16,6 +16,7 @@ import {
   alertBox,
   createEmptyState,
   createLoadingState,
+  createTabList,
   el,
   isSafeHttpOrRelativeUrl,
   makeCopyButton,
@@ -25,6 +26,7 @@ import {
   runLocked,
   showErrorFeedback,
   showToast,
+  syncTabSelection,
 } from './dom.js';
 import { formatTime, t } from './i18n.js';
 
@@ -733,22 +735,11 @@ function buildOAuthTabs(ctx, tabSpecs) {
   if (!validTabs.has(ctx.activeTab)) {
     ctx.activeTab = tabSpecs[0].key;
   }
-  const tabButtons = new Map();
+  let tabButtons = new Map();
 
   function selectTab(nextKey, { focusTab = false } = {}) {
     ctx.activeTab = nextKey;
-    for (const spec of tabSpecs) {
-      const selected = spec.key === nextKey;
-      const btn = tabButtons.get(spec.key);
-      if (btn) {
-        btn.setAttribute('aria-selected', String(selected));
-        btn.tabIndex = selected ? 0 : -1;
-        if (selected && focusTab) {
-          btn.focus();
-        }
-      }
-      spec.panel.hidden = !selected;
-    }
+    syncTabSelection(tabSpecs, tabButtons, nextKey, { focusTab });
   }
 
   for (const spec of tabSpecs) {
@@ -757,34 +748,14 @@ function buildOAuthTabs(ctx, tabSpecs) {
     spec.panel.setAttribute('aria-labelledby', `oauth-tab-${spec.key}`);
   }
 
-  const tablist = el('div', {
-    className: 'servers-tablist',
-    role: 'tablist',
-    'aria-label': t('oauthTitle'),
-  }, ...tabSpecs.map((spec, idx) => {
-    const btn = el('button', {
-      type: 'button',
-      role: 'tab',
-      className: 'tab-btn',
-      id: `oauth-tab-${spec.key}`,
-      'aria-controls': `oauth-panel-${spec.key}`,
-      textContent: spec.label,
-      onClick: () => selectTab(spec.key),
-      onKeydown: ev => {
-        let nextIdx = null;
-        if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabSpecs.length;
-        else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabSpecs.length) % tabSpecs.length;
-        else if (ev.key === 'Home') nextIdx = 0;
-        else if (ev.key === 'End') nextIdx = tabSpecs.length - 1;
-        if (nextIdx !== null) {
-          ev.preventDefault();
-          selectTab(tabSpecs[nextIdx].key, { focusTab: true });
-        }
-      },
-    });
-    tabButtons.set(spec.key, btn);
-    return btn;
-  }));
+  const built = createTabList({
+    specs: tabSpecs,
+    label: t('oauthTitle'),
+    idPrefix: 'oauth',
+    onSelect: selectTab,
+  });
+  tabButtons = built.buttons;
+  const { tablist } = built;
 
   selectTab(ctx.activeTab);
   return tablist;

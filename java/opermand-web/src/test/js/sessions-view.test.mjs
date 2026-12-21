@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement } from './helpers/fake-dom.mjs';
 
 const rawSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...args) => {
@@ -8,106 +9,6 @@ globalThis.setTimeout = (fn, ms, ...args) => {
   return handle;
 };
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.hidden = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.href = '';
-    this.type = '';
-    this.focused = false;
-    this.scrollCalls = [];
-  }
-
-  scrollIntoView(opts) {
-    this.scrollCalls.push(opts ?? {});
-  }
-
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'id') this.id = String(v);
-    if (k === 'value') this.value = String(v);
-    if (k === 'href') this.href = String(v);
-    if (k === 'type') this.type = String(v);
-    if (k === 'hidden') this.hidden = true;
-  }
-
-  getAttribute(k) {
-    return this.attributes.get(k) ?? null;
-  }
-
-  removeAttribute(k) {
-    this.attributes.delete(k);
-  }
-
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-
-  focus() {
-    this.focused = true;
-  }
-
-  remove() {
-    this.isConnected = false;
-  }
-
-  async click() {
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-
-  async dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      await fn({ preventDefault: () => {}, ...ev });
-    }
-  }
-
-  append(...nodes) {
-    this.children.push(...nodes);
-  }
-
-  replaceChildren(...nodes) {
-    this.children = [...nodes];
-  }
-
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
-  }
-
-  findById(id) {
-    return this.queryAll(n => n.id === id)[0] ?? null;
-  }
-
-  fullText() {
-    let out = this.textContent || '';
-    for (const ch of this.children) {
-      if (ch instanceof FakeElement) {
-        out += ' ' + ch.fullText();
-      } else if (ch && typeof ch.textContent === 'string') {
-        out += ' ' + ch.textContent;
-      }
-    }
-    return out.trim();
-  }
-}
 
 let currentLang = 'ko';
 globalThis.localStorage = {

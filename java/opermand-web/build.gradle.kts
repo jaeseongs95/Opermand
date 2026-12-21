@@ -82,6 +82,7 @@ val jsTest = tasks.register<Exec>("jsTest") {
     inputs.files(fileTree("src/main/js") { include("*.mjs") })
     inputs.file("src/main/resources/mcp/card.html")
     inputs.files(fileTree("src/test/js") { include("*.mjs") })
+    inputs.files(fileTree("src/test/js/helpers") { include("*.mjs") })
     outputs.upToDateWhen { false }
     val testFiles = fileTree("src/test/js") { include("*.mjs") }.files.sortedBy { it.name }
     doFirst {

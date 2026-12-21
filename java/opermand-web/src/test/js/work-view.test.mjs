@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
 const rawSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...args) => {
@@ -10,86 +11,12 @@ globalThis.setTimeout = (fn, ms, ...args) => {
   return handle;
 };
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.parentNode = null;
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.checked = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.href = '';
-    this.type = '';
-    this.scrollCalls = [];
+class FakeElement extends BaseFakeElement {
+  get childElementCount() {
+    return this.children.length;
   }
-
-  get childElementCount() { return this.children.length; }
-  get firstElementChild() { return this.children[0] ?? null; }
-
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'value') this.value = String(v);
-    if (k === 'href') this.href = String(v);
-    if (k === 'type') this.type = String(v);
-  }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      fn({ preventDefault: () => {}, ...ev });
-    }
-  }
-  async click() {
-    if (this.disabled) {
-      return;
-    }
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  scrollIntoView(opts) {
-    this.scrollCalls.push(opts ?? {});
-  }
-  remove() {
-    if (this.parentNode) {
-      const idx = this.parentNode.children.indexOf(this);
-      if (idx >= 0) this.parentNode.children.splice(idx, 1);
-      this.parentNode = null;
-    }
-    this.isConnected = false;
-  }
-  append(...nodes) {
-    for (const node of nodes) {
-      if (node instanceof FakeElement) node.parentNode = this;
-      this.children.push(node);
-    }
-  }
-  replaceChildren(...nodes) {
-    for (const prev of this.children) {
-      if (prev instanceof FakeElement) prev.parentNode = null;
-    }
-    this.children = [];
-    this.append(...nodes);
-  }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
+  get firstElementChild() {
+    return this.children[0] ?? null;
   }
 }
 

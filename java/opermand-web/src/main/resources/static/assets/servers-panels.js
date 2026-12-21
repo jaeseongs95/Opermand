@@ -20,11 +20,13 @@ import {
   attachImeSafeEnter,
   createEmptyState,
   createLoadingState,
+  createTabList,
   el,
   makePageHeader,
   mountLiveStepUp,
   runLocked,
   showToast,
+  syncTabSelection,
 } from './dom.js';
 import { formatNumber, formatOpState, t } from './i18n.js';
 
@@ -176,52 +178,21 @@ export async function renderServersView(
   let activeTab = hasImportDraft()
     ? SERVER_TAB.POLICY
     : (initialTab && validTabs.has(initialTab) ? initialTab : SERVER_TAB.TARGETS);
-  const tabButtons = new Map();
+  let tabButtons = new Map();
 
   function selectTab(nextKey, { focusTab = false } = {}) {
     activeTab = nextKey;
-    for (const spec of tabSpecs) {
-      const selected = spec.key === nextKey;
-      const btn = tabButtons.get(spec.key);
-      if (btn) {
-        btn.setAttribute('aria-selected', String(selected));
-        btn.tabIndex = selected ? 0 : -1;
-        if (selected && focusTab) {
-          btn.focus();
-        }
-      }
-      spec.panel.hidden = !selected;
-    }
+    syncTabSelection(tabSpecs, tabButtons, nextKey, { focusTab });
   }
 
-  const tablist = el('div', {
-    className: 'servers-tablist',
-    role: 'tablist',
-    'aria-label': t('serversTitle'),
-  }, ...tabSpecs.map((spec, idx) => {
-    const btn = el('button', {
-      type: 'button',
-      role: 'tab',
-      className: 'tab-btn',
-      id: `servers-tab-${spec.key}`,
-      'aria-controls': `servers-panel-${spec.key}`,
-      textContent: spec.label,
-      onClick: () => selectTab(spec.key),
-      onKeydown: ev => {
-        let nextIdx = null;
-        if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabSpecs.length;
-        else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabSpecs.length) % tabSpecs.length;
-        else if (ev.key === 'Home') nextIdx = 0;
-        else if (ev.key === 'End') nextIdx = tabSpecs.length - 1;
-        if (nextIdx !== null) {
-          ev.preventDefault();
-          selectTab(tabSpecs[nextIdx].key, { focusTab: true });
-        }
-      },
-    });
-    tabButtons.set(spec.key, btn);
-    return btn;
-  }));
+  const built = createTabList({
+    specs: tabSpecs,
+    label: t('serversTitle'),
+    idPrefix: 'servers',
+    onSelect: selectTab,
+  });
+  tabButtons = built.buttons;
+  const { tablist } = built;
 
   selectTab(activeTab);
 

@@ -1,54 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.hidden = false;
-  }
-
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'value') this.value = String(v);
-    if (k === 'id') this.id = String(v);
-    if (k === 'hidden') this.hidden = true;
-  }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
+class FakeElement extends BaseFakeElement {
   removeAttribute(k) {
-    this.attributes.delete(k);
+    super.removeAttribute(k);
     if (k === 'hidden') this.hidden = false;
-  }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  scrollIntoView() {}
-  focus() {}
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
   }
 }
 

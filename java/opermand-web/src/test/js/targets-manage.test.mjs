@@ -1,45 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.checked = false;
-    this.textContent = '';
-    this.className = '';
-    this.hidden = false;
-  }
-
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'value') this.value = String(v);
-    if (k === 'id') this.id = String(v);
-  }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  async dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      await fn({ preventDefault: () => {}, ...ev });
-    }
-  }
+class FakeElement extends BaseFakeElement {
   append(...nodes) {
-    this.children.push(...nodes);
+    super.append(...nodes);
     if (this.tagName === 'SELECT') {
       const selectedOpt = this.children.find(c => c?.tagName === 'OPTION' && c.getAttribute('selected') !== null);
       if (selectedOpt) {
@@ -49,19 +14,6 @@ class FakeElement {
         if (firstOpt) this.value = firstOpt.value;
       }
     }
-  }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  get lastElementChild() { return this.children.at(-1) ?? null; }
-  focus() {}
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
   }
 }
 

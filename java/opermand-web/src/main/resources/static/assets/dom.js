@@ -84,7 +84,9 @@ export function el(tag, attrs = {}, ...children) {
     } else if (key === 'textContent') {
       node.textContent = String(value);
     } else if (key.startsWith('on') && typeof value === 'function') {
-      node.addEventListener(key.slice(2).toLowerCase(), /** @type {EventListener} */ (value));
+      const eventName = key.slice(2).toLowerCase();
+      const eventTarget = /** @type {any} */ (node);
+      eventTarget.addEventListener(eventName, value);
     } else if (typeof value === 'boolean') {
       if (value) node.setAttribute(key, '');
     } else {
@@ -862,4 +864,95 @@ export function createReadinessPoller({
   }
 
   return { start, stop };
+}
+
+/**
+ * Handles WAI-ARIA horizontal tablist keyboard navigation (ArrowRight/ArrowLeft/Home/End).
+ *
+ * @param {KeyboardEvent} ev
+ * @param {number} idx
+ * @param {readonly { key: string }[]} specs
+ * @param {(nextKey: string, options?: { focusTab?: boolean }) => void} onSelect
+ */
+export function handleTabKeydown(ev, idx, specs, onSelect) {
+  let nextIdx = null;
+  if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % specs.length;
+  else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + specs.length) % specs.length;
+  else if (ev.key === 'Home') nextIdx = 0;
+  else if (ev.key === 'End') nextIdx = specs.length - 1;
+  if (nextIdx !== null) {
+    ev.preventDefault();
+    onSelect(specs[nextIdx].key, { focusTab: true });
+  }
+}
+
+/**
+ * Synchronizes tab button selection state, roving tabindex, optional focus, and optional panel visibility.
+ *
+ * @param {readonly { key: string, panel?: any }[]} specs
+ * @param {Map<string, any>} buttons
+ * @param {string} nextKey
+ * @param {{ focusTab?: boolean, togglePanels?: boolean }} [options]
+ */
+export function syncTabSelection(specs, buttons, nextKey, { focusTab = false, togglePanels = true } = {}) {
+  for (const spec of specs) {
+    const selected = spec.key === nextKey;
+    const btn = buttons.get(spec.key);
+    if (btn) {
+      btn.setAttribute('aria-selected', selected ? 'true' : 'false');
+      btn.tabIndex = selected ? 0 : -1;
+      if (selected && focusTab) {
+        btn.focus();
+      }
+    }
+    if (togglePanels && spec.panel) {
+      spec.panel.hidden = !selected;
+    }
+  }
+}
+
+/**
+ * Builds an accessible horizontal tablist with shared keyboard navigation.
+ *
+ * @param {{
+ *   specs: readonly { key: string, label: string, panel?: any }[],
+ *   label: string,
+ *   idPrefix: string,
+ *   onSelect: (nextKey: string, options?: { focusTab?: boolean }) => void,
+ *   className?: string,
+ *   buttonClassName?: string,
+ *   renderButtonChildren?: ((spec: any) => any[]) | null,
+ * }} options
+ */
+export function createTabList({
+  specs,
+  label,
+  idPrefix,
+  onSelect,
+  className = 'servers-tablist',
+  buttonClassName = 'tab-btn',
+  renderButtonChildren = null,
+}) {
+  const buttons = new Map();
+  const tablist = el('div', {
+    className,
+    role: 'tablist',
+    'aria-label': label,
+  }, ...specs.map((spec, idx) => {
+    const attrs = {
+      type: 'button',
+      role: 'tab',
+      className: buttonClassName,
+      id: `${idPrefix}-tab-${spec.key}`,
+      'aria-controls': `${idPrefix}-panel-${spec.key}`,
+      onClick: () => onSelect(spec.key),
+      onKeydown: ev => handleTabKeydown(ev, idx, specs, onSelect),
+    };
+    const btn = typeof renderButtonChildren === 'function'
+      ? el('button', attrs, ...renderButtonChildren(spec))
+      : el('button', { ...attrs, textContent: spec.label });
+    buttons.set(spec.key, btn);
+    return btn;
+  }));
+  return { tablist, buttons };
 }

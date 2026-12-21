@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
 const rawSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...args) => {
@@ -8,120 +9,21 @@ globalThis.setTimeout = (fn, ms, ...args) => {
   return handle;
 };
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.type = '';
-    this.id = '';
-    this.focused = false;
-    this.focusCount = 0;
-    this.scrollCalls = [];
-  }
-
+class FakeElement extends BaseFakeElement {
   setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'id') this.id = String(v);
-    if (k === 'value') this.value = String(v);
-    if (k === 'type') this.type = String(v);
+    super.setAttribute(k, v);
     if (k === 'disabled') this.disabled = true;
   }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
   removeAttribute(k) {
-    this.attributes.delete(k);
+    super.removeAttribute(k);
     if (k === 'disabled') this.disabled = false;
   }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    if (this.disabled) return;
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  async dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      await fn({ preventDefault: () => {}, ...ev });
-    }
-  }
   focus() {
-    this.focused = true;
-    this.focusCount += 1;
+    super.focus();
     if (globalThis.document) {
-      globalThis.document.activeElement = this;
+      const activeDoc = /** @type {any} */ (globalThis.document);
+      activeDoc.activeElement = this;
     }
-  }
-  scrollIntoView(opts) { this.scrollCalls.push(opts ?? {}); }
-  remove() { this.isConnected = false; }
-  append(...nodes) { this.children.push(...nodes); }
-  matchesSelector(selector) {
-    const attrMatch = selector.match(/^([a-z0-9-]*)\[([^=\]]+)(?:="([^"]*)")?]$/i);
-    if (attrMatch) {
-      const [, tag, attr, val] = attrMatch;
-      if (tag && this.tagName !== tag.toUpperCase()) return false;
-      const actual = this.getAttribute(attr);
-      return val === undefined ? actual !== null : actual === val;
-    }
-    const parts = selector.split('.');
-    const tag = parts[0];
-    const classes = parts.slice(1).filter(Boolean);
-    if (tag && this.tagName !== tag.toUpperCase()) return false;
-    const myClasses = String(this.className || '').split(/\s+/).filter(Boolean);
-    return classes.every((c) => myClasses.includes(c));
-  }
-
-  querySelector(selector) {
-    for (const child of this.children) {
-      if (!(child instanceof FakeElement)) continue;
-      if (child.matchesSelector(selector)) return child;
-      const nested = child.querySelector(selector);
-      if (nested) return nested;
-    }
-    return null;
-  }
-
-  querySelectorAll(selector) {
-    const out = [];
-    for (const child of this.children) {
-      if (!(child instanceof FakeElement)) continue;
-      if (child.matchesSelector(selector)) out.push(child);
-      out.push(...child.querySelectorAll(selector));
-    }
-    return out;
-  }
-
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
-  }
-  allText() {
-    const parts = [];
-    const walk = node => {
-      if (!node) return;
-      if (node.textContent) parts.push(node.textContent);
-      if (Array.isArray(node.children)) {
-        for (const ch of node.children) walk(ch);
-      }
-    };
-    walk(this);
-    return parts.join(' ');
   }
 }
 
@@ -576,7 +478,7 @@ test('renderOAuthView places consent card before status card when pending, and s
     try {
       const root = document.createElement('div');
       await renderOAuthView(root, { registerCleanup: () => {}, isStale: () => false });
-      const contentSlot = root.children[1];
+      const contentSlot = /** @type {any} */ (root.children[1]);
       return {
         sectionOrder: contentSlot.children
           .map((c) => c.getAttribute('data-oauth-section'))
@@ -913,6 +815,9 @@ test('renderOAuthView control card switches mode, locks URLs while on, needs a r
   assert.match(forcedCard.allText(), /forced off/);
 });
 
+/**
+ * @param {{ adminOAuthEnabled?: boolean, onControl?: (() => void) | null }} [options]
+ */
 function tabFetch({ adminOAuthEnabled = true, onControl = null } = {}) {
   return async (url, init = {}) => {
     if (url === '/api/oauth/control' && (init.method || 'GET') === 'GET') {

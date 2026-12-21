@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement } from './helpers/fake-dom.mjs';
 
 const rawSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...args) => {
@@ -8,62 +9,6 @@ globalThis.setTimeout = (fn, ms, ...args) => {
   return handle;
 };
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.checked = false;
-    this.open = false;
-    this.textContent = '';
-    this.className = '';
-    this.type = '';
-    this.scrollCalls = [];
-  }
-
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'type') this.type = String(v);
-    if (k === 'value') this.value = String(v);
-  }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    if (this.disabled) return;
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  async dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      await fn({ preventDefault: () => {}, ...ev });
-    }
-  }
-  remove() { this.isConnected = false; }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  focus() {}
-  scrollIntoView(opts) { this.scrollCalls.push(opts ?? {}); }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
-  }
-}
 
 const storage = new Map();
 globalThis.sessionStorage = {
@@ -155,7 +100,7 @@ test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-r
   await reviewBtn.click();
   await new Promise(r => setTimeout(r, 15));
   const ackCheck = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'checkbox').at(-1);
-  ackCheck.checked = true;
+  /** @type {any} */ (ackCheck).checked = true;
   await ackCheck.dispatch('change');
 
   // Step 2: Submit form -> 403 OWNER_REAUTH_REQUIRED -> Step-Up -> auto-retry succeeds
@@ -177,7 +122,7 @@ test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-r
   forceError = true;
   await reviewBtn.click();
   await new Promise(r => setTimeout(r, 15));
-  ackCheck.checked = true;
+  /** @type {any} */ (ackCheck).checked = true;
   await ackCheck.dispatch('change');
   await form.dispatch('submit');
   await new Promise(r => setTimeout(r, 20));
@@ -325,13 +270,13 @@ test('renderCommandPolicyPanel covers visual edits, rule switching, cancel remov
     '{"targets":[{"targetId":42}]}',
     '{"targets":[{"targetId":"alpha","deniedCommands":[99]}]}',
   ]) {
-    jsonArea.value = bad;
+    /** @type {any} */ (jsonArea).value = bad;
     await applyBtn.click();
     assert.ok(root.queryAll(n => n.getAttribute('role') === 'alert').length === 1);
   }
 
   // Valid JSON apply updates draftDoc and visual form
-  jsonArea.value = JSON.stringify({ targets: [{ targetId: 'alpha', os: 'linux', commands: ['date'], deniedCommands: [] }] });
+  /** @type {any} */ (jsonArea).value = JSON.stringify({ targets: [{ targetId: 'alpha', os: 'linux', commands: ['date'], deniedCommands: [] }] });
   await applyBtn.click();
   assert.equal(root.queryAll(n => n.tagName === 'SELECT')[0].children.length, 1);
 

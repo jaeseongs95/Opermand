@@ -1,60 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement } from './helpers/fake-dom.mjs';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.checked = false;
-    this.textContent = '';
-    this.className = '';
-    this.hidden = false;
-    this.classList = {
-      toggle: () => {},
-    };
-  }
-
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'value') this.value = String(v);
-    if (k === 'id') this.id = String(v);
-    if (k === 'hidden') this.hidden = true;
-  }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  async dispatch(type, ev = {}) {
-    const evt = { preventDefault: () => {}, currentTarget: this, ...ev };
-    for (const fn of this.listeners.get(type) || []) {
-      await fn(evt);
-    }
-  }
-  async click() {
-    await this.dispatch('click');
-  }
-  focus() {}
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
-  }
-}
 
 globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
 globalThis.document = {
@@ -352,11 +299,11 @@ test('renderBridgeView renders unit hints, bool/url/secret/custom controls, read
     await tabs[0].dispatch('keydown', { key: 'ArrowRight' });
     assert.equal(tabs[1].getAttribute('aria-selected'), 'true');
     await tabs[0].dispatch('keydown', { key: 'ArrowLeft' });
-    assert.equal(tabs.at(-1).getAttribute('aria-selected'), 'true');
+    assert.equal(tabs.at(-1)?.getAttribute('aria-selected'), 'true');
     await tabs[0].dispatch('keydown', { key: 'Home' });
     assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
     await tabs[0].dispatch('keydown', { key: 'End' });
-    assert.equal(tabs.at(-1).getAttribute('aria-selected'), 'true');
+    assert.equal(tabs.at(-1)?.getAttribute('aria-selected'), 'true');
 
     // 7. Restart with step-up retry -> restartRequested=true starts poller; cleanup stops it; error path shows alert
     const restartBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Restart service')[0];

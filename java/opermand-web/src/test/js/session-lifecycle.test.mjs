@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STATIC_ROOT = path.resolve(__dirname, '../../main/resources/static');
@@ -25,64 +26,17 @@ class FakeClassList {
   contains(c) { return this.set.has(c); }
 }
 
-class FakeElement {
+class FakeElement extends BaseFakeElement {
   constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
+    super(tag);
     this.classList = new FakeClassList();
-    this.disabled = false;
-    this.hidden = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.href = '';
-    this.type = '';
-    this.id = '';
   }
-
-  get childElementCount() { return this.children.length; }
-  get lastElementChild() { return this.children.filter(c => c instanceof FakeElement).at(-1) ?? null; }
-  remove() { this.isConnected = false; }
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'id') this.id = String(v);
-    if (k === 'value') this.value = String(v);
-    if (k === 'href') this.href = String(v);
-    if (k === 'type') this.type = String(v);
-    if (k === 'hidden') this.hidden = true;
+  get childElementCount() {
+    return this.children.length;
   }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
   removeAttribute(k) {
-    this.attributes.delete(k);
+    super.removeAttribute(k);
     if (k === 'hidden') this.hidden = false;
-  }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    if (this.disabled) return;
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  focus() {}
-  scrollIntoView() {}
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
   }
 }
 
@@ -229,6 +183,7 @@ test('probeSession deduplicates concurrent callers and signOut invalidates in-fl
 test('app lifecycle coalesces pageshow+visibilitychange, blocks stale probe after signOut, and preserves OIDC/reload recovery', async () => {
   api.invalidateSessionState();
   let sessionFetchCount = 0;
+  /** @type {() => any} */
   let sessionResponder = () => jsonResponse({ mode: 'oidc', authenticated: true, csrfToken: 'oidc-csrf-1' });
   globalThis.fetch = async url => {
     if (url === '/api/session') {
@@ -379,7 +334,7 @@ test('reconciliation view replaces blocking confirm() with inline confirmation a
     const origFocus = FakeElement.prototype.focus;
     const focusedLabels = [];
     FakeElement.prototype.focus = function () {
-      focusedLabels.push(this.textContent);
+      focusedLabels.push(/** @type {any} */ (this).textContent);
       return origFocus?.call(this);
     };
     try {
@@ -608,7 +563,7 @@ test('app chrome routes all SPA pages, updates badges/banners/language/theme, an
     if (sel.includes('data-nav-path="/"')) return navLinks.find(a => a.getAttribute('data-nav-path') === '/') ?? null;
     return null;
   };
-  globalThis.document.querySelectorAll = sel => {
+  /** @type {any} */ (globalThis.document).querySelectorAll = sel => {
     if (sel.includes('data-nav-path')) return navLinks;
     if (sel === '[data-i18n]') return [i18nNode];
     if (sel === '[data-i18n-aria-label]') return [ariaNode];

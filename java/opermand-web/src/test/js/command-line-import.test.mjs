@@ -8,6 +8,7 @@ import {
   windowsCommandLineNames,
   windowsPolicyName,
 } from '../../main/resources/static/assets/command-line-import.js';
+import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
 test('POSIX command extraction handles pipelines, sudo, and nested sh -c', () => {
   const res = parseCommandImport("sudo -u root systemctl status nginx | grep active && sh -c 'uptime'", 'linux');
@@ -134,35 +135,13 @@ test('PowerShell parser and windowsPolicyName cover doubled quotes, trailing sep
 });
 
 test('createCommandLineImport UI extracts, filters blocked/allowed entries, guards stale/max states, and appends commands', () => {
-  class MiniEl {
+  class MiniEl extends BaseFakeElement {
     constructor(tag) {
-      this.tagName = tag.toUpperCase();
-      this.children = [];
-      this.attributes = new Map();
-      this.textContent = '';
-      this.className = '';
-      this.value = '';
-      this.checked = false;
-      this.disabled = false;
-      this.hidden = false;
-      this.open = false;
+      super(tag);
       this.focused = 0;
     }
-    setAttribute(k, v) { this.attributes.set(k, String(v)); }
-    getAttribute(k) { return this.attributes.get(k) ?? null; }
-    removeAttribute(k) { this.attributes.delete(k); }
-    append(...nodes) { this.children.push(...nodes); }
-    replaceChildren(...nodes) { this.children = [...nodes]; }
-    focus() { this.focused += 1; }
-    queryAll(pred) {
-      const out = [];
-      const walk = n => {
-        if (!(n instanceof MiniEl)) return;
-        if (pred(n)) out.push(n);
-        for (const ch of n.children) walk(ch);
-      };
-      walk(this);
-      return out;
+    focus() {
+      this.focused += 1;
     }
   }
 

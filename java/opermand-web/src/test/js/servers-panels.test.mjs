@@ -1,72 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.hidden = false;
-  }
-
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'value') this.value = String(v);
-    if (k === 'type') this.type = String(v);
-    if (k === 'href') this.href = String(v);
-  }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  async dispatch(type, ev = {}) {
-    for (const fn of this.listeners.get(type) || []) {
-      await fn({ preventDefault: () => {}, ...ev });
-    }
-  }
+class FakeElement extends BaseFakeElement {
   append(...nodes) {
-    this.children.push(...nodes);
+    super.append(...nodes);
     if (this.tagName === 'SELECT' && !this.value) {
       const opt = this.children.find(c => c?.tagName === 'OPTION');
       if (opt) this.value = opt.value;
     }
-  }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  get lastElementChild() { return this.children.at(-1) ?? null; }
-  focus() { this.focusCalls = (this.focusCalls || 0) + 1; }
-  blur() { this.blurCalls = (this.blurCalls || 0) + 1; }
-  scrollIntoView() {}
-  fullText() {
-    let out = this.textContent || '';
-    for (const ch of this.children) {
-      if (ch instanceof FakeElement) out += ' ' + ch.fullText();
-      else if (ch && typeof ch.textContent === 'string') out += ' ' + ch.textContent;
-    }
-    return out.trim();
-  }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
   }
 }
 
@@ -959,7 +901,7 @@ test('renderServersView covers tab keyboard nav, capacity save & error, desktop 
   await new Promise(r => setTimeout(r, 20));
   assert.equal(postedCapacity.length, 1);
   assert.deepEqual(postedCapacity[0].targets, [{ targetId: 'desk-1', queueCapacity: 8, maxConcurrency: 2 }]);
-  assert.equal(postedCapacity[0].expectedVersion, 2);
+  assert.equal(/** @type {any} */ (postedCapacity[0]).expectedVersion, 2);
 
   failCapacitySave = true;
   await capForm.dispatch('submit');

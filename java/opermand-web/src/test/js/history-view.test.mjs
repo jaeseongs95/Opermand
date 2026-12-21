@@ -1,52 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement } from './helpers/fake-dom.mjs';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.value = '';
-    this.textContent = '';
-    this.className = '';
-    this.href = '';
-    this.focused = false;
-  }
-
-  setAttribute(k, v) {
-    this.attributes.set(k, String(v));
-    if (k === 'value') this.value = String(v);
-  }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  get childElementCount() { return this.children.length; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    if (!this.listeners.has(type)) this.listeners.set(type, []);
-    this.listeners.get(type).push(fn);
-  }
-  async click() {
-    for (const fn of this.listeners.get('click') || []) {
-      await fn({ preventDefault: () => {} });
-    }
-  }
-  focus() { this.focused = true; }
-  append(...nodes) { this.children.push(...nodes); }
-  replaceChildren(...nodes) { this.children = [...nodes]; }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
-  }
-}
 
 const docListeners = new Map();
 globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
@@ -246,7 +201,7 @@ test('history view uses byte nextOffset for multibyte UTF-8 output and keeps pag
   await new Promise(r => setTimeout(r, 15));
 
   assert.deepEqual(outputOffsets, [0, 9]);
-  const outputText = root.queryAll(n => n.tagName === 'PRE').at(-1)?.textContent;
+  const outputText = /** @type {any} */ (root.queryAll(n => n.tagName === 'PRE').at(-1))?.textContent;
   assert.equal(outputText, '가나다라마바');
   cleanupFn?.();
 });

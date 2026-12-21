@@ -18,7 +18,8 @@ IMAGE = 'ubuntu@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce11
 
 def sha(path):
     with open(path, 'rb') as fh:
-        return hashlib.file_digest(fh, 'sha256').hexdigest()
+        digest = hashlib.file_digest(fh, 'sha256').hexdigest()
+    return digest
 
 
 def write_bundle(destination, runtime, notices):
@@ -198,8 +199,8 @@ def main():
     shutil.copyfile(build / 'CMakeCache.txt', notices / 'CMakeCache.txt')
     run(['cc', '--version'], 'compiler.txt', 10)
     run(['dpkg-query', '-W'], 'build-packages.txt', 10)
-    for log in ('compiler.txt', 'build-packages.txt', 'ldd.txt', 'readelf.txt', 'capabilities.json', 'protocol-test.log'):
-        shutil.copyfile(out / log, notices / log)
+    for log_file in ('compiler.txt', 'build-packages.txt', 'ldd.txt', 'readelf.txt', 'capabilities.json', 'protocol-test.log'):
+        shutil.copyfile(out / log_file, notices / log_file)
     write_bundle(out / 'freerdp-input-v1-linux-x64.tgz', runtime, notices)
     print(
         json.dumps(

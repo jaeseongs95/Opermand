@@ -1,89 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { FakeElement } from './helpers/fake-dom.mjs';
 
-class FakeElement {
-  constructor(tag) {
-    this.tagName = tag.toUpperCase();
-    this.children = [];
-    this.parentNode = null;
-    this.attributes = new Map();
-    this.dataset = {};
-    this.disabled = false;
-    this.isConnected = true;
-    this.listeners = new Map();
-    this.textContent = '';
-    this.className = '';
-    this.value = '';
-    this.focused = false;
-    this.focusCount = 0;
-    this.selected = false;
-    this.scrolled = 0;
-  }
-
-  get childElementCount() { return this.children.filter(c => c instanceof FakeElement).length; }
-  get firstElementChild() { return this.children.find(c => c instanceof FakeElement) ?? null; }
-
-  setAttribute(k, v) { this.attributes.set(k, String(v)); }
-  getAttribute(k) { return this.attributes.get(k) ?? null; }
-  removeAttribute(k) { this.attributes.delete(k); }
-  addEventListener(type, fn) {
-    const list = this.listeners.get(type) ?? [];
-    list.push(fn);
-    this.listeners.set(type, list);
-  }
-  removeEventListener(type, fn) {
-    const list = this.listeners.get(type);
-    if (!list) return;
-    this.listeners.set(type, list.filter(item => item !== fn));
-  }
-  append(...nodes) {
-    for (const node of nodes) {
-      if (node instanceof FakeElement) node.parentNode = this;
-      this.children.push(node);
-    }
-  }
-  replaceChildren(...nodes) {
-    for (const old of this.children) {
-      if (old instanceof FakeElement) old.parentNode = null;
-    }
-    this.children = [];
-    this.append(...nodes);
-  }
-  remove() {
-    if (this.parentNode) {
-      this.parentNode.children = this.parentNode.children.filter(c => c !== this);
-      this.parentNode = null;
-    }
-  }
-  focus() {
-    this.focused = true;
-    this.focusCount += 1;
-  }
-  select() { this.selected = true; }
-  scrollIntoView() { this.scrolled += 1; }
-  async dispatch(type, ev = {}) {
-    const list = [...(this.listeners.get(type) ?? [])];
-    const event = { prevented: false, preventDefault() { this.prevented = true; }, ...ev };
-    for (const fn of list) {
-      await fn(event);
-    }
-    return event;
-  }
-  queryAll(pred) {
-    const out = [];
-    const walk = node => {
-      if (!(node instanceof FakeElement)) return;
-      if (pred(node)) out.push(node);
-      for (const ch of node.children) walk(ch);
-    };
-    walk(this);
-    return out;
-  }
-}
 
 const docListeners = new Map();
 let toastRegion = new FakeElement('div');
-let execCommandImpl = () => true;
+/** @type {(cmd: string) => boolean} */
+let execCommandImpl = cmd => Boolean(cmd);
 const docBody = new FakeElement('body');
 
 globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };

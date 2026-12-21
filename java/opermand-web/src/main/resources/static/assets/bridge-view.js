@@ -6,6 +6,7 @@ import {
   attachImeSafeEnter,
   createLoadingState,
   createReadinessPoller,
+  createTabList,
   el,
   makePageHeader,
   makeStatusPill,
@@ -13,6 +14,7 @@ import {
   runLocked,
   showErrorFeedback,
   showToast,
+  syncTabSelection,
 } from './dom.js';
 import { t } from './i18n.js';
 
@@ -522,51 +524,30 @@ export async function renderBridgeView(
         if (filterInput.value.trim()) {
           filterInput.value = '';
         }
-        for (const spec of tabSpecs) {
-          const selected = spec.key === nextKey;
-          const btn = tabButtons.get(spec.key);
-          if (btn) {
-            btn.setAttribute('aria-selected', selected ? 'true' : 'false');
-            btn.tabIndex = selected ? 0 : -1;
-            if (selected && focusTab) btn.focus();
-          }
-        }
+        syncTabSelection(tabSpecs, tabButtons, nextKey, { focusTab, togglePanels: false });
         syncPanelVisibility();
       }
 
-      const tablist = el('div', {
+      const { tablist, buttons: builtTabButtons } = createTabList({
+        specs: tabSpecs,
+        label: t('envEditableSection'),
+        idPrefix: 'env',
         className: 'servers-tablist env-tablist',
-        role: 'tablist',
-        'aria-label': t('envEditableSection'),
-      }, ...tabSpecs.map((spec, idx) => {
-        const countBadge = spec.editable
-          ? el('span', { className: 'env-tab-count', hidden: true })
-          : null;
-        if (countBadge) {
-          tabDirtyCounts.set(spec.key, countBadge);
-        }
-        const btn = el('button', {
-          type: 'button',
-          role: 'tab',
-          className: 'tab-btn env-tab-btn',
-          id: `env-tab-${spec.key}`,
-          'aria-controls': `env-panel-${spec.key}`,
-          onClick: () => selectTab(spec.key),
-          onKeydown: ev => {
-            let nextIdx = null;
-            if (ev.key === 'ArrowRight') nextIdx = (idx + 1) % tabSpecs.length;
-            else if (ev.key === 'ArrowLeft') nextIdx = (idx - 1 + tabSpecs.length) % tabSpecs.length;
-            else if (ev.key === 'Home') nextIdx = 0;
-            else if (ev.key === 'End') nextIdx = tabSpecs.length - 1;
-            if (nextIdx !== null) {
-              ev.preventDefault();
-              selectTab(tabSpecs[nextIdx].key, { focusTab: true });
-            }
-          },
-        }, el('span', { textContent: spec.label }), countBadge);
-        tabButtons.set(spec.key, btn);
-        return btn;
-      }));
+        buttonClassName: 'tab-btn env-tab-btn',
+        onSelect: selectTab,
+        renderButtonChildren: spec => {
+          const countBadge = spec.editable
+            ? el('span', { className: 'env-tab-count', hidden: true })
+            : null;
+          if (countBadge) {
+            tabDirtyCounts.set(spec.key, countBadge);
+          }
+          return [el('span', { textContent: spec.label }), countBadge];
+        },
+      });
+      for (const [k, btn] of builtTabButtons) {
+        tabButtons.set(k, btn);
+      }
 
       filterInput.addEventListener('input', syncPanelVisibility);
       selectTab(activeTabKey);
