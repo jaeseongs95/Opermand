@@ -25,6 +25,8 @@ import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
+import jakarta.validation.ValidatorFactory;
+import org.junit.jupiter.api.AfterAll;
 
 /**
  * The profile file of the SSH adapter (vendor rules PF-01 to PF-28, cases VR-319 to VR-374 of vendor-ssh-mcp-rules.md, section 3.6). The expectations were traced from the
@@ -33,7 +35,13 @@ import jakarta.validation.Validator;
  */
 class TomlProfileLoaderTest {
 
-    private static final Validator VALIDATOR = Validation.buildDefaultValidatorFactory().getValidator();
+    private static final ValidatorFactory VALIDATOR_FACTORY = Validation.buildDefaultValidatorFactory();
+    private static final Validator VALIDATOR = VALIDATOR_FACTORY.getValidator();
+
+    @AfterAll
+    static void closeValidatorFactory() {
+        VALIDATOR_FACTORY.close();
+    }
 
     @TempDir
     Path directory;
@@ -44,10 +52,9 @@ class TomlProfileLoaderTest {
         return Files.writeString(directory.resolve("config.toml"), toml);
     }
 
-    /** A file with one profile {@code a} (name, host and user only), the keys of {@code profileBody} added to it, and a {@code [defaults]} table when there is a body for it. */
-    private String document(String defaultsBody, String profileBody) {
-        String defaults = defaultsBody == null ? "" : "[defaults]\n" + defaultsBody + "\n";
-        return defaults + "[[profiles]]\nname = \"a\"\nhost = \"h\"\nuser = \"u\"\n" + profileBody + "\n";
+    /** A file with one profile {@code a} (name, host and user only) and the keys of {@code profileBody} added to it. */
+    private String document(String profileBody) {
+        return "[[profiles]]\nname = \"a\"\nhost = \"h\"\nuser = \"u\"\n" + profileBody + "\n";
     }
 
     private ProfileCatalog load(String toml) throws IOException {
@@ -55,16 +62,11 @@ class TomlProfileLoaderTest {
     }
 
     private ProfileOptions optionsOfFirst(ProfileCatalog catalog) {
-        return catalog.entries().get(0).options();
+        return catalog.entries().getFirst().options();
     }
 
     private ConnectionProfile connectionOfFirst(ProfileCatalog catalog) {
-        return catalog.entries().get(0).connection();
-    }
-
-    private void assertRefused(String toml, String... fragments) throws IOException {
-        Path path = write(toml);
-        assertThatThrownBy(() -> loader.load(path)).isInstanceOf(ProfileConfigException.class).hasMessageContainingAll(fragments);
+        return catalog.entries().getFirst().connection();
     }
 
     private void assertValidationError(String toml, String... fragments) throws IOException {
@@ -78,13 +80,14 @@ class TomlProfileLoaderTest {
     void aFileWithEveryKeyLoads() throws IOException {
         Path file = directory.resolve("full.toml");
         try (InputStream resource = getClass().getResourceAsStream("/profile/full.toml")) {
+            assertThat(resource).isNotNull();
             Files.write(file, resource.readAllBytes());
         }
 
         ProfileCatalog catalog = loader.load(file);
 
         assertThat(catalog.entries()).extracting(entry -> entry.alias().value()).containsExactly("build", "jump", "db");
-        ProfileEntry build = catalog.entries().get(0);
+        ProfileEntry build = catalog.entries().getFirst();
         assertThat(build.connection()).isEqualTo(new ConnectionProfile("build.example.test", 2222, "deploy", Setting.given("SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"),
             Setting.unset(), AuthMethod.KEY, Setting.given("keys/deploy"), Setting.given("/srv/build"), AccessMode.READ_ONLY, TtyMode.TTY));
         assertThat(build.options().cert()).isTrue();
@@ -97,13 +100,13 @@ class TomlProfileLoaderTest {
     @Test
     @DisplayName("Legacy [policy] table is rejected cleanly as an unrecognized configuration key")
     void thePolicyTableIsRejectedAsUnknownKey() throws IOException {
-        assertValidationError(document(null, "") + "\n[policy]\ndenylist = [\"rm -rf /\"]\n", "policy");
+        assertValidationError(document("") + "\n[policy]\ndenylist = [\"rm -rf /\"]\n", "policy");
     }
 
     @Test
     @DisplayName("(replaces VR-319, VR-325 to VR-329): a file and a folder that other accounts may read and change load, nothing is refused and nothing is reported for the rights")
     void aFileThatOthersMayUseLoads() throws IOException {
-        Path path = write(document(null, ""));
+        Path path = write(document(""));
         TestFiles.openUp(path);
         TestFiles.openUp(directory);
 
@@ -116,7 +119,7 @@ class TomlProfileLoaderTest {
     @Tag("fs-links")
     @DisplayName("a profile path that is a symbolic link to the profile file is followed and the profiles load (runs where symbolic links can be made)")
     void aProfileFileReachedByALinkLoads() throws IOException {
-        Path real = write(document(null, ""));
+        Path real = write(document(""));
         Path link = directory.resolve("profiles-link.toml");
         TestFiles.requireOrSkip("links", TestFiles.canLink(link, real),
             "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
@@ -201,25 +204,25 @@ class TomlProfileLoaderTest {
         assertThat(load("[defaults]\ncommandTimeoutMs = 1000\n[[profiles]]\nname = \"a\"\nhost = \"h\"\nuser = \"u\"\napprovalPolicy = \"auto\"\n").entries())
             .hasSize(1);
         assertValidationError("[defaults]\nunknownOption = 1\n[[profiles]]\nname = \"a\"\nhost = \"h\"\nuser = \"u\"\n", "defaults.unknownOption");
-        assertValidationError(document(null, "unknownProfileKey = \"auto\""), "profiles.0.unknownProfileKey");
+        assertValidationError(document("unknownProfileKey = \"auto\""), "profiles.0.unknownProfileKey");
     }
 
     @Test
     @DisplayName("VR-332: an unknown table at the root is refused")
     void anUnknownRootTableIsRefused() throws IOException {
-        assertValidationError(document(null, "") + "\n[extra]\nx = 1\n", "extra");
+        assertValidationError(document("") + "\n[extra]\nx = 1\n", "extra");
     }
 
     @Test
     @DisplayName("VR-333: an unknown key in a profile is refused with the index of the profile")
     void anUnknownProfileKeyIsRefused() throws IOException {
-        assertValidationError(document(null, "nme = \"x\""), "profiles.0.nme");
+        assertValidationError(document("nme = \"x\""), "profiles.0.nme");
     }
 
     @Test
     @DisplayName("An unknown key in a legacy [policy] section is refused")
     void anUnknownPolicyKeyIsRefused() throws IOException {
-        assertValidationError(document(null, "") + "\n[policy]\nfoo = 1\n", "policy");
+        assertValidationError(document("") + "\n[policy]\nfoo = 1\n", "policy");
     }
 
     @Test
@@ -232,7 +235,7 @@ class TomlProfileLoaderTest {
     @Test
     @DisplayName("VR-336: a minimal profile with name, host and user loads with default connection attributes")
     void aMinimalFileLoadsWithTheDefaults() throws IOException {
-        ProfileCatalog catalog = load(document(null, ""));
+        ProfileCatalog catalog = load(document(""));
 
         ConnectionProfile connection = connectionOfFirst(catalog);
         assertThat(connection).isEqualTo(new ConnectionProfile("h", 22, "u", Setting.unset(), Setting.unset(), AuthMethod.AGENT, Setting.unset(), Setting.unset(),
@@ -252,52 +255,52 @@ class TomlProfileLoaderTest {
     @Test
     @DisplayName("VR-344: a port that is left out is 22; 0, 65536 and 22.5 are refused (2.x와 다름: a TOML float is never taken for an integer, so 22.0 is refused too, where 2.x's JavaScript number took it; stricter, no value is converted)")
     void thePortHasADefaultAndABound() throws IOException {
-        assertThat(connectionOfFirst(load(document(null, ""))).port()).isEqualTo(22);
-        assertValidationError(document(null, "port = 0"), "profiles.0.port");
-        assertValidationError(document(null, "port = 65536"), "profiles.0.port");
-        assertValidationError(document(null, "port = 22.5"), "profiles.0.port");
+        assertThat(connectionOfFirst(load(document(""))).port()).isEqualTo(22);
+        assertValidationError(document("port = 0"), "profiles.0.port");
+        assertValidationError(document("port = 65536"), "profiles.0.port");
+        assertValidationError(document("port = 22.5"), "profiles.0.port");
     }
 
     @Test
     @DisplayName("VR-345: auth is agent when left out, the four methods are accepted and token is refused")
     void theAuthenticationMethodIsOneOfFour() throws IOException {
-        assertThat(connectionOfFirst(load(document(null, ""))).auth()).isEqualTo(AuthMethod.AGENT);
-        assertThat(connectionOfFirst(load(document(null, "auth = \"key\""))).auth()).isEqualTo(AuthMethod.KEY);
-        assertThat(connectionOfFirst(load(document(null, "auth = \"password\""))).auth()).isEqualTo(AuthMethod.PASSWORD);
-        assertThat(connectionOfFirst(load(document(null, "auth = \"keychain\""))).auth()).isEqualTo(AuthMethod.KEYCHAIN);
-        assertThat(connectionOfFirst(load(document(null, "auth = \"agent\""))).auth()).isEqualTo(AuthMethod.AGENT);
-        assertValidationError(document(null, "auth = \"token\""), "profiles.0.auth");
+        assertThat(connectionOfFirst(load(document(""))).auth()).isEqualTo(AuthMethod.AGENT);
+        assertThat(connectionOfFirst(load(document("auth = \"key\""))).auth()).isEqualTo(AuthMethod.KEY);
+        assertThat(connectionOfFirst(load(document("auth = \"password\""))).auth()).isEqualTo(AuthMethod.PASSWORD);
+        assertThat(connectionOfFirst(load(document("auth = \"keychain\""))).auth()).isEqualTo(AuthMethod.KEYCHAIN);
+        assertThat(connectionOfFirst(load(document("auth = \"agent\""))).auth()).isEqualTo(AuthMethod.AGENT);
+        assertValidationError(document("auth = \"token\""), "profiles.0.auth");
     }
 
     @Test
     @DisplayName("VR-346, VR-402 (profile half): tty, readOnly and cert are false when left out")
     void theSwitchesHaveTheirDefaults() throws IOException {
-        ProfileCatalog catalog = load(document(null, ""));
+        ProfileCatalog catalog = load(document(""));
 
         assertThat(connectionOfFirst(catalog).tty()).isEqualTo(TtyMode.NO_TTY);
         assertThat(connectionOfFirst(catalog).access()).isEqualTo(AccessMode.READ_WRITE);
         assertThat(optionsOfFirst(catalog).cert()).isFalse();
-        assertThat(optionsOfFirst(load(document(null, "cert = true"))).cert()).isTrue();
+        assertThat(optionsOfFirst(load(document("cert = true"))).cert()).isTrue();
     }
 
     @Test
     @DisplayName("VR-348: readOnly = \"true\" (a text) is refused, a TOML boolean is accepted")
     void aBooleanIsATomlBoolean() throws IOException {
-        assertValidationError(document(null, "readOnly = \"true\""), "profiles.0.readOnly");
-        assertThat(connectionOfFirst(load(document(null, "readOnly = true"))).access()).isEqualTo(AccessMode.READ_ONLY);
+        assertValidationError(document("readOnly = \"true\""), "profiles.0.readOnly");
+        assertThat(connectionOfFirst(load(document("readOnly = true"))).access()).isEqualTo(AccessMode.READ_ONLY);
     }
 
     @ParameterizedTest(name = "VR-349: trustedHostKey = \"{0}\" is refused")
     @ValueSource(strings = {"", "   "})
     @DisplayName("VR-349")
     void anEmptyPinIsRefused(String pin) throws IOException {
-        assertValidationError(document(null, "trustedHostKey = \"" + pin + "\""), "profiles.0.trustedHostKey", "trustedHostKey cannot be empty");
+        assertValidationError(document("trustedHostKey = \"" + pin + "\""), "profiles.0.trustedHostKey", "trustedHostKey cannot be empty");
     }
 
     @Test
     @DisplayName("VR-350: the blanks around a pinned host key are removed")
     void thePinIsTrimmed() throws IOException {
-        assertThat(connectionOfFirst(load(document(null, "trustedHostKey = \"  SHA256:abc  \""))).pinnedHostKey()).isEqualTo(Setting.given("SHA256:abc"));
+        assertThat(connectionOfFirst(load(document("trustedHostKey = \"  SHA256:abc  \""))).pinnedHostKey()).isEqualTo(Setting.given("SHA256:abc"));
     }
 
     @ParameterizedTest(name = "VR-351: {0} = \"\" is refused")
@@ -323,13 +326,14 @@ class TomlProfileLoaderTest {
     @Test
     @DisplayName("VR-353: a via that names no profile is not checked when the file is loaded")
     void aViaIsNotCheckedAtLoad() throws IOException {
-        assertThat(connectionOfFirst(load(document(null, "via = \"no-such-profile\""))).via()).isEqualTo(Setting.given(new ProfileAlias("no-such-profile")));
+        assertThat(connectionOfFirst(load(document("via = \"no-such-profile\""))).via()).isEqualTo(Setting.given(new ProfileAlias("no-such-profile")));
     }
 
     @Test
     @DisplayName("EV-01, (2.x와 다름: 2.x let a-b and a_b read each other's SSH_MCP_ variables; refused at load so no credential is read by the wrong profile): two profile names that give one credential prefix are refused when the file is loaded")
     void namesWithOneCredentialPrefixAreRefused() throws IOException {
-        assertRefused("[[profiles]]\nname = \"a-b\"\nhost = \"h\"\nuser = \"u\"\n[[profiles]]\nname = \"a_b\"\nhost = \"h\"\nuser = \"u\"\n", "SSH_MCP_A_B", "a-b", "a_b");
+        Path path = write("[[profiles]]\nname = \"a-b\"\nhost = \"h\"\nuser = \"u\"\n[[profiles]]\nname = \"a_b\"\nhost = \"h\"\nuser = \"u\"\n");
+        assertThatThrownBy(() -> loader.load(path)).isInstanceOf(ProfileConfigException.class).hasMessageContainingAll("SSH_MCP_A_B", "a-b", "a_b");
     }
 
     @Test
@@ -386,7 +390,7 @@ class TomlProfileLoaderTest {
         assertThat(connectionOfFirst(catalog).auth()).isEqualTo(AuthMethod.KEY);
 
         assertValidationError("[defaults]\nunknownDefault = 1\n[[profiles]]\nname = \"a\"\nhost = \"h\"\nuser = \"u\"\n", "defaults.unknownDefault");
-        assertValidationError(document(null, "unknownKey = \"x\""), "profiles.0.unknownKey");
-        assertValidationError(document(null, "timeout = \"30s\""), "profiles.0.timeout");
+        assertValidationError(document("unknownKey = \"x\""), "profiles.0.unknownKey");
+        assertValidationError(document("timeout = \"30s\""), "profiles.0.timeout");
     }
 }

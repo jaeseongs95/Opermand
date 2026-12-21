@@ -153,7 +153,7 @@ class ArtifactBudgetRecoveryTest {
             appenders.forEach(reaperLog::detachAppender);
             appenders.clear();
         } finally {
-            Files.deleteIfExists(quarantined(LEGACY));
+            Files.deleteIfExists(quarantinedLegacy());
         }
     }
 
@@ -189,7 +189,7 @@ class ArtifactBudgetRecoveryTest {
         Arrays.fill(held, (byte) 7);
         payloads.append(LEGACY, 0, held);
         payloads.quarantine(LEGACY);
-        byte[] rawQuarantined = Files.readAllBytes(quarantined(LEGACY));
+        byte[] rawQuarantined = Files.readAllBytes(quarantinedLegacy());
         assertThat(rawQuarantined.length).as("encrypted PAE1 quarantine file exceeds the 100,000 byte budget").isGreaterThan(150_000);
 
         ArtifactReservation upload = registry.reserve(uploadSpec(1_090), clock.instant(), DiskCheck.measure(payloads::usable));
@@ -202,7 +202,7 @@ class ArtifactBudgetRecoveryTest {
         assertThat(registry.budget().retainedBytes()).as("the quarantined bytes are shown apart, not charged").isEqualTo(150_000L);
         assertThat(registry.budget().retainedFiles()).isEqualTo(1L);
         assertThat(reaper.reap()).isInstanceOf(ReapReport.Reaped.class);
-        assertThat(Files.readAllBytes(quarantined(LEGACY))).as("nothing deletes the quarantined bytes").isEqualTo(rawQuarantined);
+        assertThat(Files.readAllBytes(quarantinedLegacy())).as("nothing deletes the quarantined bytes").isEqualTo(rawQuarantined);
         assertThat(registry.budget().retainedBytes()).as("and a reap leaves the figure as it was").isEqualTo(150_000L);
     }
 
@@ -329,7 +329,7 @@ class ArtifactBudgetRecoveryTest {
 
     @Test
     @DisplayName("every reap run that happens tells the owner, in one INFO line, how many files are in quarantine and how many bytes they hold")
-    void everyReapRunLogsTheQuarantineFigures() throws IOException {
+    void everyReapRunLogsTheQuarantineFigures() {
         byte[] held = new byte[150_000];
         payloads.append(LEGACY, 0, held);
         payloads.quarantine(LEGACY);
@@ -491,8 +491,8 @@ class ArtifactBudgetRecoveryTest {
         return appender.list;
     }
 
-    private Path quarantined(ArtifactId id) {
-        return roots.artifacts().resolve("orphans").resolve(id.value());
+    private Path quarantinedLegacy() {
+        return roots.artifacts().resolve("orphans").resolve(LEGACY.value());
     }
 
     private ArtifactSpec uploadSpec(long size) {

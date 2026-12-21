@@ -8,6 +8,7 @@ import java.time.Clock;
 import java.util.Arrays;
 
 import jakarta.servlet.http.HttpSessionListener;
+import org.jspecify.annotations.NonNull;
 import org.springframework.boot.autoconfigure.ImportAutoConfiguration;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean;
@@ -85,11 +86,10 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 import io.github.jaeseongs95.opermand.web.ui.WebUiAndReleaseConfiguration;
 
 /**
- * Admin child web context serving the admin API, authentication flows, and static UI on {@code 127.0.0.1:bridge.admin.port}
- *.
+ * Admin child web context serving the admin API, authentication flows, and static UI on {@code 127.0.0.1:bridge.admin.port}.
  *
  * <p>Uses explicit {@link ImportAutoConfiguration} only — never {@code @EnableAutoConfiguration} — so MCP server endpoints
- * and Actuator {@code /health} never activate on the admin port (review N14).
+ * and Actuator {@code /health} never activate on the admin port.
  */
 @Configuration(proxyBeanMethods = false)
 @ImportAutoConfiguration({
@@ -201,7 +201,7 @@ public class AdminWebConfiguration {
 
     /**
      * Registers the OIDC client exclusively in {@link AdminAuthMode#OIDC} mode with {@code redirect_uri} pinned to
-     * {@code BRIDGE_ADMIN_ORIGIN + "/login/oauth2/code/oidc"} and scope {@code openid} only (stage 4 design A.3, B-8a).
+     * {@code BRIDGE_ADMIN_ORIGIN + "/login/oauth2/code/oidc"} and scope {@code openid} only.
      */
     @Bean
     @Conditional(OidcModeCondition.class)
@@ -236,7 +236,7 @@ public class AdminWebConfiguration {
 
     static final class OidcModeCondition implements Condition {
         @Override
-        public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+        public boolean matches(ConditionContext context, @NonNull AnnotatedTypeMetadata metadata) {
             String mode = context.getEnvironment().getProperty("bridge.admin.auth.mode", AdminAuthMode.WIRE_TOKEN);
             return AdminAuthMode.parse(mode) == AdminAuthMode.OIDC;
         }

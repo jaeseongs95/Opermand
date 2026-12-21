@@ -173,7 +173,11 @@ class ForwardTest {
             client.getOutputStream().flush();
             assertThat(client.getInputStream().readNBytes(bytes.length)).as("the echo of the target came back through the channel").isEqualTo(bytes);
             bridged = executorThreads();
-            assertThatThrownBy(() -> connectTo(port)).as("the listener took the first client and closed itself: no second client gets the forward")
+            assertThatThrownBy(() -> {
+                try (Socket s = connectTo(port)) {
+                    assertThat(s).isNull();
+                }
+            }).as("the listener took the first client and closed itself: no second client gets the forward")
                 .isInstanceOf(ConnectException.class);
         }
 
@@ -187,25 +191,36 @@ class ForwardTest {
         assertThat(bridged).as("the two pumps of the connection were running").hasSizeGreaterThanOrEqualTo(2);
         assertThat(allEnded(serving)).as("the accept task is gone").isTrue();
         assertThat(allEnded(bridged)).as("and the two pumps").isTrue();
-        assertThatThrownBy(() -> connectTo(port)).as("no listener").isInstanceOf(ConnectException.class);
-        assertThat(opened(open(target.port())).release()).as("the only permit went back with the release: the next forward opens at once").isEqualTo(CleanupState.COMPLETE);
+        assertThatThrownBy(() -> {
+            try (Socket s = connectTo(port)) {
+                assertThat(s).isNull();
+            }
+        }).as("no listener").isInstanceOf(ConnectException.class);
+        try (ForwardHandle next = opened(open(target.port()))) {
+            assertThat(next.release()).as("the only permit went back with the release: the next forward opens at once").isEqualTo(CleanupState.COMPLETE);
+        }
     }
 
     @Test
     @DisplayName("a forward that nobody connected to is released too: listener closed, target connection ended, threads gone")
     void releaseWithoutAClient() throws Exception {
         startAll(8);
-        ForwardHandle handle = opened(open(target.port()));
-        int port = handle.localPort();
-        List<Thread> serving = executorThreads();
-        target.acceptedConnections().await(1, WAIT); // the channel was opened before the answer: the target has its connection already
+        try (ForwardHandle handle = opened(open(target.port()))) {
+            int port = handle.localPort();
+            List<Thread> serving = executorThreads();
+            target.acceptedConnections().await(1, WAIT); // the channel was opened before the answer: the target has its connection already
 
-        assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
+            assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
 
-        target.endedConnections().await(1, WAIT);
-        assertThat(allEnded(serving)).isTrue();
-        assertThatThrownBy(() -> connectTo(port)).isInstanceOf(ConnectException.class);
-        assertThat(server.openForwardChannelCount()).isZero();
+            target.endedConnections().await(1, WAIT);
+            assertThat(allEnded(serving)).isTrue();
+            assertThatThrownBy(() -> {
+                try (Socket s = connectTo(port)) {
+                    assertThat(s).isNull();
+                }
+            }).isInstanceOf(ConnectException.class);
+            assertThat(server.openForwardChannelCount()).isZero();
+        }
     }
 
     @Test
@@ -217,9 +232,10 @@ class ForwardTest {
         assertThat(refused).isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
         assertThat(allEnded(executorThreads())).isTrue();
         assertThat(server.activeSessionCount()).as("a refusing target does not cost the session").isEqualTo(1);
-        ForwardHandle next = opened(open(target.port()));
-        assertThat(server.acceptedConnections().size()).as("the next forward uses the same connection: nothing was reconnected").isEqualTo(1);
-        assertThat(next.release()).isEqualTo(CleanupState.COMPLETE);
+        try (ForwardHandle next = opened(open(target.port()))) {
+            assertThat(server.acceptedConnections().size()).as("the next forward uses the same connection: nothing was reconnected").isEqualTo(1);
+            assertThat(next.release()).isEqualTo(CleanupState.COMPLETE);
+        }
     }
 
     @Test
@@ -260,7 +276,9 @@ class ForwardTest {
         server.closedChannels().await(1, WAIT);
         assertThat(server.openForwardChannelCount()).as("the channel that opened late was closed, not left open on the server").isZero();
         assertThat(server.acceptedConnections().size()).as("the same session served everything").isEqualTo(1);
-        assertThat(opened(open(target.port())).release()).as("the permit of the abandoned channel went back with its close").isEqualTo(CleanupState.COMPLETE);
+        try (ForwardHandle next = opened(open(target.port()))) {
+            assertThat(next.release()).as("the permit of the abandoned channel went back with its close").isEqualTo(CleanupState.COMPLETE);
+        }
     }
 
     @Test
@@ -287,7 +305,9 @@ class ForwardTest {
         assertThat(server.openForwardChannelCount()).isZero();
         assertThat(server.acceptedConnections().size()).isEqualTo(1);
         assertThat(allEnded(executorThreads())).isTrue();
-        assertThat(opened(open(target.port())).release()).isEqualTo(CleanupState.COMPLETE);
+        try (ForwardHandle next = opened(open(target.port()))) {
+            assertThat(next.release()).isEqualTo(CleanupState.COMPLETE);
+        }
     }
 
     @Test
@@ -323,17 +343,24 @@ class ForwardTest {
     @DisplayName("a session that goes away first: the listener and the threads of the forward end by themselves, and the release that follows says COMPLETE")
     void theSessionGoesAwayFirst() throws Exception {
         startAll(1);
-        ForwardHandle handle = opened(open(target.port()));
-        int port = handle.localPort();
-        List<Thread> serving = executorThreads();
-        assertThat(serving).as("the accept task of the forward is running").isNotEmpty();
+        try (ForwardHandle handle = opened(open(target.port()))) {
+            int port = handle.localPort();
+            List<Thread> serving = executorThreads();
+            assertThat(serving).as("the accept task of the forward is running").isNotEmpty();
 
-        server.dropConnections();
+            server.dropConnections();
 
-        assertThat(allEnded(serving)).as("the forward released itself: its accept task ended without the owner").isTrue();
-        assertThatThrownBy(() -> connectTo(port)).as("no listener outlives the session").isInstanceOf(ConnectException.class);
-        assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
-        assertThat(opened(open(target.port())).release()).as("the permit went back: a new session carries the next forward").isEqualTo(CleanupState.COMPLETE);
+            assertThat(allEnded(serving)).as("the forward released itself: its accept task ended without the owner").isTrue();
+            assertThatThrownBy(() -> {
+                try (Socket s = connectTo(port)) {
+                    assertThat(s).isNull();
+                }
+            }).as("no listener outlives the session").isInstanceOf(ConnectException.class);
+            assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
+            try (ForwardHandle next = opened(open(target.port()))) {
+                assertThat(next.release()).as("the permit went back: a new session carries the next forward").isEqualTo(CleanupState.COMPLETE);
+            }
+        }
     }
 
     @Test
@@ -367,10 +394,13 @@ class ForwardTest {
         assertThatThrownBy(() -> open(target.port(), limits(30_000, 5_000), refusing)).isInstanceOf(IllegalStateException.class).hasMessage("the target changed");
 
         assertThat(server.channelOpenRequests().size()).as("the guard is asked before anything is sent").isZero();
-        ForwardHandle handle = opened(open(target.port()));
-        assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
+        try (ForwardHandle handle = opened(open(target.port()))) {
+            assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
+        }
         assertThat(open(EchoTarget.refusedPort())).isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
-        assertThat(opened(open(target.port())).release()).as("a refused open gave its permit back too").isEqualTo(CleanupState.COMPLETE);
+        try (ForwardHandle next = opened(open(target.port()))) {
+            assertThat(next.release()).as("a refused open gave its permit back too").isEqualTo(CleanupState.COMPLETE);
+        }
     }
 
     @Test

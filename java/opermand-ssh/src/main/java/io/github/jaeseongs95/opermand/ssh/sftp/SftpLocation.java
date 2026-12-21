@@ -60,8 +60,8 @@ public record SftpLocation(RemotePath path) {
 
     private String sftp(String text) {
         return switch (path) {
-            case PosixRemotePath posix -> text;
-            case WindowsRemotePath windows -> "/" + text.replace('\\', '/');
+            case PosixRemotePath _ -> text;
+            case WindowsRemotePath _ -> "/" + text.replace('\\', '/');
         };
     }
 }

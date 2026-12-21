@@ -56,7 +56,7 @@ public class RemotePathChecker {
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(path, "path");
         return switch (Objects.requireNonNull(binding, "binding")) {
-            case PathPolicyBinding.NoRootPolicy none -> new PolicyVerdict.Cleared();
+            case PathPolicyBinding.NoRootPolicy _ -> new PolicyVerdict.Cleared();
             case PathPolicyBinding.RootPolicy rooted -> judgeRoot(target, path, rooted.syntax());
         };
     }
@@ -73,9 +73,8 @@ public class RemotePathChecker {
             case PathPolicyDecision.Enforce enforce -> path.isWithin(enforce.allowedRoot())
                 ? new PolicyVerdict.Cleared()
                 : new PolicyVerdict.Refused(TransferErrorCode.PATH_OUTSIDE_ALLOWED_ROOT, new FileDiagnostic.None());
-            case PathPolicyDecision.Bypass bypass -> new PolicyVerdict.Cleared();
-            case PathPolicyDecision.NotApplicable notApplicable -> new PolicyVerdict.Cleared();
-            case PathPolicyDecision.Unconfirmed unconfirmed -> new PolicyVerdict.Refused(TransferErrorCode.PATH_POLICY_UNSUPPORTED, new FileDiagnostic.None());
+            case PathPolicyDecision.Bypass _, PathPolicyDecision.NotApplicable _ -> new PolicyVerdict.Cleared();
+            case PathPolicyDecision.Unconfirmed _ -> new PolicyVerdict.Refused(TransferErrorCode.PATH_POLICY_UNSUPPORTED, new FileDiagnostic.None());
         };
     }
 
@@ -86,7 +85,7 @@ public class RemotePathChecker {
      * @param location where the file is
      * @return no file there, a regular file there, a refusal, or a lost connection
      */
-    public PathInspection inspect(SftpClient client, SftpLocation location) {
+    PathInspection inspect(SftpClient client, SftpLocation location) {
         Objects.requireNonNull(client, "client");
         Objects.requireNonNull(location, "location");
         for (String directory : location.ancestors()) {
@@ -94,7 +93,7 @@ public class RemotePathChecker {
             try {
                 attributes = client.lstat(directory);
             } catch (IOException e) {
-                return failed(e, SftpFailureClassifier.Site.PARENT_DIRECTORY);
+                return failed(classifier.classify(e), e, SftpFailureClassifier.Site.PARENT_DIRECTORY);
             }
             if (FileKind.of(attributes) != FileKind.DIRECTORY) {
                 return new PathInspection.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None());
@@ -116,14 +115,10 @@ public class RemotePathChecker {
         };
     }
 
-    private PathInspection failed(IOException cause, SftpFailureClassifier.Site site) {
-        return failed(classifier.classify(cause), cause, site);
-    }
-
     private PathInspection failed(SftpFailure failure, IOException cause, SftpFailureClassifier.Site site) {
         return switch (classifier.verdict(failure, site)) {
             case SftpFailureClassifier.Verdict.Refusal refusal -> new PathInspection.Refused(refusal.code(), refusal.diagnostic());
-            case SftpFailureClassifier.Verdict.Lost lost -> new PathInspection.Lost(cause);
+            case SftpFailureClassifier.Verdict.Lost _ -> new PathInspection.Lost(cause);
         };
     }
 }

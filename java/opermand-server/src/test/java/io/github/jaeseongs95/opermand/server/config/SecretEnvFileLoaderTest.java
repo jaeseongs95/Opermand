@@ -41,7 +41,7 @@ class SecretEnvFileLoaderTest {
         StandardEnvironment env = new StandardEnvironment();
         env.getPropertySources().addFirst(new MapPropertySource("test", Map.of(SecretEnvFileLoader.FILE_PROPERTY, envFile.toString())));
 
-        loader.postProcessEnvironment(env, null);
+        loader.postProcessEnvironment(env, new org.springframework.boot.SpringApplication());
 
         assertThat(env.getProperty("BRIDGE_MCP_PORT")).isEqualTo("39124");
         assertThat(env.getProperty("BRIDGE_ADMIN_TOKEN")).isEqualTo("single-quoted-secret");
@@ -61,7 +61,7 @@ class SecretEnvFileLoaderTest {
     @DisplayName("Skips cleanly when opermand.secret-env-file is unset and fails fast on missing or malformed files without leaking values")
     void skipsWhenUnsetAndFailsOnMalformedEntries(@TempDir Path dir) throws Exception {
         StandardEnvironment emptyEnv = new StandardEnvironment();
-        loader.postProcessEnvironment(emptyEnv, null);
+        loader.postProcessEnvironment(emptyEnv, new org.springframework.boot.SpringApplication());
         assertThat(emptyEnv.getPropertySources().contains(SecretEnvFileLoader.PROPERTY_SOURCE_NAME)).isFalse();
 
         Path missing = dir.resolve("does-not-exist.env");
@@ -139,7 +139,7 @@ class SecretEnvFileLoaderTest {
         )) {
             StandardEnvironment env = new StandardEnvironment();
             env.getPropertySources().addFirst(new MapPropertySource("test", Map.of(SecretEnvFileLoader.FILE_PROPERTY, unsafeFile)));
-            assertThatThrownBy(() -> loader.postProcessEnvironment(env, null))
+            assertThatThrownBy(() -> loader.postProcessEnvironment(env, new org.springframework.boot.SpringApplication()))
                 .as("postProcessEnvironment for %s", unsafeFile)
                 .isInstanceOf(IllegalStateException.class)
                 .hasCauseInstanceOf(UnsafeStorageException.class);

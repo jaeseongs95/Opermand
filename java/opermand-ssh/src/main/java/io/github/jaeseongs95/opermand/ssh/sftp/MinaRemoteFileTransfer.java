@@ -120,8 +120,8 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
         if (request.sizeBytes() > request.limits().maxFileSize().toBytes()) {
             return new UploadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None(), CleanupState.COMPLETE);
         }
-        if (checker.judgePolicy(request.target().id(), request.path(), request.pathPolicy()) instanceof PolicyVerdict.Refused refused) {
-            return new UploadResult.Refused(refused.code(), refused.diagnostic(), CleanupState.COMPLETE);
+        if (checker.judgePolicy(request.target().id(), request.path(), request.pathPolicy()) instanceof PolicyVerdict.Refused(TransferErrorCode code, FileDiagnostic diagnostic)) {
+            return new UploadResult.Refused(code, diagnostic, CleanupState.COMPLETE);
         }
         HiddenLinkProbe.Verdict hidden = hiddenLinks(request.target(), request.path(), request.limits(), control);
         if (hidden instanceof HiddenLinkProbe.Linked) {
@@ -130,20 +130,20 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
         if (hidden instanceof HiddenLinkProbe.Unverified) {
             return new UploadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None(), CleanupState.COMPLETE);
         }
-        if (hidden instanceof HiddenLinkProbe.NotRun notRun) {
-            return new UploadResult.NotDispatched(notRun.cause());
+        if (hidden instanceof HiddenLinkProbe.NotRun(TransferFailureCause cause)) {
+            return new UploadResult.NotDispatched(cause);
         }
         return switch (request.access()) {
-            case FileAccess.Direct direct -> uploadDirect(request, source, control);
+            case FileAccess.Direct _ -> uploadDirect(request, source, control);
             case FileAccess.Elevated elevated -> switch (elevated.plan()) {
-                case ElevationPlan.SudoNonInteractive sudo -> uploadOver(request, source, control, true);
+                case ElevationPlan.SudoNonInteractive _ -> uploadOver(request, source, control, true);
                 case ElevationPlan.WindowsAdministratorCheck check -> switch (administrator(request.target(), check, request.limits(), control)) {
-                    case ElevationResult.Granted granted -> uploadDirect(request, source, control);
-                    case ElevationResult.Denied denied -> new UploadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None(), CleanupState.COMPLETE);
-                    case ElevationResult.NotApplicable notApplicable -> new UploadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None(), CleanupState.COMPLETE);
+                    case ElevationResult.Granted _ -> uploadDirect(request, source, control);
+                    case ElevationResult.Denied _ -> new UploadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None(), CleanupState.COMPLETE);
+                    case ElevationResult.NotApplicable _ -> new UploadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None(), CleanupState.COMPLETE);
                     case ElevationResult.Unavailable unavailable -> new UploadResult.NotDispatched(unavailable.cause());
                 };
-                case ElevationPlan.NotSupported notSupported -> new UploadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None(), CleanupState.COMPLETE);
+                case ElevationPlan.NotSupported _ -> new UploadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None(), CleanupState.COMPLETE);
             };
         };
     }
@@ -153,8 +153,8 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(sink, "sink");
         Objects.requireNonNull(control, "control");
-        if (checker.judgePolicy(request.target().id(), request.path(), request.pathPolicy()) instanceof PolicyVerdict.Refused refused) {
-            return new DownloadResult.Refused(refused.code(), refused.diagnostic());
+        if (checker.judgePolicy(request.target().id(), request.path(), request.pathPolicy()) instanceof PolicyVerdict.Refused(TransferErrorCode code, FileDiagnostic diagnostic)) {
+            return new DownloadResult.Refused(code, diagnostic);
         }
         HiddenLinkProbe.Verdict hidden = hiddenLinks(request.target(), request.path(), request.limits(), control);
         if (hidden instanceof HiddenLinkProbe.Linked) {
@@ -163,20 +163,20 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
         if (hidden instanceof HiddenLinkProbe.Unverified) {
             return new DownloadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
         }
-        if (hidden instanceof HiddenLinkProbe.NotRun notRun) {
-            return new DownloadResult.Failed(notRun.cause());
+        if (hidden instanceof HiddenLinkProbe.NotRun(TransferFailureCause cause)) {
+            return new DownloadResult.Failed(cause);
         }
         return switch (request.access()) {
-            case FileAccess.Direct direct -> downloadDirect(request, sink, control);
+            case FileAccess.Direct _ -> downloadDirect(request, sink, control);
             case FileAccess.Elevated elevated -> switch (elevated.plan()) {
-                case ElevationPlan.SudoNonInteractive sudo -> downloadOver(request, sink, control, true);
+                case ElevationPlan.SudoNonInteractive _ -> downloadOver(request, sink, control, true);
                 case ElevationPlan.WindowsAdministratorCheck check -> switch (administrator(request.target(), check, request.limits(), control)) {
-                    case ElevationResult.Granted granted -> downloadDirect(request, sink, control);
-                    case ElevationResult.Denied denied -> new DownloadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None());
-                    case ElevationResult.NotApplicable notApplicable -> new DownloadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
+                    case ElevationResult.Granted _ -> downloadDirect(request, sink, control);
+                    case ElevationResult.Denied _ -> new DownloadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None());
+                    case ElevationResult.NotApplicable _ -> new DownloadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
                     case ElevationResult.Unavailable unavailable -> new DownloadResult.Failed(unavailable.cause());
                 };
-                case ElevationPlan.NotSupported notSupported -> new DownloadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
+                case ElevationPlan.NotSupported _ -> new DownloadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
             };
         };
     }
@@ -185,11 +185,11 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
     public PermissionResult applyPermissions(PermissionRequest request, ExecutionControl control) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(control, "control");
-        if (request.support() instanceof PermissionSupport.Unsupported unsupported) {
-            return new PermissionResult.Unsupported(unsupported.reason());
+        if (request.support() instanceof PermissionSupport.Unsupported(var reason)) {
+            return new PermissionResult.Unsupported(reason);
         }
-        if (checker.judgePolicy(request.target().id(), request.path(), request.pathPolicy()) instanceof PolicyVerdict.Refused refused) {
-            return new PermissionResult.Refused(refused.code(), refused.diagnostic());
+        if (checker.judgePolicy(request.target().id(), request.path(), request.pathPolicy()) instanceof PolicyVerdict.Refused(TransferErrorCode code, FileDiagnostic diagnostic)) {
+            return new PermissionResult.Refused(code, diagnostic);
         }
         HiddenLinkProbe.Verdict hidden = hiddenLinks(request.target(), request.path(), request.limits(), control);
         if (hidden instanceof HiddenLinkProbe.Linked) {
@@ -198,15 +198,15 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
         if (hidden instanceof HiddenLinkProbe.Unverified) {
             return new PermissionResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
         }
-        if (hidden instanceof HiddenLinkProbe.NotRun notRun) {
-            return new PermissionResult.NotDispatched(notRun.cause());
+        if (hidden instanceof HiddenLinkProbe.NotRun(TransferFailureCause cause)) {
+            return new PermissionResult.NotDispatched(cause);
         }
         return switch (request.access()) {
-            case FileAccess.Direct direct -> permissionsDirect(request, control);
+            case FileAccess.Direct _ -> permissionsDirect(request, control);
             case FileAccess.Elevated elevated -> switch (elevated.plan()) {
-                case ElevationPlan.SudoNonInteractive sudo -> permissionsOver(request, control, true);
-                case ElevationPlan.WindowsAdministratorCheck check -> new PermissionResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
-                case ElevationPlan.NotSupported notSupported -> new PermissionResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
+                case ElevationPlan.SudoNonInteractive _ -> permissionsOver(request, control, true);
+                case ElevationPlan.WindowsAdministratorCheck _, ElevationPlan.NotSupported _ ->
+                    new PermissionResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
             };
         };
     }
@@ -264,7 +264,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
         PathInspection inspection = checker.inspect(client, location);
         LeafState announced;
         switch (inspection) {
-            case PathInspection.Lost lost -> {
+            case PathInspection.Lost _ -> {
                 // Nothing was sent yet. A time limit or a cancel that fires during the look closes the channel and the look then fails: the cause stays what stopped the
                 // request and the live session is kept; only a loss that nobody caused is a lost connection.
                 if (watch.fired().isPresent()) {
@@ -276,7 +276,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
             case PathInspection.Refused refused -> {
                 return new PermissionResult.Refused(refused.code(), refused.diagnostic());
             }
-            case PathInspection.Absent absent -> {
+            case PathInspection.Absent _ -> {
                 return new PermissionResult.Refused(TransferErrorCode.FILE_NOT_FOUND, new FileDiagnostic.None());
             }
             case PathInspection.Present present -> announced = present.state();
@@ -297,13 +297,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
         try {
             client.setStat(location.file(), new SftpClient.Attributes().perms(request.mode().bits()));
         } catch (IOException e) {
-            return switch (classifier.verdict(e, SftpFailureClassifier.Site.TARGET_FILE)) {
-                case SftpFailureClassifier.Verdict.Refusal refusal -> new PermissionResult.Refused(refusal.code(), refusal.diagnostic());
-                case SftpFailureClassifier.Verdict.Lost lost -> {
-                    lease.discard();
-                    yield new PermissionResult.Unconfirmed(new UnconfirmedCause.TransportLost());
-                }
-            };
+            return setStatFailed(lease, e);
         }
         return readBackPermissions(client, lease, location, request.mode().bits());
     }
@@ -317,32 +311,14 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
         try {
             handle = client.open(location.file(), EnumSet.of(SftpClient.OpenMode.Read));
         } catch (IOException e) {
-            if (watch.fired().isPresent()) {
-                return new PermissionResult.NotDispatched(watch.fired().orElseThrow());
-            }
-            return switch (classifier.verdict(e, SftpFailureClassifier.Site.TARGET_FILE)) {
-                case SftpFailureClassifier.Verdict.Refusal refusal -> new PermissionResult.Refused(refusal.code(), refusal.diagnostic());
-                case SftpFailureClassifier.Verdict.Lost lost -> {
-                    lease.discard();
-                    yield new PermissionResult.NotDispatched(TransferFailureCause.TRANSPORT_LOST);
-                }
-            };
+            return openOrStatFailed(lease, watch, e);
         }
         try {
             SftpClient.Attributes opened;
             try {
                 opened = client.stat(handle);
             } catch (IOException e) {
-                if (watch.fired().isPresent()) {
-                    return new PermissionResult.NotDispatched(watch.fired().orElseThrow());
-                }
-                return switch (classifier.verdict(e, SftpFailureClassifier.Site.TARGET_FILE)) {
-                    case SftpFailureClassifier.Verdict.Refusal refusal -> new PermissionResult.Refused(refusal.code(), refusal.diagnostic());
-                    case SftpFailureClassifier.Verdict.Lost lost -> {
-                        lease.discard();
-                        yield new PermissionResult.NotDispatched(TransferFailureCause.TRANSPORT_LOST);
-                    }
-                };
+                return openOrStatFailed(lease, watch, e);
             }
             if (FileKind.of(opened) != FileKind.REGULAR) {
                 return new PermissionResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None());
@@ -357,13 +333,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
             try {
                 client.setStat(handle, new SftpClient.Attributes().perms(modeBits));
             } catch (IOException e) {
-                return switch (classifier.verdict(e, SftpFailureClassifier.Site.TARGET_FILE)) {
-                    case SftpFailureClassifier.Verdict.Refusal refusal -> new PermissionResult.Refused(refusal.code(), refusal.diagnostic());
-                    case SftpFailureClassifier.Verdict.Lost lost -> {
-                        lease.discard();
-                        yield new PermissionResult.Unconfirmed(new UnconfirmedCause.TransportLost());
-                    }
-                };
+                return setStatFailed(lease, e);
             }
             try {
                 int handleBits = client.stat(handle).getPermissions() & 0_777;
@@ -377,6 +347,29 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
             channels.closeQuietly(handle);
         }
         return readBackPermissions(client, lease, location, modeBits);
+    }
+
+    private PermissionResult openOrStatFailed(SessionLease lease, TransferWatch watch, IOException e) {
+        if (watch.fired().isPresent()) {
+            return new PermissionResult.NotDispatched(watch.fired().orElseThrow());
+        }
+        return switch (classifier.verdict(e, SftpFailureClassifier.Site.TARGET_FILE)) {
+            case SftpFailureClassifier.Verdict.Refusal refusal -> new PermissionResult.Refused(refusal.code(), refusal.diagnostic());
+            case SftpFailureClassifier.Verdict.Lost _ -> {
+                lease.discard();
+                yield new PermissionResult.NotDispatched(TransferFailureCause.TRANSPORT_LOST);
+            }
+        };
+    }
+
+    private PermissionResult setStatFailed(SessionLease lease, IOException e) {
+        return switch (classifier.verdict(e, SftpFailureClassifier.Site.TARGET_FILE)) {
+            case SftpFailureClassifier.Verdict.Refusal refusal -> new PermissionResult.Refused(refusal.code(), refusal.diagnostic());
+            case SftpFailureClassifier.Verdict.Lost _ -> {
+                lease.discard();
+                yield new PermissionResult.Unconfirmed(new UnconfirmedCause.TransportLost());
+            }
+        };
     }
 
     private PermissionResult readBackPermissions(SftpClient client, SessionLease lease, SftpLocation location, int modeBits) {
@@ -404,7 +397,7 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
                     ? new PermissionResult.Refused(refusal.code(), refusal.diagnostic())
                     : new PermissionResult.Unconfirmed(new UnconfirmedCause.TransportLost());
             }
-            case SftpFailureClassifier.Verdict.Lost lost -> {
+            case SftpFailureClassifier.Verdict.Lost _ -> {
                 LOG.warn("The mode of a file was set and the connection was lost before it was read back; the session is discarded", e);
                 lease.discard();
                 yield new PermissionResult.Unconfirmed(new UnconfirmedCause.TransportLost());
@@ -454,11 +447,11 @@ public class MinaRemoteFileTransfer implements RemoteFileTransfer {
                     lease.openAccepted();
                     yield new Attempt.Ready(opened.client());
                 }
-                case SudoSftpChannels.Opening.NoServer noServer -> {
+                case SudoSftpChannels.Opening.NoServer _ -> {
                     lease.openAccepted();
                     yield new Attempt.Refused(TransferErrorCode.INVALID_REQUEST);
                 }
-                case SudoSftpChannels.Opening.NotStarted notStarted -> {
+                case SudoSftpChannels.Opening.NotStarted _ -> {
                     lease.openAccepted();
                     yield new Attempt.Refused(TransferErrorCode.PERMISSION_DENIED);
                 }

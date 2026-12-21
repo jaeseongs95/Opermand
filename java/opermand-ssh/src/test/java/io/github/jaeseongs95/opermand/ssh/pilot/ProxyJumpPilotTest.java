@@ -31,6 +31,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.jspecify.annotations.NonNull;
 
 /**
  * Pilot P3-5 of migration notes: two MINA test servers, a jump host and a target behind it, each with its own
@@ -75,7 +76,7 @@ class ProxyJumpPilotTest {
         }
 
         @Override
-        public void write(byte[] buffer, int offset, int length) {
+        public void write(@NonNull byte[] buffer, int offset, int length) {
             for (int i = offset; i < offset + length; i++) {
                 write(buffer[i] & 0xff);
             }
@@ -166,7 +167,7 @@ class ProxyJumpPilotTest {
 
     @Test
     @DisplayName("P3-5 (a) HostConfigEntry chain: a wrong credential for the jump hop fails the connect with an IOException and the target is never contacted")
-    void aWrongJumpCredentialFailsTheChainBeforeTheTarget() throws Exception {
+    void aWrongJumpCredentialFailsTheChainBeforeTheTarget() {
         try (SshTestClient client = SshTestClient.startAcceptingAnyHostKey()) {
             credentialByPort(client, "not-the-jump-password");
             assertThatThrownBy(() -> connectThroughTheChain(client)).isInstanceOf(IOException.class);
@@ -252,6 +253,6 @@ class ProxyJumpPilotTest {
             assertThat(session.isOpen()).isTrue();
         }
         assertThat(asked).hasSize(1);
-        assertThat(asked.get(0).getPort()).isEqualTo(target.port());
+        assertThat(asked.getFirst().getPort()).isEqualTo(target.port());
     }
 }

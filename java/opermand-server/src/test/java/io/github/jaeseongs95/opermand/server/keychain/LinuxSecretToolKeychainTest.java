@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
@@ -121,7 +122,7 @@ class LinuxSecretToolKeychainTest {
 
     @Test
     @DisplayName("readBoundedOutput flags straddling chunk overflow and preserves non-truncated status on zero-byte reads at exact cap")
-    void readBoundedOutputHandlesStraddlingChunkAndZeroReadAtExactCap() throws Exception {
+    void readBoundedOutputHandlesStraddlingChunkAndZeroReadAtExactCap() throws IOException {
         InputStream straddling = new InputStream() {
             private int calls;
 
@@ -131,7 +132,7 @@ class LinuxSecretToolKeychainTest {
             }
 
             @Override
-            public int read(byte[] b, int off, int len) {
+            public int read(byte @NonNull [] b, int off, int len) {
                 calls++;
                 if (calls == 1) {
                     int n = Math.min(10, len);
@@ -158,7 +159,7 @@ class LinuxSecretToolKeychainTest {
             }
 
             @Override
-            public int read(byte[] b, int off, int len) {
+            public int read(byte @NonNull [] b, int off, int len) {
                 calls++;
                 if (calls <= 32) {
                     Arrays.fill(b, off, off + len, (byte) 'c');
@@ -204,7 +205,7 @@ class LinuxSecretToolKeychainTest {
 
     @Test
     @DisplayName("WipeableByteBuffer starts with 4 KiB capacity, zeroes prior arrays on resize, and zeroes active array on wipe")
-    void wipeableByteBufferZeroesOldBufferOnResizeAndActiveBufferOnWipe() {
+    void wipeableByteBufferZeroesOldBufferOnResizeAndActiveBufferOnWipe() throws java.io.IOException {
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> new LinuxSecretToolKeychain.WipeableByteBuffer(0))
             .isInstanceOf(IllegalArgumentException.class);
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> new LinuxSecretToolKeychain.WipeableByteBuffer(-1))
@@ -242,16 +243,23 @@ class LinuxSecretToolKeychainTest {
         smallBuf.wipe();
         assertThat(grownBacking).containsOnly((byte) 0);
         assertThat(smallBuf.size()).isZero();
+
+        LinuxSecretToolKeychain.WipeableByteBuffer invalidUtf8 = new LinuxSecretToolKeychain.WipeableByteBuffer(8);
+        invalidUtf8.write(new byte[] {(byte) 0xC3, (byte) 0x28}, 0, 2);
+        org.assertj.core.api.Assertions.assertThatThrownBy(invalidUtf8::toUtf8String)
+            .isInstanceOf(java.io.IOException.class)
+            .hasMessageContaining("valid UTF-8");
+        invalidUtf8.wipe();
     }
 
     public static final class EchoDbusMain {
-        public static void main(String[] args) {
+        static void main(String[] args) {
             System.out.println(System.getenv("DBUS_SESSION_BUS_ADDRESS"));
         }
     }
 
     public static final class LoudProcessMain {
-        public static void main(String[] args) {
+        static void main(String[] args) {
             String errChunk = "E".repeat(4096);
             for (int i = 0; i < 40; i++) {
                 System.err.println(errChunk);

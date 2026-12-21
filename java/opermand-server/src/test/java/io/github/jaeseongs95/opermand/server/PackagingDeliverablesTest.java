@@ -421,15 +421,15 @@ class PackagingDeliverablesTest {
     }
 
     private static Path findRepoRoot() {
-        Path current = Path.of("").toAbsolutePath().normalize();
+        Path start = Path.of("").toAbsolutePath().normalize();
+        Path current = start;
         while (current != null) {
             if (Files.isRegularFile(current.resolve("packaging/debian/control"))) {
                 return current;
             }
             current = current.getParent();
         }
-        throw new IllegalStateException("Could not locate repository root containing packaging/debian/control from "
-            + Path.of("").toAbsolutePath().normalize());
+        throw new IllegalStateException("Could not locate repository root containing packaging/debian/control from " + start);
     }
 
     private static String readRepoFile(String relativePath) throws IOException {

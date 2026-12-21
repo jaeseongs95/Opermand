@@ -41,7 +41,9 @@ class VaultSecretStoreTest {
         try (FileChannel ch = storages.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
             ByteBuffer buf = ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8));
             while (buf.hasRemaining()) {
-                ch.write(buf);
+                if (ch.write(buf) <= 0) {
+                    throw new IOException("Zero bytes written to " + file);
+                }
             }
         }
     }
@@ -80,13 +82,13 @@ class VaultSecretStoreTest {
         server.start();
         try {
             String url = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
-            VaultSecretStore vault = VaultSecretStore.forLoopbackHttpTest(url, "/kv/", "secret://file/vault-token", tokenStore);
-
-            assertThat(vault.provider()).isEqualTo("vault");
-            assertThat(vault.resolve(SecretReference.parse("secret://vault/ssh-key"))).isEqualTo(SecretValue.of("vault-ssh-secret"));
-            assertThat(receivedToken.get()).isEqualTo("hvs.test-token-123");
-            assertThat(vault.resolve(SecretReference.parse("secret://vault/named-key"))).isEqualTo(SecretValue.of("by-name-secret"));
-            assertThat(vault.resolve(SecretReference.parse("secret://vault/single-key"))).isEqualTo(SecretValue.of("single-entry-secret"));
+            try (VaultSecretStore vault = VaultSecretStore.forLoopbackHttpTest(url, "/kv/", "secret://file/vault-token", tokenStore)) {
+                assertThat(vault.provider()).isEqualTo("vault");
+                assertThat(vault.resolve(SecretReference.parse("secret://vault/ssh-key"))).isEqualTo(SecretValue.of("vault-ssh-secret"));
+                assertThat(receivedToken.get()).isEqualTo("hvs.test-token-123");
+                assertThat(vault.resolve(SecretReference.parse("secret://vault/named-key"))).isEqualTo(SecretValue.of("by-name-secret"));
+                assertThat(vault.resolve(SecretReference.parse("secret://vault/single-key"))).isEqualTo(SecretValue.of("single-entry-secret"));
+            }
         } finally {
             server.stop(0);
         }
@@ -146,114 +148,127 @@ class VaultSecretStoreTest {
         server.start();
         try {
             String url = "http://127.0.0.1:" + server.getAddress().getPort();
-            VaultSecretStore vault = VaultSecretStore.forLoopbackHttpTest(url, "", "secret://file/vault-token", tokenStore);
+            try (VaultSecretStore vault = VaultSecretStore.forLoopbackHttpTest(url, "", "secret://file/vault-token", tokenStore)) {
+                assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/denied-key")))
+                    .isInstanceOf(SecretResolutionException.class)
+                    .hasMessageContaining("HTTP 403")
+                    .hasMessageNotContaining(token)
+                    .hasMessageNotContaining("local-fallback");
 
-            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/denied-key")))
-                .isInstanceOf(SecretResolutionException.class)
-                .hasMessageContaining("HTTP 403")
-                .hasMessageNotContaining(token)
-                .hasMessageNotContaining("local-fallback");
+                assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/bad-json")))
+                    .isInstanceOf(SecretResolutionException.class)
+                    .hasMessageContaining("valid JSON");
 
-            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/bad-json")))
-                .isInstanceOf(SecretResolutionException.class)
-                .hasMessageContaining("valid JSON");
+                assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/empty-data")))
+                    .isInstanceOf(SecretResolutionException.class)
+                    .hasMessageContaining("no secret data");
 
-            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/empty-data")))
-                .isInstanceOf(SecretResolutionException.class)
-                .hasMessageContaining("no secret data");
+                assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/empty-body")))
+                    .isInstanceOf(SecretResolutionException.class)
+                    .hasMessageContaining("empty response body");
 
-            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/empty-body")))
-                .isInstanceOf(SecretResolutionException.class)
-                .hasMessageContaining("empty response body");
+                assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/array-json")))
+                    .isInstanceOf(SecretResolutionException.class)
+                    .hasMessageContaining("not a JSON object");
 
-            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/array-json")))
-                .isInstanceOf(SecretResolutionException.class)
-                .hasMessageContaining("not a JSON object");
+                assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/no-data-field")))
+                    .isInstanceOf(SecretResolutionException.class)
+                    .hasMessageContaining("no secret data");
 
-            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/no-data-field")))
-                .isInstanceOf(SecretResolutionException.class)
-                .hasMessageContaining("no secret data");
+                assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/ambiguous")))
+                    .isInstanceOf(SecretResolutionException.class)
+                    .hasMessageContaining("non-empty secret value");
 
-            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/ambiguous")))
-                .isInstanceOf(SecretResolutionException.class)
-                .hasMessageContaining("non-empty secret value");
-
-            assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://file/wrong")))
-                .isInstanceOf(SecretResolutionException.class)
-                .hasMessageContaining("Expected provider 'vault'");
+                assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://file/wrong")))
+                    .isInstanceOf(SecretResolutionException.class)
+                    .hasMessageContaining("Expected provider 'vault'");
+            }
         } finally {
             server.stop(0);
         }
 
         // Unreachable endpoint (transport failure)
-        VaultSecretStore unreachable = VaultSecretStore.forLoopbackHttpTest("http://127.0.0.1:1", "secret", "secret://file/vault-token", tokenStore);
-        assertThatThrownBy(() -> unreachable.resolve(SecretReference.parse("secret://vault/a")))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("Vault request failed")
-            .hasMessageNotContaining(token);
+        try (VaultSecretStore unreachable = VaultSecretStore.forLoopbackHttpTest("http://127.0.0.1:1", "secret", "secret://file/vault-token", tokenStore)) {
+            assertThatThrownBy(() -> unreachable.resolve(SecretReference.parse("secret://vault/a")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("Vault request failed")
+                .hasMessageNotContaining(token);
+        }
 
         // public constructors reject plaintext http:// URLs (remote or loopback) and traversal mount paths before reading token
-        VaultSecretStore httpRemote = new VaultSecretStore("http://vault.internal:8200", "secret", "secret://file/vault-token", tokenStore);
-        assertThatThrownBy(() -> httpRemote.resolve(SecretReference.parse("secret://vault/a")))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("https://")
-            .hasMessageNotContaining(token);
+        try (VaultSecretStore httpRemote = new VaultSecretStore("http://vault.internal:8200", "secret", "secret://file/vault-token", tokenStore)) {
+            assertThatThrownBy(() -> httpRemote.resolve(SecretReference.parse("secret://vault/a")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("https://")
+                .hasMessageNotContaining(token);
+        }
 
-        VaultSecretStore httpLoopback = new VaultSecretStore("http://127.0.0.1:8200", "secret", "secret://file/vault-token", tokenStore);
-        assertThatThrownBy(() -> httpLoopback.resolve(SecretReference.parse("secret://vault/a")))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("https://")
-            .hasMessageNotContaining(token);
+        try (VaultSecretStore httpLoopback = new VaultSecretStore("http://127.0.0.1:8200", "secret", "secret://file/vault-token", tokenStore)) {
+            assertThatThrownBy(() -> httpLoopback.resolve(SecretReference.parse("secret://vault/a")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("https://")
+                .hasMessageNotContaining(token);
+        }
 
-        VaultSecretStore badMount = new VaultSecretStore("https://vault.example", "../sys", "secret://file/vault-token", tokenStore);
-        assertThatThrownBy(() -> badMount.resolve(SecretReference.parse("secret://vault/a")))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("BRIDGE_VAULT_MOUNT")
-            .hasMessageNotContaining(token);
+        try (VaultSecretStore badMount = new VaultSecretStore("https://vault.example", "../sys", "secret://file/vault-token", tokenStore)) {
+            assertThatThrownBy(() -> badMount.resolve(SecretReference.parse("secret://vault/a")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("BRIDGE_VAULT_MOUNT")
+                .hasMessageNotContaining(token);
+        }
 
         // Configuration error paths
-        VaultSecretStore noUrl = new VaultSecretStore("", "secret", "secret://file/vault-token", tokenStore);
-        assertThatThrownBy(() -> noUrl.resolve(SecretReference.parse("secret://vault/a")))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("BRIDGE_VAULT_URL");
+        try (VaultSecretStore noUrl = new VaultSecretStore("", "secret", "secret://file/vault-token", tokenStore)) {
+            assertThatThrownBy(() -> noUrl.resolve(SecretReference.parse("secret://vault/a")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("BRIDGE_VAULT_URL");
+        }
 
-        VaultSecretStore noTokenRef = new VaultSecretStore("https://127.0.0.1:1", "secret", "", tokenStore);
-        assertThatThrownBy(() -> noTokenRef.resolve(SecretReference.parse("secret://vault/a")))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("BRIDGE_VAULT_TOKEN_REF");
+        try (VaultSecretStore noTokenRef = new VaultSecretStore("https://127.0.0.1:1", "secret", "", tokenStore)) {
+            assertThatThrownBy(() -> noTokenRef.resolve(SecretReference.parse("secret://vault/a")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("BRIDGE_VAULT_TOKEN_REF");
+        }
 
-        VaultSecretStore nonFileToken = new VaultSecretStore("https://127.0.0.1:1", "secret", "secret://vault/other", tokenStore);
-        assertThatThrownBy(() -> nonFileToken.resolve(SecretReference.parse("secret://vault/a")))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("'file' provider");
+        try (VaultSecretStore nonFileToken = new VaultSecretStore("https://127.0.0.1:1", "secret", "secret://vault/other", tokenStore)) {
+            assertThatThrownBy(() -> nonFileToken.resolve(SecretReference.parse("secret://vault/a")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("'file' provider");
+        }
 
-        VaultSecretStore invalidTokenRef = new VaultSecretStore("https://127.0.0.1:1", "secret", "not-a-ref", tokenStore);
-        assertThatThrownBy(() -> invalidTokenRef.resolve(SecretReference.parse("secret://vault/a")))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("valid secret reference");
+        try (VaultSecretStore invalidTokenRef = new VaultSecretStore("https://127.0.0.1:1", "secret", "not-a-ref", tokenStore)) {
+            assertThatThrownBy(() -> invalidTokenRef.resolve(SecretReference.parse("secret://vault/a")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("valid secret reference");
+        }
 
-        VaultSecretStore badUri = new VaultSecretStore("https://exa mple.com", "secret", "secret://file/vault-token", tokenStore);
-        assertThatThrownBy(() -> badUri.resolve(SecretReference.parse("secret://vault/a")))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("https://");
+        try (VaultSecretStore badUri = new VaultSecretStore("https://exa mple.com", "secret", "secret://file/vault-token", tokenStore)) {
+            assertThatThrownBy(() -> badUri.resolve(SecretReference.parse("secret://vault/a")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("https://");
+        }
 
-        VaultSecretStore queryUrl = new VaultSecretStore("https://vault.example?q=1", "secret", "secret://file/vault-token", tokenStore);
-        assertThatThrownBy(() -> queryUrl.resolve(SecretReference.parse("secret://vault/a")))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("https://");
+        try (VaultSecretStore queryUrl = new VaultSecretStore("https://vault.example?q=1", "secret", "secret://file/vault-token", tokenStore)) {
+            assertThatThrownBy(() -> queryUrl.resolve(SecretReference.parse("secret://vault/a")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("https://");
+        }
 
-        VaultSecretStore ipv6Loopback = VaultSecretStore.forLoopbackHttpTest("http://[::1]:1", "secret", "secret://file/vault-token", tokenStore);
-        assertThatThrownBy(() -> ipv6Loopback.resolve(SecretReference.parse("secret://vault/a")))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("Vault request failed");
+        try (VaultSecretStore ipv6Loopback = VaultSecretStore.forLoopbackHttpTest("http://[::1]:1", "secret", "secret://file/vault-token", tokenStore)) {
+            assertThatThrownBy(() -> ipv6Loopback.resolve(SecretReference.parse("secret://vault/a")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("Vault request failed");
+        }
 
-        VaultSecretStore localhostLoopback = VaultSecretStore.forLoopbackHttpTest("http://localhost:1", "secret", "secret://file/vault-token", tokenStore);
-        assertThatThrownBy(() -> localhostLoopback.resolve(SecretReference.parse("secret://vault/a")))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("Vault request failed");
+        try (VaultSecretStore localhostLoopback = VaultSecretStore.forLoopbackHttpTest("http://localhost:1", "secret", "secret://file/vault-token", tokenStore)) {
+            assertThatThrownBy(() -> localhostLoopback.resolve(SecretReference.parse("secret://vault/a")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("Vault request failed");
+        }
 
-        VaultSecretStore missingInnerData = VaultSecretStore.forLoopbackHttpTest("https://[::1]:1", "secret", "secret://file/vault-token", tokenStore);
-        assertThat(missingInnerData.provider()).isEqualTo("vault");
+        try (VaultSecretStore missingInnerData = VaultSecretStore.forLoopbackHttpTest("https://[::1]:1", "secret", "secret://file/vault-token", tokenStore)) {
+            assertThat(missingInnerData.provider()).isEqualTo("vault");
+        }
 
         HttpServer nestedServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         nestedServer.createContext("/v1/secret/data/no-inner", exchange -> {
@@ -263,9 +278,8 @@ class VaultSecretStoreTest {
             exchange.close();
         });
         nestedServer.start();
-        try {
-            VaultSecretStore nestedVault = VaultSecretStore.forLoopbackHttpTest(
-                "http://127.0.0.1:" + nestedServer.getAddress().getPort(), null, "secret://file/vault-token", tokenStore);
+        try (VaultSecretStore nestedVault = VaultSecretStore.forLoopbackHttpTest(
+            "http://127.0.0.1:" + nestedServer.getAddress().getPort(), null, "secret://file/vault-token", tokenStore)) {
             assertThatThrownBy(() -> nestedVault.resolve(SecretReference.parse("secret://vault/no-inner")))
                 .isInstanceOf(SecretResolutionException.class)
                 .hasMessageContaining("no secret data");
@@ -317,6 +331,12 @@ class VaultSecretStoreTest {
             exchange.getResponseBody().write(body);
             exchange.close();
         });
+        securityServer.createContext("/v1/secret/data/bad-utf8", exchange -> {
+            byte[] body = new byte[] {'{', '"', 'x', '"', ':', '"', (byte) 0xC3, (byte) 0x28, '"', '}'};
+            exchange.sendResponseHeaders(200, body.length);
+            exchange.getResponseBody().write(body);
+            exchange.close();
+        });
         securityServer.start();
         try (VaultSecretStore secVault = VaultSecretStore.forLoopbackHttpTest(
             "http://127.0.0.1:" + securityServer.getAddress().getPort(), "secret", "secret://file/vault-token", tokenStore)) {
@@ -341,6 +361,9 @@ class VaultSecretStoreTest {
             assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/duplicate-key")))
                 .isInstanceOf(SecretResolutionException.class)
                 .hasMessageContaining("valid JSON");
+            assertThatThrownBy(() -> secVault.resolve(SecretReference.parse("secret://vault/bad-utf8")))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("valid UTF-8");
         } finally {
             securityServer.stop(0);
         }

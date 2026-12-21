@@ -270,7 +270,7 @@ class StartupFailureGuardTest {
 
     @Test
     @DisplayName("returns exit code 78 instead of throwing when rollback atomicCopy succeeds but marker update throws UncheckedIOException")
-    void handleStartupFailureReturnsConfigErrorWhenMarkerUpdateThrowsUncheckedIo(@TempDir Path dir) throws Exception {
+    void handleStartupFailureReturnsConfigErrorWhenMarkerUpdateThrowsUncheckedIo(@TempDir Path dir) throws IOException {
         Path dataDir = Files.createDirectories(dir.resolve("data"));
         Path target = Files.writeString(dir.resolve("opermand.env"), "BROKEN=true\n", StandardCharsets.UTF_8);
         Path backup = Files.writeString(dir.resolve("opermand.env.bak"), "GOOD=true\n", StandardCharsets.UTF_8);
@@ -293,6 +293,25 @@ class StartupFailureGuardTest {
         try (Stream<Path> entries = Files.list(dataDir)) {
             assertThat(entries.map(p -> p.getFileName().toString()).toList())
                 .noneMatch(name -> name.contains(".tmp-"));
+        }
+    }
+
+    @Test
+    @DisplayName("rejects malformed UTF-8 pending markers and paths containing CR or LF")
+    void rejectsMalformedUtf8MarkerAndLineBreakPaths(@TempDir Path dir) throws Exception {
+        Path dataDir = Files.createDirectories(dir.resolve("utf8-data"));
+        StartupFailureGuard guard = new StartupFailureGuard(dataDir);
+        Files.write(guard.markerPath(), new byte[] {'t', 'a', 'r', 'g', 'e', 't', '=', (byte) 0xC3, (byte) 0x28, '\n'});
+        assertThat(guard.pendingBackupPath()).isEmpty();
+        assertThat(guard.handleStartupFailure(new IllegalStateException("bad config")))
+            .isEqualTo(ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS);
+
+        if (java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            Path nlTarget = dir.resolve("env\ninjected");
+            Path okBackup = Files.writeString(dir.resolve("ok.bak"), "GOOD=true\n", StandardCharsets.UTF_8);
+            assertThatThrownBy(() -> guard.writePending(nlTarget, okBackup))
+                .isInstanceOf(UncheckedIOException.class)
+                .hasMessageContaining("line breaks");
         }
     }
 }

@@ -133,8 +133,8 @@ class TransferServicesTest {
         assertThat(outcome.evidence()).isInstanceOfSatisfying(CompletionEvidence.FilePublished.class, evidence -> assertThat(evidence.sha256()).isEqualTo(DIGEST.digest(bytes)));
         assertThat(remote.uploads).hasSize(1);
         assertThat(remote.uploaded).isEqualTo(bytes);
-        assertThat(remote.uploads.get(0).target().access()).isEqualTo(AccessMode.READ_WRITE);
-        assertThat(remote.uploads.get(0).target().profile()).isEqualTo(FakeTargets.LINUX_WRITE);
+        assertThat(remote.uploads.getFirst().target().access()).isEqualTo(AccessMode.READ_WRITE);
+        assertThat(remote.uploads.getFirst().target().profile()).isEqualTo(FakeTargets.LINUX_WRITE);
         assertThat(remote.permissions).as("a request without a mode sets none").isEmpty();
     }
 
@@ -201,7 +201,7 @@ class TransferServicesTest {
         ExecutionOutcome applied = uploads.upload(uploadJob(readyUpload(bytes), bytes, new FilePermission.Explicit(new FileMode(0640)), Elevation.NONE, targets.linux()), CONTROL);
         assertThat(applied.verdict()).isEqualTo(OperationState.COMPLETED);
         assertThat(remote.permissions).hasSize(1);
-        assertThat(remote.permissions.get(0).mode()).isEqualTo(new FileMode(0640));
+        assertThat(remote.permissions.getFirst().mode()).isEqualTo(new FileMode(0640));
 
         for (PermissionResult deterministicFailure : new PermissionResult[] {
             new PermissionResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.SftpStatus(3)),
@@ -250,7 +250,7 @@ class TransferServicesTest {
         byte[] bytes = bytes(100, 6);
 
         uploads.upload(uploadJob(ready(uploadSpec(bytes, Elevation.SUDO), bytes), bytes, new FilePermission.PlatformDefault(), Elevation.SUDO, targets.linux()), CONTROL);
-        assertThat(remote.uploads.get(0).access()).isInstanceOf(FileAccess.Elevated.class);
+        assertThat(remote.uploads.getFirst().access()).isInstanceOf(FileAccess.Elevated.class);
 
         UploadJob windows = windowsJob(bytes, new FilePermission.PlatformDefault(), Elevation.SUDO);
         assertThatThrownBy(() -> uploads.upload(windows, CONTROL)).isInstanceOfSatisfying(RequestRefusedException.class,
@@ -275,18 +275,14 @@ class TransferServicesTest {
         assertThat(artifact.spec().sizeBytes()).isEqualTo(850);
         assertThat(artifact.content()).isEqualTo(new ContentDigest.Sealed(DIGEST.digest(remote.served)));
         assertThat(registry.budget().chargedBytes()).as("the charge fell from the reservation to the real size").isEqualTo(850);
-        assertThat(remote.downloads.get(0).target().access()).isEqualTo(AccessMode.READ_ONLY);
+        assertThat(remote.downloads.getFirst().target().access()).isEqualTo(AccessMode.READ_ONLY);
         assertThat(payloads.length(artifact.id())).isEqualTo(850);
     }
 
     @Test
     @DisplayName("S3-SF-08 / S3-SF-09 / every failure of a download is NOT_DISPATCHED, needs no reconciliation and is FAILED, and gives the reserved bytes back; a refusal, a too large file and a lost connection alike")
     void aFailedDownloadLeavesNothingToReconcile() {
-        Map<String, io.github.jaeseongs95.opermand.app.remote.DownloadResult> answers = new LinkedHashMap<>();
-        answers.put("permission denied", new io.github.jaeseongs95.opermand.app.remote.DownloadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.SftpStatus(3)));
-        answers.put("file not found", new io.github.jaeseongs95.opermand.app.remote.DownloadResult.Refused(TransferErrorCode.FILE_NOT_FOUND, new FileDiagnostic.None()));
-        answers.put("too large", new io.github.jaeseongs95.opermand.app.remote.DownloadResult.TooLarge(20_000, 10_000));
-        answers.put("connection lost during the read", new io.github.jaeseongs95.opermand.app.remote.DownloadResult.Failed(TransferFailureCause.TRANSPORT_LOST));
+        Map<String, io.github.jaeseongs95.opermand.app.remote.DownloadResult> answers = downloadFailureAnswers();
 
         for (Map.Entry<String, io.github.jaeseongs95.opermand.app.remote.DownloadResult> entry : answers.entrySet()) {
             remote.downloadAnswer = entry.getValue();
@@ -332,7 +328,7 @@ class TransferServicesTest {
         ExecutionOutcome outcome = execution.outcome();
         assertThat(execution).isInstanceOf(DownloadExecution.NotStored.class);
         assertThat(outcome.failure()).isEqualTo(new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.ARTIFACT_QUOTA, RemoteOutcome.NOT_STARTED));
-        assertThat(outcome.texts().get(0)).contains("requestedBytes=6000", "liveBytes=95000", "budgetBytes=100000");
+        assertThat(outcome.texts().getFirst()).contains("requestedBytes=6000", "liveBytes=95000", "budgetBytes=100000");
         assertThat(outcome.verdict()).isEqualTo(OperationState.FAILED);
         assertThat(ExecutionErrorCode.ARTIFACT_QUOTA.retryableByDefault()).as("the budget is released by other transfers and the reaper").isTrue();
         assertThat(ExecutionErrorCode.ARTIFACT_STORAGE_FULL.retryableByDefault()).as("the owner has to free the disk").isFalse();
@@ -349,7 +345,7 @@ class TransferServicesTest {
         DownloadExecution execution = downloads.download(downloadJob(), CONTROL);
 
         assertThat(execution).isInstanceOf(DownloadExecution.NotStored.class);
-        assertThat(execution.outcome().texts().get(0)).startsWith("FILE_CHANGED");
+        assertThat(execution.outcome().texts().getFirst()).startsWith("FILE_CHANGED");
         assertThat(execution.outcome().verdict()).isEqualTo(OperationState.FAILED);
         assertThat(registry.holding()).isEmpty();
         assertThat(registry.budget().chargedBytes()).isZero();
@@ -433,5 +429,14 @@ class TransferServicesTest {
         ResolvedTarget linux = targets.linux();
         return new DownloadJob(linux, linux.revision(), new DownloadInput(new PosixRemotePath("/var/log/result.bin"), Elevation.NONE,
             new FileBinding.Bound(new FileTargetBinding(FakeTargets.LINUX_ID, linux.revision())), new Utf8Text("caller"), new Utf8Text("display")));
+    }
+
+    private static Map<String, io.github.jaeseongs95.opermand.app.remote.DownloadResult> downloadFailureAnswers() {
+        Map<String, io.github.jaeseongs95.opermand.app.remote.DownloadResult> answers = new LinkedHashMap<>();
+        answers.put("permission denied", new io.github.jaeseongs95.opermand.app.remote.DownloadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.SftpStatus(3)));
+        answers.put("file not found", new io.github.jaeseongs95.opermand.app.remote.DownloadResult.Refused(TransferErrorCode.FILE_NOT_FOUND, new FileDiagnostic.None()));
+        answers.put("too large", new io.github.jaeseongs95.opermand.app.remote.DownloadResult.TooLarge(20_000, 10_000));
+        answers.put("connection lost during the read", new io.github.jaeseongs95.opermand.app.remote.DownloadResult.Failed(TransferFailureCause.TRANSPORT_LOST));
+        return answers;
     }
 }

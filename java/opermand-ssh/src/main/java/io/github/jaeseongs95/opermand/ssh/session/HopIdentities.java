@@ -154,8 +154,7 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
         return switch (credential) {
             case SshCredential.Password pw -> pw;
             case SshCredential.KeyAndPassword both -> both.password();
-            case SshCredential.PrivateKey _ -> null;
-            case SshCredential.Agent _ -> null;
+            case SshCredential.PrivateKey _, SshCredential.Agent _ -> null;
         };
     }
 
@@ -163,8 +162,7 @@ final class HopIdentities implements PasswordIdentityProvider, KeyIdentityProvid
         return switch (credential) {
             case SshCredential.PrivateKey key -> key;
             case SshCredential.KeyAndPassword both -> both.privateKey();
-            case SshCredential.Password _ -> null;
-            case SshCredential.Agent _ -> null;
+            case SshCredential.Password _, SshCredential.Agent _ -> null;
         };
     }
 }

@@ -47,8 +47,8 @@ class OpenSshForwardTest {
 
     private final OpenSshTarget target = OpenSshTarget.fromSystemProperties();
 
-    private static ExecutionLimits limits(long graceMillis) {
-        return new ExecutionLimits(Duration.ofSeconds(60), Duration.ofMillis(graceMillis), DataSize.ofMegabytes(1));
+    private static ExecutionLimits limits() {
+        return new ExecutionLimits(Duration.ofSeconds(60), Duration.ofMillis(10_000), DataSize.ofMegabytes(1));
     }
 
     private static ExecutionControl control() {
@@ -70,19 +70,25 @@ class OpenSshForwardTest {
     @DisplayName("a real sshd carries a forward to a target on its own loopback, and the release confirms the channel, the listener and the target connection closed")
     void aForwardCarriesBytesAndIsReleased() throws Exception {
         try (EchoTarget echo = EchoTarget.start(); RealAdapter real = RealAdapter.start(target, root)) {
-            ForwardHandle handle = opened(real.forwarder().open(new ForwardRequest(real.remote(), "127.0.0.1", echo.port(), limits(10_000)), control()));
-            int port = handle.localPort();
+            int port;
+            try (ForwardHandle handle = opened(real.forwarder().open(new ForwardRequest(real.remote(), "127.0.0.1", echo.port(), limits()), control()))) {
+                port = handle.localPort();
 
-            try (Socket client = connectTo(port)) {
-                client.getOutputStream().write(BYTES);
-                client.getOutputStream().flush();
-                assertThat(client.getInputStream().readNBytes(BYTES.length)).as("the echo came back through the real channel").isEqualTo(BYTES);
+                try (Socket client = connectTo(port)) {
+                    client.getOutputStream().write(BYTES);
+                    client.getOutputStream().flush();
+                    assertThat(client.getInputStream().readNBytes(BYTES.length)).as("the echo came back through the real channel").isEqualTo(BYTES);
+                }
+
+                assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
+                echo.endedConnections().await(1, WAIT);
+                assertThatThrownBy(() -> {
+                    try (Socket probe = connectTo(port)) {
+                        assertThat(probe.isConnected()).as("released listener must refuse connection").isFalse();
+                    }
+                }).as("no listener").isInstanceOf(ConnectException.class);
+                assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
             }
-
-            assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
-            echo.endedConnections().await(1, WAIT);
-            assertThatThrownBy(() -> connectTo(port)).as("no listener").isInstanceOf(ConnectException.class);
-            assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);
         }
     }
 
@@ -90,25 +96,29 @@ class OpenSshForwardTest {
     @DisplayName("a real sshd closes the target connection of a forward that nobody used, and a target that refuses is Refused(CHANNEL_OPEN_FAILED) with the session kept")
     void aForwardNobodyUsedAndATargetThatRefuses() throws Exception {
         try (EchoTarget echo = EchoTarget.start(); RealAdapter real = RealAdapter.start(target, root)) {
-            ForwardHandle idle = opened(real.forwarder().open(new ForwardRequest(real.remote(), "127.0.0.1", echo.port(), limits(10_000)), control()));
-            echo.acceptedConnections().await(1, WAIT);
+            try (ForwardHandle idle = opened(real.forwarder().open(new ForwardRequest(real.remote(), "127.0.0.1", echo.port(), limits()), control()))) {
+                echo.acceptedConnections().await(1, WAIT);
 
-            assertThat(idle.release()).isEqualTo(CleanupState.COMPLETE);
-            echo.endedConnections().await(1, WAIT);
+                assertThat(idle.release()).isEqualTo(CleanupState.COMPLETE);
+                echo.endedConnections().await(1, WAIT);
+            }
 
-            ForwardOpenResult refused = real.forwarder().open(new ForwardRequest(real.remote(), "127.0.0.1", EchoTarget.refusedPort(), limits(10_000)), control());
+            ForwardOpenResult refused = real.forwarder().open(new ForwardRequest(real.remote(), "127.0.0.1", EchoTarget.refusedPort(), limits()), control());
             if (target.platform() == OpenSshTarget.Platform.LINUX) {
                 assertThat(refused).as("sshd of Linux answers a refused target at the open").isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
-            } else if (refused instanceof ForwardOpenResult.Opened late) {
+            } else if (refused instanceof ForwardOpenResult.Opened(ForwardHandle lateHandle)) {
                 // Observed on the Windows runner (runs 44904063661 and 44904514533): OpenSSH for Windows confirms the channel although its connection to the target failed, and
                 // then neither sends data nor closes the channel (a read of 60 s saw nothing). So the refusal is not visible at the open on this server, and the owner cannot
                 // tell the forward from a working one that is silent. What the adapter owes is that the release still closes it and says so.
-                assertThat(late.handle().release()).as("the channel that the Windows server left open is closed and confirmed").isEqualTo(CleanupState.COMPLETE);
+                try (lateHandle) {
+                    assertThat(lateHandle.release()).as("the channel that the Windows server left open is closed and confirmed").isEqualTo(CleanupState.COMPLETE);
+                }
             } else {
                 assertThat(refused).isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED));
             }
-            ForwardHandle next = opened(real.forwarder().open(new ForwardRequest(real.remote(), "127.0.0.1", echo.port(), limits(10_000)), control()));
-            assertThat(next.release()).as("the session that carried the refused forward still carries the next").isEqualTo(CleanupState.COMPLETE);
+            try (ForwardHandle next = opened(real.forwarder().open(new ForwardRequest(real.remote(), "127.0.0.1", echo.port(), limits()), control()))) {
+                assertThat(next.release()).as("the session that carried the refused forward still carries the next").isEqualTo(CleanupState.COMPLETE);
+            }
         }
     }
 }

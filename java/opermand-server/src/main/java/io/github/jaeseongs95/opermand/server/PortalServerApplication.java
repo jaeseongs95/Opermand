@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.server;
 
 import java.io.UncheckedIOException;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -41,6 +42,7 @@ public final class PortalServerApplication {
     private static final Logger LOG = LoggerFactory.getLogger(PortalServerApplication.class);
     static final String WINDOWS_SERVICE_FLAG = "--opermand.windows-service=true";
     public static final long SHUTDOWN_PHASE_SECONDS = 30L;
+    public static final long PARENT_SHUTDOWN_SECONDS = 10L;
 
     private static final String MCP_EXCLUDES = String.join(",",
         "org.springframework.boot.security.oauth2.client.autoconfigure.OAuth2ClientAutoConfiguration",
@@ -132,11 +134,26 @@ public final class PortalServerApplication {
             return null;
         }
         String trimmed = rawDataDir.trim();
-        if (PrivateFileVault.isUncOrDevicePath(trimmed)) {
-            LOG.warn("Ignoring unsafe UNC or device BRIDGE_DATA_DIR while resolving startup failure dataDir");
+        if (trimmed.isEmpty() || hasInvalidDataDirChars(trimmed) || PrivateFileVault.isUncOrDevicePath(trimmed)) {
+            LOG.warn("Ignoring blank or unsafe BRIDGE_DATA_DIR while resolving startup failure dataDir");
             return null;
         }
-        return Path.of(trimmed);
+        try {
+            return Path.of(trimmed);
+        } catch (InvalidPathException ex) {
+            LOG.warn("Ignoring invalid BRIDGE_DATA_DIR while resolving startup failure dataDir ({})", ex.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private static boolean hasInvalidDataDirChars(String path) {
+        for (int i = 0; i < path.length(); i++) {
+            char c = path.charAt(i);
+            if (c < 0x20 || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') {
+                return true;
+            }
+        }
+        return false;
     }
 
     static boolean hasWindowsServiceFlag(String[] args) {
@@ -333,7 +350,7 @@ public final class PortalServerApplication {
         closeQuietly(parent, primaryFailure);
     }
 
-    /** Handle to a running two-port Opermand instance; closing closes the parent and both children. */
+    /** Handle to a running two-port Opermand instance; closing shuts down the parent and both children. */
     public record RunningPortal(
         ConfigurableApplicationContext parent,
         ConfigurableApplicationContext mcp,

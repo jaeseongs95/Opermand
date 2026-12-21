@@ -68,11 +68,11 @@ public final class CollectingSink implements OutputSink {
 
     /** The standard output the sink took, decoded as UTF-8 in one piece (so a character cut between frames is whole). */
     public synchronized String stdout() {
-        return new String(stdout.toByteArray(), StandardCharsets.UTF_8);
+        return stdout.toString(StandardCharsets.UTF_8);
     }
 
     /** The standard error the sink took, decoded as UTF-8 in one piece. */
     public synchronized String stderr() {
-        return new String(stderr.toByteArray(), StandardCharsets.UTF_8);
+        return stderr.toString(StandardCharsets.UTF_8);
     }
 }

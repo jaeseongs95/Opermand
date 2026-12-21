@@ -11,14 +11,14 @@ def apply(source, output):
     source, output = pathlib.Path(source), pathlib.Path(output)
     overlay = pathlib.Path(__file__).parent
     changed = {}
-    def edit(name, old, new):
-        before, current = changed.get(name, (None, None))
-        if before is None:
-            before = (source / name).read_text(encoding='utf-8')
-            current = before
-        if current.count(old) != 1:
-            raise RuntimeError('pinned source anchor mismatch: ' + name)
-        changed[name] = (before, current.replace(old, new, 1))
+    def edit(target_name, old, new):
+        prev_text, cur_text = changed.get(target_name, (None, None))
+        if prev_text is None:
+            prev_text = (source / target_name).read_text(encoding='utf-8')
+            cur_text = prev_text
+        if cur_text.count(old) != 1:
+            raise RuntimeError('pinned source anchor mismatch: ' + target_name)
+        changed[target_name] = (prev_text, cur_text.replace(old, new, 1))
     for name in ('agni.h', 'agni.c', 'xf_agni.h', 'xf_agni.c'):
         changed['client/X11/' + name] = ('', (overlay / name).read_text(encoding='utf-8'))
     edit('client/X11/CMakeLists.txt', '    xf_client.c\n', '    agni.c\n    agni.h\n    xf_agni.c\n    xf_agni.h\n    xf_client.c\n')

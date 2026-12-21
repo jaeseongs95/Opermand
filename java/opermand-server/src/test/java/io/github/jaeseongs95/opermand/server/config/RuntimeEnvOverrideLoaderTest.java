@@ -51,7 +51,9 @@ class RuntimeEnvOverrideLoaderTest {
             byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
             java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(bytes);
             while (buf.hasRemaining()) {
-                channel.write(buf);
+                if (channel.write(buf) <= 0) {
+                    throw new IOException("File channel write made no progress");
+                }
             }
         }
         return file;
@@ -319,6 +321,36 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(bound.admin().session().idle().seconds()).isEqualTo(1800L);
         assertThat(bound.oauth().access().token().ttl().seconds()).isEqualTo(900L);
         assertThat(bound.oauth().enabled()).isFalse();
+    }
+
+    @Test
+    @DisplayName("RuntimeEnvOverrideLoader rejects malformed UTF-8 and drops values containing control characters")
+    void rejectsMalformedUtf8AndIgnoresControlChars(@TempDir Path dataDir) throws Exception {
+        Path badUtf8 = dataDir.resolve("bad-utf8-override.env");
+        try (var channel = privateStorages().open(
+            badUtf8,
+            Set.of(java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)
+        )) {
+            byte[] badBytes = new byte[] {'B', 'R', 'I', 'D', 'G', 'E', '_', 'D', 'I', 'S', 'P', 'L', 'A', 'Y', '_', 'N', 'A', 'M', 'E', '=', (byte) 0xC3, (byte) 0x28, '\n'};
+            java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(badBytes);
+            while (buf.hasRemaining()) {
+                if (channel.write(buf) <= 0) {
+                    throw new IOException("File channel write made no progress");
+                }
+            }
+        }
+        RuntimeEnvOverrideLoader loader = new RuntimeEnvOverrideLoader(privateStorages());
+        StandardEnvironment env = new StandardEnvironment();
+        assertThatThrownBy(() -> loader.loadInto(env, badUtf8))
+            .isInstanceOf(java.io.UncheckedIOException.class)
+            .hasCauseInstanceOf(java.nio.charset.CharacterCodingException.class);
+
+        writeOwnerOnlyOverride(dataDir, "BRIDGE_DISPLAY_NAME=\"bad\u0007name\"\nBRIDGE_UI_ENABLED=true\n");
+        StandardEnvironment ctrlEnv = new StandardEnvironment();
+        ctrlEnv.getPropertySources().addFirst(new MapPropertySource("test", Map.of("BRIDGE_DATA_DIR", dataDir.toString())));
+        loader.postProcessEnvironment(ctrlEnv, new SpringApplication());
+        assertThat(ctrlEnv.getProperty("BRIDGE_DISPLAY_NAME")).isNull();
+        assertThat(ctrlEnv.getProperty("BRIDGE_UI_ENABLED")).isEqualTo("true");
     }
 
     private static void grantEveryoneReadAcl(Path file) throws IOException {

@@ -4,6 +4,10 @@ import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.Arrays;
@@ -160,15 +164,17 @@ public class VaultSecretStore implements SecretProvider, AutoCloseable {
                     }
                     try (InputStream bodyStream = response.getBody()) {
                         byte[] bytes = bodyStream.readNBytes(MAX_RESPONSE_BYTES + 1);
-                        if (bytes.length > MAX_RESPONSE_BYTES) {
-                            throw new SecretResolutionException(reference,
-                                "Vault response exceeds maximum allowed size (" + MAX_RESPONSE_BYTES + " bytes)");
+                        try {
+                            if (bytes.length > MAX_RESPONSE_BYTES) {
+                                throw new SecretResolutionException(reference,
+                                    "Vault response exceeds maximum allowed size (" + MAX_RESPONSE_BYTES + " bytes)");
+                            }
+                            return decodeUtf8Strict(bytes, reference);
+                        } finally {
+                            Arrays.fill(bytes, (byte) 0);
                         }
-                        return new String(bytes, StandardCharsets.UTF_8);
                     }
                 });
-        } catch (SecretResolutionException ex) {
-            throw ex;
         } catch (RestClientResponseException ex) {
             throw new SecretResolutionException(reference, "Vault returned HTTP " + ex.getStatusCode().value());
         } catch (RestClientException ex) {
@@ -218,6 +224,23 @@ public class VaultSecretStore implements SecretProvider, AutoCloseable {
             throw new SecretResolutionException(reference, "Vault KV v2 response did not contain a non-empty secret value");
         }
         return SecretValue.of(candidate);
+    }
+
+    private static String decodeUtf8Strict(byte[] bytes, SecretReference reference) {
+        CharBuffer decoded = null;
+        try {
+            decoded = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes));
+            return decoded.toString();
+        } catch (CharacterCodingException ex) {
+            throw new SecretResolutionException(reference, "Vault response is not valid UTF-8", ex);
+        } finally {
+            if (decoded != null && decoded.hasArray()) {
+                Arrays.fill(decoded.array(), '\0');
+            }
+        }
     }
 
     private static String trimTrailingSlash(String url) {

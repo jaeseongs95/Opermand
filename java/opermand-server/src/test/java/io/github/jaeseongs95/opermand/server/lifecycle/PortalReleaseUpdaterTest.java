@@ -27,8 +27,11 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Delayed;
 import java.util.concurrent.Executor;
 import java.util.concurrent.Flow;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -42,6 +45,8 @@ import java.util.jar.Manifest;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -64,10 +69,10 @@ class PortalReleaseUpdaterTest {
 
     @Test
     @DisplayName("downloads pinned Boot JAR, verifies SHA-256 and manifest, writes rollback marker, swaps JAR, and schedules exit-75 restart")
-    void stagesVerifiesAndSchedulesRestartOnValidRelease(@TempDir Path root) throws Exception {
+    void stagesVerifiesAndSchedulesRestartOnValidRelease(@TempDir Path root) throws IOException {
         Path jarDir = Files.createDirectories(root.resolve("lib"));
         Path dataDir = Files.createDirectories(root.resolve("data"));
-        Path currentJar = Files.write(jarDir.resolve("opermand.jar"), "old-jar-bytes".getBytes(StandardCharsets.UTF_8));
+        Path currentJar = Files.writeString(jarDir.resolve("opermand.jar"), "old-jar-bytes", StandardCharsets.UTF_8);
         byte[] newJarBytes = buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication");
         String newSha = StreamDigest.sha256().update(newJarBytes).finishSha256().hex();
         String checksums = newSha + "  opermand-server.jar\n";
@@ -112,7 +117,7 @@ class PortalReleaseUpdaterTest {
 
     @Test
     @DisplayName("rejects checksum mismatch, corrupt/non-Boot JAR, untrusted redirects, downgrades, busy gates, and unsupervised runs")
-    void enforcesAllSecurityAndOperationalGuards(@TempDir Path root) throws Exception {
+    void enforcesAllSecurityAndOperationalGuards(@TempDir Path root) throws IOException {
         Path jarDir = Files.createDirectories(root.resolve("lib"));
         Path dataDir = Files.createDirectories(root.resolve("data"));
         byte[] origBytes = "original-jar-content".getBytes(StandardCharsets.UTF_8);
@@ -138,34 +143,38 @@ class PortalReleaseUpdaterTest {
             StartupFailureGuard guard = new StartupFailureGuard(dataDir);
 
             // 1. SHA-256 mismatch
-            PortalReleaseUpdater badSha = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-sha/");
-            assertThatThrownBy(() -> badSha.triggerUpdate(null))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_CHECKSUM_MISMATCH"));
+            try (PortalReleaseUpdater badSha = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-sha/")) {
+                assertThatThrownBy(() -> badSha.triggerUpdate(null))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_CHECKSUM_MISMATCH"));
+            }
             assertThat(Files.readAllBytes(currentJar)).isEqualTo(origBytes);
             assertThat(guard.hasPending()).isFalse();
 
             // 2. Invalid Boot manifest Start-Class
-            PortalReleaseUpdater badManifest = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-jar/");
-            assertThatThrownBy(() -> badManifest.triggerUpdate(null))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_JAR_INVALID"));
+            try (PortalReleaseUpdater badManifest = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-jar/")) {
+                assertThatThrownBy(() -> badManifest.triggerUpdate(null))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_JAR_INVALID"));
+            }
             assertThat(Files.readAllBytes(currentJar)).isEqualTo(origBytes);
 
             // 3. Untrusted redirect host rejected
-            PortalReleaseUpdater ssrf = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/ssrf/");
-            assertThatThrownBy(() -> ssrf.triggerUpdate(null))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_HOST_REJECTED"));
+            try (PortalReleaseUpdater ssrf = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/ssrf/")) {
+                assertThatThrownBy(() -> ssrf.triggerUpdate(null))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_HOST_REJECTED"));
+            }
 
             // 4. Downgrade/no-update rejected
-            PortalReleaseUpdater downgrade = updater(
+            try (PortalReleaseUpdater downgrade = updater(
                 refresh -> new ReleaseCheckPort.ReleaseStatusView("3.3.0", "3.2.0", false, ReleaseCheckStatus.UP_TO_DATE, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, 1L),
                 List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-sha/"
-            );
-            assertThatThrownBy(() -> downgrade.triggerUpdate(null))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).status()).isEqualTo(HttpStatus.CONFLICT));
+            )) {
+                assertThatThrownBy(() -> downgrade.triggerUpdate(null))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).status()).isEqualTo(HttpStatus.CONFLICT));
+            }
 
             // 5. Busy blocker refused before download
             RestartBlocker busy = new RestartBlocker() {
@@ -179,48 +188,55 @@ class PortalReleaseUpdaterTest {
                     return true;
                 }
             };
-            PortalReleaseUpdater gated = updater(refresh -> available("3.3.0", "3.4.0"), List.of(busy), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-sha/");
-            assertThatThrownBy(() -> gated.triggerUpdate(null))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RESTART_BUSY"));
+            try (PortalReleaseUpdater gated = updater(refresh -> available("3.3.0", "3.4.0"), List.of(busy), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-sha/")) {
+                assertThatThrownBy(() -> gated.triggerUpdate(null))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RESTART_BUSY"));
+            }
 
             // 6. Unsupervised runtime without target override reports NO_SUPERVISOR
-            PortalReleaseUpdater unsupervised = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.NONE, guard, null, base + "/bad-sha/");
-            assertThat(unsupervised.capability().supported()).isFalse();
-            assertThat(unsupervised.capability().reason()).isEqualTo("NO_SUPERVISOR");
-            assertThatThrownBy(() -> unsupervised.triggerUpdate(null))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("NO_SUPERVISOR"));
+            try (PortalReleaseUpdater unsupervised = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.NONE, guard, null, base + "/bad-sha/")) {
+                assertThat(unsupervised.capability().supported()).isFalse();
+                assertThat(unsupervised.capability().reason()).isEqualTo("NO_SUPERVISOR");
+                assertThatThrownBy(() -> unsupervised.triggerUpdate(null))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("NO_SUPERVISOR"));
+            }
 
             // 7. Windows service & invalid/non-jar targets
-            PortalReleaseUpdater winSvc = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.WINDOWS_SERVICE, guard, null, base + "/bad-sha/");
-            assertThat(winSvc.capability().reason()).isEqualTo("WINDOWS_SERVICE_MANUAL_UPDATE");
+            try (PortalReleaseUpdater winSvc = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.WINDOWS_SERVICE, guard, null, base + "/bad-sha/")) {
+                assertThat(winSvc.capability().reason()).isEqualTo("WINDOWS_SERVICE_MANUAL_UPDATE");
+            }
 
             Path txtFile = Files.writeString(jarDir.resolve("not-a-jar.txt"), "x", StandardCharsets.UTF_8);
-            PortalReleaseUpdater nonJar = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, txtFile, base + "/bad-sha/");
-            assertThat(nonJar.capability().reason()).isEqualTo("TARGET_JAR_NOT_RESOLVED");
+            try (PortalReleaseUpdater nonJar = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, txtFile, base + "/bad-sha/")) {
+                assertThat(nonJar.capability().reason()).isEqualTo("TARGET_JAR_NOT_RESOLVED");
+            }
 
             // 8. expectedTag mismatch -> RELEASE_VERSION_CHANGED
-            PortalReleaseUpdater tagMismatch = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-sha/");
-            assertThatThrownBy(() -> tagMismatch.triggerUpdate("v3.5.0"))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_VERSION_CHANGED"));
+            try (PortalReleaseUpdater tagMismatch = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/bad-sha/")) {
+                assertThatThrownBy(() -> tagMismatch.triggerUpdate("v3.5.0"))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_VERSION_CHANGED"));
+            }
 
             // 9. Missing upstream checksums (404) -> RELEASE_DOWNLOAD_FAILED
-            PortalReleaseUpdater missingAsset = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/missing/");
-            assertThatThrownBy(() -> missingAsset.triggerUpdate(null))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_DOWNLOAD_FAILED"));
+            try (PortalReleaseUpdater missingAsset = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/missing/")) {
+                assertThatThrownBy(() -> missingAsset.triggerUpdate(null))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_DOWNLOAD_FAILED"));
+            }
 
             // 10. Non-zip JAR bytes with matching SHA-256 -> RELEASE_JAR_INVALID
             byte[] corruptJar = "not-a-zip-archive".getBytes(StandardCharsets.UTF_8);
             String corruptSha = StreamDigest.sha256().update(corruptJar).finishSha256().hex();
             server.createContext("/corrupt/v3.4.0/SHA256SUMS.txt", ex -> respond(ex, 200, (corruptSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8)));
             server.createContext("/corrupt/v3.4.0/opermand-server.jar", ex -> respond(ex, 200, corruptJar));
-            PortalReleaseUpdater corrupt = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/corrupt/");
-            assertThatThrownBy(() -> corrupt.triggerUpdate(null))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_JAR_INVALID"));
+            try (PortalReleaseUpdater corrupt = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/corrupt/")) {
+                assertThatThrownBy(() -> corrupt.triggerUpdate(null))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_JAR_INVALID"));
+            }
 
             // 11. Checksum parsing edge cases
             String validHex = "a".repeat(64);
@@ -238,27 +254,30 @@ class PortalReleaseUpdaterTest {
                 ex.sendResponseHeaders(302, -1);
                 ex.close();
             });
-            PortalReleaseUpdater loopUpdater = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/loop/");
-            assertThatThrownBy(() -> loopUpdater.triggerUpdate(null))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_DOWNLOAD_FAILED"));
+            try (PortalReleaseUpdater loopUpdater = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/loop/")) {
+                assertThatThrownBy(() -> loopUpdater.triggerUpdate(null))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_DOWNLOAD_FAILED"));
+            }
 
             server.createContext("/noloc/v3.4.0/SHA256SUMS.txt", ex -> {
                 ex.sendResponseHeaders(302, -1);
                 ex.close();
             });
-            PortalReleaseUpdater noLocUpdater = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/noloc/");
-            assertThatThrownBy(() -> noLocUpdater.triggerUpdate(null))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_DOWNLOAD_FAILED"));
+            try (PortalReleaseUpdater noLocUpdater = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/noloc/")) {
+                assertThatThrownBy(() -> noLocUpdater.triggerUpdate(null))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_DOWNLOAD_FAILED"));
+            }
 
             // 13. Oversize checksums payload (> 64 KiB) -> RELEASE_ASSET_TOO_LARGE
             byte[] hugeChecksums = "a".repeat(70 * 1024).getBytes(StandardCharsets.UTF_8);
             server.createContext("/huge-sum/v3.4.0/SHA256SUMS.txt", ex -> respond(ex, 200, hugeChecksums));
-            PortalReleaseUpdater hugeSumUpdater = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/huge-sum/");
-            assertThatThrownBy(() -> hugeSumUpdater.triggerUpdate(null))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_ASSET_TOO_LARGE"));
+            try (PortalReleaseUpdater hugeSumUpdater = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/huge-sum/")) {
+                assertThatThrownBy(() -> hugeSumUpdater.triggerUpdate(null))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_ASSET_TOO_LARGE"));
+            }
 
             // 14. Same-host valid 302 redirect succeeds & JAR missing MANIFEST.MF is rejected
             byte[] noManifestZip = buildZipWithoutManifest();
@@ -270,10 +289,11 @@ class PortalReleaseUpdaterTest {
             });
             server.createContext("/redir-target/SHA256SUMS.txt", ex -> respond(ex, 200, (noManifestSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8)));
             server.createContext("/redir/v3.4.0/opermand-server.jar", ex -> respond(ex, 200, noManifestZip));
-            PortalReleaseUpdater noManifestUpdater = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/redir/");
-            assertThatThrownBy(() -> noManifestUpdater.triggerUpdate(null))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_JAR_INVALID"));
+            try (PortalReleaseUpdater noManifestUpdater = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, base + "/redir/")) {
+                assertThatThrownBy(() -> noManifestUpdater.triggerUpdate(null))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RELEASE_JAR_INVALID"));
+            }
 
             // 15. Refused restart outcome is logged safely & pre-swap blocker refuses right before move
             var secondCallBusy = new java.util.concurrent.atomic.AtomicInteger();
@@ -285,10 +305,11 @@ class PortalReleaseUpdaterTest {
             String validSha = StreamDigest.sha256().update(validJar).finishSha256().hex();
             server.createContext("/good/v3.4.0/SHA256SUMS.txt", ex -> respond(ex, 200, (validSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8)));
             server.createContext("/good/v3.4.0/opermand-server.jar", ex -> respond(ex, 200, validJar));
-            PortalReleaseUpdater lateGated = updater(refresh -> available("3.3.0", "3.4.0"), List.of(lateBusy), SupervisorKind.SYSTEMD, guard, currentJar, base + "/good/");
-            assertThatThrownBy(() -> lateGated.triggerUpdate("3.4.0"))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RESTART_BUSY"));
+            try (PortalReleaseUpdater lateGated = updater(refresh -> available("3.3.0", "3.4.0"), List.of(lateBusy), SupervisorKind.SYSTEMD, guard, currentJar, base + "/good/")) {
+                assertThatThrownBy(() -> lateGated.triggerUpdate("3.4.0"))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> assertThat(((AdminApiException) ex).code()).isEqualTo("RESTART_BUSY"));
+            }
 
             byte[] jarBeforeRefusal = Files.readAllBytes(currentJar);
             PortalReleaseUpdater refusedRestart = new PortalReleaseUpdater(
@@ -413,7 +434,7 @@ class PortalReleaseUpdaterTest {
             assertThatThrownBy(() -> PortalReleaseUpdater.validateDownloadUri(URI.create("https://evil.example/payload"), null))
                 .isInstanceOf(AdminApiException.class);
 
-            PortalReleaseUpdater prodCtor = new PortalReleaseUpdater(
+            try (PortalReleaseUpdater prodCtor = new PortalReleaseUpdater(
                 refresh -> available("3.3.0", "3.4.0"),
                 reason -> new RestartOutcome.Accepted(75, reason),
                 new RestartGate(List.of()),
@@ -422,8 +443,9 @@ class PortalReleaseUpdaterTest {
                 new org.springframework.mock.env.MockEnvironment(),
                 immediateScheduler(),
                 FIXED_CLOCK
-            );
-            assertThat(prodCtor.capability().supported()).isFalse();
+            )) {
+                assertThat(prodCtor.capability().supported()).isFalse();
+            }
         } finally {
             server.stop(0);
         }
@@ -472,13 +494,14 @@ class PortalReleaseUpdaterTest {
     void coversBoundaryValidationChecksumsAndBackupPruning(@TempDir Path root) throws Exception {
         Path jarDir = Files.createDirectories(root.resolve("lib"));
         Path dataDir = Files.createDirectories(root.resolve("data"));
-        Path currentJar = Files.write(jarDir.resolve("opermand.jar"), "old-jar".getBytes(StandardCharsets.UTF_8));
+        Path currentJar = Files.writeString(jarDir.resolve("opermand.jar"), "old-jar", StandardCharsets.UTF_8);
         StartupFailureGuard guard = new StartupFailureGuard(dataDir);
 
         // targetJarOverride == null under SYSTEMD hits resolveRunningJarPath() -> TARGET_JAR_NOT_RESOLVED in test classpath
-        PortalReleaseUpdater noOverride = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, null, "http://127.0.0.1:8080/dl/");
-        assertThat(noOverride.capability().supported()).isFalse();
-        assertThat(noOverride.capability().reason()).isEqualTo("TARGET_JAR_NOT_RESOLVED");
+        try (PortalReleaseUpdater noOverride = updater(refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, null, "http://127.0.0.1:8080/dl/")) {
+            assertThat(noOverride.capability().supported()).isFalse();
+            assertThat(noOverride.capability().reason()).isEqualTo("TARGET_JAR_NOT_RESOLVED");
+        }
 
         // parseCodeSourceSpec boundary forms (including /! delimiter, non-file scheme, malformed syntax)
         assertThat(PortalReleaseUpdater.parseCodeSourceSpec("jar:nested:" + currentJar.toUri().getRawPath() + "/!BOOT-INF"))
@@ -526,12 +549,14 @@ class PortalReleaseUpdaterTest {
         assertThat(Files.exists(jarDir.resolve("opermand.jar.bak.def"))).isFalse();
 
         // Semver equality / null latestVersion / uppercase 'V' tag
-        PortalReleaseUpdater equalVer = updater(refresh -> available("3.4.0", "v3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, "http://127.0.0.1:8080/dl/");
-        assertThatThrownBy(() -> equalVer.triggerUpdate(null)).isInstanceOf(AdminApiException.class)
-            .extracting("code").isEqualTo("NO_UPDATE_AVAILABLE");
-        PortalReleaseUpdater nullVer = updater(refresh -> available("3.4.0", null), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, "http://127.0.0.1:8080/dl/");
-        assertThatThrownBy(() -> nullVer.triggerUpdate(null)).isInstanceOf(AdminApiException.class)
-            .extracting("code").isEqualTo("NO_UPDATE_AVAILABLE");
+        try (PortalReleaseUpdater equalVer = updater(refresh -> available("3.4.0", "v3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, "http://127.0.0.1:8080/dl/")) {
+            assertThatThrownBy(() -> equalVer.triggerUpdate(null)).isInstanceOf(AdminApiException.class)
+                .extracting("code").isEqualTo("NO_UPDATE_AVAILABLE");
+        }
+        try (PortalReleaseUpdater nullVer = updater(refresh -> available("3.4.0", null), List.of(), SupervisorKind.SYSTEMD, guard, currentJar, "http://127.0.0.1:8080/dl/")) {
+            assertThatThrownBy(() -> nullVer.triggerUpdate(null)).isInstanceOf(AdminApiException.class)
+                .extracting("code").isEqualTo("NO_UPDATE_AVAILABLE");
+        }
 
         // Wrong Main-Class rejected as RELEASE_JAR_INVALID + uppercase V expectedTag
         byte[] wrongMainJar = buildSyntheticBootJar("com.example.NotJarLauncher", "io.github.jaeseongs95.opermand.server.PortalServerApplication");
@@ -540,15 +565,14 @@ class PortalReleaseUpdaterTest {
         server.createContext("/dl/v3.5.0/SHA256SUMS.txt", ex -> respond(ex, 200, (wrongMainSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8)));
         server.createContext("/dl/v3.5.0/opermand-server.jar", ex -> respond(ex, 200, wrongMainJar));
         server.start();
-        try {
-            PortalReleaseUpdater badMainUpdater = updater(
-                refresh -> available("3.4.0", "V3.5.0"),
-                List.of(),
-                SupervisorKind.SYSTEMD,
-                guard,
-                currentJar,
-                "http://127.0.0.1:" + server.getAddress().getPort() + "/dl/"
-            );
+        try (PortalReleaseUpdater badMainUpdater = updater(
+            refresh -> available("3.4.0", "V3.5.0"),
+            List.of(),
+            SupervisorKind.SYSTEMD,
+            guard,
+            currentJar,
+            "http://127.0.0.1:" + server.getAddress().getPort() + "/dl/"
+        )) {
             assertThatThrownBy(() -> badMainUpdater.triggerUpdate("V3.5.0"))
                 .isInstanceOf(AdminApiException.class)
                 .extracting("code").isEqualTo("RELEASE_JAR_INVALID");
@@ -561,23 +585,24 @@ class PortalReleaseUpdaterTest {
         try (java.net.ServerSocket ss = new java.net.ServerSocket(0)) {
             closedPort = ss.getLocalPort();
         }
-        PortalReleaseUpdater ioErrUpdater = updater(
+        try (PortalReleaseUpdater ioErrUpdater = updater(
             refresh -> available("3.4.0", "3.5.0"),
             List.of(),
             SupervisorKind.SYSTEMD,
             guard,
             currentJar,
             "http://127.0.0.1:" + closedPort + "/dl/"
-        );
-        assertThatThrownBy(() -> ioErrUpdater.triggerUpdate(null))
-            .isInstanceOf(AdminApiException.class)
-            .satisfies(ex -> {
-                AdminApiException apiEx = (AdminApiException) ex;
-                assertThat(apiEx.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
-                assertThat(apiEx.code()).isEqualTo("RELEASE_DOWNLOAD_FAILED");
-            });
+        )) {
+            assertThatThrownBy(() -> ioErrUpdater.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .satisfies(ex -> {
+                    AdminApiException apiEx = (AdminApiException) ex;
+                    assertThat(apiEx.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                    assertThat(apiEx.code()).isEqualTo("RELEASE_DOWNLOAD_FAILED");
+                });
+        }
 
-        // Delayed restart refusal when backup JAR has been removed clears pending marker without throwing
+        // Delayed restart refusal when backup JAR has been removed preserves pending marker without throwing
         byte[] validJarBytes = buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication");
         String validJarSha = StreamDigest.sha256().update(validJarBytes).finishSha256().hex();
         HttpServer refusedServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -588,34 +613,34 @@ class PortalReleaseUpdaterTest {
             AtomicReference<Runnable> scheduledTask = new AtomicReference<>();
             TaskScheduler capturingScheduler = new TaskScheduler() {
                 @Override
-                public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, Trigger trigger) {
+                public @Nullable ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Trigger trigger) {
                     scheduledTask.set(task);
                     return null;
                 }
 
                 @Override
-                public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+                public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
                     scheduledTask.set(task);
-                    return null;
+                    return NO_OP_FUTURE;
                 }
 
                 @Override
-                public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Instant startTime, java.time.Duration period) {
+                public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration period) {
                     throw new UnsupportedOperationException();
                 }
 
                 @Override
-                public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable task, java.time.Duration period) {
+                public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable task, @NonNull Duration period) {
                     throw new UnsupportedOperationException();
                 }
 
                 @Override
-                public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Instant startTime, java.time.Duration delay) {
+                public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration delay) {
                     throw new UnsupportedOperationException();
                 }
 
                 @Override
-                public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, java.time.Duration delay) {
+                public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Duration delay) {
                     throw new UnsupportedOperationException();
                 }
             };
@@ -669,7 +694,7 @@ class PortalReleaseUpdaterTest {
         // 3. Rollback failure preserves pending marker so next boot can recover
         Path jarDir = Files.createDirectories(root.resolve("lib-rb"));
         Path dataDir = Files.createDirectories(root.resolve("data-rb"));
-        Path currentJar = Files.write(jarDir.resolve("opermand.jar"), "old-jar-bytes".getBytes(StandardCharsets.UTF_8));
+        Path currentJar = Files.writeString(jarDir.resolve("opermand.jar"), "old-jar-bytes", StandardCharsets.UTF_8);
         byte[] newJarBytes = buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication");
         String newSha = StreamDigest.sha256().update(newJarBytes).finishSha256().hex();
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -826,29 +851,16 @@ class PortalReleaseUpdaterTest {
 
         // 7. StubHttpClient: InterruptedException restores interrupt flag; 1xx null-body & blank-Location rejected;
         //    301/303/307/308 redirects & default GitHub download base URI validated
-        StubHttpClient interruptingClient = new StubHttpClient((req, hop) -> {
-            throw new InterruptedException("simulated interrupt");
-        }, new AtomicBoolean());
-        PortalReleaseUpdater interruptedUpdater = new PortalReleaseUpdater(
-            refresh -> available("3.3.0", "3.4.0"),
-            reason -> new RestartOutcome.Accepted(75, reason),
-            new RestartGate(List.of()),
-            guard,
-            SupervisorKind.SYSTEMD,
-            immediateScheduler(),
-            FIXED_CLOCK,
-            interruptingClient,
-            currentJar,
-            null
-        );
-        try {
+        try (PortalReleaseUpdater interruptedUpdater = newInterruptedUpdater(guard, currentJar)) {
             assertThatThrownBy(() -> interruptedUpdater.triggerUpdate(null))
                 .isInstanceOf(AdminApiException.class)
                 .extracting(ex -> ((AdminApiException) ex).code())
                 .isEqualTo(SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
             assertThat(Thread.interrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            if (Thread.interrupted()) {
+                LOG.debug("Cleared leftover interrupt flag");
+            }
         }
 
         StubHttpClient infoStatusNullBodyClient = new StubHttpClient((req, hop) -> StubResponse.of(199, Map.of(), null), new AtomicBoolean());
@@ -974,23 +986,30 @@ class PortalReleaseUpdaterTest {
     void rejectsReadOnlyTargetJarAndSymlinkOrJunctionBackupDirectory(@TempDir Path root) throws Exception {
         Path jarDir = Files.createDirectories(root.resolve("ro-lib"));
         Path dataDir = Files.createDirectories(root.resolve("ro-data"));
-        Path roJar = Files.write(jarDir.resolve("opermand.jar"), "old-jar".getBytes(StandardCharsets.UTF_8));
+        Path roJar = Files.writeString(jarDir.resolve("opermand.jar"), "old-jar", StandardCharsets.UTF_8);
         StartupFailureGuard guard = new StartupFailureGuard(dataDir);
 
-        // 1. Read-only target JAR reports TARGET_JAR_NOT_WRITABLE
+        // 1. A target JAR without write permission reports TARGET_JAR_NOT_WRITABLE
         boolean madeReadOnly = roJar.toFile().setWritable(false);
         try {
             assertThat(madeReadOnly).isTrue();
-            if (!Files.isWritable(roJar)) {
-                PortalReleaseUpdater roUpdater = updater(
-                    refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, roJar, "http://127.0.0.1:8080/dl/"
-                );
+            assertThat(Files.isWritable(roJar))
+                .as("target JAR must be non-writable after setWritable(false)")
+                .isFalse();
+            try (PortalReleaseUpdater roUpdater = updater(
+                refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, roJar, "http://127.0.0.1:8080/dl/"
+            )) {
                 assertThat(roUpdater.capability().supported()).isFalse();
                 assertThat(roUpdater.capability().reason()).isEqualTo(SelfUpdateReason.TARGET_JAR_NOT_WRITABLE.code());
             }
         } finally {
-            roJar.toFile().setWritable(true);
+            if (!roJar.toFile().setWritable(true)) {
+                LOG.warn("Could not restore write permission on temporary test JAR '{}'", roJar);
+            }
         }
+
+        // 1b. UNC file URI is rejected by parseCodeSourceSpec before filesystem resolution
+        assertThat(PortalReleaseUpdater.parseCodeSourceSpec("file://remote-host/share/opermand.jar")).isNull();
 
         // 2. Symlink (POSIX) or NTFS junction (Windows) directory is rejected by both capability() and pruneOldBackups()
         Path realDir = Files.createDirectories(root.resolve("real-backups"));
@@ -999,10 +1018,9 @@ class PortalReleaseUpdaterTest {
         Path bak2 = Files.writeString(realDir.resolve("opermand.jar.bak.200"), "b2", StandardCharsets.UTF_8);
         Path bak3 = Files.writeString(realDir.resolve("opermand.jar.bak.300"), "b3", StandardCharsets.UTF_8);
         Path linkDir = io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createDirectoryLink(root.resolve("link-backups"), realDir);
-        try {
-            PortalReleaseUpdater linkedUpdater = updater(
-                refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, linkDir.resolve("opermand.jar"), "http://127.0.0.1:8080/dl/"
-            );
+        try (PortalReleaseUpdater linkedUpdater = updater(
+            refresh -> available("3.3.0", "3.4.0"), List.of(), SupervisorKind.SYSTEMD, guard, linkDir.resolve("opermand.jar"), "http://127.0.0.1:8080/dl/"
+        )) {
             assertThat(linkedUpdater.capability().supported()).isFalse();
             assertThat(linkedUpdater.capability().reason()).isEqualTo(SelfUpdateReason.SYMLINK_NOT_ALLOWED.code());
 
@@ -1079,7 +1097,9 @@ class PortalReleaseUpdaterTest {
                 });
             assertThat(Thread.interrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            if (Thread.interrupted()) {
+                LOG.debug("Cleared leftover interrupt flag");
+            }
         }
 
         // 3. Corrupt JAR ZipFile IOException is preserved as AdminApiException cause
@@ -1407,21 +1427,22 @@ class PortalReleaseUpdaterTest {
         server.start();
         try {
             String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/dl/";
-            PortalReleaseUpdater updater = updater(
+            try (PortalReleaseUpdater updater = updater(
                 refresh -> available("3.3.0", "3.4.0"),
                 List.of(),
                 SupervisorKind.SYSTEMD,
                 guard,
                 currentJar,
                 baseUrl
-            );
-            assertThatThrownBy(() -> updater.triggerUpdate("v3.4.0"))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> {
-                    AdminApiException apiEx = (AdminApiException) ex;
-                    assertThat(apiEx.status()).isEqualTo(org.springframework.http.HttpStatus.BAD_GATEWAY);
-                    assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
-                });
+            )) {
+                assertThatThrownBy(() -> updater.triggerUpdate("v3.4.0"))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> {
+                        AdminApiException apiEx = (AdminApiException) ex;
+                        assertThat(apiEx.status()).isEqualTo(org.springframework.http.HttpStatus.BAD_GATEWAY);
+                        assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
+                    });
+            }
         } finally {
             server.stop(0);
         }
@@ -1449,21 +1470,22 @@ class PortalReleaseUpdaterTest {
             Path backupLink = case1Dir.resolve("opermand-server.jar.bak." + FIXED_CLOCK.instant().getEpochSecond());
             io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures.createDirectoryLink(backupLink, outsideCanaryDir);
 
-            PortalReleaseUpdater updater1 = updater(
+            try (PortalReleaseUpdater updater1 = updater(
                 refresh -> available("3.3.0", "3.4.0"),
                 List.of(),
                 SupervisorKind.SYSTEMD,
                 new StartupFailureGuard(root.resolve("case1-data")),
                 currentJar1,
                 baseUrl
-            );
-            assertThatThrownBy(() -> updater1.triggerUpdate("v3.4.0"))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> {
-                    AdminApiException apiEx = (AdminApiException) ex;
-                    assertThat(apiEx.status()).isEqualTo(HttpStatus.CONFLICT);
-                    assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.SYMLINK_NOT_ALLOWED.code());
-                });
+            )) {
+                assertThatThrownBy(() -> updater1.triggerUpdate("v3.4.0"))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> {
+                        AdminApiException apiEx = (AdminApiException) ex;
+                        assertThat(apiEx.status()).isEqualTo(HttpStatus.CONFLICT);
+                        assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.SYMLINK_NOT_ALLOWED.code());
+                    });
+            }
             assertThat(Files.readString(canaryFile, StandardCharsets.UTF_8)).isEqualTo("intact");
 
             // 2. StartupFailureGuard.writePending failure (directory occupying marker path) maps to 502 RELEASE_DOWNLOAD_FAILED (never UncheckedIOException / 500)
@@ -1472,21 +1494,22 @@ class PortalReleaseUpdaterTest {
             Path case2Data = Files.createDirectories(root.resolve("case2-data"));
             Files.createDirectories(case2Data.resolve("environment-change.pending"));
 
-            PortalReleaseUpdater updater2 = updater(
+            try (PortalReleaseUpdater updater2 = updater(
                 refresh -> available("3.3.0", "3.4.0"),
                 List.of(),
                 SupervisorKind.SYSTEMD,
                 new StartupFailureGuard(case2Data),
                 currentJar2,
                 baseUrl
-            );
-            assertThatThrownBy(() -> updater2.triggerUpdate("v3.4.0"))
-                .isInstanceOf(AdminApiException.class)
-                .satisfies(ex -> {
-                    AdminApiException apiEx = (AdminApiException) ex;
-                    assertThat(apiEx.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
-                    assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
-                });
+            )) {
+                assertThatThrownBy(() -> updater2.triggerUpdate("v3.4.0"))
+                    .isInstanceOf(AdminApiException.class)
+                    .satisfies(ex -> {
+                        AdminApiException apiEx = (AdminApiException) ex;
+                        assertThat(apiEx.status()).isEqualTo(HttpStatus.BAD_GATEWAY);
+                        assertThat(apiEx.code()).isEqualTo(SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
+                    });
+            }
 
             // 3. pruneOldBackups skips link/junction candidates without throwing and still prunes excess regular backups
             Path case3Dir = Files.createDirectories(root.resolve("case3-lib"));
@@ -1509,6 +1532,61 @@ class PortalReleaseUpdaterTest {
         }
     }
 
+    private static final ScheduledFuture<Boolean> NO_OP_FUTURE = new ScheduledFuture<>() {
+        @Override
+        public long getDelay(TimeUnit unit) {
+            return 0L;
+        }
+
+        @Override
+        public int compareTo(Delayed other) {
+            return 0;
+        }
+
+        @Override
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            return false;
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return false;
+        }
+
+        @Override
+        public boolean isDone() {
+            return true;
+        }
+
+        @Override
+        public Boolean get() {
+            return Boolean.TRUE;
+        }
+
+        @Override
+        public Boolean get(long timeout, TimeUnit unit) {
+            return Boolean.TRUE;
+        }
+    };
+
+    private static PortalReleaseUpdater newInterruptedUpdater(StartupFailureGuard guard, Path currentJar) {
+        StubHttpClient interruptingClient = new StubHttpClient((req, hop) -> {
+            throw new InterruptedException("simulated interrupt");
+        }, new AtomicBoolean());
+        return new PortalReleaseUpdater(
+            refresh -> available("3.3.0", "3.4.0"),
+            reason -> new RestartOutcome.Accepted(75, reason),
+            new RestartGate(List.of()),
+            guard,
+            SupervisorKind.SYSTEMD,
+            immediateScheduler(),
+            FIXED_CLOCK,
+            interruptingClient,
+            currentJar,
+            null
+        );
+    }
+
     private static TaskScheduler immediateScheduler() {
         return schedulerFor(true, false);
     }
@@ -1524,7 +1602,7 @@ class PortalReleaseUpdaterTest {
     private static TaskScheduler schedulerFor(boolean runInline, boolean failOnSchedule) {
         return new TaskScheduler() {
             @Override
-            public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, Trigger trigger) {
+            public @Nullable ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Trigger trigger) {
                 if (failOnSchedule) {
                     throw new IllegalStateException("scheduler unavailable");
                 }
@@ -1535,33 +1613,33 @@ class PortalReleaseUpdaterTest {
             }
 
             @Override
-            public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+            public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
                 if (failOnSchedule) {
                     throw new IllegalStateException("scheduler unavailable");
                 }
                 if (runInline) {
                     task.run();
                 }
-                return null;
+                return NO_OP_FUTURE;
             }
 
             @Override
-            public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Instant startTime, java.time.Duration period) {
+            public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration period) {
                 throw new UnsupportedOperationException();
             }
 
             @Override
-            public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable task, java.time.Duration period) {
+            public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable task, @NonNull Duration period) {
                 throw new UnsupportedOperationException();
             }
 
             @Override
-            public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Instant startTime, java.time.Duration delay) {
+            public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration delay) {
                 throw new UnsupportedOperationException();
             }
 
             @Override
-            public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, java.time.Duration delay) {
+            public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Duration delay) {
                 throw new UnsupportedOperationException();
             }
         };

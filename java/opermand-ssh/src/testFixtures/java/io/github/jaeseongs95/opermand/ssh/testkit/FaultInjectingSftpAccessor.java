@@ -25,7 +25,7 @@ import org.apache.sshd.sftp.server.SftpSubsystemProxy;
 
 /**
  * The file system accessor of the test server's SFTP subsystem (MINA's extension point for file access, {@link SftpFileSystemAccessor}): it delegates to the default
- * behaviour and fails the operations that a {@link SftpFault} names.
+ * behavior and fails the operations that a {@link SftpFault} names.
  */
 final class FaultInjectingSftpAccessor implements SftpFileSystemAccessor {
 

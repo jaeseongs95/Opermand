@@ -838,7 +838,9 @@ class EnvironmentFileEditorTest {
         try (FileChannel channel = PRIVATE_STORAGES.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
             ByteBuffer buf = ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8));
             while (buf.hasRemaining()) {
-                channel.write(buf);
+                if (channel.write(buf) <= 0) {
+                    throw new IOException("File channel write made no progress");
+                }
             }
         }
     }
@@ -1008,9 +1010,9 @@ class EnvironmentFileEditorTest {
         SettingsKeys base = SettingsKeys.loadDefault();
         List<Map<String, String>> defaultVariants = List.of(
             defaultsWithout(base.defaults(), "BRIDGE_ADMIN_SESSION_IDLE_SECONDS"),
-            defaultsWith(base.defaults(), "BRIDGE_ADMIN_SESSION_IDLE_SECONDS", ""),
+            defaultsWithEmpty(base.defaults(), "BRIDGE_ADMIN_SESSION_IDLE_SECONDS"),
             defaultsWithout(base.defaults(), "BRIDGE_ADMIN_SESSION_MAX_SECONDS"),
-            defaultsWith(base.defaults(), "BRIDGE_ADMIN_SESSION_MAX_SECONDS", "")
+            defaultsWithEmpty(base.defaults(), "BRIDGE_ADMIN_SESSION_MAX_SECONDS")
         );
 
         for (int i = 0; i < defaultVariants.size(); i++) {
@@ -1046,9 +1048,9 @@ class EnvironmentFileEditorTest {
         return copy;
     }
 
-    private static Map<String, String> defaultsWith(Map<String, String> original, String key, String value) {
+    private static Map<String, String> defaultsWithEmpty(Map<String, String> original, String key) {
         Map<String, String> copy = new LinkedHashMap<>(original);
-        copy.put(key, value);
+        copy.put(key, "");
         return copy;
     }
 
@@ -1102,7 +1104,7 @@ class EnvironmentFileEditorTest {
             public FileChannel open(Path file, Set<? extends java.nio.file.OpenOption> options) throws IOException {
                 FileChannel real = super.open(file, options);
                 if (file.getFileName() != null && file.getFileName().toString().startsWith("backup-")) {
-                    return new PartialWriteFailingChannel(real, 24);
+                    return new PartialWriteFailingChannel(real);
                 }
                 return real;
             }
@@ -1176,7 +1178,12 @@ class EnvironmentFileEditorTest {
 
         Path envFile = root.resolve("malformed.env");
         try (FileChannel ch = PRIVATE_STORAGES.open(envFile, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            ch.write(ByteBuffer.wrap(badBytes));
+            ByteBuffer buf = ByteBuffer.wrap(badBytes);
+            while (buf.hasRemaining()) {
+                if (ch.write(buf) <= 0) {
+                    throw new IOException("File channel write made no progress");
+                }
+            }
         }
         EnvironmentFileEditor editor = newEditor(envFile, root.resolve("backups-bad-utf8"), new StartupFailureGuard(root.resolve("data-bad-utf8")));
         assertThatThrownBy(editor::get)
@@ -1184,14 +1191,38 @@ class EnvironmentFileEditorTest {
             .hasCauseInstanceOf(java.nio.charset.CharacterCodingException.class);
     }
 
+    @Test
+    @DisplayName("rejects serialized environment output exceeding MAX_ENV_FILE_BYTES before writing to disk")
+    void rejectsSerializedOutputExceedingMaxBytes(@TempDir Path root) throws Exception {
+        Path envFile = root.resolve("expanding.env");
+        StringBuilder seed = new StringBuilder();
+        for (int i = 0; seed.length() < EnvironmentFileEditor.MAX_ENV_FILE_BYTES - 1024; i++) {
+            seed.append("CUSTOM_KEY_").append(i).append('=').repeat("a", 200).append('\n');
+        }
+        try (FileChannel ch = PRIVATE_STORAGES.open(envFile, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ByteBuffer buf = ByteBuffer.wrap(seed.toString().getBytes(StandardCharsets.UTF_8));
+            while (buf.hasRemaining()) {
+                if (ch.write(buf) <= 0) {
+                    throw new IOException("File channel write made no progress");
+                }
+            }
+        }
+        EnvironmentFileEditor editor = newEditor(envFile, root.resolve("backups-expand"), new StartupFailureGuard(root.resolve("data-expand")));
+        String rev = editor.get().revision();
+        String expanded = "\\\\".repeat(2048);
+        String body = "{\"expectedRevision\":\"" + rev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"" + expanded + "\"}}";
+        assertThatThrownBy(() -> editor.save(body))
+            .isInstanceOf(AdminApiException.class)
+            .satisfies(ex -> assertThat(((AdminApiException) ex).status()).isEqualTo(org.springframework.http.HttpStatus.BAD_REQUEST));
+    }
+
     private static final class PartialWriteFailingChannel extends FileChannel {
+        private static final int MAX_BYTES_BEFORE_ERROR = 24;
         private final FileChannel delegate;
-        private final int maxBytesBeforeError;
         private int written;
 
-        PartialWriteFailingChannel(FileChannel delegate, int maxBytesBeforeError) {
+        PartialWriteFailingChannel(FileChannel delegate) {
             this.delegate = delegate;
-            this.maxBytesBeforeError = maxBytesBeforeError;
         }
 
         @Override public int read(ByteBuffer dst) throws IOException { return delegate.read(dst); }
@@ -1200,10 +1231,10 @@ class EnvironmentFileEditorTest {
 
         @Override
         public int write(ByteBuffer src) throws IOException {
-            if (written >= maxBytesBeforeError) {
+            if (written >= MAX_BYTES_BEFORE_ERROR) {
                 throw new IOException("simulated disk full mid-backup");
             }
-            int remaining = maxBytesBeforeError - written;
+            int remaining = MAX_BYTES_BEFORE_ERROR - written;
             int toWrite = Math.min(remaining, src.remaining());
             ByteBuffer slice = src.slice(src.position(), toWrite);
             int n = delegate.write(slice);

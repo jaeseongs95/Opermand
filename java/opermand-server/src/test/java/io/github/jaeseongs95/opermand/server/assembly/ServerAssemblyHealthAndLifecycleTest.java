@@ -21,16 +21,22 @@ import java.nio.file.Path;
 import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
 import javax.sql.DataSource;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.boot.health.contributor.Status;
+import org.springframework.context.ApplicationListener;
+import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -44,17 +50,17 @@ class ServerAssemblyHealthAndLifecycleTest {
         DataSource failingDs = failingDataSource();
 
         StorageHealthIndicator missingDirHealth = new StorageHealthIndicator(failingDs, missingSettings);
-        assertThat(missingDirHealth.health().getStatus()).isEqualTo(Status.DOWN);
+        assertThat(Objects.requireNonNull(missingDirHealth.health()).getStatus()).isEqualTo(Status.DOWN);
 
         Path existingDataDir = tempDir.resolve("existing");
         Files.createDirectories(existingDataDir);
         StorageSettings existingSettings = StorageSettings.underDataDir(existingDataDir, ArtifactLimits.defaults(), StagingTimes.defaults());
         StorageHealthIndicator failingDbHealth = new StorageHealthIndicator(failingDs, existingSettings);
-        assertThat(failingDbHealth.health().getStatus()).isEqualTo(Status.DOWN);
+        assertThat(Objects.requireNonNull(failingDbHealth.health()).getStatus()).isEqualTo(Status.DOWN);
 
-        DataSource h2 = h2DataSource("jdbc:h2:mem:health_check_unit;DB_CLOSE_DELAY=-1");
+        DataSource h2 = h2DataSource();
         StorageHealthIndicator healthy = new StorageHealthIndicator(h2, existingSettings);
-        assertThat(healthy.health().getStatus()).isEqualTo(Status.UP);
+        assertThat(Objects.requireNonNull(healthy.health()).getStatus()).isEqualTo(Status.UP);
 
         // Uses standard JDBC 4 Connection.isValid(5) without issuing vendor-specific SQL queries
         AtomicBoolean isValidResult = new AtomicBoolean(true);
@@ -62,33 +68,31 @@ class ServerAssemblyHealthAndLifecycleTest {
         DataSource jdbc4Only = (DataSource) Proxy.newProxyInstance(
             DataSource.class.getClassLoader(),
             new Class<?>[] { DataSource.class },
-            (proxy, method, args) -> {
-                return switch (method.getName()) {
-                    case "getConnection" -> Proxy.newProxyInstance(
-                        Connection.class.getClassLoader(),
-                        new Class<?>[] { Connection.class },
-                        (cProxy, cMethod, cArgs) -> switch (cMethod.getName()) {
-                            case "isValid" -> {
-                                seenTimeout.set((Integer) cArgs[0]);
-                                yield isValidResult.get();
-                            }
-                            case "close" -> null;
-                            default -> throw new SQLException("Vendor query should not run: " + cMethod.getName());
+            (proxy, method, args) -> switch (method.getName()) {
+                case "getConnection" -> Proxy.newProxyInstance(
+                    Connection.class.getClassLoader(),
+                    new Class<?>[] { Connection.class },
+                    (cProxy, cMethod, cArgs) -> switch (cMethod.getName()) {
+                        case "isValid" -> {
+                            seenTimeout.set((Integer) cArgs[0]);
+                            yield isValidResult.get();
                         }
-                    );
-                    case "equals" -> args != null && args.length == 1 && proxy == args[0];
-                    case "hashCode" -> System.identityHashCode(proxy);
-                    case "toString" -> "Jdbc4OnlyDataSource";
-                    default -> null;
-                };
+                        case "close" -> null;
+                        default -> throw new SQLException("Vendor query should not run: " + cMethod.getName());
+                    }
+                );
+                case "equals" -> args != null && args.length == 1 && proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                case "toString" -> "Jdbc4OnlyDataSource";
+                default -> null;
             }
         );
         StorageHealthIndicator jdbc4Indicator = new StorageHealthIndicator(jdbc4Only, existingSettings);
-        assertThat(jdbc4Indicator.health().getStatus()).isEqualTo(Status.UP);
+        assertThat(Objects.requireNonNull(jdbc4Indicator.health()).getStatus()).isEqualTo(Status.UP);
         assertThat(seenTimeout.get()).isEqualTo(5);
 
         isValidResult.set(false);
-        assertThat(jdbc4Indicator.health().getStatus()).isEqualTo(Status.DOWN);
+        assertThat(Objects.requireNonNull(jdbc4Indicator.health()).getStatus()).isEqualTo(Status.DOWN);
     }
 
     @Test
@@ -164,8 +168,8 @@ class ServerAssemblyHealthAndLifecycleTest {
         AtomicBoolean providerCalled = new AtomicBoolean();
         ObjectProvider<CommandPolicyStore> emptyPolicies = new ObjectProvider<>() {
             @Override
-            public CommandPolicyStore getObject(Object... args) {
-                return null;
+            public @NonNull CommandPolicyStore getObject(@NonNull Object... args) {
+                throw new AssertionError("unused in test");
             }
 
             @Override
@@ -180,8 +184,8 @@ class ServerAssemblyHealthAndLifecycleTest {
             }
 
             @Override
-            public CommandPolicyStore getObject() {
-                return null;
+            public @NonNull CommandPolicyStore getObject() {
+                throw new AssertionError("unused in test");
             }
         };
         assertThat(assembly.filePathPolicy(TargetLookup.NotRegistered::new, emptyPolicies)).isNotNull();
@@ -189,15 +193,18 @@ class ServerAssemblyHealthAndLifecycleTest {
 
         // ShutdownHandler closes context asynchronously
         GenericApplicationContext ctx = new GenericApplicationContext();
+        CountDownLatch closed = new CountDownLatch(1);
+        ctx.addApplicationListener((ApplicationListener<ContextClosedEvent>) event -> closed.countDown());
         ctx.refresh();
         assembly.shutdownHandler(
             ctx,
             java.time.Clock.systemUTC(),
             new MockEnvironment()
         ).shutdown(75);
-        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-        while (ctx.isActive() && System.nanoTime() < deadline) {
-            Thread.sleep(10L);
+        assertThat(closed.await(5, TimeUnit.SECONDS)).isTrue();
+        long closeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (ctx.isActive() && System.nanoTime() < closeDeadline) {
+            java.util.concurrent.locks.LockSupport.parkNanos(1_000_000L);
         }
         assertThat(ctx.isActive()).isFalse();
 
@@ -234,7 +241,7 @@ class ServerAssemblyHealthAndLifecycleTest {
         AtomicBoolean recovered = new AtomicBoolean();
         AtomicBoolean artifactsReconciled = new AtomicBoolean();
         io.github.jaeseongs95.opermand.app.lifecycle.StartupProtection okProtection =
-            new io.github.jaeseongs95.opermand.app.lifecycle.StartupProtection(() -> new io.github.jaeseongs95.opermand.app.storage.ProtectionCheck.Protected());
+            new io.github.jaeseongs95.opermand.app.lifecycle.StartupProtection(io.github.jaeseongs95.opermand.app.storage.ProtectionCheck.Protected::new);
         io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore occupiedMaintenance =
             new io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore() {
                 @Override
@@ -283,10 +290,10 @@ class ServerAssemblyHealthAndLifecycleTest {
     void coreAssemblyValidatesOAuthPruneScheduleBounds() {
         CoreAssembly assembly = new CoreAssembly();
         ObjectProvider<org.springframework.scheduling.TaskScheduler> emptyScheduler = new ObjectProvider<>() {
-            @Override public org.springframework.scheduling.TaskScheduler getObject(Object... args) { return null; }
+            @Override public org.springframework.scheduling.@NonNull TaskScheduler getObject(@NonNull Object... args) { throw new AssertionError("unused in test"); }
             @Override public org.springframework.scheduling.TaskScheduler getIfAvailable() { return null; }
             @Override public org.springframework.scheduling.TaskScheduler getIfUnique() { return null; }
-            @Override public org.springframework.scheduling.TaskScheduler getObject() { return null; }
+            @Override public org.springframework.scheduling.@NonNull TaskScheduler getObject() { throw new AssertionError("unused in test"); }
         };
 
         for (String prop : new String[] {"opermand.oauth.prune-interval-ms", "opermand.oauth.prune-initial-delay-ms"}) {
@@ -306,7 +313,8 @@ class ServerAssemblyHealthAndLifecycleTest {
         }
     }
 
-    private static DataSource h2DataSource(String url) {
+    private static DataSource h2DataSource() {
+        String url = "jdbc:h2:mem:health_check_unit;DB_CLOSE_DELAY=-1";
         return new DataSource() {
             @Override
             public Connection getConnection() throws SQLException {

@@ -30,7 +30,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
@@ -49,15 +48,6 @@ class HiddenLinkTest {
 
     @TempDir
     Path root;
-
-    private TransferBed bed;
-
-    @AfterEach
-    void closeBed() throws IOException {
-        if (bed != null) {
-            bed.close();
-        }
-    }
 
     /** A probe for Windows paths that answers the same to every path and counts the questions. */
     private static final class FixedProbe implements HiddenLinkProbe {
@@ -81,8 +71,7 @@ class HiddenLinkTest {
     }
 
     private TransferBed startWith(FixedProbe probe) throws IOException {
-        bed = TransferBed.start(root, List.of(probe));
-        return bed;
+        return TransferBed.start(root, List.of(probe));
     }
 
     private UploadRequest upload(FileAccess access) {
@@ -103,62 +92,64 @@ class HiddenLinkTest {
     @DisplayName("S3-RW-04 a link that the SFTP server does not show is UNSAFE_PATH for an upload, a download and a permission change, and no session is leased")
     void linkedPathIsRefusedEverywhere() throws IOException {
         FixedProbe probe = new FixedProbe(new HiddenLinkProbe.Linked());
-        TransferBed testBed = startWith(probe);
+        try (TransferBed testBed = startWith(probe)) {
+            UploadResult uploaded = testBed.transfer().upload(upload(new FileAccess.Direct()), TransferBed.source(CONTENT), testBed.control());
+            DownloadResult downloaded = testBed.transfer().download(download(), new TransferBed.Collecting(), testBed.control());
+            PermissionResult changed = testBed.transfer().applyPermissions(permissions(), testBed.control());
 
-        UploadResult uploaded = testBed.transfer().upload(upload(new FileAccess.Direct()), TransferBed.source(CONTENT), testBed.control());
-        DownloadResult downloaded = testBed.transfer().download(download(), new TransferBed.Collecting(), testBed.control());
-        PermissionResult changed = testBed.transfer().applyPermissions(permissions(), testBed.control());
-
-        assertThat(uploaded).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
-        assertThat(downloaded).isEqualTo(new DownloadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None()));
-        assertThat(changed).isEqualTo(new PermissionResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None()));
-        assertThat(probe.asked.get()).isEqualTo(3);
-        assertThat(testBed.sessions().leases()).isZero();
+            assertThat(uploaded).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+            assertThat(downloaded).isEqualTo(new DownloadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None()));
+            assertThat(changed).isEqualTo(new PermissionResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None()));
+            assertThat(probe.asked.get()).isEqualTo(3);
+            assertThat(testBed.sessions().leases()).isZero();
+        }
     }
 
     @Test
     @DisplayName("S3-RW-04 S3-EL-03 the elevated path (the administrator plan) is checked the same way, before the administrator probe")
     void administratorPathIsChecked() throws IOException {
         FixedProbe probe = new FixedProbe(new HiddenLinkProbe.Linked());
-        TransferBed testBed = startWith(probe);
-        ElevationPlan plan = new ElevationPlan.WindowsAdministratorCheck(new FixedRemoteCommand("admin-probe", "powershell.exe -NoLogo admin-probe"));
+        try (TransferBed testBed = startWith(probe)) {
+            ElevationPlan plan = new ElevationPlan.WindowsAdministratorCheck(new FixedRemoteCommand("admin-probe", "powershell.exe -NoLogo admin-probe"));
 
-        UploadResult result = testBed.transfer().upload(upload(new FileAccess.Elevated(plan)), TransferBed.source(CONTENT), testBed.control());
+            UploadResult result = testBed.transfer().upload(upload(new FileAccess.Elevated(plan)), TransferBed.source(CONTENT), testBed.control());
 
-        assertThat(result).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
-        assertThat(testBed.sessions().leases()).isZero();
+            assertThat(result).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+            assertThat(testBed.sessions().leases()).isZero();
+        }
     }
 
     @Test
     @DisplayName("S3-RW-04 a probe that cannot say (the command failed) refuses the path as invalid; one that did not run is NotDispatched / Failed with the reason")
     void unverifiedAndNotRun() throws IOException {
-        TransferBed unverified = startWith(new FixedProbe(new HiddenLinkProbe.Unverified()));
-        assertThat(unverified.transfer().upload(upload(new FileAccess.Direct()), TransferBed.source(CONTENT), unverified.control()))
-            .isEqualTo(new UploadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None(), CleanupState.COMPLETE));
-        unverified.close();
+        try (TransferBed unverified = startWith(new FixedProbe(new HiddenLinkProbe.Unverified()))) {
+            assertThat(unverified.transfer().upload(upload(new FileAccess.Direct()), TransferBed.source(CONTENT), unverified.control()))
+                .isEqualTo(new UploadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None(), CleanupState.COMPLETE));
+        }
 
-        TransferBed notRun = startWith(new FixedProbe(new HiddenLinkProbe.NotRun(TransferFailureCause.DEADLINE)));
-        assertThat(notRun.transfer().upload(upload(new FileAccess.Direct()), TransferBed.source(CONTENT), notRun.control())).isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.DEADLINE));
-        assertThat(notRun.transfer().download(download(), new TransferBed.Collecting(), notRun.control())).isEqualTo(new DownloadResult.Failed(TransferFailureCause.DEADLINE));
-        assertThat(notRun.transfer().applyPermissions(permissions(), notRun.control())).isEqualTo(new PermissionResult.NotDispatched(TransferFailureCause.DEADLINE));
-        assertThat(notRun.sessions().leases()).isZero();
+        try (TransferBed notRun = startWith(new FixedProbe(new HiddenLinkProbe.NotRun(TransferFailureCause.DEADLINE)))) {
+            assertThat(notRun.transfer().upload(upload(new FileAccess.Direct()), TransferBed.source(CONTENT), notRun.control())).isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.DEADLINE));
+            assertThat(notRun.transfer().download(download(), new TransferBed.Collecting(), notRun.control())).isEqualTo(new DownloadResult.Failed(TransferFailureCause.DEADLINE));
+            assertThat(notRun.transfer().applyPermissions(permissions(), notRun.control())).isEqualTo(new PermissionResult.NotDispatched(TransferFailureCause.DEADLINE));
+            assertThat(notRun.sessions().leases()).isZero();
+        }
     }
 
     @Test
     @DisplayName("S3-RW-04 a path with no link goes on to the SFTP work (the server was asked); a POSIX path is not asked about at all")
     void clearAndPosixPaths() throws IOException {
         FixedProbe probe = new FixedProbe(new HiddenLinkProbe.Clear());
-        TransferBed testBed = startWith(probe);
+        try (TransferBed testBed = startWith(probe)) {
+            // the Windows path does not exist on the POSIX-rooted test server; the answer of the SFTP work is not the subject, only that the work was begun
+            testBed.transfer().upload(upload(new FileAccess.Direct()), TransferBed.source(CONTENT), testBed.control());
+            int askedForWindows = probe.asked.get();
+            assertThat(testBed.sessions().leases()).as("a clear path goes on to the SFTP work, which leases a session").isEqualTo(1);
+            UploadResult posix = testBed.transfer().upload(testBed.upload("/plain.bin", CONTENT, OverwriteMode.FAIL_IF_EXISTS), TransferBed.source(CONTENT), testBed.control());
 
-        // the Windows path does not exist on the POSIX-rooted test server; the answer of the SFTP work is not the subject, only that the work was begun
-        testBed.transfer().upload(upload(new FileAccess.Direct()), TransferBed.source(CONTENT), testBed.control());
-        int askedForWindows = probe.asked.get();
-        assertThat(testBed.sessions().leases()).as("a clear path goes on to the SFTP work, which leases a session").isEqualTo(1);
-        UploadResult posix = testBed.transfer().upload(testBed.upload("/plain.bin", CONTENT, OverwriteMode.FAIL_IF_EXISTS), TransferBed.source(CONTENT), testBed.control());
-
-        assertThat(askedForWindows).isEqualTo(1);
-        assertThat(testBed.sessions().leases()).as("the POSIX path too").isEqualTo(2);
-        assertThat(probe.asked.get()).as("the POSIX path was not asked about").isEqualTo(1);
-        assertThat(posix).isInstanceOf(UploadResult.Published.class);
+            assertThat(askedForWindows).isEqualTo(1);
+            assertThat(testBed.sessions().leases()).as("the POSIX path too").isEqualTo(2);
+            assertThat(probe.asked.get()).as("the POSIX path was not asked about").isEqualTo(1);
+            assertThat(posix).isInstanceOf(UploadResult.Published.class);
+        }
     }
 }

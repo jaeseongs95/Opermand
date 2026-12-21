@@ -52,6 +52,7 @@ import org.apache.sshd.common.session.Session;
 import org.apache.sshd.server.SshServer;
 import org.apache.sshd.server.command.CommandFactory;
 import org.apache.sshd.sftp.server.SftpSubsystemFactory;
+import org.jspecify.annotations.NonNull;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 /**
@@ -124,7 +125,7 @@ final class TransferBed implements AutoCloseable {
         SpaceProbe spaceProbe = new SpaceProbe();
         SftpUploader uploader = new SftpUploader(checker, replacer, classifier, channels, spaceProbe);
         SftpDownloader downloader = new SftpDownloader(checker, classifier, channels);
-        TargetSource noTargets = id -> new TargetLookup.NotRegistered(id);
+        TargetSource noTargets = TargetLookup.NotRegistered::new;
         ElevationProbe probe = new ElevationProbe(executor, noTargets);
         SudoSftpChannels sudoChannels = new SudoSftpChannels(channels, classifier, target -> List.of(new SftpServerPath(EMPTY_PLACE), new SftpServerPath(SUDO_SERVER)));
         this.transfer = new MinaRemoteFileTransfer(sessions, channels, checker, uploader, downloader, classifier, sudoChannels, probe, scheduler, Clock.systemUTC(),
@@ -196,7 +197,7 @@ final class TransferBed implements AutoCloseable {
         private final transient AtomicReference<Runnable> lastTask = new AtomicReference<>();
 
         @Override
-        public ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+        public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
             lastTask.set(task);
             return super.schedule(task, startTime);
         }

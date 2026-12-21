@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.server.config;
 
+import org.jspecify.annotations.NonNull;
 import org.springframework.context.annotation.Condition;
 import org.springframework.context.annotation.ConditionContext;
 import org.springframework.core.env.Environment;
@@ -13,7 +14,7 @@ import org.springframework.core.type.AnnotatedTypeMetadata;
 final class EnvironmentEditorCondition implements Condition {
 
     @Override
-    public boolean matches(ConditionContext context, AnnotatedTypeMetadata metadata) {
+    public boolean matches(ConditionContext context, @NonNull AnnotatedTypeMetadata metadata) {
         Environment env = context.getEnvironment();
         if (!RuntimeEnvOverrideLoader.isEnabled(env)) {
             return false;

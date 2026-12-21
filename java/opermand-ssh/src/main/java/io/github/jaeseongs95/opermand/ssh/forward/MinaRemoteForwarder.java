@@ -135,7 +135,7 @@ public final class MinaRemoteForwarder implements RemoteForwarder {
                 }
                 // A channel that is given up stays alive until the server answers or the grace passes, and holds its permit until then.
                 case ChannelOpening.Outcome.Stopped stopped -> refused(stopped.cause());
-                case ChannelOpening.Outcome.Lost lost -> {
+                case ChannelOpening.Outcome.Lost _ -> {
                     // The session is gone and so is the channel. The request was sent: the target may have connected before that.
                     lease.close();
                     yield new ForwardOpenResult.Unconfirmed(new UnconfirmedCause.TransportLost());

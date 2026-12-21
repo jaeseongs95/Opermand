@@ -70,6 +70,10 @@ final class SystemdEnvCodec {
         if (!needsQuotes) {
             return value;
         }
+        return quoteValue(value);
+    }
+
+    private static String quoteValue(String value) {
         StringBuilder out = new StringBuilder(value.length() + 8);
         out.append('"');
         for (int i = 0; i < value.length(); i++) {
@@ -93,6 +97,9 @@ final class SystemdEnvCodec {
 
     String unquote(String value, int lineNumber, boolean strictSyntax) {
         if (value.length() >= 2 && value.startsWith("'") && value.endsWith("'")) {
+            if (strictSyntax && value.indexOf('\'', 1) != value.length() - 1) {
+                throw new IllegalArgumentException("Unexpected quote in environment file at line " + lineNumber);
+            }
             return value.substring(1, value.length() - 1);
         }
         if (value.startsWith("\"")) {
@@ -118,6 +125,9 @@ final class SystemdEnvCodec {
                     if (i == value.length() - 1) {
                         closed = true;
                         break;
+                    }
+                    if (strictSyntax) {
+                        throw new IllegalArgumentException("Unexpected quote in environment file at line " + lineNumber);
                     }
                     out.append(c);
                     i++;

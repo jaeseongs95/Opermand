@@ -69,13 +69,13 @@ class OpenSshExecPilotTest {
         return channel;
     }
 
-    private static void sendSignal(ChannelExec channel, String name) throws IOException {
+    private static void sendIntSignal(ChannelExec channel) throws IOException {
         Session session = channel.getSession();
         Buffer buffer = session.createBuffer(SshConstants.SSH_MSG_CHANNEL_REQUEST);
         buffer.putUInt(channel.getRecipient());
         buffer.putString("signal");
         buffer.putBoolean(false);
-        buffer.putString(name);
+        buffer.putString("INT");
         IoWriteFuture written = session.writePacket(buffer);
         assertThat(written.await(LIMIT)).isTrue();
     }
@@ -129,7 +129,7 @@ class OpenSshExecPilotTest {
             try (ReplyAwareExec channel = newExec(session, longRunning, OutputStream.nullOutputStream())) {
                 channel.open().verify(LIMIT);
                 assertThat(channel.accepted.get(LIMIT.toSeconds(), TimeUnit.SECONDS)).isTrue();
-                sendSignal(channel, "INT");
+                sendIntSignal(channel);
                 switch (target.platform()) {
                     case LINUX -> {
                         Set<ClientChannelEvent> events = channel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), LIMIT);

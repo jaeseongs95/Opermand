@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -36,6 +37,7 @@ import io.github.jaeseongs95.opermand.ssh.session.JumpResolution;
 import io.github.jaeseongs95.opermand.ssh.session.ProxyJumpResolver;
 import jakarta.validation.Validation;
 import jakarta.validation.Validator;
+import jakarta.validation.ValidatorFactory;
 
 /**
  * The credentials of a profile from the {@code SSH_MCP_*} settings (vendor rules EV-01 to EV-13, cases VR-375 to VR-403 of vendor-ssh-mcp-rules.md, section 4.3). The
@@ -44,7 +46,13 @@ import jakarta.validation.Validator;
  */
 class EnvironmentCredentialSourceTest {
 
-    private static final Validator VALIDATOR = Validation.buildDefaultValidatorFactory().getValidator();
+    private static final ValidatorFactory VALIDATOR_FACTORY = Validation.buildDefaultValidatorFactory();
+    private static final Validator VALIDATOR = VALIDATOR_FACTORY.getValidator();
+
+    @AfterAll
+    static void closeValidatorFactory() {
+        VALIDATOR_FACTORY.close();
+    }
 
     @TempDir
     Path directory;
@@ -55,7 +63,7 @@ class EnvironmentCredentialSourceTest {
         StandardEnvironment environment = new StandardEnvironment();
         environment.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
         environment.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
-        environment.getPropertySources().addFirst(new MapPropertySource("test", new HashMap<String, Object>(values)));
+        environment.getPropertySources().addFirst(new MapPropertySource("test", new HashMap<>(values)));
         return environment;
     }
 
@@ -71,12 +79,12 @@ class EnvironmentCredentialSourceTest {
         return Files.writeString(file, text, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING);
     }
 
-    /** Loads a file with the one profile {@code name} that has the keys of {@code profileKeys}, and resolves its credential from the values. */
-    private CredentialLookup resolve(String name, String profileKeys, Map<String, String> values) throws IOException {
-        Path config = Files.writeString(directory.resolve("config-" + name.hashCode() + ".toml"), "[[profiles]]\nname = \"" + name + "\"\nhost = \"h\"\nuser = \"u\"\n"
+    /** Loads a file with the one profile {@code aws-local} that has the keys of {@code profileKeys}, and resolves its credential from the values. */
+    private CredentialLookup resolve(String profileKeys, Map<String, String> values) throws IOException {
+        Path config = Files.writeString(directory.resolve("config-aws-local.toml"), "[[profiles]]\nname = \"aws-local\"\nhost = \"h\"\nuser = \"u\"\n"
             + profileKeys + "\n");
         ProfileCatalog catalog = loader.load(config);
-        ProfileEntry entry = catalog.entries().get(0);
+        ProfileEntry entry = catalog.entries().getFirst();
         return new EnvironmentCredentialSource(environment(values), catalog).resolve(entry.alias(), entry.connection());
     }
 
@@ -118,7 +126,7 @@ class EnvironmentCredentialSourceTest {
     @Test
     @DisplayName("VR-377: the password variable of the profile wins over the global one")
     void theProfilePasswordWins() throws IOException {
-        CredentialLookup lookup = resolve("aws-local", "auth = \"password\"", Map.of("SSH_MCP_AWS_LOCAL_PASSWORD", "p1", "SSH_MCP_PASSWORD", "p2"));
+        CredentialLookup lookup = resolve("auth = \"password\"", Map.of("SSH_MCP_AWS_LOCAL_PASSWORD", "p1", "SSH_MCP_PASSWORD", "p2"));
 
         assertThat(revealed(passwordOf(lookup).password())).isEqualTo("p1");
     }
@@ -126,13 +134,13 @@ class EnvironmentCredentialSourceTest {
     @Test
     @DisplayName("VR-378: the global password is used when the profile has none")
     void theGlobalPasswordIsTheFallback() throws IOException {
-        assertThat(revealed(passwordOf(resolve("aws-local", "auth = \"password\"", Map.of("SSH_MCP_PASSWORD", "p2"))).password())).isEqualTo("p2");
+        assertThat(revealed(passwordOf(resolve("auth = \"password\"", Map.of("SSH_MCP_PASSWORD", "p2"))).password())).isEqualTo("p2");
     }
 
     @Test
     @DisplayName("VR-379: an empty variable of the profile is no variable, so the global password is used")
     void anEmptyVariableCountsAsNone() throws IOException {
-        CredentialLookup lookup = resolve("aws-local", "auth = \"password\"", Map.of("SSH_MCP_AWS_LOCAL_PASSWORD", "", "SSH_MCP_PASSWORD", "p2"));
+        CredentialLookup lookup = resolve("auth = \"password\"", Map.of("SSH_MCP_AWS_LOCAL_PASSWORD", "", "SSH_MCP_PASSWORD", "p2"));
 
         assertThat(revealed(passwordOf(lookup).password())).isEqualTo("p2");
     }
@@ -142,9 +150,9 @@ class EnvironmentCredentialSourceTest {
     void theSudoPasswordIsNotRead() throws IOException {
         Map<String, String> values = Map.of("SSH_MCP_AWS_LOCAL_SUDO_PASSWORD", "s1", "SSH_MCP_SUDO_PASSWORD", "s2");
 
-        assertThat(missesOf(resolve("aws-local", "auth = \"password\"", values))).extracting(CredentialMiss::place).containsExactly("SSH_MCP_AWS_LOCAL_PASSWORD",
+        assertThat(missesOf(resolve("auth = \"password\"", values))).extracting(CredentialMiss::place).containsExactly("SSH_MCP_AWS_LOCAL_PASSWORD",
             "SSH_MCP_PASSWORD");
-        assertThat(revealed(passwordOf(resolve("aws-local", "auth = \"password\"", Map.of("SSH_MCP_PASSWORD", "p", "SSH_MCP_SUDO_PASSWORD", "s2"))).password())).isEqualTo("p");
+        assertThat(revealed(passwordOf(resolve("auth = \"password\"", Map.of("SSH_MCP_PASSWORD", "p", "SSH_MCP_SUDO_PASSWORD", "s2"))).password())).isEqualTo("p");
     }
 
     @Test
@@ -153,9 +161,9 @@ class EnvironmentCredentialSourceTest {
         Path key = file("keys/id", "PRIVATE KEY TEXT\n");
         String keyRef = "auth = \"key\"\nkeyRef = " + literal(key);
 
-        SshCredential.PrivateKey own = keyOf(resolve("aws-local", keyRef, Map.of("SSH_MCP_AWS_LOCAL_PASSPHRASE", "f1", "SSH_MCP_PASSPHRASE", "f2")));
-        SshCredential.PrivateKey global = keyOf(resolve("aws-local", keyRef, Map.of("SSH_MCP_PASSPHRASE", "f2")));
-        SshCredential.PrivateKey none = keyOf(resolve("aws-local", keyRef, Map.of()));
+        SshCredential.PrivateKey own = keyOf(resolve(keyRef, Map.of("SSH_MCP_AWS_LOCAL_PASSPHRASE", "f1", "SSH_MCP_PASSPHRASE", "f2")));
+        SshCredential.PrivateKey global = keyOf(resolve(keyRef, Map.of("SSH_MCP_PASSPHRASE", "f2")));
+        SshCredential.PrivateKey none = keyOf(resolve(keyRef, Map.of()));
 
         assertThat(own.passphrase()).isEqualTo(Setting.given(SecretValue.of("f1")));
         assertThat(global.passphrase()).isEqualTo(Setting.given(SecretValue.of("f2")));
@@ -170,9 +178,9 @@ class EnvironmentCredentialSourceTest {
         Path c = file("keys/c", "key c\n");
         Map<String, String> values = Map.of("SSH_MCP_AWS_LOCAL_KEY", b.toString(), "SSH_MCP_KEY", c.toString());
 
-        assertThat(revealed(keyOf(resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(a), values)).pem())).isEqualTo("key a\n");
-        assertThat(revealed(keyOf(resolve("aws-local", "auth = \"key\"", values)).pem())).isEqualTo("key b\n");
-        assertThat(revealed(keyOf(resolve("aws-local", "auth = \"key\"", Map.of("SSH_MCP_KEY", c.toString()))).pem())).isEqualTo("key c\n");
+        assertThat(revealed(keyOf(resolve("auth = \"key\"\nkeyRef = " + literal(a), values)).pem())).isEqualTo("key a\n");
+        assertThat(revealed(keyOf(resolve("auth = \"key\"", values)).pem())).isEqualTo("key b\n");
+        assertThat(revealed(keyOf(resolve("auth = \"key\"", Map.of("SSH_MCP_KEY", c.toString()))).pem())).isEqualTo("key c\n");
     }
 
     @Test
@@ -181,7 +189,7 @@ class EnvironmentCredentialSourceTest {
         Path home = directory.resolve("home");
         file("home/.ssh/id", "home key\n");
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = '~/.ssh/id'", Map.of("HOME", home.toString()));
+        CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = '~/.ssh/id'", Map.of("HOME", home.toString()));
 
         assertThat(revealed(keyOf(lookup).pem())).isEqualTo("home key\n");
     }
@@ -192,7 +200,7 @@ class EnvironmentCredentialSourceTest {
         Path home = directory.resolve("h");
         file("hu/x", "the file 2.x would have read\n");
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = '~u/x'", Map.of("HOME", home.toString()));
+        CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = '~u/x'", Map.of("HOME", home.toString()));
 
         assertThat(missesOf(lookup)).extracting(CredentialMiss::place).singleElement().asString().contains("does not exist");
     }
@@ -200,7 +208,7 @@ class EnvironmentCredentialSourceTest {
     @Test
     @DisplayName("VR-387 (2.x와 다름: 2.x read a folder named ~ under the working directory; a path is never searched in the working directory by accident): ~/k with no home known is not expanded and is not found")
     void aTildeWithoutAHomeIsNotExpanded() throws IOException {
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = '~/k'", Map.of());
+        CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = '~/k'", Map.of());
 
         assertThat(missesOf(lookup)).extracting(CredentialMiss::place).singleElement().asString().contains("does not exist");
     }
@@ -210,7 +218,7 @@ class EnvironmentCredentialSourceTest {
     void theUserHomeIsTheFallbackHome() throws IOException {
         file("userhome/k", "fallback key\n");
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = '~/k'", Map.of("user.home", directory.resolve("userhome").toString()));
+        CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = '~/k'", Map.of("user.home", directory.resolve("userhome").toString()));
 
         assertThat(revealed(keyOf(lookup).pem())).isEqualTo("fallback key\n");
     }
@@ -221,7 +229,7 @@ class EnvironmentCredentialSourceTest {
     void aHomeThatIsNotAbsoluteHereIsIgnored(String home) throws IOException {
         file("userhome/k", "fallback key\n");
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = '~/k'", Map.of("HOME", home, "user.home", directory.resolve("userhome").toString()));
+        CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = '~/k'", Map.of("HOME", home, "user.home", directory.resolve("userhome").toString()));
 
         assertThat(revealed(keyOf(lookup).pem())).isEqualTo("fallback key\n");
     }
@@ -231,7 +239,7 @@ class EnvironmentCredentialSourceTest {
     void aHomeThatIsNotAPathIsIgnored() throws IOException {
         file("userhome/k", "fallback key\n");
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = '~/k'", Map.of("HOME", "\0bad", "user.home", directory.resolve("userhome").toString()));
+        CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = '~/k'", Map.of("HOME", "\0bad", "user.home", directory.resolve("userhome").toString()));
 
         assertThat(revealed(keyOf(lookup).pem())).isEqualTo("fallback key\n");
     }
@@ -239,7 +247,7 @@ class EnvironmentCredentialSourceTest {
     @Test
     @DisplayName("VR-388: a key file that does not exist is skipped by a profile that does not use a key, and the password is used")
     void aMissingKeyDoesNotStopAPasswordProfile() throws IOException {
-        CredentialLookup lookup = resolve("aws-local", "auth = \"password\"\nkeyRef = " + literal(directory.resolve("no-such-key")), Map.of("SSH_MCP_PASSWORD", "p"));
+        CredentialLookup lookup = resolve("auth = \"password\"\nkeyRef = " + literal(directory.resolve("no-such-key")), Map.of("SSH_MCP_PASSWORD", "p"));
 
         assertThat(revealed(passwordOf(lookup).password())).isEqualTo("p");
     }
@@ -249,7 +257,7 @@ class EnvironmentCredentialSourceTest {
     void aMissingKeyFileIsAMiss() throws IOException {
         Path missing = directory.resolve("no-such-key");
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(missing), Map.of("SSH_MCP_PASSWORD", "p"));
+        CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = " + literal(missing), Map.of("SSH_MCP_PASSWORD", "p"));
 
         assertThat(missesOf(lookup)).singleElement().satisfies(miss -> {
             assertThat(miss.part()).isEqualTo(CredentialPart.PRIVATE_KEY);
@@ -262,7 +270,7 @@ class EnvironmentCredentialSourceTest {
     void aKeyPathThatIsAFolderIsNotSkipped() throws IOException {
         Path folder = Files.createDirectory(directory.resolve("a-folder"));
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(folder), Map.of("SSH_MCP_PASSWORD", "p"));
+        CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = " + literal(folder), Map.of("SSH_MCP_PASSWORD", "p"));
 
         assertThat(missesOf(lookup)).singleElement().satisfies(miss -> assertThat(miss.place()).contains("keyRef of the profile").contains("is not a regular file").doesNotContain(folder.toString()));
     }
@@ -272,7 +280,7 @@ class EnvironmentCredentialSourceTest {
     void anEmptyKeyFileIsAMiss() throws IOException {
         Path empty = file("keys/empty", "");
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(empty), Map.of());
+        CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = " + literal(empty), Map.of());
 
         assertThat(missesOf(lookup)).singleElement().satisfies(miss -> assertThat(miss.place()).contains("keyRef of the profile").contains("is empty").doesNotContain(empty.toString()));
     }
@@ -290,7 +298,7 @@ class EnvironmentCredentialSourceTest {
         logger.addAppender(appender);
         CredentialLookup lookup;
         try {
-            lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(key), Map.of());
+            lookup = resolve("auth = \"key\"\nkeyRef = " + literal(key), Map.of());
         } finally {
             logger.detachAppender(appender);
         }
@@ -314,7 +322,7 @@ class EnvironmentCredentialSourceTest {
         TestFiles.requireOrSkip("links", TestFiles.canLink(link, real),
             "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(link), Map.of());
+        CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = " + literal(link), Map.of());
         assertThat(missesOf(lookup)).singleElement().satisfies(miss -> {
             assertThat(miss.part()).isEqualTo(CredentialPart.PRIVATE_KEY);
             assertThat(miss.place()).contains("owner-only").doesNotContain(link.toString()).doesNotContain(real.toString());
@@ -326,7 +334,7 @@ class EnvironmentCredentialSourceTest {
     void aKeyFileOfAnotherOwnerIsRefused() throws IOException {
         Path foreign = TestFiles.foreignOwnedFile();
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(foreign), Map.of());
+        CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = " + literal(foreign), Map.of());
 
         assertThat(missesOf(lookup)).singleElement().satisfies(miss -> {
             assertThat(miss.part()).isEqualTo(CredentialPart.PRIVATE_KEY);
@@ -340,7 +348,7 @@ class EnvironmentCredentialSourceTest {
         Path key = file("keys/id", "the key\n");
         file("keys/id-cert.pub", "the certificate\n");
 
-        SshCredential.PrivateKey credential = keyOf(resolve("aws-local", "auth = \"key\"\ncert = true\nkeyRef = " + literal(key), Map.of()));
+        SshCredential.PrivateKey credential = keyOf(resolve("auth = \"key\"\ncert = true\nkeyRef = " + literal(key), Map.of()));
 
         assertThat(revealed(credential.pem())).isEqualTo("the key\n");
         assertThat(credential.certificate()).isEqualTo(Setting.given("the certificate\n"));
@@ -352,7 +360,7 @@ class EnvironmentCredentialSourceTest {
         Path key = file("keys/id.pub", "the key\n");
         file("keys/id-cert.pub", "the certificate\n");
 
-        SshCredential.PrivateKey credential = keyOf(resolve("aws-local", "auth = \"key\"\ncert = true\nkeyRef = " + literal(key), Map.of()));
+        SshCredential.PrivateKey credential = keyOf(resolve("auth = \"key\"\ncert = true\nkeyRef = " + literal(key), Map.of()));
 
         assertThat(credential.certificate()).isEqualTo(Setting.given("the certificate\n"));
     }
@@ -363,7 +371,7 @@ class EnvironmentCredentialSourceTest {
         Path key = file("keys/id", "the key\n");
         Path certificate = file("elsewhere/x", "another certificate\n");
 
-        SshCredential.PrivateKey credential = keyOf(resolve("aws-local", "auth = \"key\"\ncert = true\nkeyRef = " + literal(key),
+        SshCredential.PrivateKey credential = keyOf(resolve("auth = \"key\"\ncert = true\nkeyRef = " + literal(key),
             Map.of("SSH_MCP_AWS_LOCAL_CERT", certificate.toString())));
 
         assertThat(credential.certificate()).isEqualTo(Setting.given("another certificate\n"));
@@ -374,9 +382,9 @@ class EnvironmentCredentialSourceTest {
     void aMissingCertificateIsSkipped() throws IOException {
         Path key = file("keys/id", "the key\n");
 
-        assertThat(keyOf(resolve("aws-local", "auth = \"key\"\ncert = true\nkeyRef = " + literal(key), Map.of())).certificate().isGiven()).isFalse();
+        assertThat(keyOf(resolve("auth = \"key\"\ncert = true\nkeyRef = " + literal(key), Map.of())).certificate().isGiven()).isFalse();
         file("keys/id-cert.pub", "the certificate\n");
-        assertThat(keyOf(resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(key), Map.of())).certificate().isGiven()).isFalse();
+        assertThat(keyOf(resolve("auth = \"key\"\nkeyRef = " + literal(key), Map.of())).certificate().isGiven()).isFalse();
     }
 
     @Test
@@ -385,7 +393,7 @@ class EnvironmentCredentialSourceTest {
         Path key = file("keys/id", "the key\n");
         Path certificate = file("keys/id-cert.pub", "");
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\ncert = true\nkeyRef = " + literal(key), Map.of());
+        CredentialLookup lookup = resolve("auth = \"key\"\ncert = true\nkeyRef = " + literal(key), Map.of());
 
         assertThat(missesOf(lookup)).singleElement().satisfies(miss -> {
             assertThat(miss.part()).isEqualTo(CredentialPart.CERTIFICATE);
@@ -396,7 +404,7 @@ class EnvironmentCredentialSourceTest {
     @Test
     @DisplayName("VR-394: an agent profile gets the agent when SSH_AUTH_SOCK is set")
     void anAgentProfileGetsTheAgent() throws IOException {
-        CredentialLookup lookup = resolve("aws-local", "auth = \"agent\"", Map.of("SSH_AUTH_SOCK", "/run/agent.sock"));
+        CredentialLookup lookup = resolve("auth = \"agent\"", Map.of("SSH_AUTH_SOCK", "/run/agent.sock"));
 
         assertThat(lookup).isEqualTo(new CredentialLookup.Resolved(new SshCredential.Agent()));
     }
@@ -406,7 +414,7 @@ class EnvironmentCredentialSourceTest {
     void aKeyProfileDoesNotUseTheAgent() throws IOException {
         Path key = file("keys/id", "the key\n");
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(key), Map.of("SSH_AUTH_SOCK", "/run/agent.sock"));
+        CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = " + literal(key), Map.of("SSH_AUTH_SOCK", "/run/agent.sock"));
 
         assertThat(keyOf(lookup).pem()).isNotNull();
     }
@@ -414,9 +422,9 @@ class EnvironmentCredentialSourceTest {
     @Test
     @DisplayName("VR-396, VR-397: a keychain profile is unsupported, whatever its entry says")
     void aKeychainProfileIsUnsupported() throws IOException {
-        assertThat(resolve("aws-local", "auth = \"keychain\"\nkeychainEntry = \"svc/acct\"\nkeyRef = " + literal(file("keys/id", "k\n")), Map.of("SSH_MCP_PASSWORD", "p")))
+        assertThat(resolve("auth = \"keychain\"\nkeychainEntry = \"svc/acct\"\nkeyRef = " + literal(file("keys/id", "k\n")), Map.of("SSH_MCP_PASSWORD", "p")))
             .isEqualTo(new CredentialLookup.Unsupported(AuthMethod.KEYCHAIN));
-        assertThat(resolve("aws-local", "auth = \"keychain\"\nkeychainEntry = \"/\"", Map.of())).isEqualTo(new CredentialLookup.Unsupported(AuthMethod.KEYCHAIN));
+        assertThat(resolve("auth = \"keychain\"\nkeychainEntry = \"/\"", Map.of())).isEqualTo(new CredentialLookup.Unsupported(AuthMethod.KEYCHAIN));
     }
 
     @Test
@@ -424,7 +432,7 @@ class EnvironmentCredentialSourceTest {
     void aPasswordProfileGetsThePasswordOnly() throws IOException {
         Path key = file("keys/id", "the key\n");
 
-        CredentialLookup lookup = resolve("aws-local", "auth = \"password\"\nkeyRef = " + literal(key), Map.of("SSH_MCP_PASSWORD", "p"));
+        CredentialLookup lookup = resolve("auth = \"password\"\nkeyRef = " + literal(key), Map.of("SSH_MCP_PASSWORD", "p"));
 
         assertThat(revealed(passwordOf(lookup).password())).isEqualTo("p");
     }
@@ -432,7 +440,7 @@ class EnvironmentCredentialSourceTest {
     @Test
     @DisplayName("VR-399 (2.x와 다름: 2.x threw a sentence; the port answers with the misses, each naming a variable, and the caller words the error): a password profile with no password variable gets a miss that names both variables")
     void aMissingPasswordNamesBothVariables() throws IOException {
-        CredentialLookup lookup = resolve("aws-local", "auth = \"password\"", Map.of());
+        CredentialLookup lookup = resolve("auth = \"password\"", Map.of());
 
         assertThat(missesOf(lookup)).containsExactly(new CredentialMiss(CredentialPart.PASSWORD, "SSH_MCP_AWS_LOCAL_PASSWORD"),
             new CredentialMiss(CredentialPart.PASSWORD, "SSH_MCP_PASSWORD"));
@@ -441,7 +449,7 @@ class EnvironmentCredentialSourceTest {
     @Test
     @DisplayName("VR-400: an agent profile with no key, no password and no SSH_AUTH_SOCK gets a miss for every place that was searched")
     void aMissingAgentNamesEveryPlace() throws IOException {
-        assertThat(missesOf(resolve("aws-local", "auth = \"agent\"", Map.of()))).extracting(CredentialMiss::place).containsExactly("keyRef of the profile",
+        assertThat(missesOf(resolve("auth = \"agent\"", Map.of()))).extracting(CredentialMiss::place).containsExactly("keyRef of the profile",
             "SSH_MCP_AWS_LOCAL_KEY", "SSH_MCP_KEY", "SSH_MCP_AWS_LOCAL_PASSWORD", "SSH_MCP_PASSWORD", "SSH_AUTH_SOCK");
     }
 
@@ -450,7 +458,7 @@ class EnvironmentCredentialSourceTest {
     void aProfileWithoutAuthGetsTheKey() throws IOException {
         Path key = file("keys/id", "the key\n");
 
-        CredentialLookup lookup = resolve("aws-local", "", Map.of("SSH_MCP_AWS_LOCAL_KEY", key.toString()));
+        CredentialLookup lookup = resolve("", Map.of("SSH_MCP_AWS_LOCAL_KEY", key.toString()));
 
         assertThat(revealed(keyOf(lookup).pem())).isEqualTo("the key\n");
     }
@@ -458,7 +466,7 @@ class EnvironmentCredentialSourceTest {
     @Test
     @DisplayName("a profile without auth with only SSH_MCP_PASSWORD gets the password")
     void aProfileWithoutAuthGetsThePassword() throws IOException {
-        assertThat(revealed(passwordOf(resolve("aws-local", "", Map.of("SSH_MCP_PASSWORD", "p"))).password())).isEqualTo("p");
+        assertThat(revealed(passwordOf(resolve("", Map.of("SSH_MCP_PASSWORD", "p"))).password())).isEqualTo("p");
     }
 
     @Test
@@ -467,8 +475,8 @@ class EnvironmentCredentialSourceTest {
         Path a = file("keys/a", "key a\n");
         Path b = file("keys/b", "key b\n");
 
-        CredentialLookup byVariableLookup = resolve("aws-local", "", Map.of("SSH_MCP_KEY", b.toString(), "SSH_MCP_PASSWORD", "p", "SSH_MCP_PASSPHRASE", "f"));
-        CredentialLookup byReferenceLookup = resolve("aws-local", "auth = \"agent\"\nkeyRef = " + literal(a), Map.of("SSH_MCP_KEY", b.toString(), "SSH_MCP_PASSWORD", "p"));
+        CredentialLookup byVariableLookup = resolve("", Map.of("SSH_MCP_KEY", b.toString(), "SSH_MCP_PASSWORD", "p", "SSH_MCP_PASSPHRASE", "f"));
+        CredentialLookup byReferenceLookup = resolve("auth = \"agent\"\nkeyRef = " + literal(a), Map.of("SSH_MCP_KEY", b.toString(), "SSH_MCP_PASSWORD", "p"));
 
         assertThat(byVariableLookup).isInstanceOfSatisfying(CredentialLookup.Resolved.class, resolved ->
             assertThat(resolved.credential()).isInstanceOfSatisfying(SshCredential.KeyAndPassword.class, both -> {
@@ -486,8 +494,8 @@ class EnvironmentCredentialSourceTest {
     @Test
     @DisplayName("an agent profile with only SSH_AUTH_SOCK still gets the agent, and a password takes its place when there is one")
     void theSocketIsTheLastResort() throws IOException {
-        assertThat(resolve("aws-local", "", Map.of("SSH_AUTH_SOCK", "/run/agent.sock"))).isEqualTo(new CredentialLookup.Resolved(new SshCredential.Agent()));
-        assertThat(revealed(passwordOf(resolve("aws-local", "", Map.of("SSH_AUTH_SOCK", "/run/agent.sock", "SSH_MCP_PASSWORD", "p"))).password())).isEqualTo("p");
+        assertThat(resolve("", Map.of("SSH_AUTH_SOCK", "/run/agent.sock"))).isEqualTo(new CredentialLookup.Resolved(new SshCredential.Agent()));
+        assertThat(revealed(passwordOf(resolve("", Map.of("SSH_AUTH_SOCK", "/run/agent.sock", "SSH_MCP_PASSWORD", "p"))).password())).isEqualTo("p");
     }
 
     @Test
@@ -495,7 +503,7 @@ class EnvironmentCredentialSourceTest {
     void aNamedKeyFileThatIsMissingIsAMiss() throws IOException {
         Path missing = directory.resolve("no-such-key");
 
-        CredentialLookup lookup = resolve("aws-local", "", Map.of("SSH_MCP_AWS_LOCAL_KEY", missing.toString(), "SSH_MCP_PASSWORD", "p", "SSH_AUTH_SOCK", "/run/agent.sock"));
+        CredentialLookup lookup = resolve("", Map.of("SSH_MCP_AWS_LOCAL_KEY", missing.toString(), "SSH_MCP_PASSWORD", "p", "SSH_AUTH_SOCK", "/run/agent.sock"));
 
         assertThat(missesOf(lookup)).singleElement().satisfies(miss -> assertThat(miss.place()).contains("SSH_MCP_AWS_LOCAL_KEY").contains("does not exist").doesNotContain(missing.toString()));
     }
@@ -505,7 +513,7 @@ class EnvironmentCredentialSourceTest {
     void anExplicitPasswordProfileIgnoresTheKey() throws IOException {
         Path key = file("keys/id", "the key\n");
 
-        assertThat(missesOf(resolve("aws-local", "auth = \"password\"", Map.of("SSH_MCP_KEY", key.toString())))).extracting(CredentialMiss::place)
+        assertThat(missesOf(resolve("auth = \"password\"", Map.of("SSH_MCP_KEY", key.toString())))).extracting(CredentialMiss::place)
             .containsExactly("SSH_MCP_AWS_LOCAL_PASSWORD", "SSH_MCP_PASSWORD");
     }
 
@@ -514,7 +522,7 @@ class EnvironmentCredentialSourceTest {
     void anEmptyKeyFileOfAnAgentProfileIsAMiss() throws IOException {
         Path empty = file("keys/empty", "");
 
-        CredentialLookup lookup = resolve("aws-local", "", Map.of("SSH_MCP_AWS_LOCAL_KEY", empty.toString(), "SSH_MCP_PASSWORD", "p"));
+        CredentialLookup lookup = resolve("", Map.of("SSH_MCP_AWS_LOCAL_KEY", empty.toString(), "SSH_MCP_PASSWORD", "p"));
 
         assertThat(missesOf(lookup)).singleElement().satisfies(miss -> assertThat(miss.place()).contains("SSH_MCP_AWS_LOCAL_KEY").contains("is empty"));
     }
@@ -522,7 +530,7 @@ class EnvironmentCredentialSourceTest {
     @Test
     @DisplayName("an agent profile whose key path is not a valid path (a NUL character, invalid on every system) gets a miss, and does not fall back to the password")
     void anInvalidKeyPathOfAnAgentProfileIsAMiss() throws IOException {
-        CredentialLookup lookup = resolve("aws-local", "", Map.of("SSH_MCP_KEY", "bad\0key", "SSH_MCP_PASSWORD", "p"));
+        CredentialLookup lookup = resolve("", Map.of("SSH_MCP_KEY", "bad\0key", "SSH_MCP_PASSWORD", "p"));
 
         assertThat(missesOf(lookup)).singleElement().satisfies(miss -> assertThat(miss.place()).contains("SSH_MCP_KEY").contains("cannot be read"));
     }
@@ -533,7 +541,7 @@ class EnvironmentCredentialSourceTest {
         Path key = file("keys/id", "the key\n");
         file("keys/id-cert.pub", "the certificate\n");
 
-        SshCredential.PrivateKey credential = keyOf(resolve("aws-local", "cert = true", Map.of("SSH_MCP_AWS_LOCAL_KEY", key.toString())));
+        SshCredential.PrivateKey credential = keyOf(resolve("cert = true", Map.of("SSH_MCP_AWS_LOCAL_KEY", key.toString())));
 
         assertThat(revealed(credential.pem())).isEqualTo("the key\n");
         assertThat(credential.certificate()).isEqualTo(Setting.given("the certificate\n"));
@@ -545,7 +553,7 @@ class EnvironmentCredentialSourceTest {
         String pem = "-----BEGIN OPENSSH PRIVATE KEY-----\nSECRETBODY\n-----END OPENSSH PRIVATE KEY-----\n";
 
         for (String profileKeys : List.of("", "auth = \"key\"")) {
-            CredentialLookup lookup = resolve("aws-local", profileKeys, Map.of("SSH_MCP_KEY", pem, "SSH_MCP_PASSWORD", "p"));
+            CredentialLookup lookup = resolve(profileKeys, Map.of("SSH_MCP_KEY", pem, "SSH_MCP_PASSWORD", "p"));
 
             assertThat(lookup).isInstanceOf(CredentialLookup.Missing.class);
             assertThat(lookup.toString()).doesNotContain("SECRETBODY").doesNotContain("BEGIN");
@@ -560,8 +568,8 @@ class EnvironmentCredentialSourceTest {
         Files.createDirectories(directory.resolve("keys/id-cert.pub"));
         Path folder = Files.createDirectory(directory.resolve("cert-folder"));
 
-        CredentialLookup next = resolve("aws-local", "cert = true", Map.of("SSH_MCP_AWS_LOCAL_KEY", key.toString()));
-        CredentialLookup named = resolve("aws-local", "cert = true", Map.of("SSH_MCP_AWS_LOCAL_KEY", key.toString(), "SSH_MCP_AWS_LOCAL_CERT", folder.toString()));
+        CredentialLookup next = resolve("cert = true", Map.of("SSH_MCP_AWS_LOCAL_KEY", key.toString()));
+        CredentialLookup named = resolve("cert = true", Map.of("SSH_MCP_AWS_LOCAL_KEY", key.toString(), "SSH_MCP_AWS_LOCAL_CERT", folder.toString()));
 
         assertThat(missesOf(next)).singleElement().satisfies(miss -> {
             assertThat(miss.part()).isEqualTo(CredentialPart.CERTIFICATE);
@@ -582,8 +590,8 @@ class EnvironmentCredentialSourceTest {
         Path brokenKey = directory.resolve("keys/broken-key");
         Files.createSymbolicLink(brokenKey, missingTarget);
 
-        CredentialLookup certLookup = resolve("aws-local", "cert = true", Map.of("SSH_MCP_AWS_LOCAL_KEY", key.toString()));
-        CredentialLookup keyLookup = resolve("aws-local", "", Map.of("SSH_MCP_AWS_LOCAL_KEY", brokenKey.toString(), "SSH_MCP_PASSWORD", "p"));
+        CredentialLookup certLookup = resolve("cert = true", Map.of("SSH_MCP_AWS_LOCAL_KEY", key.toString()));
+        CredentialLookup keyLookup = resolve("", Map.of("SSH_MCP_AWS_LOCAL_KEY", brokenKey.toString(), "SSH_MCP_PASSWORD", "p"));
 
         assertThat(missesOf(certLookup)).singleElement().satisfies(miss -> {
             assertThat(miss.part()).isEqualTo(CredentialPart.CERTIFICATE);
@@ -603,7 +611,7 @@ class EnvironmentCredentialSourceTest {
         appender.start();
         logger.addAppender(appender);
         try {
-            resolve("aws-local", "", Map.of("SSH_MCP_KEY", "-----BEGIN OPENSSH PRIVATE KEY-----\nSECRETBODY\0\n-----END OPENSSH PRIVATE KEY-----\n"));
+            resolve("", Map.of("SSH_MCP_KEY", "-----BEGIN OPENSSH PRIVATE KEY-----\nSECRETBODY\0\n-----END OPENSSH PRIVATE KEY-----\n"));
         } finally {
             logger.detachAppender(appender);
         }
@@ -621,7 +629,7 @@ class EnvironmentCredentialSourceTest {
         Path key = file("keys/id", "the key\n");
         Path config = Files.writeString(directory.resolve("config-jump.toml"), "[[profiles]]\nname = \"aws-local\"\nhost = \"h\"\nuser = \"u\"\n");
         ProfileCatalog catalog = loader.load(config);
-        ProfileEntry entry = catalog.entries().get(0);
+        ProfileEntry entry = catalog.entries().getFirst();
         ProxyJumpResolver resolver = new ProxyJumpResolver(alias -> new ProfileLookup.Found(entry.connection()),
             new EnvironmentCredentialSource(environment(Map.of("SSH_MCP_AWS_LOCAL_KEY", key.toString())), catalog));
 
@@ -636,7 +644,7 @@ class EnvironmentCredentialSourceTest {
     void proxyJumpResolverLogsSearchedPlacesOnMissing() throws IOException {
         Path config = Files.writeString(directory.resolve("config-missing-jump.toml"), "[[profiles]]\nname = \"aws-local\"\nhost = \"h\"\nuser = \"u\"\nauth = \"password\"\n");
         ProfileCatalog catalog = loader.load(config);
-        ProfileEntry entry = catalog.entries().get(0);
+        ProfileEntry entry = catalog.entries().getFirst();
         ProxyJumpResolver resolver = new ProxyJumpResolver(alias -> new ProfileLookup.Found(entry.connection()),
             new EnvironmentCredentialSource(environment(Map.of()), catalog));
 
@@ -661,14 +669,14 @@ class EnvironmentCredentialSourceTest {
     @Test
     @DisplayName("VR-400: a key profile that names no key anywhere gets a miss for each place that was searched")
     void aKeyProfileWithoutAKeyNamesThePlaces() throws IOException {
-        assertThat(missesOf(resolve("aws-local", "auth = \"key\"", Map.of()))).extracting(CredentialMiss::place).containsExactly("keyRef of the profile", "SSH_MCP_AWS_LOCAL_KEY",
+        assertThat(missesOf(resolve("auth = \"key\"", Map.of()))).extracting(CredentialMiss::place).containsExactly("keyRef of the profile", "SSH_MCP_AWS_LOCAL_KEY",
             "SSH_MCP_KEY");
     }
 
     @Test
     @DisplayName("VR-401: SSH_MCP_TEST and SSH_MCP_DISABLE_MAIN are switches of the vendor program and mean nothing here")
     void theVendorSwitchesMeanNothing() throws IOException {
-        CredentialLookup lookup = resolve("aws-local", "auth = \"password\"", Map.of("SSH_MCP_TEST", "1", "SSH_MCP_DISABLE_MAIN", "1"));
+        CredentialLookup lookup = resolve("auth = \"password\"", Map.of("SSH_MCP_TEST", "1", "SSH_MCP_DISABLE_MAIN", "1"));
 
         assertThat(missesOf(lookup)).hasSize(2);
     }
@@ -678,9 +686,9 @@ class EnvironmentCredentialSourceTest {
     void noSecretIsInAnyText() throws IOException {
         Path key = file("keys/id", "TOP SECRET KEY TEXT\n");
 
-        CredentialLookup password = resolve("aws-local", "auth = \"password\"", Map.of("SSH_MCP_PASSWORD", "hunter2"));
-        CredentialLookup privateKey = resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(key), Map.of("SSH_MCP_PASSPHRASE", "open sesame"));
-        CredentialLookup missing = resolve("aws-local", "auth = \"key\"\nkeyRef = " + literal(directory.resolve("none")), Map.of("SSH_MCP_PASSWORD", "hunter2"));
+        CredentialLookup password = resolve("auth = \"password\"", Map.of("SSH_MCP_PASSWORD", "hunter2"));
+        CredentialLookup privateKey = resolve("auth = \"key\"\nkeyRef = " + literal(key), Map.of("SSH_MCP_PASSPHRASE", "open sesame"));
+        CredentialLookup missing = resolve("auth = \"key\"\nkeyRef = " + literal(directory.resolve("none")), Map.of("SSH_MCP_PASSWORD", "hunter2"));
 
         assertThat(password.toString()).doesNotContain("hunter2");
         assertThat(privateKey.toString()).doesNotContain("TOP SECRET").doesNotContain("open sesame");

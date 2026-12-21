@@ -37,9 +37,7 @@ class OAuthEnvironmentEditorTest {
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         Path envFile = tmp.resolve("opermand.env");
         Path backupDir = tmp.resolve("backups");
-        try (FileChannel channel = storages.open(envFile, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            channel.write(ByteBuffer.wrap("BRIDGE_DISPLAY_NAME=Test\n".getBytes(StandardCharsets.UTF_8)));
-        }
+        writeAll(storages, envFile, "BRIDGE_DISPLAY_NAME=Test\n");
 
         Clock clock = Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC);
         StartupFailureGuard guard = new StartupFailureGuard(tmp.resolve("pending.json"));
@@ -224,16 +222,7 @@ class OAuthEnvironmentEditorTest {
         )).isInstanceOf(IllegalArgumentException.class)
           .hasMessageContaining("BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL");
 
-        var adminValidResource = new BridgeProperties.Admin(
-            39125, null, "", null, null,
-            new BridgeProperties.Admin.AdminOAuth(true, new BridgeProperties.Admin.AdminOAuth.McpResource(
-                new BridgeProperties.Admin.AdminOAuth.McpResource.ResourceUrl("https://mcp.example/mcp")
-            ))
-        );
-        var validProps = new BridgeProperties(
-            null, adminValidResource, null, null, null, null, null, null, null, null, null, null,
-            null, null, null, null, null, null, null, null, null, null, null, enabledValidOAuth
-        );
+        var validProps = buildValidOAuthProperties(enabledValidOAuth);
         assertThat(validProps.oauth().enabled()).isTrue();
         assertThat(validProps.admin().oauth().enabled()).isTrue();
 
@@ -241,9 +230,7 @@ class OAuthEnvironmentEditorTest {
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         Path envFile = tmp.resolve("opermand2.env");
         Path backupDir = tmp.resolve("backups2");
-        try (FileChannel channel = storages.open(envFile, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            channel.write(ByteBuffer.wrap("BRIDGE_DISPLAY_NAME=Initial\n".getBytes(StandardCharsets.UTF_8)));
-        }
+        writeAll(storages, envFile, "BRIDGE_DISPLAY_NAME=Initial\n");
         Clock clock = Clock.fixed(Instant.parse("2026-12-09T12:00:00Z"), ZoneOffset.UTC);
         EnvironmentFileEditor editor = new EnvironmentFileEditor(
             new EnvironmentFileEditor.StorageLocations(envFile, backupDir, SettingsKeys.loadDefault(), storages),
@@ -291,9 +278,7 @@ class OAuthEnvironmentEditorTest {
         // Clearing ACCESS while setting REFRESH < default ACCESS (900) must fail validation with 400 BEFORE touching disk or guard
         StartupFailureGuard isolatedGuard = new StartupFailureGuard(tmp.resolve("pending-cross-empty.json"));
         Path envCross = tmp.resolve("opermand-cross.env");
-        try (FileChannel channel = storages.open(envCross, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            channel.write(ByteBuffer.wrap("BRIDGE_DISPLAY_NAME=BeforeCross\n".getBytes(StandardCharsets.UTF_8)));
-        }
+        writeAll(storages, envCross, "BRIDGE_DISPLAY_NAME=BeforeCross\n");
         EnvironmentFileEditor crossEditor = new EnvironmentFileEditor(
             new EnvironmentFileEditor.StorageLocations(envCross, tmp.resolve("backups-cross"), SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
@@ -326,9 +311,7 @@ class OAuthEnvironmentEditorTest {
 
         // 4. Fresh StartupFailureGuard pending write on persistPolicy + atomic rollback when FileReplacer throws
         Path env3 = tmp.resolve("opermand3.env");
-        try (FileChannel channel = storages.open(env3, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            channel.write(ByteBuffer.wrap("BRIDGE_DISPLAY_NAME=BeforePolicy\n".getBytes(StandardCharsets.UTF_8)));
-        }
+        writeAll(storages, env3, "BRIDGE_DISPLAY_NAME=BeforePolicy\n");
         StartupFailureGuard freshGuard = new StartupFailureGuard(tmp.resolve("pending-fresh.json"));
         EnvironmentFileEditor freshEditor = new EnvironmentFileEditor(
             new EnvironmentFileEditor.StorageLocations(env3, tmp.resolve("backups3"), SettingsKeys.loadDefault(), storages),
@@ -360,9 +343,7 @@ class OAuthEnvironmentEditorTest {
 
         // 5. managedOverrideMode=true retains only editable keys on persistPolicy and falls back to base Environment on partial/corrupt keys
         Path env4 = tmp.resolve("opermand4.env");
-        try (FileChannel channel = storages.open(env4, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            channel.write(ByteBuffer.wrap("BRIDGE_ADMIN_TOKEN=secret\nBRIDGE_OAUTH_DCR_MAX_CLIENTS=corrupt_int\n".getBytes(StandardCharsets.UTF_8)));
-        }
+        writeAll(storages, env4, "BRIDGE_ADMIN_TOKEN=secret\nBRIDGE_OAUTH_DCR_MAX_CLIENTS=corrupt_int\n");
         org.springframework.mock.env.MockEnvironment baseEnv = new org.springframework.mock.env.MockEnvironment()
             .withProperty("BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS", "600")
             .withProperty("BRIDGE_OAUTH_REFRESH_TOKEN_TTL_SECONDS", "7200");
@@ -435,16 +416,7 @@ class OAuthEnvironmentEditorTest {
             null, null, null, null, null, null, null, null, null, null, null, badAuthPath
         )).isInstanceOf(IllegalArgumentException.class);
 
-        var forceOffWithInvalidUrls = new BridgeProperties.OAuth(
-            true,
-            new BridgeProperties.OAuth.UrlHolder("http://insecure.example/mcp"),
-            new BridgeProperties.OAuth.UrlHolder("https://admin.example/not-authorize"),
-            null, null, null, null, null, null, null, false, new BridgeProperties.OAuth.Force(true)
-        );
-        BridgeProperties forcedOff = new BridgeProperties(
-            null, adminForMcpB, null, null, null, null, null, null, null, null, null, null,
-            null, null, null, null, null, null, null, null, null, null, null, forceOffWithInvalidUrls
-        );
+        BridgeProperties forcedOff = buildForcedOffOAuthProperties(adminForMcpB);
         assertThat(forcedOff.oauth().force().off()).isTrue();
     }
 
@@ -462,9 +434,7 @@ class OAuthEnvironmentEditorTest {
         // Cross-field OAuth policy failure via EnvironmentFileEditor (access > refresh) rejects 400 before writing disk
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         Path envBadPolicy = tmp.resolve("opermand-bad-policy.env");
-        try (FileChannel ch = storages.open(envBadPolicy, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            ch.write(ByteBuffer.wrap("BRIDGE_DISPLAY_NAME=BeforeBadPolicy\n".getBytes(StandardCharsets.UTF_8)));
-        }
+        writeAll(storages, envBadPolicy, "BRIDGE_DISPLAY_NAME=BeforeBadPolicy\n");
         EnvironmentFileEditor badPolicyEditor = new EnvironmentFileEditor(
             new EnvironmentFileEditor.StorageLocations(envBadPolicy, tmp.resolve("backups-bad-policy"), SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
@@ -489,9 +459,7 @@ class OAuthEnvironmentEditorTest {
     void invalidPreExistingDcrRedirectHostsMapsToBadRequestAdminApiException(@TempDir Path tmp) throws Exception {
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         Path envFile = tmp.resolve("invalid-hosts.env");
-        try (FileChannel ch = storages.open(envFile, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            ch.write(ByteBuffer.wrap("BRIDGE_OAUTH_DCR_REDIRECT_HOSTS=ok.example, bad host!\n".getBytes(StandardCharsets.UTF_8)));
-        }
+        writeAll(storages, envFile, "BRIDGE_OAUTH_DCR_REDIRECT_HOSTS=ok.example, bad host!\n");
         EnvironmentFileEditor editor = new EnvironmentFileEditor(
             new EnvironmentFileEditor.StorageLocations(envFile, tmp.resolve("backups-invalid-hosts"), SettingsKeys.loadDefault(), storages),
             new EnvironmentFileEditor.LifecycleHooks(
@@ -510,5 +478,42 @@ class OAuthEnvironmentEditorTest {
             assertThat(ex.code()).isEqualTo("INVALID_OPERATION_INPUT");
             assertThat(ex.status().value()).isEqualTo(400);
         });
+    }
+
+    private static void writeAll(PrivateStorages storages, Path file, String text) throws java.io.IOException {
+        try (FileChannel ch = storages.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            ByteBuffer buf = ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8));
+            while (buf.hasRemaining()) {
+                if (ch.write(buf) <= 0) {
+                    throw new java.io.IOException("File channel write made no progress");
+                }
+            }
+        }
+    }
+
+    private static BridgeProperties buildValidOAuthProperties(BridgeProperties.OAuth enabledValidOAuth) {
+        var adminValidResource = new BridgeProperties.Admin(
+            39125, null, "", null, null,
+            new BridgeProperties.Admin.AdminOAuth(true, new BridgeProperties.Admin.AdminOAuth.McpResource(
+                new BridgeProperties.Admin.AdminOAuth.McpResource.ResourceUrl("https://mcp.example/mcp")
+            ))
+        );
+        return new BridgeProperties(
+            null, adminValidResource, null, null, null, null, null, null, null, null, null, null,
+            null, null, null, null, null, null, null, null, null, null, null, enabledValidOAuth
+        );
+    }
+
+    private static BridgeProperties buildForcedOffOAuthProperties(BridgeProperties.Admin adminForMcpB) {
+        var forceOffWithInvalidUrls = new BridgeProperties.OAuth(
+            true,
+            new BridgeProperties.OAuth.UrlHolder("http://insecure.example/mcp"),
+            new BridgeProperties.OAuth.UrlHolder("https://admin.example/not-authorize"),
+            null, null, null, null, null, null, null, false, new BridgeProperties.OAuth.Force(true)
+        );
+        return new BridgeProperties(
+            null, adminForMcpB, null, null, null, null, null, null, null, null, null, null,
+            null, null, null, null, null, null, null, null, null, null, null, forceOffWithInvalidUrls
+        );
     }
 }

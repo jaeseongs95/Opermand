@@ -59,6 +59,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -99,54 +100,7 @@ class ServerCoreCoverageTest {
         ResolvedTarget resolved = ResolvedTarget.of(target, read, write, digester);
         TargetSource targetSource = id -> id.equals(resolved.target().id()) ? new TargetLookup.Found(resolved) : new TargetLookup.NotRegistered(id);
 
-        Map<String, DesktopLeaseRecord> leases = new ConcurrentHashMap<>();
-        DesktopLeaseStore leaseStore = new DesktopLeaseStore() {
-            @Override
-            public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
-                return leases.values().stream().filter(r -> r.operationKey().equals(operationKey)).findFirst();
-            }
-
-            @Override
-            public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) {
-                return Optional.ofNullable(leases.get(sessionId));
-            }
-
-            @Override
-            public void insert(DesktopLeaseRecord record) {
-                leases.put(record.sessionId(), record);
-            }
-
-            @Override
-            public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
-                DesktopLeaseRecord cur = leases.get(sessionId);
-                if (cur == null || cur.state() != DesktopLeaseState.OPEN || cur.version() != expectedVersion) {
-                    return false;
-                }
-                leases.put(sessionId, new DesktopLeaseRecord(cur.sessionId(), cur.operationKey(), cur.inputDigest(), cur.targetId(),
-                    cur.targetRevision(), cur.backend(), cur.epoch(), DesktopLeaseState.CLOSED, cur.openedAt(), cur.expiresAt(), closedAt, cur.version() + 1L));
-                return true;
-            }
-
-            @Override
-            public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
-                return false;
-            }
-
-            @Override
-            public int expireAllOpen(Instant expiredAt) {
-                return 0;
-            }
-
-            @Override
-            public List<DesktopLeaseRecord> listOpen() {
-                return List.of();
-            }
-
-            @Override
-            public long countOpen() {
-                return 0;
-            }
-        };
+        DesktopLeaseStore leaseStore = inMemoryLeaseStore();
 
         RfbClientPort fakeRfb = new RfbClientPort() {
             private boolean closed;
@@ -309,8 +263,11 @@ class ServerCoreCoverageTest {
         assertThat(app.resolveStartupFailureExitCode(tempDir, boom))
             .isEqualTo(ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS);
 
-        assertThatThrownBy(() -> app.launch(new String[] {"--bridge.admin.auth.mode=invalid-mode"}))
-            .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> {
+            try (PortalServerApplication.RunningPortal unexpected = app.launch(new String[] {"--bridge.admin.auth.mode=invalid-mode"})) {
+                assertThat(unexpected).isNull();
+            }
+        }).isInstanceOf(RuntimeException.class);
 
         // Parent starts, MCP child starts, Admin child fails -> finally block closes mcp and parent cleanly
         Path sshConfig = tempDir.resolve("ssh.toml");
@@ -333,14 +290,18 @@ class ServerCoreCoverageTest {
             "bridge.admin.token", "admin-secret-token-01234567",
             "spring.datasource.url", "jdbc:h2:mem:portal_cleanup_test;DB_CLOSE_DELAY=-1"
         );
-        assertThatThrownBy(() -> app.start(
-            null,
-            validParentProps,
-            Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
-            Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, "not-a-number"),
-            null,
-            null
-        )).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> {
+            try (PortalServerApplication.RunningPortal unexpected = app.start(
+                null,
+                validParentProps,
+                Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, "not-a-number"),
+                null,
+                null
+            )) {
+                assertThat(unexpected).isNull();
+            }
+        }).isInstanceOf(RuntimeException.class);
 
         // Start cleanly with null extra sources and close twice to verify idempotent RunningPortal.close()
         PortalServerApplication.RunningPortal running = app.start(
@@ -363,8 +324,11 @@ class ServerCoreCoverageTest {
         running.close();
 
         // Null parent properties fails cleanly
-        assertThatThrownBy(() -> app.start(null, null, null, null, null, null))
-            .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> {
+            try (PortalServerApplication.RunningPortal unexpected = app.start(null, null, null, null, null, null)) {
+                assertThat(unexpected).isNull();
+            }
+        }).isInstanceOf(RuntimeException.class);
 
         // WebServerFactoryCustomizers use configured BridgeProperties port when override property is absent
         io.github.jaeseongs95.opermand.server.config.BridgeProperties props =
@@ -442,7 +406,10 @@ class ServerCoreCoverageTest {
             "\\\\.\\pipe\\opermand",
             "\\\\?\\UNC\\127.0.0.1\\share\\opermand",
             "C:relative\\opermand",
-            "C:\\temp\\CON"
+            "C:\\temp\\CON",
+            "C:\\data\\\0bad",
+            "C:\\bad<dir",
+            "\0"
         )) {
             MockEnvironment unsafeEnv = new MockEnvironment().withProperty("BRIDGE_DATA_DIR", unsafeDataDir);
             assertThat(PortalServerApplication.resolveFailureDataDir(new String[0], unsafeEnv))
@@ -549,11 +516,62 @@ class ServerCoreCoverageTest {
         assertThat(primaryForError.getSuppressed()).containsExactly(closeError);
     }
 
+    private static DesktopLeaseStore inMemoryLeaseStore() {
+        Map<String, DesktopLeaseRecord> leases = new ConcurrentHashMap<>();
+        return new DesktopLeaseStore() {
+            @Override
+            public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey operationKey) {
+                return leases.values().stream().filter(r -> r.operationKey().equals(operationKey)).findFirst();
+            }
+
+            @Override
+            public Optional<DesktopLeaseRecord> findBySessionId(String sessionId) {
+                return Optional.ofNullable(leases.get(sessionId));
+            }
+
+            @Override
+            public void insert(DesktopLeaseRecord record) {
+                leases.put(record.sessionId(), record);
+            }
+
+            @Override
+            public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
+                DesktopLeaseRecord cur = leases.get(sessionId);
+                if (cur == null || cur.state() != DesktopLeaseState.OPEN || cur.version() != expectedVersion) {
+                    return false;
+                }
+                leases.put(sessionId, new DesktopLeaseRecord(cur.sessionId(), cur.operationKey(), cur.inputDigest(), cur.targetId(),
+                    cur.targetRevision(), cur.backend(), cur.epoch(), DesktopLeaseState.CLOSED, cur.openedAt(), cur.expiresAt(), closedAt, cur.version() + 1L));
+                return true;
+            }
+
+            @Override
+            public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
+                return false;
+            }
+
+            @Override
+            public int expireAllOpen(Instant expiredAt) {
+                return 0;
+            }
+
+            @Override
+            public List<DesktopLeaseRecord> listOpen() {
+                return List.of();
+            }
+
+            @Override
+            public long countOpen() {
+                return 0;
+            }
+        };
+    }
+
     private static ConditionContext conditionContext(Environment env) {
         return new ConditionContext() {
             @Override
-            public BeanDefinitionRegistry getRegistry() {
-                return null;
+            public @NonNull BeanDefinitionRegistry getRegistry() {
+                throw new AssertionError("unused in test");
             }
 
             @Override
@@ -562,13 +580,13 @@ class ServerCoreCoverageTest {
             }
 
             @Override
-            public Environment getEnvironment() {
+            public @NonNull Environment getEnvironment() {
                 return env;
             }
 
             @Override
-            public ResourceLoader getResourceLoader() {
-                return null;
+            public @NonNull ResourceLoader getResourceLoader() {
+                throw new AssertionError("unused in test");
             }
 
             @Override

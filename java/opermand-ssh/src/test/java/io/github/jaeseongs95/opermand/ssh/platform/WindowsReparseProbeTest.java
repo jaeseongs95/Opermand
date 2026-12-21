@@ -86,11 +86,11 @@ class WindowsReparseProbeTest {
         check(executor);
 
         assertThat(executor.stdins).hasSize(1);
-        String script = executor.stdins.get(0);
+        String script = executor.stdins.getFirst();
         assertThat(script).contains(Base64.getEncoder().encodeToString(PATH.value().getBytes(StandardCharsets.UTF_8)));
         assertThat(script).doesNotContain("linkdir").doesNotContain("x.bin");
         assertThat(script).contains("ReparsePoint").contains("GetAttributes");
-        assertThat(executor.commandLines.get(0)).doesNotContain("linkdir");
+        assertThat(executor.commandLines.getFirst()).doesNotContain("linkdir");
     }
 
     @Test
@@ -115,7 +115,7 @@ class WindowsReparseProbeTest {
 
         check(executor);
 
-        String script = executor.stdins.get(0);
+        String script = executor.stdins.getFirst();
         assertThat(script).as("no catch that stops the walk for every exception").doesNotContain("catch{break}").doesNotContain("catch {break}");
         assertThat(script).contains("catch [IO.FileNotFoundException],[IO.DirectoryNotFoundException]{break}");
         assertThat(script.split("break", -1)).as("one break in the whole script").hasSize(2);

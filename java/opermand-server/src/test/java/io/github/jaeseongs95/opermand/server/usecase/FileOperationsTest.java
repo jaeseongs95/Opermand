@@ -141,7 +141,7 @@ class FileOperationsTest {
         assertThat(resultOf(done)).isInstanceOf(RecordedResult.Executed.class);
         assertThat(transfer.uploadsSent()).isEqualTo(1);
         assertThat(transfer.uploaded()).hasSize(1);
-        assertThat(transfer.uploaded().get(0)).isEqualTo(content);
+        assertThat(transfer.uploaded().getFirst()).isEqualTo(content);
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(audit.actionsOf(id))
             .containsExactly(AuditAction.SUBMITTED, AuditAction.EXECUTION_QUEUED, AuditAction.APPROVED, AuditAction.COMPLETED));
     }
@@ -238,7 +238,7 @@ class FileOperationsTest {
         assertThat(settled.certainty()).isEqualTo(OutcomeCertainty.NOT_DISPATCHED);
         RecordedResult.Executed executed = (RecordedResult.Executed) settled.result();
         assertThat(executed.outcome().remoteState()).isEqualTo(RemoteState.NOT_DISPATCHED);
-        assertThat(executed.outcome().texts().get(0))
+        assertThat(executed.outcome().texts().getFirst())
             .isEqualTo("LOCAL_IO_FAILED: The portal failed locally (its storage or an internal error); nothing on the target changed.");
         assertThat(journal.events(done.id()).stream().map(OperationEvent::state).toList())
             .contains(OperationState.RUNNING)
@@ -306,7 +306,7 @@ class FileOperationsTest {
 
     @Test
     @DisplayName("a Windows download runs the link probe and then the SFTP read under one start check: completed once, one RUNNING event, one start audit")
-    void aWindowsDownloadPassesBothGuardCallsAndCompletes() throws Exception {
+    void aWindowsDownloadPassesBothGuardCallsAndCompletes() {
         byte[] content = "windows-download-bytes".getBytes(StandardCharsets.UTF_8);
         transfer.onDownload(transfer.fetches(content));
         DownloadInput input = new DownloadInput(PathSyntax.WINDOWS.path("C:\\srv\\app\\report.log"), Elevation.NONE,
@@ -330,9 +330,9 @@ class FileOperationsTest {
 
     @Test
     @DisplayName("an elevated Windows upload runs the link probe, the administrator probe and the SFTP write under one start check: completed once, one RUNNING event, one start audit")
-    void anElevatedWindowsUploadPassesAllThreeGuardCallsAndCompletes() throws Exception {
+    void anElevatedWindowsUploadPassesAllThreeGuardCallsAndCompletes() {
         byte[] content = "windows-elevated-upload".getBytes(StandardCharsets.UTF_8);
-        OperationId id = placeWindows(content, "C:\\srv\\app\\elevated.bin", Elevation.SUDO);
+        OperationId id = placeElevatedWindows(content, "C:\\srv\\app\\elevated.bin");
 
         intake.approve(id);
         await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(kit.find(id).state().isTerminal())
@@ -377,7 +377,7 @@ class FileOperationsTest {
             return new ExecutionReport(ExecutionOutcome.exited(0, List.of()), ExecutionTimeline.empty());
         });
 
-        OperationId id = placeWindows("cancelled-after-probe".getBytes(StandardCharsets.UTF_8), "C:\\srv\\app\\cancelled.bin", Elevation.SUDO);
+        OperationId id = placeElevatedWindows("cancelled-after-probe".getBytes(StandardCharsets.UTF_8), "C:\\srv\\app\\cancelled.bin");
         intake.approve(id);
         assertThat(probeStarted.await(10, TimeUnit.SECONDS)).isTrue();
         assertThat(kit.find(id).state()).isEqualTo(OperationState.RUNNING);
@@ -395,14 +395,14 @@ class FileOperationsTest {
             .containsSubsequence(OperationState.STARTING, OperationState.RUNNING, OperationState.TERMINATING, OperationState.CANCELLED);
     }
 
-    private OperationId placeWindows(byte[] content, String remotePath, Elevation elevation) {
+    private OperationId placeElevatedWindows(byte[] content, String remotePath) {
         OwnerId owner = new OwnerId("owner");
         StagedBegin begun = staged.begin(owner, kit.newKey().value(), new FileName("staged-win.bin"), content.length);
         ArtifactUuid uuid = ((StagedBegin.Begun) begun).uuid();
         staged.append(owner, uuid, 0, content, digester.digest(content));
         staged.complete(owner, uuid);
         StagedPlacement placed = staged.place(new StagedPlacementRequest(owner, uuid, StagedActionKind.COPY, kit.newKey().value(), targets.windows(),
-            targets.windows().revision(), PathSyntax.WINDOWS.path(remotePath), OverwriteMode.REPLACE, elevation));
+            targets.windows().revision(), PathSyntax.WINDOWS.path(remotePath), OverwriteMode.REPLACE, Elevation.SUDO));
         return ((StagedPlacement.Placed) placed).operation();
     }
 }

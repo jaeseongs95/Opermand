@@ -30,7 +30,7 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.channels.Channels;
 import java.nio.charset.StandardCharsets;
@@ -51,9 +51,12 @@ import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.sftp.client.SftpClient;
 import org.apache.sshd.sftp.common.SftpConstants;
 import org.apache.sshd.sftp.common.SftpException;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.Trigger;
 
 class AtomicReplacerMetadataPreservingTest {
 
@@ -70,14 +73,27 @@ class AtomicReplacerMetadataPreservingTest {
     private final SftpFailureClassifier classifier = new SftpFailureClassifier();
     private final RemotePathChecker checker = new RemotePathChecker((id, path) -> new PathPolicyDecision.NotApplicable(), classifier);
 
-    private static SftpClient sftpProxy(InvocationHandler handler) {
-        return (SftpClient) Proxy.newProxyInstance(SftpClient.class.getClassLoader(), new Class<?>[] {SftpClient.class}, handler);
+    @FunctionalInterface
+    private interface StubMethod {
+        Object invoke(Object proxy, Method method, Object[] args) throws Throwable;
     }
 
-    private static SftpClient.Attributes regularAttrs(long size, long mtimeMillis, int perms) {
+    private static SftpClient sftpProxy(StubMethod handler) {
+        return (SftpClient) Proxy.newProxyInstance(
+            SftpClient.class.getClassLoader(),
+            new Class<?>[] {SftpClient.class},
+            (p, m, a) -> switch (m.getName()) {
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-sftp-client";
+                default -> handler.invoke(p, m, a);
+            });
+    }
+
+    private static SftpClient.Attributes regularAttrs(long size, long mtimeMillis) {
         SftpClient.Attributes a = new SftpClient.Attributes();
         a.setType(SftpConstants.SSH_FILEXFER_TYPE_REGULAR);
-        a.setPermissions(SftpConstants.S_IFREG | perms);
+        a.setPermissions(SftpConstants.S_IFREG | 0644);
         a.setSize(size);
         a.setModifyTime(FileTime.fromMillis(mtimeMillis));
         return a;
@@ -107,35 +123,41 @@ class AtomicReplacerMetadataPreservingTest {
     private static TaskScheduler noopScheduler() {
         return new TaskScheduler() {
             @Override
-            public ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+            public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
                 return (ScheduledFuture<?>) Proxy.newProxyInstance(
                     ScheduledFuture.class.getClassLoader(),
                     new Class<?>[] {ScheduledFuture.class},
-                    (p, m, a) -> "cancel".equals(m.getName()) ? true : null);
+                    (p, m, a) -> switch (m.getName()) {
+                        case "cancel" -> true;
+                        case "equals" -> p == a[0];
+                        case "hashCode" -> System.identityHashCode(p);
+                        case "toString" -> "stub-future";
+                        default -> null;
+                    });
             }
 
             @Override
-            public ScheduledFuture<?> schedule(Runnable t, org.springframework.scheduling.Trigger tr) {
+            public @Nullable ScheduledFuture<?> schedule(@NonNull Runnable t, @NonNull Trigger tr) {
                 throw new IllegalStateException("unexpected schedule");
             }
 
             @Override
-            public ScheduledFuture<?> scheduleAtFixedRate(Runnable t, Instant s, Duration p) {
+            public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable t, @NonNull Instant s, @NonNull Duration p) {
                 throw new IllegalStateException("unexpected scheduleAtFixedRate");
             }
 
             @Override
-            public ScheduledFuture<?> scheduleAtFixedRate(Runnable t, Duration p) {
+            public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable t, @NonNull Duration p) {
                 throw new IllegalStateException("unexpected scheduleAtFixedRate");
             }
 
             @Override
-            public ScheduledFuture<?> scheduleWithFixedDelay(Runnable t, Instant s, Duration d) {
+            public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable t, @NonNull Instant s, @NonNull Duration d) {
                 throw new IllegalStateException("unexpected scheduleWithFixedDelay");
             }
 
             @Override
-            public ScheduledFuture<?> scheduleWithFixedDelay(Runnable t, Duration d) {
+            public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable t, @NonNull Duration d) {
                 throw new IllegalStateException("unexpected scheduleWithFixedDelay");
             }
         };
@@ -145,21 +167,17 @@ class AtomicReplacerMetadataPreservingTest {
         ClientSession session = (ClientSession) Proxy.newProxyInstance(
             ClientSession.class.getClassLoader(),
             new Class<?>[] {ClientSession.class},
-            (p, m, a) -> "isOpen".equals(m.getName()) ? true : null);
+            (p, m, a) -> switch (m.getName()) {
+                case "isOpen" -> true;
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-session";
+                default -> null;
+            });
         return new SessionLease() {
             @Override
             public ClientSession session() {
                 return session;
-            }
-
-            @Override
-            public void openAccepted() {
-                // test lease
-            }
-
-            @Override
-            public void openRejected() {
-                // test lease
             }
 
             @Override
@@ -193,7 +211,7 @@ class AtomicReplacerMetadataPreservingTest {
     @Test
     @DisplayName("AtomicReplacer dispatches matching Windows overwrites to MetadataPreservingReplacer, confirms read-back, and removes the backup")
     void dispatchesToMetadataReplacerAndCleansUpBackup() {
-        LeafState origState = LeafState.of(regularAttrs(4, 1000, 0644));
+        LeafState origState = LeafState.of(regularAttrs(4, 1000));
         PathInspection origPresent = new PathInspection.Present(origState);
         AtomicReference<String> capturedBackup = new AtomicReference<>();
         List<String> removedPaths = new ArrayList<>();
@@ -203,12 +221,12 @@ class AtomicReplacerMetadataPreservingTest {
             case "lstat" -> {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
-                    yield lstatCalls.incrementAndGet() == 1 ? regularAttrs(4, 1000, 0644) : regularAttrs(PAYLOAD.length, 2000, 0644);
+                    yield lstatCalls.incrementAndGet() == 1 ? regularAttrs(4, 1000) : regularAttrs(PAYLOAD.length, 2000);
                 }
                 yield dirAttrs();
             }
             case "open" -> dummyHandle("/C:/work/file.txt");
-            case "stat" -> regularAttrs(PAYLOAD.length, 2000, 0644);
+            case "stat" -> regularAttrs(PAYLOAD.length, 2000);
             case "getServerExtensions" -> new TreeMap<String, byte[]>();
             case "remove" -> {
                 removedPaths.add((String) a[0]);
@@ -232,7 +250,7 @@ class AtomicReplacerMetadataPreservingTest {
     @Test
     @DisplayName("AtomicReplacer rolls back from backup when read-back confirmation fails after metadata-preserving replacement")
     void rollsBackFromBackupWhenReadBackFails() {
-        LeafState origState = LeafState.of(regularAttrs(4, 1000, 0644));
+        LeafState origState = LeafState.of(regularAttrs(4, 1000));
         PathInspection origPresent = new PathInspection.Present(origState);
         AtomicReference<String> capturedBackup = new AtomicReference<>();
         List<String> renamedPairs = new ArrayList<>();
@@ -244,9 +262,9 @@ class AtomicReplacerMetadataPreservingTest {
                 if (path.endsWith("file.txt")) {
                     int call = lstatCalls.incrementAndGet();
                     if (call == 2) {
-                        yield regularAttrs(999, 2000, 0644); // confirmation size mismatch
+                        yield regularAttrs(999, 2000); // confirmation size mismatch
                     }
-                    yield regularAttrs(4, 1000, 0644);
+                    yield regularAttrs(4, 1000);
                 }
                 yield dirAttrs();
             }
@@ -278,12 +296,12 @@ class AtomicReplacerMetadataPreservingTest {
     @Test
     @DisplayName("AtomicReplacer handles Refused (cleaning up temp file) and Unconfirmed outcomes from MetadataPreservingReplacer")
     void handlesRefusedAndUnconfirmedFromMetadataReplacer() {
-        LeafState origState = LeafState.of(regularAttrs(4, 1000, 0644));
+        LeafState origState = LeafState.of(regularAttrs(4, 1000));
         PathInspection origPresent = new PathInspection.Present(origState);
         List<String> removed = new ArrayList<>();
 
         SftpClient client = sftpProxy((p, m, a) -> switch (m.getName()) {
-            case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(4, 1000, 0644) : dirAttrs();
+            case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(4, 1000) : dirAttrs();
             case "remove" -> {
                 removed.add((String) a[0]);
                 yield null;
@@ -314,7 +332,7 @@ class AtomicReplacerMetadataPreservingTest {
     @Test
     @DisplayName("AtomicReplacer falls back to SFTP rename for POSIX paths, new files, and jobs without target or limits")
     void fallsBackWhenMetadataReplacerDoesNotApplyOrTargetLimitsAbsent() {
-        LeafState origState = LeafState.of(regularAttrs(4, 1000, 0644));
+        LeafState origState = LeafState.of(regularAttrs(4, 1000));
         PathInspection origPresent = new PathInspection.Present(origState);
         AtomicInteger metadataCalls = new AtomicInteger();
 
@@ -337,14 +355,13 @@ class AtomicReplacerMetadataPreservingTest {
             case "lstat" -> {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
-                    yield lstatCalls.incrementAndGet() % 2 == 1 ? regularAttrs(4, 1000, 0644) : regularAttrs(PAYLOAD.length, 2000, 0644);
+                    yield lstatCalls.incrementAndGet() % 2 == 1 ? regularAttrs(4, 1000) : regularAttrs(PAYLOAD.length, 2000);
                 }
                 yield dirAttrs();
             }
             case "getServerExtensions" -> new TreeMap<String, byte[]>();
-            case "rename", "remove" -> null;
             case "open" -> dummyHandle((String) a[0]);
-            case "stat" -> regularAttrs(PAYLOAD.length, 2000, 0644);
+            case "stat" -> regularAttrs(PAYLOAD.length, 2000);
             default -> null;
         });
 
@@ -401,12 +418,11 @@ class AtomicReplacerMetadataPreservingTest {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
                     // Calls 1 & 2: initial inspect + pre-replace inspect (original size 4); Call 3: confirm read-back (new size)
-                    yield lstatCalls.incrementAndGet() <= 2 ? regularAttrs(4, 1000, 0644) : regularAttrs(PAYLOAD.length, 2000, 0644);
+                    yield lstatCalls.incrementAndGet() <= 2 ? regularAttrs(4, 1000) : regularAttrs(PAYLOAD.length, 2000);
                 }
                 yield dirAttrs();
             }
             case "open" -> dummyHandle((String) a[0]);
-            case "write", "remove" -> null;
             case "read" -> {
                 long offset = (Long) a[1];
                 if (offset == 0) {
@@ -416,7 +432,7 @@ class AtomicReplacerMetadataPreservingTest {
                 }
                 yield -1;
             }
-            case "stat" -> regularAttrs(PAYLOAD.length, 2000, 0644);
+            case "stat" -> regularAttrs(PAYLOAD.length, 2000);
             case "getServerExtensions" -> new TreeMap<String, byte[]>(Map.of());
             default -> null;
         });
@@ -440,16 +456,17 @@ class AtomicReplacerMetadataPreservingTest {
 
     @Test
     @DisplayName("MetadataPreservingReplacer outcome records and ReplaceJob validate their invariants")
-    void validatesOutcomeRecordsAndReplaceJobInvariants() {
+    void validatesOutcomeRecordsAndReplaceJobInvariants() throws IOException {
         assertThatThrownBy(() -> new MetadataPreservingReplacer.Replaced(null)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new MetadataPreservingReplacer.Refused(null, new FileDiagnostic.None())).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new MetadataPreservingReplacer.Refused(TransferErrorCode.UNSAFE_PATH, null)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new MetadataPreservingReplacer.Unconfirmed(null)).isInstanceOf(NullPointerException.class);
 
-        SftpClient client = sftpProxy((p, m, a) -> null);
-        assertThatThrownBy(() -> new ReplaceJob(client, WIN_LOC, TEMP_NAME, new PathInspection.Lost(new IOException("eof")),
-            OverwriteMode.REPLACE, 1, DIGEST)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> new ReplaceJob(client, WIN_LOC, TEMP_NAME, new PathInspection.Absent(),
-            OverwriteMode.REPLACE, -1, DIGEST)).isInstanceOf(IllegalArgumentException.class);
+        try (SftpClient client = sftpProxy((p, m, a) -> null)) {
+            assertThatThrownBy(() -> new ReplaceJob(client, WIN_LOC, TEMP_NAME, new PathInspection.Lost(new IOException("eof")),
+                OverwriteMode.REPLACE, 1, DIGEST)).isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> new ReplaceJob(client, WIN_LOC, TEMP_NAME, new PathInspection.Absent(),
+                OverwriteMode.REPLACE, -1, DIGEST)).isInstanceOf(IllegalArgumentException.class);
+        }
     }
 }

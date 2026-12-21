@@ -79,8 +79,8 @@ final class ScriptedExecutor implements RemoteExecutor {
                 }
                 yield new ExecutionReport(ExecutionOutcome.exited(exits.code(), List.of()), ExecutionTimeline.empty());
             }
-            case Answer.NotSent notSent -> new ExecutionReport(ExecutionOutcome.notDispatched(ExecutionReason.CHANNEL_OPEN_FAILED, List.of()), ExecutionTimeline.empty());
-            case Answer.Lost lost -> new ExecutionReport(ExecutionOutcome.transportLost(
+            case Answer.NotSent _ -> new ExecutionReport(ExecutionOutcome.notDispatched(ExecutionReason.CHANNEL_OPEN_FAILED, List.of()), ExecutionTimeline.empty());
+            case Answer.Lost _ -> new ExecutionReport(ExecutionOutcome.transportLost(
                 new ExecutionFailure.Classified(ExecutionStage.SSH_EXECUTION, ExecutionErrorCode.SSH_EXECUTION_FAILED, RemoteOutcome.UNKNOWN), List.of()), ExecutionTimeline.empty());
         };
     }

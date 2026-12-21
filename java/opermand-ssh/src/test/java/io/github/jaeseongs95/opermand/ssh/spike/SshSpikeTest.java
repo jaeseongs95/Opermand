@@ -171,14 +171,14 @@ class SshSpikeTest {
     private record ExecResult(String stdout, String stderr, Integer exitStatus, Set<ClientChannelEvent> events) {
     }
 
-    private ExecResult exec(ClientSession session, String command, Duration limit) throws IOException {
+    private ExecResult exec(ClientSession session, String command) throws IOException {
         try (ChannelExec channel = session.createExecChannel(command)) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             ByteArrayOutputStream err = new ByteArrayOutputStream();
             channel.setOut(out);
             channel.setErr(err);
             channel.open().verify(LIMIT);
-            Set<ClientChannelEvent> events = channel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), limit.toMillis());
+            Set<ClientChannelEvent> events = channel.waitFor(EnumSet.of(ClientChannelEvent.CLOSED), LIMIT.toMillis());
             return new ExecResult(out.toString(StandardCharsets.UTF_8), err.toString(StandardCharsets.UTF_8), channel.getExitStatus(), events);
         }
     }
@@ -186,7 +186,7 @@ class SshSpikeTest {
     @Test
     void s01_execReturnsStdoutAndExitCodeZero() throws IOException {
         try (ClientSession session = open(PASSWORD)) {
-            ExecResult result = exec(session, "echo hello", LIMIT);
+            ExecResult result = exec(session, "echo hello");
             assertThat(result.stdout()).isEqualTo("hello\n");
             assertThat(result.stderr()).isEmpty();
             assertThat(result.exitStatus()).isEqualTo(0);
@@ -196,7 +196,7 @@ class SshSpikeTest {
     @Test
     void s02_execKeepsStderrApartAndReturnsTheExitCode() throws IOException {
         try (ClientSession session = open(PASSWORD)) {
-            ExecResult result = exec(session, "fail 3", LIMIT);
+            ExecResult result = exec(session, "fail 3");
             assertThat(result.stdout()).isEmpty();
             assertThat(result.stderr()).isEqualTo("boom\n");
             assertThat(result.exitStatus()).isEqualTo(3);
@@ -244,7 +244,7 @@ class SshSpikeTest {
 
     @Test
     void s06_aTemporaryFileReplacesTheTargetByRename() throws IOException {
-        Files.write(root.resolve("b.txt"), "old".getBytes(StandardCharsets.UTF_8));
+        Files.writeString(root.resolve("b.txt"), "old");
         try (ClientSession session = open(PASSWORD); SftpClient sftp = SftpClientFactory.instance().createSftpClient(session)) {
             try (OutputStream out = sftp.write("/b.txt.tmp")) {
                 out.write("new".getBytes(StandardCharsets.UTF_8));
@@ -278,7 +278,7 @@ class SshSpikeTest {
         }
         List<String> recorded = Files.readAllLines(knownHosts);
         assertThat(recorded).as("the first key seen is written to known_hosts").hasSize(1);
-        assertThat(recorded.get(0)).contains("ecdsa-sha2-nistp256");
+        assertThat(recorded.getFirst()).contains("ecdsa-sha2-nistp256");
         try (ClientSession session = open(PASSWORD)) {
             assertThat(session.isOpen()).isTrue();
         }
@@ -299,12 +299,20 @@ class SshSpikeTest {
         // The same address now presents another host key.
         server = startServer(port, newKeyPair());
         assertThat(server.getPort()).isEqualTo(port);
-        assertThatThrownBy(() -> open(PASSWORD)).as("a connection to a host whose key changed is refused").isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> {
+            try (ClientSession s = open(PASSWORD)) {
+                assertThat(s).isNull();
+            }
+        }).as("a connection to a host whose key changed is refused").isInstanceOf(IOException.class);
         assertThat(Files.readAllLines(knownHosts)).as("a refused key is not recorded").isEqualTo(recorded);
     }
 
     @Test
     void s09_aWrongPasswordFailsTheAuthentication() {
-        assertThatThrownBy(() -> open("wrong")).isInstanceOf(IOException.class);
+        assertThatThrownBy(() -> {
+            try (ClientSession s = open("wrong")) {
+                assertThat(s).isNull();
+            }
+        }).isInstanceOf(IOException.class);
     }
 }

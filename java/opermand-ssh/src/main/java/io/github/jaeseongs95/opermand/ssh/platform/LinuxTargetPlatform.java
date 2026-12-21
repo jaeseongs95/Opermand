@@ -19,6 +19,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.operation.Elevation;
 import io.github.jaeseongs95.opermand.domain.path.PathSyntax;
+import io.github.jaeseongs95.opermand.domain.target.PosixPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.target.SourceRuntime;
 import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.domain.target.TargetCapabilities;
@@ -107,15 +108,15 @@ public final class LinuxTargetPlatform implements TargetPlatform {
         Objects.requireNonNull(workdir, "workdir");
         Objects.requireNonNull(runtime, "runtime");
         Objects.requireNonNull(elevation, "elevation");
-        if (!(runtime instanceof SourceRuntime.Posix posix)) {
+        if (!(runtime instanceof SourceRuntime.Posix(PosixPythonExecutable python))) {
             throw new RequestRefusedException(RequestErrorCode.TARGET_CAPABILITY_UNSUPPORTED);
         }
         String cwd = switch (workdir) {
-            case WorkingDirectory.Default none -> "/";
+            case WorkingDirectory.Default _ -> "/";
             case WorkingDirectory.At at -> at.directory().value();
-            case WorkingDirectory.DriveRoot root -> throw new IllegalArgumentException("A Linux target takes a POSIX path");
+            case WorkingDirectory.DriveRoot _ -> throw new IllegalArgumentException("A Linux target takes a POSIX path");
         };
-        return receiver.prepareLinux(source, args, cwd, posix.python(), elevation == Elevation.SUDO);
+        return receiver.prepareLinux(source, args, cwd, python, elevation == Elevation.SUDO);
     }
 
     @Override

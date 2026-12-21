@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.stream.Collectors;
@@ -282,8 +283,8 @@ class AdminRoutesContractTest {
 
             // GET endpoints never mutate audit_record or operation rows
             JdbcTemplate jdbc = portal.parent().getBean(JdbcTemplate.class);
-            long auditBefore = jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class);
-            long opsBefore = jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class);
+            long auditBefore = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class));
+            long opsBefore = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class));
             for (String getPath : new String[]{
                 "/api/targets", "/api/pending", "/api/requests", "/api/history", "/api/devices",
                 "/api/operations/reconciliation", "/api/version", "/api/capacity", "/api/command-policy",
@@ -404,8 +405,8 @@ class AdminRoutesContractTest {
         String csrfToken = sessionJson.path("csrfToken").asString();
         assertThat(csrfToken).isNotBlank();
 
-        long auditBeforeOAuthGets = jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class);
-        long opsBeforeOAuthGets = jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class);
+        long auditBeforeOAuthGets = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class));
+        long opsBeforeOAuthGets = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation", Long.class));
         assertThat(sendBrowser(adminHttp, "GET", "/api/oauth/control", cookies, null, null, null).status()).isEqualTo(200);
         assertThat(sendBrowser(adminHttp, "GET", "/api/oauth/policy", cookies, null, null, null).status()).isEqualTo(200);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class)).isEqualTo(auditBeforeOAuthGets);

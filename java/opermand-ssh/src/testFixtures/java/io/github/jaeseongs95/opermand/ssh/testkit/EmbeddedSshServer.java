@@ -69,7 +69,7 @@ public final class EmbeddedSshServer implements AutoCloseable {
     private static final Logger LOG = LoggerFactory.getLogger(EmbeddedSshServer.class);
 
     private static final Duration DROP_LIMIT = Duration.ofSeconds(10);
-    /** How long a held channel open waits for its release before it fails, so a test that forgot to release it does not hang the server for ever. */
+    /** How long a held channel open waits for its release before it fails, so a test that forgot to release it does not hang the server forever. */
     private static final Duration HOLD_LIMIT = Duration.ofSeconds(60);
 
     private final SshServer server;
@@ -387,7 +387,7 @@ public final class EmbeddedSshServer implements AutoCloseable {
     }
 
     /**
-     * Ends every session that has no open channel with a disconnect message (the server's idle clean-up): a client that holds such a session is left with a dead one.
+     * Ends every session that has no open channel with a disconnect message (the server's idle cleanup): a client that holds such a session is left with a dead one.
      *
      * @return how many sessions were disconnected
      */

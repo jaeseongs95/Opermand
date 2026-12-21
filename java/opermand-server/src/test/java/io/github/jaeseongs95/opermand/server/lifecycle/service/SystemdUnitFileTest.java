@@ -7,6 +7,7 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
 import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
@@ -57,7 +58,7 @@ class SystemdUnitFileTest {
 
     private static StandardEnvironment cleanEnv(Map<String, Object> props) {
         StandardEnvironment env = new StandardEnvironment();
-        for (String name : env.getPropertySources().stream().map(ps -> ps.getName()).toList()) {
+        for (String name : env.getPropertySources().stream().map(PropertySource::getName).toList()) {
             env.getPropertySources().remove(name);
         }
         env.getPropertySources().addFirst(new MapPropertySource("test", props));

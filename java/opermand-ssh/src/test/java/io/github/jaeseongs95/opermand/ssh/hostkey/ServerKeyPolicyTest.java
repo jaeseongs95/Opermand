@@ -125,7 +125,7 @@ class ServerKeyPolicyTest {
 
             List<String> lines = Files.readAllLines(knownHosts);
             assertThat(lines).hasSize(1);
-            assertThat(lines.get(0)).startsWith("[" + server.host() + "]:" + server.port()).contains(PublicKeyEntry.toString(hostKey.getPublic()));
+            assertThat(lines.getFirst()).startsWith("[" + server.host() + "]:" + server.port()).contains(PublicKeyEntry.toString(hostKey.getPublic()));
             assertThat(warnMessages()).isEmpty();
         }
     }
@@ -357,7 +357,7 @@ class ServerKeyPolicyTest {
         TestFiles.openUp(root);
         TestFiles.assertTheOpenEntryIsInherited(root); // the condition is real: a plain file below this folder has the entry for others
 
-        new ServerKeyPolicy(settingsWithFile(HostKeyMode.TOFU, file), TestFiles.privateFiles());
+        new ServerKeyPolicy(settingsWithFile(file), TestFiles.privateFiles());
 
         assertThat(file).exists();
         TestFiles.assertOwnerOnly(file);
@@ -398,7 +398,7 @@ class ServerKeyPolicyTest {
     @Test
     @Tag("fs-links")
     @DisplayName("a link that points nowhere in place of the file of known hosts is refused when the policy is built as a path that is not a regular file (KNOWN_HOSTS_UNSAFE), not as an I/O failure")
-    void aLinkToNowhereIsRefused() throws IOException {
+    void aLinkToNowhereIsRefused() {
         TestFiles.requireOrSkip("links", TestFiles.canLink(knownHosts, root.resolve("points-nowhere")),
             "the file store or the account of the test cannot make symbolic links (a Windows user token); the Linux CI requires them (-Pportal.test.require=posix,links) and fails instead of skipping");
 
@@ -413,14 +413,14 @@ class ServerKeyPolicyTest {
     void aFileStoreWithoutARuleRefusesTheStart() {
         Path file = root.resolve("no-rule").resolve("known_hosts");
 
-        assertThatThrownBy(() -> new ServerKeyPolicy(settingsWithFile(HostKeyMode.TOFU, file), new PrivateFiles(List.of()))).isInstanceOf(UncheckedIOException.class);
+        assertThatThrownBy(() -> new ServerKeyPolicy(settingsWithFile(file), new PrivateFiles(List.of()))).isInstanceOf(UncheckedIOException.class);
         assertThat(file.getParent()).doesNotExist();
     }
 
-    private SshSettings settingsWithFile(HostKeyMode mode, Path file) {
+    private SshSettings settingsWithFile(Path file) {
         return new SshSettings(SshSettings.DEFAULT_CONNECT_TIMEOUT, SshSettings.DEFAULT_HEARTBEAT_INTERVAL, SshSettings.DEFAULT_HEARTBEAT_NO_REPLY_MAX,
             SshSettings.DEFAULT_IDLE_PROBE_AFTER, SshSettings.DEFAULT_EXEC_REPLY_TIMEOUT, SshSettings.DEFAULT_CHANNEL_PERMITS, SshSettings.DEFAULT_CONSECUTIVE_OPEN_REJECTIONS,
-            mode, file);
+            HostKeyMode.TOFU, file);
     }
 
     @Test

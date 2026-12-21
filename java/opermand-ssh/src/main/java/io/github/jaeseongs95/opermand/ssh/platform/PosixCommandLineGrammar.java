@@ -350,10 +350,6 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         return index;
     }
 
-    static boolean isExplicitHttpUrl(String value) {
-        return UTILITY_RULES.isExplicitHttpUrl(value);
-    }
-
     static boolean isUnsafeWgetArgs(List<String> args) {
         boolean explicitNoWrite = false;
         boolean optionsEnded = false;
@@ -385,7 +381,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 i = nextIndex;
                 continue;
             }
-            if (!isExplicitHttpUrl(arg)) {
+            if (!UTILITY_RULES.isExplicitHttpUrl(arg)) {
                 return true;
             }
         }
@@ -555,7 +551,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 i = next;
                 continue;
             }
-            if (!isExplicitHttpUrl(arg)) {
+            if (!UTILITY_RULES.isExplicitHttpUrl(arg)) {
                 return true;
             }
             urlCount++;
@@ -625,7 +621,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         return value.charAt(0) == '@' || value.trim().startsWith("@");
     }
 
-    /** What one reader found: the names in the order they were found, whether it is sure of the line and whether {@code sudo} is used. */
+    /** What one reader found: the names in the order they were found, whether it is certain of the line and whether {@code sudo} is used. */
     private record Reading(List<String> names, boolean complete, boolean usesSudo) {
     }
 
@@ -660,14 +656,14 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             return new Reading(List.copyOf(names), !incomplete && !unsafeEffect, usesSudo);
         }
 
-        private boolean markIncomplete() {
+        private void markIncomplete() {
             incomplete = true;
-            return false;
         }
 
         private boolean failWithScan(List<Word> words, int fromIndex) {
             scanForPrivilegeWrappers(words, fromIndex);
-            return markIncomplete();
+            markIncomplete();
+            return false;
         }
 
         private boolean withinLimit() {
@@ -687,7 +683,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
         /** One command (a word list) is complete: its head is the program name. */
         private boolean invocation(List<Word> words, int depth) {
             if (words.isEmpty() || nesting + depth > MAX_NESTING) {
-                return markIncomplete();
+                markIncomplete();
+                return false;
             }
             Word head = words.getFirst();
             String headText = head.text();
@@ -800,7 +797,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 return failWithScan(words, n);
             }
             if (n == words.size()) {
-                return markIncomplete();
+                markIncomplete();
+                return false;
             }
             return invocation(words.subList(n, words.size()), depth + 1);
         }
@@ -826,7 +824,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             unsafeEffect = true;
             scanForPrivilegeWrappers(words, 1);
             if (words.size() < 2 || words.get(1).dynamic() || words.get(1).text().startsWith("-")) {
-                return markIncomplete();
+                markIncomplete();
+                return false;
             }
             return invocation(words.subList(1, words.size()), depth + 1);
         }
@@ -904,7 +903,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     }
                     n++;
                     if (n >= words.size()) {
-                        return markIncomplete();
+                        markIncomplete();
+                        return false;
                     }
                 }
                 case "nice" -> {
@@ -995,15 +995,17 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         return failWithScan(words, n);
                     }
                     if (n >= words.size()) {
-                        return markIncomplete();
+                        markIncomplete();
+                        return false;
                     }
                 }
-                case "nohup" -> {
+                case "nohup", "builtin" -> {
                     if (n < words.size() && "--".equals(words.get(n).text())) {
                         n++;
                     }
                     if (n >= words.size()) {
-                        return markIncomplete();
+                        markIncomplete();
+                        return false;
                     }
                 }
                 case "setsid" -> {
@@ -1023,7 +1025,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         return failWithScan(words, n);
                     }
                     if (n >= words.size()) {
-                        return markIncomplete();
+                        markIncomplete();
+                        return false;
                     }
                 }
                 case "command" -> {
@@ -1051,15 +1054,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         return true;
                     }
                     if (n >= words.size()) {
-                        return markIncomplete();
-                    }
-                }
-                case "builtin" -> {
-                    if (n < words.size() && "--".equals(words.get(n).text())) {
-                        n++;
-                    }
-                    if (n >= words.size()) {
-                        return markIncomplete();
+                        markIncomplete();
+                        return false;
                     }
                 }
                 case "exec" -> {
@@ -1086,7 +1082,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         return failWithScan(words, n);
                     }
                     if (n >= words.size()) {
-                        return markIncomplete();
+                        markIncomplete();
+                        return false;
                     }
                 }
                 default -> {
@@ -1256,7 +1253,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     pos = nl + 1;
                     continue;
                 }
-                if (cmd == 'e' || cmd == 'w' || cmd == 'W') {
+                if (cmd == 'e' || cmd == 'w' || cmd == 'W' || cmd == 'r' || cmd == 'R') {
                     return true;
                 }
                 if (cmd == 's' && pos + 1 < len) {
@@ -1404,7 +1401,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             int n = 1;
             while (n < words.size() && words.get(n).text().startsWith("-")) {
                 if (words.get(n).dynamic()) {
-                    return markIncomplete();
+                    markIncomplete();
+                    return false;
                 }
                 String flag = words.get(n).text();
                 n++;
@@ -1416,7 +1414,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 }
                 if (SUDO_VALUE_FLAGS.contains(flag)) {
                     if (n >= words.size() || words.get(n).dynamic()) {
-                        return markIncomplete();
+                        markIncomplete();
+                        return false;
                     }
                     n++;
                     continue;
@@ -1427,10 +1426,12 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 if (SUDO_INFO_FLAGS.contains(flag) && n == words.size()) {
                     return true;
                 }
-                return markIncomplete();
+                markIncomplete();
+                return false;
             }
             if (n == words.size()) {
-                return markIncomplete();
+                markIncomplete();
+                return false;
             }
             return invocation(words.subList(n, words.size()), depth + 1);
         }
@@ -1596,10 +1597,22 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             return new Word(text.toString(), dynamic);
         }
 
+        private boolean consumeRedirectionTarget(int depth) {
+            if (at(index) == '(' || at(index) == '&') {
+                markIncomplete();
+                return false;
+            }
+            while (index < source.length() && (source.charAt(index) == ' ' || source.charAt(index) == '\t')) {
+                index++;
+            }
+            return word(depth) != null;
+        }
+
         /** Reads a list of commands to the end of the line, or (nested) to the closing parenthesis of a {@code $(...)}. */
         private boolean line(int depth, boolean nested) {
             if (depth > MAX_NESTING) {
-                return markIncomplete();
+                markIncomplete();
+                return false;
             }
             List<Word> words = new ArrayList<>();
             boolean needCommand = true;
@@ -1615,7 +1628,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 }
                 if (c == ')') {
                     if (!nested) {
-                        return markIncomplete();
+                        markIncomplete();
+                        return false;
                     }
                     if (!words.isEmpty()) {
                         if (!invocation(words, depth)) {
@@ -1624,13 +1638,15 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         needCommand = false;
                     }
                     if (needCommand) {
-                        return markIncomplete();
+                        markIncomplete();
+                        return false;
                     }
                     index++;
                     return true;
                 }
                 if (c == '(') {
-                    return markIncomplete();
+                    markIncomplete();
+                    return false;
                 }
                 Matcher descriptor = DESCRIPTOR.matcher(source);
                 descriptor.region(index, source.length());
@@ -1644,13 +1660,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     if (at(index) == '>') {
                         index++;
                     }
-                    if (at(index) == '(' || at(index) == '&') {
-                        return markIncomplete();
-                    }
-                    while (index < source.length() && (source.charAt(index) == ' ' || source.charAt(index) == '\t')) {
-                        index++;
-                    }
-                    if (word(depth) == null) {
+                    if (!consumeRedirectionTarget(depth)) {
                         return false;
                     }
                     unsafeEffect = true;
@@ -1658,7 +1668,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 }
                 if (c == ';' || c == '&' || c == '|') {
                     if (words.isEmpty()) {
-                        return markIncomplete();
+                        markIncomplete();
+                        return false;
                     }
                     if (!invocation(words, depth)) {
                         return false;
@@ -1684,20 +1695,15 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         }
                     } else {
                         if (at(index) == '<') {
-                            return markIncomplete();
+                            markIncomplete();
+                            return false;
                         }
                         if (at(index) == '>') {
                             index++;
                             writesFile = true;
                         }
                     }
-                    if (at(index) == '(' || at(index) == '&') {
-                        return markIncomplete();
-                    }
-                    while (index < source.length() && (source.charAt(index) == ' ' || source.charAt(index) == '\t')) {
-                        index++;
-                    }
-                    if (word(depth) == null) {
+                    if (!consumeRedirectionTarget(depth)) {
                         return false;
                     }
                     if (writesFile) {
@@ -1713,7 +1719,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 needCommand = true;
             }
             if (nested) {
-                return markIncomplete();
+                markIncomplete();
+                return false;
             }
             if (!words.isEmpty()) {
                 if (!invocation(words, depth)) {
@@ -1722,7 +1729,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 needCommand = false;
             }
             if (needCommand) {
-                return markIncomplete();
+                markIncomplete();
+                return false;
             }
             return true;
         }

@@ -230,11 +230,11 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             URI checksumsUri = downloadBaseUri.resolve(tag + "/" + ASSET_CHECKSUMS_NAME);
             URI jarUri = downloadBaseUri.resolve(tag + "/" + ASSET_JAR_NAME);
 
-            String checksumsText = downloadText(checksumsUri, MAX_CHECKSUMS_BYTES);
+            String checksumsText = downloadText(checksumsUri);
             byte[] expectedSha256 = parseExpectedSha256(checksumsText, ASSET_JAR_NAME);
 
             tempJar = Files.createTempFile(jarDir, ".opermand-update-", ".jar.tmp");
-            byte[] actualSha256 = downloadFileAndDigest(jarUri, tempJar, MAX_JAR_BYTES);
+            byte[] actualSha256 = downloadFileAndDigest(jarUri, tempJar);
             if (!MessageDigest.isEqual(expectedSha256, actualSha256)) {
                 throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_CHECKSUM_MISMATCH.code());
             }
@@ -249,8 +249,8 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             PrivateFileVault.requireNoLinkOrReparseInChain(backupJar);
             Files.copy(targetJar, backupJar, StandardCopyOption.REPLACE_EXISTING);
             fsyncFile(backupJar);
-            pruneOldBackups(jarDir, targetJar.getFileName().toString(), MAX_RETAINED_BACKUPS, backupJar);
             failureGuard.writePending(targetJar, backupJar);
+            pruneOldBackups(jarDir, targetJar.getFileName().toString(), MAX_RETAINED_BACKUPS, backupJar);
             try {
                 atomicReplace(tempJar, targetJar);
             } catch (IOException moveEx) {
@@ -268,8 +268,8 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                     boolean restartAccepted = false;
                     try {
                         RestartOutcome outcome = restartRequester.requestRestart(RestartReason.RELEASE_UPGRADE);
-                        if (outcome instanceof RestartOutcome.Refused refused) {
-                            LOG.error("Scheduled release upgrade restart refused ({}): blockers={}", refused.reason(), refused.activeBlockers());
+                        if (outcome instanceof RestartOutcome.Refused(RestartRefusalReason reason, List<String> activeBlockers)) {
+                            LOG.error("Scheduled release upgrade restart refused ({}): blockers={}", reason, activeBlockers);
                         } else {
                             restartAccepted = true;
                         }
@@ -293,8 +293,6 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 "Release " + tag + " verified and installed; service restart scheduled.",
                 true
             );
-        } catch (AdminApiException ex) {
-            throw ex;
         } catch (UnsafeStorageException ex) {
             String reason = mapUnsafeStorageReason(ex);
             LOG.warn("Self-update storage safety failure ({})", reason, ex);
@@ -415,20 +413,31 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         if (!"file".equalsIgnoreCase(fileUri.getScheme())) {
             return null;
         }
+        String rawAuthority = fileUri.getRawAuthority();
+        if (rawAuthority != null && !rawAuthority.isEmpty()) {
+            return null;
+        }
+        String uriPath = fileUri.getPath();
+        if (PrivateFileVault.isUncOrDevicePath(uriPath)) {
+            return null;
+        }
         Path p = Path.of(fileUri).toAbsolutePath().normalize();
+        if (PrivateFileVault.isUncOrDevicePath(p.toString())) {
+            return null;
+        }
         return p.getFileName() != null && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar") ? p : null;
     }
 
-    private String downloadText(URI initialUri, int maxBytes) throws IOException {
+    private String downloadText(URI initialUri) throws IOException {
         HttpResponse<InputStream> response = openWithSafeRedirects(initialUri, Duration.ofSeconds(30));
         try (InputStream in = response.body()) {
             byte[] buf = new byte[4096];
-            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(Math.min(maxBytes, 8192));
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(Math.min(MAX_CHECKSUMS_BYTES, 8192));
             int total = 0;
             int read;
             while ((read = in.read(buf)) >= 0) {
                 total += read;
-                if (total > maxBytes) {
+                if (total > MAX_CHECKSUMS_BYTES) {
                     throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_ASSET_TOO_LARGE.code());
                 }
                 out.write(buf, 0, read);
@@ -437,7 +446,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         }
     }
 
-    private byte[] downloadFileAndDigest(URI initialUri, Path dest, long maxBytes) throws IOException {
+    private byte[] downloadFileAndDigest(URI initialUri, Path dest) throws IOException {
         HttpResponse<InputStream> response = openWithSafeRedirects(initialUri, Duration.ofSeconds(120));
         StreamDigest digester = StreamDigest.sha256();
         byte[] buf = new byte[16 * 1024];
@@ -453,7 +462,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
             int read;
             while ((read = in.read(buf)) >= 0) {
                 total += read;
-                if (total > maxBytes) {
+                if (total > MAX_JAR_BYTES) {
                     throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_ASSET_TOO_LARGE.code());
                 }
                 digester.update(buf, 0, read);
@@ -620,8 +629,6 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                     throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_JAR_INVALID.code());
                 }
             }
-        } catch (AdminApiException ex) {
-            throw ex;
         } catch (IOException ex) {
             throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_JAR_INVALID.code(), ex);
         }

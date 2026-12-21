@@ -177,7 +177,7 @@ public class SudoSftpChannels {
             }
             return switch (classifier.verdict(e, SftpFailureClassifier.Site.TARGET_FILE)) {
                 case SftpFailureClassifier.Verdict.Refusal refusal -> new Opening.LookRefused(refusal.code());
-                case SftpFailureClassifier.Verdict.Lost lost -> new Opening.Lost(e);
+                case SftpFailureClassifier.Verdict.Lost _ -> new Opening.Lost(e);
             };
         } finally {
             plain.closeAndAwaitQuietly(look, watch);

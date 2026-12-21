@@ -76,7 +76,7 @@ class ReadCommandServiceTest {
 
     @Test
     @DisplayName("a read-only command is a durable operation of the read profile, started by the read authority; the audit lines are submitted, execution-queued, policy-execution-started, completed")
-    void aReadCommandIsADurableOperation() throws Exception {
+    void aReadCommandIsADurableOperation() {
         Operation done = reads.run(request("cat /tmp/a"));
         assertThat(done.state()).isEqualTo(OperationState.COMPLETED);
         assertThat(done.profile()).isEqualTo(FixedTargets.READ_PROFILE);
@@ -88,7 +88,7 @@ class ReadCommandServiceTest {
 
     @Test
     @DisplayName("a command that fails to exit cleanly comes back as the failed operation with its result, not as an exception")
-    void aFailedReadCommandIsReturned() throws Exception {
+    void aFailedReadCommandIsReturned() {
         executor.when("cat /tmp/missing", executor.exits(1, "cat: no such file\n"));
         Operation done = reads.run(request("cat /tmp/missing"));
         assertThat(done.state()).isEqualTo(OperationState.FAILED);
@@ -129,7 +129,7 @@ class ReadCommandServiceTest {
 
     @Test
     @DisplayName("a start audit that fails sends nothing and fails the operation; the capacity is given back and the next command completes")
-    void aStartAuditFailureReturnsTheCapacity() throws Exception {
+    void aStartAuditFailureReturnsTheCapacity() {
         audit.failOn(AuditAction.POLICY_EXECUTION_STARTED);
         Operation failed = reads.run(request("cat /tmp/a"));
         assertThat(failed.state()).isEqualTo(OperationState.FAILED);
@@ -145,7 +145,7 @@ class ReadCommandServiceTest {
 
     @Test
     @DisplayName("a final audit that fails returns the original outcome: completed, run once, and marked so that it is not retried")
-    void aFinalAuditFailureKeepsTheOutcome() throws Exception {
+    void aFinalAuditFailureKeepsTheOutcome() {
         audit.failOn(AuditAction.COMPLETED);
         Operation done = reads.run(request("cat /tmp/a"));
         assertThat(done.state()).isEqualTo(OperationState.COMPLETED);
@@ -155,7 +155,7 @@ class ReadCommandServiceTest {
 
     @Test
     @DisplayName("an execution of unknown outcome is READ_COMMAND_EXECUTION_UNKNOWN without the text of the transport, in the exception and in the audit; the next read runs")
-    void anUnknownOutcomeHidesTheTransportText() throws Exception {
+    void anUnknownOutcomeHidesTheTransportText() {
         executor.when("cat /tmp/explodes", executor.failsUnexpectedly());
         assertThatThrownBy(() -> reads.run(request("cat /tmp/explodes"))).isInstanceOfSatisfying(RequestRefusedException.class, e -> {
             assertThat(e.code()).isEqualTo(RequestErrorCode.READ_COMMAND_EXECUTION_UNKNOWN);

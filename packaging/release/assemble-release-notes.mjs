@@ -1,5 +1,7 @@
+import { Buffer } from 'node:buffer';
 import fs from 'node:fs';
 import path from 'node:path';
+import process from 'node:process';
 import { fileURLToPath } from 'node:url';
 
 const TAG_PATTERN = /^v(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-(?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9]\d*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?$/;
@@ -390,7 +392,7 @@ export function assembleReleaseNotes({ rootDir, tag, repo }) {
 
 export function evaluateReleaseGate({ eventName, ref, refName, expectedTag, inputPublish = false, isOnMain = false }) {
     const validExpectedTag = validateTag(expectedTag);
-    const publishRequested = inputPublish === true || inputPublish === 'true';
+    const publishRequested = String(inputPublish) === 'true';
 
     if (eventName === 'workflow_dispatch') {
         if (typeof ref === 'string' && ref.startsWith('refs/tags/v') && refName !== validExpectedTag) {

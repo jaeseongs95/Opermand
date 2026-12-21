@@ -125,15 +125,15 @@ public final class WindowsTargetPlatform implements TargetPlatform {
         Objects.requireNonNull(workdir, "workdir");
         Objects.requireNonNull(runtime, "runtime");
         Objects.requireNonNull(elevation, "elevation");
-        if (!(runtime instanceof SourceRuntime.WindowsPython windows)) {
+        if (!(runtime instanceof SourceRuntime.WindowsPython(WindowsPythonExecutable python))) {
             throw new RequestRefusedException(RequestErrorCode.TARGET_CAPABILITY_UNSUPPORTED);
         }
         WindowsDirectory cwd = switch (workdir) {
-            case WorkingDirectory.Default none -> new WindowsDirectory("C:\\");
+            case WorkingDirectory.Default _ -> new WindowsDirectory("C:\\");
             case WorkingDirectory.At at -> new WindowsDirectory(at.directory().value());
             case WorkingDirectory.DriveRoot root -> root.directory();
         };
-        return receiver.prepareWindows(source, args, cwd, windows.python(), elevation == Elevation.SUDO, executionTag);
+        return receiver.prepareWindows(source, args, cwd, python, elevation == Elevation.SUDO, executionTag);
     }
 
     @Override

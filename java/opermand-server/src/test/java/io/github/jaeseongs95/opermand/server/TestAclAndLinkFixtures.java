@@ -81,7 +81,10 @@ public final class TestAclAndLinkFixtures {
 
     /** Creates an unprivileged Windows NTFS junction through the single isolated fixture boundary. */
     public static Path createNtfsJunction(Path link, Path target) throws IOException, InterruptedException {
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+        String safeLink = requireSafeCmdPath(link, "junction");
+        String safeTarget = requireSafeCmdPath(target, "target");
+        String cmdExe = resolveCmdExecutable();
+        Process p = new ProcessBuilder(cmdExe, "/d", "/c", "mklink", "/J", safeLink, safeTarget)
             .redirectErrorStream(true)
             .start();
         AtomicReference<String> outRef = new AtomicReference<>("");
@@ -116,6 +119,32 @@ public final class TestAclAndLinkFixtures {
             closeQuietly(p.getInputStream());
             closeQuietly(p.getErrorStream());
         }
+    }
+
+    private static String requireSafeCmdPath(Path path, String role) {
+        String text = path.toAbsolutePath().normalize().toString();
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < 0x20 || c == 0x7F || "&|^%!;,=<>\"\r\n".indexOf(c) >= 0) {
+                throw new IllegalArgumentException(
+                    "Refusing unsafe cmd.exe character in " + role + " path at index " + i);
+            }
+        }
+        return text;
+    }
+
+    private static String resolveCmdExecutable() {
+        String systemRoot = System.getenv("SystemRoot");
+        if (systemRoot == null || systemRoot.isBlank()) {
+            systemRoot = System.getenv("WINDIR");
+        }
+        if (systemRoot != null && !systemRoot.isBlank()) {
+            Path candidate = Path.of(systemRoot, "System32", "cmd.exe");
+            if (Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                return candidate.toAbsolutePath().normalize().toString();
+            }
+        }
+        return "cmd.exe";
     }
 
     private static void closeQuietly(Closeable closeable) {

@@ -75,7 +75,7 @@ final class TestPlatform implements TargetPlatform {
     }
 
     /**
-     * A grammar for the use case tests: the first word of the line is the one name, and the analysis is complete when there is one. The tests only need the judgement of the
+     * A grammar for the use case tests: the first word of the line is the one name, and the analysis is complete when there is one. The tests only need the judgment of the
      * intake to see a name it can look up in a rule.
      */
     @Override
@@ -102,7 +102,7 @@ final class TestPlatform implements TargetPlatform {
         };
     }
 
-    /** As a Linux target does: a denied name is one the grammar finds in the line or one of its words. The intake now asks the platform for the deny list. */
+    /** As a Linux target does: a denied name is any name the grammar finds in the line or its words. The intake now asks the platform for the deny list. */
     @Override
     public boolean deniesName(TargetRule rule, CommandText command) {
         return rule.denies(commandLineGrammar().analyze(command), command);

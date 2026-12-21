@@ -91,7 +91,7 @@ class RealSftpTest {
         AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), Clock.systemUTC(),
             List.of(new WindowsMetadataPreservingReplacer(windowsWrapper, server.executor())));
         SftpChannels channels = new SftpChannels();
-        ElevationProbe probe = new ElevationProbe(server.executor(), id -> new TargetLookup.NotRegistered(id));
+        ElevationProbe probe = new ElevationProbe(server.executor(), TargetLookup.NotRegistered::new);
         transfer = new MinaRemoteFileTransfer(server.sessions(), channels, checker, new SftpUploader(checker, replacer, classifier, channels, new SpaceProbe()),
             new SftpDownloader(checker, classifier, channels), classifier, new SudoSftpChannels(channels, classifier), probe, scheduler, Clock.systemUTC(),
             List.of(new WindowsReparseProbe(windowsWrapper, server.executor())));
@@ -452,7 +452,7 @@ class RealSftpTest {
         io.github.jaeseongs95.opermand.app.remote.ElevationPlan plan = server.isWindows()
             ? new WindowsTargetPlatform(new WindowsCommandLineGrammar(), new WindowsCommandWrapper(scripts), new PythonSourceReceiver(scripts, new Sha256Digester(), new tools.jackson.databind.json.JsonMapper())).elevationPlan()
             : new io.github.jaeseongs95.opermand.app.remote.ElevationPlan.SudoNonInteractive(new io.github.jaeseongs95.opermand.app.remote.FixedRemoteCommand("sudo-probe", "sudo -n true"));
-        String probe = plan instanceof io.github.jaeseongs95.opermand.app.remote.ElevationPlan.WindowsAdministratorCheck check ? check.probe().commandLine() : "sudo -n true";
+        String probe = plan instanceof io.github.jaeseongs95.opermand.app.remote.ElevationPlan.WindowsAdministratorCheck(var probeCommand) ? probeCommand.commandLine() : "sudo -n true";
         boolean allowed = server.exec(probe).exitStatus() == 0;
         byte[] content = "elevated bytes".getBytes(StandardCharsets.UTF_8);
         RemotePath file = path("elevated.bin");

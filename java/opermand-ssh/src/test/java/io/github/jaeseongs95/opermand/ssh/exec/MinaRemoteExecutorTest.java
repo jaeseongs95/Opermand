@@ -126,8 +126,8 @@ class MinaRemoteExecutorTest {
         return run(command, ExecutionLimits.defaults(), ExecReply.NOT_AWAITED, CollectingSink.accepting());
     }
 
-    private CompletableFuture<ExecutionReport> runAsync(String command, ExecutionLimits limits, ExecReply reply, CollectingSink sink, CancelSource cancel) {
-        return CompletableFuture.supplyAsync(() -> adapter.executor().run(AdapterFixture.execution(ALIAS, command, limits, reply), sink, AdapterFixture.control(cancel)),
+    private CompletableFuture<ExecutionReport> runAsync(String command, ExecutionLimits limits, CollectingSink sink, CancelSource cancel) {
+        return CompletableFuture.supplyAsync(() -> adapter.executor().run(AdapterFixture.execution(ALIAS, command, limits, ExecReply.NOT_AWAITED), sink, AdapterFixture.control(cancel)),
             adapter.async());
     }
 
@@ -218,7 +218,7 @@ class MinaRemoteExecutorTest {
         startAll(serverBuilder().script("hang", ScriptedCommand.printsThenHangs("failure detail")));
         CancelSource cancel = new CancelSource();
         CollectingSink sink = CollectingSink.accepting();
-        CompletableFuture<ExecutionReport> running = runAsync("hang", limits(60_000, 600), ExecReply.NOT_AWAITED, sink, cancel);
+        CompletableFuture<ExecutionReport> running = runAsync("hang", limits(60_000, 600), sink, cancel);
         server.startedCommands().await(1, WAIT);
         cancel.cancel();
         ExecutionOutcome outcome = running.get(WAIT.toSeconds(), TimeUnit.SECONDS).outcome();
@@ -237,7 +237,7 @@ class MinaRemoteExecutorTest {
     void aCancelWithEvidence() throws Exception {
         startAll(serverBuilder().script("dies on INT", ScriptedCommand.endsOnSignal(Signal.INT, 130)));
         CancelSource cancel = new CancelSource();
-        CompletableFuture<ExecutionReport> running = runAsync("dies on INT", limits(60_000, 3000), ExecReply.NOT_AWAITED, CollectingSink.accepting(), cancel);
+        CompletableFuture<ExecutionReport> running = runAsync("dies on INT", limits(60_000, 3000), CollectingSink.accepting(), cancel);
         server.startedCommands().await(1, WAIT);
         cancel.cancel();
         ExecutionOutcome outcome = running.get(WAIT.toSeconds(), TimeUnit.SECONDS).outcome();
@@ -398,7 +398,7 @@ class MinaRemoteExecutorTest {
         startAll(serverBuilder().script("work", ScriptedCommand.printsThenHangs("started")).script("echo ok", ScriptedCommand.exits(0, "ok\n", "")));
         CancelSource cancelWork = new CancelSource();
         CollectingSink workSink = CollectingSink.accepting();
-        CompletableFuture<ExecutionReport> working = runAsync("work", limits(60_000, 300), ExecReply.NOT_AWAITED, workSink, cancelWork);
+        CompletableFuture<ExecutionReport> working = runAsync("work", limits(60_000, 300), workSink, cancelWork);
         server.startedCommands().await(1, WAIT);
         server.refuseNewChannels(true);
         assertThat(run("echo ok").outcome().reason()).isEqualTo(ExecutionReason.CHANNEL_OPEN_FAILED);
@@ -416,7 +416,7 @@ class MinaRemoteExecutorTest {
     void aTransportLostWhileRunning() throws Exception {
         startAll(serverBuilder().script("hang", ScriptedCommand.printsThenHangs("before")).script("echo ok", ScriptedCommand.exits(0, "ok\n", "")));
         CollectingSink sink = CollectingSink.accepting();
-        CompletableFuture<ExecutionReport> running = runAsync("hang", limits(60_000, 600), ExecReply.NOT_AWAITED, sink, new CancelSource());
+        CompletableFuture<ExecutionReport> running = runAsync("hang", limits(60_000, 600), sink, new CancelSource());
         server.startedCommands().await(1, WAIT);
         sink.offeredFrames().await(1, WAIT); // the bytes written before the cut have reached the sink
         assertThat(server.dropConnections()).isEqualTo(1);
@@ -559,7 +559,7 @@ class MinaRemoteExecutorTest {
     void opensshCertificateAuthenticatesAgainstServer() throws Exception {
         KeyPair caKey = KeyUtils.generateKeyPair("ssh-ed25519", 256);
         KeyPair userKey = KeyUtils.generateKeyPair("ssh-ed25519", 256);
-        String certLine = buildSignedEd25519Cert(caKey, userKey, USER);
+        String certLine = buildSignedEd25519Cert(caKey, userKey);
 
         ByteArrayOutputStream pemOut = new ByteArrayOutputStream();
         OpenSSHKeyPairResourceWriter.INSTANCE.writePrivateKey(userKey, "test", null, pemOut);
@@ -662,14 +662,14 @@ class MinaRemoteExecutorTest {
         assertThat(sink.stdout()).isEqualTo("fallback-ok\n");
     }
 
-    private static String buildSignedEd25519Cert(KeyPair caKey, KeyPair userKey, String principal) throws Exception {
+    private static String buildSignedEd25519Cert(KeyPair caKey, KeyPair userKey) throws Exception {
         ByteArrayBuffer userPkBuf = new ByteArrayBuffer();
         userPkBuf.putRawPublicKey(userKey.getPublic());
         userPkBuf.getString();
         byte[] rawUserPub = userPkBuf.getBytes();
 
         ByteArrayBuffer principalsBuf = new ByteArrayBuffer();
-        principalsBuf.putString(principal);
+        principalsBuf.putString(USER);
 
         ByteArrayBuffer caBuf = new ByteArrayBuffer();
         caBuf.putRawPublicKey(caKey.getPublic());

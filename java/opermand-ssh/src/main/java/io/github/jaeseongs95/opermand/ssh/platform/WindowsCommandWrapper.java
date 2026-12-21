@@ -208,7 +208,7 @@ public final class WindowsCommandWrapper {
                 pos = afterMark;
                 continue;
             }
-            if (!startsWithTagWord(stderr, objsStart, OBJS_OPEN)) {
+            if (lacksObjectsOpenTag(stderr, objsStart)) {
                 pos = afterMark;
                 continue;
             }
@@ -279,16 +279,16 @@ public final class WindowsCommandWrapper {
         return out.append(xml, copyStart, len).toString();
     }
 
-    private static boolean startsWithTagWord(String text, int offset, String tagPrefix) {
-        if (!text.startsWith(tagPrefix, offset)) {
-            return false;
+    private static boolean lacksObjectsOpenTag(String text, int offset) {
+        if (!text.startsWith(OBJS_OPEN, offset)) {
+            return true;
         }
-        int after = offset + tagPrefix.length();
-        return after >= text.length() || !isWordChar(text.charAt(after));
+        int after = offset + OBJS_OPEN.length();
+        return after < text.length() && isWordChar(text.charAt(after));
     }
 
     private static boolean hasProgressStreamAttr(String xml, int start, int end) {
-        // Matches \bS=["']progress["'] within the opening tag's attribute slice [start, end).
+        // Matches attribute S="progress" or S='progress' on a word boundary within [start, end).
         int limit = end - 12;
         for (int i = start; i <= limit; i++) {
             if (xml.charAt(i) == 'S'
@@ -297,7 +297,7 @@ public final class WindowsCommandWrapper {
                 && xml.charAt(i + 1) == '='
                 && isQuote(xml.charAt(i + 2))
                 && xml.regionMatches(i + 3, "progress", 0, 8)
-                && isQuote(xml.charAt(i + 11))) {
+                && xml.charAt(i + 11) == xml.charAt(i + 2)) {
                 return true;
             }
         }
@@ -305,7 +305,7 @@ public final class WindowsCommandWrapper {
     }
 
     private static boolean isEmptyObjects(String xml) {
-        if (!startsWithTagWord(xml, 0, OBJS_OPEN) || !xml.endsWith(OBJS_CLOSE)) {
+        if (lacksObjectsOpenTag(xml, 0) || !xml.endsWith(OBJS_CLOSE)) {
             return false;
         }
         int openEnd = xml.indexOf('>', OBJS_OPEN.length());

@@ -152,14 +152,18 @@ class PortalServerLifecycleAndGateIntegrationTest {
         PortalServerApplication app = new PortalServerApplication();
         RuntimeException failure = org.assertj.core.api.Assertions.catchThrowableOfType(
             RuntimeException.class,
-            () -> app.start(
-                new String[0],
-                parentProps,
-                Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
-                Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
-                new Class<?>[0],
-                new Class<?>[] {FailAdminStartupConfig.class}
-            )
+            () -> {
+                try (PortalServerApplication.RunningPortal unexpected = app.start(
+                    new String[0],
+                    parentProps,
+                    Map.of(McpWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                    Map.of(AdminWebConfiguration.PORT_OVERRIDE_PROPERTY, 0),
+                    new Class<?>[0],
+                    new Class<?>[] {FailAdminStartupConfig.class}
+                )) {
+                    assertThat(unexpected).isNull();
+                }
+            }
         );
         assertThat(failure).isNotNull();
         assertThat(guard.hasPending()).isTrue();

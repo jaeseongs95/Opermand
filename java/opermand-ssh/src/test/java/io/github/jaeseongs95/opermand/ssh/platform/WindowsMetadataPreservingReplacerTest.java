@@ -109,14 +109,14 @@ class WindowsMetadataPreservingReplacerTest {
 
         assertThat(outcome).isEqualTo(new MetadataPreservingReplacer.Replaced(ReplaceMethod.WINDOWS_REPLACE_FILE));
         assertThat(executor.stdins).hasSize(1);
-        String script = executor.stdins.get(0);
+        String script = executor.stdins.getFirst();
         assertThat(script).contains(Base64.getEncoder().encodeToString(PATH.value().getBytes(StandardCharsets.UTF_8)));
         assertThat(script).contains(Base64.getEncoder().encodeToString(TEMP_NAME.getBytes(StandardCharsets.UTF_8)));
         assertThat(script).contains(Base64.getEncoder().encodeToString(BACKUP_NAME.getBytes(StandardCharsets.UTF_8)));
         assertThat(script).doesNotContain("dir [1]").doesNotContain("file 'a'").doesNotContain(TEMP_NAME).doesNotContain(BACKUP_NAME);
         assertThat(script).contains("[IO.File]::Replace($src,$dst,$bak,$false)");
         assertThat(script).contains("ReparsePoint");
-        assertThat(executor.commandLines.get(0)).doesNotContain("dir [1]").doesNotContain(TEMP_NAME);
+        assertThat(executor.commandLines.getFirst()).doesNotContain("dir [1]").doesNotContain(TEMP_NAME);
     }
 
     @Test

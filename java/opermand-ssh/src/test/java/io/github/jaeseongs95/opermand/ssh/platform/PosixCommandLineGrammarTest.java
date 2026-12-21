@@ -24,6 +24,7 @@ import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -176,11 +177,7 @@ class PosixCommandLineGrammarTest {
             "(ls; rm x)", "ls <(id)", "cat <<EOF", "ls $((1+1))", "'A=x' ls", "A=x ls", "ls custom");
         assertThat(lines).as("the inputs of command-line.test.mjs:16").hasSize(17);
         assertIncomplete(lines);
-        String nested = "ls";
-        for (int level = 0; level < 25; level++) {
-            nested = "ls $(" + nested + ")";
-        }
-        assertThat(analyze(nested).isComplete()).as("25 levels of $(...)").isFalse();
+        assertThat(analyze(nestedSubstitutions(25)).isComplete()).as("25 levels of $(...)").isFalse();
     }
 
     @Test
@@ -191,11 +188,13 @@ class PosixCommandLineGrammarTest {
     }
 
     private String nestedSubstitutions(int levels) {
-        String nested = "ls";
+        StringBuilder nested = new StringBuilder();
         for (int level = 0; level < levels; level++) {
-            nested = "ls $(" + nested + ")";
+            nested.append("ls $(");
         }
-        return nested;
+        nested.append("ls");
+        nested.append(")".repeat(levels));
+        return nested.toString();
     }
 
     @Test
@@ -437,6 +436,8 @@ class PosixCommandLineGrammarTest {
             "sed -nf/tmp/evil.sed /etc/hosts",
             "sed '1w /tmp/out' /tmp/file",
             "sed -e '1W /tmp/out' /tmp/file",
+            "sed '1r /etc/passwd' /tmp/file",
+            "sed -e 'R /etc/shadow' /tmp/file",
             "sed 's/a/b/e' /tmp/file",
             "sed 's/a/b/w /tmp/out' /tmp/file",
             "sed '/foo/I e id' /etc/hosts",
@@ -577,8 +578,8 @@ class PosixCommandLineGrammarTest {
     @DisplayName("RuleApprovalPolicy never auto-approves wrapper-hidden sudo, output redirections, or mutating/exec flags under COMMAND_SET")
     void ruleApprovalPolicyRejectsWrapperSudoAndUnsafeEffects() {
         RuleApprovalPolicy policy = new RuleApprovalPolicy();
-        CommandNames approved = new CommandNames(List.of("id", "ls", "timeout", "env", "xargs", "find", "sed", "awk", "gawk", "git", "wget", "uniq", "curl", "rsync")
-            .stream().map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
+        CommandNames approved = new CommandNames(Stream.of("id", "ls", "timeout", "env", "xargs", "find", "sed", "awk", "gawk", "git", "wget", "uniq", "curl", "rsync")
+            .map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
         TargetRule rule = new TargetRule(new TargetId("prod"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.LINUX,
             approved, new CommandNames(List.of()), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE);
         RuleLookup lookup = new RuleLookup.Rule(rule);
@@ -1116,9 +1117,9 @@ class PosixCommandLineGrammarTest {
     @DisplayName("Dynamic arguments on all monitored utilities fail closed, find -exec dynamic head marks sudo, and sed -l option order preserves expression scanning")
     void dynamicArgumentsOnMonitoredUtilitiesAndSedShortFlagOrderingFailClosed() {
         RuleApprovalPolicy policy = new RuleApprovalPolicy();
-        CommandNames approved = new CommandNames(List.of(
+        CommandNames approved = new CommandNames(Stream.of(
             "echo", "find", "sed", "awk", "gawk", "mawk", "nawk", "tar", "git", "curl", "wget", "sort", "uniq", "rsync"
-        ).stream().map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
+        ).map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
         TargetRule rule = new TargetRule(
             new TargetId("prod"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.LINUX,
             approved, new CommandNames(List.of()), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE
@@ -1225,9 +1226,9 @@ class PosixCommandLineGrammarTest {
     @DisplayName("Value-taking options before -- never desync end-of-options parsing in awk, sort, and git")
     void valueTakingOptionsBeforeDoubleDashNeverDesyncWatchedUtilities() {
         RuleApprovalPolicy policy = new RuleApprovalPolicy();
-        CommandNames approved = new CommandNames(List.of(
+        CommandNames approved = new CommandNames(Stream.of(
             "awk", "gawk", "mawk", "nawk", "sort", "git", "sed"
-        ).stream().map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
+        ).map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new LinuxPolicyName(name)).toList());
         TargetRule rule = new TargetRule(
             new TargetId("prod"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.LINUX,
             approved, new CommandNames(List.of()), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE

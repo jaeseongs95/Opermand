@@ -451,8 +451,8 @@ public record BridgeProperties(
     public record Source(@DefaultValue("") String url) {
         public Source {
             url = url != null ? url : "";
-            if (!url.isEmpty() && !url.startsWith("https://")) {
-                throw new IllegalArgumentException("BRIDGE_SOURCE_URL must use https:// when specified");
+            if (!url.isEmpty()) {
+                validateHttpsUrl("BRIDGE_SOURCE_URL", url);
             }
         }
     }
@@ -563,7 +563,7 @@ public record BridgeProperties(
         }
     }
 
-    private static void validateHttpsUrl(String key, String rawUrl) {
+    static void validateHttpsUrl(String key, String rawUrl) {
         URI uri;
         try {
             uri = URI.create(rawUrl);
@@ -609,9 +609,15 @@ public record BridgeProperties(
 
     private static byte[] encodeUtf8(char[] chars) {
         ByteBuffer buf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars));
-        byte[] bytes = new byte[buf.remaining()];
-        buf.get(bytes);
-        return bytes;
+        try {
+            byte[] bytes = new byte[buf.remaining()];
+            buf.get(bytes);
+            return bytes;
+        } finally {
+            if (buf.hasArray()) {
+                Arrays.fill(buf.array(), (byte) 0);
+            }
+        }
     }
 
     /**

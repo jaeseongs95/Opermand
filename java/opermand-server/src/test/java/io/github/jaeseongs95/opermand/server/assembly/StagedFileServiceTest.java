@@ -191,7 +191,7 @@ class StagedFileServiceTest {
         assertThat(first).isInstanceOf(StagedPlacement.Placed.class);
         assertThat(second).isEqualTo(first);
         assertThat(admission.admitted).hasSize(1);
-        UploadInput input = (UploadInput) admission.admitted.get(0).input();
+        UploadInput input = (UploadInput) admission.admitted.getFirst().input();
         assertThat(input.sha256()).isEqualTo(DIGEST.digest(bytes));
         assertThat(input.artifactId()).isNotEqualTo(staged.stat(OWNER, uuid).artifact().id());
         ArtifactRecord copy = registry.find(input.artifactId()).orElseThrow();
@@ -222,7 +222,7 @@ class StagedFileServiceTest {
             e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_BUSY));
         staged.operationSettled(OWNER, uuid, "move-operation-key-1", OperationState.UNKNOWN, new CompletionEvidence.NoEvidence());
         assertThat(staged.stat(OWNER, uuid).artifact().state()).as("an unknown operation keeps the file and the action open").isEqualTo(ArtifactState.READY);
-        assertThat(staged.stat(OWNER, uuid).actions().get(0).state()).isEqualTo(StagedActionState.SUBMITTED);
+        assertThat(staged.stat(OWNER, uuid).actions().getFirst().state()).isEqualTo(StagedActionState.SUBMITTED);
 
         staged.operationSettled(OWNER, uuid, "move-operation-key-1", OperationState.COMPLETED, new CompletionEvidence.NoEvidence());
         assertThat(staged.stat(OWNER, uuid).artifact().state()).as("a completion without the publication evidence consumes nothing").isEqualTo(ArtifactState.READY);
@@ -240,7 +240,7 @@ class StagedFileServiceTest {
         assertThat(consumed.state()).isEqualTo(ArtifactState.CONSUMED);
         assertThat(consumed.consumption()).isEqualTo(new ConsumeState.ConsumedBecause(ConsumeReason.MOVED));
         assertThat(payloads.stored()).doesNotContain(consumed.id());
-        assertThat(staged.stat(OWNER, third).actions().get(0).state()).isEqualTo(StagedActionState.SETTLED);
+        assertThat(staged.stat(OWNER, third).actions().getFirst().state()).isEqualTo(StagedActionState.SETTLED);
     }
 
     @Test

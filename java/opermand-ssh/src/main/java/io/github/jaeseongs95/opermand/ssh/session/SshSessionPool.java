@@ -144,11 +144,11 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
             return new Pick.Ready(new AcquireResult.Cancelled());
         }
         SlotValue value = slot.join();
-        if (value instanceof SlotValue.Down down) {
-            return new Pick.Ready(new AcquireResult.Failed(down.failure()));
+        if (value instanceof SlotValue.Down(ConnectFailure failure)) {
+            return new Pick.Ready(new AcquireResult.Failed(failure));
         }
         PooledSession pooled = ((SlotValue.Live) value).session();
-        if (!pooled.isOpen()) {
+        if (pooled.isClosedOrRetired()) {
             pooled.unfit();
             return new Pick.Stale();
         }
@@ -157,7 +157,7 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
             return new Pick.Stale();
         }
         if (!pooled.tryAcquirePermit()) {
-            if (!pooled.isOpen()) {
+            if (pooled.isClosedOrRetired()) {
                 pooled.unfit();
                 return new Pick.Stale();
             }

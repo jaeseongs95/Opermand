@@ -27,6 +27,7 @@ import java.util.concurrent.atomic.AtomicLong;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.jspecify.annotations.NonNull;
 import org.slf4j.LoggerFactory;
 
 /**
@@ -46,12 +47,12 @@ class OutputPumpTest {
         }
 
         @Override
-        public int read() throws IOException {
+        public int read() {
             throw new UnsupportedOperationException("the pump reads blocks");
         }
 
         @Override
-        public int read(byte[] buffer, int offset, int length) throws IOException {
+        public int read(@NonNull byte[] buffer, int offset, int length) throws IOException {
             if (position >= first.length) {
                 throw new IOException("injected: the channel ended abnormally");
             }
@@ -167,10 +168,10 @@ class OutputPumpTest {
 
             List<ILoggingEvent> warns = appender.list.stream().filter(e -> e.getLevel() == Level.WARN).toList();
             assertThat(warns).hasSize(2);
-            assertThat(warns.get(0).getFormattedMessage()).contains("STDOUT");
-            assertThat(warns.get(0).getThrowableProxy()).isNotNull();
-            assertThat(warns.get(0).getThrowableProxy().getClassName()).isEqualTo(IllegalStateException.class.getName());
-            assertThat(warns.get(0).getThrowableProxy().getMessage()).isEqualTo("sink storage failure");
+            assertThat(warns.getFirst().getFormattedMessage()).contains("STDOUT");
+            assertThat(warns.getFirst().getThrowableProxy()).isNotNull();
+            assertThat(warns.getFirst().getThrowableProxy().getClassName()).isEqualTo(IllegalStateException.class.getName());
+            assertThat(warns.getFirst().getThrowableProxy().getMessage()).isEqualTo("sink storage failure");
             assertThat(warns.get(1).getFormattedMessage()).contains("STDERR");
             assertThat(warns.get(1).getThrowableProxy()).isNotNull();
             assertThat(warns.get(1).getThrowableProxy().getClassName()).isEqualTo(IOException.class.getName());

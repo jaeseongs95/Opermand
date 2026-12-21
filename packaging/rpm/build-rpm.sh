@@ -12,6 +12,10 @@ if [ -f "$GRADLE_PROPS" ]; then
         VERSION="$PARSED_VERSION"
     fi
 fi
+if ! printf '%s\n' "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'; then
+    echo "Error: invalid SemVer version '$VERSION' in $GRADLE_PROPS" >&2
+    exit 1
+fi
 
 OUT_DIR="${1:-$REPO_ROOT/build/packages}"
 JAR_PATH="${JAR_PATH:-}"

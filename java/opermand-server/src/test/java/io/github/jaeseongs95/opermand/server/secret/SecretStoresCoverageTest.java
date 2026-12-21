@@ -41,7 +41,9 @@ class SecretStoresCoverageTest {
         try (FileChannel ch = storages().open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
             ByteBuffer buf = ByteBuffer.wrap(bytes);
             while (buf.hasRemaining()) {
-                ch.write(buf);
+                if (ch.write(buf) <= 0) {
+                    throw new IOException("Zero bytes written to " + file);
+                }
             }
         }
     }
@@ -110,41 +112,71 @@ class SecretStoresCoverageTest {
         SecretReference ref = SecretReference.parse("secret://vault/db-pass");
 
         // Config validation paths
-        assertThatThrownBy(() -> new VaultSecretStore(null, null, null, tokenStore).resolve(SecretReference.parse("secret://file/x")))
-            .isInstanceOf(SecretResolutionException.class);
-        assertThatThrownBy(() -> new VaultSecretStore(null, null, null, tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("BRIDGE_VAULT_URL");
-        assertThatThrownBy(() -> new VaultSecretStore("https://vault.example", "bad/mount", "secret://file/vtok", tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("flat mount");
-        assertThatThrownBy(() -> new VaultSecretStore("not a valid uri ://", "secret", "secret://file/vtok", tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class);
-        assertThatThrownBy(() -> new VaultSecretStore("https://user@vault.example", "secret", "secret://file/vtok", tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class);
-        assertThatThrownBy(() -> new VaultSecretStore("https://vault.example?a=1", "secret", "secret://file/vtok", tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class);
-        assertThatThrownBy(() -> new VaultSecretStore("https://vault.example#frag", "secret", "secret://file/vtok", tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class);
-        assertThatThrownBy(() -> new VaultSecretStore("http://vault.example", "secret", "secret://file/vtok", tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class);
-        assertThatThrownBy(() -> VaultSecretStore.forLoopbackHttpTest("http://nonexistent.invalid.host.test", "secret", "secret://file/vtok", tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class);
-        assertThatThrownBy(() -> new VaultSecretStore("https://vault.example", "secret", "", tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("BRIDGE_VAULT_TOKEN_REF");
-        assertThatThrownBy(() -> new VaultSecretStore("https://vault.example", "secret", "not-a-ref", tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class);
-        assertThatThrownBy(() -> new VaultSecretStore("https://vault.example", "secret", "secret://vault/other", tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class)
-            .hasMessageContaining("'file' provider");
-        assertThatThrownBy(() -> new VaultSecretStore("https:///no-host", "secret", "secret://file/vtok", tokenStore,
-            org.springframework.web.client.RestClient.builder()).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class);
-        assertThatThrownBy(() -> VaultSecretStore.forLoopbackHttpTest("ftp://127.0.0.1", "///", "secret://file/vtok", tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class);
-        assertThatThrownBy(() -> VaultSecretStore.forLoopbackHttpTest("http://[::1]:1", "secret", "secret://file/vtok", tokenStore).resolve(ref))
-            .isInstanceOf(SecretResolutionException.class);
+        try (VaultSecretStore s = new VaultSecretStore(null, null, null, tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(SecretReference.parse("secret://file/x")))
+                .isInstanceOf(SecretResolutionException.class);
+        }
+        try (VaultSecretStore s = new VaultSecretStore(null, null, null, tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("BRIDGE_VAULT_URL");
+        }
+        try (VaultSecretStore s = new VaultSecretStore("https://vault.example", "bad/mount", "secret://file/vtok", tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("flat mount");
+        }
+        try (VaultSecretStore s = new VaultSecretStore("not a valid uri ://", "secret", "secret://file/vtok", tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class);
+        }
+        try (VaultSecretStore s = new VaultSecretStore("https://user@vault.example", "secret", "secret://file/vtok", tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class);
+        }
+        try (VaultSecretStore s = new VaultSecretStore("https://vault.example?a=1", "secret", "secret://file/vtok", tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class);
+        }
+        try (VaultSecretStore s = new VaultSecretStore("https://vault.example#frag", "secret", "secret://file/vtok", tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class);
+        }
+        try (VaultSecretStore s = new VaultSecretStore("http://vault.example", "secret", "secret://file/vtok", tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class);
+        }
+        try (VaultSecretStore s = VaultSecretStore.forLoopbackHttpTest("http://nonexistent.invalid.host.test", "secret", "secret://file/vtok", tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class);
+        }
+        try (VaultSecretStore s = new VaultSecretStore("https://vault.example", "secret", "", tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("BRIDGE_VAULT_TOKEN_REF");
+        }
+        try (VaultSecretStore s = new VaultSecretStore("https://vault.example", "secret", "not-a-ref", tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class);
+        }
+        try (VaultSecretStore s = new VaultSecretStore("https://vault.example", "secret", "secret://vault/other", tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class)
+                .hasMessageContaining("'file' provider");
+        }
+        try (VaultSecretStore s = new VaultSecretStore("https:///no-host", "secret", "secret://file/vtok", tokenStore,
+            org.springframework.web.client.RestClient.builder())) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class);
+        }
+        try (VaultSecretStore s = VaultSecretStore.forLoopbackHttpTest("ftp://127.0.0.1", "///", "secret://file/vtok", tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class);
+        }
+        try (VaultSecretStore s = VaultSecretStore.forLoopbackHttpTest("http://[::1]:1", "secret", "secret://file/vtok", tokenStore)) {
+            assertThatThrownBy(() -> s.resolve(ref))
+                .isInstanceOf(SecretResolutionException.class);
+        }
 
         // Embedded loopback HTTP server testing all KV v2 payload shapes & HTTP status codes
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -164,15 +196,15 @@ class SecretStoresCoverageTest {
             server.start();
 
             String baseUrl = "http://localhost:" + server.getAddress().getPort() + "///";
-            VaultSecretStore vault = VaultSecretStore.forLoopbackHttpTest(baseUrl, "/kv/", "secret://file/vtok", tokenStore);
+            try (VaultSecretStore vault = VaultSecretStore.forLoopbackHttpTest(baseUrl, "/kv/", "secret://file/vtok", tokenStore)) {
+                assertThat(vault.resolve(SecretReference.parse("secret://vault/by-name"))).isEqualTo(SecretValue.of("secret-by-name"));
+                assertThat(vault.resolve(SecretReference.parse("secret://vault/single-key"))).isEqualTo(SecretValue.of("secret-single"));
 
-            assertThat(vault.resolve(SecretReference.parse("secret://vault/by-name"))).isEqualTo(SecretValue.of("secret-by-name"));
-            assertThat(vault.resolve(SecretReference.parse("secret://vault/single-key"))).isEqualTo(SecretValue.of("secret-single"));
-
-            for (String bad : List.of("empty-val", "multi-no-match", "empty-body", "non-object", "bad-json", "no-outer-data", "outer-data-scalar", "no-inner-data", "inner-data-scalar", "http-500")) {
-                assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/" + bad)))
-                    .as("case %s", bad)
-                    .isInstanceOf(SecretResolutionException.class);
+                for (String bad : List.of("empty-val", "multi-no-match", "empty-body", "non-object", "bad-json", "no-outer-data", "outer-data-scalar", "no-inner-data", "inner-data-scalar", "http-500")) {
+                    assertThatThrownBy(() -> vault.resolve(SecretReference.parse("secret://vault/" + bad)))
+                        .as("case %s", bad)
+                        .isInstanceOf(SecretResolutionException.class);
+                }
             }
         } finally {
             server.stop(0);

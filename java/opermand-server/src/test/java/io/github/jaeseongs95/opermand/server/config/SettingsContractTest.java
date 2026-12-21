@@ -14,6 +14,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.core.convert.support.DefaultConversionService;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 import tools.jackson.databind.JsonNode;
@@ -120,7 +122,14 @@ class SettingsContractTest {
         DefaultConversionService conversion = new DefaultConversionService();
         conversion.addConverter(new SecretValueConverter());
         conversion.addConverter(new BridgeTargetsConverter());
-        Binder binder = new Binder(ConfigurationPropertySources.from(new SystemEnvironmentPropertySource("test-systemEnvironment", env)), null, conversion);
+        StandardEnvironment isolated = new StandardEnvironment() {
+            @Override
+            protected void customizePropertySources(MutablePropertySources propertySources) {
+                // Keep test binding isolated from host OS environment and JVM system properties.
+            }
+        };
+        isolated.getPropertySources().addFirst(new SystemEnvironmentPropertySource("test-systemEnvironment", env));
+        Binder binder = new Binder(ConfigurationPropertySources.get(isolated), null, conversion);
 
         BridgeProperties props = binder.bindOrCreate("bridge", BridgeProperties.class);
         assertThat(props.mcp().port()).isEqualTo(39124);

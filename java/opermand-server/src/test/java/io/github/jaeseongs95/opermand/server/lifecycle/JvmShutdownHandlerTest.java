@@ -2,22 +2,22 @@ package io.github.jaeseongs95.opermand.server.lifecycle;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.awaitility.Awaitility.await;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationListener;
-import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.support.GenericApplicationContext;
 
@@ -153,11 +153,7 @@ class JvmShutdownHandlerTest {
         handler.shutdown(0);
         assertThat(closed.await(5, TimeUnit.SECONDS)).isTrue();
         assertThat(closeThreadName.get()).startsWith(JvmShutdownHandler.THREAD_NAME_PREFIX);
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (ctx.isActive() && System.nanoTime() < deadline) {
-            Thread.sleep(10L);
-        }
-        assertThat(ctx.isActive()).isFalse();
+        await().atMost(Duration.ofSeconds(5)).untilAsserted(() -> assertThat(ctx.isActive()).isFalse());
         assertThat(codes).isEmpty();
     }
 
@@ -225,26 +221,22 @@ class JvmShutdownHandlerTest {
     /** Subprocess entrypoint reproducing daemon trigger + non-daemon container thread stopping on context close. */
     public static final class SubprocessProbe {
 
-        public static void main(String[] args) {
+        static void main(String[] args) {
             GenericApplicationContext ctx = new GenericApplicationContext();
-            AtomicBoolean containerRunning = new AtomicBoolean(true);
+            CountDownLatch containerStop = new CountDownLatch(1);
             Thread containerThread = new Thread(() -> {
-                while (containerRunning.get()) {
-                    try {
-                        Thread.sleep(10L);
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                        break;
-                    }
+                try {
+                    containerStop.await();
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
                 }
             }, "mock-container");
             containerThread.setDaemon(false);
-            ctx.addApplicationListener((ApplicationListener<ContextClosedEvent>) event -> containerRunning.set(false));
+            ctx.addApplicationListener((ApplicationListener<ContextClosedEvent>) event -> containerStop.countDown());
             ctx.refresh();
             containerThread.start();
 
-            ConfigurableApplicationContext context = ctx;
-            ShutdownHandler handler = new JvmShutdownHandler(context, Clock.systemUTC(), true, 50L, System::exit);
+            ShutdownHandler handler = new JvmShutdownHandler(ctx, Clock.systemUTC(), true, 50L, System::exit);
             Thread daemonTrigger = new Thread(() -> handler.shutdown(75), "portal-timer-sim");
             daemonTrigger.setDaemon(true);
             daemonTrigger.start();

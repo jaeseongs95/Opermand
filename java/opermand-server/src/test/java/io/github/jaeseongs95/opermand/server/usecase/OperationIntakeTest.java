@@ -232,7 +232,7 @@ class OperationIntakeTest {
 
     @Test
     @DisplayName("an observer that waited, and a cancel, are TARGET_REVISION_CONFLICT when the target changed since the operation was approved")
-    void aChangedTargetIsAConflictAfterTheWaitAndForACancel() throws Exception {
+    void aChangedTargetIsAConflictAfterTheWaitAndForACancel() {
         Operation pending = intake.submit(kit.command("touch moved-target"));
         CompletionStage<Observation> waiting = operations.observe(pending.id(), Duration.ofMillis(300), new CancelSource());
         targets.change("Web changed while observed");

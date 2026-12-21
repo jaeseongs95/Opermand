@@ -272,7 +272,7 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
         DesktopGeometry geometry = width != null ? new DesktopGeometry(width, height) : DesktopGeometry.standard();
         return switch (backend) {
             case NONE -> {
-                if (port != null || (credentialRef != null && !credentialRef.isBlank()) || width != null || height != null) {
+                if (port != null || (credentialRef != null && !credentialRef.isBlank()) || width != null) {
                     throw new IllegalArgumentException("desktop backend 'none' does not accept port, credentialRef, or geometry");
                 }
                 yield new DesktopSettings.NoDesktop();

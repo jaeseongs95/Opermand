@@ -7,10 +7,12 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -38,35 +40,36 @@ class WindowsServiceEntryTest {
 
     @Test
     @DisplayName("procrun start(args) blocks until stop(args), sets Windows service active state, and closes handle cleanly")
-    void procrunStartBlocksUntilStopAndClosesHandle() throws Exception {
+    void procrunStartBlocksUntilStopAndClosesHandle() throws InterruptedException, ExecutionException, TimeoutException {
         AtomicBoolean closed = new AtomicBoolean(false);
         WindowsServiceEntry entry = new WindowsServiceEntry(args -> () -> closed.set(true));
         WindowsServiceEntry.registerActive(entry);
 
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        try {
-            Future<?> running = pool.submit(() -> {
-                try {
-                    WindowsServiceEntry.start(new String[] {"--mode=service"});
-                } catch (Exception ex) {
-                    throw new RuntimeException(ex);
-                }
-            });
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            try {
+                Future<?> running = pool.submit(() -> {
+                    try {
+                        WindowsServiceEntry.start(new String[] {"--mode=service"});
+                    } catch (Exception ex) {
+                        throw new RuntimeException(ex);
+                    }
+                });
 
-            entry.awaitStarted();
-            assertThat(entry.isRunning()).isTrue();
-            assertThat(WindowsServiceEntry.isWindowsServiceActive()).isTrue();
-            assertThat(closed.get()).isFalse();
+                entry.awaitStarted();
+                assertThat(entry.isRunning()).isTrue();
+                assertThat(WindowsServiceEntry.isWindowsServiceActive()).isTrue();
+                assertThat(closed.get()).isFalse();
 
-            WindowsServiceEntry.stop(new String[0]);
-            WindowsServiceEntry.stop(new String[0]); // idempotent
+                WindowsServiceEntry.stop(new String[0]);
+                WindowsServiceEntry.stop(new String[0]); // idempotent
 
-            running.get(5, TimeUnit.SECONDS);
-            assertThat(entry.isRunning()).isFalse();
-            assertThat(WindowsServiceEntry.isWindowsServiceActive()).isFalse();
-            assertThat(closed.get()).isTrue();
-        } finally {
-            pool.shutdownNow();
+                running.get(5, TimeUnit.SECONDS);
+                assertThat(entry.isRunning()).isFalse();
+                assertThat(WindowsServiceEntry.isWindowsServiceActive()).isFalse();
+                assertThat(closed.get()).isTrue();
+            } finally {
+                pool.shutdownNow();
+            }
         }
     }
 
@@ -82,26 +85,27 @@ class WindowsServiceEntryTest {
             started.countDown();
             return () -> closed.set(true);
         });
-        ExecutorService pool = Executors.newSingleThreadExecutor();
-        try {
-            Future<?> running = pool.submit(() -> {
-                try {
-                    WindowsServiceEntry.start(new String[] {"--mode=default-service"});
-                } catch (Exception ex) {
-                    throw new RuntimeException(ex);
-                }
-            });
-            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThat(WindowsServiceEntry.isWindowsServiceActive()).isTrue();
-            assertThat(seenArgs.get()).containsExactly("--mode=default-service");
+        try (ExecutorService pool = Executors.newSingleThreadExecutor()) {
+            try {
+                Future<?> running = pool.submit(() -> {
+                    try {
+                        WindowsServiceEntry.start(new String[] {"--mode=default-service"});
+                    } catch (Exception ex) {
+                        throw new RuntimeException(ex);
+                    }
+                });
+                assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(WindowsServiceEntry.isWindowsServiceActive()).isTrue();
+                assertThat(seenArgs.get()).containsExactly("--mode=default-service");
 
-            WindowsServiceEntry.stop(new String[0]);
-            running.get(5, TimeUnit.SECONDS);
-            assertThat(WindowsServiceEntry.isWindowsServiceActive()).isFalse();
-            assertThat(closed.get()).isTrue();
-        } finally {
-            WindowsServiceEntry.setDefaultRunnerForTest(null);
-            pool.shutdownNow();
+                WindowsServiceEntry.stop(new String[0]);
+                running.get(5, TimeUnit.SECONDS);
+                assertThat(WindowsServiceEntry.isWindowsServiceActive()).isFalse();
+                assertThat(closed.get()).isTrue();
+            } finally {
+                WindowsServiceEntry.setDefaultRunnerForTest(null);
+                pool.shutdownNow();
+            }
         }
     }
 
@@ -165,7 +169,7 @@ class WindowsServiceEntryTest {
             JvmShutdownHandler observableHandler = new JvmShutdownHandler(
                 ctx,
                 Clock.systemUTC(),
-                ((JvmShutdownHandler) wiredHandler).isExitJvmOnShutdown(),
+                true,
                 25L,
                 code -> {
                     shutdownThread.set(Thread.currentThread().getName());
@@ -211,7 +215,11 @@ class WindowsServiceEntryTest {
     @DisplayName("overlapping start() calls keep Windows service active flag true until all invocations exit and wait timeout covers shutdown phase")
     void overlappingStartsKeepServiceModeActiveUntilLastExits() throws Exception {
         assertThat(WindowsServiceEntry.SHUTDOWN_WAIT_SECONDS)
-            .isGreaterThanOrEqualTo(io.github.jaeseongs95.opermand.server.PortalServerApplication.SHUTDOWN_PHASE_SECONDS);
+            .isGreaterThanOrEqualTo(
+                io.github.jaeseongs95.opermand.server.PortalServerApplication.SHUTDOWN_PHASE_SECONDS
+                    + io.github.jaeseongs95.opermand.server.PortalServerApplication.PARENT_SHUTDOWN_SECONDS
+                    + 5L
+            );
 
         java.util.concurrent.atomic.AtomicInteger invocation = new java.util.concurrent.atomic.AtomicInteger();
         CountDownLatch bothEntered = new CountDownLatch(2);
@@ -230,39 +238,40 @@ class WindowsServiceEntryTest {
         entry.signalStop();
         WindowsServiceEntry.registerActive(entry);
 
-        ExecutorService pool = Executors.newFixedThreadPool(2);
-        try {
-            Future<?> first = pool.submit(() -> {
-                try {
-                    WindowsServiceEntry.start(new String[0]);
-                } catch (Exception ex) {
-                    throw new RuntimeException(ex);
-                }
-            });
-            Future<?> second = pool.submit(() -> {
-                try {
-                    WindowsServiceEntry.start(new String[0]);
-                } catch (Exception ex) {
-                    throw new RuntimeException(ex);
-                }
-            });
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            try {
+                Future<?> first = pool.submit(() -> {
+                    try {
+                        WindowsServiceEntry.start(new String[0]);
+                    } catch (Exception ex) {
+                        throw new RuntimeException(ex);
+                    }
+                });
+                Future<?> second = pool.submit(() -> {
+                    try {
+                        WindowsServiceEntry.start(new String[0]);
+                    } catch (Exception ex) {
+                        throw new RuntimeException(ex);
+                    }
+                });
 
-            assertThat(bothEntered.await(5, TimeUnit.SECONDS)).isTrue();
-            assertThat(WindowsServiceEntry.isWindowsServiceActive()).isTrue();
+                assertThat(bothEntered.await(5, TimeUnit.SECONDS)).isTrue();
+                assertThat(WindowsServiceEntry.isWindowsServiceActive()).isTrue();
 
-            releaseFirst.countDown();
-            first.get(5, TimeUnit.SECONDS);
-            assertThat(WindowsServiceEntry.isWindowsServiceActive())
-                .as("first start() returning must not clear service mode while second start() is still active")
-                .isTrue();
+                releaseFirst.countDown();
+                first.get(5, TimeUnit.SECONDS);
+                assertThat(WindowsServiceEntry.isWindowsServiceActive())
+                    .as("first start() returning must not clear service mode while second start() is still active")
+                    .isTrue();
 
-            releaseSecond.countDown();
-            second.get(5, TimeUnit.SECONDS);
-            assertThat(WindowsServiceEntry.isWindowsServiceActive()).isFalse();
-        } finally {
-            releaseFirst.countDown();
-            releaseSecond.countDown();
-            pool.shutdownNow();
+                releaseSecond.countDown();
+                second.get(5, TimeUnit.SECONDS);
+                assertThat(WindowsServiceEntry.isWindowsServiceActive()).isFalse();
+            } finally {
+                releaseFirst.countDown();
+                releaseSecond.countDown();
+                pool.shutdownNow();
+            }
         }
     }
 }

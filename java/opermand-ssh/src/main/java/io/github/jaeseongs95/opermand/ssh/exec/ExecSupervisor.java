@@ -156,7 +156,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
         return outcome;
     }
 
-    /** Closes the channel if it is still open and gives the lease back; a lost transport takes the session out of the pool. */
+    /** Closes the channel if it is still open and gives the lease back; lost transport takes the session out of the pool. */
     private void finish(ExecutionOutcome outcome) {
         boolean stillOpen;
         synchronized (this) {
@@ -221,7 +221,7 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
             try {
                 executor.execute(this::writeStdin);
             } catch (RuntimeException e) {
-                // The input was never written: a command that waits for it would wait for ever, and the run must not look as if the input had been delivered. It is the same
+                // The input was never written: a command that waits for it would wait forever, and the run must not look as if the input had been delivered. It is the same
                 // stop as a failed write (INPUT_FAILED), which the stop procedure below carries out.
                 LOG.warn("The executor refused to write the standard input of a command; the command is stopped", e);
                 if (stop == StopReason.NONE) {
@@ -435,12 +435,12 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
     }
 
     private void startProcessTreeKill() {
-        if (!(request.stopPolicy() instanceof RemoteStopPolicy.ProcessTreeKill kill)) {
+        if (!(request.stopPolicy() instanceof RemoteStopPolicy.ProcessTreeKill(PreparedCommand cleanupCommand))) {
             cleanupDone.complete(null);
             return;
         }
         try {
-            executor.execute(() -> runProcessTreeKill(kill.cleanupCommand()));
+            executor.execute(() -> runProcessTreeKill(cleanupCommand));
         } catch (RuntimeException e) {
             LOG.warn("Executor rejected remote process-tree termination task", e);
             cleanupDone.complete(null);

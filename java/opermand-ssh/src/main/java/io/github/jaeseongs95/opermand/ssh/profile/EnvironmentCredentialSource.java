@@ -12,6 +12,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Stream;
 
+import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
@@ -74,7 +75,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     private record NamedKey(String value, String source) {
 
         @Override
-        public String toString() {
+        public @NonNull String toString() {
             return source;
         }
     }
@@ -219,8 +220,8 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
     }
 
     private CredentialLookup combineWithFallbackPassword(CredentialLookup keyLookup, CredentialPrefix prefix) {
-        if (keyLookup instanceof CredentialLookup.Resolved resolved
-            && resolved.credential() instanceof SshCredential.PrivateKey privateKey) {
+        if (keyLookup instanceof CredentialLookup.Resolved(SshCredential credential)
+            && credential instanceof SshCredential.PrivateKey privateKey) {
             return ownOrGlobalPassword(prefix)
                 .<CredentialLookup>map(pw -> new CredentialLookup.Resolved(new SshCredential.KeyAndPassword(privateKey, new SshCredential.Password(pw))))
                 .orElse(keyLookup);

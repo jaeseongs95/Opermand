@@ -22,6 +22,7 @@ import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import java.util.List;
+import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -711,11 +712,11 @@ class WindowsCommandLineGrammarTest {
     @DisplayName("Windows ported utilities and PowerShell cmdlets prevent option-value and quoted -- desync bypasses")
     void windowsUtilitiesAndCmdletsBlockOptionArityAndQuotedDoubleDashDesync() {
         RuleApprovalPolicy policy = new RuleApprovalPolicy();
-        CommandNames approved = new CommandNames(List.of(
+        CommandNames approved = new CommandNames(Stream.of(
             "awk.exe", "gawk.exe", "mawk.exe", "nawk.exe", "git.exe", "sort.exe", "sed.exe",
             "Microsoft.PowerShell.Management\\Get-Service",
             "Microsoft.PowerShell.Utility\\Invoke-WebRequest"
-        ).stream().map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new WindowsPolicyName(name)).toList());
+        ).map(name -> (io.github.jaeseongs95.opermand.domain.command.PolicyName) new WindowsPolicyName(name)).toList());
         TargetRule rule = new TargetRule(
             new TargetId("win"), TargetConnection.of("a".repeat(64)), new ProfileAlias("writer"), TargetOs.WINDOWS,
             approved, CommandNames.none(), Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.OFF, SourceContract.NONE

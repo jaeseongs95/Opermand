@@ -111,7 +111,7 @@ class FullAssemblyFlowTest {
 
     @Test
     @DisplayName("S3-UC-08: a command that is submitted and approved is dispatched, runs on the SSH server, completes, its output is stored and its timeline is stored")
-    void aCommandIsSubmittedDispatchedAndCompleted() throws Exception {
+    void aCommandIsSubmittedDispatchedAndCompleted() {
         Operation submitted = intake.submit(command(FullAssemblyApplication.COMMAND));
         assertThat(submitted.state()).isEqualTo(OperationState.PENDING);
 
@@ -127,7 +127,7 @@ class FullAssemblyFlowTest {
 
     @Test
     @DisplayName("S3-UC-08: a command that the server does not know exits with 127 and the operation is FAILED, not completed")
-    void aCommandThatExitsWithAFailureIsFailed() throws Exception {
+    void aCommandThatExitsWithAFailureIsFailed() {
         Operation submitted = intake.submit(command("portal-unknown-command"));
         intake.approve(submitted.id());
 

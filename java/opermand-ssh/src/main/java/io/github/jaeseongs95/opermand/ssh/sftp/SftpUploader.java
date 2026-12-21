@@ -128,8 +128,8 @@ public class SftpUploader {
                 return new UploadResult.NotDispatched(TransferFailureCause.TRANSPORT_LOST);
             });
             case PathInspection.Refused refused -> new UploadResult.Refused(refused.code(), refused.diagnostic(), CleanupState.COMPLETE);
-            case PathInspection.Absent absent -> write(client, lease, watch, request, source, location, original);
-            case PathInspection.Present present -> request.overwrite() == OverwriteMode.FAIL_IF_EXISTS
+            case PathInspection.Absent _ -> write(client, lease, watch, request, source, location, original);
+            case PathInspection.Present _ -> request.overwrite() == OverwriteMode.FAIL_IF_EXISTS
                 ? new UploadResult.Refused(TransferErrorCode.DESTINATION_EXISTS, new FileDiagnostic.None(), CleanupState.COMPLETE)
                 : write(client, lease, watch, request, source, location, original);
         };
@@ -156,7 +156,7 @@ public class SftpUploader {
         String tempPath = location.sibling(tempName);
         Staging staged = stageOverSingleHandle(client, watch, request, source, tempPath, original);
         switch (staged) {
-            case Staging.Ready ready -> {
+            case Staging.Ready _ -> {
                 // Handle is closed (required before rename on Windows) and every temporary-file step ran on that one FD.
             }
             case Staging.CopyIssue issue -> {
@@ -200,11 +200,11 @@ public class SftpUploader {
                 }
             }
             Copy written = copy(client, handle, watch, source, request);
-            if (!matchesExpected(written, request)) {
+            if (mismatchesExpected(written, request)) {
                 return new Staging.CopyIssue(written);
             }
             Copy verified = readBack(client, handle, watch);
-            if (!matchesExpected(verified, request)) {
+            if (mismatchesExpected(verified, request)) {
                 return new Staging.CopyIssue(verified);
             }
             if (inheritMode(client, handle, request, original) instanceof ModeOutcome.Failed(IOException modeFailure)) {
@@ -224,8 +224,8 @@ public class SftpUploader {
         }
     }
 
-    private boolean matchesExpected(Copy copy, UploadRequest request) {
-        return copy instanceof Copy.Copied copied && copied.bytes() == request.sizeBytes() && copied.sha256().equals(request.sha256());
+    private boolean mismatchesExpected(Copy copy, UploadRequest request) {
+        return !(copy instanceof Copy.Copied(Digest sha256, long bytes) && bytes == request.sizeBytes() && sha256.equals(request.sha256()));
     }
 
     /**
@@ -243,14 +243,14 @@ public class SftpUploader {
      * before the file goes in place. A path in Windows syntax has no POSIX mode.
      */
     private ModeOutcome inheritMode(SftpClient client, SftpClient.Handle handle, UploadRequest request, PathInspection original) {
-        if (!(original instanceof PathInspection.Present present) || request.path() instanceof WindowsRemotePath) {
+        if (!(original instanceof PathInspection.Present(LeafState state)) || request.path() instanceof WindowsRemotePath) {
             return new ModeOutcome.Applied();
         }
         try {
-            SftpClient.Attributes attributes = new SftpClient.Attributes().perms(present.state().permissions() & 0_777);
+            SftpClient.Attributes attributes = new SftpClient.Attributes().perms(state.permissions() & 0_777);
             if (request.access() instanceof io.github.jaeseongs95.opermand.app.remote.FileAccess.Elevated) {
                 // An elevated server (sudo sftp-server) is root, whose new file belongs to root: the owner and group the file had are given back on the handle (only root may).
-                attributes.owner(present.state().userId(), present.state().groupId());
+                attributes.owner(state.userId(), state.groupId());
             }
             client.setStat(handle, attributes);
             return new ModeOutcome.Applied();
@@ -343,9 +343,9 @@ public class SftpUploader {
             case Copy.Copied copied -> copied.bytes() == request.sizeBytes() && copied.sha256().equals(request.sha256())
                 ? Optional.empty()
                 : Optional.of(cleanedRefusal(client, tempName, tempPath, TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
-            case Copy.Mismatch mismatch -> Optional.of(cleanedRefusal(client, tempName, tempPath, TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
+            case Copy.Mismatch _ -> Optional.of(cleanedRefusal(client, tempName, tempPath, TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
             case Copy.Stopped stopped -> Optional.of(stopped(lease, request, tempName, tempPath, stopped.cause()));
-            case Copy.LocalFailure local -> Optional.of(cleanedStopOnOpenClient(client, tempName, tempPath, TransferFailureCause.LOCAL_IO_FAILED));
+            case Copy.LocalFailure _ -> Optional.of(cleanedStopOnOpenClient(client, tempName, tempPath));
             case Copy.RemoteFailure remote -> Optional.of(failedRemotely(client, lease, watch, location, tempName, tempPath, request, remote.cause(), SftpFailureClassifier.Site.OWN_FILE));
         };
     }
@@ -364,7 +364,7 @@ public class SftpUploader {
         }).orElseGet(() -> {
             SftpFailure failure = classifier.classify(cause);
             return switch (classifier.verdict(failure, site)) {
-                case SftpFailureClassifier.Verdict.Lost lost -> {
+                case SftpFailureClassifier.Verdict.Lost _ -> {
                     LOG.warn("An upload was judged a lost connection after its temporary file was begun (TRANSPORT_LOST, outcome unconfirmed); the session is discarded", cause);
                     lease.discard();
                     yield new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE);
@@ -388,10 +388,10 @@ public class SftpUploader {
     }
 
     /** Local artifact failure keeps the active channel open, so clean up on that existing channel without opening another. */
-    private UploadResult cleanedStopOnOpenClient(SftpClient client, String tempName, String tempPath, TransferFailureCause cause) {
+    private UploadResult cleanedStopOnOpenClient(SftpClient client, String tempName, String tempPath) {
         CleanupState cleanup = replacer.remove(client, tempPath);
         return cleanup == CleanupState.COMPLETE
-            ? new UploadResult.NotDispatched(cause)
+            ? new UploadResult.NotDispatched(TransferFailureCause.LOCAL_IO_FAILED)
             : new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(tempName), CleanupState.INCOMPLETE);
     }
 
@@ -404,16 +404,16 @@ public class SftpUploader {
     }
 
     private CleanupState removeWithFreshChannel(SessionLease lease, UploadRequest request, String tempPath) {
-        if (request.access() instanceof FileAccess.Elevated elevated && elevated.plan() instanceof ElevationPlan.SudoNonInteractive) {
+        if (request.access() instanceof FileAccess.Elevated(ElevationPlan plan) && plan instanceof ElevationPlan.SudoNonInteractive) {
             return switch (sudoChannels.open(lease.session(), request.target())) {
                 case SudoSftpChannels.Opening.Opened opened -> {
                     try {
-                        yield replacer.remove(opened.client(), tempPath);
+                        yield replacer.remove(opened.client(), tempPath, lease::discard);
                     } finally {
                         channels.closeQuietly(opened.client());
                     }
                 }
-                case SudoSftpChannels.Opening.Lost lost -> {
+                case SudoSftpChannels.Opening.Lost _ -> {
                     lease.discard();
                     yield CleanupState.INCOMPLETE;
                 }
@@ -435,7 +435,7 @@ public class SftpUploader {
             return CleanupState.INCOMPLETE;
         }
         try {
-            return replacer.remove(fresh, tempPath);
+            return replacer.remove(fresh, tempPath, lease::discard);
         } finally {
             channels.closeQuietly(fresh);
         }

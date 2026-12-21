@@ -85,7 +85,9 @@ class SettingsAssemblyTest {
         try (FileChannel ch = storages.open(secretDir.resolve("api-key"), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
             ByteBuffer buf = ByteBuffer.wrap("my-secret-key\n".getBytes(StandardCharsets.UTF_8));
             while (buf.hasRemaining()) {
-                ch.write(buf);
+                if (ch.write(buf) <= 0) {
+                    throw new java.io.IOException("File channel write made no progress");
+                }
             }
         }
 
@@ -120,19 +122,7 @@ class SettingsAssemblyTest {
             readOnly = false
             """.formatted(FINGERPRINT, FINGERPRINT, FINGERPRINT), StandardCharsets.UTF_8);
 
-        String targetsJson = "[{\"id\":\"alpha\",\"displayName\":\"Alpha\",\"readProfile\":\"app_ro\",\"writeProfile\":\"app_rw\",\"queueCapacity\":10,\"maxConcurrency\":3}]";
-        Map<String, Object> envMap = new LinkedHashMap<>();
-        envMap.put("BRIDGE_DATA_DIR", dataDir.toString());
-        envMap.put("BRIDGE_CONFIG_PATH", profiles.toString());
-        envMap.put("BRIDGE_HOST_KEY_MODE", "strict");
-        envMap.put("BRIDGE_REQUEST_CAPACITY", "42");
-        envMap.put("BRIDGE_QUEUE_CAPACITY", "24");
-        envMap.put("BRIDGE_MAX_CONCURRENCY", "6");
-        envMap.put("BRIDGE_TRANSFER_MAX_BYTES", "2097152");
-        envMap.put("BRIDGE_TRANSFER_BUDGET_BYTES", "8388608");
-        envMap.put("BRIDGE_SECRET_STORE_DIR", secretDir.toString());
-        envMap.put("BRIDGE_TARGETS", targetsJson);
-        envMap.put("INVOCATION_ID", "systemd-test-invocation");
+        Map<String, Object> envMap = buildTestEnvMap(dataDir, profiles, secretDir);
 
         runner()
             .withInitializer(ctx -> ctx.getEnvironment().getPropertySources().addFirst(new SystemEnvironmentPropertySource("test-systemEnvironment", envMap)))
@@ -229,5 +219,22 @@ class SettingsAssemblyTest {
                     "BRIDGE_TARGETS", "[{\"id\":\"unk\",\"readProfile\":\"missing_ro\",\"writeProfile\":\"j2\"}]"
                 ))))
             .run(ctx -> assertThat(ctx).hasFailed());
+    }
+
+    private static Map<String, Object> buildTestEnvMap(Path dataDir, Path profiles, Path secretDir) {
+        String targetsJson = "[{\"id\":\"alpha\",\"displayName\":\"Alpha\",\"readProfile\":\"app_ro\",\"writeProfile\":\"app_rw\",\"queueCapacity\":10,\"maxConcurrency\":3}]";
+        Map<String, Object> envMap = new LinkedHashMap<>();
+        envMap.put("BRIDGE_DATA_DIR", dataDir.toString());
+        envMap.put("BRIDGE_CONFIG_PATH", profiles.toString());
+        envMap.put("BRIDGE_HOST_KEY_MODE", "strict");
+        envMap.put("BRIDGE_REQUEST_CAPACITY", "42");
+        envMap.put("BRIDGE_QUEUE_CAPACITY", "24");
+        envMap.put("BRIDGE_MAX_CONCURRENCY", "6");
+        envMap.put("BRIDGE_TRANSFER_MAX_BYTES", "2097152");
+        envMap.put("BRIDGE_TRANSFER_BUDGET_BYTES", "8388608");
+        envMap.put("BRIDGE_SECRET_STORE_DIR", secretDir.toString());
+        envMap.put("BRIDGE_TARGETS", targetsJson);
+        envMap.put("INVOCATION_ID", "systemd-test-invocation");
+        return envMap;
     }
 }

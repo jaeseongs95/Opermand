@@ -116,11 +116,8 @@ final class ScriptedTransfer implements RemoteFileTransfer {
         if (path instanceof WindowsRemotePath && runProbe(target, WINDOWS_REPARSE_PROBE, control).outcome().reason() == ExecutionReason.CANCEL) {
             return true;
         }
-        if (access instanceof FileAccess.Elevated(ElevationPlan.WindowsAdministratorCheck check)
-            && runProbe(target, check.probe().commandLine(), control).outcome().reason() == ExecutionReason.CANCEL) {
-            return true;
-        }
-        return false;
+        return access instanceof FileAccess.Elevated(ElevationPlan.WindowsAdministratorCheck check)
+            && runProbe(target, check.probe().commandLine(), control).outcome().reason() == ExecutionReason.CANCEL;
     }
 
     private ExecutionReport runProbe(RemoteTarget target, String commandLine, ExecutionControl control) {

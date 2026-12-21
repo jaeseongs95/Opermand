@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import org.apache.sshd.client.SshClient;
 import org.apache.sshd.client.auth.password.PasswordIdentityProvider;
 import org.apache.sshd.client.keyverifier.AcceptAllServerKeyVerifier;
+import org.apache.sshd.common.NamedResource;
 import org.apache.sshd.common.keyprovider.KeyIdentityProvider;
 import org.apache.sshd.core.CoreModuleProperties;
 import org.junit.jupiter.api.DisplayName;
@@ -61,7 +62,7 @@ class SshAlgorithmPolicyTest {
         AlgorithmSelection applied = policy.apply(client);
         assertThat(client.getCipherFactoriesNames()).isEqualTo(applied.ciphers());
         assertThat(client.getMacFactoriesNames()).isEqualTo(applied.macs());
-        assertThat(client.getKeyExchangeFactories()).extracting(factory -> factory.getName()).isEqualTo(applied.keyExchanges());
+        assertThat(client.getKeyExchangeFactories()).extracting(NamedResource::getName).isEqualTo(applied.keyExchanges());
     }
 
     @Test

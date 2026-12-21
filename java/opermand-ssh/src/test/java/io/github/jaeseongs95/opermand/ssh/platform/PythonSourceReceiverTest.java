@@ -220,8 +220,9 @@ class PythonSourceReceiverTest {
         String line = command.commandLine();
         assertThat(line).matches("powershell\\.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"& \\(.+\\)\"");
         assertThat(bootstrapOf(command)).doesNotContainPattern("[\"$`%\\r\\n]")
-            .contains("[Text.UTF8Encoding]::new([bool]0,[bool]1)")
-            .contains(".Dispose()");
+            .contains("[Text.UTF8Encoding]::new([bool]0,[bool]1),[bool]0")
+            .contains(".Dispose()")
+            .contains("exit 125");
         assertThat(line.length()).isLessThanOrEqualTo(8000);
     }
 
@@ -236,7 +237,9 @@ class PythonSourceReceiverTest {
         assertThat(launcher).doesNotContainPattern("StandardInput\\.(?:Write|WriteLine)\\s*\\(");
         assertThat(launcher).contains("$i=$p.StandardInput.BaseStream;$b=[byte[]]::new(8192);try{while(($n=[SshApproval.Stdin]::Read($b,0,$b.Length)) -gt 0){$i.Write($b,0,$n)}}")
             .contains("finally{$i.Dispose()}")
-            .contains("finally{if($p){$p.Dispose()}}");
+            .contains("$p.Kill()")
+            .contains("$p.WaitForExit(2000)")
+            .contains("$p.Dispose()");
         assertThat(launcher).doesNotContainPattern("Console\\]::OpenStandardInput|ConsoleStream").doesNotContain("StandardInput.Close()").doesNotContainPattern("RunAs|Verb|sudo");
         assertThat(launcher).contains(scripts.line(RemoteScript.WINDOWS_STDIN_READER));
         Matcher fileName = FILE_NAME.matcher(launcher);
@@ -345,7 +348,16 @@ class PythonSourceReceiverTest {
             "except Exception: sys.exit(125)", "if v['elevate']:", "IsUserAnAdmin()", "sys.exit(126)", "c=compile(b.decode('utf-8','strict')", "os.chdir(v['cwd'])",
             "sys.argv=['<ssh-python-source-v1>',*v['argv']]", "exec(c,m.__dict__)");
         assertInOrder(text, steps);
-        assertThat(text).contains("sys.stderr.write('Source compilation or cwd rejected\\n')").doesNotContain("print_exc");
+        assertThat(text)
+            .contains("try:\n n=int(sys.argv[1])\nexcept Exception: sys.exit(125)")
+            .contains("type(v) is not dict")
+            .contains("type(v['sourceBytes']) is not int")
+            .contains("type(v['elevate']) is not bool")
+            .contains("type(v['argv']) is not list")
+            .contains("m.__package__=None")
+            .contains("m.__spec__=None")
+            .contains("sys.stderr.write('Source compilation or cwd rejected\\n')")
+            .doesNotContain("print_exc");
     }
 
     @Test

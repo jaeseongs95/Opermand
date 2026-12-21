@@ -15,6 +15,7 @@ import io.github.jaeseongs95.opermand.app.remote.TransferLimits;
 import io.github.jaeseongs95.opermand.app.remote.UnconfirmedCause;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.ExecutionFailure;
 import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
 import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
 import io.github.jaeseongs95.opermand.domain.operation.ExecutionReason;
@@ -143,7 +144,7 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
         if (!(targetPath instanceof WindowsRemotePath)) {
             return new Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
         }
-        if (!isSafeSiblingName(tempName) || !isSafeSiblingName(backupName)) {
+        if (isUnsafeSiblingName(tempName) || isUnsafeSiblingName(backupName)) {
             return new Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None());
         }
         String script = SCRIPT
@@ -170,10 +171,10 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
                 default -> new Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(backupName));
             };
         }
-        if (outcome.failure() instanceof io.github.jaeseongs95.opermand.domain.error.ExecutionFailure.Classified classified
-            && classified.code() == ExecutionErrorCode.SSH_CONNECT_FAILED) {
+        if (outcome.failure() instanceof ExecutionFailure.Classified(var stage, var code, var remoteOutcome)
+            && code == ExecutionErrorCode.SSH_CONNECT_FAILED) {
             LOG.warn("Windows metadata-preserving replace could not connect to target {} (stage={}, remoteOutcome={}, backup={})",
-                target.id().value(), classified.stage(), classified.remoteOutcome(), backupName);
+                target.id().value(), stage, remoteOutcome, backupName);
         } else {
             LOG.warn("Windows metadata-preserving replace ended unconfirmed for target {} (reason={}, exit={}, failure={}, backup={})",
                 target.id().value(), outcome.reason(), outcome.exit(), outcome.failure(), backupName);
@@ -181,12 +182,12 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
         return new Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(backupName));
     }
 
-    private static boolean isSafeSiblingName(String name) {
-        return !name.isEmpty()
-            && name.length() <= MAX_SIBLING_NAME_LENGTH
-            && SAFE_SIBLING_NAME.matcher(name).matches()
-            && !".".equals(name)
-            && !name.contains("..");
+    private static boolean isUnsafeSiblingName(String name) {
+        return name.isEmpty()
+            || name.length() > MAX_SIBLING_NAME_LENGTH
+            || !SAFE_SIBLING_NAME.matcher(name).matches()
+            || ".".equals(name)
+            || name.contains("..");
     }
 
     private static String encodeUtf8Base64(String text) {

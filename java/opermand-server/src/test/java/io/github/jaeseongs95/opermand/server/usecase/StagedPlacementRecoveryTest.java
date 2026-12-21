@@ -61,10 +61,9 @@ import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
 import io.github.jaeseongs95.opermand.domain.path.PathSyntax;
 
 /**
- * What a copy or a move of a staged file leaves behind when it is cut off, and how the same key and the next start settle it (cases
- * in the form this product has them: the journal is the queue). The real journal, artifact registry, payload stores, intake and dispatcher run; the SFTP
- * boundary is a plain test class. A cut-off is made by wrapping the admission (it admits and then fails, or fails before it admits) and by a journal that cannot be asked for
- * the key for a while, which is what a stop between two steps looks like to the use case.
+ * Tests how a cut-off copy or move of a staged file behaves when the same key is retried or the server restarts.
+ * The real journal (acting as the queue), artifact registry, payload stores, intake, and dispatcher run; only the SFTP boundary is a plain test class.
+ * A cut-off is simulated by wrapping admission (admitting then failing, or failing before admitting) and using a journal whose key lookup fails temporarily.
  */
 @UseCaseTest
 class StagedPlacementRecoveryTest {
@@ -313,7 +312,7 @@ class StagedPlacementRecoveryTest {
     private StagedAction onlyAction(ArtifactUuid uuid) {
         List<StagedAction> actions = staged.stat(OWNER, uuid).actions();
         assertThat(actions).hasSize(1);
-        return actions.get(0);
+        return actions.getFirst();
     }
 
     /** The copy that the upload of the operation was made for. */

@@ -21,6 +21,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.Executors;
 import java.util.stream.Stream;
@@ -180,7 +181,7 @@ class AdminUiPlaywrightTest {
                 }
 
                 // pre-auth modules return 200 and /login?error renders refusal text without setting a session cookie
-                Response errorRes = page.navigate(proxy.origin() + "/login?error=access_denied");
+                Response errorRes = Objects.requireNonNull(page.navigate(proxy.origin() + "/login?error=access_denied"), "navigation response");
                 assertThat(errorRes.status()).isEqualTo(200);
                 Locator loginAlert = page.locator("#view-root [role='alert']");
                 loginAlert.waitFor();
@@ -506,7 +507,7 @@ class AdminUiPlaywrightTest {
                 page.locator("nav a[href='/preferences']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("화면 설정")).waitFor();
 
-                for (int[] vp : new int[][]{{1280, 900}, {1123, 914}, {390, 844}}) {
+                for (int[] vp : new int[][]{{1280, 900}, {1123, 914}, {640, 360}, {390, 844}, {360, 640}, {320, 640}}) {
                     page.setViewportSize(vp[0], vp[1]);
                     for (String route : List.of("/", "/history", "/servers", "/devices", "/sessions", "/reconciliation", "/bridge", "/updates", "/preferences")) {
                         page.locator("nav a[href='" + route + "']").click();
@@ -516,6 +517,26 @@ class AdminUiPlaywrightTest {
                         }
                         Boolean noOverflow = (Boolean) page.evaluate("() => document.documentElement.scrollWidth <= window.innerWidth");
                         assertThat(noOverflow).as("no horizontal overflow on %s at %dx%d", route, vp[0], vp[1]).isTrue();
+                        if (vp[0] == 1280 && "/bridge".equals(route)) {
+                            page.setViewportSize(1280, 500);
+                            Boolean focusClearOfStickyBar = (Boolean) page.evaluate("""
+                                () => {
+                                  const sticky = document.querySelector('.env-sticky-bar');
+                                  const controls = Array.from(document.querySelectorAll('.env-control'));
+                                  if (!sticky || controls.length === 0) return true;
+                                  const target = controls[controls.length - 1];
+                                  target.focus();
+                                  target.scrollIntoView({ block: 'nearest' });
+                                  const c = target.getBoundingClientRect();
+                                  const s = sticky.getBoundingClientRect();
+                                  return c.bottom <= s.top || c.top >= s.bottom;
+                                }
+                                """);
+                            assertThat(focusClearOfStickyBar)
+                                .as("focused .env-control must not be obscured by .env-sticky-bar at 1280x500")
+                                .isTrue();
+                            page.setViewportSize(vp[0], vp[1]);
+                        }
                         if (screenshotDir != null && vp[0] == 390 && "/".equals(route)) {
                             page.locator("#view-root pre.code-block").first().waitFor();
                             page.screenshot(new Page.ScreenshotOptions().setPath(screenshotDir.resolve("06-work-mobile-ko.png")));
@@ -738,7 +759,7 @@ class AdminUiPlaywrightTest {
                     .value;
                 assertThat(cookieAfterRestart).isNotEqualTo(cookieBeforeRestart);
 
-                // Sign out all devices revokes active session immediately and sends browser to /signed-out
+                // Clicking "Sign out all devices" revokes active sessions immediately and navigates to the sign-out view
                 page.locator("#session-revoke-all").click();
                 page.locator("#session-revoke-all").click();
                 page.waitForURL("**/signed-out");
@@ -926,12 +947,34 @@ class AdminUiPlaywrightTest {
                 assertThat(stepUpInputBox.height).as("mobile inline step-up input height >= 44px").isGreaterThanOrEqualTo(44.0);
                 assertThat(stepUpBtnBox.height).as("mobile inline step-up button height >= 44px").isGreaterThanOrEqualTo(44.0);
 
-                // Wrong token must preserve inline step-up input and button while displaying inline error
+                // Wrong token must preserve inline step-up input and button while displaying inline error without toast overlap
                 stepUpInput.fill("wrong-token-value");
                 stepUpVerifyBtn.tap();
                 inlineAlert.locator(".step-up-error [role='alert']").waitFor();
                 assertThat(stepUpInput.isVisible()).isTrue();
                 assertThat(stepUpVerifyBtn.isVisible()).isTrue();
+                for (int[] mobileVp : new int[][]{{320, 640}, {360, 640}}) {
+                    page.setViewportSize(mobileVp[0], mobileVp[1]);
+                    Boolean toastClearOfStepUp = (Boolean) page.evaluate("""
+                        () => {
+                          const region = document.querySelector('.toast-region');
+                          const prompt = document.querySelector('.card-feedback .step-up-prompt');
+                          if (!region || !prompt) return true;
+                          const toasts = Array.from(region.querySelectorAll('.toast'));
+                          if (toasts.length === 0) return true;
+                          const overlaps = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+                          const regionRect = region.getBoundingClientRect();
+                          const input = prompt.querySelector("input[type='password']");
+                          const buttons = Array.from(prompt.querySelectorAll('button'));
+                          if (input && overlaps(regionRect, input.getBoundingClientRect())) return false;
+                          return buttons.every(btn => !overlaps(regionRect, btn.getBoundingClientRect()));
+                        }
+                        """);
+                    assertThat(toastClearOfStepUp)
+                        .as(".toast-region must not overlap .step-up-prompt controls at %dx%d", mobileVp[0], mobileVp[1])
+                        .isTrue();
+                }
+                page.setViewportSize(390, 844);
 
                 // Correct token succeeds on retry
                 stepUpInput.fill(ADMIN_TOKEN);

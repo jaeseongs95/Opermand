@@ -485,7 +485,7 @@ class DesktopMcpRuntimeIntegrationTest {
             assertThat(portal.admin().getBeansOfType(DesktopAdminController.class)).hasSize(1);
 
             // End-to-end Streamable HTTP calls for all five MCP desktop tools
-            McpHttpClient mcp = new McpHttpClient("http://127.0.0.1:" + portal.mcpPort(), MCP_TOKEN);
+            McpHttpClient mcp = new McpHttpClient("http://127.0.0.1:" + portal.mcpPort());
             mcp.initialize();
 
             JsonNode targetsEnv = mcp.callTool("targets", Map.of()).path("structuredContent");
@@ -692,19 +692,17 @@ class DesktopMcpRuntimeIntegrationTest {
 
     private static final class McpHttpClient {
         private final RestClient client;
-        private final String token;
         private String sessionId;
         private int nextId = 1;
 
-        McpHttpClient(String baseUrl, String token) {
+        McpHttpClient(String baseUrl) {
             this.client = RestClient.create(baseUrl);
-            this.token = token;
         }
 
         void initialize() {
             var response = client.post()
                 .uri("/mcp")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
                 .body(Map.of(
@@ -725,7 +723,7 @@ class DesktopMcpRuntimeIntegrationTest {
 
             client.post()
                 .uri("/mcp")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
                 .header("Mcp-Session-Id", sessionId)
                 .header("MCP-Protocol-Version", PROTOCOL_VERSION)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -738,7 +736,7 @@ class DesktopMcpRuntimeIntegrationTest {
         JsonNode callTool(String name, Map<String, Object> args) {
             var response = client.post()
                 .uri("/mcp")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
                 .header("Mcp-Session-Id", sessionId)
                 .header("MCP-Protocol-Version", PROTOCOL_VERSION)
                 .contentType(MediaType.APPLICATION_JSON)

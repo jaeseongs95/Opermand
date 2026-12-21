@@ -112,8 +112,8 @@ public class AtomicReplacer {
         if (now instanceof PathInspection.Lost) {
             return new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE);
         }
-        if (now instanceof PathInspection.Refused refused) {
-            return refuse(job, refused.code(), refused.diagnostic());
+        if (now instanceof PathInspection.Refused(TransferErrorCode code, FileDiagnostic diagnostic)) {
+            return refuse(job, code, diagnostic);
         }
         if (!unchanged(job.original(), now)) {
             // A file that appeared while the upload ran, where none may be replaced, is the same refusal as one that was there at the start (a second writer lost the race).
@@ -145,11 +145,20 @@ public class AtomicReplacer {
 
     /** Removes a file of the target's directory; a file that is not there counts as removed. */
     CleanupState remove(SftpClient client, String sftpPath) {
+        return remove(client, sftpPath, () -> { });
+    }
+
+    /** Removes a file of the target's directory, invoking {@code onTransportLost} when transport loss is detected. */
+    CleanupState remove(SftpClient client, String sftpPath, Runnable onTransportLost) {
         try {
             client.remove(sftpPath);
             return CleanupState.COMPLETE;
         } catch (IOException e) {
-            return classifier.classify(e).kind() == SftpFailure.Kind.NOT_FOUND ? CleanupState.COMPLETE : CleanupState.INCOMPLETE;
+            SftpFailure.Kind kind = classifier.classify(e).kind();
+            if (kind == SftpFailure.Kind.TRANSPORT_LOST) {
+                onTransportLost.run();
+            }
+            return kind == SftpFailure.Kind.NOT_FOUND ? CleanupState.COMPLETE : CleanupState.INCOMPLETE;
         }
     }
 
@@ -202,7 +211,7 @@ public class AtomicReplacer {
         } catch (IOException e) {
             return switch (classifier.verdict(e, SftpFailureClassifier.Site.OWN_FILE)) {
                 case SftpFailureClassifier.Verdict.Refusal refusal -> restoreFromBackup(job, backupName, refusal);
-                case SftpFailureClassifier.Verdict.Lost lost -> new UploadResult.Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(backupName), CleanupState.INCOMPLETE);
+                case SftpFailureClassifier.Verdict.Lost _ -> new UploadResult.Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(backupName), CleanupState.INCOMPLETE);
             };
         }
         return afterReplacement(job, ReplaceMethod.BACKUP_SWAP, new Backup.Named(backupName));
@@ -213,31 +222,35 @@ public class AtomicReplacer {
     private UploadResult afterReplacement(ReplaceJob job, ReplaceMethod method, Backup backup) {
         Confirmation confirmation = confirm(job);
         return switch (confirmation) {
-            case Confirmation.Lost lost -> new UploadResult.Unconfirmed(unconfirmedTransport(backup), CleanupState.INCOMPLETE);
+            case Confirmation.Lost _ -> new UploadResult.Unconfirmed(unconfirmedTransport(backup), CleanupState.INCOMPLETE);
             case Confirmation.Failed failed -> undo(job, backup, new SftpFailureClassifier.Verdict.Refusal(failed.code(), failed.diagnostic()));
             case Confirmation.Confirmed confirmed -> finish(job, method, backup, confirmed.durability());
         };
     }
 
     private UploadResult finish(ReplaceJob job, ReplaceMethod method, Backup backup, Durability durability) {
-        CleanupState cleanup = switch (backup) {
-            case Backup.None none -> CleanupState.COMPLETE;
-            case Backup.Named named -> remove(job.client(), job.location().sibling(named.name()));
+        return switch (backup) {
+            case Backup.None _ -> durability == Durability.FAILED
+                ? new UploadResult.Unconfirmed(new UnconfirmedCause.DurabilityUnconfirmed(), CleanupState.COMPLETE)
+                : new UploadResult.Published(job.expectedSha256(), clock.instant(), method);
+            case Backup.Named(String name) -> {
+                CleanupState cleanup = remove(job.client(), job.location().sibling(name));
+                if (durability == Durability.FAILED) {
+                    yield new UploadResult.Unconfirmed(new UnconfirmedCause.DurabilityUnconfirmed(), cleanup);
+                }
+                if (cleanup != CleanupState.COMPLETE) {
+                    yield new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(name), CleanupState.INCOMPLETE);
+                }
+                yield new UploadResult.Published(job.expectedSha256(), clock.instant(), method);
+            }
         };
-        if (durability == Durability.FAILED) {
-            return new UploadResult.Unconfirmed(new UnconfirmedCause.DurabilityUnconfirmed(), cleanup);
-        }
-        if (cleanup != CleanupState.COMPLETE && backup instanceof Backup.Named named) {
-            return new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(named.name()), CleanupState.INCOMPLETE);
-        }
-        return new UploadResult.Published(job.expectedSha256(), clock.instant(), method);
     }
 
     /** The replacement happened and could not be confirmed: put the original back where that is possible, and say whether it is confirmed. */
     private UploadResult undo(ReplaceJob job, Backup backup, SftpFailureClassifier.Verdict.Refusal reason) {
         return switch (backup) {
             case Backup.Named named -> restoreFromBackup(job, named.name(), reason);
-            case Backup.None none -> job.original() instanceof PathInspection.Absent
+            case Backup.None _ -> job.original() instanceof PathInspection.Absent
                 ? removeNewFile(job, reason)
                 : new UploadResult.Unconfirmed(new UnconfirmedCause.DurabilityUnconfirmed(), CleanupState.COMPLETE);
         };
@@ -269,7 +282,7 @@ public class AtomicReplacer {
             return new UploadResult.Unconfirmed(unconfirmed, CleanupState.INCOMPLETE);
         }
         PathInspection back = checker.inspect(client, job.location());
-        boolean original = back instanceof PathInspection.Present present && job.original() instanceof PathInspection.Present before && present.state().equals(before.state());
+        boolean original = back instanceof PathInspection.Present(LeafState current) && job.original() instanceof PathInspection.Present(LeafState before) && current.equals(before);
         if (!original) {
             return new UploadResult.Unconfirmed(unconfirmed, CleanupState.INCOMPLETE);
         }
@@ -342,7 +355,7 @@ public class AtomicReplacer {
     private Confirmation confirmationFailed(IOException cause) {
         return switch (classifier.verdict(cause, SftpFailureClassifier.Site.TARGET_FILE)) {
             case SftpFailureClassifier.Verdict.Refusal refusal -> new Confirmation.Failed(refusal.code(), refusal.diagnostic());
-            case SftpFailureClassifier.Verdict.Lost lost -> new Confirmation.Lost();
+            case SftpFailureClassifier.Verdict.Lost _ -> new Confirmation.Lost();
         };
     }
 
@@ -361,7 +374,7 @@ public class AtomicReplacer {
             } catch (IOException probeFailure) {
                 return switch (classifier.verdict(probeFailure, SftpFailureClassifier.Site.TARGET_FILE)) {
                     case SftpFailureClassifier.Verdict.Refusal refusal -> refuse(job, refusal.code(), refusal.diagnostic());
-                    case SftpFailureClassifier.Verdict.Lost lost -> new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE);
+                    case SftpFailureClassifier.Verdict.Lost _ -> new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE);
                 };
             }
             if (exists) {
@@ -372,7 +385,7 @@ public class AtomicReplacer {
         }
         return switch (classifier.verdict(failure, SftpFailureClassifier.Site.OWN_FILE)) {
             case SftpFailureClassifier.Verdict.Refusal refusal -> refuse(job, refusal.code(), refusal.diagnostic());
-            case SftpFailureClassifier.Verdict.Lost lost -> new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE);
+            case SftpFailureClassifier.Verdict.Lost _ -> new UploadResult.Unconfirmed(new UnconfirmedCause.TransportLost(), CleanupState.INCOMPLETE);
         };
     }
 
@@ -381,7 +394,8 @@ public class AtomicReplacer {
             job.client().lstat(job.location().file());
             return true;
         } catch (IOException e) {
-            if (e instanceof SftpException sftp && sftp.getStatus() == SftpConstants.SSH_FX_NO_SUCH_FILE) {
+            if (e instanceof SftpException sftp
+                && (sftp.getStatus() == SftpConstants.SSH_FX_NO_SUCH_FILE || sftp.getStatus() == SftpConstants.SSH_FX_NO_SUCH_PATH)) {
                 LOG.debug("lstat probe while diagnosing rename failure confirmed target does not exist", e);
                 return false;
             }
@@ -399,16 +413,15 @@ public class AtomicReplacer {
 
     private boolean unchanged(PathInspection before, PathInspection now) {
         return switch (before) {
-            case PathInspection.Absent absent -> now instanceof PathInspection.Absent;
-            case PathInspection.Present present -> now instanceof PathInspection.Present current && present.state().equals(current.state());
-            case PathInspection.Refused refused -> false;
-            case PathInspection.Lost lost -> false;
+            case PathInspection.Absent _ -> now instanceof PathInspection.Absent;
+            case PathInspection.Present(LeafState state) -> now instanceof PathInspection.Present(LeafState current) && state.equals(current);
+            case PathInspection.Refused _, PathInspection.Lost _ -> false;
         };
     }
 
     private UnconfirmedCause unconfirmedTransport(Backup backup) {
         return switch (backup) {
-            case Backup.None none -> new UnconfirmedCause.TransportLost();
+            case Backup.None _ -> new UnconfirmedCause.TransportLost();
             case Backup.Named named -> new UnconfirmedCause.RestoreUnconfirmed(named.name());
         };
     }

@@ -38,8 +38,11 @@ public class WindowsServiceEntry {
     }
 
     private static final Logger LOG = LoggerFactory.getLogger(WindowsServiceEntry.class);
-    /** Matches the parallel child-context graceful shutdown phase timeout plus parent teardown slack. */
-    static final long SHUTDOWN_WAIT_SECONDS = PortalServerApplication.SHUTDOWN_PHASE_SECONDS + 5L;
+    /** Matches parallel child graceful shutdown plus parent task-scheduler termination and teardown slack. */
+    static final long SHUTDOWN_WAIT_SECONDS =
+        PortalServerApplication.SHUTDOWN_PHASE_SECONDS
+            + PortalServerApplication.PARENT_SHUTDOWN_SECONDS
+            + 10L;
 
     private static final AtomicReference<WindowsServiceEntry> ACTIVE = new AtomicReference<>();
     private static final AtomicReference<ServiceRunner> DEFAULT_RUNNER = new AtomicReference<>(WindowsServiceEntry::startDefaultPortal);
@@ -172,7 +175,7 @@ public class WindowsServiceEntry {
         stopLatch.countDown();
     }
 
-    /** Awaits until {@link #startBlocking(String[])} has started the runner (primarily for deterministic testing). */
+    /** Waits until {@link #startBlocking(String[])} has started the runner (primarily for deterministic testing). */
     public void awaitStarted() throws InterruptedException {
         startedLatch.await();
     }

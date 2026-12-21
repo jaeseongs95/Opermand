@@ -34,7 +34,7 @@ import java.util.regex.Pattern;
  */
 public final class WindowsCommandLineGrammar implements CommandLineGrammar {
 
-    /** PowerShell 5.1 reads ASCII and Unicode quotes (U+2018..U+201E) and dashes (U+2013..U+2015) specially. */
+    /** PowerShell 5.1 reads ASCII and Unicode quotes (U+2018 to U+201E) and dashes (U+2013 to U+2015) specially. */
     private static final Pattern CURVED_OR_DASH = Pattern.compile("[\\u2013-\\u2015\\u2018\\u2019\\u201a\\u201b\\u201c\\u201d\\u201e]");
     /** The control characters of the C0 and C1 ranges; a TAB or a line break in the line is one of them (2.x windows-command-line.mjs). */
     private static final Pattern CONTROL = Pattern.compile("[\\u0000-\\u001f\\u007f-\\u009f]");
@@ -204,7 +204,7 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
         return TargetOs.WINDOWS;
     }
 
-    /** What one reader found: the names (comparison keys) in the order they were found and whether it is sure of the line. */
+    /** What one reader found: the names (comparison keys) in the order they were found and whether it is certain of the line. */
     private record Reading(List<String> names, boolean complete) {
     }
 
@@ -281,11 +281,11 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
                 if (head == null) {
                     return;
                 }
-                if (!(WindowsPolicyName.parse(head.text()) instanceof NormalizedName.Accepted accepted) || (head.quoted() && !callOperator)) {
+                if (!(WindowsPolicyName.parse(head.text()) instanceof NormalizedName.Accepted(WindowsPolicyName name)) || (head.quoted() && !callOperator)) {
                     markIncomplete();
                     return;
                 }
-                String key = accepted.name().key();
+                String key = name.key();
                 names.add(key);
                 List<Word> args = new ArrayList<>();
                 whitespace();

@@ -44,11 +44,14 @@ import org.apache.sshd.client.future.OpenFuture;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.future.CloseFuture;
 import org.apache.sshd.common.util.net.SshdSocketAddress;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.Trigger;
 import org.springframework.util.unit.DataSize;
 
 @Timeout(60)
@@ -77,6 +80,9 @@ class ForwardBoundaryTest {
                     }
                     yield directChannel;
                 }
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-forward-session";
                 default -> null;
             });
     }
@@ -122,17 +128,23 @@ class ForwardBoundaryTest {
 
     private static TaskScheduler noopScheduler() {
         return new TaskScheduler() {
-            @Override public ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+            @Override public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
                 return (ScheduledFuture<?>) Proxy.newProxyInstance(
                     ScheduledFuture.class.getClassLoader(),
                     new Class<?>[] {ScheduledFuture.class},
-                    (p, m, a) -> "cancel".equals(m.getName()) ? true : null);
+                    (p, m, a) -> switch (m.getName()) {
+                        case "cancel" -> true;
+                        case "equals" -> p == a[0];
+                        case "hashCode" -> System.identityHashCode(p);
+                        case "toString" -> "stub-future";
+                        default -> null;
+                    });
             }
-            @Override public ScheduledFuture<?> schedule(Runnable t, org.springframework.scheduling.Trigger tr) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable t, Instant s, Duration p) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable t, Duration p) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable t, Instant s, Duration d) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable t, Duration d) { throw new UnsupportedOperationException(); }
+            @Override public @Nullable ScheduledFuture<?> schedule(@NonNull Runnable t, @NonNull Trigger tr) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable t, @NonNull Instant s, @NonNull Duration p) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable t, @NonNull Duration p) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable t, @NonNull Instant s, @NonNull Duration d) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable t, @NonNull Duration d) { throw new UnsupportedOperationException(); }
         };
     }
 
@@ -184,7 +196,9 @@ class ForwardBoundaryTest {
                 @Override public Socket accept() throws IOException {
                     taskStarted.countDown();
                     try {
-                        blockTask.await(5, TimeUnit.SECONDS);
+                        if (!blockTask.await(5, TimeUnit.SECONDS)) {
+                            throw new IOException("block wait timed out");
+                        }
                     } catch (InterruptedException ignored) {
                         Thread.currentThread().interrupt();
                     }

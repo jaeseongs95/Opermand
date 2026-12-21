@@ -36,6 +36,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
@@ -125,35 +127,44 @@ public final class TestFiles {
     }
 
     private static String translateWellKnownSid(String sid) {
-        Process process = null;
         try {
-            process = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command",
+            String powershell = resolveWindowsSystemExecutable("powershell.exe", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+            Process process = new ProcessBuilder(powershell, "-NoProfile", "-NonInteractive", "-Command",
                 "[Console]::OutputEncoding=[Text.Encoding]::UTF8; (New-Object System.Security.Principal.SecurityIdentifier('" + sid
                     + "')).Translate([System.Security.Principal.NTAccount]).Value")
                 .redirectErrorStream(false)
                 .start();
-            Process started = process;
-            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(started.getInputStream()));
-            CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(started.getErrorStream()));
-            if (!started.waitFor(SID_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                started.destroyForcibly();
-                throw new IllegalStateException("Timed out translating Windows SID " + sid + " after " + SID_TIMEOUT_SECONDS + "s");
+            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(process.getInputStream()));
+            CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(process.getErrorStream()));
+            try {
+                if (!process.waitFor(SID_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+                    process.destroyForcibly();
+                    process.waitFor(2, TimeUnit.SECONDS);
+                    stdoutFuture.cancel(true);
+                    stderrFuture.cancel(true);
+                    throw new IllegalStateException("Timed out translating Windows SID " + sid + " after " + SID_TIMEOUT_SECONDS + "s");
+                }
+                String stdout = stdoutFuture.join().trim();
+                String stderr = stderrFuture.join().trim();
+                int exit = process.exitValue();
+                if (exit != 0 || stdout.isEmpty() || stdout.contains("\n") || stdout.contains("\r")) {
+                    throw new IllegalStateException("Failed to translate Windows SID " + sid + " (exit=" + exit + ", stderr=" + stderr + ")");
+                }
+                return stdout;
+            } catch (InterruptedException e) {
+                process.destroyForcibly();
+                try {
+                    process.waitFor(2, TimeUnit.SECONDS);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+                stdoutFuture.cancel(true);
+                stderrFuture.cancel(true);
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while translating Windows SID " + sid, e);
             }
-            String stdout = stdoutFuture.join().trim();
-            String stderr = stderrFuture.join().trim();
-            int exit = started.exitValue();
-            if (exit != 0 || stdout.isEmpty() || stdout.contains("\n") || stdout.contains("\r")) {
-                throw new IllegalStateException("Failed to translate Windows SID " + sid + " (exit=" + exit + ", stderr=" + stderr + ")");
-            }
-            return stdout;
         } catch (IOException e) {
             throw new IllegalStateException("Failed to invoke Windows SID translation for " + sid, e);
-        } catch (InterruptedException e) {
-            if (process != null) {
-                process.destroyForcibly();
-            }
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted while translating Windows SID " + sid, e);
         }
     }
 
@@ -295,13 +306,13 @@ public final class TestFiles {
     public static void deleteTree(Path root) throws IOException {
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+            public @NonNull FileVisitResult visitFile(@NonNull Path file, @NonNull BasicFileAttributes attributes) throws IOException {
                 Files.delete(file);
                 return FileVisitResult.CONTINUE;
             }
 
             @Override
-            public FileVisitResult postVisitDirectory(Path folder, IOException failure) throws IOException {
+            public @NonNull FileVisitResult postVisitDirectory(@NonNull Path folder, @Nullable IOException failure) throws IOException {
                 if (failure != null) {
                     throw failure;
                 }
@@ -447,14 +458,43 @@ public final class TestFiles {
      * Creates an NTFS directory junction without administrator privileges on Windows-only tests.
      */
     public static Path createNtfsJunction(Path junction, Path target) throws IOException, InterruptedException {
+        String safeJunction = requireSafeCmdPath(junction, "junction");
+        String safeTarget = requireSafeCmdPath(target, "target");
+        String cmdExe = resolveWindowsSystemExecutable("cmd.exe", "System32", "cmd.exe");
         HelperProcessResult result = runHelperProcess(
-            new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", junction.toAbsolutePath().toString(), target.toAbsolutePath().toString()),
+            new ProcessBuilder(cmdExe, "/d", "/c", "mklink", "/J", safeJunction, safeTarget),
             new byte[0],
             10
         );
         assertThat(result.finished()).as("mklink /J completed within timeout: %s", result.output()).isTrue();
         assertThat(result.exitCode()).as("mklink /J succeeded: %s", result.output()).isZero();
         return junction;
+    }
+
+    private static String requireSafeCmdPath(Path path, String role) {
+        String text = path.toAbsolutePath().normalize().toString();
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c < 0x20 || c == 0x7F || "&|^%!;,=<>\"\r\n".indexOf(c) >= 0) {
+                throw new IllegalArgumentException(
+                    "Refusing unsafe cmd.exe character in " + role + " path at index " + i);
+            }
+        }
+        return text;
+    }
+
+    private static String resolveWindowsSystemExecutable(String fallbackName, String... relativeSegments) {
+        String systemRoot = System.getenv("SystemRoot");
+        if (systemRoot == null || systemRoot.isBlank()) {
+            systemRoot = System.getenv("WINDIR");
+        }
+        if (systemRoot != null && !systemRoot.isBlank()) {
+            Path candidate = Path.of(systemRoot, relativeSegments);
+            if (Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
+                return candidate.toAbsolutePath().normalize().toString();
+            }
+        }
+        return fallbackName;
     }
 
     /** Outcome of a bounded local test helper process whose combined stdout/stderr was drained asynchronously. */

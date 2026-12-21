@@ -57,7 +57,7 @@ public class ElevationProbe {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(control, "control");
         return switch (request.plan()) {
-            case ElevationPlan.NotSupported notSupported -> notApplicable(request);
+            case ElevationPlan.NotSupported _ -> notApplicable(request);
             case ElevationPlan.SudoNonInteractive sudo -> run(request, sudo.probe(), control);
             case ElevationPlan.WindowsAdministratorCheck administrator -> run(request, administrator.probe(), control);
         };
@@ -66,8 +66,7 @@ public class ElevationProbe {
     private ElevationResult notApplicable(ElevationRequest request) {
         return switch (targets.lookup(request.target().id())) {
             case TargetLookup.Found found -> new ElevationResult.NotApplicable(found.target().target().os());
-            case TargetLookup.NotRegistered notRegistered -> new ElevationResult.Unavailable(TransferFailureCause.CONNECT_FAILED);
-            case TargetLookup.Disabled disabled -> new ElevationResult.Unavailable(TransferFailureCause.CONNECT_FAILED);
+            case TargetLookup.NotRegistered _, TargetLookup.Disabled _ -> new ElevationResult.Unavailable(TransferFailureCause.CONNECT_FAILED);
         };
     }
 
@@ -106,8 +105,7 @@ public class ElevationProbe {
     private ElevationResult answerOfExit(ExitStatus exit) {
         return switch (exit) {
             case ExitStatus.Exited exited -> exited.code() == 0 ? new ElevationResult.Granted() : new ElevationResult.Denied();
-            case ExitStatus.Signaled signaled -> new ElevationResult.Unavailable(TransferFailureCause.TRANSPORT_LOST);
-            case ExitStatus.NoExit noExit -> new ElevationResult.Unavailable(TransferFailureCause.TRANSPORT_LOST);
+            case ExitStatus.Signaled _, ExitStatus.NoExit _ -> new ElevationResult.Unavailable(TransferFailureCause.TRANSPORT_LOST);
         };
     }
 }

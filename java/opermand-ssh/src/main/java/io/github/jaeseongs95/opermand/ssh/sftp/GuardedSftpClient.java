@@ -14,6 +14,7 @@ import org.apache.sshd.common.channel.Channel;
 import org.apache.sshd.common.future.CloseFuture;
 import org.apache.sshd.common.future.DefaultCloseFuture;
 import org.apache.sshd.common.future.SshFutureListener;
+import org.apache.sshd.common.io.IoWriteFuture;
 import org.apache.sshd.common.session.Session;
 import org.apache.sshd.common.util.buffer.Buffer;
 import org.apache.sshd.common.util.closeable.IoBaseCloseable;
@@ -174,9 +175,12 @@ class GuardedSftpClient extends DefaultSftpClient {
 
         private final AtomicBoolean gracefulClosePending = new AtomicBoolean();
         private final AtomicBoolean forceCloseAllowed = new AtomicBoolean();
+        private final AtomicBoolean asyncStreamsForceClosed = new AtomicBoolean();
+        private final AtomicBoolean asyncStreamCloseFailed = new AtomicBoolean();
         private final AtomicBoolean gracefulCloseSent = new AtomicBoolean();
         private final AtomicBoolean closeWriteFailed = new AtomicBoolean();
         private final Object innerCloseableLock = new Object();
+        private final Object closePacketLock = new Object();
         private Closeable cachedInnerCloseable;
 
         @Override
@@ -201,22 +205,84 @@ class GuardedSftpClient extends DefaultSftpClient {
 
         void forceCloseImmediately() {
             forceCloseAllowed.set(true);
-            // Mark gracefulFuture closed before closing async streams so ParallelCloseable completion
-            // can never trigger a late SSH_MSG_CHANNEL_CLOSE after stop grace expires.
-            gracefulFuture.setClosed();
-            closeAsyncStreamsImmediately();
-            super.close(true);
+            // Mark gracefulFuture closed under closePacketLock before closing async streams so neither
+            // ParallelCloseable completion nor a concurrent close(false) can emit SSH_MSG_CHANNEL_CLOSE after grace.
+            markGracefulClosed();
+            Throwable failure = closeAsyncStreamsOnce();
+            failure = runSafely(() -> super.close(true), failure);
+            rethrowIfPresent(failure);
         }
 
-        private void closeAsyncStreamsImmediately() {
-            if (asyncIn != null) {
-                asyncIn.close(true);
+        boolean isManagedClosing() {
+            Closeable current;
+            synchronized (innerCloseableLock) {
+                current = cachedInnerCloseable;
             }
-            if (asyncOut != null) {
-                asyncOut.close(true);
+            return current != null && current.isClosing();
+        }
+
+        private Throwable closeAsyncStreamsOnce() {
+            if (!asyncStreamsForceClosed.compareAndSet(false, true)) {
+                return null;
             }
-            if (asyncErr != null) {
-                asyncErr.close(true);
+            Throwable failure = closeAsyncStreamsImmediately(null);
+            if (failure != null) {
+                asyncStreamCloseFailed.set(true);
+            }
+            return failure;
+        }
+
+        private void markGracefulClosed() {
+            synchronized (closePacketLock) {
+                gracefulFuture.setClosed();
+            }
+        }
+
+        private Throwable closeAsyncStreamsImmediately(Throwable primary) {
+            Throwable failure = primary;
+            failure = closeSafely(asyncIn, failure);
+            failure = closeSafely(asyncOut, failure);
+            failure = closeSafely(asyncErr, failure);
+            return failure;
+        }
+
+        private static Throwable closeSafely(Closeable closeable, Throwable primary) {
+            if (closeable == null) {
+                return primary;
+            }
+            try {
+                closeable.close(true);
+                return primary;
+            } catch (RuntimeException | Error ex) {
+                return attachFailure(primary, ex);
+            }
+        }
+
+        private static Throwable runSafely(Runnable action, Throwable primary) {
+            try {
+                action.run();
+                return primary;
+            } catch (RuntimeException | Error ex) {
+                return attachFailure(primary, ex);
+            }
+        }
+
+        private static Throwable attachFailure(Throwable primary, Throwable next) {
+            if (primary == null) {
+                return next;
+            }
+            if (primary != next) {
+                primary.addSuppressed(next);
+            }
+            return primary;
+        }
+
+        private static void rethrowIfPresent(Throwable failure) {
+            if (failure instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (failure instanceof Error error) {
+                throw error;
             }
         }
 
@@ -248,34 +314,53 @@ class GuardedSftpClient extends DefaultSftpClient {
                             public CloseFuture close(boolean immediately) {
                                 setClosing(true);
                                 long recipient = getRecipient();
+                                IoWriteFuture writeFuture = null;
+                                boolean writeIoFailed = false;
+                                RuntimeException writeRuntimeFailure = null;
                                 if (immediately || recipient < 0) {
-                                    gracefulFuture.setClosed();
-                                } else if (!gracefulFuture.isClosed() && gracefulCloseSent.compareAndSet(false, true)) {
-                                    Session session = getSession();
-                                    if (session == null || !session.isOpen()) {
-                                        gracefulFuture.setClosed();
-                                    } else {
-                                        Buffer buffer = session.createBuffer(SshConstants.SSH_MSG_CHANNEL_CLOSE, 16);
-                                        buffer.putUInt(recipient);
-                                        Duration timeout = CoreModuleProperties.CHANNEL_CLOSE_TIMEOUT.getRequired(NotedChannel.this);
-                                        try {
-                                            session.writePacket(buffer, timeout).addListener(writeFuture -> {
-                                                if (writeFuture.isWritten()) {
-                                                    handleClosePacketWritten(NotedChannel.this, false);
-                                                } else {
-                                                    handleClosePacketWriteFailure(NotedChannel.this, false, writeFuture.getException());
+                                    markGracefulClosed();
+                                } else {
+                                    synchronized (closePacketLock) {
+                                        if (!gracefulFuture.isClosed() && gracefulCloseSent.compareAndSet(false, true)) {
+                                            Session session = getSession();
+                                            if (session == null || !session.isOpen()) {
+                                                gracefulFuture.setClosed();
+                                            } else {
+                                                Buffer buffer = session.createBuffer(SshConstants.SSH_MSG_CHANNEL_CLOSE, 16);
+                                                buffer.putUInt(recipient);
+                                                Duration timeout = CoreModuleProperties.CHANNEL_CLOSE_TIMEOUT.getRequired(NotedChannel.this);
+                                                try {
+                                                    writeFuture = session.writePacket(buffer, timeout);
+                                                } catch (IOException ex) {
+                                                    LOG.debug("Failed to write SSH_MSG_CHANNEL_CLOSE on channel {}; closing immediately", NotedChannel.this, ex);
+                                                    writeIoFailed = true;
+                                                } catch (RuntimeException ex) {
+                                                    LOG.debug("Unexpected failure writing SSH_MSG_CHANNEL_CLOSE on channel {}; closing immediately", NotedChannel.this, ex);
+                                                    writeRuntimeFailure = ex;
                                                 }
-                                            });
-                                        } catch (IOException ex) {
-                                            LOG.debug("Failed to write SSH_MSG_CHANNEL_CLOSE on channel {}; closing immediately", NotedChannel.this, ex);
-                                            abortAfterCloseWriteFailure();
+                                            }
                                         }
                                     }
                                 }
+                                Throwable cleanupFailure = null;
+                                if (writeIoFailed) {
+                                    cleanupFailure = abortAfterCloseWriteFailure(null);
+                                } else if (writeRuntimeFailure != null) {
+                                    cleanupFailure = abortAfterCloseWriteFailure(writeRuntimeFailure);
+                                } else if (writeFuture != null) {
+                                    writeFuture.addListener(wf -> {
+                                        if (wf.isWritten()) {
+                                            handleClosePacketWritten(NotedChannel.this, false);
+                                        } else {
+                                            handleClosePacketWriteFailure(NotedChannel.this, false, wf.getException());
+                                        }
+                                    });
+                                }
                                 CloseableExecutorService executorService = getExecutorService();
                                 if (executorService != null && !executorService.isShutdown()) {
-                                    executorService.shutdownNow();
+                                    cleanupFailure = runSafely(executorService::shutdownNow, cleanupFailure);
                                 }
+                                rethrowIfPresent(cleanupFailure);
                                 return gracefulFuture;
                             }
 
@@ -283,9 +368,10 @@ class GuardedSftpClient extends DefaultSftpClient {
                             protected void handleClosePacketWriteFailure(Channel channel, boolean immediately, Throwable cause) {
                                 closeWriteFailed.set(true);
                                 forceCloseAllowed.set(true);
-                                gracefulFuture.setClosed();
-                                closeAsyncStreamsImmediately();
-                                super.handleClosePacketWriteFailure(channel, immediately, cause);
+                                markGracefulClosed();
+                                Throwable failure = closeAsyncStreamsImmediately(null);
+                                failure = runSafely(() -> super.handleClosePacketWriteFailure(channel, immediately, cause), failure);
+                                rethrowIfPresent(failure);
                             }
                         };
                         Closeable builtChannelClose = builder()
@@ -357,24 +443,49 @@ class GuardedSftpClient extends DefaultSftpClient {
                         return combined;
                     }
                     if (immediatePathEntered.compareAndSet(false, true)) {
-                        gracefulFuture.setClosed();
-                        closeAsyncStreamsImmediately();
-                        streamClose.close(true).addListener(_ -> combined.setClosed());
-                        if (gracefulPathEntered.get()) {
-                            channelClose.close(true).addListener(_ -> combined.setClosed());
+                        markGracefulClosed();
+                        Throwable failure = null;
+                        try {
+                            failure = closeAsyncStreamsOnce();
+                        } catch (RuntimeException | Error ex) {
+                            failure = attachFailure(failure, ex);
                         }
+                        if (asyncStreamCloseFailed.get()) {
+                            if (gracefulPathEntered.get()) {
+                                Throwable channelFailure = runSafely(() -> channelClose.close(true), null);
+                                if (channelFailure != null) {
+                                    failure = attachFailure(failure, channelFailure);
+                                }
+                            }
+                            combined.setClosed();
+                        } else {
+                            Throwable streamFailure = runSafely(() -> streamClose.close(true).addListener(_ -> combined.setClosed()), null);
+                            if (streamFailure != null) {
+                                failure = attachFailure(failure, streamFailure);
+                            }
+                            if (gracefulPathEntered.get()) {
+                                Throwable channelFailure = runSafely(() -> channelClose.close(true).addListener(_ -> combined.setClosed()), null);
+                                if (channelFailure != null) {
+                                    failure = attachFailure(failure, channelFailure);
+                                }
+                            }
+                            if (failure != null) {
+                                combined.setClosed();
+                            }
+                        }
+                        rethrowIfPresent(failure);
                     }
                     return combined;
                 }
             };
         }
 
-        private void abortAfterCloseWriteFailure() {
+        private Throwable abortAfterCloseWriteFailure(Throwable primary) {
             closeWriteFailed.set(true);
             forceCloseAllowed.set(true);
-            gracefulFuture.setClosed();
-            closeAsyncStreamsImmediately();
-            super.close(true);
+            markGracefulClosed();
+            Throwable failure = closeAsyncStreamsImmediately(primary);
+            return runSafely(() -> super.close(true), failure);
         }
 
         private boolean isSessionOpen() {

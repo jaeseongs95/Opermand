@@ -40,7 +40,7 @@ final class FixedTargets implements TargetSource {
     FixedTargets(Digester digester) {
         this.digester = digester;
         this.windows = buildWindows();
-        this.current = build("host.example", "Web one", Toggle.ON);
+        this.current = build("host.example", "Web one");
     }
 
     @Override
@@ -67,17 +67,17 @@ final class FixedTargets implements TargetSource {
 
     /** The administrator changed the target: another display name gives another revision. */
     void change(String displayName) {
-        current = build("host.example", displayName, Toggle.ON);
+        current = build("host.example", displayName);
     }
 
     /** The administrator pointed the target's profiles at another host: both the connection and the revision change. */
     void changeHost(String host) {
-        current = build(host, "Web one", Toggle.ON);
+        current = build(host, "Web one");
     }
 
     /** Back to the first revision, so the next test starts from the same target. */
     void reset() {
-        current = build("host.example", "Web one", Toggle.ON);
+        current = build("host.example", "Web one");
         enabled = true;
     }
 
@@ -85,8 +85,8 @@ final class FixedTargets implements TargetSource {
         enabled = false;
     }
 
-    private ResolvedTarget build(String host, String displayName, Toggle toggle) {
-        Target target = new Target(ID, new TargetDisplayName(displayName), READ_PROFILE, WRITE_PROFILE, new ProfileAlias("cred1"), toggle, TargetOs.LINUX,
+    private ResolvedTarget build(String host, String displayName) {
+        Target target = new Target(ID, new TargetDisplayName(displayName), READ_PROFILE, WRITE_PROFILE, new ProfileAlias("cred1"), Toggle.ON, TargetOs.LINUX,
             WindowsRuntime.none(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop());
         ConnectionProfile reader = profile(host, AccessMode.READ_ONLY);
         ConnectionProfile writer = profile(host, AccessMode.READ_WRITE);

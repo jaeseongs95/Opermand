@@ -16,7 +16,6 @@ import io.github.jaeseongs95.opermand.server.lifecycle.RestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileStore;
@@ -30,11 +29,15 @@ import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.boot.SpringApplication;
 import org.springframework.core.env.MapPropertySource;
+import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.mock.env.MockEnvironment;
 
@@ -42,7 +45,7 @@ class ServerConfigCoverageTest {
 
     @Test
     @DisplayName("SettingsKeys.parse rejects malformed catalog JSON structures and skips unknown removedKeys fields")
-    void settingsKeysParseBoundaries() throws Exception {
+    void settingsKeysParseBoundaries() {
         assertThatThrownBy(() -> SettingsKeys.parse(stream("[]")))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("JSON object");
@@ -83,7 +86,7 @@ class ServerConfigCoverageTest {
         SecretEnvFileLoader loader = new SecretEnvFileLoader();
 
         MockEnvironment blankEnv = new MockEnvironment().withProperty(SecretEnvFileLoader.FILE_PROPERTY, "   ");
-        loader.postProcessEnvironment(blankEnv, null);
+        loader.postProcessEnvironment(blankEnv, new SpringApplication());
         assertThat(blankEnv.getPropertySources().contains(SecretEnvFileLoader.PROPERTY_SOURCE_NAME)).isFalse();
 
         assertThatThrownBy(() -> loader.parseFile(tempDir))
@@ -193,10 +196,10 @@ class ServerConfigCoverageTest {
               }
             ]
             """);
-        assertThat(winTargets.targets()).hasSize(4);
-        assertThat(winTargets.targets().get(0).displayName().value()).isEqualTo("win-1");
-        assertThat(winTargets.targets().get(0).windows().python().isGiven()).isTrue();
-        assertThat(winTargets.targets().get(0).windows().workdir().isGiven()).isFalse();
+        assertThat(Objects.requireNonNull(winTargets).targets()).hasSize(4);
+        assertThat(winTargets.targets().getFirst().displayName().value()).isEqualTo("win-1");
+        assertThat(winTargets.targets().getFirst().windows().python().isGiven()).isTrue();
+        assertThat(winTargets.targets().getFirst().windows().workdir().isGiven()).isFalse();
         assertThat(winTargets.targets().get(1).windows().workdir().isGiven()).isTrue();
         assertThat(winTargets.targets().get(1).windows().python().isGiven()).isFalse();
         assertThat(winTargets.targets().get(2).windows().python().isGiven()).isFalse();
@@ -210,7 +213,7 @@ class ServerConfigCoverageTest {
             .hasMessageContaining("Windows targets");
         ConfiguredTargetList confinedLin = converter.convert(
             "[{\"id\":\"lin-conf\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"os\":\"linux\",\"allowedRoot\":\"/srv/app\"}]");
-        assertThat(confinedLin.targets().getFirst().allowedRoot().isGiven()).isTrue();
+        assertThat(Objects.requireNonNull(confinedLin).targets().getFirst().allowedRoot().isGiven()).isTrue();
         assertThat(confinedLin.targets().getFirst().allowedRoot().orElse(null).value()).isEqualTo("/srv/app");
         assertThatThrownBy(() -> converter.convert(
             "[{\"id\":\"win-bad-root\",\"readProfile\":\"r\",\"writeProfile\":\"w\",\"os\":\"windows\",\"allowedRoot\":\"/srv/app\"}]"))
@@ -267,8 +270,9 @@ class ServerConfigCoverageTest {
             "BRIDGE_DATA_DIR", tempDir.toString()
         )));
         guard.applyDefaultDataSource(envWithBlankUrl);
-        assertThat(envWithBlankUrl.getPropertySources().get(LegacyKeyGuard.DEFAULT_DATASOURCE_SOURCE)).isNotNull();
-        assertThat((String) envWithBlankUrl.getPropertySources().get(LegacyKeyGuard.DEFAULT_DATASOURCE_SOURCE).getProperty("spring.datasource.url"))
+        PropertySource<?> defaultSource = envWithBlankUrl.getPropertySources().get(LegacyKeyGuard.DEFAULT_DATASOURCE_SOURCE);
+        assertThat(defaultSource).isNotNull();
+        assertThat((String) Objects.requireNonNull(defaultSource).getProperty("spring.datasource.url"))
             .startsWith("jdbc:h2:file:");
 
         StandardEnvironment envNoDataDir = new StandardEnvironment();
@@ -278,10 +282,10 @@ class ServerConfigCoverageTest {
 
         // StorageLocationValidator null storeName/storeType and prefix detection
         StorageLocationValidator validator = new StorageLocationValidator();
-        assertThat(validator.validateStore(tempDir, fakeStore(null, null, true, false)).storeName()).isEqualTo("(unnamed)");
-        assertThat(validator.validateStore(tempDir, fakeStore("s", "nfs4-custom", true, false)).networkFilesystem()).isTrue();
-        assertThat(validator.validateStore(tempDir, fakeStore("s", "smb-custom", true, false)).networkFilesystem()).isTrue();
-        assertThat(validator.validateStore(tempDir, fakeStore("s", "cifs-custom", true, false)).networkFilesystem()).isTrue();
+        assertThat(validator.validateStore(tempDir, fakeStore(null, null)).storeName()).isEqualTo("(unnamed)");
+        assertThat(validator.validateStore(tempDir, fakeStore("s", "nfs4-custom")).networkFilesystem()).isTrue();
+        assertThat(validator.validateStore(tempDir, fakeStore("s", "smb-custom")).networkFilesystem()).isTrue();
+        assertThat(validator.validateStore(tempDir, fakeStore("s", "cifs-custom")).networkFilesystem()).isTrue();
 
         // EnvironmentEditorConfiguration with null backupDir and null dataDir
         EnvironmentEditorConfiguration cfg = new EnvironmentEditorConfiguration();
@@ -293,8 +297,8 @@ class ServerConfigCoverageTest {
         RestartRequester requester = reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of());
         ObjectProvider<PortalMessages> emptyProvider = new ObjectProvider<>() {
             @Override
-            public PortalMessages getObject(Object... args) {
-                return null;
+            public @NonNull PortalMessages getObject(@NonNull Object... args) {
+                throw new AssertionError("unused in test");
             }
 
             @Override
@@ -308,8 +312,8 @@ class ServerConfigCoverageTest {
             }
 
             @Override
-            public PortalMessages getObject() {
-                return null;
+            public @NonNull PortalMessages getObject() {
+                throw new AssertionError("unused in test");
             }
         };
         ObjectProvider<tools.jackson.databind.json.JsonMapper> jsonMapperProvider = new ObjectProvider<>() {
@@ -324,8 +328,8 @@ class ServerConfigCoverageTest {
             }
 
             @Override
-            public tools.jackson.databind.json.JsonMapper getObject() {
-                return getIfAvailable();
+            public tools.jackson.databind.json.@NonNull JsonMapper getObject() {
+                return tools.jackson.databind.json.JsonMapper.builder().build();
             }
         };
         StandardEnvironment mockEnv = new StandardEnvironment();
@@ -341,8 +345,8 @@ class ServerConfigCoverageTest {
             }
 
             @Override
-            public OAuthServerSettings.RuntimePolicyHolder getObject() {
-                return null;
+            public OAuthServerSettings.@NonNull RuntimePolicyHolder getObject() {
+                throw new AssertionError("unused in test");
             }
         };
         EnvironmentEditorConfiguration.EditorSupport support = cfg.environmentEditorSupport(
@@ -409,38 +413,40 @@ class ServerConfigCoverageTest {
             assertThat(e.key()).isEqualTo("BRIDGE_DISPLAY_NAME");
             assertThat(e.configured()).isFalse();
         });
-        String latestRev = rev4;
-
         // Validation error paths on save
         assertThatThrownBy(() -> editor.save(null)).isInstanceOf(AdminApiException.class);
         assertThatThrownBy(() -> editor.save("   ")).isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"changes\":{}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"changes\":{}}"))
             .isInstanceOf(AdminApiException.class);
         assertThatThrownBy(() -> editor.save("{\"acknowledged\":true,\"changes\":{}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_UI_ENABLED\":\"maybe\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_UI_ENABLED\":\"maybe\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_HOST_KEY_MODE\":\"bogus\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_HOST_KEY_MODE\":\"bogus\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_REQUEST_CAPACITY\":\"0\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_REQUEST_CAPACITY\":\"0\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_SOURCE_URL\":\"http://insecure\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_SOURCE_URL\":\"http://insecure\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\rval\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_SOURCE_URL\":\"https://\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\nval\"}}"))
+        assertThatThrownBy(() -> new BridgeProperties.Source("https://user:pass@example.test/src.tgz"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\rval\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\u0000val\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\nval\"}}"))
             .isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + latestRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\u0007val\"}}"))
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\u0000val\"}}"))
+            .isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> editor.save("{\"expectedRevision\":\"" + rev4 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"bad\\u0007val\"}}"))
             .isInstanceOf(AdminApiException.class);
 
         // Restart request parsing error paths
         assertThatThrownBy(() -> editor.restart(null)).isInstanceOf(AdminApiException.class);
         assertThatThrownBy(() -> editor.restart("   ")).isInstanceOf(AdminApiException.class);
-        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + latestRev + "\"}")).isInstanceOf(AdminApiException.class);
+        assertThatThrownBy(() -> editor.restart("{\"expectedRevision\":\"" + rev4 + "\"}")).isInstanceOf(AdminApiException.class);
         assertThatThrownBy(() -> editor.restart("{\"acknowledged\":true}")).isInstanceOf(AdminApiException.class);
 
         // Directory as envFile fails readCurrentBytes
@@ -489,7 +495,13 @@ class ServerConfigCoverageTest {
         assertThat(codec.formatValue("a\tb\rc\nd")).isEqualTo("\"a\\tb\\rc\\nd\"");
 
         assertThat(codec.unquote("\"a\\rb\\nc\"", 1)).isEqualTo("a\rb\nc");
-        assertThat(codec.unquote("\"foo\"bar\"", 1, true)).isEqualTo("foo\"bar");
+        assertThat(codec.unquote("\"foo\"bar\"", 1, false)).isEqualTo("foo\"bar");
+        assertThatThrownBy(() -> codec.unquote("\"foo\"bar\"", 8, true))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("line 8");
+        assertThatThrownBy(() -> codec.unquote("'a'b'", 9, true))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("line 9");
         assertThat(codec.unquote("\"trailing-slash\\", 1, false)).isEqualTo("\"trailing-slash\\");
         assertThat(codec.unquote("'", 1, false)).isEqualTo("'");
         assertThat(codec.unquote("'unterminated", 1, false)).isEqualTo("'unterminated");
@@ -511,7 +523,7 @@ class ServerConfigCoverageTest {
         return new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8));
     }
 
-    private static FileStore fakeStore(String name, String type, boolean posix, boolean acl) {
+    private static FileStore fakeStore(String name, String type) {
         return new FileStore() {
             @Override
             public String name() {
@@ -550,7 +562,7 @@ class ServerConfigCoverageTest {
 
             @Override
             public boolean supportsFileAttributeView(String viewName) {
-                return ("posix".equals(viewName) && posix) || ("acl".equals(viewName) && acl);
+                return "posix".equals(viewName);
             }
 
             @Override
@@ -559,7 +571,7 @@ class ServerConfigCoverageTest {
             }
 
             @Override
-            public Object getAttribute(String attribute) throws IOException {
+            public Object getAttribute(String attribute) {
                 return null;
             }
         };

@@ -148,7 +148,7 @@ class McpToolsBehaviorTest {
             new Class<?>[] {DesktopStubConfig.class},
             new Class<?>[0]
         )) {
-            McpSession session = new McpSession("http://127.0.0.1:" + portal.mcpPort(), MCP_TOKEN);
+            McpSession session = new McpSession("http://127.0.0.1:" + portal.mcpPort());
             JsonNode initResult = session.initialize();
             assertThat(initResult.path("serverInfo").path("name").asString()).isEqualTo("Opermand");
             assertThat(initResult.path("instructions").asString())
@@ -369,19 +369,17 @@ class McpToolsBehaviorTest {
 
     private static final class McpSession {
         private final RestClient client;
-        private final String token;
         private String sessionId;
         private int nextId = 1;
 
-        McpSession(String baseUrl, String token) {
+        McpSession(String baseUrl) {
             this.client = RestClient.create(baseUrl);
-            this.token = token;
         }
 
         JsonNode initialize() {
             var response = client.post()
                 .uri("/mcp")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
                 .body(Map.of(
@@ -403,7 +401,7 @@ class McpToolsBehaviorTest {
 
             client.post()
                 .uri("/mcp")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
                 .header("Mcp-Session-Id", sessionId)
                 .header("MCP-Protocol-Version", PROTOCOL_VERSION)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -417,7 +415,7 @@ class McpToolsBehaviorTest {
         JsonNode call(String method, Map<String, Object> params) {
             var response = client.post()
                 .uri("/mcp")
-                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
                 .header("Mcp-Session-Id", sessionId)
                 .header("MCP-Protocol-Version", PROTOCOL_VERSION)
                 .contentType(MediaType.APPLICATION_JSON)

@@ -48,7 +48,9 @@ class LocalFileSecretStoreTest {
         try (FileChannel channel = privateStorages().open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
             ByteBuffer buf = ByteBuffer.wrap(bytes);
             while (buf.hasRemaining()) {
-                channel.write(buf);
+                if (channel.write(buf) <= 0) {
+                    throw new IOException("Zero bytes written to " + file);
+                }
             }
         }
     }
@@ -195,27 +197,7 @@ class LocalFileSecretStoreTest {
             .hasMessageContaining("owner-only")
             .hasMessageNotContaining("wide-secret-value");
 
-        PrivateStorage rejectingRule = new PrivateStorage() {
-            @Override
-            public boolean supports(FileStore store) {
-                return true;
-            }
-
-            @Override
-            public void createFolder(Path folder) {
-            }
-
-            @Override
-            public FileChannel open(Path file, Set<? extends OpenOption> options) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public void verifyOwnerOnly(Path file) {
-                throw new UnsafeStorageException(file.toString(), "rejected by policy");
-            }
-        };
-        LocalFileSecretStore policyStore = new LocalFileSecretStore(strictDir, new PrivateStorages(List.of(rejectingRule)));
+        LocalFileSecretStore policyStore = policyRejectingStore(strictDir);
         writePrivateSecret(strictDir.resolve("policy-checked"), "policy-secret-value");
         assertThatThrownBy(() -> policyStore.resolve(SecretReference.parse("secret://file/policy-checked")))
             .isInstanceOf(SecretResolutionException.class)
@@ -262,7 +244,7 @@ class LocalFileSecretStoreTest {
         Path secretDir = createPrivateDir(dir);
         LocalFileSecretStore store = new LocalFileSecretStore(secretDir);
 
-        // 1. SecretReference allows dots in names, so LocalFileSecretStore must explicitly reject '..' segments
+        // 1. SecretReference allows dots in names, so LocalFileSecretStore must explicitly reject double-dot segments
         assertThatThrownBy(() -> store.resolve(SecretReference.parse("secret://file/a..b")))
             .isInstanceOf(SecretResolutionException.class)
             .hasMessageContaining("traversal");
@@ -284,29 +266,7 @@ class LocalFileSecretStoreTest {
         // 4. TOCTOU race where file is replaced by a directory between verifyOwnerOnly and readBoundedUtf8
         Path swapped = secretDir.resolve("toctou-swap");
         writePrivateSecret(swapped, "ephemeral-secret");
-        PrivateStorage swappingRule = new PrivateStorage() {
-            @Override
-            public boolean supports(FileStore fileStore) {
-                return true;
-            }
-
-            @Override
-            public void createFolder(Path folder) {
-                // No-op in stub.
-            }
-
-            @Override
-            public FileChannel open(Path file, Set<? extends OpenOption> options) {
-                throw new UnsupportedOperationException();
-            }
-
-            @Override
-            public void verifyOwnerOnly(Path file) throws IOException {
-                Files.delete(file);
-                Files.createDirectory(file);
-            }
-        };
-        LocalFileSecretStore toctouStore = new LocalFileSecretStore(secretDir, new PrivateStorages(List.of(swappingRule)));
+        LocalFileSecretStore toctouStore = toctouSwappingStore(secretDir);
         assertThatThrownBy(() -> toctouStore.resolve(SecretReference.parse("secret://file/toctou-swap")))
             .isInstanceOf(SecretResolutionException.class)
             .hasMessageContaining("Failed to read secret file")
@@ -352,5 +312,56 @@ class LocalFileSecretStoreTest {
                 .isInstanceOf(SecretResolutionException.class)
                 .hasCauseInstanceOf(UnsafeStorageException.class);
         }
+    }
+
+    private static LocalFileSecretStore policyRejectingStore(Path secretDir) {
+        PrivateStorage rejectingRule = new PrivateStorage() {
+            @Override
+            public boolean supports(FileStore store) {
+                return true;
+            }
+
+            @Override
+            public void createFolder(Path folder) {
+                // No-op in stub.
+            }
+
+            @Override
+            public FileChannel open(Path file, Set<? extends OpenOption> options) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void verifyOwnerOnly(Path file) {
+                throw new UnsafeStorageException(file.toString(), "rejected by policy");
+            }
+        };
+        return new LocalFileSecretStore(secretDir, new PrivateStorages(List.of(rejectingRule)));
+    }
+
+    private static LocalFileSecretStore toctouSwappingStore(Path secretDir) {
+        PrivateStorage swappingRule = new PrivateStorage() {
+            @Override
+            public boolean supports(FileStore fileStore) {
+                return true;
+            }
+
+            @Override
+            public void createFolder(Path folder) {
+                // No-op in stub.
+            }
+
+            @Override
+            public FileChannel open(Path file, Set<? extends OpenOption> options) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public void verifyOwnerOnly(Path file) throws IOException {
+                Files.delete(file);
+                Files.createDirectory(file);
+            }
+        };
+        return new LocalFileSecretStore(secretDir, new PrivateStorages(List.of(swappingRule)));
     }
 }

@@ -64,7 +64,7 @@ import java.io.ByteArrayInputStream;
 import java.io.EOFException;
 import java.io.IOException;
 import java.io.InterruptedIOException;
-import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
 import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
@@ -94,9 +94,12 @@ import org.apache.sshd.sftp.client.extensions.openssh.OpenSSHStatPathExtension;
 import org.apache.sshd.sftp.common.SftpConstants;
 import org.apache.sshd.sftp.common.SftpException;
 import org.apache.sshd.sftp.common.extensions.openssh.StatVfsExtensionParser;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.Trigger;
 import org.springframework.util.unit.DataSize;
 
 class SftpComponentsBoundaryTest {
@@ -106,23 +109,40 @@ class SftpComponentsBoundaryTest {
     private static final Instant NOW = Instant.parse("2026-12-01T12:00:00Z");
     private static final Clock FIXED_CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
 
-    private static SftpClient sftpProxy(InvocationHandler handler) {
-        return (SftpClient) Proxy.newProxyInstance(SftpClient.class.getClassLoader(), new Class<?>[] {SftpClient.class}, handler);
+    @FunctionalInterface
+    private interface StubMethod {
+        Object invoke(Object proxy, Method method, Object[] args) throws Throwable;
+    }
+
+    private static SftpClient sftpProxy(StubMethod handler) {
+        return (SftpClient) Proxy.newProxyInstance(
+            SftpClient.class.getClassLoader(),
+            new Class<?>[] {SftpClient.class},
+            (p, m, a) -> switch (m.getName()) {
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-sftp-client";
+                default -> handler.invoke(p, m, a);
+            });
     }
 
     private static ClientSession stubSession(boolean open) {
         return (ClientSession) Proxy.newProxyInstance(
             ClientSession.class.getClassLoader(),
             new Class<?>[] {ClientSession.class},
-            (p, m, a) -> "isOpen".equals(m.getName()) ? open : null);
+            (p, m, a) -> switch (m.getName()) {
+                case "isOpen" -> open;
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-session";
+                default -> null;
+            });
     }
 
-    private static SessionLease stubLease(boolean sessionOpen, AtomicInteger discards) {
-        ClientSession session = stubSession(sessionOpen);
+    private static SessionLease stubLease(AtomicInteger discards) {
+        ClientSession session = stubSession(true);
         return new SessionLease() {
             @Override public ClientSession session() { return session; }
-            @Override public void openAccepted() {}
-            @Override public void openRejected() {}
             @Override public void discard() { discards.incrementAndGet(); }
             @Override public void close() {}
         };
@@ -154,17 +174,23 @@ class SftpComponentsBoundaryTest {
     private static TaskScheduler immediateScheduler() {
         return new TaskScheduler() {
             @Override
-            public ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+            public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
                 return (ScheduledFuture<?>) Proxy.newProxyInstance(
                     ScheduledFuture.class.getClassLoader(),
                     new Class<?>[] {ScheduledFuture.class},
-                    (p, m, a) -> "cancel".equals(m.getName()) ? true : null);
+                    (p, m, a) -> switch (m.getName()) {
+                        case "cancel" -> true;
+                        case "equals" -> p == a[0];
+                        case "hashCode" -> System.identityHashCode(p);
+                        case "toString" -> "stub-future";
+                        default -> null;
+                    });
             }
-            @Override public ScheduledFuture<?> schedule(Runnable t, org.springframework.scheduling.Trigger tr) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable t, Instant s, Duration p) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable t, Duration p) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable t, Instant s, Duration d) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable t, Duration d) { throw new UnsupportedOperationException(); }
+            @Override public @Nullable ScheduledFuture<?> schedule(@NonNull Runnable t, @NonNull Trigger tr) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable t, @NonNull Instant s, @NonNull Duration p) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable t, @NonNull Duration p) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable t, @NonNull Instant s, @NonNull Duration d) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable t, @NonNull Duration d) { throw new UnsupportedOperationException(); }
         };
     }
 
@@ -208,10 +234,15 @@ class SftpComponentsBoundaryTest {
             OpenSSHStatPathExtension statExt = (OpenSSHStatPathExtension) Proxy.newProxyInstance(
                 OpenSSHStatPathExtension.class.getClassLoader(),
                 new Class<?>[] {OpenSSHStatPathExtension.class},
-                (p, m, a) -> {
-                    OpenSSHStatExtensionInfo info = new OpenSSHStatExtensionInfo();
-                    info.f_bavail = avail;
-                    return info;
+                (p, m, a) -> switch (m.getName()) {
+                    case "equals" -> p == a[0];
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "toString" -> "stub-stat-ext";
+                    default -> {
+                        OpenSSHStatExtensionInfo info = new OpenSSHStatExtensionInfo();
+                        info.f_bavail = avail;
+                        yield info;
+                    }
                 });
             SftpClient withExt = sftpProxy((p, m, a) -> switch (m.getName()) {
                 case "getServerExtensions" -> new java.util.TreeMap<>(Map.of(StatVfsExtensionParser.NAME, new byte[0]));
@@ -224,8 +255,11 @@ class SftpComponentsBoundaryTest {
         OpenSSHStatPathExtension failingExt = (OpenSSHStatPathExtension) Proxy.newProxyInstance(
             OpenSSHStatPathExtension.class.getClassLoader(),
             new Class<?>[] {OpenSSHStatPathExtension.class},
-            (p, m, a) -> {
-                throw new IOException("statvfs failed");
+            (p, m, a) -> switch (m.getName()) {
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-failing-stat-ext";
+                default -> throw new IOException("statvfs failed");
             });
         SftpClient failClient = sftpProxy((p, m, a) -> switch (m.getName()) {
             case "getServerExtensions" -> new java.util.TreeMap<>(Map.of(StatVfsExtensionParser.NAME, new byte[0]));
@@ -271,7 +305,13 @@ class SftpComponentsBoundaryTest {
             ClientChannel alreadyClosed = (ClientChannel) Proxy.newProxyInstance(
                 ClientChannel.class.getClassLoader(),
                 new Class<?>[] {ClientChannel.class},
-                (p, m, a) -> "isClosed".equals(m.getName()) ? true : null);
+                (p, m, a) -> switch (m.getName()) {
+                    case "isClosed" -> true;
+                    case "equals" -> p == a[0];
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "toString" -> "stub-closed-channel";
+                    default -> null;
+                });
             watch.forceCloseAfterGrace(alreadyClosed, Duration.ofSeconds(1));
 
             AtomicInteger isClosedCalls = new AtomicInteger();
@@ -286,6 +326,9 @@ class SftpComponentsBoundaryTest {
                         }
                         yield null;
                     }
+                    case "equals" -> p == a[0];
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "toString" -> "stub-closing-midway-channel";
                     default -> null;
                 });
             watch.forceCloseAfterGrace(closesMidway, Duration.ofSeconds(1));
@@ -310,11 +353,12 @@ class SftpComponentsBoundaryTest {
             CloseFuture cf = (CloseFuture) Proxy.newProxyInstance(
                 CloseFuture.class.getClassLoader(),
                 new Class<?>[] {CloseFuture.class},
-                (p, m, a) -> {
-                    if ("await".equals(m.getName())) {
-                        throw err;
-                    }
-                    return false;
+                (p, m, a) -> switch (m.getName()) {
+                    case "await" -> throw err;
+                    case "equals" -> p == a[0];
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "toString" -> "stub-close-future";
+                    default -> false;
                 });
             ClientChannel closingChannel = (ClientChannel) Proxy.newProxyInstance(
                 ClientChannel.class.getClassLoader(),
@@ -323,6 +367,9 @@ class SftpComponentsBoundaryTest {
                     case "isClosed" -> false;
                     case "isClosing" -> true;
                     case "close" -> cf;
+                    case "equals" -> p == a[0];
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "toString" -> "stub-closing-channel";
                     default -> null;
                 });
             SftpClient client = sftpProxy((p, m, a) -> "getClientChannel".equals(m.getName()) ? closingChannel : null);
@@ -357,11 +404,11 @@ class SftpComponentsBoundaryTest {
         assertThat(foundProbe.check(notSupported, new ExecutionControl(new CancelSource(), () -> { })))
             .isEqualTo(new ElevationResult.NotApplicable(TargetOs.LINUX));
 
-        ElevationProbe notRegProbe = new ElevationProbe((r, s, c) -> { throw new AssertionError(); }, id -> new TargetLookup.NotRegistered(id));
+        ElevationProbe notRegProbe = new ElevationProbe((r, s, c) -> { throw new AssertionError(); }, TargetLookup.NotRegistered::new);
         assertThat(notRegProbe.check(notSupported, new ExecutionControl(new CancelSource(), () -> { })))
             .isEqualTo(new ElevationResult.Unavailable(TransferFailureCause.CONNECT_FAILED));
 
-        ElevationProbe disabledProbe = new ElevationProbe((r, s, c) -> { throw new AssertionError(); }, id -> new TargetLookup.Disabled(id));
+        ElevationProbe disabledProbe = new ElevationProbe((r, s, c) -> { throw new AssertionError(); }, TargetLookup.Disabled::new);
         assertThat(disabledProbe.check(notSupported, new ExecutionControl(new CancelSource(), () -> { })))
             .isEqualTo(new ElevationResult.Unavailable(TransferFailureCause.CONNECT_FAILED));
 
@@ -414,7 +461,7 @@ class SftpComponentsBoundaryTest {
 
     @Test
     @DisplayName("SudoSftpChannels covers 2-arg constructor, lookup errors, stop-before-exec, and failedStart classification")
-    void sudoSftpChannelsBoundaryCases() throws Exception {
+    void sudoSftpChannelsBoundaryCases() {
         assertThat(new SudoSftpChannels.Opening.ChannelFailed().openRejected()).isFalse();
         SftpFailureClassifier classifier = new SftpFailureClassifier();
 
@@ -435,9 +482,11 @@ class SftpComponentsBoundaryTest {
         }
 
         // 2. serverProgram throws IOException while watch fired & session open -> ChannelFailed(false); and without watch -> Lost
-        SftpClient ioErrLook = sftpProxy((p, m, a) -> switch (m.getName()) {
-            case "stat" -> throw new IOException("eof");
-            default -> null;
+        SftpClient ioErrLook = sftpProxy((p, m, a) -> {
+            if ("stat".equals(m.getName())) {
+                throw new IOException("eof");
+            }
+            return null;
         });
         SudoSftpChannels sudo2 = new SudoSftpChannels(new SftpChannels() {
             @Override public SftpClient open(ClientSession session) { return ioErrLook; }
@@ -448,18 +497,18 @@ class SftpComponentsBoundaryTest {
         }
 
         // 3. serverProgram skips directory, skips NO_SUCH_FILE, finds regular file, then stopRequested before exec -> ChannelFailed(false)
-        SftpClient mixedLook = sftpProxy((p, m, a) -> switch (m.getName()) {
-            case "stat" -> {
+        SftpClient mixedLook = sftpProxy((p, m, a) -> {
+            if ("stat".equals(m.getName())) {
                 String path = (String) a[0];
                 if (path.equals("/dir")) {
-                    yield dirAttrs();
+                    return dirAttrs();
                 }
                 if (path.equals("/missing")) {
                     throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "missing");
                 }
-                yield regularAttrs(100, 1000, 0755);
+                return regularAttrs(100, 1000, 0755);
             }
-            default -> null;
+            return null;
         });
         SudoSftpChannels sudo3 = new SudoSftpChannels(new SftpChannels() {
             @Override public SftpClient open(ClientSession session) { return mixedLook; }
@@ -493,17 +542,14 @@ class SftpComponentsBoundaryTest {
         RemotePathChecker checker = new RemotePathChecker((id, p) -> new PathPolicyDecision.NotApplicable(), classifier);
         SftpDownloader downloader = new SftpDownloader(checker, classifier, new SftpChannels());
         AtomicInteger discards = new AtomicInteger();
-        SessionLease lease = stubLease(true, discards);
+        SessionLease lease = stubLease(discards);
 
         DownloadRequest posixReq = new DownloadRequest(TARGET, new PosixRemotePath("/work/data.bin"), new FileAccess.Direct(),
             new PathPolicyBinding.NoRootPolicy(), new TransferLimits(Duration.ofSeconds(10), DataSize.ofBytes(10)));
         DownloadRequest winReq = new DownloadRequest(TARGET, new WindowsRemotePath("C:/work/data.bin"), new FileAccess.Direct(),
             new PathPolicyBinding.NoRootPolicy(), new TransferLimits(Duration.ofSeconds(10), DataSize.ofBytes(10)));
 
-        PayloadSink acceptingSink = new PayloadSink() {
-            @Override public SinkResult expect(long expectedBytes) { return new SinkResult.Accepted(); }
-            @Override public SinkResult append(byte[] chunk) { return new SinkResult.Accepted(); }
-        };
+        PayloadSink acceptingSink = chunk -> new SinkResult.Accepted();
 
         try (TransferWatch watch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), new CancelSource())) {
             // 1. fstat returns directory -> UNSAFE_PATH
@@ -646,7 +692,7 @@ class SftpComponentsBoundaryTest {
         };
         SftpUploader uploader = new SftpUploader(checker, replacer, classifier, stubChannels, fullSpace);
         AtomicInteger discards = new AtomicInteger();
-        SessionLease lease = stubLease(true, discards);
+        SessionLease lease = stubLease(discards);
 
         byte[] data = "abc".getBytes(StandardCharsets.UTF_8);
         Digest digest = new Sha256Digester().digest(data);
@@ -658,14 +704,14 @@ class SftpComponentsBoundaryTest {
         CancelSource preCancel = new CancelSource();
         preCancel.cancel();
         try (TransferWatch stoppedWatch = new TransferWatch(immediateScheduler(), FIXED_CLOCK, Duration.ofSeconds(10), preCancel)) {
-            SftpClient absentClient = sftpProxy((p, m, a) -> switch (m.getName()) {
-                case "lstat" -> {
+            SftpClient absentClient = sftpProxy((p, m, a) -> {
+                if ("lstat".equals(m.getName())) {
                     if (((String) a[0]).endsWith("out.bin")) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
                     }
-                    yield dirAttrs();
+                    return dirAttrs();
                 }
-                default -> null;
+                return null;
             });
             assertThat(uploader.upload(absentClient, lease, stoppedWatch, req, okSource))
                 .isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CANCELLED));
@@ -680,7 +726,6 @@ class SftpComponentsBoundaryTest {
                     yield dirAttrs();
                 }
                 case "open" -> dummyHandle((String) a[0]);
-                case "setStat", "write", "remove" -> null;
                 default -> null;
             });
 
@@ -731,7 +776,7 @@ class SftpComponentsBoundaryTest {
                 }
                 case "read" -> {
                     if (((Long) a[1]) == 0) {
-                        System.arraycopy(data, 0, (byte[]) a[2], 0, data.length);
+                        System.arraycopy(data, 0, a[2], 0, data.length);
                         yield data.length;
                     }
                     yield -1;
@@ -755,7 +800,7 @@ class SftpComponentsBoundaryTest {
                     }
                     case "read" -> {
                         if (((Long) a[1]) == 0) {
-                            System.arraycopy(data, 0, (byte[]) a[2], 0, data.length);
+                            System.arraycopy(data, 0, a[2], 0, data.length);
                             yield data.length;
                         }
                         yield -1;
@@ -775,7 +820,7 @@ class SftpComponentsBoundaryTest {
                 case "open" -> dummyHandle((String) a[0]);
                 case "read" -> {
                     if (((Long) a[1]) == 0) {
-                        System.arraycopy(data, 0, (byte[]) a[2], 0, data.length);
+                        System.arraycopy(data, 0, a[2], 0, data.length);
                         yield data.length;
                     }
                     yield -1;
@@ -828,12 +873,11 @@ class SftpComponentsBoundaryTest {
         AtomicInteger plainOpened = new AtomicInteger();
         AtomicInteger sudoOpened = new AtomicInteger();
         AtomicInteger removedOnClient = new AtomicInteger();
-        SftpClient cleanupClient = sftpProxy((p, m, a) -> switch (m.getName()) {
-            case "remove" -> {
+        SftpClient cleanupClient = sftpProxy((p, m, a) -> {
+            if ("remove".equals(m.getName())) {
                 removedOnClient.incrementAndGet();
-                yield null;
             }
-            default -> null;
+            return null;
         });
         SftpChannels countingPlain = new SftpChannels() {
             @Override public SftpClient open(ClientSession session) {
@@ -937,12 +981,11 @@ class SftpComponentsBoundaryTest {
 
         AtomicInteger freshOpened = new AtomicInteger();
         AtomicInteger freshRemoved = new AtomicInteger();
-        SftpClient cleanupClient = sftpProxy((p, m, a) -> switch (m.getName()) {
-            case "remove" -> {
+        SftpClient cleanupClient = sftpProxy((p, m, a) -> {
+            if ("remove".equals(m.getName())) {
                 freshRemoved.incrementAndGet();
-                yield null;
             }
-            default -> null;
+            return null;
         });
         SftpChannels countingChannels = new SftpChannels() {
             @Override public SftpClient open(ClientSession session) {
@@ -956,8 +999,6 @@ class SftpComponentsBoundaryTest {
         AtomicInteger discards = new AtomicInteger();
         SessionLease lease = new SessionLease() {
             @Override public ClientSession session() { return stubSession(true); }
-            @Override public void openAccepted() {}
-            @Override public void openRejected() {}
             @Override public void discard() { discards.incrementAndGet(); }
             @Override public void close() {}
         };
@@ -1021,12 +1062,11 @@ class SftpComponentsBoundaryTest {
 
         AtomicInteger plainOpened = new AtomicInteger();
         AtomicInteger plainRemoved = new AtomicInteger();
-        SftpClient plainCleanupClient = sftpProxy((p, m, a) -> switch (m.getName()) {
-            case "remove" -> {
+        SftpClient plainCleanupClient = sftpProxy((p, m, a) -> {
+            if ("remove".equals(m.getName())) {
                 plainRemoved.incrementAndGet();
-                yield null;
             }
-            default -> null;
+            return null;
         });
         SftpChannels countingPlain = new SftpChannels() {
             @Override public SftpClient open(ClientSession session) {
@@ -1046,7 +1086,7 @@ class SftpComponentsBoundaryTest {
 
         // 1. Cancellation firing right at read-back EOF aborts before atomic replace and cleans up on a fresh plain channel
         AtomicInteger discards = new AtomicInteger();
-        SessionLease lease = stubLease(true, discards);
+        SessionLease lease = stubLease(discards);
         UploadRequest directReq = new UploadRequest(TARGET, new PosixRemotePath("/work/out.bin"), data.length, digest,
             OverwriteMode.FAIL_IF_EXISTS, new FileAccess.Direct(), new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
         CancelSource eofCancel = new CancelSource();
@@ -1061,7 +1101,7 @@ class SftpComponentsBoundaryTest {
                 case "open" -> dummyHandle((String) a[0]);
                 case "read" -> {
                     if (((Long) a[1]) == 0) {
-                        System.arraycopy(data, 0, (byte[]) a[2], 0, data.length);
+                        System.arraycopy(data, 0, a[2], 0, data.length);
                         yield data.length;
                     }
                     eofCancel.cancel();
@@ -1208,16 +1248,22 @@ class SftpComponentsBoundaryTest {
         ClientChannel dummyChannel = (ClientChannel) Proxy.newProxyInstance(
             ClientChannel.class.getClassLoader(),
             new Class<?>[] {ClientChannel.class},
-            (p, m, a) -> null
+            (p, m, a) -> switch (m.getName()) {
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-dummy-channel";
+                default -> null;
+            }
         );
         org.apache.sshd.client.future.OpenFuture failingFuture = (org.apache.sshd.client.future.OpenFuture) Proxy.newProxyInstance(
             org.apache.sshd.client.future.OpenFuture.class.getClassLoader(),
             new Class<?>[] {org.apache.sshd.client.future.OpenFuture.class},
-            (p, m, a) -> {
-                if ("cancel".equals(m.getName())) {
-                    throw new IllegalStateException("cleanup cancel failure");
-                }
-                return false;
+            (p, m, a) -> switch (m.getName()) {
+                case "cancel" -> throw new IllegalStateException("cleanup cancel failure");
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-failing-open-future";
+                default -> false;
             }
         );
         org.assertj.core.api.Assertions.assertThatThrownBy(() -> GuardedSftpClient.guarding(() -> {

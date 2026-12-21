@@ -43,8 +43,8 @@ class RealElevationTest {
                 }
             } else {
                 assertThat(opening).as("no passwordless sudo, or no sudo at all: no elevated channel").isNotInstanceOf(SudoSftpChannels.Opening.Opened.class);
-                if (opening instanceof SudoSftpChannels.Opening.Opened opened) {
-                    opened.client().close();
+                if (opening instanceof SudoSftpChannels.Opening.Opened(SftpClient client)) {
+                    client.close();
                 }
             }
         }

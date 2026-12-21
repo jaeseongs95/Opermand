@@ -16,7 +16,7 @@ import org.apache.sshd.server.command.Command;
 import org.springframework.core.task.TaskExecutor;
 
 /**
- * The server side of one exec channel: plays a {@link ScriptedCommand} and records what the test needs to see (the start, the signals, the destroy).
+ * The server side of one exec channel: plays a {@link ScriptedCommand} and records what the test needs to see (the start, the signals, the destruction).
  * The command runs on the thread that handles the exec request, except {@link ScriptedCommand.EmitsBytes} and {@link ScriptedCommand.EchoesInput}, whose reads and writes can
  * block on the SSH window and so run on the server's {@link TaskExecutor}: a blocked write on the I/O thread would also block the window adjustments that unblock it.
  */
@@ -70,8 +70,8 @@ final class ScriptedCommandSession implements Command {
     public void start(ChannelSession channel, Environment env) throws IOException {
         env.addSignalListener((signalChannel, signal) -> {
             signals.add(new ReceivedSignal(text, signal));
-            if (script instanceof ScriptedCommand.EndsOnSignal reacting && reacting.signal().equals(signal)) {
-                end(reacting.exitCode());
+            if (script instanceof ScriptedCommand.EndsOnSignal(var expected, int exitCode) && expected.equals(signal)) {
+                end(exitCode);
             }
         });
         started.add(text);
@@ -81,11 +81,11 @@ final class ScriptedCommandSession implements Command {
                 write(err, exits.stderr());
                 end(exits.exitCode());
             }
-            case ScriptedCommand.Hangs hangs -> {
+            case ScriptedCommand.Hangs _ -> {
                 // Nothing to do: it ends only when the channel is destroyed.
             }
             case ScriptedCommand.PrintsThenHangs prints -> write(out, prints.stdout());
-            case ScriptedCommand.EndsOnSignal endsOnSignal -> {
+            case ScriptedCommand.EndsOnSignal _ -> {
                 // It ends from the signal listener above.
             }
             case ScriptedCommand.EmitsBytes emits -> executor.execute(() -> emit(emits));
@@ -98,14 +98,14 @@ final class ScriptedCommandSession implements Command {
             }
             case ScriptedCommand.EchoesInput echoes -> executor.execute(() -> echo(echoes));
             case ScriptedCommand.EndsWithSignal endsWithSignal -> endWithSignal(channel, endsWithSignal.signalName());
-            case ScriptedCommand.ClosesChannel closes -> {
+            case ScriptedCommand.ClosesChannel _ -> {
                 ended.set(true);
                 // Graceful: MINA sends SSH_MSG_CHANNEL_CLOSE only for close(false); close(true) closes the server side silently and the client never learns of it
                 // (AbstractChannel.GracefulChannelCloseable.close: "immediately" just marks the graceful close done).
                 channel.close(false);
             }
-            case ScriptedCommand.Refused refused -> throw new IllegalStateException("a refused command is never started: " + text);
-            case ScriptedCommand.DropsConnection drops -> throw new IllegalStateException("a connection-dropping command is never started: " + text);
+            case ScriptedCommand.Refused _ -> throw new IllegalStateException("a refused command is never started: " + text);
+            case ScriptedCommand.DropsConnection _ -> throw new IllegalStateException("a connection-dropping command is never started: " + text);
         }
     }
 

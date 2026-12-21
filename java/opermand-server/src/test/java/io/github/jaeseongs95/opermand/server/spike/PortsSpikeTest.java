@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Objects;
 import java.util.concurrent.atomic.AtomicInteger;
 import javax.sql.DataSource;
 import org.junit.jupiter.api.AfterAll;
@@ -14,6 +15,7 @@ import org.junit.jupiter.api.TestInstance.Lifecycle;
 import org.springframework.boot.WebApplicationType;
 import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.web.server.WebServer;
 import org.springframework.boot.web.server.context.WebServerApplicationContext;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.context.annotation.Configuration;
@@ -27,8 +29,8 @@ import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 
 /**
- * Spike (b), cases Q-01 .. Q-05 : one non-web parent context and two child web contexts, each child with its own embedded
- * web server on its own port (0 = a free port here; 39124 and 39125 in the product). The parent holds what both share: auto-configured infrastructure
+ * Spike (b), cases Q-01 through Q-05: one parent context without a web server and two child web contexts, each child with its own embedded
+ * web server on its own port (0 = a free port here; 39124 and 39125 in the product). The parent holds what both share: infrastructure configured automatically
  * (the DataSource of opermand-store) and a bean. Each child holds only its own web layer.
  */
 @TestInstance(Lifecycle.PER_CLASS)
@@ -144,7 +146,8 @@ class PortsSpikeTest {
     }
 
     private static int port(ConfigurableApplicationContext child) {
-        return ((WebServerApplicationContext) child).getWebServer().getPort();
+        WebServer webServer = Objects.requireNonNull(((WebServerApplicationContext) child).getWebServer(), "web server");
+        return webServer.getPort();
     }
 
     private static Reply get(RestClient client, String path) {
@@ -194,7 +197,7 @@ class PortsSpikeTest {
         SharedCounter fromParent = parent.getBean(SharedCounter.class);
         assertThat(mcp.getBean(SharedCounter.class)).isSameAs(fromParent);
         assertThat(admin.getBean(SharedCounter.class)).isSameAs(fromParent);
-        // The infrastructure auto-configured in the parent (opermand-store's DataSource) is the one the children use; neither child makes its own.
+        // The infrastructure configured automatically in the parent (opermand-store's DataSource) is the one the children use; neither child makes its own.
         DataSource dataSource = parent.getBean(DataSource.class);
         assertThat(mcp.getBean(DataSource.class)).isSameAs(dataSource);
         assertThat(admin.getBean(DataSource.class)).isSameAs(dataSource);

@@ -85,8 +85,8 @@ class StartupRecoveryTest {
         return journal.save(starting.markRunning(clock.instant()), starting.version());
     }
 
-    private Operation completed(String command) {
-        Operation running = running(command);
+    private Operation completed() {
+        Operation running = running("touch was-completed");
         return journal.save(running.settle(ExecutionOutcome.exited(0, List.of()), clock.instant()), running.version());
     }
 
@@ -96,7 +96,7 @@ class StartupRecoveryTest {
         Operation wasRunning = running("touch was-running");
         Operation wasPending = pending("touch was-pending");
         Operation wasQueued = queued("touch was-queued");
-        Operation wasCompleted = completed("touch was-completed");
+        Operation wasCompleted = completed();
 
         List<Operation> changed = recovery.recover();
 

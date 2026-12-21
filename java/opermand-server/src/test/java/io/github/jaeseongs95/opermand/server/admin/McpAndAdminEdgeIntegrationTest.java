@@ -14,6 +14,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
@@ -272,8 +273,7 @@ class McpAndAdminEdgeIntegrationTest {
 
             // ---- 3. Seed completed command + READY OutputManifest -> MCP observe(includeOutput=true) + ui-read-command-output + Admin GET /api/outputs/{id} ----
             Operation cmdWithOut = seedCompletedCommandWithOutput(
-                intake, journal, claimStore, limits, outputManifests, outputPayloads, digester, clock, writeTx, resolved,
-                "cmd-with-output-0001", "hello output line 1\nline 2\n"
+                intake, journal, claimStore, limits, outputManifests, outputPayloads, digester, clock, writeTx, resolved
             );
             JsonNode obsOut = mcpCall(mcpHttp, mcpSessionId, "observe", Map.of(
                 "id", cmdWithOut.id().value(),
@@ -592,10 +592,16 @@ class McpAndAdminEdgeIntegrationTest {
         var tailPage = directTransfer.readDownloadPage(completedDl.id(), partialPage.nextOffset(), 1024);
         assertThat(tailPage.eof()).isTrue();
 
-        assertThatThrownBy(() -> directTransfer.requireVerifiedDownload(completedDl.id(), ownerB))
-            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_NOT_FOUND));
-        assertThatThrownBy(() -> directTransfer.requireVerifiedDownload(cmdWithOut.id(), ownerA))
-            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY));
+        assertThatThrownBy(() -> {
+            try (DirectTransferService.VerifiedDownload unexpected = directTransfer.requireVerifiedDownload(completedDl.id(), ownerB)) {
+                assertThat(unexpected).isNull();
+            }
+        }).isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.OPERATION_NOT_FOUND));
+        assertThatThrownBy(() -> {
+            try (DirectTransferService.VerifiedDownload unexpected = directTransfer.requireVerifiedDownload(cmdWithOut.id(), ownerA)) {
+                assertThat(unexpected).isNull();
+            }
+        }).isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY));
         try (DirectTransferService.VerifiedDownload verified = directTransfer.requireVerifiedDownload(completedDl.id(), ownerA)) {
             assertThat(verified.artifact().spec().fileName().value()).isEqualTo("mcp-dl.txt");
         }
@@ -1039,12 +1045,11 @@ class McpAndAdminEdgeIntegrationTest {
         Digester digester,
         Clock clock,
         TransactionTemplate writeTx,
-        ResolvedTarget resolved,
-        String key,
-        String outputText
+        ResolvedTarget resolved
     ) {
+        String outputText = "hello output line 1\nline 2\n";
         Operation op = intake.submit(NewOperation.of(
-            digester, new RequestKey(key), new OwnerId("owner"),
+            digester, new RequestKey("cmd-with-output-0001"), new OwnerId("owner"),
             resolved.target().id(), resolved.revision(), resolved.target().writeProfile(),
             new CommandInput(new CommandText("echo out"), new Utf8Text(""), new Utf8Text("")),
             new ConflictKey.None(), new Deadline.None()
@@ -1124,12 +1129,15 @@ class McpAndAdminEdgeIntegrationTest {
             "jsonrpc", "2.0", "id", 1, "method", "initialize",
             "params", Map.of("protocolVersion", "2025-06-18", "capabilities", Map.of(), "clientInfo", Map.of("name", "cov", "version", "1"))
         );
-        String sessionId = mcpHttp.post().uri("/mcp")
-            .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
-            .contentType(MediaType.APPLICATION_JSON)
-            .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
-            .body(JSON.writeValueAsString(body))
-            .exchange((req, res) -> res.getHeaders().getFirst("Mcp-Session-Id"), true);
+        String sessionId = Objects.requireNonNull(
+            mcpHttp.post().uri("/mcp")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
+                .body(JSON.writeValueAsString(body))
+                .exchange((req, res) -> res.getHeaders().getFirst("Mcp-Session-Id"), true),
+            "Mcp-Session-Id"
+        );
         mcpHttp.post().uri("/mcp")
             .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
             .header("Mcp-Session-Id", sessionId)
@@ -1352,7 +1360,7 @@ class McpAndAdminEdgeIntegrationTest {
             byte[] dlBytes = "admin-private-download".getBytes(StandardCharsets.UTF_8);
             Operation adminOwnedDl = seedCompletedDownloadWithOwner(
                 intake, journal, claimStore, limits, artifactRegistry, artifactPayloads, digester, clock, writeTx,
-                directTransfer, resolved, new OwnerId("admin:owner"), "dl-w6-admin-key-0001", dlBytes
+                directTransfer, resolved, new OwnerId("admin:owner"), dlBytes
             );
             JsonNode readOtherDl = mcpCallRaw(mcpHttp, mcpSessionId, "artifact-read", Map.of(
                 "id", adminOwnedDl.id().value(), "offsetBytes", 0, "maxBytes", 1024
@@ -1420,7 +1428,6 @@ class McpAndAdminEdgeIntegrationTest {
         DirectTransferService directTransfer,
         ResolvedTarget resolved,
         OwnerId owner,
-        String requestKey,
         byte[] bytes
     ) {
         RemotePath remotePath = directTransfer.parseRemotePath(resolved, "/tmp/admin-dl-secret.bin");
@@ -1432,7 +1439,7 @@ class McpAndAdminEdgeIntegrationTest {
             new Utf8Text("")
         );
         Operation op = intake.submit(NewOperation.of(
-            digester, new RequestKey(requestKey), owner, resolved.target().id(), resolved.revision(),
+            digester, new RequestKey("dl-w6-admin-key-0001"), owner, resolved.target().id(), resolved.revision(),
             resolved.target().writeProfile(), input, new ConflictKey.None(), new Deadline.None()
         ));
         Digest sha256 = digester.digest(bytes);

@@ -95,8 +95,8 @@ class SshSessionPoolTest {
             SshSettings.DEFAULT_CONSECUTIVE_OPEN_REJECTIONS, HostKeyMode.TOFU, UNUSED_KNOWN_HOSTS);
     }
 
-    private static ExecutionLimits limits(long deadlineMillis, long graceMillis) {
-        return new ExecutionLimits(Duration.ofMillis(deadlineMillis), Duration.ofMillis(graceMillis), DataSize.ofMegabytes(1));
+    private static ExecutionLimits hangLimits() {
+        return new ExecutionLimits(Duration.ofMillis(60_000), Duration.ofMillis(300), DataSize.ofMegabytes(1));
     }
 
     private ExecutionReport run(String alias, String command) {
@@ -104,8 +104,8 @@ class SshSessionPoolTest {
             AdapterFixture.control());
     }
 
-    private ExecutionReport run(String command) {
-        return run(ALIAS, command);
+    private ExecutionReport runEchoOk() {
+        return run(ALIAS, "echo ok");
     }
 
     private ChannelLease lease(String alias) {
@@ -139,14 +139,14 @@ class SshSessionPoolTest {
     @DisplayName("S3-SS-01 a session the server closed while it was idle: the next request makes a new connection, runs exactly once and succeeds")
     void aSessionClosedByTheServer() throws Exception {
         startAll(AdapterFixture.defaultSettings());
-        assertThat(run("echo ok").outcome().verdict()).isEqualTo(OperationState.COMPLETED);
+        assertThat(runEchoOk().outcome().verdict()).isEqualTo(OperationState.COMPLETED);
         ClientSession session;
         try (ChannelLease lease = lease(ALIAS)) {
             session = lease.session();
         }
         assertThat(server.dropConnections()).isEqualTo(1);
         assertThat(session.waitFor(EnumSet.of(ClientSessionEvent.CLOSED), WAIT)).contains(ClientSessionEvent.CLOSED);
-        ExecutionOutcome outcome = run("echo ok").outcome();
+        ExecutionOutcome outcome = runEchoOk().outcome();
         assertThat(outcome.verdict()).isEqualTo(OperationState.COMPLETED);
         assertThat(server.acceptedConnections().size()).isEqualTo(2);
         assertThat(server.execRequests().snapshot()).as("each request ran once").containsExactly("echo ok", "echo ok");
@@ -156,12 +156,12 @@ class SshSessionPoolTest {
     @DisplayName("S3-SS-01 a session that is dead but not yet noticed (the server answers nothing): the probe before the request finds it, one new connection is made, the command runs once")
     void aSilentDeadSessionIsFoundByTheProbe() throws Exception {
         startAll(AdapterFixture.defaultSettings());
-        assertThat(run("echo ok").outcome().verdict()).isEqualTo(OperationState.COMPLETED);
+        assertThat(runEchoOk().outcome().verdict()).isEqualTo(OperationState.COMPLETED);
         // The session has rested for longer than idleProbeAfter (10 s): the clock of the pool is moved forward, no waiting. The earlier version of this case set the idle time
         // to 1 ms and the second request came less than 1 ms after the first one, so the session was not idle yet and was not probed.
         adapter.clock().advance(SshSettings.DEFAULT_IDLE_PROBE_AFTER.plusSeconds(1));
         server.swallowKeepAlives(true);
-        ExecutionOutcome outcome = run("echo ok").outcome();
+        ExecutionOutcome outcome = runEchoOk().outcome();
         assertThat(outcome.verdict()).isEqualTo(OperationState.COMPLETED);
         assertThat(server.acceptedConnections().size()).as("the probe timed out and a second connection was made").isEqualTo(2);
         assertThat(server.execRequests().snapshot()).containsExactly("echo ok", "echo ok");
@@ -180,11 +180,11 @@ class SshSessionPoolTest {
             io.github.jaeseongs95.opermand.domain.target.AuthMethod.PASSWORD, io.github.jaeseongs95.opermand.domain.target.Setting.unset(),
             io.github.jaeseongs95.opermand.domain.target.Setting.unset(), io.github.jaeseongs95.opermand.domain.target.AccessMode.READ_WRITE,
             io.github.jaeseongs95.opermand.domain.target.TtyMode.NO_TTY));
-        ExecutionOutcome first = run("echo ok").outcome();
+        ExecutionOutcome first = runEchoOk().outcome();
         assertThat(classified(first).stage()).isEqualTo(ExecutionStage.SSH_CONNECT);
         assertThat(classified(first).code()).isEqualTo(ExecutionErrorCode.SSH_CONNECT_FAILED);
         server = serverBuilder().port(port).start();
-        ExecutionOutcome second = run("echo ok").outcome();
+        ExecutionOutcome second = runEchoOk().outcome();
         assertThat(second.verdict()).isEqualTo(OperationState.COMPLETED);
         assertThat(server.execRequests().snapshot()).containsExactly("echo ok");
     }
@@ -206,10 +206,10 @@ class SshSessionPoolTest {
 
         CancelSource cancelHang = new CancelSource();
         CompletableFuture<ExecutionReport> hanging = CompletableFuture.supplyAsync(
-            () -> adapter.executor().run(AdapterFixture.execution(ALIAS, "hang", limits(60_000, 300), ExecReply.NOT_AWAITED), CollectingSink.accepting(),
+            () -> adapter.executor().run(AdapterFixture.execution(ALIAS, "hang", hangLimits(), ExecReply.NOT_AWAITED), CollectingSink.accepting(),
                 AdapterFixture.control(cancelHang)), adapter.async());
         server.startedCommands().await(1, WAIT);
-        ExecutionOutcome noPermit = run("echo ok").outcome();
+        ExecutionOutcome noPermit = runEchoOk().outcome();
         assertThat(server.execRequests().snapshot()).as("the full session was not asked for another channel").containsExactly("hang");
         assertThat(server.acceptedConnections().size()).isEqualTo(1);
 
@@ -236,7 +236,7 @@ class SshSessionPoolTest {
             before = lease.session();
         }
         server.refuseNewChannels(true);
-        assertThat(run("echo ok").outcome().reason()).isEqualTo(ExecutionReason.CHANNEL_OPEN_FAILED);
+        assertThat(runEchoOk().outcome().reason()).isEqualTo(ExecutionReason.CHANNEL_OPEN_FAILED);
         server.refuseNewChannels(false);
         try (ChannelLease lease = lease(ALIAS)) {
             assertThat(lease.session()).isSameAs(before);
@@ -254,11 +254,11 @@ class SshSessionPoolTest {
         }
         server.refuseNewChannels(true);
         for (int i = 0; i < SshSettings.DEFAULT_CONSECUTIVE_OPEN_REJECTIONS; i++) {
-            assertThat(run("echo ok").outcome().reason()).isEqualTo(ExecutionReason.CHANNEL_OPEN_FAILED);
+            assertThat(runEchoOk().outcome().reason()).isEqualTo(ExecutionReason.CHANNEL_OPEN_FAILED);
         }
         assertThat(before.waitFor(EnumSet.of(ClientSessionEvent.CLOSED), WAIT)).contains(ClientSessionEvent.CLOSED);
         server.refuseNewChannels(false);
-        assertThat(run("echo ok").outcome().verdict()).isEqualTo(OperationState.COMPLETED);
+        assertThat(runEchoOk().outcome().verdict()).isEqualTo(OperationState.COMPLETED);
         assertThat(server.acceptedConnections().size()).isEqualTo(2);
     }
 
@@ -267,7 +267,7 @@ class SshSessionPoolTest {
     void theTimelineOfAFailedConnection() throws Exception {
         startAll(AdapterFixture.defaultSettings());
         adapter.credentials().password(ALIAS, "wrong-secret");
-        ExecutionReport report = run("echo ok");
+        ExecutionReport report = runEchoOk();
         assertThat(report.timeline().marks()).extracting(PhaseMark::phase).containsExactly(ExecutionPhase.CONNECT_STARTED);
         assertThat(report.timeline().at(ExecutionPhase.REQUEST_SENT)).isEmpty();
     }
@@ -287,7 +287,7 @@ class SshSessionPoolTest {
         Duration detection = Duration.between(started, clock.instant());
         assertThat(detection).as("heartbeat every 200 ms, three unanswered").isLessThan(Duration.ofSeconds(10));
         server.swallowKeepAlives(false);
-        assertThat(run("echo ok").outcome().verdict()).isEqualTo(OperationState.COMPLETED);
+        assertThat(runEchoOk().outcome().verdict()).isEqualTo(OperationState.COMPLETED);
         assertThat(server.acceptedConnections().size()).isEqualTo(2);
     }
 
@@ -358,7 +358,7 @@ class SshSessionPoolTest {
             refusing)).isInstanceOf(DispatchRefusedException.class);
         assertThat(server.execRequestCount()).isZero();
         assertThat(server.acceptedConnections().size()).as("the connection was made before the guard was asked").isEqualTo(1);
-        assertThat(run("echo ok").outcome().verdict()).as("the single permit was given back").isEqualTo(OperationState.COMPLETED);
+        assertThat(runEchoOk().outcome().verdict()).as("the single permit was given back").isEqualTo(OperationState.COMPLETED);
     }
 
     @Test
@@ -366,14 +366,14 @@ class SshSessionPoolTest {
     void authenticationFailure() throws Exception {
         startAll(AdapterFixture.defaultSettings());
         adapter.credentials().password(ALIAS, "wrong-secret");
-        ExecutionOutcome failed = run("echo ok").outcome();
+        ExecutionOutcome failed = runEchoOk().outcome();
         assertThat(classified(failed).stage()).isEqualTo(ExecutionStage.SSH_CONNECT);
         assertThat(failed.texts()).doesNotContain("wrong-secret");
         assertThat(failed.toString()).doesNotContain("wrong-secret").doesNotContain(PASSWORD);
         assertThat(adapter.pool().acquire(new ProfileAlias(ALIAS), new CancelSource()))
             .isEqualTo(new AcquireResult.Failed(new ConnectFailure(ConnectFailureCause.AUTHENTICATION_FAILED, new ProfileAlias(ALIAS))));
         adapter.credentials().password(ALIAS, PASSWORD);
-        assertThat(run("echo ok").outcome().verdict()).isEqualTo(OperationState.COMPLETED);
+        assertThat(runEchoOk().outcome().verdict()).isEqualTo(OperationState.COMPLETED);
         assertThat(server.execRequests().snapshot()).containsExactly("echo ok");
     }
 
@@ -382,7 +382,7 @@ class SshSessionPoolTest {
     void concurrentRequestsShareOneConnection() throws Exception {
         startAll(AdapterFixture.defaultSettings());
         CompletableFuture<Void> gate = new CompletableFuture<>();
-        List<CompletableFuture<ExecutionReport>> running = IntStream.range(0, 8).mapToObj(i -> gate.thenApplyAsync(start -> run("echo ok"), adapter.async())).toList();
+        List<CompletableFuture<ExecutionReport>> running = IntStream.range(0, 8).mapToObj(i -> gate.thenApplyAsync(start -> runEchoOk(), adapter.async())).toList();
         gate.complete(null);
         for (CompletableFuture<ExecutionReport> one : running) {
             assertThat(one.get(WAIT.toSeconds(), TimeUnit.SECONDS).outcome().verdict()).isEqualTo(OperationState.COMPLETED);
@@ -403,7 +403,7 @@ class SshSessionPoolTest {
             idle = lease.session();
         }
         assertThat(idle.waitFor(EnumSet.of(ClientSessionEvent.CLOSED), WAIT)).as("the sweep closed the session that rested for 300 ms").contains(ClientSessionEvent.CLOSED);
-        assertThat(run("echo ok").outcome().verdict()).isEqualTo(OperationState.COMPLETED);
+        assertThat(runEchoOk().outcome().verdict()).isEqualTo(OperationState.COMPLETED);
         assertThat(server.acceptedConnections().size()).isEqualTo(2);
         try (ChannelLease held = lease(ALIAS)) {
             assertThat(held.session().waitFor(EnumSet.of(ClientSessionEvent.CLOSED), Duration.ofSeconds(2))).as("a session with a lease is not closed").contains(ClientSessionEvent.TIMEOUT)
@@ -442,16 +442,16 @@ class SshSessionPoolTest {
         startAll(settings(SshSettings.DEFAULT_HEARTBEAT_INTERVAL, SshSettings.DEFAULT_IDLE_PROBE_AFTER, 2));
         CancelSource cancel = new CancelSource();
         List<CompletableFuture<ExecutionReport>> hanging = IntStream.range(0, 2).mapToObj(i -> CompletableFuture.supplyAsync(
-            () -> adapter.executor().run(AdapterFixture.execution(ALIAS, "hang", limits(60_000, 300), ExecReply.NOT_AWAITED), CollectingSink.accepting(),
+            () -> adapter.executor().run(AdapterFixture.execution(ALIAS, "hang", hangLimits(), ExecReply.NOT_AWAITED), CollectingSink.accepting(),
                 AdapterFixture.control(cancel)), adapter.async())).toList();
         server.startedCommands().await(2, WAIT);
-        ExecutionOutcome third = run("echo ok").outcome();
+        ExecutionOutcome third = runEchoOk().outcome();
         assertThat(classified(third).code()).isEqualTo(ExecutionErrorCode.SSH_CHANNEL_OPEN_FAILED);
         assertThat(server.execRequests().snapshot()).containsExactly("hang", "hang");
         cancel.cancel();
         for (CompletableFuture<ExecutionReport> one : hanging) {
             one.get(WAIT.toSeconds(), TimeUnit.SECONDS);
         }
-        assertThat(run("echo ok").outcome().verdict()).isEqualTo(OperationState.COMPLETED);
+        assertThat(runEchoOk().outcome().verdict()).isEqualTo(OperationState.COMPLETED);
     }
 }

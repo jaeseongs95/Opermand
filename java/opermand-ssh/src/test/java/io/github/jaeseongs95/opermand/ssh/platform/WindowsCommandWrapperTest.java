@@ -182,6 +182,9 @@ class WindowsCommandWrapperTest {
         // Non-ASCII non-word separator before S="progress" still matches \bS="progress" and is stripped.
         String unicodeSepProgress = "#< CLIXML\n<Objs><S\u00a0S=\"progress\">noise</S><S S=\"Error\">kept</S></Objs>";
         assertThat(wrapper.presentStderr(unicodeSepProgress)).isEqualTo("#< CLIXML\n<Objs><S S=\"Error\">kept</S></Objs>");
+
+        String mismatchedQuotes = "#< CLIXML\n<Objs><S S=\"progress'>kept1</S><S S='progress\">kept2</S></Objs>";
+        assertThat(wrapper.presentStderr(mismatchedQuotes)).isEqualTo(mismatchedQuotes);
     }
 
     @Test
@@ -234,8 +237,8 @@ class WindowsCommandWrapperTest {
         String reader = scripts.line(RemoteScript.WINDOWS_STDIN_READER);
         assertThat(reader).containsPattern("new SafeFileHandle\\(GetStdHandle\\(-10\\),false\\)");
         assertThat(reader).containsPattern("ReadFile\\(SafeFileHandle h,\\[Out\\]byte\\[\\] b");
-        assertThat(reader).containsPattern("bool ok=ReadFile\\([^;]+;int e=Marshal.GetLastWin32Error\\(\\);if\\(!ok\\)\\{if\\(e==109\\)return 0;throw new System\\.ComponentModel\\.Win32Exception\\(e\\);\\}if\\(r>0\\)");
-        assertThat(reader).containsPattern("for\\(;;\\)");
+        assertThat(reader).containsPattern("bool ok=ReadFile\\([^;]+;int e=Marshal.GetLastWin32Error\\(\\);if\\(!ok\\)\\{if\\(e==109\\)return 0;throw new System\\.ComponentModel\\.Win32Exception\\(e\\);\\}if\\(r==0\\)return 0;");
+        assertThat(reader).doesNotContainPattern("for\\(;;\\)");
         assertThat(reader).doesNotContainPattern("CloseHandle|\\.Dispose|PSModuleAutoLoadingPreference|SetCurrentDirectory");
         assertThat(reader).startsWith("&{$ProgressPreference='SilentlyContinue';Microsoft.PowerShell.Core\\Import-Module");
         assertThat(reader).contains("-Scope Local -Force -ErrorAction Stop").contains("$PSHOME,'Modules','Microsoft.PowerShell.Utility'");

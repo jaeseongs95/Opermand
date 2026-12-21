@@ -177,7 +177,7 @@ class AssemblyContextTest {
             new PosixRemotePath("/srv/report.bin"), OverwriteMode.REPLACE, Elevation.NONE));
 
         assertThat(placement).isInstanceOf(StagedPlacement.Placed.class);
-        NewOperation admitted = admission.admitted.get(0);
+        NewOperation admitted = admission.admitted.getFirst();
         UploadInput input = (UploadInput) admitted.input();
         ExecutionOutcome outcome = uploads.upload(new UploadJob(linux, linux.revision(), input, new FilePermission.PlatformDefault()), CONTROL);
         assertThat(outcome.evidence()).isInstanceOf(CompletionEvidence.FilePublished.class);

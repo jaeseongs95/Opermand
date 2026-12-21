@@ -181,11 +181,11 @@ public class SettingsAssembly {
             limits = limits.withQueueCapacity(new Capacity(properties.queue().capacity()));
         }
         for (Target target : properties.targets().targets()) {
-            if (target.maxConcurrency() instanceof CapacityOverride.Explicit explicit) {
-                limits = limits.withTargetConcurrency(target.id(), explicit.capacity());
+            if (target.maxConcurrency() instanceof CapacityOverride.Explicit(Capacity capacity)) {
+                limits = limits.withTargetConcurrency(target.id(), capacity);
             }
-            if (target.queueCapacity() instanceof CapacityOverride.Explicit explicit) {
-                limits = limits.withTargetQueueCapacity(target.id(), explicit.capacity());
+            if (target.queueCapacity() instanceof CapacityOverride.Explicit(Capacity capacity)) {
+                limits = limits.withTargetQueueCapacity(target.id(), capacity);
             }
         }
         return limits;
@@ -201,6 +201,7 @@ public class SettingsAssembly {
         io.github.jaeseongs95.opermand.app.capacity.CapacityService service = capacityServiceProvider.getIfAvailable();
         if (service != null) {
             service.bindBaseLimits(baseLimits);
+            // Keep a ConcurrencyLimitsSource-only wrapper so Spring does not register CapacityService as a second StartupStep bean.
             return service::currentLimits;
         }
         return () -> io.github.jaeseongs95.opermand.app.capacity.CapacityService.mergeTargetOverrides(
@@ -269,6 +270,7 @@ public class SettingsAssembly {
     @Bean
     @Primary
     public ProfileSource liveProfileSource(LiveTargetRegistry targetSource) {
+        // Keep a ProfileSource-only wrapper so @Primary does not also compete for TargetSource or ConfiguredTargets.
         return targetSource::lookup;
     }
 
@@ -369,7 +371,7 @@ public class SettingsAssembly {
         scheduler.setThreadNamePrefix("portal-timer-");
         scheduler.setDaemon(true);
         scheduler.setWaitForTasksToCompleteOnShutdown(true);
-        scheduler.setAwaitTerminationSeconds(10);
+        scheduler.setAwaitTerminationSeconds(Math.toIntExact(io.github.jaeseongs95.opermand.server.PortalServerApplication.PARENT_SHUTDOWN_SECONDS));
         return scheduler;
     }
 

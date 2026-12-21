@@ -30,17 +30,10 @@ import io.github.jaeseongs95.opermand.domain.text.SourceText;
  * The operating system boundary of the assembly tests: only what the file and agent CLI use cases ask of a platform is answered (the others fail the test loudly). The two
  * real platforms are beans of opermand-ssh. The Windows one cannot set permission bits and has no elevation, like the real one (design 4.6).
  */
-final class FakePlatform implements TargetPlatform {
+record FakePlatform(TargetOs os) implements TargetPlatform {
 
-    private final TargetOs os;
-
-    FakePlatform(TargetOs os) {
-        this.os = Objects.requireNonNull(os, "os");
-    }
-
-    @Override
-    public TargetOs os() {
-        return os;
+    FakePlatform {
+        Objects.requireNonNull(os, "os");
     }
 
     @Override

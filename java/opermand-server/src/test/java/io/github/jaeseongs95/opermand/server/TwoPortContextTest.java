@@ -196,20 +196,16 @@ class TwoPortContextTest {
             nonexistentUnknownKey = true
             """, StandardCharsets.UTF_8);
 
-        Map<String, Object> props = new LinkedHashMap<>();
-        props.put("bridge.data.dir", dataDir.toString());
-        props.put("bridge.config.path", badProfiles.toString());
-        props.put("bridge.targets", "stub_ro=broken");
-        props.put("bridge.mcp.port", "0");
-        props.put("bridge.mcp.token", MCP_TOKEN);
-        props.put("bridge.admin.auth.mode", "token");
-        props.put("bridge.admin.token", ADMIN_TOKEN);
-        props.put("bridge.admin.origin", ADMIN_ORIGIN);
-        props.put("bridge.host.key.mode", "tofu");
+        Map<String, Object> props = baseFailureProps(dataDir, badProfiles);
 
         PortalServerApplication app = new PortalServerApplication();
-        assertThatThrownBy(() -> app.start(new String[0], props, Map.of("server.port", "0"), Map.of("server.port", "0")))
-            .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> {
+            try (PortalServerApplication.RunningPortal unexpected = app.start(
+                new String[0], props, Map.of("server.port", "0"), Map.of("server.port", "0")
+            )) {
+                assertThat(unexpected).isNull();
+            }
+        }).isInstanceOf(RuntimeException.class);
         assertThat(Files.exists(dataDir.resolve("portal.mv.db"))).isFalse();
 
         // 3. Invalid BRIDGE_ADMIN_AUTH_MODE (webSecuritySettings) also fails BEFORE DB migrations run
@@ -229,9 +225,28 @@ class TwoPortContextTest {
         authFailProps.put("bridge.data.dir", authFailDir.toString());
         authFailProps.put("bridge.config.path", okProfiles.toString());
         authFailProps.put("bridge.admin.auth.mode", "invalid_mode");
-        assertThatThrownBy(() -> app.start(new String[0], authFailProps, Map.of("server.port", "0"), Map.of("server.port", "0")))
-            .isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> {
+            try (PortalServerApplication.RunningPortal unexpected = app.start(
+                new String[0], authFailProps, Map.of("server.port", "0"), Map.of("server.port", "0")
+            )) {
+                assertThat(unexpected).isNull();
+            }
+        }).isInstanceOf(RuntimeException.class);
         assertThat(Files.exists(authFailDir.resolve("portal.mv.db"))).isFalse();
+    }
+
+    private static Map<String, Object> baseFailureProps(Path dataDir, Path profiles) {
+        Map<String, Object> props = new LinkedHashMap<>();
+        props.put("bridge.data.dir", dataDir.toString());
+        props.put("bridge.config.path", profiles.toString());
+        props.put("bridge.targets", "stub_ro=broken");
+        props.put("bridge.mcp.port", "0");
+        props.put("bridge.mcp.token", MCP_TOKEN);
+        props.put("bridge.admin.auth.mode", "token");
+        props.put("bridge.admin.token", ADMIN_TOKEN);
+        props.put("bridge.admin.origin", ADMIN_ORIGIN);
+        props.put("bridge.host.key.mode", "tofu");
+        return props;
     }
 
     private static Reply get(RestClient client, String path, String authorization) {

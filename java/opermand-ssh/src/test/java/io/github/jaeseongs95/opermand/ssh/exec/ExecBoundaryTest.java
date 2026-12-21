@@ -55,6 +55,7 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Delayed;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledFuture;
@@ -80,11 +81,14 @@ import org.apache.sshd.server.Signal;
 import org.apache.sshd.server.channel.ChannelSession;
 import org.apache.sshd.server.command.Command;
 import org.apache.sshd.server.command.CommandFactory;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.Trigger;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.util.unit.DataSize;
 
@@ -106,19 +110,20 @@ class ExecBoundaryTest {
             @Override public void replyReceived(boolean accepted) {}
             @Override public void outputArrived() {}
         };
-        SupervisedExecChannel pty = new SupervisedExecChannel("echo hi", noop, true);
-        assertThat(pty.isUsePty()).isTrue();
-        assertThat(pty.getPtyType()).isEqualTo("xterm-256color");
-        assertThat(pty.getPtyColumns()).isEqualTo(200);
-        assertThat(pty.getPtyLines()).isEqualTo(50);
+        try (SupervisedExecChannel pty = new SupervisedExecChannel("echo hi", noop, true)) {
+            assertThat(pty.isUsePty()).isTrue();
+            assertThat(pty.getPtyType()).isEqualTo("xterm-256color");
+            assertThat(pty.getPtyColumns()).isEqualTo(200);
+            assertThat(pty.getPtyLines()).isEqualTo(50);
 
-        assertThat(pty.exit()).isInstanceOf(ExitStatus.NoExit.class);
+            assertThat(pty.exit()).isInstanceOf(ExitStatus.NoExit.class);
 
-        assertThat(SupervisedExecChannel.parseExit(null, "SIGKILL")).isEqualTo(new ExitStatus.Signaled("KILL"));
-        assertThat(SupervisedExecChannel.parseExit(null, "invalid-signal!")).isEqualTo(new ExitStatus.Signaled("UNKNOWN"));
+            assertThat(SupervisedExecChannel.parseExit(null, "SIGKILL")).isEqualTo(new ExitStatus.Signaled("KILL"));
+            assertThat(SupervisedExecChannel.parseExit(null, "invalid-signal!")).isEqualTo(new ExitStatus.Signaled("UNKNOWN"));
 
-        pty.markRequestStarted();
-        assertThat(pty.abandonIfNotSent()).isFalse();
+            pty.markRequestStarted();
+            assertThat(pty.abandonIfNotSent()).isFalse();
+        }
     }
 
     // ---- ExecOutcomes ----
@@ -191,7 +196,7 @@ class ExecBoundaryTest {
 
     private record RecordingScheduler(List<Runnable> actions) implements TaskScheduler {
         @Override
-        public ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+        public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
             actions.add(task);
             return (ScheduledFuture<?>) Proxy.newProxyInstance(
                 ScheduledFuture.class.getClassLoader(),
@@ -199,15 +204,18 @@ class ExecBoundaryTest {
                 (p, m, a) -> switch (m.getName()) {
                     case "cancel" -> true;
                     case "isCancelled", "isDone" -> false;
+                    case "equals" -> p == a[0];
+                    case "hashCode" -> System.identityHashCode(p);
+                    case "toString" -> "stub-future";
                     default -> null;
                 });
         }
 
-        @Override public ScheduledFuture<?> schedule(Runnable t, org.springframework.scheduling.Trigger tr) { throw new UnsupportedOperationException(); }
-        @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable t, Instant s, Duration p) { throw new UnsupportedOperationException(); }
-        @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable t, Duration p) { throw new UnsupportedOperationException(); }
-        @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable t, Instant s, Duration d) { throw new UnsupportedOperationException(); }
-        @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable t, Duration d) { throw new UnsupportedOperationException(); }
+        @Override public @Nullable ScheduledFuture<?> schedule(@NonNull Runnable t, @NonNull Trigger tr) { throw new UnsupportedOperationException(); }
+        @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable t, @NonNull Instant s, @NonNull Duration p) { throw new UnsupportedOperationException(); }
+        @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable t, @NonNull Duration p) { throw new UnsupportedOperationException(); }
+        @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable t, @NonNull Instant s, @NonNull Duration d) { throw new UnsupportedOperationException(); }
+        @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable t, @NonNull Duration d) { throw new UnsupportedOperationException(); }
     }
 
     private static ClientSession stubClientSession(boolean open, ConnectionService connService, ChannelExec cleanupChannel, IOException cleanupError) {
@@ -218,7 +226,6 @@ class ExecBoundaryTest {
                 case "isOpen" -> open;
                 case "getService" -> connService;
                 case "getProperties" -> Map.of();
-                case "getParentPropertyResolver" -> null;
                 case "createExecChannel" -> {
                     if (cleanupError != null) {
                         throw cleanupError;
@@ -226,6 +233,9 @@ class ExecBoundaryTest {
                     yield cleanupChannel;
                 }
                 case "close" -> new DefaultCloseFuture("stub", new Object());
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-client-session";
                 default -> null;
             });
     }
@@ -234,11 +244,12 @@ class ExecBoundaryTest {
         return (ConnectionService) Proxy.newProxyInstance(
             ConnectionService.class.getClassLoader(),
             new Class<?>[] {ConnectionService.class},
-            (p, m, a) -> {
-                if ("registerChannel".equals(m.getName())) {
-                    throw toThrow;
-                }
-                return null;
+            (p, m, a) -> switch (m.getName()) {
+                case "registerChannel" -> throw toThrow;
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-failing-conn-service";
+                default -> null;
             });
     }
 
@@ -265,13 +276,15 @@ class ExecBoundaryTest {
 
     @Test
     @DisplayName("ExecSupervisor handles openFailed rejection, dead-session loss, post-write open failure, reply timeout, and rejected executor")
-    void execSupervisorInternalLifecycleAndErrorPaths() throws Exception {
+    void execSupervisorInternalLifecycleAndErrorPaths() {
         ConnectionService conn = (ConnectionService) Proxy.newProxyInstance(
             ConnectionService.class.getClassLoader(),
             new Class<?>[] {ConnectionService.class},
             (p, m, a) -> switch (m.getName()) {
                 case "registerChannel" -> 1;
-                case "getSession" -> null;
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-conn-service";
                 default -> null;
             });
 
@@ -363,7 +376,7 @@ class ExecBoundaryTest {
         assertThatThrownBy(() -> sup4.notDispatchedReason(StopReason.INPUT_FAILED))
             .isInstanceOf(IllegalStateException.class);
 
-        // 5. run() with pre-cancelled control settles before channel.open()
+        // 5. run() with pre-canceled control settles before channel.open()
         CancelSource preCancel = new CancelSource();
         preCancel.cancel();
         ConnectionService okReg = (ConnectionService) Proxy.newProxyInstance(
@@ -372,6 +385,9 @@ class ExecBoundaryTest {
             (p, m, a) -> switch (m.getName()) {
                 case "registerChannel" -> 1L;
                 case "getSession" -> liveSession;
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-ok-reg-service";
                 default -> null;
             });
         ClientSession preCancelSess = stubClientSession(true, okReg, null, null);
@@ -402,7 +418,7 @@ class ExecBoundaryTest {
 
     @Test
     @DisplayName("ExecSupervisor runProcessTreeKill records confirmation for exit 0/3 and handles non-zero/IO errors")
-    void execSupervisorProcessTreeKillVariants() throws Exception {
+    void execSupervisorProcessTreeKillVariants() {
         for (Integer code : new Integer[] {0, 3, 1, null}) {
             ChannelExec stubExec = new ChannelExec("cleanup", StandardCharsets.UTF_8, null, Map.of()) {
                 @Override
@@ -484,7 +500,12 @@ class ExecBoundaryTest {
         ConnectionService conn = (ConnectionService) Proxy.newProxyInstance(
             ConnectionService.class.getClassLoader(),
             new Class<?>[] {ConnectionService.class},
-            (p, m, a) -> 1);
+            (p, m, a) -> switch (m.getName()) {
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-single-permit-conn";
+                default -> 1;
+            });
         AtomicBoolean cleanupOpened = new AtomicBoolean();
         ChannelExec confirmingCleanup = new ChannelExec("cleanup", StandardCharsets.UTF_8, null, Map.of()) {
             @Override
@@ -515,12 +536,14 @@ class ExecBoundaryTest {
                 case "isOpen" -> true;
                 case "getService" -> conn;
                 case "getProperties" -> Map.of();
-                case "getParentPropertyResolver" -> null;
                 case "createExecChannel" -> {
                     cleanupOpened.set(true);
                     yield confirmingCleanup;
                 }
                 case "close" -> new DefaultCloseFuture("stub", new Object());
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-single-permit-session";
                 default -> null;
             });
         TestChannelLeases.Handle singleHandle = TestChannelLeases.create(singlePermitSess, false, 1, 1, FIXED_CLOCK);
@@ -531,7 +554,7 @@ class ExecBoundaryTest {
         var trackExec = Executors.newVirtualThreadPerTaskExecutor();
         try {
             ExecSupervisor singleSup = new ExecSupervisor(singleReq, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
-                singleHandle.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), (TaskExecutor) trackExec::execute, FIXED_CLOCK,
+                singleHandle.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), trackExec::execute, FIXED_CLOCK,
                 new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
             CoreModuleProperties.CHANNEL_CLOSE_TIMEOUT.set(singleSup.supervisedChannel(), Duration.ofMillis(40));
             singleSup.runProcessTreeKill(cleanupCmd);
@@ -541,7 +564,7 @@ class ExecBoundaryTest {
             // Single-permit session whose main channel is already closed proceeds with cleanup and confirms exit 0
             TestChannelLeases.Handle closedMainHandle = TestChannelLeases.create(singlePermitSess, false, 1, 1, FIXED_CLOCK);
             ExecSupervisor closedMainSup = new ExecSupervisor(singleReq, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
-                closedMainHandle.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), (TaskExecutor) trackExec::execute, FIXED_CLOCK,
+                closedMainHandle.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), trackExec::execute, FIXED_CLOCK,
                 new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
             closedMainSup.supervisedChannel().close(true).await(Duration.ofSeconds(5));
             closedMainSup.runProcessTreeKill(cleanupCmd);
@@ -551,14 +574,14 @@ class ExecBoundaryTest {
             // scheduleClosing after settle() cancels scheduled timers immediately
             AtomicBoolean cancelledAfterDone = new AtomicBoolean();
             TaskScheduler trackingScheduler = new TaskScheduler() {
-                @Override public ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+                @Override public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
                     return new RecordingFuture(() -> cancelledAfterDone.set(true));
                 }
-                @Override public ScheduledFuture<?> schedule(Runnable task, org.springframework.scheduling.Trigger trigger) { return null; }
-                @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Instant startTime, Duration period) { return null; }
-                @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Duration period) { return null; }
-                @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Instant startTime, Duration delay) { return null; }
-                @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Duration delay) { return null; }
+                @Override public @Nullable ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Trigger trigger) { return null; }
+                @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration period) { throw new UnsupportedOperationException(); }
+                @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable task, @NonNull Duration period) { throw new UnsupportedOperationException(); }
+                @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration delay) { throw new UnsupportedOperationException(); }
+                @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Duration delay) { throw new UnsupportedOperationException(); }
             };
             ExecSupervisor doneSup = new ExecSupervisor(singleReq, f -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
                 TestChannelLeases.create(singlePermitSess, false, 3, FIXED_CLOCK).lease(), new TimelineRecorder(FIXED_CLOCK),
@@ -568,7 +591,7 @@ class ExecBoundaryTest {
             assertThat(cancelledAfterDone.get()).isTrue();
         } finally {
             trackExec.shutdownNow();
-            trackExec.awaitTermination(5, TimeUnit.SECONDS);
+            assertThat(trackExec.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
 
@@ -620,7 +643,7 @@ class ExecBoundaryTest {
             };
             TaskScheduler gatingScheduler = new TaskScheduler() {
                 @Override
-                public ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+                public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
                     if (!cancelRequested.get()) {
                         preCancelTimers.countDown();
                         return delegateScheduler.schedule(task, startTime);
@@ -656,11 +679,11 @@ class ExecBoundaryTest {
                     return delegateScheduler.schedule(task, startTime);
                 }
 
-                @Override public ScheduledFuture<?> schedule(Runnable task, org.springframework.scheduling.Trigger trigger) { return delegateScheduler.schedule(task, trigger); }
-                @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Instant startTime, Duration period) { return delegateScheduler.scheduleAtFixedRate(task, startTime, period); }
-                @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Duration period) { return delegateScheduler.scheduleAtFixedRate(task, period); }
-                @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Instant startTime, Duration delay) { return delegateScheduler.scheduleWithFixedDelay(task, startTime, delay); }
-                @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Duration delay) { return delegateScheduler.scheduleWithFixedDelay(task, delay); }
+                @Override public @Nullable ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Trigger trigger) { return delegateScheduler.schedule(task, trigger); }
+                @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration period) { return delegateScheduler.scheduleAtFixedRate(task, startTime, period); }
+                @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable task, @NonNull Duration period) { return delegateScheduler.scheduleAtFixedRate(task, period); }
+                @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration delay) { return delegateScheduler.scheduleWithFixedDelay(task, startTime, delay); }
+                @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Duration delay) { return delegateScheduler.scheduleWithFixedDelay(task, delay); }
             };
 
             CancelSource cancel = new CancelSource();
@@ -697,7 +720,7 @@ class ExecBoundaryTest {
         } finally {
             delegateScheduler.shutdown();
             virtualExec.shutdownNow();
-            virtualExec.awaitTermination(5, TimeUnit.SECONDS);
+            assertThat(virtualExec.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
 
@@ -730,7 +753,7 @@ class ExecBoundaryTest {
                                     cleanupStarted.countDown();
                                     virtualExec.execute(() -> {
                                         try {
-                                            releaseCleanup.await(15, TimeUnit.SECONDS);
+                                            assertThat(releaseCleanup.await(15, TimeUnit.SECONDS)).isTrue();
                                         } catch (InterruptedException e) {
                                             Thread.currentThread().interrupt();
                                         } finally {
@@ -813,7 +836,7 @@ class ExecBoundaryTest {
             releaseCleanup.countDown();
             scheduler.shutdown();
             virtualExec.shutdownNow();
-            virtualExec.awaitTermination(5, TimeUnit.SECONDS);
+            assertThat(virtualExec.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
 
@@ -829,8 +852,8 @@ class ExecBoundaryTest {
         @Override public boolean isCancelled() { return cancelled; }
         @Override public boolean isDone() { return cancelled; }
         @Override public Object get() { return null; }
-        @Override public Object get(long timeout, TimeUnit unit) { return null; }
-        @Override public long getDelay(TimeUnit unit) { return 0; }
-        @Override public int compareTo(java.util.concurrent.Delayed o) { return 0; }
+        @Override public Object get(long timeout, @NonNull TimeUnit unit) { return null; }
+        @Override public long getDelay(@NonNull TimeUnit unit) { return 0; }
+        @Override public int compareTo(@NonNull Delayed o) { return 0; }
     }
 }

@@ -66,11 +66,11 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     overlay = pathlib.Path(__file__).resolve().parent
 
-    def run(argv, log, timeout=900, **kw):
-        with (out / log).open('wb') as f:
+    def run(argv, log_name, timeout=900, **kw):
+        with (out / log_name).open('wb') as f:
             r = subprocess.run([str(x) for x in argv], stdout=f, stderr=subprocess.STDOUT, timeout=timeout, **kw)
         if r.returncode:
-            raise RuntimeError(f'{log}: exit {r.returncode}')
+            raise RuntimeError(f'{log_name}: exit {r.returncode}')
 
     archive = out / 'upstream.tar.gz'
     if args.archive:

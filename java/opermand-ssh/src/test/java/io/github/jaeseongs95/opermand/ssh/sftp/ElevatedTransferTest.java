@@ -110,7 +110,6 @@ class ElevatedTransferTest {
     @TempDir
     Path root;
 
-    private TransferBed bed;
     private Logger transferLog;
     private ListAppender<ILoggingEvent> transferAppender;
 
@@ -123,21 +122,17 @@ class ElevatedTransferTest {
     }
 
     @AfterEach
-    void closeBed() throws IOException {
+    void closeBed() {
         transferLog.detachAppender(transferAppender);
         transferAppender.stop();
-        if (bed != null) {
-            bed.close();
-        }
     }
 
     private TransferBed start(TransferBed.Sudo sudo, ScriptedExecutor executor) throws IOException {
-        bed = TransferBed.start(root, sudo, executor);
-        return bed;
+        return TransferBed.start(root, sudo, executor);
     }
 
-    private UploadRequest elevatedUpload(String path, OverwriteMode overwrite, ElevationPlan plan) {
-        return bed.upload(new PosixRemotePath(path), CONTENT, overwrite, new FileAccess.Elevated(plan), TransferLimits.defaults());
+    private static UploadRequest elevatedUpload(TransferBed testBed, String path, OverwriteMode overwrite, ElevationPlan plan) {
+        return testBed.upload(new PosixRemotePath(path), CONTENT, overwrite, new FileAccess.Elevated(plan), TransferLimits.defaults());
     }
 
     private DownloadRequest elevatedDownload(String path) {
@@ -150,79 +145,83 @@ class ElevatedTransferTest {
     @DisplayName("S3-EL-01 an elevated upload on a POSIX target runs the same code over the SFTP server started with sudo -n: Published, the bytes, no temporary file, no command of the executor")
     void elevatedUpload() throws IOException {
         ScriptedExecutor executor = ScriptedExecutor.everythingSucceeds();
-        TransferBed testBed = start(TransferBed.Sudo.WORKS, executor);
+        try (TransferBed testBed = start(TransferBed.Sudo.WORKS, executor)) {
+            UploadResult result = testBed.transfer().upload(elevatedUpload(testBed, "/elevated.bin", OverwriteMode.FAIL_IF_EXISTS, SUDO), TransferBed.source(CONTENT), testBed.control());
 
-        UploadResult result = testBed.transfer().upload(elevatedUpload("/elevated.bin", OverwriteMode.FAIL_IF_EXISTS, SUDO), TransferBed.source(CONTENT), testBed.control());
-
-        assertThat(result).isInstanceOf(UploadResult.Published.class);
-        assertThat(((UploadResult.Published) result).sha256()).isEqualTo(testBed.sha256(CONTENT));
-        assertThat(Files.readAllBytes(root.resolve("elevated.bin"))).isEqualTo(CONTENT);
-        try (var files = Files.list(root)) {
-            assertThat(files.map(file -> file.getFileName().toString()).filter(name -> name.startsWith(".opermand-"))).isEmpty();
+            assertThat(result).isInstanceOf(UploadResult.Published.class);
+            assertThat(((UploadResult.Published) result).sha256()).isEqualTo(testBed.sha256(CONTENT));
+            assertThat(Files.readAllBytes(root.resolve("elevated.bin"))).isEqualTo(CONTENT);
+            try (var files = Files.list(root)) {
+                assertThat(files.map(file -> file.getFileName().toString()).filter(name -> name.startsWith(".opermand-"))).isEmpty();
+            }
+            assertThat(executor.commandLines()).as("the file work needs no remote command but the start of the server").isEmpty();
+            assertThat(testBed.sessions().leases()).isEqualTo(1);
         }
-        assertThat(executor.commandLines()).as("the file work needs no remote command but the start of the server").isEmpty();
-        assertThat(testBed.sessions().leases()).isEqualTo(1);
     }
 
     @Test
     @DisplayName("S3-EL-01 the replacement of an existing file is the adapter's own: posix-rename in one step, and a file that must not be replaced is DESTINATION_EXISTS")
     void elevatedReplacement() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.WORKS, ScriptedExecutor.everythingSucceeds());
-        Files.write(root.resolve("existing.bin"), "old".getBytes(StandardCharsets.UTF_8));
+        try (TransferBed testBed = start(TransferBed.Sudo.WORKS, ScriptedExecutor.everythingSucceeds())) {
+            Files.writeString(root.resolve("existing.bin"), "old");
 
-        UploadResult kept = testBed.transfer().upload(elevatedUpload("/existing.bin", OverwriteMode.FAIL_IF_EXISTS, SUDO), TransferBed.source(CONTENT), testBed.control());
-        UploadResult replaced = testBed.transfer().upload(elevatedUpload("/existing.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
+            UploadResult kept = testBed.transfer().upload(elevatedUpload(testBed, "/existing.bin", OverwriteMode.FAIL_IF_EXISTS, SUDO), TransferBed.source(CONTENT), testBed.control());
+            UploadResult replaced = testBed.transfer().upload(elevatedUpload(testBed, "/existing.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
 
-        assertThat(kept).isEqualTo(new UploadResult.Refused(TransferErrorCode.DESTINATION_EXISTS, new FileDiagnostic.None(), CleanupState.COMPLETE));
-        assertThat(replaced).isInstanceOf(UploadResult.Published.class);
-        assertThat(((UploadResult.Published) replaced).method()).isEqualTo(ReplaceMethod.POSIX_RENAME);
-        assertThat(Files.readAllBytes(root.resolve("existing.bin"))).isEqualTo(CONTENT);
+            assertThat(kept).isEqualTo(new UploadResult.Refused(TransferErrorCode.DESTINATION_EXISTS, new FileDiagnostic.None(), CleanupState.COMPLETE));
+            assertThat(replaced).isInstanceOf(UploadResult.Published.class);
+            assertThat(((UploadResult.Published) replaced).method()).isEqualTo(ReplaceMethod.POSIX_RENAME);
+            assertThat(Files.readAllBytes(root.resolve("existing.bin"))).isEqualTo(CONTENT);
+        }
     }
 
     @Test
     @DisplayName("S3-EL-01 an elevated upload meets the same path checks: a directory where the file should be is UNSAFE_PATH, a missing directory is PARENT_NOT_FOUND, and the file size is not held in memory")
     void elevatedPathChecks() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.WORKS, ScriptedExecutor.everythingSucceeds());
-        Files.createDirectory(root.resolve("folder"));
+        try (TransferBed testBed = start(TransferBed.Sudo.WORKS, ScriptedExecutor.everythingSucceeds())) {
+            Files.createDirectory(root.resolve("folder"));
 
-        UploadResult directory = testBed.transfer().upload(elevatedUpload("/folder", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
-        UploadResult missing = testBed.transfer().upload(elevatedUpload("/nowhere/x.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
+            UploadResult directory = testBed.transfer().upload(elevatedUpload(testBed, "/folder", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
+            UploadResult missing = testBed.transfer().upload(elevatedUpload(testBed, "/nowhere/x.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
 
-        assertThat(directory).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
-        assertThat(((UploadResult.Refused) missing).code()).isEqualTo(TransferErrorCode.PARENT_NOT_FOUND);
+            assertThat(directory).isEqualTo(new UploadResult.Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None(), CleanupState.COMPLETE));
+            assertThat(((UploadResult.Refused) missing).code()).isEqualTo(TransferErrorCode.PARENT_NOT_FOUND);
+        }
     }
 
     @Test
     @DisplayName("S3-EL-01 an elevated download reads the file over the same channel and checks it like a plain one")
     void elevatedDownload() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.WORKS, ScriptedExecutor.everythingSucceeds());
-        Files.write(root.resolve("secret.txt"), CONTENT);
-        TransferBed.Collecting sink = new TransferBed.Collecting();
+        try (TransferBed testBed = start(TransferBed.Sudo.WORKS, ScriptedExecutor.everythingSucceeds())) {
+            Files.write(root.resolve("secret.txt"), CONTENT);
+            TransferBed.Collecting sink = new TransferBed.Collecting();
 
-        DownloadResult result = testBed.transfer().download(elevatedDownload("/secret.txt"), sink, testBed.control());
-        DownloadResult missing = testBed.transfer().download(elevatedDownload("/missing.txt"), new TransferBed.Collecting(), testBed.control());
+            DownloadResult result = testBed.transfer().download(elevatedDownload("/secret.txt"), sink, testBed.control());
+            DownloadResult missing = testBed.transfer().download(elevatedDownload("/missing.txt"), new TransferBed.Collecting(), testBed.control());
 
-        assertThat(result).isEqualTo(new DownloadResult.Fetched(CONTENT.length, testBed.sha256(CONTENT)));
-        assertThat(sink.bytes()).isEqualTo(CONTENT);
-        assertThat(missing).isEqualTo(new DownloadResult.Refused(TransferErrorCode.FILE_NOT_FOUND, new FileDiagnostic.None()));
+            assertThat(result).isEqualTo(new DownloadResult.Fetched(CONTENT.length, testBed.sha256(CONTENT)));
+            assertThat(sink.bytes()).isEqualTo(CONTENT);
+            assertThat(missing).isEqualTo(new DownloadResult.Refused(TransferErrorCode.FILE_NOT_FOUND, new FileDiagnostic.None()));
+        }
     }
 
     @Test
     @DisplayName("S3-SF-12 elevated permission bits are set and read back by the same code; where the file system has no POSIX modes the read-back says so")
     void elevatedPermissions() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.WORKS, ScriptedExecutor.everythingSucceeds());
-        Path file = root.resolve("app.conf");
-        Files.write(file, CONTENT);
-        PermissionRequest request = new PermissionRequest(TransferBed.TARGET, new PosixRemotePath("/app.conf"), new FileMode(0640), new PermissionSupport.Supported(),
-            new FileAccess.Elevated(SUDO), new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
+        try (TransferBed testBed = start(TransferBed.Sudo.WORKS, ScriptedExecutor.everythingSucceeds())) {
+            Path file = root.resolve("app.conf");
+            Files.write(file, CONTENT);
+            PermissionRequest request = new PermissionRequest(TransferBed.TARGET, new PosixRemotePath("/app.conf"), new FileMode(0640), new PermissionSupport.Supported(),
+                new FileAccess.Elevated(SUDO), new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
 
-        PermissionResult result = testBed.transfer().applyPermissions(request, testBed.control());
+            PermissionResult result = testBed.transfer().applyPermissions(request, testBed.control());
 
-        if (TestFiles.hasAbility("posix", Files.getFileStore(root).supportsFileAttributeView(PosixFileAttributeView.class))) {
-            assertThat(result).isEqualTo(new PermissionResult.Applied());
-            assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(file))).isEqualTo("rw-r-----");
-        } else {
-            assertThat(result).isEqualTo(new PermissionResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None()));
+            if (TestFiles.hasAbility("posix", Files.getFileStore(root).supportsFileAttributeView(PosixFileAttributeView.class))) {
+                assertThat(result).isEqualTo(new PermissionResult.Applied());
+                assertThat(PosixFilePermissions.toString(Files.getPosixFilePermissions(file))).isEqualTo("rw-r-----");
+            } else {
+                assertThat(result).isEqualTo(new PermissionResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None()));
+            }
         }
     }
 
@@ -231,99 +230,100 @@ class ElevatedTransferTest {
     @Test
     @DisplayName("S3-EL-02 sudo that cannot start the server (a password is needed) refuses the request before anything is written: PERMISSION_DENIED")
     void sudoDenied() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.DENIED, ScriptedExecutor.everythingSucceeds());
+        try (TransferBed testBed = start(TransferBed.Sudo.DENIED, ScriptedExecutor.everythingSucceeds())) {
+            UploadResult upload = testBed.transfer().upload(elevatedUpload(testBed, "/x.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
+            DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
 
-        UploadResult upload = testBed.transfer().upload(elevatedUpload("/x.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
-        DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
-
-        assertThat(upload).isEqualTo(new UploadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None(), CleanupState.COMPLETE));
-        assertThat(download).isEqualTo(new DownloadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None()));
-        assertThat(root.resolve("x.bin")).doesNotExist();
+            assertThat(upload).isEqualTo(new UploadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None(), CleanupState.COMPLETE));
+            assertThat(download).isEqualTo(new DownloadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None()));
+            assertThat(root.resolve("x.bin")).doesNotExist();
+        }
     }
 
     @Test
     @DisplayName("S3-EL-02 a target without an SFTP server program in the usual places has no elevated file work: the request is refused as invalid, nothing is written")
     void noServerProgram() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.NO_SERVER, ScriptedExecutor.everythingSucceeds());
+        try (TransferBed testBed = start(TransferBed.Sudo.NO_SERVER, ScriptedExecutor.everythingSucceeds())) {
+            UploadResult result = testBed.transfer().upload(elevatedUpload(testBed, "/x.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
 
-        UploadResult result = testBed.transfer().upload(elevatedUpload("/x.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
-
-        assertThat(result).isEqualTo(new UploadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None(), CleanupState.COMPLETE));
-        assertThat(root.resolve("x.bin")).doesNotExist();
+            assertThat(result).isEqualTo(new UploadResult.Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None(), CleanupState.COMPLETE));
+            assertThat(root.resolve("x.bin")).doesNotExist();
+        }
     }
 
     // Elevated channel opening outcomes ----
 
-    private TransferBed start(TransferBed.Sudo sudo, SftpChannels channels, Consumer<SshServer> serverFault) throws IOException {
-        bed = TransferBed.start(root, sudo, channels, ScriptedExecutor.everythingSucceeds(), serverFault);
-        return bed;
+    private TransferBed startWorks(SftpChannels channels, Consumer<SshServer> serverFault) throws IOException {
+        return TransferBed.start(root, TransferBed.Sudo.WORKS, channels, ScriptedExecutor.everythingSucceeds(), serverFault);
     }
 
     @Test
     @DisplayName("a server that refuses to open the SFTP channel while the session lives is CHANNEL_OPEN_FAILED, as on the plain path: the session is kept")
     void serverRefusesTheLookingChannel() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.WORKS, new SftpChannels(), TransferBed.refusingSessionChannels(opening -> true));
+        try (TransferBed testBed = startWorks(new SftpChannels(), TransferBed.refusingSessionChannels(opening -> true))) {
+            DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
+            UploadResult upload = testBed.transfer().upload(elevatedUpload(testBed, "/x.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
 
-        DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
-        UploadResult upload = testBed.transfer().upload(elevatedUpload("/x.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
-
-        assertThat(download).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CHANNEL_OPEN_FAILED));
-        assertThat(upload).isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CHANNEL_OPEN_FAILED));
-        assertThat(testBed.sessions().discards()).as("the connection is fine; the server only refused a channel").isZero();
-        assertThat(testBed.sessions().openRejections()).isEqualTo(2);
-        assertThat(root.resolve("x.bin")).doesNotExist();
+            assertThat(download).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CHANNEL_OPEN_FAILED));
+            assertThat(upload).isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CHANNEL_OPEN_FAILED));
+            assertThat(testBed.sessions().discards()).as("the connection is fine; the server only refused a channel").isZero();
+            assertThat(testBed.sessions().openRejections()).isEqualTo(2);
+            assertThat(root.resolve("x.bin")).doesNotExist();
+        }
     }
 
     @Test
     @DisplayName("a server that refuses to open the channel of sudo -n while the session lives is CHANNEL_OPEN_FAILED, not PERMISSION_DENIED: the session is kept")
     void serverRefusesTheSudoChannel() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.WORKS, new SftpChannels(), TransferBed.refusingSessionChannels(opening -> opening == 2));
+        try (TransferBed testBed = startWorks(new SftpChannels(), TransferBed.refusingSessionChannels(opening -> opening == 2))) {
+            DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
 
-        DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
-
-        assertThat(download).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CHANNEL_OPEN_FAILED));
-        assertThat(testBed.sessions().discards()).isZero();
-        assertThat(testBed.sessions().openRejections()).isEqualTo(1);
+            assertThat(download).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CHANNEL_OPEN_FAILED));
+            assertThat(testBed.sessions().discards()).isZero();
+            assertThat(testBed.sessions().openRejections()).isEqualTo(1);
+        }
     }
 
     @Test
     @DisplayName("a close of the channel that looked for the server program fails: the elevated download is still Fetched")
     void closeFailureOfTheLookDoesNotCoverTheResult() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.WORKS, new SftpDoubles.FaultyChannels(client -> new SftpDoubles().failingToClose(client)), sshd -> { });
-        Files.write(root.resolve("secret.txt"), CONTENT);
-        TransferBed.Collecting sink = new TransferBed.Collecting();
+        try (TransferBed testBed = startWorks(new SftpDoubles.FaultyChannels(client -> new SftpDoubles().failingToClose(client)), sshd -> { })) {
+            Files.write(root.resolve("secret.txt"), CONTENT);
+            TransferBed.Collecting sink = new TransferBed.Collecting();
 
-        DownloadResult result = testBed.transfer().download(elevatedDownload("/secret.txt"), sink, testBed.control());
+            DownloadResult result = testBed.transfer().download(elevatedDownload("/secret.txt"), sink, testBed.control());
 
-        assertThat(result).isEqualTo(new DownloadResult.Fetched(CONTENT.length, testBed.sha256(CONTENT)));
-        assertThat(sink.bytes()).isEqualTo(CONTENT);
-        assertThat(testBed.sessions().discards()).isZero();
+            assertThat(result).isEqualTo(new DownloadResult.Fetched(CONTENT.length, testBed.sha256(CONTENT)));
+            assertThat(sink.bytes()).isEqualTo(CONTENT);
+            assertThat(testBed.sessions().discards()).isZero();
+        }
     }
 
     @Test
     @DisplayName("a refusal of the permission to look for the server program is PERMISSION_DENIED, not a missing program: the session is kept")
     void refusedLookIsNotAMissingProgram() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.WORKS,
-            new SftpDoubles.FaultyChannels(client -> new SftpDoubles().refusingToStat(client, "sftp-server", SftpConstants.SSH_FX_PERMISSION_DENIED)), sshd -> { });
+        try (TransferBed testBed = startWorks(
+            new SftpDoubles.FaultyChannels(client -> new SftpDoubles().refusingToStat(client, "sftp-server", SftpConstants.SSH_FX_PERMISSION_DENIED)), sshd -> { })) {
+            DownloadResult result = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
 
-        DownloadResult result = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
-
-        assertThat(result).isEqualTo(new DownloadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None()));
-        assertThat(testBed.sessions().discards()).isZero();
+            assertThat(result).isEqualTo(new DownloadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None()));
+            assertThat(testBed.sessions().discards()).isZero();
+        }
     }
 
     @Test
     @DisplayName("a usual place that holds no program (status no such file) does not end the search: the next place serves the elevated download")
     void missingFirstPlaceGoesOn() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.WORKS, ScriptedExecutor.everythingSucceeds());
-        Files.write(root.resolve("secret.txt"), CONTENT);
-        TransferBed.Collecting sink = new TransferBed.Collecting();
+        try (TransferBed testBed = start(TransferBed.Sudo.WORKS, ScriptedExecutor.everythingSucceeds())) {
+            Files.write(root.resolve("secret.txt"), CONTENT);
+            TransferBed.Collecting sink = new TransferBed.Collecting();
 
-        DownloadResult result = testBed.transfer().download(elevatedDownload("/secret.txt"), sink, testBed.control());
+            DownloadResult result = testBed.transfer().download(elevatedDownload("/secret.txt"), sink, testBed.control());
 
-        assertThat(root.resolve("usr/libexec")).as("the first place of the search is empty").doesNotExist();
-        assertThat(result).isEqualTo(new DownloadResult.Fetched(CONTENT.length, testBed.sha256(CONTENT)));
-        assertThat(sink.bytes()).isEqualTo(CONTENT);
+            assertThat(root.resolve("usr/libexec")).as("the first place of the search is empty").doesNotExist();
+            assertThat(result).isEqualTo(new DownloadResult.Fetched(CONTENT.length, testBed.sha256(CONTENT)));
+            assertThat(sink.bytes()).isEqualTo(CONTENT);
+        }
     }
 
     // SFTP initialization of the server program started under sudo -n ----
@@ -336,45 +336,48 @@ class ElevatedTransferTest {
     @Test
     @DisplayName("a program that sudo -n started and that never answers the SFTP version request ends the wait: CHANNEL_OPEN_FAILED, not PERMISSION_DENIED; the session is kept")
     void initializationThatTimesOutIsNotARefusal() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds());
-        testBed.sessions().sftpInitializationWait(SHORT_WAIT);
+        try (TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds())) {
+            testBed.sessions().sftpInitializationWait(SHORT_WAIT);
 
-        DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
-        UploadResult upload = testBed.transfer().upload(elevatedUpload("/x.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
+            DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
+            UploadResult upload = testBed.transfer().upload(elevatedUpload(testBed, "/x.bin", OverwriteMode.REPLACE, SUDO), TransferBed.source(CONTENT), testBed.control());
 
-        assertThat(download).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CHANNEL_OPEN_FAILED));
-        assertThat(upload).isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CHANNEL_OPEN_FAILED));
-        assertThat(testBed.sessions().discards()).as("the connection is fine; the program did not answer").isZero();
-        assertThat(root.resolve("x.bin")).doesNotExist();
+            assertThat(download).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CHANNEL_OPEN_FAILED));
+            assertThat(upload).isEqualTo(new UploadResult.NotDispatched(TransferFailureCause.CHANNEL_OPEN_FAILED));
+            assertThat(testBed.sessions().discards()).as("the connection is fine; the program did not answer").isZero();
+            assertThat(root.resolve("x.bin")).doesNotExist();
+        }
     }
 
     @Test
     @DisplayName("the time limit that is reached while the version answer is awaited stays DEADLINE, not PERMISSION_DENIED")
     void deadlineDuringTheInitializationKeepsItsCause() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds());
-        testBed.sessions().sftpInitializationWait(LONG_WAIT);
-        // The time limit is the default (it does not run by itself); it runs when the server has started the command, which happens after the channel was opened and so
-        // always while the version answer is awaited, however long the steps before it took.
-        testBed.server().startedCommands().whenAtLeast(1).thenRun(testBed::expireDeadline);
+        try (TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds())) {
+            testBed.sessions().sftpInitializationWait(LONG_WAIT);
+            // The time limit is the default (it does not run by itself); it runs when the server has started the command, which happens after the channel was opened and so
+            // always while the version answer is awaited, however long the steps before it took.
+            testBed.server().startedCommands().whenAtLeast(1).thenRun(testBed::expireDeadline);
 
-        DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
+            DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
 
-        assertThat(download).isEqualTo(new DownloadResult.Failed(TransferFailureCause.DEADLINE));
-        assertThat(testBed.sessions().discards()).isZero();
+            assertThat(download).isEqualTo(new DownloadResult.Failed(TransferFailureCause.DEADLINE));
+            assertThat(testBed.sessions().discards()).isZero();
+        }
     }
 
     @Test
     @DisplayName("a cancel that comes while the version answer is awaited stays CANCELLED, not PERMISSION_DENIED")
     void cancelDuringTheInitializationKeepsItsCause() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds());
-        testBed.sessions().sftpInitializationWait(LONG_WAIT);
-        CancelSource cancel = new CancelSource();
-        testBed.server().startedCommands().whenAtLeast(1).thenRun(cancel::cancel);
+        try (TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds())) {
+            testBed.sessions().sftpInitializationWait(LONG_WAIT);
+            CancelSource cancel = new CancelSource();
+            testBed.server().startedCommands().whenAtLeast(1).thenRun(cancel::cancel);
 
-        DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control(cancel));
+            DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control(cancel));
 
-        assertThat(download).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CANCELLED));
-        assertThat(testBed.sessions().discards()).isZero();
+            assertThat(download).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CANCELLED));
+            assertThat(testBed.sessions().discards()).isZero();
+        }
     }
 
     /** What a transfer on another thread came to, and whether that thread was left interrupted. */
@@ -384,12 +387,11 @@ class ElevatedTransferTest {
     @Test
     @DisplayName("a transfer thread that is interrupted while the version answer is awaited gets CHANNEL_OPEN_FAILED, not PERMISSION_DENIED; its interrupt status is kept")
     void interruptDuringTheInitializationIsNotARefusal() throws Exception {
-        TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds());
-        testBed.sessions().sftpInitializationWait(LONG_WAIT);
         AtomicReference<Thread> worker = new AtomicReference<>();
-        testBed.server().startedCommands().whenAtLeast(1).thenRun(() -> worker.get().interrupt());
         ExecutorService executor = Executors.newSingleThreadExecutor();
-        try {
+        try (TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds())) {
+            testBed.sessions().sftpInitializationWait(LONG_WAIT);
+            testBed.server().startedCommands().whenAtLeast(1).thenRun(() -> worker.get().interrupt());
             Interrupted outcome = executor.submit(() -> {
                 worker.set(Thread.currentThread());
                 DownloadResult result = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
@@ -407,52 +409,51 @@ class ElevatedTransferTest {
     @Test
     @DisplayName("a program whose channel closes before the version answer (sudo -n that ends at once) is still PERMISSION_DENIED")
     void closedBeforeTheVersionAnswerIsStillARefusal() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.CLOSES, ScriptedExecutor.everythingSucceeds());
+        try (TransferBed testBed = start(TransferBed.Sudo.CLOSES, ScriptedExecutor.everythingSucceeds())) {
+            DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
 
-        DownloadResult download = testBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), testBed.control());
-
-        assertThat(download).isEqualTo(new DownloadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None()));
-        assertThat(testBed.sessions().discards()).isZero();
+            assertThat(download).isEqualTo(new DownloadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None()));
+            assertThat(testBed.sessions().discards()).isZero();
+        }
     }
 
     @Test
     @DisplayName("a dead session during sudo -n channel opening (Opening.Lost) logs the cause at WARN with the throwable; a cancel before the loss logs no WARN")
     void lostSessionDuringElevatedOpeningLogsTheCauseUnlessStopped() throws IOException {
-        TransferBed lostBed = start(TransferBed.Sudo.WORKS, new SftpChannels() {
+        try (TransferBed lostBed = startWorks(new SftpChannels() {
             @Override
             public SftpClient open(ClientSession session) throws IOException {
                 session.close(true).await(Duration.ofSeconds(5));
                 throw new ClosedChannelException();
             }
-        }, sshd -> { });
+        }, sshd -> { })) {
+            DownloadResult lost = lostBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), lostBed.control());
 
-        DownloadResult lost = lostBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), lostBed.control());
-
-        List<ILoggingEvent> warnings = transferAppender.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.WARN)).toList();
-        assertThat(lost).isEqualTo(new DownloadResult.Failed(TransferFailureCause.TRANSPORT_LOST));
-        assertThat(lostBed.sessions().discards()).isEqualTo(1);
-        assertThat(warnings).hasSize(1);
-        assertThat(warnings.get(0).getThrowableProxy()).isNotNull();
-        assertThat(warnings.get(0).getThrowableProxy().getClassName()).isEqualTo(ClosedChannelException.class.getName());
-        assertThat(warnings.get(0).getFormattedMessage()).doesNotContain("x.bin");
-        lostBed.close();
+            List<ILoggingEvent> warnings = transferAppender.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.WARN)).toList();
+            assertThat(lost).isEqualTo(new DownloadResult.Failed(TransferFailureCause.TRANSPORT_LOST));
+            assertThat(lostBed.sessions().discards()).isEqualTo(1);
+            assertThat(warnings).hasSize(1);
+            assertThat(warnings.getFirst().getThrowableProxy()).isNotNull();
+            assertThat(warnings.getFirst().getThrowableProxy().getClassName()).isEqualTo(ClosedChannelException.class.getName());
+            assertThat(warnings.getFirst().getFormattedMessage()).doesNotContain("x.bin");
+        }
         transferAppender.list.clear();
 
         CancelSource cancel = new CancelSource();
-        TransferBed cancelledBed = start(TransferBed.Sudo.WORKS, new SftpChannels() {
+        try (TransferBed cancelledBed = startWorks(new SftpChannels() {
             @Override
             public SftpClient open(ClientSession session) throws IOException {
                 cancel.cancel();
                 session.close(true).await(Duration.ofSeconds(5));
                 throw new ClosedChannelException();
             }
-        }, sshd -> { });
+        }, sshd -> { })) {
+            DownloadResult cancelled = cancelledBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), cancelledBed.control(cancel));
 
-        DownloadResult cancelled = cancelledBed.transfer().download(elevatedDownload("/x.bin"), new TransferBed.Collecting(), cancelledBed.control(cancel));
-
-        List<ILoggingEvent> cancelWarnings = transferAppender.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.WARN)).toList();
-        assertThat(cancelled).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CANCELLED));
-        assertThat(cancelWarnings).as("a stop by the owner is not logged as a lost connection").isEmpty();
+            List<ILoggingEvent> cancelWarnings = transferAppender.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.WARN)).toList();
+            assertThat(cancelled).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CANCELLED));
+            assertThat(cancelWarnings).as("a stop by the owner is not logged as a lost connection").isEmpty();
+        }
     }
 
     // ---- S3-EL-03, S3-EL-04: the plan decides ----
@@ -461,62 +462,63 @@ class ElevatedTransferTest {
     @DisplayName("S3-EL-03 S3-EL-04 a Windows connection that is the administrator's is granted and the file work is the plain SFTP work: the probe is the only command")
     void administratorGranted() throws IOException {
         ScriptedExecutor executor = ScriptedExecutor.everythingSucceeds();
-        TransferBed testBed = start(TransferBed.Sudo.NO_SERVER, executor);
+        try (TransferBed testBed = start(TransferBed.Sudo.NO_SERVER, executor)) {
+            UploadResult result = testBed.transfer().upload(elevatedUpload(testBed, "/admin.bin", OverwriteMode.FAIL_IF_EXISTS, ADMINISTRATOR), TransferBed.source(CONTENT), testBed.control());
 
-        UploadResult result = testBed.transfer().upload(elevatedUpload("/admin.bin", OverwriteMode.FAIL_IF_EXISTS, ADMINISTRATOR), TransferBed.source(CONTENT), testBed.control());
-
-        assertThat(result).isInstanceOf(UploadResult.Published.class);
-        assertThat(Files.readAllBytes(root.resolve("admin.bin"))).isEqualTo(CONTENT);
-        assertThat(executor.commandLines()).containsExactly("powershell.exe -NoLogo admin-probe");
+            assertThat(result).isInstanceOf(UploadResult.Published.class);
+            assertThat(Files.readAllBytes(root.resolve("admin.bin"))).isEqualTo(CONTENT);
+            assertThat(executor.commandLines()).containsExactly("powershell.exe -NoLogo admin-probe");
+        }
     }
 
     @Test
     @DisplayName("S3-EL-03 a connection that is not the administrator's is refused before the transfer: PERMISSION_DENIED, nothing written, no SFTP session")
     void administratorDenied() throws IOException {
-        TransferBed testBed = start(TransferBed.Sudo.NO_SERVER, new ScriptedExecutor(commandLine -> new ScriptedExecutor.Answer.Exits(1, "")));
+        try (TransferBed testBed = start(TransferBed.Sudo.NO_SERVER, new ScriptedExecutor(commandLine -> new ScriptedExecutor.Answer.Exits(1, "")))) {
+            UploadResult result = testBed.transfer().upload(elevatedUpload(testBed, "/admin.bin", OverwriteMode.FAIL_IF_EXISTS, ADMINISTRATOR), TransferBed.source(CONTENT), testBed.control());
 
-        UploadResult result = testBed.transfer().upload(elevatedUpload("/admin.bin", OverwriteMode.FAIL_IF_EXISTS, ADMINISTRATOR), TransferBed.source(CONTENT), testBed.control());
-
-        assertThat(result).isEqualTo(new UploadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None(), CleanupState.COMPLETE));
-        assertThat(root.resolve("admin.bin")).doesNotExist();
-        assertThat(testBed.sessions().leases()).isZero();
+            assertThat(result).isEqualTo(new UploadResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None(), CleanupState.COMPLETE));
+            assertThat(root.resolve("admin.bin")).doesNotExist();
+            assertThat(testBed.sessions().leases()).isZero();
+        }
     }
 
     @Test
     @DisplayName("S3-EL-04 the plan decides the route: a sudo plan never runs the Windows probe, a Windows plan never starts a sudo server")
     void planDecidesTheRoute() throws IOException {
         ScriptedExecutor executor = ScriptedExecutor.everythingSucceeds();
-        TransferBed testBed = start(TransferBed.Sudo.WORKS, executor);
+        try (TransferBed testBed = start(TransferBed.Sudo.WORKS, executor)) {
+            testBed.transfer().upload(elevatedUpload(testBed, "/a.bin", OverwriteMode.FAIL_IF_EXISTS, SUDO), TransferBed.source(CONTENT), testBed.control());
+            assertThat(executor.commandLines()).isEmpty();
 
-        testBed.transfer().upload(elevatedUpload("/a.bin", OverwriteMode.FAIL_IF_EXISTS, SUDO), TransferBed.source(CONTENT), testBed.control());
-        assertThat(executor.commandLines()).isEmpty();
-
-        testBed.transfer().upload(elevatedUpload("/b.bin", OverwriteMode.FAIL_IF_EXISTS, ADMINISTRATOR), TransferBed.source(CONTENT), testBed.control());
-        assertThat(executor.commandLines()).containsExactly("powershell.exe -NoLogo admin-probe");
-        assertThat(Files.readAllBytes(root.resolve("b.bin"))).isEqualTo(CONTENT);
+            testBed.transfer().upload(elevatedUpload(testBed, "/b.bin", OverwriteMode.FAIL_IF_EXISTS, ADMINISTRATOR), TransferBed.source(CONTENT), testBed.control());
+            assertThat(executor.commandLines()).containsExactly("powershell.exe -NoLogo admin-probe");
+            assertThat(Files.readAllBytes(root.resolve("b.bin"))).isEqualTo(CONTENT);
+        }
     }
 
     @Test
     @DisplayName("S3-EL-03 S3-EL-04 the probe's exit code is the whole answer: 0 grants, another code denies, a probe that does not end is Unavailable, a plan without elevation has no target here")
     void checkElevation() throws IOException {
-        TransferBed granted = start(TransferBed.Sudo.NO_SERVER, ScriptedExecutor.everythingSucceeds());
         ElevationRequest sudoRequest = new ElevationRequest(TransferBed.TARGET, SUDO, ExecutionLimits.defaults());
-        assertThat(granted.transfer().checkElevation(sudoRequest, granted.control())).isEqualTo(new ElevationResult.Granted());
-        granted.close();
+        try (TransferBed granted = start(TransferBed.Sudo.NO_SERVER, ScriptedExecutor.everythingSucceeds())) {
+            assertThat(granted.transfer().checkElevation(sudoRequest, granted.control())).isEqualTo(new ElevationResult.Granted());
+        }
 
-        TransferBed denied = start(TransferBed.Sudo.NO_SERVER, new ScriptedExecutor(commandLine -> new ScriptedExecutor.Answer.Exits(1, "")));
-        assertThat(denied.transfer().checkElevation(sudoRequest, denied.control())).isEqualTo(new ElevationResult.Denied());
-        denied.close();
+        try (TransferBed denied = start(TransferBed.Sudo.NO_SERVER, new ScriptedExecutor(commandLine -> new ScriptedExecutor.Answer.Exits(1, "")))) {
+            assertThat(denied.transfer().checkElevation(sudoRequest, denied.control())).isEqualTo(new ElevationResult.Denied());
+        }
 
-        TransferBed lost = start(TransferBed.Sudo.NO_SERVER, new ScriptedExecutor(commandLine -> new ScriptedExecutor.Answer.Lost()));
-        assertThat(lost.transfer().checkElevation(new ElevationRequest(TransferBed.TARGET, ADMINISTRATOR, ExecutionLimits.defaults()), lost.control()))
-            .isEqualTo(new ElevationResult.Unavailable(TransferFailureCause.TRANSPORT_LOST));
-        lost.close();
+        try (TransferBed lost = start(TransferBed.Sudo.NO_SERVER, new ScriptedExecutor(commandLine -> new ScriptedExecutor.Answer.Lost()))) {
+            assertThat(lost.transfer().checkElevation(new ElevationRequest(TransferBed.TARGET, ADMINISTRATOR, ExecutionLimits.defaults()), lost.control()))
+                .isEqualTo(new ElevationResult.Unavailable(TransferFailureCause.TRANSPORT_LOST));
+        }
 
-        TransferBed none = start(TransferBed.Sudo.NO_SERVER, ScriptedExecutor.everythingSucceeds());
-        assertThat(none.transfer().checkElevation(new ElevationRequest(TransferBed.TARGET, new ElevationPlan.NotSupported(), ExecutionLimits.defaults()), none.control()))
-            .isEqualTo(new ElevationResult.Unavailable(TransferFailureCause.CONNECT_FAILED));
-        assertThat(none.sessions().leases()).isZero();
+        try (TransferBed none = start(TransferBed.Sudo.NO_SERVER, ScriptedExecutor.everythingSucceeds())) {
+            assertThat(none.transfer().checkElevation(new ElevationRequest(TransferBed.TARGET, new ElevationPlan.NotSupported(), ExecutionLimits.defaults()), none.control()))
+                .isEqualTo(new ElevationResult.Unavailable(TransferFailureCause.CONNECT_FAILED));
+            assertThat(none.sessions().leases()).isZero();
+        }
     }
 
     @Test
@@ -536,28 +538,29 @@ class ElevatedTransferTest {
                 return new HiddenLinkProbe.Clear();
             }
         };
-        bed = TransferBed.start(root, List.of(linkProbe));
-        AtomicInteger guardCalls = new AtomicInteger();
-        ExecutionControl counting = new ExecutionControl(new CancelSource(), guardCalls::incrementAndGet);
+        try (TransferBed testBed = TransferBed.start(root, List.of(linkProbe))) {
+            AtomicInteger guardCalls = new AtomicInteger();
+            ExecutionControl counting = new ExecutionControl(new CancelSource(), guardCalls::incrementAndGet);
 
-        UploadResult published = bed.transfer().upload(elevatedUpload("/guarded.bin", OverwriteMode.FAIL_IF_EXISTS, ADMINISTRATOR), TransferBed.source(CONTENT), counting);
+            UploadResult published = testBed.transfer().upload(elevatedUpload(testBed, "/guarded.bin", OverwriteMode.FAIL_IF_EXISTS, ADMINISTRATOR), TransferBed.source(CONTENT), counting);
 
-        assertThat(published).isInstanceOf(UploadResult.Published.class);
-        assertThat(guardCalls).hasValue(3);
-        assertThat(linkExecutor.commandLines()).containsExactly("powershell.exe -NoLogo link-probe");
-        assertThat(Files.readAllBytes(root.resolve("guarded.bin"))).isEqualTo(CONTENT);
-        assertThat(bed.sessions().leases()).isEqualTo(1);
+            assertThat(published).isInstanceOf(UploadResult.Published.class);
+            assertThat(guardCalls).hasValue(3);
+            assertThat(linkExecutor.commandLines()).containsExactly("powershell.exe -NoLogo link-probe");
+            assertThat(Files.readAllBytes(root.resolve("guarded.bin"))).isEqualTo(CONTENT);
+            assertThat(testBed.sessions().leases()).isEqualTo(1);
 
-        DispatchRefusedException targetChanged = new DispatchRefusedException(DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD));
-        ExecutionControl refusing = new ExecutionControl(new CancelSource(), () -> {
-            throw targetChanged;
-        });
+            DispatchRefusedException targetChanged = new DispatchRefusedException(DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD));
+            ExecutionControl refusing = new ExecutionControl(new CancelSource(), () -> {
+                throw targetChanged;
+            });
 
-        assertThatThrownBy(() -> bed.transfer().upload(elevatedUpload("/refused.bin", OverwriteMode.FAIL_IF_EXISTS, ADMINISTRATOR), TransferBed.source(CONTENT), refusing))
-            .isSameAs(targetChanged);
-        assertThat(linkExecutor.commandLines()).as("the first guard refused before the link probe sent a command").hasSize(1);
-        assertThat(bed.sessions().leases()).as("no second SFTP session was leased").isEqualTo(1);
-        assertThat(root.resolve("refused.bin")).doesNotExist();
+            assertThatThrownBy(() -> testBed.transfer().upload(elevatedUpload(testBed, "/refused.bin", OverwriteMode.FAIL_IF_EXISTS, ADMINISTRATOR), TransferBed.source(CONTENT), refusing))
+                .isSameAs(targetChanged);
+            assertThat(linkExecutor.commandLines()).as("the first guard refused before the link probe sent a command").hasSize(1);
+            assertThat(testBed.sessions().leases()).as("no second SFTP session was leased").isEqualTo(1);
+            assertThat(root.resolve("refused.bin")).doesNotExist();
+        }
     }
 
     @Test
@@ -684,7 +687,7 @@ class ElevatedTransferTest {
         AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), Clock.systemUTC());
         SftpUploader uploader = new SftpUploader(checker, replacer, classifier, channels, new SpaceProbe());
         SftpDownloader downloader = new SftpDownloader(checker, classifier, channels);
-        TargetSource noTargets = id -> new TargetLookup.NotRegistered(id);
+        TargetSource noTargets = TargetLookup.NotRegistered::new;
         ElevationProbe probe = new ElevationProbe(ScriptedExecutor.everythingSucceeds(), noTargets);
         SudoSftpChannels sudoChannels = new SudoSftpChannels(channels, classifier,
             target -> List.of(new SftpServerPath(TransferBed.EMPTY_PLACE), new SftpServerPath(TransferBed.SUDO_SERVER)));

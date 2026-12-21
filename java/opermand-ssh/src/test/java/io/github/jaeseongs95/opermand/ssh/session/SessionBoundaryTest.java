@@ -48,11 +48,14 @@ import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.common.channel.exception.SshChannelOpenException;
 import org.apache.sshd.common.config.keys.writer.openssh.OpenSSHKeyPairResourceWriter;
 import org.apache.sshd.common.session.SessionListener;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.Trigger;
 
 class SessionBoundaryTest {
 
@@ -61,17 +64,23 @@ class SessionBoundaryTest {
 
     private static TaskScheduler noopScheduler() {
         return new TaskScheduler() {
-            @Override public ScheduledFuture<?> schedule(Runnable task, Instant startTime) {
+            @Override public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
                 return (ScheduledFuture<?>) Proxy.newProxyInstance(
                     ScheduledFuture.class.getClassLoader(),
                     new Class<?>[] {ScheduledFuture.class},
-                    (p, m, a) -> "cancel".equals(m.getName()) ? true : null);
+                    (p, m, a) -> switch (m.getName()) {
+                        case "cancel" -> true;
+                        case "equals" -> p == a[0];
+                        case "hashCode" -> System.identityHashCode(p);
+                        case "toString" -> "stub-future";
+                        default -> null;
+                    });
             }
-            @Override public ScheduledFuture<?> schedule(Runnable t, org.springframework.scheduling.Trigger tr) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable t, Instant s, Duration p) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleAtFixedRate(Runnable t, Duration p) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable t, Instant s, Duration d) { throw new UnsupportedOperationException(); }
-            @Override public ScheduledFuture<?> scheduleWithFixedDelay(Runnable t, Duration d) { throw new UnsupportedOperationException(); }
+            @Override public @Nullable ScheduledFuture<?> schedule(@NonNull Runnable t, @NonNull Trigger tr) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable t, @NonNull Instant s, @NonNull Duration p) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable t, @NonNull Duration p) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable t, @NonNull Instant s, @NonNull Duration d) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable t, @NonNull Duration d) { throw new UnsupportedOperationException(); }
         };
     }
 
@@ -79,7 +88,7 @@ class SessionBoundaryTest {
         return new ConnectionProfile(host, port, user, Setting.unset(), Setting.unset(), AuthMethod.KEY, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY);
     }
 
-    private static ClientSession stubSession(String username, InetSocketAddress connectAddress, boolean open, boolean throwOnAddListener) {
+    private static ClientSession stubSession(String username, InetSocketAddress connectAddress, boolean open) {
         return (ClientSession) Proxy.newProxyInstance(
             ClientSession.class.getClassLoader(),
             new Class<?>[] {ClientSession.class},
@@ -87,12 +96,6 @@ class SessionBoundaryTest {
                 case "getUsername" -> username;
                 case "getConnectAddress" -> connectAddress;
                 case "isOpen" -> open;
-                case "addSessionListener" -> {
-                    if (throwOnAddListener) {
-                        throw new RuntimeException("listener failed");
-                    }
-                    yield null;
-                }
                 case "toString" -> "stub-session-" + username;
                 case "hashCode" -> System.identityHashCode(p);
                 case "equals" -> p == a[0];
@@ -124,46 +127,46 @@ class SessionBoundaryTest {
         HopRouting routing = new HopRouting(List.of(jump, target));
 
         // 1. Null username -> empty
-        assertThat(routing.find(stubSession(null, new InetSocketAddress("127.0.0.1", 2222), true, false))).isEmpty();
+        assertThat(routing.find(stubSession(null, new InetSocketAddress("127.0.0.1", 2222), true))).isEmpty();
 
         // 2. Bracketed IPv6 address match and resolved IP address match
-        ClientSession v6 = stubSession("bob", InetSocketAddress.createUnresolved("::1", 2223), true, false);
+        ClientSession v6 = stubSession("bob", InetSocketAddress.createUnresolved("::1", 2223), true);
         assertThat(routing.find(v6)).contains(target);
 
         // 3. Re-matching an already bound hop from a second ClientSession returns firstBoundMatch
-        ClientSession v6Second = stubSession("bob", InetSocketAddress.createUnresolved("::1", 2223), true, false);
+        ClientSession v6Second = stubSession("bob", InetSocketAddress.createUnresolved("::1", 2223), true);
         assertThat(routing.find(v6Second)).contains(target);
 
         // 3b. Matching by resolved IP hostAddress (localhost -> 127.0.0.1) and edge-case bracketed host strings
-        ClientSession resolvedIp = stubSession("alice", new InetSocketAddress(InetAddress.getByAddress("localhost", new byte[] {127, 0, 0, 1}), 2222), true, false);
+        ClientSession resolvedIp = stubSession("alice", new InetSocketAddress(InetAddress.getByAddress("localhost", new byte[] {127, 0, 0, 1}), 2222), true);
         assertThat(routing.find(resolvedIp)).contains(jump);
         Hop oddBrackets = new Hop(new ProfileAlias("odd"), profile("[]", 2225, "u"), new SshCredential.Agent());
         Hop openBracket = new Hop(new ProfileAlias("open"), profile("[abc", 2226, "u"), new SshCredential.Agent());
         HopRouting bracketRouting = new HopRouting(List.of(oddBrackets, openBracket));
-        assertThat(bracketRouting.find(stubSession("u", InetSocketAddress.createUnresolved("other", 2225), true, false))).isEmpty();
-        assertThat(bracketRouting.find(stubSession("u", InetSocketAddress.createUnresolved("[abc", 2226), true, false))).contains(openBracket);
+        assertThat(bracketRouting.find(stubSession("u", InetSocketAddress.createUnresolved("other", 2225), true))).isEmpty();
+        assertThat(bracketRouting.find(stubSession("u", InetSocketAddress.createUnresolved("[abc", 2226), true))).contains(openBracket);
 
         // 4. matchUniqueForwardedHop:
         //    4a) port collides with hop port -> empty
         HopRouting multi = new HopRouting(List.of(jump, target, secondBob));
-        ClientSession portCollision = stubSession("bob", new InetSocketAddress("127.0.0.1", 2222), true, false);
+        ClientSession portCollision = stubSession("bob", new InetSocketAddress("127.0.0.1", 2222), true);
         assertThat(multi.find(portCollision)).isEmpty();
 
         //    4b) ambiguous: two unbound forwarded hops with same username "bob" -> empty
-        ClientSession ambiguous = stubSession("bob", new InetSocketAddress("127.0.0.1", 49152), true, false);
+        ClientSession ambiguous = stubSession("bob", new InetSocketAddress("127.0.0.1", 49152), true);
         assertThat(multi.find(ambiguous)).isEmpty();
 
         //    4c) non-loopback address -> empty
-        ClientSession nonLoopback = stubSession("bob", new InetSocketAddress("198.51.100.1", 49152), true, false);
+        ClientSession nonLoopback = stubSession("bob", new InetSocketAddress("198.51.100.1", 49152), true);
         assertThat(multi.find(nonLoopback)).isEmpty();
 
         //    4d) null connectAddress -> empty
-        ClientSession nullAddr = stubSession("bob", null, true, false);
+        ClientSession nullAddr = stubSession("bob", null, true);
         assertThat(multi.find(nullAddr)).isEmpty();
 
         //    4e) single-hop routing does not use forwarded fallback
         HopRouting single = new HopRouting(List.of(jump));
-        ClientSession singleLoopback = stubSession("alice", new InetSocketAddress("127.0.0.1", 50000), true, false);
+        ClientSession singleLoopback = stubSession("alice", new InetSocketAddress("127.0.0.1", 50000), true);
         assertThat(single.find(singleLoopback)).isEmpty();
     }
 
@@ -181,7 +184,7 @@ class SessionBoundaryTest {
 
         // Agent credential returns empty passwords and empty keys
         Hop agentHop = new Hop(ALIAS, profile("127.0.0.1", 22, "u"), new SshCredential.Agent());
-        ClientSession sess = stubSession("u", new InetSocketAddress("127.0.0.1", 22), true, false);
+        ClientSession sess = stubSession("u", new InetSocketAddress("127.0.0.1", 22), true);
         HopIdentities agentIds = new HopIdentities(new HopRouting(List.of(agentHop)), new ConnectAttempt());
         assertThat(agentIds.loadPasswords(sess)).isEmpty();
         assertThat(agentIds.loadKeys(sess)).isEmpty();
@@ -226,17 +229,21 @@ class SessionBoundaryTest {
 
         // 1. Session-level open rejection calls lease.openRejected()
         AtomicInteger closedCalls = new AtomicInteger();
-        ClientSession liveSess = stubSession("u", new InetSocketAddress("127.0.0.1", 22), true, false);
+        ClientSession liveSess = stubSession("u", new InetSocketAddress("127.0.0.1", 22), true);
         TestChannelLeases.Handle h = TestChannelLeases.create(liveSess, false, 1, FIXED_CLOCK);
         ChannelLease lease = h.lease();
         ClientChannel ch = (ClientChannel) Proxy.newProxyInstance(
             ClientChannel.class.getClassLoader(),
             new Class<?>[] {ClientChannel.class},
-            (p, m, a) -> {
-                if ("close".equals(m.getName())) {
+            (p, m, a) -> switch (m.getName()) {
+                case "close" -> {
                     closedCalls.incrementAndGet();
+                    yield null;
                 }
-                return null;
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-channel";
+                default -> null;
             });
 
         DefaultOpenFuture refusedFuture = new DefaultOpenFuture("open", new Object());
@@ -276,6 +283,9 @@ class SessionBoundaryTest {
                     ((SessionListener) a[0]).sessionClosed(null);
                     yield null;
                 }
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-closable-session";
                 default -> null;
             });
         TestChannelLeases.Handle hClosable = TestChannelLeases.create(closableSess, false, 3, FIXED_CLOCK);
@@ -330,7 +340,7 @@ class SessionBoundaryTest {
 
         SshSessionPool poolDiscard = new SshSessionPool(settings, failingResolveConnector, FIXED_CLOCK, rejecting, noopScheduler(), SessionReapSettings.defaults());
 
-        ClientSession deadSess = stubSession("u", new InetSocketAddress("127.0.0.1", 22), false, false);
+        ClientSession deadSess = stubSession("u", new InetSocketAddress("127.0.0.1", 22), false);
         poolDiscard.live(ALIAS, new java.util.concurrent.CompletableFuture<>(), new ConnectOutcome.Connected(countingClient, deadSess, List.of(hop)));
         assertThat(stoppedCount.get()).isEqualTo(1);
 
@@ -341,8 +351,10 @@ class SessionBoundaryTest {
             new Class<?>[] {ClientSession.class},
             (p, m, a) -> switch (m.getName()) {
                 case "isOpen" -> true;
-                case "createBuffer" -> new org.apache.sshd.common.util.buffer.ByteArrayBuffer();
-                case "request" -> new org.apache.sshd.common.util.buffer.ByteArrayBuffer();
+                case "createBuffer", "request" -> new org.apache.sshd.common.util.buffer.ByteArrayBuffer();
+                case "equals" -> p == a[0];
+                case "hashCode" -> System.identityHashCode(p);
+                case "toString" -> "stub-responsive-session";
                 default -> null;
             });
         SshSessionPool poolAlive = new SshSessionPool(settings, failingResolveConnector, FIXED_CLOCK, Runnable::run, noopScheduler(), SessionReapSettings.defaults());
@@ -387,7 +399,7 @@ class SessionBoundaryTest {
 
     @Test
     @DisplayName("HopIdentities zeroes PEM buffers on exception, PooledSession serializes retire vs lease, and destroy stops in-flight connections")
-    void hopIdentitiesZeroesPemAndPoolSerializesIdleRetirement(@TempDir Path tempDir) throws Exception {
+    void hopIdentitiesZeroesPemAndPoolSerializesIdleRetirement(@TempDir Path tempDir) {
         SshSettings settings = new SshSettings(Duration.ofSeconds(5), Duration.ofSeconds(5), 3, Duration.ofSeconds(30),
             Duration.ofSeconds(2), 1, 2, AdapterFixture.defaultSettings().hostKeyMode(), tempDir.resolve("known_hosts"));
         // 1. Both malformed UTF-16 encoding failure and invalid PEM still zero the PEM char[] buffer
@@ -399,7 +411,7 @@ class SessionBoundaryTest {
             new SshCredential.PrivateKey(SecretValue.of("-----BEGIN OPENSSH PRIVATE KEY-----\ninvalid-pem-body\n-----END OPENSSH PRIVATE KEY-----"),
                 Setting.unset(), Setting.unset()));
         HopIdentities identities = new HopIdentities(new HopRouting(List.of(hop)), new ConnectAttempt());
-        ClientSession liveSess = stubSession("u", new InetSocketAddress("127.0.0.1", 22), true, false);
+        ClientSession liveSess = stubSession("u", new InetSocketAddress("127.0.0.1", 22), true);
         assertThatThrownBy(() -> identities.loadKeys(liveSess)).isInstanceOf(Exception.class);
 
         // 2. PooledSession tryRetireIfIdle cannot retire when a permit is leased

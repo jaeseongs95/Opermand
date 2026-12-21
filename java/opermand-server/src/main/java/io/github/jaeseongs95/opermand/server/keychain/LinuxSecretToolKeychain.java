@@ -2,6 +2,10 @@ package io.github.jaeseongs95.opermand.server.keychain;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.util.Arrays;
@@ -101,7 +105,7 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         }
         List<String> command = List.of("secret-tool", "lookup", "--", "service", service, "account", account);
         try {
-            CommandOutput output = runWithDbus(command, TIMEOUT_SECONDS, dbus);
+            CommandOutput output = runWithDbus(command, dbus);
             if (output.timedOut()) {
                 return new KeychainLookupResult.Unavailable("secret-tool timed out");
             }
@@ -127,12 +131,12 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         }
     }
 
-    private CommandOutput runWithDbus(List<String> command, long timeoutSeconds, String dbus)
+    private CommandOutput runWithDbus(List<String> command, String dbus)
             throws IOException, InterruptedException {
         if (runner == DEFAULT_RUNNER) {
-            return runProcess(command, timeoutSeconds, dbus);
+            return runProcess(command, TIMEOUT_SECONDS, dbus);
         }
-        return runner.run(command, timeoutSeconds);
+        return runner.run(command, TIMEOUT_SECONDS);
     }
 
     static boolean isSafeAttributeValue(String value) {
@@ -275,8 +279,21 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
             count += len;
         }
 
-        String toUtf8String() {
-            return new String(buf, 0, count, StandardCharsets.UTF_8);
+        String toUtf8String() throws IOException {
+            CharBuffer decoded = null;
+            try {
+                decoded = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(buf, 0, count));
+                return decoded.toString();
+            } catch (CharacterCodingException ex) {
+                throw new IOException("secret-tool output is not valid UTF-8", ex);
+            } finally {
+                if (decoded != null && decoded.hasArray()) {
+                    Arrays.fill(decoded.array(), '\0');
+                }
+            }
         }
 
         void wipe() {

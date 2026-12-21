@@ -156,7 +156,7 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
     public KeychainLookupResult lookup(String service, String account) {
         Objects.requireNonNull(service, "service");
         Objects.requireNonNull(account, "account");
-        if (!isSafeTargetComponent(service) || !isSafeTargetComponent(account)) {
+        if (isUnsafeTargetComponent(service) || isUnsafeTargetComponent(account)) {
             return new KeychainLookupResult.Unavailable("Invalid Windows keychain attribute value");
         }
         KeychainLookupResult first = readTarget(service + "/" + account);
@@ -166,17 +166,17 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
         return first;
     }
 
-    private static boolean isSafeTargetComponent(String value) {
+    private static boolean isUnsafeTargetComponent(String value) {
         if (value.isBlank()) {
-            return false;
+            return true;
         }
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
             if (c < 0x20 || c == 0x7f) {
-                return false;
+                return true;
             }
         }
-        return true;
+        return false;
     }
 
     private KeychainLookupResult readTarget(String targetName) {
@@ -185,7 +185,7 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
         } catch (Error err) {
             throw err;
         } catch (Throwable t) {
-            LOG.warn("Windows Credential Manager lookup failed ({})", t.getClass().getSimpleName(), t);
+            LOG.warn("Windows Credential Manager lookup failed ({})", t.getClass().getSimpleName());
             return new KeychainLookupResult.Unavailable("Windows Credential Manager lookup failed: " + t.getClass().getSimpleName());
         }
     }
@@ -292,15 +292,20 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
         if (allAscii) {
             return new String(bytes, StandardCharsets.UTF_8);
         }
-        // Even-length non-ASCII without 0x00 bytes: distinguish UTF-8 vs UTF-16LE (e.g., Hangul U+AC00..D7AF).
+        // Even-length non-ASCII without 0x00 bytes: distinguish UTF-8 vs UTF-16LE (e.g., Hangul U+AC00–D7AF).
         CharsetDecoder strictUtf8 = StandardCharsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT);
+        CharBuffer decoded = null;
         try {
-            CharBuffer decoded = strictUtf8.decode(ByteBuffer.wrap(bytes));
+            decoded = strictUtf8.decode(ByteBuffer.wrap(bytes));
             return decoded.toString();
         } catch (CharacterCodingException notUtf8) {
             return new String(bytes, StandardCharsets.UTF_16LE);
+        } finally {
+            if (decoded != null && decoded.hasArray()) {
+                Arrays.fill(decoded.array(), '\0');
+            }
         }
     }
 }

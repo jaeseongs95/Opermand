@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
 import org.springframework.boot.context.properties.source.ConfigurationPropertySources;
 import org.springframework.core.convert.support.DefaultConversionService;
+import org.springframework.core.env.MutablePropertySources;
+import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 class BridgePropertiesValidationTest {
@@ -40,12 +42,12 @@ class BridgePropertiesValidationTest {
         DefaultConversionService conversion = new DefaultConversionService();
         conversion.addConverter(new SecretValueConverter());
         conversion.addConverter(new BridgeTargetsConverter());
-        BridgeProperties props = new Binder(ConfigurationPropertySources.from(new SystemEnvironmentPropertySource("test-systemEnvironment", Map.of(
+        BridgeProperties props = binderFor(Map.of(
             "BRIDGE_MCP_TOKEN", mcpSecret,
             "BRIDGE_ADMIN_TOKEN", adminSecret,
             "BRIDGE_OIDC_CLIENT_SECRET", oidcSecret,
             "BRIDGE_UI_TICKET_KEY", ticketKey
-        ))), null, conversion).bindOrCreate("bridge", BridgeProperties.class);
+        ), conversion).bindOrCreate("bridge", BridgeProperties.class);
 
         String rendered = props.toString();
         assertThat(rendered)
@@ -85,16 +87,27 @@ class BridgePropertiesValidationTest {
         DefaultConversionService conversion = new DefaultConversionService();
         conversion.addConverter(new SecretValueConverter());
         conversion.addConverter(new BridgeTargetsConverter());
-        Binder identicalBinder = new Binder(ConfigurationPropertySources.from(new SystemEnvironmentPropertySource("test-systemEnvironment", Map.of(
+        Binder identicalBinder = binderFor(Map.of(
             "BRIDGE_MCP_TOKEN", "identical-shared-token-12345",
             "BRIDGE_ADMIN_TOKEN", "identical-shared-token-12345"
-        ))), null, conversion);
+        ), conversion);
         assertThatThrownBy(() -> identicalBinder.bindOrCreate("bridge", BridgeProperties.class))
             .hasRootCauseInstanceOf(IllegalArgumentException.class);
 
         assertThat(new BridgeProperties.Source("https://github.com/jaeseongs95/Opermand").url()).startsWith("https://");
         assertThat(new SecretValueConverter().convert("")).isNull();
         assertThat(new SecretValueConverter().convert(null)).isNull();
+    }
+
+    private static Binder binderFor(Map<String, Object> env, DefaultConversionService conversion) {
+        StandardEnvironment isolated = new StandardEnvironment() {
+            @Override
+            protected void customizePropertySources(MutablePropertySources propertySources) {
+                // Keep test binding isolated from host OS environment and JVM system properties.
+            }
+        };
+        isolated.getPropertySources().addFirst(new SystemEnvironmentPropertySource("test-systemEnvironment", env));
+        return new Binder(ConfigurationPropertySources.get(isolated), null, conversion);
     }
 
     @Test

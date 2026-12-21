@@ -1,7 +1,12 @@
 import hashlib,json,os,sys,types
 sys.stdout.reconfigure(encoding='utf-8')
 sys.stderr.reconfigure(encoding='utf-8')
-n=int(sys.argv[1])
+n=0
+v=None
+c=None
+try:
+ n=int(sys.argv[1])
+except Exception: sys.exit(125)
 if not 0<n<=24576: sys.exit(125)
 b=sys.stdin.buffer.read(n+1)
 if len(b)!=n or hashlib.sha256(b).hexdigest()!=sys.argv[2]: sys.exit(125)
@@ -10,6 +15,7 @@ try:
  h=int(b[:p])
  if not 0<h<=8192: raise ValueError()
  v=json.loads(b[p:p+h].decode('utf-8','strict'))
+ if type(v) is not dict or type(v['sourceBytes']) is not int or type(v['sourceSha256']) is not str or type(v['elevate']) is not bool or type(v['cwd']) is not str or type(v['argv']) is not list or not all(type(x) is str for x in v['argv']): raise ValueError()
  b=b[p+h:]
  if not 0<len(b)<=16384 or len(b)!=v['sourceBytes'] or hashlib.sha256(b).hexdigest()!=v['sourceSha256']: raise ValueError()
 except Exception: sys.exit(125)
@@ -33,5 +39,7 @@ except Exception:
  sys.exit(126)
 sys.argv=['<ssh-python-source-v1>',*v['argv']]
 m=types.ModuleType('__main__')
+m.__package__=None
+m.__spec__=None
 sys.modules['__main__']=m
 exec(c,m.__dict__)

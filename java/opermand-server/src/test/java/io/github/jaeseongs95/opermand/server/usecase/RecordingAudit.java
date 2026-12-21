@@ -13,7 +13,7 @@ import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 
 /**
- * The audit port of the use case tests: it remembers every line that "became durable" and fails, with the text of the 2.x tests, for the actions a test chose. The JSONL
+ * The audit port of the use case tests: it remembers every line that "became durable" and fails, with the text of the earlier version 2 tests, for the actions a test chose. The JSON Lines
  * file adapter has its own tests in opermand-store; what is tested here is what the use cases do with the answer of the port, which needs a port that can say "no".
  */
 final class RecordingAudit implements AuditLog {

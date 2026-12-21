@@ -18,9 +18,17 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.GZIPInputStream;
+import java.util.zip.GZIPOutputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import io.github.jaeseongs95.opermand.ssh.profile.TestFiles;
 
 /**
  * Pins the bytes of every fixed sentence the portal sends to a target (S3-TP-04, S3-TP-06). The sentences are data under {@code ssh/remote/}; what a target receives
@@ -36,18 +44,18 @@ class RemoteScriptsTest {
 
     /** The SHA-256 of the text of every file under ssh/remote/, by script. */
     private static final Map<RemoteScript, String> PINNED = Map.ofEntries(
-        Map.entry(RemoteScript.WINDOWS_STDIN_READER, "2f7ca5ca08654ea1a00b1845efe0e4a2e4536e7cdfd2428c891ed825e5e41a05"),
+        Map.entry(RemoteScript.WINDOWS_STDIN_READER, "183ed3d701a383e4d9c07d6ea4bebf6ce543bcbcf08d1ba82049101eb6f35238"),
         Map.entry(RemoteScript.WINDOWS_ERROR_REPORT, "430b42abb81efe833a5b321ced53ac434ffa56274a2c5193d0c9b500ec3ac1e3"),
         Map.entry(RemoteScript.WINDOWS_AUTOLOAD_OFF, "40a6def954cd3926e8e0275fa279697646377c1b6df73a6d421349c7fbbea16e"),
         Map.entry(RemoteScript.WINDOWS_IMPORT_MODULE, "ff283e519a9c93b30d1ab1e8945fda4cecb9fd4412eaf09f8f3f1346f7a5e17c"),
         Map.entry(RemoteScript.WINDOWS_WORKDIR, "007b0e30e2c08cbbfaaac189d5f0e8d02657e243e3664fe030479cf9c1e15874"),
         Map.entry(RemoteScript.WINDOWS_WRAPPED_COMMAND, "83032b4bd7d8318cb2c6cf12d53cc4e192c2d39f3a8800f9cb04ce72c7517960"),
         Map.entry(RemoteScript.WINDOWS_COMMAND_RECEIVER, "914c25ef468de3224afefd68fc329ba7ecb6c3b2aee9682d3e99d3c1705357bb"),
-        Map.entry(RemoteScript.WINDOWS_RECEIVER_STUB, "54d527ab8b7e12eff3d36cad5ee99e5684c5b6086088ab2b6f7c99d523c42d57"),
-        Map.entry(RemoteScript.WINDOWS_SOURCE_LAUNCHER, "5bd91b6a6a8159ff791158dbb56372e72b98f5ebd504e6413fa894732079a443"),
-        Map.entry(RemoteScript.WINDOWS_SOURCE_BOOTSTRAP, "cef82f30e4f20bb6f8d29f42e5ca15a0c99ccc78aec24b55638e3bac0ec5b1f5"),
-        Map.entry(RemoteScript.PYTHON_RECEIVER_POSIX, "02361b80c0ea0e67f2f45509dc621ae5cc1c2dff58c7de7e2fd1c346aaa67ad4"),
-        Map.entry(RemoteScript.PYTHON_RECEIVER_WINDOWS, "6ada027eea7943d7245b149b78449a2a6142ab3e2905fe2467e334f7ed8b0ce9"));
+        Map.entry(RemoteScript.WINDOWS_RECEIVER_STUB, "c33919f5a39f218304245ad99f7936306fb036df5b5a5e7f17b6c1d8b4ec6370"),
+        Map.entry(RemoteScript.WINDOWS_SOURCE_LAUNCHER, "ba2368bacb35c7c76e8fca00780e845d139039177758c7bfc4cf4c307ad7b496"),
+        Map.entry(RemoteScript.WINDOWS_SOURCE_BOOTSTRAP, "615c0889136ca00b4438723bc8696d1e4d74f757db32d3f810a644b419b49994"),
+        Map.entry(RemoteScript.PYTHON_RECEIVER_POSIX, "dc97660f46befb88310ab44e7e1714286b1979f772bf38edee29aca988a8793b"),
+        Map.entry(RemoteScript.PYTHON_RECEIVER_WINDOWS, "ce1a1e161062ca2aba976d2586737f334b407801ba858378bda9221b30e2aa33"));
 
     /** The marks each file holds; the Javadoc of {@link RemoteScript} lists the same names. */
     private static final Map<RemoteScript, Set<String>> MARKS = Map.ofEntries(
@@ -161,6 +169,74 @@ class RemoteScriptsTest {
             assertThat(new String(gunzip.readAllBytes(), StandardCharsets.UTF_8)).isEqualTo(text);
         }
         assertThat(packed.length()).as("repeated text packs smaller").isLessThan(text.length());
+    }
+
+    @Test
+    @DisplayName("stub and bootstrap disable BOM detection, dispose all streams in nested try/finally, and exit 125 on error")
+    void stubAndBootstrapEnforceStrictUtf8DisposalAndExit125() {
+        String stub = scripts.line(RemoteScript.WINDOWS_RECEIVER_STUB);
+        assertThat(stub)
+            .contains("[IO.StreamReader]::new($z,[Text.UTF8Encoding]::new(0,1),0)")
+            .contains("finally{$r.Dispose()}")
+            .contains("finally{$z.Dispose()}")
+            .contains("finally{$m.Dispose()}")
+            .contains("exit 125");
+
+        String bootstrap = scripts.line(RemoteScript.WINDOWS_SOURCE_BOOTSTRAP);
+        assertThat(bootstrap)
+            .contains("[IO.StreamReader]::new((Get-Variable g -ValueOnly),[Text.UTF8Encoding]::new([bool]0,[bool]1),[bool]0)")
+            .contains("finally{(Get-Variable r -ValueOnly).Dispose()}")
+            .contains("finally{(Get-Variable g -ValueOnly).Dispose()}")
+            .contains("finally{(Get-Variable m -ValueOnly).Dispose()}")
+            .contains("catch{[Console]::Error.WriteLine('Source launcher bootstrap failed');exit 125}");
+    }
+
+    @Test
+    @Tag("windows-only")
+    @DisplayName("PowerShell 5.1 rejects gzipped UTF-16LE BOM 0xFF 0xFE with exit 125 in stub and bootstrap and finishes stdin-reader on file EOF")
+    void windowsPowerShellTemplatesRejectFffeBomAndExitOnFileEof(@TempDir Path tempDir) throws IOException, InterruptedException {
+        String fffePacked = gzipBytesBase64(new byte[] {(byte) 0xFF, (byte) 0xFE});
+        String errReport = scripts.line(RemoteScript.WINDOWS_ERROR_REPORT);
+        String stub = scripts.fill(RemoteScript.WINDOWS_RECEIVER_STUB, Map.of("PACKED", fffePacked, "ERROR_REPORT", errReport));
+        String stubEncoded = Base64.getEncoder().encodeToString(stub.getBytes(StandardCharsets.UTF_16LE));
+        TestFiles.HelperProcessResult stubResult = TestFiles.runHelperProcess(
+            new ProcessBuilder("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", stubEncoded),
+            new byte[0],
+            15
+        );
+        assertThat(stubResult.finished()).as("stub output: %s", stubResult.output()).isTrue();
+        assertThat(stubResult.exitCode()).as("stub must reject 0xFF 0xFE BOM with exit 125; output: %s", stubResult.output()).isEqualTo(125);
+
+        String bootstrap = scripts.fill(RemoteScript.WINDOWS_SOURCE_BOOTSTRAP, Map.of("PACKED", fffePacked));
+        TestFiles.HelperProcessResult bootResult = TestFiles.runHelperProcess(
+            new ProcessBuilder("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", bootstrap),
+            new byte[0],
+            15
+        );
+        assertThat(bootResult.finished()).as("bootstrap output: %s", bootResult.output()).isTrue();
+        assertThat(bootResult.exitCode()).as("bootstrap must reject 0xFF 0xFE BOM with exit 125; output: %s", bootResult.output()).isEqualTo(125);
+
+        Path okFile = Files.writeString(tempDir.resolve("ok.bin"), "HELLO_EOF", StandardCharsets.US_ASCII);
+        String readerScript = scripts.line(RemoteScript.WINDOWS_STDIN_READER)
+            + "\n$b=[byte[]]::new(64);$t=0;while(($n=[SshApproval.Stdin]::Read($b,0,$b.Length)) -gt 0){$t+=$n};Write-Output ('READ='+$t)";
+        Path readerFile = Files.writeString(tempDir.resolve("reader.ps1"), readerScript, StandardCharsets.UTF_8);
+        TestFiles.HelperProcessResult eofResult = TestFiles.runHelperProcess(
+            new ProcessBuilder("cmd.exe", "/d", "/c",
+                "powershell.exe -NoLogo -NoProfile -NonInteractive -File \"" + readerFile.toAbsolutePath() + "\" < \"" + okFile.toAbsolutePath() + "\""),
+            new byte[0],
+            15
+        );
+        assertThat(eofResult.finished()).as("stdin reader must terminate cleanly on regular file EOF; output: %s", eofResult.output()).isTrue();
+        assertThat(eofResult.exitCode()).isZero();
+        assertThat(eofResult.output()).contains("READ=9");
+    }
+
+    private static String gzipBytesBase64(byte[] raw) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        try (GZIPOutputStream gzip = new GZIPOutputStream(out)) {
+            gzip.write(raw);
+        }
+        return Base64.getEncoder().encodeToString(out.toByteArray());
     }
 
     private static String sha256(String text) {

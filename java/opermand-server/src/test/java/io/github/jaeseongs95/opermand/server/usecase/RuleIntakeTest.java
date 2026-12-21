@@ -52,7 +52,7 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
- * The rule judgement at intake with the real journal: the first stored state is the judgement, a read-only
+ * The rule judgment at intake with the real journal: the first stored state is the judgment, a read-only
  * command runs by rule on the read profile only (and the deny list stops it there), a full queue stores nothing, and the owner's button works on a pending operation only.
  */
 @UseCaseTest
@@ -125,7 +125,7 @@ class RuleIntakeTest {
 
         assertThat(submitted.approvalMode()).isEqualTo(ApprovalMode.AUTOMATIC);
         assertThat(submitted.decision()).isEqualTo(new DecisionRecord.Decided(DecisionKind.EXECUTE, DecisionReason.COMMAND_SET, io.github.jaeseongs95.opermand.domain.operation.ReviewReason.NONE, revision));
-        assertThat(journal.events(submitted.id()).get(0)).as("the first event is the judgement, version 1").extracting(OperationEvent::version, OperationEvent::state)
+        assertThat(journal.events(submitted.id()).getFirst()).as("the first event is the judgement, version 1").extracting(OperationEvent::version, OperationEvent::state)
             .containsExactly(1L, OperationState.QUEUED);
         assertThat(submitted.state()).isIn(OperationState.QUEUED, OperationState.STARTING, OperationState.RUNNING, OperationState.COMPLETED);
         assertThat(journal.events(submitted.id()).stream().map(OperationEvent::state)).as("neither accepted nor pending came first").startsWith(OperationState.QUEUED);

@@ -93,7 +93,6 @@ class OpenSshSessionPoolTest {
 
     private final OpenSshTarget target = OpenSshTarget.fromSystemProperties();
     private ThreadPoolTaskScheduler scheduler;
-    private SimpleAsyncTaskExecutor taskExecutor;
     private SshSessionPool pool;
     private MinaRemoteExecutor executor;
 
@@ -129,7 +128,7 @@ class OpenSshSessionPoolTest {
         scheduler.setThreadNamePrefix("real-openssh-scheduler-");
         scheduler.setDaemon(true);
         scheduler.initialize();
-        taskExecutor = new SimpleAsyncTaskExecutor("real-openssh-");
+        SimpleAsyncTaskExecutor taskExecutor = new SimpleAsyncTaskExecutor("real-openssh-");
         taskExecutor.setDaemon(true);
         SessionConnector connector = new SessionConnector(resolver, new MinaClientFactory(settings, new SshAlgorithmPolicy()), hostKeys, settings);
         pool = new SshSessionPool(settings, connector, Clock.systemUTC(), taskExecutor, scheduler, SessionReapSettings.defaults());

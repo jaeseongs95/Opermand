@@ -74,8 +74,7 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /**
- *, {@code }, {@code }, {@code }:
- * end-to-end functional integration tests for the U6 Admin HTTP API over real embedded Tomcat.
+ * End-to-end functional integration tests for the U6 Admin HTTP API over real embedded Tomcat.
  */
 class AdminApiFunctionalTest {
 

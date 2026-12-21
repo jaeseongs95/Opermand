@@ -39,7 +39,7 @@ import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
  * contract of the real adapter in the one thing the use cases depend on: it calls the guard once, after "connecting" and before it "sends the request", and the request
  * counter rises only after the guard passed, so a test can say "no first byte was sent".
  *
- * <p>The behaviour is chosen by a marker in the command text: a command that contains the marker of a registered behaviour gets it; every other command exits with 0 and
+ * <p>The behavior is chosen by a marker in the command text: a command that contains the marker of a registered behavior gets it; every other command exits with 0 and
  * writes {@code ok} to standard output.
  */
 final class ScriptedExecutor implements RemoteExecutor {
@@ -66,7 +66,7 @@ final class ScriptedExecutor implements RemoteExecutor {
         return exits(0, "ok\n").run(request, sink, control);
     }
 
-    /** The behaviour of the commands that contain the marker. */
+    /** The behavior of the commands that contain the marker. */
     void when(String marker, Behavior behavior) {
         behaviors.put(marker, behavior);
     }
@@ -87,7 +87,7 @@ final class ScriptedExecutor implements RemoteExecutor {
         return List.copyOf(sent);
     }
 
-    /** The command guards, sends the request, writes the text to standard output in the frames given, and exits with the code. */
+    /** Runs the guard, sends the request, writes the text to standard output in the given frames, and exits with the code. */
     Behavior exits(int code, String... frames) {
         return (request, sink, control) -> {
             Instant start = Instant.now();
@@ -113,7 +113,7 @@ final class ScriptedExecutor implements RemoteExecutor {
         };
     }
 
-    /** The command guards and sends the request, and then runs until it is asked to stop; it ends as a cancelled execution does: reason cancel, the process gone. */
+    /** The command guards and sends the request, and then runs until it is asked to stop; it ends as a canceled execution does: reason cancel, the process gone. */
     Behavior blocksUntilCancelled(CountDownLatch started) {
         return (request, sink, control) -> {
             Instant start = Instant.now();

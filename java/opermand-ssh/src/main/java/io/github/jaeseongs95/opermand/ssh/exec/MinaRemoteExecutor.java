@@ -23,7 +23,7 @@ import org.springframework.scheduling.TaskScheduler;
  *
  * <p>The request is sent at most once: nothing here, in the pool or in the supervisor repeats an exec request, whatever failed.
  * The three ways a command can fail to run stay three values: no session ({@code SSH_CONNECT_FAILED}, stage {@code ssh_connect}), no channel
- * ({@code SSH_CHANNEL_OPEN_FAILED}), and a transport lost after the request ({@code TRANSPORT_LOST}, unknown); a full execution queue is the scheduler's, never an adapter result.
+ * ({@code SSH_CHANNEL_OPEN_FAILED}), and transport lost after the request ({@code TRANSPORT_LOST}, unknown); a full execution queue is the scheduler's, never an adapter result.
  */
 public final class MinaRemoteExecutor implements RemoteExecutor {
 

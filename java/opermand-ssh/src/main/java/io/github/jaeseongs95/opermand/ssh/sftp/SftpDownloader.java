@@ -67,13 +67,11 @@ public class SftpDownloader {
         SftpLocation location = new SftpLocation(request.path());
         PathInspection before = checker.inspect(client, location);
         return switch (before) {
-            case PathInspection.Lost lost -> {
-                // A time limit or a cancel that fires during the first look closes the channel, and the look then fails: the cause stays what stopped the transfer and the
-                // live session is kept, as in the look after the read and in failedReading. Only a loss that nobody caused is a lost connection.
-                yield watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> connectionLost(lease, lost.cause()));
-            }
+            // A time limit or a cancel that fires during the first look closes the channel, and the look then fails: the cause stays what stopped the transfer and the
+            // live session is kept, as in the look after the read and in failedReading. Only a loss that nobody caused is a lost connection.
+            case PathInspection.Lost lost -> watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> connectionLost(lease, lost.cause()));
             case PathInspection.Refused refused -> new DownloadResult.Refused(refused.code(), refused.diagnostic());
-            case PathInspection.Absent absent -> new DownloadResult.Refused(TransferErrorCode.FILE_NOT_FOUND, new FileDiagnostic.None());
+            case PathInspection.Absent _ -> new DownloadResult.Refused(TransferErrorCode.FILE_NOT_FOUND, new FileDiagnostic.None());
             case PathInspection.Present present -> read(client, lease, watch, request, sink, location, present.state());
         };
     }
@@ -140,13 +138,11 @@ public class SftpDownloader {
             case PathInspection.Present present -> present.state().equals(announced)
                 ? new DownloadResult.Fetched(digest.count(), digest.finishSha256())
                 : changed();
-            case PathInspection.Absent absent -> changed();
+            case PathInspection.Absent _ -> changed();
             case PathInspection.Refused refused -> new DownloadResult.Refused(refused.code(), refused.diagnostic());
-            case PathInspection.Lost lost -> {
-                // A time limit or a cancel that came after the last byte closes the channel, and the look at the file then fails: the cause stays what stopped the transfer
-                // (the same order as in failedReading), and only a loss that nobody caused is a lost connection.
-                yield watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> connectionLost(lease, lost.cause()));
-            }
+            // A time limit or a cancel that came after the last byte closes the channel, and the look at the file then fails: the cause stays what stopped the transfer
+            // (the same order as in failedReading), and only a loss that nobody caused is a lost connection.
+            case PathInspection.Lost lost -> watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> connectionLost(lease, lost.cause()));
         };
     }
 
@@ -182,7 +178,7 @@ public class SftpDownloader {
 
     private DownloadResult failedReading(SessionLease lease, TransferWatch watch, IOException cause) {
         return watch.fired().<DownloadResult>map(DownloadResult.Failed::new).orElseGet(() -> switch (classifier.verdict(cause, SftpFailureClassifier.Site.TARGET_FILE)) {
-            case SftpFailureClassifier.Verdict.Lost lost -> connectionLost(lease, cause);
+            case SftpFailureClassifier.Verdict.Lost _ -> connectionLost(lease, cause);
             case SftpFailureClassifier.Verdict.Refusal refusal -> new DownloadResult.Refused(refusal.code(), refusal.diagnostic());
         });
     }

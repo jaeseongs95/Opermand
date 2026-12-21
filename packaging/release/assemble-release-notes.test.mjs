@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import process from 'node:process';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
@@ -509,7 +511,7 @@ test('release.yml enforces CI-only atomic publishing, SHA pinning, main-ancestry
         assert.match(ref, /^[^@]+@[0-9a-f]{40}$/, `unpinned action reference: ${ref}`);
     }
 
-    // Every actions/checkout must explicitly disable persist-credentials
+    // Every actions/checkout call must explicitly disable persist-credentials
     const checkoutBlocks = workflow.split(/uses:\s*actions\/checkout@[0-9a-f]{40}/).slice(1);
     assert.ok(checkoutBlocks.length >= 2);
     for (const block of checkoutBlocks) {
