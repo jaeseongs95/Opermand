@@ -52,7 +52,7 @@ class MigrationDdlPortabilityTest {
                         if (script.file().startsWith("V22__")) {
                             assertThat(translated).contains("ALTER TABLE oauth_client ADD (first_authorized_at TIMESTAMP(6) NULL)");
                         }
-                        if (script.file().startsWith("V1__") || script.file().startsWith("V8__")) {
+                        if (hasScopeColumn(script)) {
                             assertThat(translated).contains("\"SCOPE\"");
                         }
                         if (script.file().startsWith("V4__")) {
@@ -81,7 +81,7 @@ class MigrationDdlPortabilityTest {
                         if (script.file().startsWith("V22__")) {
                             assertThat(translated).contains("ALTER TABLE oauth_client ADD first_authorized_at DATETIME2(6) NULL");
                         }
-                        if (script.file().startsWith("V1__") || script.file().startsWith("V8__")) {
+                        if (hasScopeColumn(script)) {
                             assertThat(translated).contains("[scope]");
                         }
                         if (script.file().startsWith("V4__")) {
@@ -97,7 +97,7 @@ class MigrationDdlPortabilityTest {
                         if (script.file().startsWith("V22__")) {
                             assertThat(translated).contains("ALTER TABLE oauth_client ADD COLUMN first_authorized_at DATETIME(6) NULL");
                         }
-                        if (script.file().startsWith("V1__") || script.file().startsWith("V8__")) {
+                        if (hasScopeColumn(script)) {
                             assertThat(translated).contains("`scope`");
                         }
                         if (script.file().startsWith("V4__")) {
@@ -105,7 +105,7 @@ class MigrationDdlPortabilityTest {
                         }
                     }
                     case POSTGRESQL -> {
-                        if (script.file().startsWith("V1__") || script.file().startsWith("V8__")) {
+                        if (hasScopeColumn(script)) {
                             assertThat(translated).contains("\"scope\"");
                         }
                         if (script.file().startsWith("V4__")) {
@@ -113,7 +113,7 @@ class MigrationDdlPortabilityTest {
                         }
                     }
                     case DB2 -> {
-                        if (script.file().startsWith("V1__") || script.file().startsWith("V8__")) {
+                        if (hasScopeColumn(script)) {
                             assertThat(translated).contains("\"SCOPE\"");
                         }
                         if (script.file().startsWith("V1__")) {
@@ -125,7 +125,7 @@ class MigrationDdlPortabilityTest {
                         }
                     }
                     case H2 -> {
-                        if (script.file().startsWith("V1__") || script.file().startsWith("V8__")) {
+                        if (hasScopeColumn(script)) {
                             assertThat(translated).contains("\"SCOPE\"");
                         }
                         if (script.file().startsWith("V4__")) {
@@ -165,6 +165,10 @@ class MigrationDdlPortabilityTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM storage_budget WHERE scope = 'ARTIFACT'", Long.class)).isEqualTo(1L);
         assertThat(jdbc.queryForList("SELECT position FROM command_policy_name ORDER BY position", Integer.class)).isEmpty();
         assertThat(jdbc.queryForList("SELECT scope FROM operation_slot", String.class)).isEmpty();
+    }
+
+    private static boolean hasScopeColumn(MigrationScript script) {
+        return script.file().startsWith("V1__") || script.file().startsWith("V8__");
     }
 
     private static String translateScript(Database db, String script) {

@@ -62,8 +62,8 @@ class DeviceTokenServiceTest {
         assertThat(svc.looksLikeDeviceToken("admin-secret")).isFalse();
 
         assertThat(auditEvents).hasSize(1);
-        assertThat(auditEvents.get(0).action()).isEqualTo(AuditAction.DEVICE_TOKEN_ISSUED);
-        assertThat(auditEvents.get(0).subject().subjectId()).isEqualTo(issued.id().value());
+        assertThat(auditEvents.getFirst().action()).isEqualTo(AuditAction.DEVICE_TOKEN_ISSUED);
+        assertThat(auditEvents.getFirst().subject().subjectId()).isEqualTo(issued.id().value());
 
         assertThat(svc.verify(issued.token())).isEqualTo(new DeviceTokenVerification.Valid(issued.id(), "my-desktop"));
 
@@ -77,8 +77,8 @@ class DeviceTokenServiceTest {
         // Listing returns no secret or digest
         List<DeviceTokenSummary> listed = svc.list();
         assertThat(listed).hasSize(1);
-        assertThat(listed.get(0).id()).isEqualTo(issued.id());
-        assertThat(listed.get(0).isRevoked()).isFalse();
+        assertThat(listed.getFirst().id()).isEqualTo(issued.id());
+        assertThat(listed.getFirst().isRevoked()).isFalse();
     }
 
     @Test

@@ -32,12 +32,8 @@ class MigrateSettingsFailureTest {
 
     private final MigrationKit kit = new MigrationKit();
 
-    private static String id(int number) {
-        return String.format("%048x", number);
-    }
-
-    private String[] args(Path source, Path target, Path env, Path out, boolean dryRun, String... more) {
-        List<String> args = new ArrayList<>(List.of(kit.args(source, target, dryRun)));
+    private String[] args(Path source, Path target, Path env, Path out, String... more) {
+        List<String> args = new ArrayList<>(List.of(kit.args(source, target, false)));
         args.add("--env-file=" + env);
         args.add("--env-out=" + out);
         args.addAll(List.of(more));
@@ -57,7 +53,7 @@ class MigrateSettingsFailureTest {
         Path out = root.resolve("out.env");
         Map<String, String> before = kit.fingerprint(root);
 
-        Run run = kit.run(args(legacy.folder(), target, env, out, false));
+        Run run = kit.run(args(legacy.folder(), target, env, out));
 
         assertThat(run.exitCode()).as(run.output()).isEqualTo(2);
         assertThat(run.output()).contains("CONFLICT SETTINGS_ENTRY").contains("line 2: NOT_A_SETTING is not a setting of 2.x, which refused it too")
@@ -70,12 +66,12 @@ class MigrateSettingsFailureTest {
     void aHistoryConflictWritesNoSettingsFileEither(@TempDir Path root) {
         Path profile = LegacyEnvFixture.profileFile(root.resolve("etc").resolve("config.toml"));
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), LegacyEnvFixture.installerLines(profile));
-        String sharedKey = "shared-key-" + id(7);
+        String sharedKey = "shared-key-" + String.format("%048x", 7);
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1).key(sharedKey))).commandJournal(List.of(done(2).key(sharedKey)));
         Path target = root.resolve("v3");
         Path out = root.resolve("out.env");
 
-        Run run = kit.run(args(legacy.folder(), target, env, out, false));
+        Run run = kit.run(args(legacy.folder(), target, env, out));
 
         assertThat(run.exitCode()).as(run.output()).isEqualTo(2);
         assertThat(run.output()).contains("CONFLICT REQUEST_KEY_SHARED").contains("settings file: not written, this run found a problem");
@@ -95,14 +91,14 @@ class MigrateSettingsFailureTest {
         Path target = root.resolve("v3");
         Path out = root.resolve("out.env");
 
-        Run refused = kit.run(args(legacy.folder(), target, env, out, false, "--unknown-budget=3"));
+        Run refused = kit.run(args(legacy.folder(), target, env, out, "--unknown-budget=3"));
 
         assertThat(refused.exitCode()).as(refused.output()).isEqualTo(2);
         assertThat(refused.output()).contains("CONFLICT UNKNOWN_BUDGET").contains("settings file: not written");
         assertThat(out).doesNotExist();
         assertThat(target).doesNotExist();
 
-        Run allowed = kit.run(args(legacy.folder(), target, env, out, false, "--unknown-budget=4"));
+        Run allowed = kit.run(args(legacy.folder(), target, env, out, "--unknown-budget=4"));
 
         assertThat(allowed.exitCode()).as(allowed.output()).isZero();
         assertThat(out).isRegularFile();
@@ -114,8 +110,8 @@ class MigrateSettingsFailureTest {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy"));
         Map<String, String> before = kit.fingerprint(root);
 
-        Run same = kit.run(args(legacy.folder(), root.resolve("v3"), env, env, false));
-        Run spelledDifferently = kit.run(args(legacy.folder(), root.resolve("v3"), env, root.resolve("etc").resolve("..").resolve("etc").resolve("bridge.env"), false));
+        Run same = kit.run(args(legacy.folder(), root.resolve("v3"), env, env));
+        Run spelledDifferently = kit.run(args(legacy.folder(), root.resolve("v3"), env, root.resolve("etc").resolve("..").resolve("etc").resolve("bridge.env")));
         Run alone = kit.run(kit.args(legacy.folder(), root.resolve("v3"), false, "--env-file=" + env));
 
         assertThat(same.exitCode()).as(same.output()).isEqualTo(1);
@@ -133,11 +129,11 @@ class MigrateSettingsFailureTest {
         Path missing = root.resolve("etc").resolve("missing.env");
         Path big = LegacyEnvFixture.writeText(root.resolve("etc").resolve("big.env"), "BRIDGE_DISPLAY_NAME=" + "x".repeat(65536) + "\n");
         Path latin = root.resolve("etc").resolve("latin.env");
-        Files.write(latin, "BRIDGE_DISPLAY_NAME=café\n".getBytes(StandardCharsets.ISO_8859_1));
+        Files.writeString(latin, "BRIDGE_DISPLAY_NAME=café\n", StandardCharsets.ISO_8859_1);
 
-        Run absent = kit.run(args(legacy.folder(), root.resolve("v3"), missing, root.resolve("out-1.env"), false));
-        Run oversized = kit.run(args(legacy.folder(), root.resolve("v3"), big, root.resolve("out-2.env"), false));
-        Run notUtf8 = kit.run(args(legacy.folder(), root.resolve("v3"), latin, root.resolve("out-3.env"), false));
+        Run absent = kit.run(args(legacy.folder(), root.resolve("v3"), missing, root.resolve("out-1.env")));
+        Run oversized = kit.run(args(legacy.folder(), root.resolve("v3"), big, root.resolve("out-2.env")));
+        Run notUtf8 = kit.run(args(legacy.folder(), root.resolve("v3"), latin, root.resolve("out-3.env")));
 
         assertThat(absent.exitCode()).as(absent.output()).isEqualTo(2);
         assertThat(absent.output()).contains("CONFLICT SETTINGS_FILE").contains("is not a regular file (or it does not exist)");
@@ -159,7 +155,7 @@ class MigrateSettingsFailureTest {
         Path out = folder.resolve("bridge.env");
         Files.createDirectories(out.resolve("in-the-way"));
 
-        Run failed = kit.run(args(legacy.folder(), target, env, out, false));
+        Run failed = kit.run(args(legacy.folder(), target, env, out));
 
         assertThat(failed.exitCode()).as(failed.output()).isEqualTo(1);
         assertThat(failed.output()).contains("ERROR the settings file could not be written").contains("the history part of this run is done, run the command again").doesNotContain(SECRET_ONE);
@@ -172,7 +168,7 @@ class MigrateSettingsFailureTest {
 
         Files.delete(out.resolve("in-the-way"));
         Files.delete(out);
-        Run repaired = kit.run(args(legacy.folder(), target, env, out, false));
+        Run repaired = kit.run(args(legacy.folder(), target, env, out));
 
         assertThat(repaired.exitCode()).as(repaired.output()).isZero();
         assertThat(repaired.output()).contains("already moved 2").contains("moved now: 0").contains("settings file: written, owner only");

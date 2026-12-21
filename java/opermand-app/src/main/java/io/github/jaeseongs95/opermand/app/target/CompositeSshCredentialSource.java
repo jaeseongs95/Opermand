@@ -56,27 +56,29 @@ public final class CompositeSshCredentialSource implements SshCredentialSource {
             return fallback.resolve(alias, profile);
         }
         return switch (secretStore.resolve(record.passwordSecretId(), alias, TargetSecretKind.PASSWORD)) {
-            case TargetSecretStore.SecretResolution.Found found ->
-                new CredentialLookup.Resolved(new SshCredential.Password(found.value()));
-            case TargetSecretStore.SecretResolution.Missing ignored ->
+            case TargetSecretStore.SecretResolution.Found(SecretValue value) ->
+                new CredentialLookup.Resolved(new SshCredential.Password(value));
+            case TargetSecretStore.SecretResolution.Missing _ ->
                 missing(CredentialPart.PASSWORD, "stored password for profile " + alias.value());
         };
     }
 
     private CredentialLookup resolveKey(ProfileAlias alias, ConnectionProfile profile, ManagedProfileRecord record) {
-        Setting<SecretValue> passphrase = Setting.unset();
-        if (record.hasStoredPassphrase()) {
-            TargetSecretStore.SecretResolution phraseRes = secretStore.resolve(
-                record.passphraseSecretId(),
-                alias,
-                TargetSecretKind.PASSPHRASE
-            );
-            if (!(phraseRes instanceof TargetSecretStore.SecretResolution.Found foundPhrase)) {
-                return missing(CredentialPart.PASSPHRASE, "stored passphrase for profile " + alias.value());
-            }
-            passphrase = Setting.given(foundPhrase.value());
+        Setting<SecretValue> passphrase = resolveStoredPassphrase(alias, record);
+        if (passphrase == null) {
+            return missing(CredentialPart.PASSPHRASE, "stored passphrase for profile " + alias.value());
         }
         return resolveKeyWithPassphrase(alias, profile, record, passphrase);
+    }
+
+    private Setting<SecretValue> resolveStoredPassphrase(ProfileAlias alias, ManagedProfileRecord record) {
+        if (!record.hasStoredPassphrase()) {
+            return Setting.unset();
+        }
+        return switch (secretStore.resolve(record.passphraseSecretId(), alias, TargetSecretKind.PASSPHRASE)) {
+            case TargetSecretStore.SecretResolution.Found(SecretValue value) -> Setting.given(value);
+            case TargetSecretStore.SecretResolution.Missing _ -> null;
+        };
     }
 
     private CredentialLookup resolveKeyWithPassphrase(
@@ -87,18 +89,19 @@ public final class CompositeSshCredentialSource implements SshCredentialSource {
     ) {
         if (record.hasStoredKey()) {
             return switch (secretStore.resolve(record.keySecretId(), alias, TargetSecretKind.PRIVATE_KEY)) {
-                case TargetSecretStore.SecretResolution.Found foundKey ->
-                    new CredentialLookup.Resolved(new SshCredential.PrivateKey(foundKey.value(), passphrase, Setting.unset()));
-                case TargetSecretStore.SecretResolution.Missing ignored ->
+                case TargetSecretStore.SecretResolution.Found(SecretValue value) ->
+                    new CredentialLookup.Resolved(new SshCredential.PrivateKey(value, passphrase, Setting.unset()));
+                case TargetSecretStore.SecretResolution.Missing _ ->
                     missing(CredentialPart.PRIVATE_KEY, "stored private key for profile " + alias.value());
             };
         }
         CredentialLookup delegated = fallback.resolve(alias, profile);
         if (passphrase instanceof Setting.Given<SecretValue>
-            && delegated instanceof CredentialLookup.Resolved resolved
-            && resolved.credential() instanceof SshCredential.PrivateKey pk
-            && !pk.passphrase().isGiven()) {
-            return new CredentialLookup.Resolved(new SshCredential.PrivateKey(pk.pem(), passphrase, pk.certificate()));
+            && delegated instanceof CredentialLookup.Resolved(
+                SshCredential.PrivateKey(SecretValue pem, Setting<SecretValue> existingPassphrase, Setting<String> certificate)
+            )
+            && !existingPassphrase.isGiven()) {
+            return new CredentialLookup.Resolved(new SshCredential.PrivateKey(pem, passphrase, certificate));
         }
         return delegated;
     }
@@ -107,17 +110,9 @@ public final class CompositeSshCredentialSource implements SshCredentialSource {
         SshCredential.PrivateKey resolvedKey = null;
         CredentialLookup delegatedKeyLookup = null;
         if (record.hasStoredKey() || record.hasStoredPassphrase()) {
-            Setting<SecretValue> passphrase = Setting.unset();
-            if (record.hasStoredPassphrase()) {
-                TargetSecretStore.SecretResolution phraseRes = secretStore.resolve(
-                    record.passphraseSecretId(),
-                    alias,
-                    TargetSecretKind.PASSPHRASE
-                );
-                if (!(phraseRes instanceof TargetSecretStore.SecretResolution.Found foundPhrase)) {
-                    return missing(CredentialPart.PASSPHRASE, "stored passphrase for profile " + alias.value());
-                }
-                passphrase = Setting.given(foundPhrase.value());
+            Setting<SecretValue> passphrase = resolveStoredPassphrase(alias, record);
+            if (passphrase == null) {
+                return missing(CredentialPart.PASSPHRASE, "stored passphrase for profile " + alias.value());
             }
             ConnectionProfile keyProfile = new ConnectionProfile(
                 profile.host(),
@@ -133,13 +128,11 @@ public final class CompositeSshCredentialSource implements SshCredentialSource {
             );
             CredentialLookup keyLookup = resolveKeyWithPassphrase(alias, keyProfile, record, passphrase);
             if (record.hasStoredKey()) {
-                if (!(keyLookup instanceof CredentialLookup.Resolved res)
-                    || !(res.credential() instanceof SshCredential.PrivateKey pk)) {
+                if (!(keyLookup instanceof CredentialLookup.Resolved(SshCredential.PrivateKey pk))) {
                     return keyLookup;
                 }
                 resolvedKey = pk;
-            } else if (keyLookup instanceof CredentialLookup.Resolved res
-                && res.credential() instanceof SshCredential.PrivateKey pk) {
+            } else if (keyLookup instanceof CredentialLookup.Resolved(SshCredential.PrivateKey pk)) {
                 resolvedKey = pk;
             } else {
                 delegatedKeyLookup = keyLookup;
@@ -148,8 +141,7 @@ public final class CompositeSshCredentialSource implements SshCredentialSource {
         SshCredential.Password resolvedPassword = null;
         if (record.hasStoredPassword()) {
             CredentialLookup pwLookup = resolvePassword(alias, profile, record);
-            if (!(pwLookup instanceof CredentialLookup.Resolved res)
-                || !(res.credential() instanceof SshCredential.Password pw)) {
+            if (!(pwLookup instanceof CredentialLookup.Resolved(SshCredential.Password pw))) {
                 return pwLookup;
             }
             resolvedPassword = pw;

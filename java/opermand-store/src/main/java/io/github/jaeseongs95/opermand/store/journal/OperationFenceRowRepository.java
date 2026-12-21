@@ -13,5 +13,5 @@ interface OperationFenceRowRepository extends CrudRepository<OperationFenceRow, 
 
     @Modifying
     @Query("DELETE FROM operation_fence WHERE operation_id = :operationId")
-    int deleteByOperation(@Param("operationId") String operationId);
+    void deleteByOperation(@Param("operationId") String operationId);
 }

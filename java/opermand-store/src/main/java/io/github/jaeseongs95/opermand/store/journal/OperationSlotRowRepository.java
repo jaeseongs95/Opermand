@@ -14,5 +14,5 @@ interface OperationSlotRowRepository extends CrudRepository<OperationSlotRow, St
 
     @Modifying
     @Query("DELETE FROM operation_slot WHERE operation_id = :operationId")
-    int deleteByOperation(@Param("operationId") String operationId);
+    void deleteByOperation(@Param("operationId") String operationId);
 }

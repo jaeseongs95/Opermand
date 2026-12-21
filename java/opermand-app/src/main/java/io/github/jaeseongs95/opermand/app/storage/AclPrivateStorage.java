@@ -16,7 +16,6 @@ import java.nio.file.attribute.AclEntryPermission;
 import java.nio.file.attribute.AclEntryType;
 import java.nio.file.attribute.AclFileAttributeView;
 import java.nio.file.attribute.UserPrincipal;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.EnumSet;
@@ -25,6 +24,8 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
+
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 
 /**
@@ -69,10 +70,7 @@ public final class AclPrivateStorage implements PrivateStorage {
 
     @Override
     public void createFolder(Path folder) throws IOException {
-        Deque<Path> missing = new ArrayDeque<>();
-        for (Path path = folder.toAbsolutePath(); path != null && !Files.exists(path, LinkOption.NOFOLLOW_LINKS); path = path.getParent()) {
-            missing.push(path);
-        }
+        Deque<Path> missing = PrivateStorages.missingDirectories(folder);
         List<Path> created = new ArrayList<>();
         for (Path path : missing) {
             try {
@@ -150,7 +148,9 @@ public final class AclPrivateStorage implements PrivateStorage {
                 if (!entry.principal().equals(owner)) {
                     throw new UnsafeStorageException(target.toString(), label + " grants access beyond its owner");
                 }
-                hasOwnerAllow = true;
+                if (!entry.flags().contains(AclEntryFlag.INHERIT_ONLY) && !entry.permissions().isEmpty()) {
+                    hasOwnerAllow = true;
+                }
             }
         }
         if (!hasOwnerAllow) {
@@ -175,16 +175,20 @@ public final class AclPrivateStorage implements PrivateStorage {
 
     /**
      * Compares an ACL owner principal against the current process user using case-insensitive exact matching.
+     * Blank values and strings containing control, format, or invalid Unicode characters are rejected before comparison.
      * Domain or machine prefixes are never stripped, so principals from different domains with the same account
      * name cannot match one another or an unqualified name.
      */
     static boolean principalMatchesProcessUser(String aclOwner, String procUser) {
-        if (aclOwner == null || procUser == null) {
+        if (aclOwner == null || procUser == null
+            || aclOwner.isBlank() || procUser.isBlank()
+            || Utf8Text.hasInvalidOrHiddenCharacters(aclOwner)
+            || Utf8Text.hasInvalidOrHiddenCharacters(procUser)) {
             return false;
         }
-        String a = aclOwner.trim().toLowerCase(Locale.ROOT);
-        String b = procUser.trim().toLowerCase(Locale.ROOT);
-        return !a.isEmpty() && a.equals(b);
+        String a = aclOwner.toLowerCase(Locale.ROOT);
+        String b = procUser.toLowerCase(Locale.ROOT);
+        return a.equals(b);
     }
 
     private UnsafeStorageException refusal(Path path, Exception cause, List<Path> left) {

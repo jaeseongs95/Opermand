@@ -142,8 +142,7 @@ public final class LiveTargetRegistry implements TargetSource, ConfiguredTargets
         List<ConnectionProfile> jumps = new ArrayList<>();
         Set<ProfileAlias> visited = new HashSet<>();
         Setting<ProfileAlias> next = leaf.via();
-        while (next instanceof Setting.Given<ProfileAlias> given) {
-            ProfileAlias alias = given.value();
+        while (next instanceof Setting.Given<ProfileAlias>(ProfileAlias alias)) {
             if (!visited.add(alias)) {
                 throw new IllegalStateException("Cyclic SSH jump chain detected at profile '" + alias.value() + "'");
             }

@@ -262,23 +262,7 @@ class OperationsCallerScopeTest {
         TargetSource targetSource = new ResolvedTargets(List.of(resolved))::lookup;
         CurrentTargets currentTargets = new CurrentTargets(targetSource);
         TargetPlatformRegistry platforms = new TargetPlatformRegistry(List.of(platform(TargetOs.LINUX), platform(TargetOs.WINDOWS)));
-        CommandPolicyStore policyStore = new CommandPolicyStore() {
-            @Override
-            public PolicySnapshot current() {
-                return new PolicySnapshot(0L, CommandPolicyDocument.empty());
-            }
-
-            @Override
-            public TargetPolicy targetPolicy(TargetId targetId) {
-                return TargetPolicy.none();
-            }
-
-            @Override
-            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
-                return new PolicySnapshot(expectedRevision + 1, next);
-            }
-        };
-        ApprovalJudge judge = new ApprovalJudge(policyStore, platforms, new RuleApprovalPolicy());
+        ApprovalJudge judge = judge(platforms);
         InMemoryJournal journal = new InMemoryJournal();
         OperationQueueView queueView = new OperationQueueView() {
             @Override
@@ -380,5 +364,25 @@ class OperationsCallerScopeTest {
                 .as(blocked)
                 .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.READ_COMMAND_REQUIRES_APPROVAL));
         }
+    }
+
+    private static ApprovalJudge judge(TargetPlatformRegistry platforms) {
+        CommandPolicyStore policyStore = new CommandPolicyStore() {
+            @Override
+            public PolicySnapshot current() {
+                return new PolicySnapshot(0L, CommandPolicyDocument.empty());
+            }
+
+            @Override
+            public TargetPolicy targetPolicy(TargetId targetId) {
+                return TargetPolicy.none();
+            }
+
+            @Override
+            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
+                return new PolicySnapshot(expectedRevision + 1, next);
+            }
+        };
+        return new ApprovalJudge(policyStore, platforms, new RuleApprovalPolicy());
     }
 }

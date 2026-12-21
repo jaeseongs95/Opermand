@@ -86,7 +86,7 @@ final class LegacyFixture {
     LegacyFixture commandJournal(List<LegacyJob> jobs) {
         try (Connection connection = open("command-automation.sqlite")) {
             execute(connection, COMMAND_JOURNAL_DDL);
-            insertRequests(connection, jobs, true);
+            insertRequests(connection, jobs);
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
@@ -97,7 +97,7 @@ final class LegacyFixture {
     LegacyFixture agentCliJournal(List<LegacyJob> jobs) {
         try (Connection connection = open("agent-cli.sqlite")) {
             execute(connection, AGENT_CLI_DDL);
-            insertRequests(connection, jobs, true);
+            insertRequests(connection, jobs);
         } catch (SQLException e) {
             throw new IllegalStateException(e);
         }
@@ -119,9 +119,9 @@ final class LegacyFixture {
         }
         try {
             Files.createDirectories(folder.resolve("command-outputs"));
-            Files.write(folder.resolve("command-outputs").resolve("a".repeat(48) + ".out"), "output".getBytes(StandardCharsets.UTF_8));
+            Files.writeString(folder.resolve("command-outputs").resolve("a".repeat(48) + ".out"), "output", StandardCharsets.UTF_8);
             Files.write(folder.resolve("b".repeat(48) + ".part"), new byte[] {1, 2, 3});
-            Files.write(folder.resolve("surprise.txt"), "unknown".getBytes(StandardCharsets.UTF_8));
+            Files.writeString(folder.resolve("surprise.txt"), "unknown", StandardCharsets.UTF_8);
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
@@ -145,11 +145,11 @@ final class LegacyFixture {
         return this;
     }
 
-    private void insertRequests(Connection connection, List<LegacyJob> jobs, boolean withKey) throws SQLException {
+    private void insertRequests(Connection connection, List<LegacyJob> jobs) throws SQLException {
         for (LegacyJob job : jobs) {
             try (PreparedStatement insert = connection.prepareStatement("INSERT INTO requests (id, request_key, digest, body) VALUES (?,?,?,?)")) {
                 insert.setString(1, job.id());
-                insert.setString(2, withKey ? job.explicitKey() : null);
+                insert.setString(2, job.explicitKey());
                 insert.setString(3, "d".repeat(64));
                 insert.setString(4, job.journalBody());
                 insert.executeUpdate();

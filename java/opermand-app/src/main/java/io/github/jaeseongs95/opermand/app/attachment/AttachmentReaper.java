@@ -72,8 +72,8 @@ public class AttachmentReaper {
 
     /** One orphan-quarantine pass. Respects {@link ReapGate}, keeps all DB I/O short and read-only, and performs file I/O outside any transaction. */
     public ReapReport reap() {
-        if (gate.permission() instanceof ReapPermission.Suspended suspended) {
-            return new ReapReport.Suspended(suspended.reason());
+        if (gate.permission() instanceof ReapPermission.Suspended(ReapPermission.SuspendReason reason)) {
+            return new ReapReport.Suspended(reason);
         }
         Instant cutoff = clock.instant().minus(gracePeriod);
         Set<AttachmentId> candidates = attachments.storedFilesOlderThan(cutoff);

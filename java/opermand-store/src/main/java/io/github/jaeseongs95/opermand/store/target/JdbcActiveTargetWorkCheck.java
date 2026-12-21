@@ -37,6 +37,6 @@ public class JdbcActiveTargetWorkCheck implements ActiveTargetWorkCheck {
             .query(Long.class)
             .single();
         long openLeases = desktopLeases.countOpenForTarget(targetId);
-        return new TargetBusyStatus(activeOps != null ? activeOps : 0L, openLeases);
+        return new TargetBusyStatus(activeOps, openLeases);
     }
 }

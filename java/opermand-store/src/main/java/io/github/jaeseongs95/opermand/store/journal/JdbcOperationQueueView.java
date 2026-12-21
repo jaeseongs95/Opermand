@@ -46,7 +46,7 @@ public class JdbcOperationQueueView implements OperationQueueView {
     private final Digester digester;
     private final JdbcClient jdbc;
 
-    public JdbcOperationQueueView(
+    JdbcOperationQueueView(
         OperationRowRepository operations,
         OperationStorage storage,
         Digester digester,
@@ -95,8 +95,8 @@ public class JdbcOperationQueueView implements OperationQueueView {
             }
             Set<String> conflictHashes = new LinkedHashSet<>();
             for (QueuedOperation entry : queued) {
-                if (entry.conflictKey() instanceof ConflictKey.Of key) {
-                    conflictHashes.add(digester.digestUtf8(key.value()).hex());
+                if (entry.conflictKey() instanceof ConflictKey.Of(String value)) {
+                    conflictHashes.add(digester.digestUtf8(value).hex());
                 }
             }
             if (!conflictHashes.isEmpty()) {
@@ -113,10 +113,10 @@ public class JdbcOperationQueueView implements OperationQueueView {
                         });
                 }
                 for (QueuedOperation entry : queued) {
-                    if (entry.conflictKey() instanceof ConflictKey.Of key) {
-                        String hash = digester.digestUtf8(key.value()).hex();
+                    if (entry.conflictKey() instanceof ConflictKey.Of(String value)) {
+                        String hash = digester.digestUtf8(value).hex();
                         if (heldFences.contains(new HeldFence(entry.targetId().value(), entry.targetRevision().hex(), hash))) {
-                            fenced.add(new FenceKey(entry.targetId(), entry.targetRevision(), key.value()));
+                            fenced.add(new FenceKey(entry.targetId(), entry.targetRevision(), value));
                         }
                     }
                 }
@@ -165,7 +165,7 @@ public class JdbcOperationQueueView implements OperationQueueView {
         Collection<OperationState> wanted = Set.copyOf(states);
         Pageable page = PageRequest.ofSize(limit);
         List<OperationRow> rows = switch (filter) {
-            case TargetFilter.AnyTarget any -> operations.findByStateInOrderByCreatedAtAscIdAsc(wanted, page);
+            case TargetFilter.AnyTarget _ -> operations.findByStateInOrderByCreatedAtAscIdAsc(wanted, page);
             case TargetFilter.OnlyTarget only -> operations.findByTargetIdAndStateInOrderByCreatedAtAscIdAsc(only.targetId().value(), wanted, page);
         };
         List<OperationStorage.LoadedOperation> raw = storage.fetchRawBatch(rows);

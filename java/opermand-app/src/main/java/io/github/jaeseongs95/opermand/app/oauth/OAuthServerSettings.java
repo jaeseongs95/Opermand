@@ -31,13 +31,16 @@ public final class OAuthServerSettings {
         }
 
         private static String cleanAddress(String raw, String field) {
-            if (raw == null) {
+            if (raw == null || raw.isEmpty()) {
                 return "";
             }
             if (Utf8Text.hasInvalidOrHiddenCharacters(raw)) {
                 throw new IllegalArgumentException(field + " must not contain control, format, or invalid Unicode characters");
             }
-            return raw.trim();
+            if (new Utf8Text(raw).hasOuterWhitespace()) {
+                throw new IllegalArgumentException(field + " must not have leading or trailing whitespace");
+            }
+            return raw;
         }
 
         public OAuthOperatingMode mode() {

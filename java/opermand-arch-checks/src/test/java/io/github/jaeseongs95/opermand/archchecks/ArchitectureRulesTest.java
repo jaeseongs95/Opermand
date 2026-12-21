@@ -33,6 +33,7 @@ class ArchitectureRulesTest {
 
     // One import for the whole class (PER_CLASS lifecycle): instance fields, not static state.
     private JavaClasses product;
+    private JavaClasses nonMainProduct;
     private Path root;
     private List<String> modules;
 
@@ -43,6 +44,13 @@ class ArchitectureRulesTest {
         modules = List.of(System.getProperty("portal.arch.modules").split(","));
         Path[] classDirectories = Arrays.stream(System.getProperty("portal.arch.classes").split(",")).map(Path::of).filter(Files::isDirectory).toArray(Path[]::new);
         product = new ClassFileImporter().importPaths(classDirectories);
+        String nonMainProp = System.getProperty("portal.arch.nonMainClasses", "");
+        Path[] nonMainDirectories = nonMainProp.isEmpty()
+            ? new Path[0]
+            : Arrays.stream(nonMainProp.split(",")).map(Path::of).filter(Files::isDirectory).toArray(Path[]::new);
+        nonMainProduct = nonMainDirectories.length == 0
+            ? new ClassFileImporter().importClasses()
+            : new ClassFileImporter().importPaths(nonMainDirectories);
     }
 
     @Test
@@ -53,9 +61,9 @@ class ArchitectureRulesTest {
     }
 
     /**
-     * S2-AR-01: the classes of the three modules stage 2 added are in the scope of A-UTIL, A-DOMAIN and A-OPTIONAL-SLOT and break none of them. {@link #check} lets a
-     * rule pass over no class at all, so this test first proves that each module's package holds classes (the compiled directories of opermand-domain, opermand-app and
-     * opermand-store were imported, and a class of each stage 2 package is among them) and then runs the three rules on those classes alone, with no empty pass.
+     * S2-AR-01: the classes of the three modules stage 2 added are in the scope of A-UTIL, A-DOMAIN and A-OPTIONAL-SLOT and break none of them.
+     * {@link #check} lets a rule pass over no class at all.
+     * This test first proves that each module's package holds imported classes, then runs the three rules on those classes alone with no empty pass.
      */
     @Test
     @DisplayName("S2-AR-01: the classes of opermand-domain, opermand-app and opermand-store are in the scope of A-UTIL, A-DOMAIN and A-OPTIONAL-SLOT, and the three rules find no violation in them")
@@ -213,6 +221,7 @@ class ArchitectureRulesTest {
     @Test
     void a_os_noOperatingSystemJudgement() {
         check(PortalRules.os());
+        checkNonMain(PortalRules.os(PortalRules.NON_MAIN_OS_ALLOWED));
         assertThat(sourceViolations(RuleIds.OS)).isEmpty();
         assertThat(buildFileViolations(RuleIds.OS)).isEmpty();
     }
@@ -220,6 +229,7 @@ class ArchitectureRulesTest {
     @Test
     void a_native_onlyAllowlistedClassesUseNativeOrFfm() {
         check(PortalRules.nativeAccess(PortalRules.NATIVE_ALLOWED));
+        checkNonMain(PortalRules.nativeAccess(PortalRules.NON_MAIN_NATIVE_ALLOWED));
     }
 
     @Test
@@ -230,6 +240,7 @@ class ArchitectureRulesTest {
     @Test
     void a_process_onlyListedClassesStartProcesses() {
         check(PortalRules.process(PortalRules.PROCESS_ALLOWED));
+        checkNonMain(PortalRules.process(PortalRules.NON_MAIN_PROCESS_ALLOWED));
     }
 
     @Test
@@ -360,7 +371,7 @@ class ArchitectureRulesTest {
     }
 
     @Test
-    @DisplayName("audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, MERGE, TRUNCATE, DROP, or ALTER against audit_record")
+    @DisplayName("audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, MERGE, TRUNCATE, DROP, ALTER, GRANT, REVOKE, COPY FROM, ON CONFLICT DO UPDATE, POLICY, RULE, or TRIGGER mutations against audit_record")
     void s4_as_02_auditRecordIsAppendOnly() throws IOException {
         List<String> violations = new ArrayList<>();
         for (String module : modules) {
@@ -524,6 +535,43 @@ class ArchitectureRulesTest {
         assertThat(hasAuditRecordMutationInJava("class X { String q = 'D' + \"ELETE FROM audit_record\"; }")).isTrue();
         assertThat(hasAuditRecordMutationInJava("class X { String q = \"\\\\u0044ELETE FROM audit_record\"; }")).isFalse();
         assertThat(hasAuditRecordMutationInJava("class X { String q = \"\\u005cu0044ELETE FROM audit_record\"; }")).isFalse();
+        // Schema-wide grants/revokes, partition/inheritance, RLS policies, schema/owned drops & renames, EXECUTE/Java assembly, and backticks
+        assertThat(hasAuditRecordMutation("GRANT ALL ON ALL TABLES IN SCHEMA public TO u;")).isTrue();
+        assertThat(hasAuditRecordMutation("GRANT DELETE ON ALL TABLES IN SCHEMA public TO u;")).isTrue();
+        assertThat(hasAuditRecordMutation("REVOKE ALL ON ALL TABLES IN SCHEMA public FROM u;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_parent ATTACH PARTITION audit_record FOR VALUES IN (1);")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE audit_parent DETACH PARTITION audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE child_tbl INHERIT audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE child_tbl NO INHERIT audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("CREATE POLICY p ON audit_record FOR DELETE USING (true);")).isTrue();
+        assertThat(hasAuditRecordMutation("DROP POLICY p ON audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("DROP POLICY IF EXISTS p ON public.audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER POLICY p ON audit_record USING (true);")).isTrue();
+        assertThat(hasAuditRecordMutation("CREATE POLICY p ON other_table FOR DELETE USING (true);")).isFalse();
+        assertThat(hasAuditRecordMutation("DROP POLICY p ON other_table;")).isFalse();
+        assertThat(hasAuditRecordMutation("DROP SCHEMA public CASCADE;")).isTrue();
+        assertThat(hasAuditRecordMutation("DROP SCHEMA empty_schema;")).isFalse();
+        assertThat(hasAuditRecordMutation("DROP OWNED BY app_user;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER SCHEMA public RENAME TO old_pub;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE 'DEL'\n'ETE FROM audit_record'; END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE ('DELETE FROM audit_record'); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE 'DELETE FROM ' || 'audit_record'; END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE format('DELETE FROM %I', 'audit_record'); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE U&'\\0044EL'\n'ETE FROM audit_record'; END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("CREATE OPERATOR ` (LEFTARG=int); DELETE FROM audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("CREATE OPERATOR ` (LEFTARG=int); DELETE FROM audit_record; SELECT `ok`;")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = \"DEL\" + (\"ETE FROM audit_record\"); }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = (\"DEL\" + \"ETE\") + \" FROM audit_record\"; }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = String.join(\" \", \"DELETE\", \"FROM\", \"audit_record\"); }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = String.join(\" \", List.of(\"DELETE\", \"FROM\", \"audit_record\")); }")).isTrue();
+        // Fullwidth Unicode digits must NOT be accepted as ASCII hex digits
+        assertThat(hasAuditRecordMutation("DELETE FROM U&\"audit\\uff10\\uff10\\uff15Frecord\";")).isFalse();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = \"\\u\\uff10\\uff10\\uff14\\uff14ELETE FROM audit_record\"; }")).isFalse();
+        // Large no-semicolon GRANT input stays linear (O(N))
+        String manyGrants = "GRANT SELECT ON other_table ".repeat(10_000);
+        long start = System.nanoTime();
+        assertThat(hasAuditRecordMutation(manyGrants)).isFalse();
+        assertThat(java.time.Duration.ofNanos(System.nanoTime() - start)).isLessThan(java.time.Duration.ofSeconds(2));
     }
 
     private static String wrapDollarQuotes(String innerSql, int depth) {
@@ -542,14 +590,25 @@ class ArchitectureRulesTest {
         rules.forEach(rule -> rule.allowEmptyShould(true).check(product));
     }
 
-    private List<SourceRules.Violation> sourceViolations(String rule) {
+    private void checkNonMain(List<ArchRule> rules) {
+        assertThat(nonMainProduct.isEmpty())
+            .as("non-main product classes must be imported so non-main ArchUnit checks are non-vacuous")
+            .isFalse();
+        rules.forEach(rule -> rule.allowEmptyShould(true).check(nonMainProduct));
+    }
+
+    private List<SourceRules.Violation> sourceViolations(RuleIds rule) {
         List<SourceRules.Violation> all = new ArrayList<>();
         modules.forEach(module -> all.addAll(SOURCES.scanSources(root.resolve(module))));
         return all.stream().filter(v -> Objects.equals(rule, v.rule())).toList();
     }
 
-    private List<SourceRules.Violation> buildFileViolations(String rule) {
+    private List<SourceRules.Violation> buildFileViolations(RuleIds rule) {
         List<SourceRules.Violation> all = new ArrayList<>(SOURCES.scanBuildFile(root.resolve("build.gradle.kts"), null));
+        Path settingsFile = root.resolve("settings.gradle.kts");
+        if (Files.isRegularFile(settingsFile)) {
+            all.addAll(SOURCES.scanBuildFile(settingsFile, null));
+        }
         modules.forEach(module -> all.addAll(SOURCES.scanBuildFile(root.resolve(module).resolve("build.gradle.kts"), module.substring("opermand-".length()))));
         return all.stream().filter(v -> Objects.equals(rule, v.rule())).toList();
     }

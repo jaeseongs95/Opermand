@@ -29,11 +29,21 @@ class MigrateSettingsUnitTest {
         EnvText.Parsed withNul = envText.parse("BRIDGE_CONFIG_PATH=abc\0def\n".getBytes(StandardCharsets.UTF_8));
         assertThat(withNul.problems()).anyMatch(p -> p.contains("control or hidden character"));
 
-        for (int cp : new int[] {0x202E, 0x200B, 0x3164, 0x2800, 0x2028, 0x0085, 0x001B, 0xFE0F, 0xE0000, 0xFFFC}) {
+        for (int cp : new int[] {0x202E, 0x200B, 0x3164, 0x2800, 0x2028, 0x2029, 0x0085, 0x001B, 0xFE0F, 0xE0000, 0xFFFC}) {
             String line = "BRIDGE_CONFIG_PATH=abc" + Character.toString(cp) + "def\n";
             EnvText.Parsed hidden = envText.parse(line.getBytes(StandardCharsets.UTF_8));
             assertThat(hidden.problems())
                 .as("EnvText rejects U+%04X", cp)
+                .anyMatch(p -> p.contains("control or hidden character"));
+        }
+        // Leading/trailing U+2028 and U+2029 must be rejected before .strip() removes them.
+        for (int cp : new int[] {0x2028, 0x2029}) {
+            String sep = Character.toString(cp);
+            assertThat(envText.parse(("BRIDGE_CONFIG_PATH=" + sep + "foo\n").getBytes(StandardCharsets.UTF_8)).problems())
+                .as("leading U+%04X", cp)
+                .anyMatch(p -> p.contains("control or hidden character"));
+            assertThat(envText.parse(("BRIDGE_CONFIG_PATH=foo" + sep + "\n").getBytes(StandardCharsets.UTF_8)).problems())
+                .as("trailing U+%04X", cp)
                 .anyMatch(p -> p.contains("control or hidden character"));
         }
 
@@ -78,6 +88,8 @@ class MigrateSettingsUnitTest {
         assertThat(writer.write(plan)).isEqualTo(SettingsWriter.Result.LEFT_AS_IT_IS);
 
         for (String badDir : List.of(
+            "\\\\127.0.0.1\\nonexistent-share\\data",
+            "//127.0.0.1/nonexistent-share/data",
             "bad\ndata", "bad\rdata", "bad\0data",
             "bad" + Character.toString(0x202E) + "data",
             "bad" + Character.toString(0x200B) + "data",

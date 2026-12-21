@@ -41,6 +41,15 @@ class DesktopBindingTest {
         assertThatThrownBy(() -> new DesktopBinding(null, target, revision, 1)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new DesktopBinding("owner-1", null, revision, 1)).isInstanceOf(NullPointerException.class);
         assertThatThrownBy(() -> new DesktopBinding("owner-1", target, null, 1)).isInstanceOf(NullPointerException.class);
+        for (String badOwner : new String[] {
+            "own\u202Eer", "own\u200Ber", "own" + Character.toString(0x3164) + "er",
+            "own" + Character.toString(0x2800) + "er", "own\uFE00er", "own\u0000er",
+            "own\uD800er", "own\u180Ber", "own\uFFFD"
+        }) {
+            assertThatThrownBy(() -> new DesktopBinding(badOwner, target, revision, 1))
+                .as("ownerId %s", badOwner)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @ParameterizedTest(name = "[{index}] epoch {0}")

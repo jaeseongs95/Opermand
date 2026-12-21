@@ -16,5 +16,5 @@ interface RuntimeCapacityTargetRowRepository extends CrudRepository<RuntimeCapac
     /** Deletes every override. */
     @Modifying
     @Query("DELETE FROM runtime_capacity_target")
-    int deleteAllTargets();
+    void deleteAllTargets();
 }

@@ -109,8 +109,8 @@ public class UploadService {
         UploadResult result = transfer.upload(request, () -> payloads.open(input.artifactId()), control);
 
         if (result instanceof UploadResult.Published published && published.sha256().equals(input.sha256())
-            && job.permission() instanceof FilePermission.Explicit explicit) {
-            PermissionResult applied = transfer.applyPermissions(new PermissionRequest(remote, input.remotePath(), explicit.mode(), permissionSupport, access, pathPolicy,
+            && job.permission() instanceof FilePermission.Explicit(var mode)) {
+            PermissionResult applied = transfer.applyPermissions(new PermissionRequest(remote, input.remotePath(), mode, permissionSupport, access, pathPolicy,
                 limits), control);
             return outcomes.uploadWithPermission(published, applied);
         }
@@ -119,7 +119,7 @@ public class UploadService {
 
     /** The artifact must still be the file that was approved: ready, the same size and digest, the same path, overwrite rule, rights and target binding. */
     private void requireApproved(ArtifactRecord artifact, UploadInput input) {
-        boolean sealed = artifact.content() instanceof ContentDigest.Sealed digest && digest.sha256().equals(input.sha256());
+        boolean sealed = artifact.content() instanceof ContentDigest.Sealed(var digest) && digest.equals(input.sha256());
         boolean sameFile = artifact.state() == ArtifactState.READY && sealed && artifact.spec().sizeBytes() == input.sizeBytes();
         boolean sameRequest = artifact.spec().overwrite() == input.overwrite() && artifact.spec().elevation() == input.elevation()
             && destinationMatches(artifact.spec().destination(), input);

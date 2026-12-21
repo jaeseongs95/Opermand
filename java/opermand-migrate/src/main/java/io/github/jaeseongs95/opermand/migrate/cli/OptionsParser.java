@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.migrate.cli;
 
 import java.io.IOException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.List;
@@ -11,6 +12,7 @@ import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.DefaultApplicationArguments;
 
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
@@ -32,15 +34,7 @@ final class OptionsParser {
     private static final Set<String> OPTIONS = Set.of("source", "target", "dry-run", "unknown-budget", "env-file", "env-out");
 
     MigrateOptions parse(String[] args) {
-        ApplicationArguments arguments = new DefaultApplicationArguments(args);
-        if (!arguments.getNonOptionArgs().isEmpty()) {
-            throw new UsageException("unexpected argument: " + arguments.getNonOptionArgs().getFirst() + " (options are written --name=value)");
-        }
-        for (String name : arguments.getOptionNames()) {
-            if (!OPTIONS.contains(name) && !name.startsWith("spring.")) {
-                throw new UsageException("unknown option --" + name);
-            }
-        }
+        ApplicationArguments arguments = parseAndValidateArguments(args);
         Path source = path(arguments, "source");
         if (source == null) {
             throw new UsageException("--source is required");
@@ -58,7 +52,20 @@ final class OptionsParser {
         if (envFile != null && sameFile(envFile, envOut)) {
             throw new UsageException("--env-out is the 2.x environment file itself; the 2.x file is never changed, name a new file");
         }
-        return new MigrateOptions(source, target, flag(arguments, "dry-run"), budget(arguments), custom, envFile, envOut);
+        return new MigrateOptions(source, target, dryRunFlag(arguments), budget(arguments), custom, envFile, envOut);
+    }
+
+    private ApplicationArguments parseAndValidateArguments(String[] args) {
+        ApplicationArguments arguments = new DefaultApplicationArguments(args);
+        if (!arguments.getNonOptionArgs().isEmpty()) {
+            throw new UsageException("unexpected argument: " + arguments.getNonOptionArgs().getFirst() + " (options are written --name=value)");
+        }
+        for (String name : arguments.getOptionNames()) {
+            if (!OPTIONS.contains(name) && !name.startsWith("spring.")) {
+                throw new UsageException("unknown option --" + name);
+            }
+        }
+        return arguments;
     }
 
     private Path path(ApplicationArguments arguments, String name) {
@@ -66,10 +73,17 @@ final class OptionsParser {
         if (text == null) {
             return null;
         }
+        if (Utf8Text.hasInvalidOrHiddenCharacters(text)) {
+            throw new UsageException("--" + name + " contains a forbidden control or hidden character");
+        }
         if (PrivateFileVault.isUncOrDevicePath(text)) {
             throw new UsageException("--" + name + " must be a local path without UNC shares, drive-relative paths, or Windows device names");
         }
-        return Path.of(text).toAbsolutePath();
+        try {
+            return Path.of(text).toAbsolutePath();
+        } catch (InvalidPathException e) {
+            throw new UsageException("--" + name + " is not a valid path", e);
+        }
     }
 
     /** The same path, or two names of one existing file (a link, a different spelling): the file system decides, not the text. */
@@ -97,8 +111,8 @@ final class OptionsParser {
         return values.getFirst();
     }
 
-    private boolean flag(ApplicationArguments arguments, String name) {
-        List<String> values = arguments.getOptionValues(name);
+    private boolean dryRunFlag(ApplicationArguments arguments) {
+        List<String> values = arguments.getOptionValues("dry-run");
         if (values == null) {
             return false;
         }
@@ -108,7 +122,7 @@ final class OptionsParser {
         if (values.size() == 1 && ("true".equals(values.getFirst()) || "false".equals(values.getFirst()))) {
             return Boolean.parseBoolean(values.getFirst());
         }
-        throw new UsageException("--" + name + " is a flag (or =true, =false)");
+        throw new UsageException("--dry-run is a flag (or =true, =false)");
     }
 
     private int budget(ApplicationArguments arguments) {

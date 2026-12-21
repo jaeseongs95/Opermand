@@ -55,11 +55,12 @@ public final class TargetCheck {
         for (PlannedRow row : planned) {
             OperationMetadataLookup.Entry found = byKey.get(row.key());
             if (found != null) {
-                if (found.id().equals(row.id()) && found.hasContract(row.contract())) {
+                boolean sameId = found.id().equals(row.id());
+                if (sameId && found.hasContract(row.contract())) {
                     alreadyMoved.add(row.id().value());
                 } else {
                     report.issue("REQUEST_KEY_IN_TARGET", row.reference(), "request key " + row.key().value() + " of operation " + row.id().value() + " is already used by operation "
-                        + found.id().value() + " in the 3.0 store, which is " + (found.id().equals(row.id()) ? "the same id with another contract" : "another operation"));
+                        + found.id().value() + " in the 3.0 store, which is " + (sameId ? "the same id with another contract" : "another operation"));
                 }
                 continue;
             }

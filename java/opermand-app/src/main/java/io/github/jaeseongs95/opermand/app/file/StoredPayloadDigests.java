@@ -16,10 +16,13 @@ import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 /** Shared chunk validation and whole-file SHA-256 verification for transfer and staged artifacts. */
 final class StoredPayloadDigests {
 
-    private StoredPayloadDigests() {
+    private final Digester digester;
+
+    StoredPayloadDigests(Digester digester) {
+        this.digester = digester;
     }
 
-    static Digest validateChunkAndDigest(int sequence, byte[] bytes, Digest claimedSha256, Digester digester) {
+    Digest validateChunkAndDigest(int sequence, byte[] bytes, Digest claimedSha256) {
         if (sequence < 0) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
         }
@@ -33,7 +36,7 @@ final class StoredPayloadDigests {
         return actual;
     }
 
-    static Digest hashStoredBytes(ArtifactPayloadStore payloads, ArtifactRecord record) {
+    Digest hashStoredBytes(ArtifactPayloadStore payloads, ArtifactRecord record) {
         StreamDigest whole = StreamDigest.sha256();
         if (record.spec().sizeBytes() == 0) {
             return whole.finishSha256();

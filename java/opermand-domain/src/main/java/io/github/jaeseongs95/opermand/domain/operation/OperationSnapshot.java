@@ -103,9 +103,9 @@ public record OperationSnapshot(OperationId id, RequestKey requestKey, OwnerId o
             updatedAt, approvalMode, decision, settlement, recovery, request, profile, audit, reconciledAs);
     }
 
-    OperationSnapshot withAudit(AuditState auditState) {
+    OperationSnapshot withAuditFailed() {
         return new OperationSnapshot(id, requestKey, owner, targetId, targetRevision, kind, input, contractDigest, createdAt, expiry, conflictKey, state, version,
-            updatedAt, approvalMode, decision, settlement, recovery, cancellation, profile, auditState, reconciledAs);
+            updatedAt, approvalMode, decision, settlement, recovery, cancellation, profile, AuditState.FAILED, reconciledAs);
     }
 
     OperationSnapshot withReconciledAs(ReconciledAs reconciled) {

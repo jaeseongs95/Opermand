@@ -46,7 +46,7 @@ class TargetCheckBatchTest {
         // Row 1: request key conflict (same key, different contract)
         // Row 2: id conflict (unmatched key, existing id)
         Map<RequestKey, OperationMetadataLookup.Entry> storedByKey = Map.of(
-            planned.get(0).key(), new OperationMetadataLookup.Entry(planned.get(0).id(), contract),
+            planned.getFirst().key(), new OperationMetadataLookup.Entry(planned.getFirst().id(), contract),
             planned.get(1).key(), new OperationMetadataLookup.Entry(planned.get(1).id(), otherContract)
         );
         Map<OperationId, OperationMetadataLookup.Entry> storedById = Map.of(
@@ -114,7 +114,7 @@ class TargetCheckBatchTest {
         assertThat(singleIdCalls.get()).isZero();
         assertThat(batchKeyCalls.get()).isEqualTo(1);
         assertThat(batchIdCalls.get()).isEqualTo(1);
-        assertThat(alreadyMoved).containsExactly(planned.get(0).id().value());
+        assertThat(alreadyMoved).containsExactly(planned.getFirst().id().value());
         assertThat(report.issues()).hasSize(2);
         assertThat(report.issues()).anyMatch(issue -> "REQUEST_KEY_IN_TARGET".equals(issue.code()));
         assertThat(report.issues()).anyMatch(issue -> "ID_IN_TARGET".equals(issue.code()));

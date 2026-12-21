@@ -38,7 +38,7 @@ public class ExpiryTimers {
     public void arm(Operation operation) {
         Objects.requireNonNull(operation, "operation");
         OperationId id = operation.id();
-        if (operation.state().isPreDispatch() && operation.expiry() instanceof Deadline.At at) {
+        if (operation.state().isPreDispatch() && operation.expiry() instanceof Deadline.At(var instant)) {
             // The margin keeps the timer from firing before the deadline by the difference of the scheduler's clock and the application's: an operation that is not yet late is
             // left alone by OperationExpiry, and nothing would arm the timer again.
             long generation = nextGeneration.incrementAndGet();
@@ -46,7 +46,7 @@ public class ExpiryTimers {
                 if (existing != null) {
                     existing.future().cancel(false);
                 }
-                ScheduledFuture<?> scheduled = scheduler.schedule(() -> onDeadline(key, generation), at.instant().plus(TIMER_MARGIN));
+                ScheduledFuture<?> scheduled = scheduler.schedule(() -> onDeadline(key, generation), instant.plus(TIMER_MARGIN));
                 return new TimerSlot(generation, scheduled);
             });
         } else {

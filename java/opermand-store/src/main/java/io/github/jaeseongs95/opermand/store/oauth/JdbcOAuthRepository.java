@@ -47,7 +47,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         WHERE key_state = 'VERIFY_ONLY'
           AND retire_requested_at IS NOT NULL
           AND retire_requested_at <= :before
-        ORDER BY key_id ASC
+        ORDER BY key_id
         """;
 
     private static final String FIND_PRUNABLE_REFRESH_TOKEN_HASHES_SQL = """
@@ -57,7 +57,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         WHERE (f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff)
            OR (f.expires_at <= :cutoff)
            OR (r.rotated_at IS NOT NULL AND r.rotated_at <= :cutoff)
-        ORDER BY r.token_hash ASC
+        ORDER BY r.token_hash
         """;
 
     private static final String FIND_PRUNABLE_TOKEN_FAMILY_IDS_SQL = """
@@ -65,7 +65,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         FROM oauth_token_family f
         WHERE ((f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff) OR f.expires_at <= :cutoff)
           AND NOT EXISTS (SELECT 1 FROM oauth_refresh_token r WHERE r.family_id = f.family_id)
-        ORDER BY f.family_id ASC
+        ORDER BY f.family_id
         """;
 
     private static final String FIND_PRUNABLE_AUTH_CODE_IDS_SQL = """
@@ -73,7 +73,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         FROM oauth_auth_code
         WHERE (expires_at IS NOT NULL AND expires_at <= :cutoff)
            OR (expires_at IS NULL AND handoff_expires_at <= :cutoff)
-        ORDER BY id ASC
+        ORDER BY id
         """;
 
     private static final String FIND_PRUNABLE_UNUSED_DCR_CLIENT_IDS_SQL = """
@@ -85,7 +85,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
           AND c.first_authorized_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id)
           AND NOT EXISTS (SELECT 1 FROM oauth_token_family f WHERE f.client_id = c.client_id)
-        ORDER BY c.client_id ASC
+        ORDER BY c.client_id
         """;
 
     private static final String FIND_UNUSED_DCR_CLIENT_IDS_TO_REVOKE_SQL = """
@@ -98,7 +98,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
           AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id AND a.code_hash IS NOT NULL)
           AND NOT EXISTS (SELECT 1 FROM oauth_auth_code a WHERE a.client_id = c.client_id AND a.handed_off_at IS NULL AND a.handoff_expires_at > :now)
           AND NOT EXISTS (SELECT 1 FROM oauth_token_family f WHERE f.client_id = c.client_id)
-        ORDER BY c.client_id ASC
+        ORDER BY c.client_id
         """;
 
     private final NamedParameterJdbcTemplate jdbc;
@@ -121,8 +121,8 @@ public class JdbcOAuthRepository implements OAuthRepository {
     public List<SigningKeyRow> listSigningKeys() {
         return jdbc.query(
             "SELECT key_id, public_key, key_state, created_at, retire_requested_at, retired_at "
-                + "FROM oauth_signing_key ORDER BY created_at DESC, key_id ASC",
-            this::mapSigningKey
+                + "FROM oauth_signing_key ORDER BY created_at DESC, key_id",
+            (rs, _) -> mapSigningKey(rs)
         );
     }
 
@@ -132,7 +132,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
             "SELECT key_id, public_key, key_state, created_at, retire_requested_at, retired_at "
                 + "FROM oauth_signing_key WHERE key_id = :keyId",
             new MapSqlParameterSource("keyId", keyId.value()),
-            this::mapSigningKey
+            (rs, _) -> mapSigningKey(rs)
         );
         return rows.stream().findFirst();
     }
@@ -204,8 +204,8 @@ public class JdbcOAuthRepository implements OAuthRepository {
         return jdbc.query(
             "SELECT client_id, secret_hash, client_name, redirect_uris_json, reg_kind, auth_method, "
                 + "created_at, created_by, revoked_at, revoked_by, first_authorized_at "
-                + "FROM oauth_client ORDER BY created_at DESC, client_id ASC",
-            this::mapClient
+                + "FROM oauth_client ORDER BY created_at DESC, client_id",
+            (rs, _) -> mapClient(rs)
         );
     }
 
@@ -216,7 +216,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
                 + "created_at, created_by, revoked_at, revoked_by, first_authorized_at "
                 + "FROM oauth_client WHERE client_id = :clientId",
             new MapSqlParameterSource("clientId", clientId.value()),
-            this::mapClient
+            (rs, _) -> mapClient(rs)
         );
         return rows.stream().findFirst();
     }
@@ -363,7 +363,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
                 + "code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at, handed_off_at, "
                 + "expires_at, consumed_at, family_id FROM oauth_auth_code WHERE handoff_hash = :hash",
             new MapSqlParameterSource("hash", handoffHash),
-            this::mapAuthCode
+            (rs, _) -> mapAuthCode(rs)
         );
         return rows.stream().findFirst();
     }
@@ -388,7 +388,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
                 + "code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at, handed_off_at, "
                 + "expires_at, consumed_at, family_id FROM oauth_auth_code WHERE code_hash = :hash",
             new MapSqlParameterSource("hash", codeHash),
-            this::mapAuthCode
+            (rs, _) -> mapAuthCode(rs)
         );
         return rows.stream().findFirst();
     }
@@ -400,7 +400,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
                 + "code_challenge, resource_uri, granted_scopes, issued_at, handoff_expires_at, handed_off_at, "
                 + "expires_at, consumed_at, family_id FROM oauth_auth_code WHERE id = :id",
             new MapSqlParameterSource("id", id.value()),
-            this::mapAuthCode
+            (rs, _) -> mapAuthCode(rs)
         );
         return rows.stream().findFirst();
     }
@@ -530,7 +530,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
                 + "created_at, refreshed_at, expires_at, revoked_at, revoked_by, revocation_reason "
                 + "FROM oauth_token_family WHERE family_id = :familyId",
             new MapSqlParameterSource("familyId", familyId.value()),
-            this::mapTokenFamily
+            (rs, _) -> mapTokenFamily(rs)
         );
         return rows.stream().findFirst();
     }
@@ -557,9 +557,9 @@ public class JdbcOAuthRepository implements OAuthRepository {
                 + "FROM oauth_token_family f "
                 + "JOIN oauth_client c ON c.client_id = f.client_id "
                 + "WHERE f.revoked_at IS NULL AND f.expires_at > :now AND c.revoked_at IS NULL "
-                + "ORDER BY f.created_at DESC, f.family_id ASC",
+                + "ORDER BY f.created_at DESC, f.family_id",
             new MapSqlParameterSource("now", timestamps.write(now)),
-            this::mapTokenFamily
+            (rs, _) -> mapTokenFamily(rs)
         );
     }
 
@@ -632,7 +632,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         List<RefreshTokenRow> rows = jdbc.query(
             "SELECT token_hash, family_id, issued_at, rotated_at FROM oauth_refresh_token WHERE token_hash = :hash",
             new MapSqlParameterSource("hash", tokenHash),
-            this::mapRefreshToken
+            (rs, _) -> mapRefreshToken(rs)
         );
         return rows.stream().findFirst();
     }
@@ -760,7 +760,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         };
     }
 
-    private SigningKeyRow mapSigningKey(ResultSet rs, int rowNum) throws SQLException {
+    private SigningKeyRow mapSigningKey(ResultSet rs) throws SQLException {
         return new SigningKeyRow(
             new OAuthKeyId(rs.getString("key_id")),
             rs.getString("public_key"),
@@ -771,7 +771,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         );
     }
 
-    private ClientRow mapClient(ResultSet rs, int rowNum) throws SQLException {
+    private ClientRow mapClient(ResultSet rs) throws SQLException {
         List<String> uris = jsonMapper.readValue(rs.getString("redirect_uris_json"), STRING_LIST);
         return new ClientRow(
             new OAuthClientId(rs.getString("client_id")),
@@ -788,7 +788,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         );
     }
 
-    private AuthCodeRow mapAuthCode(ResultSet rs, int rowNum) throws SQLException {
+    private AuthCodeRow mapAuthCode(ResultSet rs) throws SQLException {
         return new AuthCodeRow(
             new OAuthAuthCodeId(rs.getString("id")),
             rs.getString("handoff_hash"),
@@ -810,7 +810,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         );
     }
 
-    private TokenFamilyRow mapTokenFamily(ResultSet rs, int rowNum) throws SQLException {
+    private TokenFamilyRow mapTokenFamily(ResultSet rs) throws SQLException {
         String reasonRaw = rs.getString("revocation_reason");
         return new TokenFamilyRow(
             new OAuthFamilyId(rs.getString("family_id")),
@@ -828,7 +828,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         );
     }
 
-    private RefreshTokenRow mapRefreshToken(ResultSet rs, int rowNum) throws SQLException {
+    private RefreshTokenRow mapRefreshToken(ResultSet rs) throws SQLException {
         return new RefreshTokenRow(
             rs.getString("token_hash"),
             new OAuthFamilyId(rs.getString("family_id")),

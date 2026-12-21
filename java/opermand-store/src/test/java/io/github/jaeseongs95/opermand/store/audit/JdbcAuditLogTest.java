@@ -66,7 +66,7 @@ class JdbcAuditLogTest {
         List<Map<String, Object>> rows = jdbc.queryForList("SELECT id, action, subject_kind, subject_id, correlation_key, actor_kind, note FROM audit_record ORDER BY action");
         assertThat(rows).hasSize(3);
 
-        Map<String, Object> deviceRow = rows.get(0);
+        Map<String, Object> deviceRow = rows.getFirst();
         assertThat((String) deviceRow.get("ID")).matches("[0-9a-f]{48}");
         assertThat(deviceRow.get("ACTION")).isEqualTo("DEVICE_TOKEN_ISSUED");
         assertThat(deviceRow.get("SUBJECT_KIND")).isEqualTo("DEVICE");

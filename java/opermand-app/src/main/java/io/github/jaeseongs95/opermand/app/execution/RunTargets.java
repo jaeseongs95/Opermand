@@ -25,8 +25,8 @@ public class RunTargets {
 
     /** @throws DispatchRefusedException {@code TARGET_CHANGED} at {@code TARGET_GUARD} when the target is not registered and enabled */
     public ResolvedTarget of(Operation operation) {
-        if (targets.lookup(operation.targetId()) instanceof TargetLookup.Found found) {
-            return found.target();
+        if (targets.lookup(operation.targetId()) instanceof TargetLookup.Found(ResolvedTarget target)) {
+            return target;
         }
         throw new DispatchRefusedException(DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD));
     }

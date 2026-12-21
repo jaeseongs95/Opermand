@@ -118,7 +118,7 @@ class DownloadServiceTest {
         DownloadExecution portalFail = service.download(job, CONTROL);
         assertThat(portalFail).isInstanceOfSatisfying(DownloadExecution.NotStored.class, ns -> {
             assertThat(ns.outcome().verdict()).isEqualTo(OperationState.FAILED);
-            assertThat(ns.outcome().texts().get(0)).startsWith("ARTIFACT_MAINTENANCE:");
+            assertThat(ns.outcome().texts().getFirst()).startsWith("ARTIFACT_MAINTENANCE:");
         });
 
         ArgumentCaptor<ArtifactSpec> specCaptor = ArgumentCaptor.forClass(ArtifactSpec.class);
@@ -130,7 +130,7 @@ class DownloadServiceTest {
         org.mockito.Mockito.doReturn(new ArtifactReservation.BudgetExceeded(100, 100, 100)).when(registry).reserve(any(), any(), any());
         DownloadExecution refused = service.download(job, CONTROL);
         assertThat(refused).isInstanceOfSatisfying(DownloadExecution.NotStored.class, ns ->
-            assertThat(ns.outcome().texts().get(0)).startsWith("ARTIFACT_QUOTA:"));
+            assertThat(ns.outcome().texts().getFirst()).startsWith("ARTIFACT_QUOTA:"));
     }
 
     @Test
@@ -153,7 +153,7 @@ class DownloadServiceTest {
         });
         DownloadExecution localFail = service.download(job, CONTROL);
         assertThat(localFail).isInstanceOfSatisfying(DownloadExecution.NotStored.class, ns ->
-            assertThat(ns.outcome().texts().get(0)).startsWith("ARTIFACT_STORAGE_IO_ERROR:"));
+            assertThat(ns.outcome().texts().getFirst()).startsWith("ARTIFACT_STORAGE_IO_ERROR:"));
 
         // 2. Sink failed yet adapter returned Fetched -> stored() detects SinkResult.Failed
         byte[] data = "data".getBytes(StandardCharsets.UTF_8);
@@ -166,7 +166,7 @@ class DownloadServiceTest {
         });
         DownloadExecution fetchedAfterSinkFail = service.download(job, CONTROL);
         assertThat(fetchedAfterSinkFail).isInstanceOfSatisfying(DownloadExecution.NotStored.class, ns ->
-            assertThat(ns.outcome().texts().get(0)).startsWith("ARTIFACT_STORAGE_IO_ERROR:"));
+            assertThat(ns.outcome().texts().getFirst()).startsWith("ARTIFACT_STORAGE_IO_ERROR:"));
 
         // 3. Digest mismatch with matching size
         when(payloads.append(eq(ART_ID), eq(0L), any())).thenReturn(new io.github.jaeseongs95.opermand.app.storage.PayloadWrite(4L));
@@ -179,7 +179,7 @@ class DownloadServiceTest {
         });
         DownloadExecution mismatch = service.download(job, CONTROL);
         assertThat(mismatch).isInstanceOfSatisfying(DownloadExecution.NotStored.class, ns ->
-            assertThat(ns.outcome().texts().get(0)).startsWith("FILE_CHANGED:"));
+            assertThat(ns.outcome().texts().getFirst()).startsWith("FILE_CHANGED:"));
 
         // 4. completeDownload throws RequestRefusedException -> NotStored(portalFailure)
         when(transfer.download(any(DownloadRequest.class), any(PayloadSink.class), eq(CONTROL))).thenAnswer(inv -> {
@@ -191,7 +191,7 @@ class DownloadServiceTest {
         when(registry.completeDownload(ART_ID, digest)).thenThrow(new RequestRefusedException(ArtifactErrorCode.ARTIFACT_EXPIRED));
         DownloadExecution refusedComplete = service.download(job, CONTROL);
         assertThat(refusedComplete).isInstanceOfSatisfying(DownloadExecution.NotStored.class, ns ->
-            assertThat(ns.outcome().texts().get(0)).startsWith("ARTIFACT_EXPIRED:"));
+            assertThat(ns.outcome().texts().getFirst()).startsWith("ARTIFACT_EXPIRED:"));
 
         // 5. completeDownload throws RuntimeException -> discards and rethrows
         doThrow(new IllegalStateException("db down")).when(registry).completeDownload(ART_ID, digest);

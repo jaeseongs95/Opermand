@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.app.oauth;
 
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.Signature;
@@ -8,6 +9,7 @@ import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 
@@ -103,18 +105,7 @@ public final class OAuthAccessTokenCodec {
         }
     }
 
-    private static final class DecodedJwt {
-        private final Map<String, Object> header;
-        private final Map<String, Object> payload;
-        private final String signingInput;
-        private final byte[] signature;
-
-        private DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, byte[] signature) {
-            this.header = header;
-            this.payload = payload;
-            this.signingInput = signingInput;
-            this.signature = signature;
-        }
+    private record DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, byte[] signature) {
     }
 
     public String sign(AccessTokenIssueRequest req) {
@@ -161,7 +152,7 @@ public final class OAuthAccessTokenCodec {
         Instant now,
         boolean requireMcpToolsScope
     ) {
-        DecodedJwt decoded = decodeJwt(jwt);
+        DecodedJwt decoded = decodeJwt(jwt).orElse(null);
         if (decoded == null) {
             return new VerifyResult.Invalid("malformed_jwt");
         }
@@ -169,32 +160,74 @@ public final class OAuthAccessTokenCodec {
         if (sigError != null) {
             return sigError;
         }
-        return verifyPayloadClaims(decoded.payload, expectedIssuer, expectedAudience, now, requireMcpToolsScope);
+        return verifyPayloadClaims(decoded.payload(), expectedIssuer, expectedAudience, now, requireMcpToolsScope);
     }
 
-    private DecodedJwt decodeJwt(String jwt) {
+    /**
+     * Verifies signature, issuer, audience, {@code nbf}, and claim shapes while ignoring {@code exp}
+     * so RFC 7009 revocation can revoke the owning token family even after access-token expiry.
+     */
+    public Optional<AccessTokenClaims> verifyClaimsIgnoringExpiry(
+        String jwt,
+        OAuthKeyRingSnapshot keyRing,
+        String expectedIssuer,
+        String expectedAudience,
+        Instant now
+    ) {
+        DecodedJwt decoded = decodeJwt(jwt).orElse(null);
+        if (decoded == null || verifyHeaderAndSignature(decoded, keyRing) != null) {
+            return Optional.empty();
+        }
+        String iss = asString(decoded.payload().get("iss"));
+        String aud = asString(decoded.payload().get("aud"));
+        if (!expectedIssuer.equals(iss) || !expectedAudience.equals(aud)) {
+            return Optional.empty();
+        }
+        Long expSec = asLong(decoded.payload().get("exp"));
+        Long nbfSec = asLong(decoded.payload().get("nbf"));
+        Long iatSec = asLong(decoded.payload().get("iat"));
+        if (expSec == null || nbfSec == null || iatSec == null || now.getEpochSecond() < nbfSec - CLOCK_SKEW_SECONDS) {
+            return Optional.empty();
+        }
+        return parseSubjectClaims(decoded.payload(), iss, aud, iatSec, expSec, false) instanceof VerifyResult.Valid(AccessTokenClaims claims)
+            ? Optional.of(claims)
+            : Optional.empty();
+    }
+
+    private Optional<DecodedJwt> decodeJwt(String jwt) {
         if (jwt == null || jwt.isBlank() || jwt.length() > MAX_JWT_LENGTH) {
-            return null;
+            return Optional.empty();
         }
         String[] parts = jwt.split("\\.", -1);
         if (parts.length != 3 || parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) {
-            return null;
+            return Optional.empty();
         }
         try {
-            Map<String, Object> header = jsonMapper.readValue(B64_URL_DEC.decode(parts[0]), MAP_TYPE);
-            Map<String, Object> payload = jsonMapper.readValue(B64_URL_DEC.decode(parts[1]), MAP_TYPE);
+            Map<String, Object> header = jsonMapper.readValue(decodeCanonicalBase64Url(parts[0]), MAP_TYPE);
+            Map<String, Object> payload = jsonMapper.readValue(decodeCanonicalBase64Url(parts[1]), MAP_TYPE);
             if (header == null || payload == null) {
-                return null;
+                return Optional.empty();
             }
-            byte[] sigBytes = B64_URL_DEC.decode(parts[2]);
-            return new DecodedJwt(header, payload, parts[0] + "." + parts[1], sigBytes);
+            byte[] sigBytes = decodeCanonicalBase64Url(parts[2]);
+            return Optional.of(new DecodedJwt(header, payload, parts[0] + "." + parts[1], sigBytes));
         } catch (JacksonException | IllegalArgumentException e) {
-            return null;
+            return Optional.empty();
         }
     }
 
+    private static byte[] decodeCanonicalBase64Url(String part) {
+        if (part.indexOf('=') >= 0) {
+            throw new IllegalArgumentException("Base64URL padding is not permitted");
+        }
+        byte[] decoded = B64_URL_DEC.decode(part);
+        if (!B64_URL.encodeToString(decoded).equals(part)) {
+            throw new IllegalArgumentException("Non-canonical Base64URL encoding");
+        }
+        return decoded;
+    }
+
     private static VerifyResult verifyHeaderAndSignature(DecodedJwt decoded, OAuthKeyRingSnapshot keyRing) {
-        Map<String, Object> header = decoded.header;
+        Map<String, Object> header = decoded.header();
         if (!ALG_EDDSA.equals(header.get("alg")) || !TYP_AT_JWT.equals(header.get("typ"))) {
             return new VerifyResult.Invalid("invalid_header");
         }
@@ -209,8 +242,8 @@ public final class OAuthAccessTokenCodec {
         try {
             Signature verifier = Signature.getInstance(JCA_ED25519);
             verifier.initVerify(key.publicKey());
-            verifier.update(decoded.signingInput.getBytes(StandardCharsets.US_ASCII));
-            if (!verifier.verify(decoded.signature)) {
+            verifier.update(decoded.signingInput().getBytes(StandardCharsets.US_ASCII));
+            if (!verifier.verify(decoded.signature())) {
                 return new VerifyResult.Invalid("invalid_signature");
             }
             return null;
@@ -285,6 +318,19 @@ public final class OAuthAccessTokenCodec {
     }
 
     private static Long asLong(Object value) {
-        return value instanceof Number n ? n.longValue() : null;
+        return switch (value) {
+            case Integer i -> i.longValue();
+            case Long l -> l;
+            case Short s -> s.longValue();
+            case Byte b -> b.longValue();
+            case BigInteger bi -> {
+                try {
+                    yield bi.longValueExact();
+                } catch (ArithmeticException e) {
+                    yield null;
+                }
+            }
+            case null, default -> null;
+        };
     }
 }

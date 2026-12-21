@@ -313,8 +313,8 @@ public class OperationIntake {
         Operation operation = snapshot.fetchedOperation().get().orElseThrow(() -> new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND));
         ResolvedTarget target = targets.requireAt(operation.targetId(), operation.targetRevision());
         Instant now = clock.instant();
-        if (approvalPolicy.checkStart(operation, authority, snapshot.maintenance(), now) instanceof StartDecision.Refused refused) {
-            throw new DispatchRefusedException(refused.failure());
+        if (approvalPolicy.checkStart(operation, authority, snapshot.maintenance(), now) instanceof StartDecision.Refused(var failure)) {
+            throw new DispatchRefusedException(failure);
         }
         judge.checkBeforeOwnerApprove(operation, target);
         readTx.executeWithoutResult(status -> requireRoomInQueue(operation.targetId()));

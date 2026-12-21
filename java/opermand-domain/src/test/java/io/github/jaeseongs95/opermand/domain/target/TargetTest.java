@@ -138,7 +138,7 @@ class TargetTest {
     @DisplayName("S2-VA-06 the targets are at least one and each id is there once; a default target is an enabled one")
     void targetsList() {
         Target alpha = TargetFixtures.linux("alpha");
-        Target beta = TargetFixtures.withEnabled(TargetFixtures.linux("beta"), Toggle.OFF);
+        Target beta = TargetFixtures.disabled(TargetFixtures.linux("beta"));
         Targets targets = new Targets(List.of(alpha, beta));
         assertThatThrownBy(() -> new Targets(List.of())).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new Targets(List.of(alpha, alpha))).isInstanceOf(IllegalArgumentException.class);
@@ -166,7 +166,7 @@ class TargetTest {
         Target windows = TargetFixtures.windows("win", WindowsRuntime.none(), new DesktopSettings.NoDesktop());
         assertThatThrownBy(() -> ResolvedTarget.of(windows, TargetFixtures.profile(AccessMode.READ_ONLY, TtyMode.TTY), TargetFixtures.writer(), digester))
             .isInstanceOf(IllegalArgumentException.class);
-        ResolvedTargets registry = new ResolvedTargets(List.of(resolved, ResolvedTarget.of(TargetFixtures.withEnabled(TargetFixtures.linux("off"), Toggle.OFF), TargetFixtures.reader(),
+        ResolvedTargets registry = new ResolvedTargets(List.of(resolved, ResolvedTarget.of(TargetFixtures.disabled(TargetFixtures.linux("off")), TargetFixtures.reader(),
             TargetFixtures.writer(), digester)));
         assertThat(registry.lookup(new TargetId("alpha"))).isEqualTo(new TargetLookup.Found(resolved));
         assertThat(registry.lookup(new TargetId("off"))).isEqualTo(new TargetLookup.Disabled(new TargetId("off")));

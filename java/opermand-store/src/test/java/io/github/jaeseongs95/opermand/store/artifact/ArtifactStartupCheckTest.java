@@ -120,7 +120,7 @@ class ArtifactStartupCheckTest {
     void anUnacknowledgedTailIsCutBack() {
         ArtifactId id = reserve(fixtures.upload(16));
         byte[] acknowledged = {1, 2, 3, 4};
-        appendBoth(id, 0, 0, acknowledged);
+        appendFirstChunk(id, acknowledged);
         payloads.append(id, 4, "uncommitted".getBytes(StandardCharsets.UTF_8));
         assertThat(payloads.length(id)).isEqualTo(4 + 11);
 
@@ -137,7 +137,7 @@ class ArtifactStartupCheckTest {
     @DisplayName("acknowledged bytes that were changed are refused (the start is refused) and the changed file is left as it is")
     void aTamperedChunkRefusesTheStart() throws IOException {
         ArtifactId id = reserve(fixtures.upload(16));
-        appendBoth(id, 0, 0, new byte[] {1, 2, 3, 4});
+        appendFirstChunk(id, new byte[] {1, 2, 3, 4});
         byte[] tampered = {9, 9, 9, 9};
         Files.write(file(id), tampered);
 
@@ -150,7 +150,7 @@ class ArtifactStartupCheckTest {
     @DisplayName("a payload shorter than the acknowledged bytes, or one that is missing, refuses the start")
     void aShorterOrMissingPayloadRefusesTheStart() throws IOException {
         ArtifactId shorter = reserve(fixtures.upload(16));
-        appendBoth(shorter, 0, 0, new byte[] {1, 2, 3, 4});
+        appendFirstChunk(shorter, new byte[] {1, 2, 3, 4});
         Files.write(file(shorter), new byte[] {1, 2});
         assertCorrupted(shorter, ArtifactStoreCorruptedException.Reason.PAYLOAD_SHORTER);
 
@@ -183,7 +183,7 @@ class ArtifactStartupCheckTest {
     @DisplayName("bytes that cannot be deleted at the start do not refuse the start: a WARN with the cause is logged for each, the DELETING and the CONSUMING row stay (charging nothing), and the next start with a working disk finishes both")
     void aDeletionThatFailsAtTheStartDoesNotRefuseIt() {
         ArtifactId dying = reserve(fixtures.upload(8));
-        appendBoth(dying, 0, 0, new byte[] {1, 2, 3, 4});
+        appendFirstChunk(dying, new byte[] {1, 2, 3, 4});
         registry.beginDelete(dying);
         ArtifactId using = readyWithFile(fixtures.stagedFile(4), new byte[] {5, 5, 5, 5});
         registry.beginConsume(using, ConsumeReason.REMOVED);
@@ -227,7 +227,7 @@ class ArtifactStartupCheckTest {
     @DisplayName("a row marked for deletion has its bytes deleted and its row released, whether the file is still there or not")
     void aCommittedDeletionIsFinished() {
         ArtifactId withFile = reserve(fixtures.upload(8));
-        appendBoth(withFile, 0, 0, new byte[] {1, 2, 3, 4});
+        appendFirstChunk(withFile, new byte[] {1, 2, 3, 4});
         registry.beginDelete(withFile);
         ArtifactId withoutFile = reserve(fixtures.upload(8));
         registry.beginDelete(withoutFile);
@@ -292,7 +292,7 @@ class ArtifactStartupCheckTest {
         ArtifactId pending = readyWithFile(fixtures.upload(4), new byte[] {2, 2, 2, 2});
         registry.submit(pending, new OperationId("a".repeat(48)));
         ArtifactId partial = reserve(fixtures.download(8));
-        appendBoth(partial, 0, 0, new byte[] {3, 3, 3, 3});
+        appendFirstChunk(partial, new byte[] {3, 3, 3, 3});
         ArtifactRecord pendingBefore = registry.find(pending).orElseThrow();
         ArtifactRecord partialBefore = registry.find(partial).orElseThrow();
         ArtifactRecord finishedBefore = registry.find(finished).orElseThrow();
@@ -404,15 +404,15 @@ class ArtifactStartupCheckTest {
 
     private ArtifactId readyWithFile(ArtifactSpec spec, byte[] bytes) {
         ArtifactId id = reserve(spec);
-        appendBoth(id, 0, 0, bytes);
+        appendFirstChunk(id, bytes);
         registry.markReady(id, fixtures.digest(bytes));
         return id;
     }
 
     /** The order of the use case: the bytes first (forced to disk), the metadata second. */
-    private void appendBoth(ArtifactId id, int chunkNo, long offset, byte[] bytes) {
-        payloads.append(id, offset, bytes);
-        registry.append(id, chunkNo, fixtures.chunk(bytes));
+    private void appendFirstChunk(ArtifactId id, byte[] bytes) {
+        payloads.append(id, 0L, bytes);
+        registry.append(id, 0, fixtures.chunk(bytes));
     }
 
     private Path file(ArtifactId id) {

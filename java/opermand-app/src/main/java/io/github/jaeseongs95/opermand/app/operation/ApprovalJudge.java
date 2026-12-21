@@ -117,7 +117,7 @@ public class ApprovalJudge {
                 readProfile && isReadOnly(platform, command.command()));
             case SourceInput source -> {
                 ApprovalSubject subject = submitted(platform, source);
-                yield rules.decideCommand(lookup, subject, lookup instanceof RuleLookup.Rule found && subject.deniedBy(found.rule()), false);
+                yield rules.decideCommand(lookup, subject, lookup instanceof RuleLookup.Rule(var rule) && subject.deniedBy(rule), false);
             }
             case UploadInput upload -> rules.decideUpload(
                 lookup,
@@ -136,16 +136,16 @@ public class ApprovalJudge {
     /** Automatic uploads/downloads fail closed unless the target confines transfers to a non-root directory (or testServer bypasses policy). */
     private static boolean hasConfinedTransferRoot(ResolvedTarget target) {
         return switch (target.target().os()) {
-            case LINUX -> target.target().allowedRoot() instanceof Setting.Given<PosixRemotePath> root
-                && !root.value().basename().isEmpty();
-            case WINDOWS -> target.target().windows().workdir() instanceof Setting.Given<WindowsDirectory> workdir
-                && !workdir.value().isDriveRoot();
+            case LINUX -> target.target().allowedRoot() instanceof Setting.Given<PosixRemotePath>(PosixRemotePath root)
+                && !root.basename().isEmpty();
+            case WINDOWS -> target.target().windows().workdir() instanceof Setting.Given<WindowsDirectory>(WindowsDirectory workdir)
+                && !workdir.isDriveRoot();
         };
     }
 
     /** Whether the owner's deny list forbids the command, as the target's platform reads names (2.x {@code deniedForTarget}: Windows compares the last path segment in lower case). */
     private static boolean deniedOnTarget(TargetPlatform platform, RuleLookup lookup, CommandText command) {
-        return lookup instanceof RuleLookup.Rule found && platform.deniesName(found.rule(), command);
+        return lookup instanceof RuleLookup.Rule(var rule) && platform.deniesName(rule, command);
     }
 
     private static boolean isReadOnly(TargetPlatform platform, CommandText command) {

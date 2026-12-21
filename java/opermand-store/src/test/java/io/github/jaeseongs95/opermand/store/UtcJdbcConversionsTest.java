@@ -72,9 +72,12 @@ class UtcJdbcConversionsTest {
             assertThatThrownBy(() -> new UtcJdbcConversions.UtcTimestampDataSource(interrupted).close())
                     .isInstanceOf(IllegalStateException.class)
                     .hasCauseInstanceOf(InterruptedException.class);
-            assertThat(Thread.currentThread().isInterrupted()).isTrue();
+            assertThat(Thread.interrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            // Clear the flag if an assertion above failed before consuming it.
+            if (Thread.currentThread().isInterrupted()) {
+                assertThat(Thread.interrupted()).isTrue();
+            }
         }
 
         // Checked Exception wraps in IllegalStateException
@@ -131,37 +134,38 @@ class UtcJdbcConversionsTest {
         Mockito.when(delegateRs.getObject(5)).thenReturn("oob");
         Mockito.when(delegateRs.getObject(4, String.class)).thenReturn("typed");
 
-        UtcJdbcConversions.UtcTimestampDataSource ds = new UtcJdbcConversions.UtcTimestampDataSource(delegateDs);
-        Connection conn = ds.getConnection("user", "pass");
-        CallableStatement call = conn.prepareCall("{call demo()}");
-        assertThat(conn.prepareStatement("SELECT 1")).isNotNull();
-        assertThat(conn.createStatement()).isNotNull();
+        try (UtcJdbcConversions.UtcTimestampDataSource ds = new UtcJdbcConversions.UtcTimestampDataSource(delegateDs)) {
+            Connection conn = ds.getConnection("user", "pass");
+            CallableStatement call = conn.prepareCall("{call demo()}");
+            assertThat(conn.prepareStatement("SELECT 1")).isNotNull();
+            assertThat(conn.createStatement()).isNotNull();
 
-        ResultSet rs = call.executeQuery();
-        assertThat(conn.equals(conn)).isTrue();
-        assertThat(conn.equals(delegateConn)).isFalse();
-        assertThat(conn.hashCode()).isEqualTo(System.identityHashCode(conn));
-        assertThat(conn.toString()).isEqualTo(delegateConn.toString());
-        assertThat(call.equals(call)).isTrue();
-        assertThat(call.hashCode()).isEqualTo(System.identityHashCode(call));
-        assertThat(call.getConnection()).isSameAs(conn);
-        assertThat(rs.equals(rs)).isTrue();
-        assertThat(rs.hashCode()).isEqualTo(System.identityHashCode(rs));
-        assertThat(rs.getStatement()).isSameAs(call);
-        assertThat(rs.getObject(1)).isEqualTo(createdAt);
-        assertThat(rs.getObject("created_at")).isEqualTo(createdAt);
-        assertThat(rs.getObject("updated_at")).isEqualTo(updatedAt);
-        assertThat(rs.getObject("name")).isEqualTo("alice");
-        assertThat(rs.getObject("unknown_col")).isEqualTo("fallback");
-        assertThat(rs.getObject(0)).isEqualTo("zero");
-        assertThat(rs.getObject(5)).isEqualTo("oob");
-        assertThat(rs.getObject(4, String.class)).isEqualTo("typed");
+            ResultSet rs = call.executeQuery();
+            assertThat(conn.equals(conn)).isTrue();
+            assertThat(conn.equals(delegateConn)).isFalse();
+            assertThat(conn.hashCode()).isEqualTo(System.identityHashCode(conn));
+            assertThat(conn.toString()).isEqualTo(delegateConn.toString());
+            assertThat(call.equals(call)).isTrue();
+            assertThat(call.hashCode()).isEqualTo(System.identityHashCode(call));
+            assertThat(call.getConnection()).isSameAs(conn);
+            assertThat(rs.equals(rs)).isTrue();
+            assertThat(rs.hashCode()).isEqualTo(System.identityHashCode(rs));
+            assertThat(rs.getStatement()).isSameAs(call);
+            assertThat(rs.getObject(1)).isEqualTo(createdAt);
+            assertThat(rs.getObject("created_at")).isEqualTo(createdAt);
+            assertThat(rs.getObject("updated_at")).isEqualTo(updatedAt);
+            assertThat(rs.getObject("name")).isEqualTo("alice");
+            assertThat(rs.getObject("unknown_col")).isEqualTo("fallback");
+            assertThat(rs.getObject(0)).isEqualTo("zero");
+            assertThat(rs.getObject(5)).isEqualTo("oob");
+            assertThat(rs.getObject(4, String.class)).isEqualTo("typed");
 
-        Mockito.verify(delegateRs).getObject(1, LocalDateTime.class);
-        Mockito.verify(delegateRs).getObject("created_at", LocalDateTime.class);
-        Mockito.verify(delegateRs).getObject("updated_at", LocalDateTime.class);
-        Mockito.verify(delegateRs).getObject("name");
-        Mockito.verify(delegateRs).getObject("unknown_col");
+            Mockito.verify(delegateRs).getObject(1, LocalDateTime.class);
+            Mockito.verify(delegateRs).getObject("created_at", LocalDateTime.class);
+            Mockito.verify(delegateRs).getObject("updated_at", LocalDateTime.class);
+            Mockito.verify(delegateRs).getObject("name");
+            Mockito.verify(delegateRs).getObject("unknown_col");
+        }
     }
 
     @Test

@@ -44,11 +44,11 @@ public class ArtifactMapper {
         Objects.requireNonNull(spec, "spec");
         Objects.requireNonNull(at, "at");
         ArtifactPurpose purpose = switch (spec.origin()) {
-            case ArtifactOrigin.Transfer transfer -> ArtifactPurpose.TRANSFER;
-            case ArtifactOrigin.Staged staged -> ArtifactPurpose.STAGED;
+            case ArtifactOrigin.Transfer _ -> ArtifactPurpose.TRANSFER;
+            case ArtifactOrigin.Staged _ -> ArtifactPurpose.STAGED;
         };
         String publicUuid = switch (spec.origin()) {
-            case ArtifactOrigin.Transfer transfer -> null;
+            case ArtifactOrigin.Transfer _ -> null;
             case ArtifactOrigin.Staged staged -> staged.publicUuid().text();
         };
         String ownerId = switch (spec.origin()) {
@@ -65,19 +65,19 @@ public class ArtifactMapper {
             case ArtifactOrigin.Staged staged -> checkedKey(staged.operationKey());
         };
         String remotePath = switch (spec.destination()) {
-            case ArtifactDestination.Unassigned unassigned -> null;
+            case ArtifactDestination.Unassigned _ -> null;
             case ArtifactDestination.Assigned assigned -> assigned.path().value();
         };
         String targetId = switch (spec.destination()) {
-            case ArtifactDestination.Unassigned unassigned -> null;
+            case ArtifactDestination.Unassigned _ -> null;
             case ArtifactDestination.Assigned assigned -> assigned.targetId().value();
         };
         String targetRevision = switch (spec.destination()) {
-            case ArtifactDestination.Unassigned unassigned -> null;
+            case ArtifactDestination.Unassigned _ -> null;
             case ArtifactDestination.Assigned assigned -> assigned.targetRevision().hex();
         };
         BindingKind binding = switch (spec.destination()) {
-            case ArtifactDestination.Unassigned unassigned -> BindingKind.UNBOUND;
+            case ArtifactDestination.Unassigned _ -> BindingKind.UNBOUND;
             case ArtifactDestination.Assigned assigned -> assigned.binding();
         };
         return new ArtifactRow(id.value(), spec.direction(), purpose, ArtifactState.STAGING, publicUuid, ownerId, operationKey, spec.fileName().value(), remotePath,

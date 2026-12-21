@@ -138,7 +138,7 @@ class DownloadOperationRunnerFailureTest {
         IllegalStateException storeFailure = new IllegalStateException("injected: the artifact table cannot be read");
         DownloadOperationRunner runner = runner(found(), () -> {
             throw storeFailure;
-        }, platform(TargetOs.LINUX, () -> new PathPolicyBinding.NoRootPolicy()), () -> new DownloadResult.Failed(io.github.jaeseongs95.opermand.app.remote.TransferFailureCause.CONNECT_FAILED));
+        }, platform(TargetOs.LINUX, PathPolicyBinding.NoRootPolicy::new), () -> new DownloadResult.Failed(io.github.jaeseongs95.opermand.app.remote.TransferFailureCause.CONNECT_FAILED));
 
         ExecutionReport report = runner.run(operation(), CONTROL);
 
@@ -212,7 +212,7 @@ class DownloadOperationRunnerFailureTest {
         assertThat(adapterCalls).hasValue(0);
         assertThat(registryCalls).as("the policy is asked before anything is reserved").isEmpty();
 
-        DownloadOperationRunner gone = runner(id -> new TargetLookup.NotRegistered(id), () -> new ArtifactReservation.Reserved(RESERVED), linux(),
+        DownloadOperationRunner gone = runner(TargetLookup.NotRegistered::new, () -> new ArtifactReservation.Reserved(RESERVED), linux(),
             () -> new DownloadResult.Failed(io.github.jaeseongs95.opermand.app.remote.TransferFailureCause.CONNECT_FAILED));
         assertThatThrownBy(() -> gone.run(operation(), CONTROL)).isInstanceOfSatisfying(DispatchRefusedException.class,
             refused -> assertThat(refused.failure()).isEqualTo(DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD)));
@@ -223,7 +223,7 @@ class DownloadOperationRunnerFailureTest {
         assertThat(outcome.remoteState()).as("a download changes nothing on the target").isEqualTo(RemoteState.NOT_DISPATCHED);
         assertThat(outcome.reconciliation()).isEqualTo(Reconciliation.NOT_REQUIRED);
         assertThat(outcome.failure()).isEqualTo(new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.OPERATION_FAILED, RemoteOutcome.NOT_STARTED));
-        assertThat(outcome.texts().get(0)).isEqualTo("LOCAL_IO_FAILED: The portal failed locally (its storage or an internal error); nothing on the target changed.");
+        assertThat(outcome.texts().getFirst()).isEqualTo("LOCAL_IO_FAILED: The portal failed locally (its storage or an internal error); nothing on the target changed.");
     }
 
     private void assertDiscarded() {
@@ -234,9 +234,9 @@ class DownloadOperationRunnerFailureTest {
     private void assertCauseLogged(Throwable cause) {
         List<ILoggingEvent> events = appender.list.stream().filter(event -> event.getLevel().isGreaterOrEqual(Level.WARN)).toList();
         assertThat(events).as("the cause is logged once at WARN or above").hasSize(1);
-        assertThat(events.get(0).getThrowableProxy()).as("with the throwable").isNotNull();
-        assertThat(events.get(0).getThrowableProxy().getClassName()).isEqualTo(cause.getClass().getName());
-        assertThat(events.get(0).getThrowableProxy().getMessage()).isEqualTo(cause.getMessage());
+        assertThat(events.getFirst().getThrowableProxy()).as("with the throwable").isNotNull();
+        assertThat(events.getFirst().getThrowableProxy().getClassName()).isEqualTo(cause.getClass().getName());
+        assertThat(events.getFirst().getThrowableProxy().getMessage()).isEqualTo(cause.getMessage());
     }
 
     // ---- fakes ----
@@ -246,14 +246,8 @@ class DownloadOperationRunnerFailureTest {
     }
 
     private DownloadOperationRunner runner(TargetSource source, Supplier<ArtifactReservation> reservation, TargetPlatform linuxPlatform, Supplier<DownloadResult> adapter) {
-        ArtifactRegistry registry = recording(ArtifactRegistry.class, registryCalls, method -> switch (method) {
-            case "reserve" -> reservation.get();
-            default -> null;
-        });
-        ArtifactPayloadStore payloads = recording(ArtifactPayloadStore.class, payloadCalls, method -> switch (method) {
-            case "usable" -> new DiskSpace(Long.MAX_VALUE);
-            default -> null;
-        });
+        ArtifactRegistry registry = recording(ArtifactRegistry.class, registryCalls, method -> "reserve".equals(method) ? reservation.get() : null);
+        ArtifactPayloadStore payloads = recording(ArtifactPayloadStore.class, payloadCalls, method -> "usable".equals(method) ? new DiskSpace(Long.MAX_VALUE) : null);
         RemoteFileTransfer transfer = new RemoteFileTransfer() {
             @Override
             public UploadResult upload(UploadRequest request, PayloadSource source, ExecutionControl control) {
@@ -276,7 +270,7 @@ class DownloadOperationRunnerFailureTest {
                 throw new UnsupportedOperationException("not a download");
             }
         };
-        TargetPlatformRegistry platforms = new TargetPlatformRegistry(List.of(linuxPlatform, platform(TargetOs.WINDOWS, () -> new PathPolicyBinding.NoRootPolicy())));
+        TargetPlatformRegistry platforms = new TargetPlatformRegistry(List.of(linuxPlatform, platform(TargetOs.WINDOWS, PathPolicyBinding.NoRootPolicy::new)));
         TransferOutcomes outcomes = new TransferOutcomes();
         DownloadService service = new DownloadService(registry, payloads, transfer, new TransferSupport(platforms), outcomes, TransferLimits.defaults(), StagingTimes.defaults(),
             DIGEST, Clock.fixed(Instant.parse("2026-11-16T00:00:00Z"), ZoneOffset.UTC));
@@ -303,7 +297,7 @@ class DownloadOperationRunnerFailureTest {
     }
 
     private static TargetPlatform linux() {
-        return platform(TargetOs.LINUX, () -> new PathPolicyBinding.NoRootPolicy());
+        return platform(TargetOs.LINUX, PathPolicyBinding.NoRootPolicy::new);
     }
 
     /** A platform that answers what a download asks of it; the rest is not used. */

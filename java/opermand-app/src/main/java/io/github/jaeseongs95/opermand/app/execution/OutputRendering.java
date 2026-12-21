@@ -52,7 +52,8 @@ final class OutputRendering {
 
         @Override
         public boolean equals(Object other) {
-            return other instanceof Rendered that && java.util.Arrays.equals(json, that.json) && java.util.Arrays.equals(text, that.text);
+            return other instanceof Rendered(byte[] otherJson, byte[] otherText)
+                && java.util.Arrays.equals(json, otherJson) && java.util.Arrays.equals(text, otherText);
         }
 
         @Override

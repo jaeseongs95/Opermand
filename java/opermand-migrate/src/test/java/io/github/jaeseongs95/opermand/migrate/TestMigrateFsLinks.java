@@ -6,8 +6,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.FileSystems;
+import java.nio.file.FileStore;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -25,9 +26,15 @@ public final class TestMigrateFsLinks {
             Files.createSymbolicLink(link, target);
             return link;
         } catch (UnsupportedOperationException | IOException e) {
-            Path storeProbe = link.getParent() != null ? link.getParent() : link.toAbsolutePath().getParent();
-            if (!Files.getFileStore(storeProbe).supportsFileAttributeView("acl")
-                || FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+            Path storeProbe = link.toAbsolutePath().getParent();
+            while (storeProbe != null && !Files.exists(storeProbe)) {
+                storeProbe = storeProbe.getParent();
+            }
+            if (storeProbe == null) {
+                throw e;
+            }
+            FileStore store = Files.getFileStore(storeProbe);
+            if (!store.supportsFileAttributeView("acl") || store.supportsFileAttributeView("posix")) {
                 throw e;
             }
             return createNtfsJunction(link, target);
@@ -38,7 +45,8 @@ public final class TestMigrateFsLinks {
     public static Path createNtfsJunction(Path link, Path target) throws IOException, InterruptedException {
         String linkAbs = requireSafeMklinkArgument(link.toAbsolutePath().toString(), "link");
         String targetAbs = requireSafeMklinkArgument(target.toAbsolutePath().toString(), "target");
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", linkAbs, targetAbs)
+        Path cmdExe = resolveCmdExe();
+        Process p = new ProcessBuilder(cmdExe.toString(), "/c", "mklink", "/J", linkAbs, targetAbs)
             .redirectErrorStream(true)
             .start();
         CompletableFuture<String> outFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(p.getInputStream()));
@@ -57,16 +65,31 @@ public final class TestMigrateFsLinks {
             Thread.currentThread().interrupt();
             throw e;
         } finally {
+            if (!outFuture.isDone()) {
+                outFuture.cancel(true);
+            }
             if (!finished) {
                 p.destroyForcibly();
             }
         }
     }
 
+    private static Path resolveCmdExe() throws IOException {
+        String systemRoot = System.getenv("SystemRoot");
+        if (systemRoot == null || systemRoot.isBlank()) {
+            throw new IOException("SystemRoot environment variable is unavailable for locating cmd.exe");
+        }
+        Path cmdExe = Path.of(systemRoot, "System32", "cmd.exe").toAbsolutePath().normalize();
+        if (!Files.isRegularFile(cmdExe, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("cmd.exe is not a regular file at " + cmdExe);
+        }
+        return cmdExe;
+    }
+
     private static String requireSafeMklinkArgument(String value, String label) {
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (c < 0x20 || "&|^%!\"()<>".indexOf(c) >= 0) {
+            if (c < 0x20 || c == 0x7F || ";,=&|^%!\"()<>".indexOf(c) >= 0) {
                 throw new IllegalArgumentException("Unsafe character for mklink /J in " + label);
             }
         }

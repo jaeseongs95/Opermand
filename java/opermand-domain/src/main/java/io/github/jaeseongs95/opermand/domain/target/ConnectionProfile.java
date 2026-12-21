@@ -51,27 +51,23 @@ public record ConnectionProfile(String host, int port, String user, Setting<Stri
     }
 
     /** Writes only the seven connection core fields into a canonical form, for the connection identity of a target. */
-    CanonicalForm describeConnectionTo(CanonicalForm form) {
-        return describeConnectionTo(form, "connection");
+    void describeConnectionTo(CanonicalForm form) {
+        describeConnectionTo(form, "connection");
     }
 
     /** The seven connection core fields under the prefix: the connection of a jump host is part of the identity of the connection that goes through it. */
-    CanonicalForm describeConnectionTo(CanonicalForm form, String prefix) {
-        form.field(prefix + ".host", host).field(prefix + ".port", port).field(prefix + ".user", user);
-        pinnedHostKey.describeTo(form, prefix + ".pinnedHostKey", key -> key);
-        via.describeTo(form, prefix + ".via", ProfileAlias::value);
-        form.field(prefix + ".auth", auth.name());
-        return keyRef.describeTo(form, prefix + ".keyRef", key -> key);
-    }
-
-    /** Writes every field into a canonical form under the prefix, for the revision of the target. */
-    CanonicalForm describeTo(CanonicalForm form, String prefix) {
+    void describeConnectionTo(CanonicalForm form, String prefix) {
         form.field(prefix + ".host", host).field(prefix + ".port", port).field(prefix + ".user", user);
         pinnedHostKey.describeTo(form, prefix + ".pinnedHostKey", key -> key);
         via.describeTo(form, prefix + ".via", ProfileAlias::value);
         form.field(prefix + ".auth", auth.name());
         keyRef.describeTo(form, prefix + ".keyRef", key -> key);
+    }
+
+    /** Writes every field into a canonical form under the prefix, for the revision of the target. */
+    void describeTo(CanonicalForm form, String prefix) {
+        describeConnectionTo(form, prefix);
         workdir.describeTo(form, prefix + ".workdir", directory -> directory);
-        return form.field(prefix + ".access", access.name()).field(prefix + ".tty", tty.name());
+        form.field(prefix + ".access", access.name()).field(prefix + ".tty", tty.name());
     }
 }

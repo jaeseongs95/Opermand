@@ -207,9 +207,9 @@ class TargetManagementServiceTest {
 
         TargetManagementService svc = new TargetManagementService(
             registry, store, secretStore,
-            id -> busy.get() ? new ActiveTargetWorkCheck.TargetBusyStatus(1, 0) : new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> busy.get() ? new ActiveTargetWorkCheck.TargetBusyStatus(1, 0) : new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             evicted::add,
-            alias -> failProbe.get()
+            _ -> failProbe.get()
                 ? new SshConnectionTester.ConnectionTestResult.Unreachable("AUTHENTICATION_FAILED", "denied")
                 : new SshConnectionTester.ConnectionTestResult.Reachable(12L),
             audits::add,
@@ -278,8 +278,8 @@ class TargetManagementServiceTest {
         TargetManagementService svc = new TargetManagementService(
             registry, store, secretStore,
             id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             ev -> {
                 if (failAudit.get()) {
                     throw new IllegalStateException("simulated tx abort");
@@ -531,8 +531,8 @@ class TargetManagementServiceTest {
         // Null secretStore rejects stored secret write with SECRET_ERROR
         TargetManagementService noVaultSvc = new TargetManagementService(
             registry, store, null, id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            alias -> {}, alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> {}, alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         assertThatThrownBy(() -> noVaultSvc.attach(directAttach(7L, "nv1", "h.internal", null, SecretValue.of("pw")), "o"))
             .isInstanceOf(TargetManagementException.class)
@@ -627,9 +627,9 @@ class TargetManagementServiceTest {
         InMemoryTargetStore jumpStore = new InMemoryTargetStore();
         TargetManagementService jumpSvc = new TargetManagementService(
             new LiveTargetRegistry(jumpSeed, new Sha256Digester()), jumpStore, secretStore,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(jumpStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), jumpSeed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(jumpStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), jumpSeed
         );
         jumpSvc.run();
         assertThatThrownBy(() -> jumpSvc.attach(directAttach(1L, "cyc", "h.internal", "j1", null), "o"))
@@ -710,9 +710,9 @@ class TargetManagementServiceTest {
 
         TargetManagementService svc = new TargetManagementService(
             registry, store, secretStore,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(2L),
-            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(2L),
+            _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         svc.run();
 
@@ -774,9 +774,9 @@ class TargetManagementServiceTest {
         };
         TargetManagementService casSvc = new TargetManagementService(
             registry, racingCasStore, secretStore,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         casSvc.run();
         assertThatThrownBy(() -> casSvc.attach(directAttach(3L, "race1", "h.internal", null, null), "owner"))
@@ -791,9 +791,9 @@ class TargetManagementServiceTest {
         MemorySecretStore lazySecrets = new MemorySecretStore();
         TargetManagementService lazySvc = new TargetManagementService(
             lazyRegistry, lazyStore, lazySecrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(3L),
-            ev -> {}, new InMemoryTxManager(lazyStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(3L),
+            _ -> {}, new InMemoryTxManager(lazyStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         assertThat(lazySvc.testConnection(new TargetId("desknode"), "owner").reachable()).isTrue();
 
@@ -961,9 +961,9 @@ class TargetManagementServiceTest {
         };
         TargetManagementService dupSvc = new TargetManagementService(
             lazyRegistry, racingDupStore, lazySecrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(lazyStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(lazyStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         dupSvc.run();
         loadCount.set(0);
@@ -1047,8 +1047,8 @@ class TargetManagementServiceTest {
             registry, store, throwingDeleteSecrets,
             id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             evicted::add,
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(5L),
-            ev -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(5L),
+            _ -> {},
             new InMemoryTxManager(store),
             new Sha256Digester(),
             Clock.fixed(NOW, ZoneOffset.UTC),
@@ -1086,9 +1086,9 @@ class TargetManagementServiceTest {
         InMemoryTargetStore cycStore = new InMemoryTargetStore();
         TargetManagementService cycSvc = new TargetManagementService(
             new LiveTargetRegistry(cycSeed, new Sha256Digester()), cycStore, throwingDeleteSecrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(cycStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), cycSeed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(cycStore), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), cycSeed
         );
         cycSvc.run();
         assertThatThrownBy(() -> cycSvc.attach(new TargetManagementPort.AttachTargetCommand(
@@ -1176,9 +1176,9 @@ class TargetManagementServiceTest {
         };
         TargetManagementService svc = new TargetManagementService(
             new LiveTargetRegistry(seed, new Sha256Digester()), store, throwingDeleteSecrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(4L),
-            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(4L),
+            _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         svc.run();
 
@@ -1271,9 +1271,9 @@ class TargetManagementServiceTest {
         };
         TargetManagementService droppingSvc = new TargetManagementService(
             new LiveTargetRegistry(seed, new Sha256Digester()), droppingStore, throwingDeleteSecrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         droppingSvc.run();
         assertThatThrownBy(() -> droppingSvc.attach(directAttach(6L, "dropped", "d.internal", null, null), "owner"))
@@ -1325,9 +1325,9 @@ class TargetManagementServiceTest {
         MemorySecretStore secrets = new MemorySecretStore();
         TargetManagementService svc = new TargetManagementService(
             registry, store, secrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         svc.run();
 
@@ -1499,7 +1499,7 @@ class TargetManagementServiceTest {
                     throw new IllegalStateException("evict boom for " + alias.value());
                 }
             },
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(2L),
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(2L),
             audits::add,
             new InMemoryTxManager(store),
             new Sha256Digester(),
@@ -1565,8 +1565,8 @@ class TargetManagementServiceTest {
             postCommitDroppingAttachStore,
             secrets,
             id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             audits::add,
             new InMemoryTxManager(store),
             new Sha256Digester(),
@@ -1609,8 +1609,8 @@ class TargetManagementServiceTest {
             postCommitDroppingUpdateStore,
             secrets,
             id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             audits::add,
             new InMemoryTxManager(store),
             new Sha256Digester(),
@@ -1664,8 +1664,8 @@ class TargetManagementServiceTest {
             publishFailingAttachStore,
             secrets,
             id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             audits::add,
             new InMemoryTxManager(store),
             new Sha256Digester(),
@@ -1715,8 +1715,8 @@ class TargetManagementServiceTest {
             publishFailingUpdateStore,
             secrets,
             id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             audits::add,
             new InMemoryTxManager(store),
             new Sha256Digester(),
@@ -1786,8 +1786,8 @@ class TargetManagementServiceTest {
         TargetManagementService svc = new TargetManagementService(
             registry, store, secretStore,
             id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             audits::add,
             new InMemoryTxManager(store),
             new Sha256Digester(),
@@ -1861,9 +1861,9 @@ class TargetManagementServiceTest {
         TargetManagementService svc = new TargetManagementService(
             registry, store, new MemorySecretStore(),
             id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            alias -> {},
-            alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {},
+            _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            _ -> {},
             new InMemoryTxManager(store),
             new Sha256Digester(),
             Clock.fixed(NOW, ZoneOffset.UTC),
@@ -1925,7 +1925,7 @@ class TargetManagementServiceTest {
                 1L, "node-rp", "Node", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
                 null, 22, null, null, null, null,
                 null, null, false, null, false, null, null, null,
-                "ex_ro".equals(bad) ? "other" : bad, "ex_rw", null, null, null, null, 10, 4
+                bad, "ex_rw", null, null, null, null, 10, 4
             ));
             assertInvalidFieldMessage(svc, "writeProfile", new TargetManagementPort.AttachTargetCommand(
                 1L, "node-wp", "Node", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,

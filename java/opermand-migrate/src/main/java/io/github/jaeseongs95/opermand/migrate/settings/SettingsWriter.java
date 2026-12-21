@@ -19,7 +19,7 @@ public final class SettingsWriter {
     private final OwnerOnlyFile files = new OwnerOnlyFile();
     private final PrivateFileVault vault = PrivateFileVault.defaultVault();
 
-    /** What the write did. */
+    /** Outcome of writing the settings file. */
     public enum Result {
         /** The file was made now. */
         WRITTEN,

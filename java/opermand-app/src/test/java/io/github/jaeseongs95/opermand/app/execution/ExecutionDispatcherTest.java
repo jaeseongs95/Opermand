@@ -182,7 +182,7 @@ class ExecutionDispatcherTest {
     @Test
     @DisplayName("start handles executor rejection by releasing running state and refusing or cancelling the operation")
     void startHandlesExecutorRejectionAndRefuseOrCancelStates() {
-        Operation starting = startingOperation(OP_1);
+        Operation starting = startingOperation();
         Operation terminating = starting.requestCancel(NOW);
         Operation runningOp = starting.markRunning(NOW);
 
@@ -228,7 +228,7 @@ class ExecutionDispatcherTest {
     @Test
     @DisplayName("settle handles missing operation, already-settled state, store persistence error, and timeline persistence failure")
     void settleCoversMissingNonActivePersistenceFailureAndTimelineFailure() {
-        Operation starting = startingOperation(OP_1);
+        Operation starting = startingOperation();
         Operation runningOp = starting.markRunning(NOW);
         Operation completedOp = runningOp.settle(ExecutionOutcome.exited(0, List.of()), NOW);
 
@@ -305,7 +305,9 @@ class ExecutionDispatcherTest {
         CountDownLatch releaseDrain = new CountDownLatch(1);
         when(scheduler.select(any())).thenAnswer(inv -> {
             enteredDrain.countDown();
-            releaseDrain.await(5, TimeUnit.SECONDS);
+            if (!releaseDrain.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Drain wait timed out");
+            }
             return new SchedulingDecision.Idle();
         });
         AtomicReference<Thread> workerThread = new AtomicReference<>();
@@ -316,23 +318,24 @@ class ExecutionDispatcherTest {
         }, List.of());
         threadedDispatcher.open();
         assertThat(enteredDrain.await(5, TimeUnit.SECONDS)).isTrue();
+        java.util.concurrent.atomic.AtomicBoolean restoredInterrupt = new java.util.concurrent.atomic.AtomicBoolean();
         try {
             Thread.currentThread().interrupt();
             assertThat(threadedDispatcher.closeAndDrain(Duration.ofSeconds(5))).isFalse();
-            assertThat(Thread.interrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            restoredInterrupt.set(Thread.interrupted());
             releaseDrain.countDown();
             if (workerThread.get() != null) {
                 workerThread.get().join(5_000);
             }
         }
+        assertThat(restoredInterrupt.get()).isTrue();
     }
 
     @Test
     @DisplayName("retries optimistic CAS conflicts during refuseOrCancel and settle, stops on terminal reloads, and wraps unrecoverable persistence conflicts")
     void coversRefuseOrCancelAndSettleCasRetryPaths() {
-        Operation starting = startingOperation(OP_1);
+        Operation starting = startingOperation();
         Operation runningOp = starting.markRunning(NOW);
         Operation terminatingFromStarting = starting.requestCancel(NOW);
         Operation terminatingFromRunning = runningOp.requestCancel(NOW);
@@ -426,13 +429,13 @@ class ExecutionDispatcherTest {
             expiry, writes, outcomes, events, running, checks, timelines, executor, CLOCK, runners);
     }
 
-    private Operation startingOperation(OperationId id) {
+    private Operation startingOperation() {
         TargetRevision rev = new TargetRevision(DIGESTER.digestUtf8("rev"));
         NewOperation spec = NewOperation.of(DIGESTER, new RequestKey("disp-key-1234567890"), new OwnerId("owner"),
             new TargetId("linux-1"), rev, new ProfileAlias("rw"),
             new CommandInput(new CommandText("echo ok"), new Utf8Text(""), new Utf8Text("")),
             new ConflictKey.None(), new Deadline.None());
-        Operation pending = Operation.admit(spec, id, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L));
+        Operation pending = Operation.admit(spec, OP_1, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L));
         Operation queued = pending.enqueue(new StartAuthority.Owner(), NOW);
         return queued.claim(NOW);
     }

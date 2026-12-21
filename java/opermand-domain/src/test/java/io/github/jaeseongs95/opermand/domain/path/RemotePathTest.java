@@ -24,17 +24,21 @@ class RemotePathTest {
     @Test
     @DisplayName("S2-VA-04 a Windows path: the drive root, dot parts, doubled separators, stream names, reserved device names and unsafe endings are refused")
     void windowsPathRefused() {
-        String longPath = "C:\\" + "a".repeat(4094);
-        List<String> refused = List.of("", "C:", "C:relative.bin", "C:/", "C:\\", "/tmp/file", "\\\\server\\share\\file", "\\\\?\\C:\\file", "\\\\.\\NUL", "C:/file:stream",
-            "C:\\..\\file", "C:\\.\\file", "C:\\a\\.", "C:\\a\\..\\b", "C:\\a\\\\b", "C:/a//b", "C:/file/", "C:\\a.", "C:\\a ", "C:\\a\nb", "C:\\a\u200bb", "C:\\a?b",
-            "C:\\a*b", "C:\\a\"b", "C:\\a<b", "C:\\a|b", "C:\\CON", "C:\\nul.txt", "C:\\AUX\\file", "C:\\prn", "C:\\COM1.log", "C:\\lpt9", "C:\\COM\u00b9", "C:\\LPT\u00b2",
-            " C:\\file", "C:\\file ", longPath);
+        List<String> refused = refusedWindowsPaths();
         for (String path : refused) {
             assertThatThrownBy(() -> new WindowsRemotePath(path)).as("path %s", path).isInstanceOf(IllegalArgumentException.class);
         }
         assertThat(new WindowsRemotePath("C:\\" + "a".repeat(4093)).value()).hasSize(4096);
         assertThat(new WindowsRemotePath("C:\\CONSOLE").value()).as("CON is reserved only as a whole name or before a dot").isEqualTo("C:\\CONSOLE");
         assertThat(new WindowsRemotePath("C:\\COM10").value()).isEqualTo("C:\\COM10");
+    }
+
+    private static List<String> refusedWindowsPaths() {
+        String longPath = "C:\\" + "a".repeat(4094);
+        return List.of("", "C:", "C:relative.bin", "C:/", "C:\\", "/tmp/file", "\\\\server\\share\\file", "\\\\?\\C:\\file", "\\\\.\\NUL", "C:/file:stream",
+            "C:\\..\\file", "C:\\.\\file", "C:\\a\\.", "C:\\a\\..\\b", "C:\\a\\\\b", "C:/a//b", "C:/file/", "C:\\a.", "C:\\a ", "C:\\a\nb", "C:\\a\u200bb", "C:\\a?b",
+            "C:\\a*b", "C:\\a\"b", "C:\\a<b", "C:\\a|b", "C:\\CON", "C:\\nul.txt", "C:\\AUX\\file", "C:\\prn", "C:\\COM1.log", "C:\\lpt9", "C:\\COM\u00b9", "C:\\LPT\u00b2",
+            " C:\\file", "C:\\file ", longPath);
     }
 
     @Test

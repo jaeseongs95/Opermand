@@ -69,24 +69,29 @@ public record Utf8Text(String value) {
 
     /**
      * Rejects control (Cc), format (Cf — including BiDi marks/overrides, ZWSP/ZWNJ/ZWJ, soft hyphen, BOM, Unicode Tag characters),
-     * line/paragraph separators (Zl/Zp), Unicode Tag block {@code U+E0000..U+E007F} (including unassigned {@code U+E0000}),
+     * line/paragraph separators (Zl/Zp), assigned Mongolian Free Variation Selectors ({@code U+180B..U+180F}),
+     * all remaining {@code Default_Ignorable_Code_Point} ranges ({@code U+2060..U+206F}, {@code U+E0000..U+E0FFF}),
      * Variation Selectors ({@code U+FE00..U+FE0F} and {@code U+E0100..U+E01EF}), Braille Pattern Blank ({@code U+2800}),
-     * Object Replacement Character ({@code U+FFFC}), interlinear annotations/specials ({@code U+FFF0..U+FFFB}),
+     * Object Replacement and Replacement Characters ({@code U+FFFC..U+FFFD}), interlinear annotations/specials ({@code U+FFF0..U+FFFB}),
+     * Unicode noncharacters ({@code U+FDD0..U+FDEF} and {@code U+xxFFFE..U+xxFFFF} across planes 0..16),
      * and invisible filler code points ({@code U+034F}, {@code U+115F}, {@code U+1160}, {@code U+17B4}, {@code U+17B5},
-     * {@code U+180E}, {@code U+3164}, {@code U+FFA0}) that can disguise commands, contexts, or filenames in approval UIs.
+     * {@code U+3164}, {@code U+FFA0}) that can disguise commands, contexts, or filenames in approval UIs.
      */
-    private static boolean isHiddenCodePoint(int cp) {
+    public static boolean isHiddenCodePoint(int cp) {
         int type = Character.getType(cp);
         if (type == Character.CONTROL || type == Character.FORMAT
             || type == Character.LINE_SEPARATOR || type == Character.PARAGRAPH_SEPARATOR) {
             return true;
         }
         return cp == 0x034F || cp == 0x115F || cp == 0x1160 || cp == 0x17B4 || cp == 0x17B5
-            || cp == 0x180E || cp == 0x2800 || cp == 0x3164 || cp == 0xFFA0
+            || cp == 0x2800 || cp == 0x3164 || cp == 0xFFA0
+            || (cp >= 0x180B && cp <= 0x180F)
+            || (cp >= 0x2060 && cp <= 0x206F)
+            || (cp >= 0xFDD0 && cp <= 0xFDEF)
             || (cp >= 0xFE00 && cp <= 0xFE0F)
-            || (cp >= 0xFFF0 && cp <= 0xFFFC)
-            || (cp >= 0xE0000 && cp <= 0xE007F)
-            || (cp >= 0xE0100 && cp <= 0xE01EF);
+            || (cp >= 0xFFF0 && cp <= 0xFFFF)
+            || (cp >= 0xE0000 && cp <= 0xE0FFF)
+            || (cp >= 0 && cp <= 0x10FFFF && (cp & 0xFFFF) >= 0xFFFE);
     }
 
     private static boolean isEcmaWhitespace(int codePoint) {

@@ -51,8 +51,8 @@ class JdbcMaintenanceStoreTest {
         this.tx = new TransactionTemplate(transactionManager);
     }
 
-    private void refusedReservation(Instant at) {
-        assertThatThrownBy(() -> savepoints.run(() -> store.reserve(at))).isInstanceOfSatisfying(RequestRefusedException.class,
+    private void refusedReservation() {
+        assertThatThrownBy(() -> savepoints.run(() -> store.reserve(T2))).isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(RequestErrorCode.MAINTENANCE_ACTIVE));
     }
 
@@ -61,13 +61,13 @@ class JdbcMaintenanceStoreTest {
     void reservationExcludesDuplicatesAndReleasesCleanly() {
         assertThat(store.occupied()).isFalse();
         assertThat(store.reservedAt()).isEmpty();
-        assertThatThrownBy(() -> savepoints.run(() -> store.release())).isInstanceOfSatisfying(RequestRefusedException.class,
+        assertThatThrownBy(() -> savepoints.run(store::release)).isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(RequestErrorCode.REQUEST_REFUSED));
 
         store.reserve(T1);
         assertThat(store.occupied()).isTrue();
         assertThat(store.reservedAt()).contains(T1);
-        refusedReservation(T2);
+        refusedReservation();
 
         store.release();
         assertThat(store.occupied()).isFalse();
@@ -82,8 +82,8 @@ class JdbcMaintenanceStoreTest {
     @DisplayName("TC-D0124-02 / S2-DB-17: a refused reservation leaves the same transaction usable: it reads, releases and reserves again")
     void aRefusedReservationLeavesTheTransactionUsable() {
         store.reserve(T1);
-        refusedReservation(T2);
-        refusedReservation(T2);
+        refusedReservation();
+        refusedReservation();
 
         assertThat(store.occupied()).isTrue();
         store.release();
@@ -128,7 +128,7 @@ class JdbcMaintenanceStoreTest {
                 }));
                 assertThat(holderReady.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
 
-                Future<Optional<ErrorCode>> second = pool.submit(() -> attemptRelease());
+                Future<Optional<ErrorCode>> second = pool.submit(this::attemptRelease);
                 try {
                     H2LockWaits.awaitWaiting(jdbc, holderSession.get(), "maintenance_reservation", 1, second);
                 } finally {

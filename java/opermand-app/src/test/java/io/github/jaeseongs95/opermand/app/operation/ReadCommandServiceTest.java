@@ -67,7 +67,6 @@ class ReadCommandServiceTest {
     private static final ResolvedTarget TARGET = resolvedTarget();
     private static final OperationId OP_ID = new OperationId("7".repeat(48));
 
-    private CurrentTargets targets;
     private OperationIntake intake;
     private OperationsService operations;
     private AtomicReference<Instant> now;
@@ -75,7 +74,7 @@ class ReadCommandServiceTest {
 
     @BeforeEach
     void setUp() {
-        targets = mock(CurrentTargets.class);
+        CurrentTargets targets = mock(CurrentTargets.class);
         intake = mock(OperationIntake.class);
         operations = mock(OperationsService.class);
         now = new AtomicReference<>(START);

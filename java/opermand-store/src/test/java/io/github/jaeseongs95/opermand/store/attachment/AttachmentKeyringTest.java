@@ -81,7 +81,10 @@ class AttachmentKeyringTest {
 
     private static void writePrivateString(PrivateStorages storages, Path path, String content) throws IOException {
         try (var ch = storages.open(path, java.util.Set.of(java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE))) {
-            ch.write(java.nio.ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8)));
+            java.nio.ByteBuffer buf = java.nio.ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8));
+            while (buf.hasRemaining()) {
+                assertThat(ch.write(buf)).isPositive();
+            }
         }
     }
 }

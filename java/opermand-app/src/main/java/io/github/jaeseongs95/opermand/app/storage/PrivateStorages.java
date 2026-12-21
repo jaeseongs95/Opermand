@@ -10,6 +10,8 @@ import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -55,6 +57,14 @@ public class PrivateStorages {
     public PrivateStorages(List<PrivateStorage> rules, FileStoreResolver storeResolver) {
         this.rules = List.copyOf(rules);
         this.storeResolver = Objects.requireNonNull(storeResolver, "storeResolver");
+    }
+
+    static Deque<Path> missingDirectories(Path folder) {
+        Deque<Path> missing = new ArrayDeque<>();
+        for (Path path = folder.toAbsolutePath().normalize(); path != null && !Files.exists(path, LinkOption.NOFOLLOW_LINKS); path = path.getParent()) {
+            missing.push(path);
+        }
+        return missing;
     }
 
     /** Creates the folder private to its owner; an existing folder is left as it is. */

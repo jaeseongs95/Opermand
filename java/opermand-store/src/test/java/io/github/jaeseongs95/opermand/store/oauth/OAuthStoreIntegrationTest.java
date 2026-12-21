@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -90,14 +91,14 @@ class OAuthStoreIntegrationTest {
         int exactPad = 16_384 - validTwoLines.getBytes(StandardCharsets.UTF_8).length;
         Path exactLimitKey = boundaryDir.resolve("ok_exact_limit.ed25519");
         try (var ch = privateStorages.open(exactLimitKey, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            ch.write(ByteBuffer.wrap((" ".repeat(exactPad) + validTwoLines).getBytes(StandardCharsets.UTF_8)));
+            writeFully(ch, " ".repeat(exactPad) + validTwoLines);
         }
         assertThat(store.loadAllKeys(boundaryDir)).containsOnlyKeys("ok_exact_limit");
         Files.deleteIfExists(exactLimitKey);
 
         Path overLimitKey = boundaryDir.resolve("ok_over_limit.ed25519");
         try (var ch = privateStorages.open(overLimitKey, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            ch.write(ByteBuffer.wrap((" ".repeat(exactPad + 1) + validTwoLines).getBytes(StandardCharsets.UTF_8)));
+            writeFully(ch, " ".repeat(exactPad + 1) + validTwoLines);
         }
         assertThatThrownBy(() -> store.loadAllKeys(boundaryDir))
             .isInstanceOf(UnsafeStorageException.class)
@@ -122,7 +123,7 @@ class OAuthStoreIntegrationTest {
         )) {
             Files.deleteIfExists(badKey);
             try (var ch = privateStorages.open(badKey, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                ch.write(ByteBuffer.wrap(badContent.getBytes(StandardCharsets.UTF_8)));
+                writeFully(ch, badContent);
             }
             assertThatThrownBy(() -> store.loadAllKeys(keyDir)).isInstanceOf(UnsafeStorageException.class);
         }
@@ -133,7 +134,7 @@ class OAuthStoreIntegrationTest {
         store.ensureSafeDirectory(orphanDir);
         AtomicBoolean failOnFileCheck = new AtomicBoolean(true);
         java.nio.file.FileStore orphanFileStore = Files.getFileStore(orphanDir);
-        PrivateStorage delegate = List.of(new PosixPrivateStorage(), new AclPrivateStorage()).stream()
+        PrivateStorage delegate = Stream.of(new PosixPrivateStorage(), new AclPrivateStorage())
             .filter(s -> s.supports(orphanFileStore))
             .findFirst()
             .orElseThrow();
@@ -517,6 +518,13 @@ class OAuthStoreIntegrationTest {
         assertThat(repository.rotateRefreshTokenIfActive(siblingRtHash, t0)).isZero();
     }
 
+    private static void writeFully(FileChannel channel, String content) throws IOException {
+        ByteBuffer buffer = ByteBuffer.wrap(content.getBytes(StandardCharsets.UTF_8));
+        while (buffer.hasRemaining()) {
+            assertThat(channel.write(buffer)).isPositive();
+        }
+    }
+
     private static AuthCodeRow handoff(String handoffHash, OAuthClientId clientId, Instant issuedAt, Instant expiresAt) {
         return new AuthCodeRow(
             OAuthAuthCodeId.random(), handoffHash, null, clientId, null, null,
@@ -601,7 +609,7 @@ class OAuthStoreIntegrationTest {
         store.ensureSafeDirectory(threeLineDir);
         Path threeLineKey = threeLineDir.resolve("ok_three.ed25519");
         try (var ch = privateStorages.open(threeLineKey, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            ch.write(java.nio.ByteBuffer.wrap("line1\nline2\nline3\n".getBytes(StandardCharsets.UTF_8)));
+            writeFully(ch, "line1\nline2\nline3\n");
         }
         assertThatThrownBy(() -> store.loadAllKeys(threeLineDir))
             .isInstanceOf(UnsafeStorageException.class);

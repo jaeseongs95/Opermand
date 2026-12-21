@@ -73,7 +73,7 @@ public class AttachmentKeyring {
 
     @FunctionalInterface
     private interface LockedAction<T> {
-        T run() throws IOException;
+        T run();
     }
 
     private final Path keyFile;
@@ -151,16 +151,26 @@ public class AttachmentKeyring {
                     reloadFromDisk(safeKeyFile);
                 }
                 List<KeyRecord> updated = new ArrayList<>(keys.size() + 1);
-                for (KeyRecord existing : keys.values()) {
-                    updated.add(existing.status() == KeyStatus.ACTIVE
-                        ? new KeyRecord(existing.keyId(), KeyStatus.RETIRED, existing.createdAt(), existing.rawKey().clone())
-                        : new KeyRecord(existing.keyId(), existing.status(), existing.createdAt(), existing.rawKey().clone()));
+                boolean applied = false;
+                try {
+                    for (KeyRecord existing : keys.values()) {
+                        updated.add(existing.status() == KeyStatus.ACTIVE
+                            ? new KeyRecord(existing.keyId(), KeyStatus.RETIRED, existing.createdAt(), existing.rawKey().clone())
+                            : new KeyRecord(existing.keyId(), existing.status(), existing.createdAt(), existing.rawKey().clone()));
+                    }
+                    KeyRecord fresh = generateActive();
+                    updated.add(fresh);
+                    persist(safeKeyFile, updated, false);
+                    applyLoaded(updated);
+                    applied = true;
+                    return new KeyEntry(fresh.keyId(), fresh.secretKey());
+                } finally {
+                    if (!applied) {
+                        for (KeyRecord rec : updated) {
+                            Arrays.fill(rec.rawKey(), (byte) 0);
+                        }
+                    }
                 }
-                KeyRecord fresh = generateActive();
-                updated.add(fresh);
-                persist(safeKeyFile, updated, false);
-                applyLoaded(updated);
-                return new KeyEntry(fresh.keyId(), fresh.secretKey());
             });
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to rotate attachment keyring " + keyFile, e);

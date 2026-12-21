@@ -54,9 +54,9 @@ public class JdbcOutputManifestStore implements OutputManifestStore {
     private final OutputLimits limits;
     private final Clock clock;
 
-    public JdbcOutputManifestStore(CommandOutputRowRepository outputs, CommandOutputFormatRowRepository formats, CommandOutputPageRowRepository pages,
-                                   StorageBudgetRowRepository budgets, JdbcAggregateOperations aggregates, OutputMapper mapper, OperationIdGenerator ids,
-                                   OutputLimits limits, Clock clock) {
+    JdbcOutputManifestStore(CommandOutputRowRepository outputs, CommandOutputFormatRowRepository formats, CommandOutputPageRowRepository pages,
+                            StorageBudgetRowRepository budgets, JdbcAggregateOperations aggregates, OutputMapper mapper, OperationIdGenerator ids,
+                            OutputLimits limits, Clock clock) {
         this.outputs = outputs;
         this.formats = formats;
         this.pages = pages;
@@ -158,7 +158,7 @@ public class JdbcOutputManifestStore implements OutputManifestStore {
         }
         long charge = switch (retained) {
             case RetainedBytes.Measured measured -> measured.bytes();
-            case RetainedBytes.Unmeasured unmeasured -> Math.max(row.chargeBytes(), limits.maxOutputBytes());
+            case RetainedBytes.Unmeasured _ -> Math.max(row.chargeBytes(), limits.maxOutputBytes());
         };
         if (row.state() == OutputState.UNAVAILABLE && row.expiresAt().equals(expiresAt) && row.chargeBytes() == charge) {
             return;

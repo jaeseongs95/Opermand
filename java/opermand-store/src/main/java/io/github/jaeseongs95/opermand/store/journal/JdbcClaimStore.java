@@ -36,8 +36,8 @@ public class JdbcClaimStore implements ClaimStore {
     private final JdbcAggregateOperations aggregates;
     private final Digester digester;
 
-    public JdbcClaimStore(OperationRowRepository operations, OperationSlotRowRepository slots, OperationStorage storage, JdbcAggregateOperations aggregates,
-                          Digester digester) {
+    JdbcClaimStore(OperationRowRepository operations, OperationSlotRowRepository slots, OperationStorage storage, JdbcAggregateOperations aggregates,
+                   Digester digester) {
         this.operations = operations;
         this.slots = slots;
         this.storage = storage;
@@ -53,7 +53,7 @@ public class JdbcClaimStore implements ClaimStore {
     /** Claims a migrated operation and returns the updated domain {@link Operation}, or empty when refused. */
     public Optional<Operation> claimForImport(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at) {
         ClaimResult result = claim(id, expectedVersion, limits, at);
-        return result instanceof ClaimResult.Claimed claimed ? Optional.of(claimed.operation()) : Optional.empty();
+        return result instanceof ClaimResult.Claimed(Operation operation) ? Optional.of(operation) : Optional.empty();
     }
 
     @Override

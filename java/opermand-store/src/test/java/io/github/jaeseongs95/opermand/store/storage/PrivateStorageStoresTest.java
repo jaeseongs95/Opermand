@@ -164,29 +164,33 @@ class PrivateStorageStoresTest {
     void severalFirstOpensOfOneFileAllSucceed(@TempDir Path directory) throws Exception {
         OutputFiles files = new OutputFiles(new StorageRoots(directory, directory.resolve("outputs")), TestStorage.rules());
         int threads = 8;
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
-        try {
-            for (int round = 0; round < 15; round++) {
-                Path output = files.path(new OutputId(Integer.toHexString(round).repeat(48).substring(0, 48)), OutputFiles.PayloadKind.STREAM);
-                CyclicBarrier together = new CyclicBarrier(threads);
-                List<Future<Void>> results = new ArrayList<>();
-                for (int thread = 0; thread < threads; thread++) {
-                    results.add(pool.submit(() -> {
-                        together.await();
-                        try (FileChannel channel = files.openAppend(output)) {
-                            channel.write(java.nio.ByteBuffer.wrap(new byte[] {1}));
-                        }
-                        return null;
-                    }));
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            try {
+                for (int round = 0; round < 15; round++) {
+                    Path output = files.path(new OutputId(Integer.toHexString(round).repeat(48).substring(0, 48)), OutputFiles.PayloadKind.STREAM);
+                    CyclicBarrier together = new CyclicBarrier(threads);
+                    List<Future<Void>> results = new ArrayList<>();
+                    for (int thread = 0; thread < threads; thread++) {
+                        results.add(pool.submit(() -> {
+                            together.await();
+                            try (FileChannel channel = files.openAppend(output)) {
+                                java.nio.ByteBuffer buffer = java.nio.ByteBuffer.wrap(new byte[] {1});
+                                while (buffer.hasRemaining()) {
+                                    assertThat(channel.write(buffer)).isPositive();
+                                }
+                            }
+                            return null;
+                        }));
+                    }
+                    for (Future<Void> result : results) {
+                        result.get();
+                    }
+                    assertThat(Files.size(output)).isEqualTo(threads);
+                    TestStorage.assertOwnerOnly(output);
                 }
-                for (Future<Void> result : results) {
-                    result.get();
-                }
-                assertThat(Files.size(output)).isEqualTo(threads);
-                TestStorage.assertOwnerOnly(output);
+            } finally {
+                pool.shutdownNow();
             }
-        } finally {
-            pool.shutdownNow();
         }
     }
 }

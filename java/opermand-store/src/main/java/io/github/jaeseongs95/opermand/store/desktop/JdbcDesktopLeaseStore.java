@@ -24,7 +24,7 @@ public class JdbcDesktopLeaseStore implements DesktopLeaseStore {
     private final DesktopLeaseRowRepository rows;
     private final JdbcAggregateOperations aggregates;
 
-    public JdbcDesktopLeaseStore(DesktopLeaseRowRepository rows, JdbcAggregateOperations aggregates) {
+    JdbcDesktopLeaseStore(DesktopLeaseRowRepository rows, JdbcAggregateOperations aggregates) {
         this.rows = rows;
         this.aggregates = aggregates;
     }

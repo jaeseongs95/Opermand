@@ -33,13 +33,7 @@ import io.github.jaeseongs95.opermand.store.TestStorage;
 class PrivateStoragesTest {
 
     /** A rule that supports what it is told to; it creates with the plain calls of the JDK. */
-    private static final class Rule implements PrivateStorage {
-
-        private final boolean supported;
-
-        Rule(boolean supported) {
-            this.supported = supported;
-        }
+    private record Rule(boolean supported) implements PrivateStorage {
 
         @Override
         public boolean supports(FileStore store) {
@@ -126,26 +120,27 @@ class PrivateStoragesTest {
     void severalCreationsOfTheSameFolderAllSucceed(@TempDir Path directory) throws Exception {
         PrivateStorages storages = TestStorage.rules();
         int threads = 8;
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
-        try {
-            for (int round = 0; round < 25; round++) {
-                Path folder = directory.resolve("round-" + round).resolve("inner");
-                CyclicBarrier together = new CyclicBarrier(threads);
-                List<Future<Void>> results = new ArrayList<>();
-                for (int thread = 0; thread < threads; thread++) {
-                    results.add(pool.submit(() -> {
-                        together.await();
-                        storages.createFolder(folder);
-                        return null;
-                    }));
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            try {
+                for (int round = 0; round < 25; round++) {
+                    Path folder = directory.resolve("round-" + round).resolve("inner");
+                    CyclicBarrier together = new CyclicBarrier(threads);
+                    List<Future<Void>> results = new ArrayList<>();
+                    for (int thread = 0; thread < threads; thread++) {
+                        results.add(pool.submit(() -> {
+                            together.await();
+                            storages.createFolder(folder);
+                            return null;
+                        }));
+                    }
+                    for (Future<Void> result : results) {
+                        result.get(); // an ExecutionException here is a creation that failed
+                    }
+                    TestStorage.assertOwnerOnly(folder);
                 }
-                for (Future<Void> result : results) {
-                    result.get(); // an ExecutionException here is a creation that failed
-                }
-                TestStorage.assertOwnerOnly(folder);
+            } finally {
+                pool.shutdownNow();
             }
-        } finally {
-            pool.shutdownNow();
         }
     }
 

@@ -19,6 +19,7 @@ import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import javax.sql.DataSource;
 
@@ -156,7 +157,7 @@ class MigrationRunnerTest {
         for (List<MigrationScript> scripts : List.of(List.of(one, three), List.of(two))) {
             assertThatThrownBy(() -> runner.run(Phase.EXPAND, scripts)).isInstanceOfSatisfying(MigrationException.class,
                 failure -> assertThat(failure.reason()).isEqualTo(Reason.MIGRATION_OUT_OF_ORDER));
-            assertThat(schemaExists(jdbc, Migrations.SCHEMA)).as("nothing was applied, not even the history").isFalse();
+            assertThat(schemaExists(jdbc)).as("nothing was applied, not even the history").isFalse();
             assertThat(tableExists(jdbc, "PUBLIC", "t1")).isFalse();
         }
 
@@ -226,7 +227,7 @@ class MigrationRunnerTest {
             .containsEntry("CHARACTER_MAXIMUM_LENGTH", 2_147_483_647L);
         jdbc.update("INSERT INTO long_t (id, body) VALUES (1, ?)", text);
         assertThat(jdbc.queryForObject("SELECT body FROM long_t WHERE id = 1", String.class)).isEqualTo(text);
-        assertThat(jdbc.queryForObject("SELECT digest FROM " + Phase.EXPAND.table() + " WHERE version = 1", String.class).strip()).isEqualTo(sha256(sql));
+        assertThat(Objects.requireNonNull(jdbc.queryForObject("SELECT digest FROM " + Phase.EXPAND.table() + " WHERE version = 1", String.class)).strip()).isEqualTo(sha256(sql));
     }
 
     // ---- encoding ----
@@ -282,7 +283,7 @@ class MigrationRunnerTest {
         List<MigrationScript> scripts = java.util.stream.LongStream.rangeClosed(1, 21)
             .mapToObj(version -> script(version, "CREATE TABLE legacy_t_" + version + " (id INTEGER NOT NULL)"))
             .toList();
-        runner.run(Phase.EXPAND, List.of(scripts.get(0)));
+        runner.run(Phase.EXPAND, List.of(scripts.getFirst()));
 
         Map<Long, String> legacyDigests = Map.of(
             1L, "a8f56dc89a44bdaf2cffd565257a49d684a23c350d284306ad8b22279d942214",

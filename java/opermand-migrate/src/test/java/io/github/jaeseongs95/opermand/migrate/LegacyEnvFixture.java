@@ -73,7 +73,7 @@ final class LegacyEnvFixture {
     static Path writeText(Path file, String text) {
         try {
             Files.createDirectories(file.getParent());
-            Files.write(file, text.getBytes(StandardCharsets.UTF_8));
+            Files.writeString(file, text, StandardCharsets.UTF_8);
             return file;
         } catch (IOException e) {
             throw new IllegalStateException(e);

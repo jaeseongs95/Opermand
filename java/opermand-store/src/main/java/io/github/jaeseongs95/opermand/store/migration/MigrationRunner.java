@@ -148,7 +148,7 @@ final class MigrationRunner {
             // (a translator made from the data source would open a connection of its own for the same name).
             String productName = connection.getMetaData().getDatabaseProductName();
             SqlBuilder.Database database = SqlBuilder.ofProductName(productName);
-            // Text is UTF-8 from end to end, and a script may hold Korean text: a database in another encoding is refused here, before a script fails half way with an encoding error.
+            // Text is UTF-8 from end to end, and a script may hold Korean text: a database in another encoding is refused here, before a script fails halfway with an encoding error.
             verifyEncoding(connection, database);
             ensureHistory(connection, database, phase);
             // The history is read once: it decides which scripts are pending and also the attempt of each, so that a peer that committed a number after this read is met as a duplicate key.
@@ -327,10 +327,10 @@ final class MigrationRunner {
         }
     }
 
-    private static int update(Connection connection, String sql, Object... parameters) throws SQLException {
+    private static void update(Connection connection, String sql, Object... parameters) throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement(sql)) {
             bind(statement, parameters);
-            return statement.executeUpdate();
+            statement.executeUpdate();
         }
     }
 
@@ -368,7 +368,7 @@ final class MigrationRunner {
             if (script == null) {
                 throw new MigrationException(Reason.MIGRATION_MISSING, "The database has applied " + row.script() + " (" + phase.location() + "), which this version has no script for.");
             }
-            if (!matchesDigest(phase, script, row.digest())) {
+            if (differsFromDigest(phase, script, row.digest())) {
                 throw new MigrationException(Reason.MIGRATION_CHANGED,
                         "The script " + script.file() + " (" + phase.location() + ") is not the one that was applied: its digest differs from the history.");
             }
@@ -384,12 +384,12 @@ final class MigrationRunner {
         return pending;
     }
 
-    private static boolean matchesDigest(Phase phase, MigrationScript script, String recordedDigest) {
+    private static boolean differsFromDigest(Phase phase, MigrationScript script, String recordedDigest) {
         String normalized = recordedDigest.strip();
         if (script.digest().equals(normalized)) {
-            return true;
+            return false;
         }
-        return phase == Phase.EXPAND && LEGACY_COMPATIBLE_DIGESTS.getOrDefault(script.version(), Set.of()).contains(normalized);
+        return phase != Phase.EXPAND || !LEGACY_COMPATIBLE_DIGESTS.getOrDefault(script.version(), Set.of()).contains(normalized);
     }
 
     // ------------------------------------------------------------------------------------------------------------ one script
@@ -399,7 +399,7 @@ final class MigrationRunner {
         boolean transactionalDdl = SqlBuilder.supportsTransactionalDdl(database);
         List<CreatedObject> createdObjects = new ArrayList<>();
         try {
-            record(connection, translator, phase, script, attempt, Outcome.FAILED);
+            recordFailedAttempt(connection, translator, phase, script, attempt);
             List<String> statements = splitStatements(script.text(longText));
             for (String statement : statements) {
                 String trimmed = statement.trim();
@@ -446,7 +446,8 @@ final class MigrationRunner {
         } catch (DuplicateKeyException taken) {
             connection.rollback();
             LOG.debug("Another runner has taken the migration {} ({}), attempt {}.", script.file(), phase, attempt, taken);
-            return settleAfterPeer(connection, phase, script);
+            settleAfterPeer(connection, phase, script);
+            return false;
         } catch (SQLException failure) {
             failAndRecord(connection, database, translator, phase, script, attempt, createdObjects, failure);
             throw new MigrationException(Reason.MIGRATION_FAILED, "The migration " + script.file() + " did not apply (" + phase.location() + ").", failure);
@@ -632,29 +633,29 @@ final class MigrationRunner {
 
     /**
      * The runner that got a duplicate key reads the history once more. The number is SUCCEEDED (the peer applied it): the digest is the one of this jar's script, and this runner goes on
-     * (false: not applied by this call). Otherwise the peer failed, and the run stops; the next start tries again.
+     * (false: not applied by this call). Otherwise, the peer failed, and the run stops; the next start tries again.
      */
-    private static boolean settleAfterPeer(Connection connection, Phase phase, MigrationScript script) throws SQLException {
+    private static void settleAfterPeer(Connection connection, Phase phase, MigrationScript script) throws SQLException {
         List<HistoryRow> rows = readHistory(connection, phase);
         connection.rollback();
         for (HistoryRow row : rows) {
             if (row.version() == script.version() && row.outcome() == Outcome.SUCCEEDED) {
-                if (!matchesDigest(phase, script, row.digest())) {
+                if (differsFromDigest(phase, script, row.digest())) {
                     throw new MigrationException(Reason.MIGRATION_CHANGED,
                             "The script " + script.file() + " (" + phase.location() + ") was applied by another runner with another text: its digest differs from the history.");
                 }
-                return false;
+                return;
             }
         }
         throw new MigrationException(Reason.MIGRATION_FAILED, "Another runner took the migration " + script.file() + " (" + phase.location()
                 + ") and it is not applied: that runner failed, or is still applying it. Start again after it has finished.");
     }
 
-    /** Writes the row of an attempt. A row with that key already there is a {@link DuplicateKeyException} (Spring translates the driver's error by the database's own error codes). */
-    private void record(Connection connection, SQLExceptionTranslator translator, Phase phase, MigrationScript script, int attempt, Outcome outcome) throws SQLException {
+    /** Writes a FAILED attempt row. A row with that key already there is a {@link DuplicateKeyException} (Spring translates the driver's error by the database's own error codes). */
+    private void recordFailedAttempt(Connection connection, SQLExceptionTranslator translator, Phase phase, MigrationScript script, int attempt) throws SQLException {
         String sql = "INSERT INTO " + phase.table() + " (version, attempt, script, digest, applied_at, outcome) VALUES (?, ?, ?, ?, ?, ?)";
         try {
-            update(connection, sql, script.version(), attempt, script.file(), script.digest(), LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC), outcome.name());
+            update(connection, sql, script.version(), attempt, script.file(), script.digest(), LocalDateTime.ofInstant(clock.instant(), ZoneOffset.UTC), Outcome.FAILED.name());
         } catch (SQLException failure) {
             DataAccessException translated = translator.translate("record the attempt of " + script.file(), sql, failure);
             if (translated instanceof DuplicateKeyException duplicate) {
@@ -670,7 +671,7 @@ final class MigrationRunner {
      */
     private void recordFailure(Connection connection, SQLExceptionTranslator translator, Phase phase, MigrationScript script, int attempt, Exception cause) throws SQLException {
         try {
-            record(connection, translator, phase, script, attempt, Outcome.FAILED);
+            recordFailedAttempt(connection, translator, phase, script, attempt);
             connection.commit();
         } catch (DuplicateKeyException present) {
             connection.rollback();

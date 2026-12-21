@@ -32,6 +32,7 @@ import java.util.concurrent.TimeUnit;
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -124,27 +125,19 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         AttachmentKeyring overrideRing = new AttachmentKeyring(roots, TestStorage.rules(), new SecureRandom(), CLOCK, provider);
         assertThat(overrideRing.keyFile()).isEqualTo(overridePath.toAbsolutePath());
 
-        // Persisting onto a non-empty directory causes Files.move to fail with IOException and cleans up temp file
-        Path dirAsKeyFile = Files.createDirectories(dir.resolve("dir-as-keyfile"));
-        Files.writeString(dirAsKeyFile.resolve("child.txt"), "keep", StandardCharsets.UTF_8);
-        Path persistTarget = dir.resolve("persist-fail");
-        Files.createDirectories(persistTarget);
-        Files.writeString(persistTarget.resolve("blocker"), "x", StandardCharsets.UTF_8);
-        AttachmentKeyring persistFailRing = new AttachmentKeyring(persistTarget, TestStorage.rules(), new SecureRandom(), CLOCK);
-        // Existing path is a directory, so ensureLoaded sees Files.exists -> reloadFromDisk -> UnsafeStorageException
-        // To hit persist() IOException, pass a non-existent path whose parent is a regular file
+        // Parent path is a regular file, so keyring chain validation rejects it before creating files
         Path regularFileAsParent = Files.writeString(dir.resolve("file-parent"), "not-a-dir", StandardCharsets.UTF_8);
         AttachmentKeyring badParentRing = new AttachmentKeyring(regularFileAsParent.resolve("k.keys"), TestStorage.rules(), new SecureRandom(), CLOCK);
-        assertThatThrownBy(badParentRing::activeKey).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(badParentRing::activeKey).isInstanceOf(UnsafeStorageException.class);
 
-        // Persist move failure rolls back without leaving temporary files behind; non-regular target on reload fails safely
+        // Replacing the keyring file with a directory causes reloadFromDisk to reject it safely during rotate
         Path moveFailTarget = dir.resolve("move-fail.keys");
         AttachmentKeyring moveFailRing = new AttachmentKeyring(moveFailTarget, TestStorage.rules(), new SecureRandom(), CLOCK);
         moveFailRing.activeKey();
         Files.delete(moveFailTarget);
         Files.createDirectories(moveFailTarget);
         Files.writeString(moveFailTarget.resolve("nested"), "block-replace", StandardCharsets.UTF_8);
-        assertThatThrownBy(moveFailRing::rotate).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(moveFailRing::rotate).isInstanceOf(UnsafeStorageException.class);
         io.github.jaeseongs95.opermand.store.storage.PrivateFileVault failingVault =
             new io.github.jaeseongs95.opermand.store.storage.PrivateFileVault(
                 TestStorage.rules(),
@@ -194,50 +187,51 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         Path invalidInitKeys = dir.resolve("invalid-init-lock.keys");
         Path invalidLockKeys = dir.resolve("invalid-lock.keys");
         PrivateStorages realStorages = TestStorage.rules();
-        FileChannel invalidLockChannel = Mockito.mock(FileChannel.class);
-        FileLock invalidLock = Mockito.mock(FileLock.class);
-        Mockito.when(invalidLock.isValid()).thenReturn(false);
-        Mockito.when(invalidLockChannel.lock()).thenReturn(invalidLock);
-        PrivateStorage interceptLockRule = new PrivateStorage() {
-            @Override
-            public boolean supports(FileStore store) {
-                return true;
-            }
-
-            @Override
-            public void createFolder(Path folder) throws IOException {
-                realStorages.createFolder(folder);
-            }
-
-            @Override
-            public FileChannel open(Path file, Set<? extends OpenOption> options) throws IOException {
-                if (file.getFileName() != null && file.getFileName().toString().endsWith(".lock")) {
-                    return invalidLockChannel;
+        try (FileChannel invalidLockChannel = Mockito.mock(FileChannel.class)) {
+            FileLock invalidLock = Mockito.mock(FileLock.class);
+            Mockito.when(invalidLock.isValid()).thenReturn(false);
+            Mockito.when(invalidLockChannel.lock()).thenReturn(invalidLock);
+            PrivateStorage interceptLockRule = new PrivateStorage() {
+                @Override
+                public boolean supports(FileStore store) {
+                    return true;
                 }
-                return realStorages.open(file, options);
-            }
 
-            @Override
-            public void verifyOwnerOnly(Path file) throws IOException {
-                realStorages.requireOwnerOnlyFile(file);
-            }
-        };
-        AttachmentKeyring invalidInitRing = new AttachmentKeyring(
-            invalidInitKeys, new PrivateStorages(List.of(interceptLockRule)), new SecureRandom(), CLOCK);
-        assertThatThrownBy(invalidInitRing::activeKey)
-            .isInstanceOf(UncheckedIOException.class)
-            .hasCauseInstanceOf(IOException.class)
-            .hasMessageContaining("Failed to initialize");
+                @Override
+                public void createFolder(Path folder) throws IOException {
+                    realStorages.createFolder(folder);
+                }
 
-        // Pre-initialize with realStorages, then verify rotate fails on invalid FileLock
-        new AttachmentKeyring(invalidLockKeys, realStorages, new SecureRandom(), CLOCK).activeKey();
-        AttachmentKeyring invalidLockRing = new AttachmentKeyring(
-            invalidLockKeys, new PrivateStorages(List.of(interceptLockRule)), new SecureRandom(), CLOCK);
-        invalidLockRing.activeKey();
-        assertThatThrownBy(invalidLockRing::rotate)
-            .isInstanceOf(UncheckedIOException.class)
-            .hasCauseInstanceOf(IOException.class)
-            .hasMessageContaining("Failed to rotate");
+                @Override
+                public FileChannel open(Path file, Set<? extends OpenOption> options) throws IOException {
+                    if (file.getFileName() != null && file.getFileName().toString().endsWith(".lock")) {
+                        return invalidLockChannel;
+                    }
+                    return realStorages.open(file, options);
+                }
+
+                @Override
+                public void verifyOwnerOnly(Path file) throws IOException {
+                    realStorages.requireOwnerOnlyFile(file);
+                }
+            };
+            AttachmentKeyring invalidInitRing = new AttachmentKeyring(
+                invalidInitKeys, new PrivateStorages(List.of(interceptLockRule)), new SecureRandom(), CLOCK);
+            assertThatThrownBy(invalidInitRing::activeKey)
+                .isInstanceOf(UncheckedIOException.class)
+                .hasCauseInstanceOf(IOException.class)
+                .hasMessageContaining("Failed to initialize");
+
+            // Pre-initialize with realStorages, then verify rotate fails on invalid FileLock
+            new AttachmentKeyring(invalidLockKeys, realStorages, new SecureRandom(), CLOCK).activeKey();
+            AttachmentKeyring invalidLockRing = new AttachmentKeyring(
+                invalidLockKeys, new PrivateStorages(List.of(interceptLockRule)), new SecureRandom(), CLOCK);
+            invalidLockRing.activeKey();
+            assertThatThrownBy(invalidLockRing::rotate)
+                .isInstanceOf(UncheckedIOException.class)
+                .hasCauseInstanceOf(IOException.class)
+                .hasMessageContaining("Failed to rotate");
+        }
 
         // Filesystem root (no parent directory) is rejected as a non-regular keyring file
         AttachmentKeyring rootRing = new AttachmentKeyring(dir.getRoot(), TestStorage.rules(), new SecureRandom(), CLOCK);
@@ -461,9 +455,9 @@ class Pat1EnvelopeAndKeyringEdgeTest {
     }
 
     private record FixedProvider<T>(T value) implements ObjectProvider<T> {
-        @Override public T getObject(Object... args) { return value; }
+        @Override public @NonNull T getObject(@NonNull Object... args) { return value; }
         @Override public T getIfAvailable() { return value; }
         @Override public T getIfUnique() { return value; }
-        @Override public T getObject() { return value; }
+        @Override public @NonNull T getObject() { return value; }
     }
 }

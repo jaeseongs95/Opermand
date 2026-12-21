@@ -14,6 +14,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Set;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
@@ -72,8 +73,6 @@ class JdbcOperationJournalTest {
     private final JdbcOperationJournal journal;
     private final JdbcClaimStore claims;
     private final OperationRowRepository operations;
-    private final OperationEventRowRepository events;
-    private final OperationStorage storage;
     private final OperationIdGenerator ids;
     private final Clock clock;
     private final TestSavepoints savepoints;
@@ -81,14 +80,12 @@ class JdbcOperationJournalTest {
     private final JdbcTemplate jdbc;
     private final JournalFixture fx = new JournalFixture();
 
-    JdbcOperationJournalTest(JdbcOperationJournal journal, JdbcClaimStore claims, OperationRowRepository operations, OperationEventRowRepository events,
-                             OperationStorage storage, OperationIdGenerator ids, Clock clock, TestSavepoints savepoints,
+    JdbcOperationJournalTest(JdbcOperationJournal journal, JdbcClaimStore claims, OperationRowRepository operations,
+                             OperationIdGenerator ids, Clock clock, TestSavepoints savepoints,
                              Digester digester, JdbcTemplate jdbc) {
         this.journal = journal;
         this.claims = claims;
         this.operations = operations;
-        this.events = events;
-        this.storage = storage;
         this.ids = ids;
         this.clock = clock;
         this.savepoints = savepoints;
@@ -169,7 +166,7 @@ class JdbcOperationJournalTest {
             + "created_at, updated_at, recovery_reason, audit_failure) VALUES (?, ?, 'owner', 'alpha', ?, 'COMMAND', 'PENDING', 1, 'NOT_DECIDED', 'default', ?, ?, ?, 'NONE', 'NONE')",
             new BatchPreparedStatementSetter() {
                 @Override
-                public void setValues(PreparedStatement ps, int i) throws SQLException {
+                public void setValues(@NonNull PreparedStatement ps, int i) throws SQLException {
                     ps.setString(1, String.format("%048x", i));
                     ps.setString(2, "filler-" + i);
                     ps.setString(3, JournalFixture.REVISION);

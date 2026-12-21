@@ -31,7 +31,7 @@ public class JdbcHistoryQuery implements HistoryQuery {
     private final OperationRowRepository operations;
     private final OperationStorage storage;
 
-    public JdbcHistoryQuery(OperationRowRepository operations, OperationStorage storage) {
+    JdbcHistoryQuery(OperationRowRepository operations, OperationStorage storage) {
         this.operations = operations;
         this.storage = storage;
     }
@@ -46,9 +46,9 @@ public class JdbcHistoryQuery implements HistoryQuery {
         Collection<OperationState> states = filter.states().isEmpty() ? EnumSet.allOf(OperationState.class) : filter.states();
         int fetch = pageSize + 1;
         List<OperationRow> rows = switch (after) {
-            case HistoryCursor.FirstPage first -> firstPage(filter.target(), states, fetch);
+            case HistoryCursor.FirstPage _ -> firstPage(filter.target(), states, fetch);
             case HistoryCursor.After position -> following(filter.target(), states, position, fetch);
-            case HistoryCursor.End end -> throw new RequestRefusedException(HistoryErrorCode.HISTORY_INVALID_CURSOR);
+            case HistoryCursor.End _ -> throw new RequestRefusedException(HistoryErrorCode.HISTORY_INVALID_CURSOR);
         };
         boolean more = rows.size() > pageSize;
         List<OperationRow> shown = more ? rows.subList(0, pageSize) : rows;
@@ -70,14 +70,14 @@ public class JdbcHistoryQuery implements HistoryQuery {
 
     private List<OperationRow> firstPage(TargetFilter target, Collection<OperationState> states, int fetch) {
         return switch (target) {
-            case TargetFilter.AnyTarget any -> operations.findByStateInOrderByCreatedAtDescIdDesc(states, PageRequest.ofSize(fetch));
+            case TargetFilter.AnyTarget _ -> operations.findByStateInOrderByCreatedAtDescIdDesc(states, PageRequest.ofSize(fetch));
             case TargetFilter.OnlyTarget only -> operations.findByTargetIdAndStateInOrderByCreatedAtDescIdDesc(only.targetId().value(), states, PageRequest.ofSize(fetch));
         };
     }
 
     private List<OperationRow> following(TargetFilter target, Collection<OperationState> states, HistoryCursor.After position, int fetch) {
         List<OperationRow> rows = new ArrayList<>(switch (target) {
-            case TargetFilter.AnyTarget any -> operations.findByStateInAndCreatedAtAndIdLessThanOrderByIdDesc(states, position.createdAt(), position.id().value(),
+            case TargetFilter.AnyTarget _ -> operations.findByStateInAndCreatedAtAndIdLessThanOrderByIdDesc(states, position.createdAt(), position.id().value(),
                 PageRequest.ofSize(fetch));
             case TargetFilter.OnlyTarget only -> operations.findByTargetIdAndStateInAndCreatedAtAndIdLessThanOrderByIdDesc(only.targetId().value(), states,
                 position.createdAt(), position.id().value(), PageRequest.ofSize(fetch));
@@ -85,7 +85,7 @@ public class JdbcHistoryQuery implements HistoryQuery {
         if (rows.size() < fetch) {
             int rest = fetch - rows.size();
             rows.addAll(switch (target) {
-                case TargetFilter.AnyTarget any -> operations.findByStateInAndCreatedAtBeforeOrderByCreatedAtDescIdDesc(states, position.createdAt(), PageRequest.ofSize(rest));
+                case TargetFilter.AnyTarget _ -> operations.findByStateInAndCreatedAtBeforeOrderByCreatedAtDescIdDesc(states, position.createdAt(), PageRequest.ofSize(rest));
                 case TargetFilter.OnlyTarget only -> operations.findByTargetIdAndStateInAndCreatedAtBeforeOrderByCreatedAtDescIdDesc(only.targetId().value(), states,
                     position.createdAt(), PageRequest.ofSize(rest));
             });

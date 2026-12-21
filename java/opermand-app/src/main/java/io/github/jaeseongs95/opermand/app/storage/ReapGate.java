@@ -46,8 +46,8 @@ public class ReapGate {
         if (Boolean.TRUE.equals(readTx.execute(status -> maintenance.occupied()))) {
             return new ReapPermission.Suspended(ReapPermission.SuspendReason.MAINTENANCE);
         }
-        if (protection.check() instanceof ProtectionCheck.Unprotected unprotected) {
-            LOG.error("The {} folder cannot be used; no expired bytes are deleted", unprotected.area(), unprotected.cause());
+        if (protection.check() instanceof ProtectionCheck.Unprotected(var area, var cause)) {
+            LOG.error("The {} folder cannot be used; no expired bytes are deleted", area, cause);
             return new ReapPermission.Suspended(ReapPermission.SuspendReason.PROTECTION_FAILED);
         }
         return new ReapPermission.Allowed();

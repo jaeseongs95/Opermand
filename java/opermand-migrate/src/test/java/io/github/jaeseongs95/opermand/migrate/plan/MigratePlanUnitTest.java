@@ -25,6 +25,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.json.JsonParseException;
@@ -62,27 +63,7 @@ class MigratePlanUnitTest {
         assertThatThrownBy(() -> obj.strings("str")).isInstanceOf(RowRejectedException.class).hasMessageContaining("not a list");
         assertThatThrownBy(() -> obj.strings("badArr")).isInstanceOf(RowRejectedException.class).hasMessageContaining("not text");
 
-        Map<Object, Object> nonStringKeyNested = new HashMap<>();
-        nonStringKeyNested.put(123, "v");
-        Map<String, Object> rawNumbers = new HashMap<>();
-        rawNumbers.put("shortVal", (short) 7);
-        rawNumbers.put("byteVal", (byte) 3);
-        rawNumbers.put("longVal", 9L);
-        rawNumbers.put("wholeDouble", 12.0);
-        rawNumbers.put("hugeDouble", 1.0e16);
-        rawNumbers.put("badMap", nonStringKeyNested);
-
-        JsonParser synthetic = new JsonParser() {
-            @Override
-            public Map<String, Object> parseMap(String json) throws JsonParseException {
-                return rawNumbers;
-            }
-
-            @Override
-            public List<Object> parseList(String json) throws JsonParseException {
-                return List.of();
-            }
-        };
+        JsonParser synthetic = syntheticJsonParser();
         JsonObject syntheticObj = JsonObject.parse(synthetic, "{}");
         assertThat(syntheticObj.integer("shortVal")).isEqualTo(7L);
         assertThat(syntheticObj.integer("byteVal")).isEqualTo(3L);
@@ -318,6 +299,29 @@ class MigratePlanUnitTest {
 
     private static String opId(int n) {
         return String.format("%048x", n);
+    }
+
+    private static JsonParser syntheticJsonParser() {
+        Map<Object, Object> nonStringKeyNested = new HashMap<>();
+        nonStringKeyNested.put(123, "v");
+        Map<String, Object> rawNumbers = new HashMap<>();
+        rawNumbers.put("shortVal", (short) 7);
+        rawNumbers.put("byteVal", (byte) 3);
+        rawNumbers.put("longVal", 9L);
+        rawNumbers.put("wholeDouble", 12.0);
+        rawNumbers.put("hugeDouble", 1.0e16);
+        rawNumbers.put("badMap", nonStringKeyNested);
+        return new JsonParser() {
+            @Override
+            public @NonNull Map<String, Object> parseMap(@NonNull String json) throws JsonParseException {
+                return rawNumbers;
+            }
+
+            @Override
+            public @NonNull List<Object> parseList(@NonNull String json) throws JsonParseException {
+                return List.of();
+            }
+        };
     }
 
     private static LegacyRow row(String id, String body) {

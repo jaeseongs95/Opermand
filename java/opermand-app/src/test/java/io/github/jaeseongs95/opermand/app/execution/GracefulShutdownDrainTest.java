@@ -65,8 +65,6 @@ class GracefulShutdownDrainTest {
             try {
                 awaitWaiting(callerThread);
                 running.release(OP_2);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
             } finally {
                 released.countDown();
             }
@@ -134,12 +132,8 @@ class GracefulShutdownDrainTest {
         Thread testThread = Thread.currentThread();
         running.register(OP_1);
         Thread drainReleaser = new Thread(() -> {
-            try {
-                awaitWaiting(testThread);
-                running.release(OP_1);
-            } catch (InterruptedException ignored) {
-                Thread.currentThread().interrupt();
-            }
+            awaitWaiting(testThread);
+            running.release(OP_1);
         });
         drainReleaser.start();
 
@@ -167,7 +161,7 @@ class GracefulShutdownDrainTest {
         verify(executor, never()).execute(any());
     }
 
-    private static void awaitWaiting(Thread target) throws InterruptedException {
+    private static void awaitWaiting(Thread target) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
         while (System.nanoTime() < deadline) {
             Thread.State state = target.getState();
@@ -364,7 +358,9 @@ class GracefulShutdownDrainTest {
         ClaimStore stuckClaims = mock(ClaimStore.class);
         when(stuckClaims.claimDeferred(any(), any(Long.class), any(), any())).thenAnswer(inv -> {
             stuckClaimEntered.countDown();
-            releaseStuckClaim.await(5, TimeUnit.SECONDS);
+            if (!releaseStuckClaim.await(5, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("Stuck claim wait timed out");
+            }
             return (java.util.function.Supplier<io.github.jaeseongs95.opermand.app.journal.ClaimResult>) io.github.jaeseongs95.opermand.app.journal.ClaimResult.Contended::new;
         });
         OperationScheduler oneClaimScheduler = mock(OperationScheduler.class);

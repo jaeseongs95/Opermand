@@ -24,6 +24,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -128,7 +129,7 @@ class StagedFileServiceTest {
     private static final PosixRemotePath REMOTE_PATH = new PosixRemotePath("/srv/app/payload.bin");
     private static final Digest PAYLOAD_DIGEST = DIGESTER.digest("hello".getBytes(StandardCharsets.UTF_8));
     private static final Digest OTHER_DIGEST = DIGESTER.digest("other".getBytes(StandardCharsets.UTF_8));
-    private static final ResolvedTarget TARGET = resolvedTarget("host.example");
+    private static final ResolvedTarget TARGET = resolvedTarget();
 
     private ArtifactRegistry registry;
     private ArtifactPayloadStore payloads;
@@ -317,9 +318,31 @@ class StagedFileServiceTest {
             new ConsumeState.NotConsumed(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600), null);
         when(registry.findStaged(ART_UUID)).thenReturn(Optional.of(fiveByte));
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(Channels.newChannel(new ByteArrayInputStream("hi".getBytes(StandardCharsets.UTF_8))), 2L));
-        Digest shortDigest = DIGESTER.digest("hi".getBytes(StandardCharsets.UTF_8));
-        when(registry.markReady(ART_ID, shortDigest)).thenReturn(zeroReady);
-        assertThat(service.complete(OWNER, ART_UUID)).isSameAs(zeroReady);
+        assertThatThrownBy(() -> service.complete(OWNER, ART_UUID))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+
+        ReadableByteChannel zeroReadChannel = new ReadableByteChannel() {
+            @Override
+            public int read(ByteBuffer dst) {
+                return 0;
+            }
+
+            @Override
+            public boolean isOpen() {
+                return true;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(zeroReadChannel, 5L));
+        assertThatThrownBy(() -> service.complete(OWNER, ART_UUID))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
 
         ReadableByteChannel failingChannel = new ReadableByteChannel() {
             @Override
@@ -346,7 +369,7 @@ class StagedFileServiceTest {
     @Test
     @DisplayName("stat with operationKey records FILES_STAT audit event when auditLog is present and succeeds when absent")
     void statWithOperationKeyAuditsWhenPresent() {
-        ArtifactRecord ready = readyRecord(OWNER, 5L);
+        ArtifactRecord ready = readyRecord(5L);
         when(registry.findStaged(ART_UUID)).thenReturn(Optional.of(ready));
         when(registry.actions(ART_ID)).thenReturn(List.of());
 
@@ -367,7 +390,7 @@ class StagedFileServiceTest {
         Digest removeDigest = new CanonicalForm().field("uuid", ART_UUID.text()).field("action", "REMOVE").digest(DIGESTER);
         when(registry.actions(ART_ID)).thenReturn(List.of());
 
-        ArtifactRecord ready = readyRecord(OWNER, 5L);
+        ArtifactRecord ready = readyRecord(5L);
         when(registry.findStaged(ART_UUID)).thenReturn(Optional.of(ready));
         when(stagedRemoves.find(ART_ID, OP_KEY))
             .thenReturn(Optional.of(new StagedRemoveRecord(ART_ID, OP_KEY, OTHER_DIGEST, StagedRemoveState.RESERVED, null)));
@@ -427,7 +450,7 @@ class StagedFileServiceTest {
     @Test
     @DisplayName("place handles concurrent OPAQUE_ACTION_CONFLICT fallback, move busy checks, non-UploadInput adoption, and zero-byte copy")
     void placeHandlesConcurrencyFallbackBusyChecksAndAdoption() {
-        ArtifactRecord ready = readyRecord(OWNER, 0L);
+        ArtifactRecord ready = readyRecord(0L);
         StagedPlacementRequest copyReq = placementRequest(StagedActionKind.COPY);
         StagedPlacementRequest moveReq = placementRequest(StagedActionKind.MOVE);
         Digest copyInputDigest = inputDigest(copyReq);
@@ -438,7 +461,7 @@ class StagedFileServiceTest {
         StagedAction winningAction = action(OP_KEY, StagedActionKind.COPY, StagedActionState.RESERVED, copyInputDigest);
         when(registry.actions(ART_ID)).thenReturn(List.of()).thenReturn(List.of()).thenReturn(List.of(winningAction));
         doThrow(new RequestRefusedException(ArtifactErrorCode.OPAQUE_ACTION_CONFLICT)).when(registry).addAction(any());
-        Operation nonUploadOp = commandOperation(OP_ID, winningAction.requestKey());
+        Operation nonUploadOp = commandOperation(winningAction.requestKey());
         when(journal.findByRequestKey(winningAction.requestKey())).thenReturn(Optional.of(nonUploadOp));
 
         StagedPlacement adopted = service.place(copyReq);
@@ -490,7 +513,7 @@ class StagedFileServiceTest {
     @Test
     @DisplayName("place afterFailure covers import failure, operation id conflict, journal adoption, adoption failure, refuse failure, and discard failure")
     void placeAfterFailureCoversAllRecoveryBranches() {
-        ArtifactRecord ready = readyRecord(OWNER, 5L);
+        ArtifactRecord ready = readyRecord(5L);
         StagedPlacementRequest copyReq = placementRequest(StagedActionKind.COPY);
         when(registry.findStaged(ART_UUID)).thenReturn(Optional.of(ready));
         when(stagedRemoves.find(ART_ID, OP_KEY)).thenReturn(Optional.empty());
@@ -516,7 +539,7 @@ class StagedFileServiceTest {
         doNothing().when(registry).updateAction(any(), any(), any());
         when(registry.beginDelete(any())).thenReturn(copyRecord);
         RequestKey expectedReqKey = new RequestKey("opaque:" + DIGESTER.digestUtf8(OWNER.value() + "\0" + OP_KEY).hex());
-        Operation acceptedUpload = uploadOperation(OP_ID, expectedReqKey, COPY_ID);
+        Operation acceptedUpload = uploadOperation(expectedReqKey);
         when(admission.admit(any(), eq(OP_ID))).thenThrow(new IllegalStateException("timeout after commit"));
         when(journal.findByRequestKey(expectedReqKey)).thenReturn(Optional.of(acceptedUpload));
 
@@ -560,7 +583,7 @@ class StagedFileServiceTest {
     @Test
     @DisplayName("recoverReservations continues past runtime errors and operationSettled handles non-final, already-refused, consuming, and digest mismatch cases")
     void recoverReservationsAndOperationSettledEdgeCases() {
-        ArtifactRecord staged = readyRecord(OWNER, 5L);
+        ArtifactRecord staged = readyRecord(5L);
         StagedAction failingAction = action(OP_KEY, StagedActionKind.COPY, StagedActionState.RESERVED, PAYLOAD_DIGEST);
         when(registry.holding()).thenReturn(List.of(staged));
         when(registry.actions(ART_ID)).thenReturn(List.of(failingAction));
@@ -639,9 +662,9 @@ class StagedFileServiceTest {
             });
     }
 
-    private ArtifactRecord readyRecord(OwnerId owner, long sizeBytes) {
+    private ArtifactRecord readyRecord(long sizeBytes) {
         Digest digest = sizeBytes == 0 ? DIGESTER.digest(new byte[0]) : PAYLOAD_DIGEST;
-        return stagedRecord(owner, ArtifactState.READY, sizeBytes, sizeBytes, sizeBytes == 0 ? 0 : 1,
+        return stagedRecord(OWNER, ArtifactState.READY, sizeBytes, sizeBytes, sizeBytes == 0 ? 0 : 1,
             new ContentDigest.Sealed(digest), new ConsumeState.NotConsumed(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600), null);
     }
 
@@ -682,19 +705,19 @@ class StagedFileServiceTest {
             TARGET.target().id(), TARGET.revision(), REMOTE_PATH, OverwriteMode.REPLACE, Elevation.NONE);
     }
 
-    private Operation commandOperation(OperationId id, RequestKey reqKey) {
+    private Operation commandOperation(RequestKey reqKey) {
         NewOperation spec = NewOperation.of(DIGESTER, reqKey, OWNER, TARGET.target().id(), TARGET.revision(),
             TARGET.target().writeProfile(), new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text("")),
             new ConflictKey.None(), new Deadline.None());
-        return Operation.admit(spec, id, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L));
+        return Operation.admit(spec, OP_ID, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L));
     }
 
-    private Operation uploadOperation(OperationId id, RequestKey reqKey, ArtifactId artifactId) {
-        UploadInput input = new UploadInput(artifactId, REMOTE_PATH, FILE_NAME, 5L, PAYLOAD_DIGEST, OverwriteMode.REPLACE, Elevation.NONE,
+    private Operation uploadOperation(RequestKey reqKey) {
+        UploadInput input = new UploadInput(COPY_ID, REMOTE_PATH, FILE_NAME, 5L, PAYLOAD_DIGEST, OverwriteMode.REPLACE, Elevation.NONE,
             new FileBinding.Bound(new FileTargetBinding(TARGET.target().id(), TARGET.revision())), UploadProtocol.MCP_JSON_V1);
         NewOperation spec = NewOperation.of(DIGESTER, reqKey, OWNER, TARGET.target().id(), TARGET.revision(),
             TARGET.target().writeProfile(), input, new ConflictKey.None(), new Deadline.None());
-        return Operation.admit(spec, id, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L));
+        return Operation.admit(spec, OP_ID, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, spec.kind(), 0L));
     }
 
     private static io.github.jaeseongs95.opermand.domain.id.ArtifactUuidGenerator fixedUuids() {
@@ -725,13 +748,13 @@ class StagedFileServiceTest {
         });
     }
 
-    private static ResolvedTarget resolvedTarget(String host) {
+    private static ResolvedTarget resolvedTarget() {
         Target entry = new Target(new TargetId("linux-1"), new TargetDisplayName("Linux"), new ProfileAlias("ro"), new ProfileAlias("rw"),
             new ProfileAlias("cred"), Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
             new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop());
-        ConnectionProfile ro = new ConnectionProfile(host, 22, "deploy", Setting.given("SHA256:key"), Setting.unset(), AuthMethod.AGENT,
+        ConnectionProfile ro = new ConnectionProfile("host.example", 22, "deploy", Setting.given("SHA256:key"), Setting.unset(), AuthMethod.AGENT,
             Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY);
-        ConnectionProfile rw = new ConnectionProfile(host, 22, "deploy", Setting.given("SHA256:key"), Setting.unset(), AuthMethod.AGENT,
+        ConnectionProfile rw = new ConnectionProfile("host.example", 22, "deploy", Setting.given("SHA256:key"), Setting.unset(), AuthMethod.AGENT,
             Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY);
         return ResolvedTarget.of(entry, ro, rw, DIGESTER);
     }
@@ -748,16 +771,16 @@ class StagedFileServiceTest {
     private static PlatformTransactionManager noOpTxManager() {
         return new PlatformTransactionManager() {
             @Override
-            public TransactionStatus getTransaction(TransactionDefinition definition) {
+            public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) {
                 return new SimpleTransactionStatus();
             }
 
             @Override
-            public void commit(TransactionStatus status) {
+            public void commit(@NonNull TransactionStatus status) {
             }
 
             @Override
-            public void rollback(TransactionStatus status) {
+            public void rollback(@NonNull TransactionStatus status) {
             }
         };
     }

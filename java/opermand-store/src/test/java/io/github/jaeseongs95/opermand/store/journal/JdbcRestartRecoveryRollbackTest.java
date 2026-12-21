@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
+import java.util.Objects;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
@@ -51,7 +52,7 @@ class JdbcRestartRecoveryRollbackTest {
         Operation first = tx.execute(status -> fx.pending(journal, fx.command("first", "alpha", "echo 1", new ConflictKey.None())));
         Operation second = tx.execute(status -> fx.pending(journal, fx.command("second", "alpha", "echo 2", new ConflictKey.None())));
         jdbc.update("DELETE FROM operation_command WHERE operation_id = ?", second.id().value());
-        long events = jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class);
+        long events = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class));
 
         assertThatThrownBy(() -> tx.executeWithoutResult(status -> recovery.recoverAfterRestart(JournalFixture.NOW.plusSeconds(60))))
             .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.INVALID_OPERATION_RECORD));

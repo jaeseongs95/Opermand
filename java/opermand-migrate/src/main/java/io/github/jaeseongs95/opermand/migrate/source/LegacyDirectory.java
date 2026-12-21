@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.migrate.source;
 
 import java.io.IOException;
+import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -66,8 +67,9 @@ public final class LegacyDirectory {
             for (Path path : names) {
                 entries.add(classify(path.getFileName().toString()));
             }
-        } catch (IOException e) {
-            throw new SourceUnusableException(Problem.UNREADABLE, "The 2.x data folder cannot be listed: " + e.getMessage(), e);
+        } catch (IOException | DirectoryIteratorException e) {
+            IOException cause = e instanceof DirectoryIteratorException die ? die.getCause() : (IOException) e;
+            throw new SourceUnusableException(Problem.UNREADABLE, "The 2.x data folder cannot be listed: " + cause.getMessage(), cause);
         }
         entries.sort(Comparator.comparing(InventoryEntry::name));
         return entries;

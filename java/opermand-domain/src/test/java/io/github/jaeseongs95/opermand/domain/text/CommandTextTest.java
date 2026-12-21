@@ -33,7 +33,7 @@ class CommandTextTest {
     @DisplayName("S2-VA-02 32768 UTF-8 bytes are accepted for one-, three- and four-byte characters, 32769 is refused")
     void thirtyTwoKibiBytesBoundary() {
         for (String atom : new String[] {"x", "ä", "가", "😀"}) {
-            String exact = heredocOfBytes(atom, CommandText.MAX_BYTES);
+            String exact = maxHeredocOfBytes(atom);
             assertThat(new CommandText(exact).byteLength()).as("atom of %d bytes", atom.getBytes(java.nio.charset.StandardCharsets.UTF_8).length).isEqualTo(32768);
             assertThatThrownBy(() -> new CommandText(exact + "x")).isInstanceOf(IllegalArgumentException.class);
         }
@@ -88,11 +88,11 @@ class CommandTextTest {
     }
 
     /** A here-document whose UTF-8 length is exactly the wanted number of bytes: a fixed frame, the atom repeated, and plain x to fill the rest. */
-    private static String heredocOfBytes(String atom, int totalBytes) {
+    private static String maxHeredocOfBytes(String atom) {
         String head = "cat <<'EOF'\n\t";
         String tail = "\nEOF\n";
         int atomBytes = atom.getBytes(java.nio.charset.StandardCharsets.UTF_8).length;
-        int room = totalBytes - head.length() - tail.length();
+        int room = CommandText.MAX_BYTES - head.length() - tail.length();
         return head + atom.repeat(room / atomBytes) + "x".repeat(room % atomBytes) + tail;
     }
 }

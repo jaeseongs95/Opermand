@@ -13,7 +13,6 @@ import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.migrate.settings.EnvText.Entry;
 import io.github.jaeseongs95.opermand.migrate.settings.SettingsPlan.Problem;
-import io.github.jaeseongs95.opermand.store.storage.BoundedFileTooLargeException;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
@@ -72,6 +71,10 @@ public final class SettingsPlanner {
         parsed.duplicates().forEach(key -> notes.add("written more than once in the 2.x file, the last one is carried over (as 2.x read it): " + key));
         notes.addFirst("carried over unchanged (" + moved.size() + "): " + String.join(", ", moved));
         if (dataDir != null) {
+            if (PrivateFileVault.isUncOrDevicePath(dataDir)) {
+                problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path must be a local path without UNC shares, drive-relative paths, or Windows device names"));
+                return new SettingsPlan(out, null, List.of(), List.of(), problems);
+            }
             String normalizedDir = dataDir.toAbsolutePath().toString().replace('\\', '/');
             if (Utf8Text.hasInvalidOrHiddenCharacters(normalizedDir)) {
                 problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path contains a forbidden control or hidden character"));
@@ -145,7 +148,7 @@ public final class SettingsPlanner {
                 return null;
             }
             return PrivateFileVault.defaultVault().readBoundedRegularFileIo(safeFile, EnvText.MAX_BYTES);
-        } catch (BoundedFileTooLargeException e) {
+        } catch (PrivateFileVault.BoundedFileTooLargeException e) {
             problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file is larger than " + EnvText.MAX_BYTES + " bytes, which 2.x refused too"));
             return null;
         } catch (IOException e) {

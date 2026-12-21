@@ -1,9 +1,11 @@
 package io.github.jaeseongs95.opermand.store.session;
 
+import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Savepoint;
+import java.sql.Types;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -12,6 +14,7 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcOperations;
@@ -32,6 +35,8 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcAdminSessionStore.class);
     private static final int POLICY_ROW_ID = 1;
+    private static final int MAX_CAUSE_DEPTH = 16;
+    private static final String UNIQUE_VIOLATION_SQL_STATE = "23505";
 
     private static final String READ_POLICY_SQL = """
         SELECT ttl_minutes, updated_by, updated_at
@@ -44,12 +49,25 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         VALUES (:id, :ttlMinutes, :updatedBy, :updatedAt)
         """;
 
+    private static final String INSERT_POLICY_PS_SQL = """
+        INSERT INTO admin_session_policy (id, ttl_minutes, updated_by, updated_at)
+        VALUES (?, ?, ?, ?)
+        """;
+
     private static final String UPDATE_POLICY_SQL = """
         UPDATE admin_session_policy
         SET ttl_minutes = :ttlMinutes,
             updated_by = :updatedBy,
             updated_at = :updatedAt
         WHERE id = :id
+        """;
+
+    private static final String UPDATE_POLICY_PS_SQL = """
+        UPDATE admin_session_policy
+        SET ttl_minutes = ?,
+            updated_by = ?,
+            updated_at = ?
+        WHERE id = ?
         """;
 
     private static final String INSERT_FAMILY_SQL = """
@@ -176,7 +194,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
     public Optional<AdminSessionPolicy> readPolicy() {
         return jdbc.sql(READ_POLICY_SQL)
             .param("id", POLICY_ROW_ID)
-            .query(this::mapPolicy)
+            .query((rs, _) -> mapPolicy(rs))
             .optional();
     }
 
@@ -191,29 +209,36 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
             .param("updatedAt", timestamps.write(updatedAt))
             .update();
         if (updated == 0) {
+            LocalDateTime updatedAtTs = timestamps.write(updatedAt);
             if (jdbcOperations != null) {
                 jdbcOperations.execute((ConnectionCallback<Void>) conn -> {
                     Savepoint savepoint = conn.getAutoCommit() ? null : conn.setSavepoint();
-                    try {
-                        jdbc.sql(INSERT_POLICY_SQL)
-                            .param("id", POLICY_ROW_ID)
-                            .param("ttlMinutes", ttlMinutes)
-                            .param("updatedBy", updatedBy)
-                            .param("updatedAt", timestamps.write(updatedAt))
-                            .update();
+                    try (PreparedStatement insert = conn.prepareStatement(INSERT_POLICY_PS_SQL)) {
+                        insert.setInt(1, POLICY_ROW_ID);
+                        insert.setInt(2, ttlMinutes);
+                        insert.setString(3, updatedBy);
+                        insert.setObject(4, updatedAtTs, Types.TIMESTAMP);
+                        insert.executeUpdate();
                         if (savepoint != null) {
                             releaseSavepointQuietly(conn, savepoint);
                         }
-                    } catch (DuplicateKeyException concurrent) {
-                        if (savepoint != null) {
-                            conn.rollback(savepoint);
+                    } catch (SQLException ex) {
+                        if (UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
+                            if (savepoint != null) {
+                                conn.rollback(savepoint);
+                                releaseSavepointQuietly(conn, savepoint);
+                            }
+                            try (PreparedStatement update = conn.prepareStatement(UPDATE_POLICY_PS_SQL)) {
+                                update.setInt(1, ttlMinutes);
+                                update.setString(2, updatedBy);
+                                update.setObject(3, updatedAtTs, Types.TIMESTAMP);
+                                update.setInt(4, POLICY_ROW_ID);
+                                update.executeUpdate();
+                            }
+                        } else {
+                            rollbackAndReleaseOnError(conn, savepoint, ex);
+                            throw ex;
                         }
-                        jdbc.sql(UPDATE_POLICY_SQL)
-                            .param("id", POLICY_ROW_ID)
-                            .param("ttlMinutes", ttlMinutes)
-                            .param("updatedBy", updatedBy)
-                            .param("updatedAt", timestamps.write(updatedAt))
-                            .update();
                     }
                     return null;
                 });
@@ -223,19 +248,56 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
                         .param("id", POLICY_ROW_ID)
                         .param("ttlMinutes", ttlMinutes)
                         .param("updatedBy", updatedBy)
-                        .param("updatedAt", timestamps.write(updatedAt))
+                        .param("updatedAt", updatedAtTs)
                         .update();
                 } catch (DuplicateKeyException concurrent) {
-                    jdbc.sql(UPDATE_POLICY_SQL)
-                        .param("id", POLICY_ROW_ID)
-                        .param("ttlMinutes", ttlMinutes)
-                        .param("updatedBy", updatedBy)
-                        .param("updatedAt", timestamps.write(updatedAt))
-                        .update();
+                    updatePolicyWithJdbcClient(ttlMinutes, updatedBy, updatedAtTs);
+                } catch (DataIntegrityViolationException ex) {
+                    if (hasUniqueViolationSqlState(ex)) {
+                        updatePolicyWithJdbcClient(ttlMinutes, updatedBy, updatedAtTs);
+                    } else {
+                        throw ex;
+                    }
                 }
             }
         }
         return readPolicy().orElseThrow(() -> new IllegalStateException("admin_session_policy missing after save"));
+    }
+
+    private void updatePolicyWithJdbcClient(int ttlMinutes, String updatedBy, LocalDateTime updatedAtTs) {
+        jdbc.sql(UPDATE_POLICY_SQL)
+            .param("id", POLICY_ROW_ID)
+            .param("ttlMinutes", ttlMinutes)
+            .param("updatedBy", updatedBy)
+            .param("updatedAt", updatedAtTs)
+            .update();
+    }
+
+    private static void rollbackAndReleaseOnError(java.sql.Connection conn, Savepoint savepoint, SQLException primary) {
+        if (savepoint == null) {
+            return;
+        }
+        try {
+            conn.rollback(savepoint);
+        } catch (SQLException rollbackEx) {
+            primary.addSuppressed(rollbackEx);
+        }
+        try {
+            releaseSavepointQuietly(conn, savepoint);
+        } catch (SQLException releaseEx) {
+            primary.addSuppressed(releaseEx);
+        }
+    }
+
+    private static boolean hasUniqueViolationSqlState(Throwable ex) {
+        Throwable current = ex;
+        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
+            if (current instanceof SQLException sqlEx && UNIQUE_VIOLATION_SQL_STATE.equals(sqlEx.getSQLState())) {
+                return true;
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     private static void releaseSavepointQuietly(java.sql.Connection conn, Savepoint savepoint) throws SQLException {
@@ -281,7 +343,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         }
         return jdbc.sql(FIND_FAMILY_SQL)
             .param("familyId", familyId)
-            .query(this::mapFamily)
+            .query((rs, _) -> mapFamily(rs))
             .optional();
     }
 
@@ -292,7 +354,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         }
         return jdbc.sql(FIND_TOKEN_SQL)
             .param("tokenHash", tokenHash)
-            .query(this::mapToken)
+            .query((rs, _) -> mapToken(rs))
             .optional();
     }
 
@@ -357,7 +419,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         Objects.requireNonNull(now, "now");
         return jdbc.sql(FIND_LIVE_FAMILIES_SQL)
             .param("now", timestamps.write(now))
-            .query(this::mapFamily)
+            .query((rs, _) -> mapFamily(rs))
             .list();
     }
 
@@ -375,7 +437,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         return jdbc.sql(PRUNE_FAMILIES_SQL).param("cutoff", cutoffTs).update();
     }
 
-    private AdminSessionFamily mapFamily(ResultSet rs, int rowNum) throws SQLException {
+    private AdminSessionFamily mapFamily(ResultSet rs) throws SQLException {
         LocalDateTime revoked = rs.getObject("revoked_at", LocalDateTime.class);
         return new AdminSessionFamily(
             rs.getString("family_id"),
@@ -394,7 +456,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         );
     }
 
-    private AdminSessionToken mapToken(ResultSet rs, int rowNum) throws SQLException {
+    private AdminSessionToken mapToken(ResultSet rs) throws SQLException {
         LocalDateTime rotated = rs.getObject("rotated_at", LocalDateTime.class);
         return new AdminSessionToken(
             rs.getString("token_hash"),
@@ -404,7 +466,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         );
     }
 
-    private AdminSessionPolicy mapPolicy(ResultSet rs, int rowNum) throws SQLException {
+    private AdminSessionPolicy mapPolicy(ResultSet rs) throws SQLException {
         LocalDateTime updatedAt = rs.getObject("updated_at", LocalDateTime.class);
         return new AdminSessionPolicy(
             rs.getInt("ttl_minutes"),

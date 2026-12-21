@@ -328,7 +328,7 @@ class OutputAccountingTest {
     @Test
     @DisplayName("bytes that are on disk but not yet in the manifest stay on disk and are charged after a restart; the manifest keeps the last recorded size "
         + "the cursor reads of the stream belong to the stream-read use case")
-    void uncommittedBytesStayAndAreCharged(@TempDir Path folder) throws IOException {
+    void uncommittedBytesStayAndAreCharged(@TempDir Path folder) {
         OutputWorld w = factory.create(folder, LIMITS);
         OutputId id = w.reserve(fixture.unbound(), 1024, T0);
         long committed = w.append(id, StreamKind.STDOUT, "committed");

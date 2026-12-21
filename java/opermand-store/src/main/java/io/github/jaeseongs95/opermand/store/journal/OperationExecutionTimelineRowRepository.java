@@ -15,5 +15,5 @@ interface OperationExecutionTimelineRowRepository extends CrudRepository<Operati
 
     @Modifying
     @Query("INSERT INTO operation_execution_timeline (operation_id, phase, occurred_at) VALUES (:operationId, :phase, :occurredAt)")
-    int insertPhase(@Param("operationId") String operationId, @Param("phase") String phase, @Param("occurredAt") Instant occurredAt);
+    void insertPhase(@Param("operationId") String operationId, @Param("phase") String phase, @Param("occurredAt") Instant occurredAt);
 }

@@ -5,15 +5,12 @@ import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 import java.util.StringJoiner;
-import java.util.regex.Pattern;
 
 /** OAuth 2.1 scopes supported by Opermand's built-in authorization server. */
 public enum OAuthScope {
 
     MCP_TOOLS("mcp:tools"),
     OFFLINE_ACCESS("offline_access");
-
-    private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
     private final String wire;
 
@@ -35,17 +32,27 @@ public enum OAuthScope {
         throw new IllegalArgumentException("Unsupported OAuth scope: " + value);
     }
 
+    /** Parses an RFC 6749 section 3.3 scope list delimited strictly by ASCII SP ({@code 0x20}). */
     public static Set<OAuthScope> parseSpaceDelimited(String raw) {
-        if (raw == null || raw.isBlank()) {
+        if (raw == null || raw.isEmpty()) {
             return Set.of();
         }
         Set<OAuthScope> scopes = new LinkedHashSet<>();
-        for (String token : WHITESPACE.split(raw.trim())) {
-            if (!token.isEmpty()) {
-                scopes.add(fromWire(token));
+        int len = raw.length();
+        int i = 0;
+        while (i < len) {
+            while (i < len && raw.charAt(i) == ' ') {
+                i++;
+            }
+            int start = i;
+            while (i < len && raw.charAt(i) != ' ') {
+                i++;
+            }
+            if (i > start) {
+                scopes.add(fromWire(raw.substring(start, i)));
             }
         }
-        return Collections.unmodifiableSet(scopes);
+        return scopes.isEmpty() ? Set.of() : Collections.unmodifiableSet(scopes);
     }
 
     public static String formatSpaceDelimited(Set<OAuthScope> scopes) {

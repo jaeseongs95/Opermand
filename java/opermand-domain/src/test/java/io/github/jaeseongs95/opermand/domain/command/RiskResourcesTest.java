@@ -24,7 +24,7 @@ class RiskResourcesTest {
     @Test
     @DisplayName("S2-RE-01 command-risks.json is the 2.x file: 22238 bytes (LF), SHA-256 85dd68f8..., and 22856 bytes with eb65ce4e... as CRLF")
     void commandRisksBytes() {
-        byte[] bytes = resource("risk/command-risks.json");
+        byte[] bytes = commandRisksResource();
         assertThat(bytes).hasSize(22_238);
         assertThat(sha256(bytes)).isEqualTo("85dd68f81a5e6416000b18a52bde0fc57269e8610c84e27f5bad0381fab2be59");
         byte[] crlf = toCrlf(bytes);
@@ -35,7 +35,7 @@ class RiskResourcesTest {
     @Test
     @DisplayName("S2-RE-01 the risk catalogue loads into the record: 64 names (12 low, 10 moderate, 42 high), sudo excluded, a name it does not know is unknown")
     void catalogueLoads() {
-        CommandRiskCatalog catalog = mapper.readValue(resource("risk/command-risks.json"), CommandRiskCatalog.class);
+        CommandRiskCatalog catalog = mapper.readValue(commandRisksResource(), CommandRiskCatalog.class);
         assertThat(catalog.commands()).hasSize(64);
         assertThat(catalog.commands().values().stream().filter(entry -> entry.riskLevel() == RiskLevel.LOW)).hasSize(12);
         assertThat(catalog.commands().values().stream().filter(entry -> entry.riskLevel() == RiskLevel.MODERATE)).hasSize(10);
@@ -50,9 +50,10 @@ class RiskResourcesTest {
         assertThat(catalog.defaultRisk().riskLevel()).isEqualTo(RiskLevel.UNKNOWN);
     }
 
-    private byte[] resource(String name) {
-        try (InputStream in = RiskResourcesTest.class.getClassLoader().getResourceAsStream(name)) {
-            assertThat(in).as(name).isNotNull();
+    private byte[] commandRisksResource() {
+        String path = "risk/command-risks.json";
+        try (InputStream in = RiskResourcesTest.class.getClassLoader().getResourceAsStream(path)) {
+            assertThat(in).as(path).isNotNull();
             return in.readAllBytes();
         } catch (IOException e) {
             throw new UncheckedIOException(e);

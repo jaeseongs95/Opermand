@@ -17,5 +17,5 @@ interface CommandOutputPageRowRepository extends CrudRepository<CommandOutputPag
 
     @Modifying
     @Query("DELETE FROM command_output_page WHERE output_id = :outputId")
-    int removeByOutputId(@Param("outputId") String outputId);
+    void removeByOutputId(@Param("outputId") String outputId);
 }

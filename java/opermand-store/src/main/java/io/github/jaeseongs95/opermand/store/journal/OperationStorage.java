@@ -387,7 +387,8 @@ class OperationStorage {
     void insertNew(Operation operation, Long readySequence, PreparedOperationAttachments supplied) {
         OperationSnapshot s = operation.snapshot();
         boolean queued = s.state() == OperationState.QUEUED;
-        if (queued != (readySequence != null)) {
+        boolean hasReadySequence = readySequence != null;
+        if (queued != hasReadySequence) {
             throw new IllegalArgumentException("A queued operation takes a place in the ready order and no other does");
         }
         boolean preparedLocally = supplied == null;
@@ -399,7 +400,7 @@ class OperationStorage {
             prepared.markConsumed();
             aggregates.insert(mapper.operationRow(s, readySequence, queued ? s.updatedAt() : null, null));
             switch (s.input()) {
-                case CommandInput command -> aggregates.insert(mapper.commandRow(s.id(), prepared));
+                case CommandInput _ -> aggregates.insert(mapper.commandRow(s.id(), prepared));
                 case SourceInput source -> aggregates.insert(mapper.sourceRow(s.id(), source, prepared));
                 case UploadInput upload -> aggregates.insert(mapper.uploadRow(s.id(), upload));
                 case DownloadInput download -> aggregates.insert(mapper.downloadRow(s.id(), download, prepared));

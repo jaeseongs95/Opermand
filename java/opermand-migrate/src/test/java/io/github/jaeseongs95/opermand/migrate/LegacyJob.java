@@ -12,6 +12,7 @@ final class LegacyJob {
     static final long T0 = 1_792_000_000_000L;
     static final String REVISION = "a".repeat(64);
 
+    private static final String OWNER = "mcp";
     private final String id;
     private String requestKey;
     private String explicitKey;
@@ -20,9 +21,8 @@ final class LegacyJob {
     private String command = "echo hello";
     private String context = "";
     private String displayContext = "";
-    private String owner = "mcp";
     private String targetId = "prod";
-    private String targetRevision = REVISION;
+    private final String targetRevision = REVISION;
     private long createdAt = T0;
     private Long startedAt;
     private Long finishedAt;
@@ -158,7 +158,7 @@ final class LegacyJob {
     /** The row of the formal journal: the record with the public job under {@code metadata.approval}. */
     String operationBody() {
         StringBuilder text = new StringBuilder("{");
-        text.append("\"id\":").append(quote(id)).append(",\"requestKey\":").append(quote(requestKey)).append(",\"owner\":").append(quote(owner));
+        text.append("\"id\":").append(quote(id)).append(",\"requestKey\":").append(quote(requestKey)).append(",\"owner\":").append(quote(OWNER));
         text.append(",\"targetId\":").append(quote(targetId)).append(",\"targetRevision\":").append(quote(targetRevision)).append(",\"kind\":").append(quote(kind));
         text.append(",\"input\":{\"requestId\":").append(quote(id)).append(",\"operation\":").append(operation()).append(",\"profile\":\"aws-local\",\"commandClass\":\"privileged\"}");
         text.append(",\"createdAt\":").append(createdAt).append(",\"acceptedAt\":").append(createdAt).append(",\"updatedAt\":").append(finishedAt == null ? createdAt : finishedAt);

@@ -101,24 +101,31 @@ public record ConcurrencyLimits(Capacity globalConcurrency, Capacity targetConcu
 
     /** Removes any per-target concurrency override so {@code target} inherits {@link #targetConcurrency}. */
     public ConcurrencyLimits withoutTargetConcurrency(TargetId target) {
-        if (!targetConcurrencyOverrides.containsKey(Objects.requireNonNull(target, "target"))) {
+        Map<TargetId, Capacity> overrides = withoutOverride(targetConcurrencyOverrides, target);
+        if (overrides == null) {
             return this;
         }
-        Map<TargetId, Capacity> overrides = new HashMap<>(targetConcurrencyOverrides);
-        overrides.remove(target);
         return new ConcurrencyLimits(globalConcurrency, targetConcurrency, overrides, queueCapacity, targetQueueCapacity, targetQueueOverrides, unknownBudget,
             observerCapacity);
     }
 
     /** Removes any per-target queue capacity override so {@code target} inherits {@link #targetQueueCapacity}. */
     public ConcurrencyLimits withoutTargetQueueCapacity(TargetId target) {
-        if (!targetQueueOverrides.containsKey(Objects.requireNonNull(target, "target"))) {
+        Map<TargetId, Capacity> overrides = withoutOverride(targetQueueOverrides, target);
+        if (overrides == null) {
             return this;
         }
-        Map<TargetId, Capacity> overrides = new HashMap<>(targetQueueOverrides);
-        overrides.remove(target);
         return new ConcurrencyLimits(globalConcurrency, targetConcurrency, targetConcurrencyOverrides, queueCapacity, targetQueueCapacity, overrides, unknownBudget,
             observerCapacity);
+    }
+
+    private static Map<TargetId, Capacity> withoutOverride(Map<TargetId, Capacity> current, TargetId target) {
+        if (!current.containsKey(Objects.requireNonNull(target, "target"))) {
+            return null;
+        }
+        Map<TargetId, Capacity> overrides = new HashMap<>(current);
+        overrides.remove(target);
+        return overrides;
     }
 
     /** The limits with an explicit budget for unknown operations; it no longer follows the global concurrency. */

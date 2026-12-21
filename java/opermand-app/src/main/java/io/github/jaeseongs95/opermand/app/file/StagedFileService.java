@@ -1,8 +1,6 @@
 package io.github.jaeseongs95.opermand.app.file;
 
 import java.io.ByteArrayInputStream;
-import java.io.IOException;
-import java.nio.ByteBuffer;
 import java.nio.channels.Channels;
 import java.time.Clock;
 import java.util.List;
@@ -51,7 +49,6 @@ import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.app.storage.DiskCheck;
 import io.github.jaeseongs95.opermand.app.storage.PayloadRead;
-import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
@@ -107,6 +104,7 @@ public class StagedFileService {
     private final ArtifactUuidGenerator uuids;
     private final OperationIdGenerator operationIds;
     private final Digester digester;
+    private final StoredPayloadDigests payloadDigests;
     private final Clock clock;
     private final StagedRemoveStore stagedRemoves;
     private final AuditLog auditLog;
@@ -139,6 +137,7 @@ public class StagedFileService {
         this.uuids = uuids;
         this.operationIds = operationIds;
         this.digester = digester;
+        this.payloadDigests = new StoredPayloadDigests(digester);
         this.clock = clock;
         this.stagedRemoves = stagedRemoves;
         this.auditLog = auditLog;
@@ -183,7 +182,7 @@ public class StagedFileService {
         }
         if (expectedSha256 != null) {
             boolean matchesDeclared = existing.state() == ArtifactState.STAGING && expectedSha256.equals(existing.spec().expectedSha256());
-            boolean matchesSealed = existing.content() instanceof ContentDigest.Sealed sealed && sealed.sha256().equals(expectedSha256);
+            boolean matchesSealed = existing.content() instanceof ContentDigest.Sealed(Digest sha256) && sha256.equals(expectedSha256);
             if (existing.spec().expectedSha256() != null && !matchesDeclared) {
                 throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
             }
@@ -227,16 +226,7 @@ public class StagedFileService {
     public void append(OwnerId owner, ArtifactUuid uuid, int sequence, byte[] bytes, Digest claimed) {
         Objects.requireNonNull(bytes, "bytes");
         Objects.requireNonNull(claimed, "claimed");
-        if (sequence < 0) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
-        }
-        if (bytes.length < 1 || bytes.length > ChunkDigest.MAX_CHUNK_BYTES) {
-            throw new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
-        }
-        Digest actual = digester.digest(bytes);
-        if (!actual.equals(claimed)) {
-            throw new RequestRefusedException(ArtifactErrorCode.CHUNK_HASH_MISMATCH);
-        }
+        Digest actual = payloadDigests.validateChunkAndDigest(sequence, bytes, claimed);
         ArtifactRecord record = Objects.requireNonNull(readTx.execute(status -> {
             requireOpen();
             return owned(owner, uuid);
@@ -291,7 +281,7 @@ public class StagedFileService {
         if (record.receivedBytes() != record.spec().sizeBytes()) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INCOMPLETE);
         }
-        Digest wholeDigest = hashOfStoredBytes(record);
+        Digest wholeDigest = payloadDigests.hashStoredBytes(payloads, record);
         return Objects.requireNonNull(writeTx.execute(status -> registry.markReady(record.id(), wholeDigest)), "ready");
     }
 
@@ -356,33 +346,28 @@ public class StagedFileService {
                         if (record.consumption() instanceof ConsumeState.ConsumedBecause) {
                             return record;
                         }
-                        if (record.state() == ArtifactState.CONSUMING && record.consumption() instanceof ConsumeState.Consuming c && c.reason() == ConsumeReason.REMOVED) {
+                        if (record.state() == ArtifactState.CONSUMING
+                            && record.consumption() instanceof ConsumeState.Consuming(ConsumeReason reason) && reason == ConsumeReason.REMOVED) {
                             return record;
                         }
-                        if (record.state() == ArtifactState.READY || record.state() == ArtifactState.STAGING) {
-                            return registry.beginConsume(record.id(), ConsumeReason.REMOVED);
-                        }
-                        return record;
+                        return beginConsumeIfActive(record);
                     }
                 }
             }
-            if (record.consumption() instanceof ConsumeState.ConsumedBecause done) {
-                if (done.reason() == ConsumeReason.REMOVED) {
+            if (record.consumption() instanceof ConsumeState.ConsumedBecause(ConsumeReason reason)) {
+                if (reason == ConsumeReason.REMOVED) {
                     return record;
                 }
                 throw new RequestRefusedException(ArtifactErrorCode.STAGED_FILE_CONSUMED);
             }
             if (registry.actions(record.id()).stream().anyMatch(this::dependsOnTheFile)
-                || record.consumption() instanceof ConsumeState.Consuming consuming && consuming.reason() == ConsumeReason.MOVED) {
+                || record.consumption() instanceof ConsumeState.Consuming(ConsumeReason reason) && reason == ConsumeReason.MOVED) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_BUSY);
             }
             if (operationKey != null && stagedRemoves != null) {
                 stagedRemoves.reserve(new StagedRemoveRecord(record.id(), operationKey.value(), removeDigest, StagedRemoveState.RESERVED, null));
             }
-            if (record.state() == ArtifactState.READY || record.state() == ArtifactState.STAGING) {
-                return registry.beginConsume(record.id(), ConsumeReason.REMOVED);
-            }
-            return record;
+            return beginConsumeIfActive(record);
         }), "prepared");
         if (prepared.consumption() instanceof ConsumeState.ConsumedBecause) {
             return prepared;
@@ -395,6 +380,13 @@ public class StagedFileService {
             }
             return completed;
         }), "removed");
+    }
+
+    private ArtifactRecord beginConsumeIfActive(ArtifactRecord record) {
+        if (record.state() == ArtifactState.READY || record.state() == ArtifactState.STAGING) {
+            return registry.beginConsume(record.id(), ConsumeReason.REMOVED);
+        }
+        return record;
     }
 
     private boolean dependsOnTheFile(StagedAction action) {
@@ -512,15 +504,14 @@ public class StagedFileService {
                 request.elevation(), UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, times.upload());
             Digest sourceDigest = ((ContentDigest.Sealed) source.content()).sha256();
             ImportResult imported = importer.importStream(copySpec, () -> bytesOf(source), sourceDigest);
-            if (imported instanceof ImportResult.Refused refused) {
+            if (imported instanceof ImportResult.Refused(ArtifactRefusal refusal)) {
                 refuse(reserved);
-                return new StagedPlacement.Refused(refused.refusal());
+                return new StagedPlacement.Refused(refusal);
             }
-            if (!(imported instanceof ImportResult.Imported done)) {
+            if (!(imported instanceof ImportResult.Imported(ArtifactRecord copy))) {
                 // The staged bytes could not be read back as they were stored: the file is no longer what the owner staged.
                 throw new RequestRefusedException(ArtifactErrorCode.STAGED_FILE_CHANGED);
             }
-            ArtifactRecord copy = done.artifact();
             copyId = copy.id();
             OperationId admitted = admission.admit(newOperation(request, key, copy, sourceDigest), reserved.requestId());
             if (!admitted.equals(reserved.requestId())) {
@@ -661,8 +652,9 @@ public class StagedFileService {
     }
 
     private boolean publishedThisFile(ArtifactRecord record, CompletionEvidence evidence) {
-        return evidence instanceof CompletionEvidence.FilePublished published && record.content() instanceof ContentDigest.Sealed sealed
-            && sealed.sha256().equals(published.sha256());
+        return evidence instanceof CompletionEvidence.FilePublished(_, Digest publishedSha)
+            && record.content() instanceof ContentDigest.Sealed(Digest sealedSha)
+            && sealedSha.equals(publishedSha);
     }
 
     // ---- helpers ----
@@ -733,34 +725,6 @@ public class StagedFileService {
             new FileBinding.Bound(new FileTargetBinding(target.target().id(), target.revision())), UploadProtocol.MCP_JSON_V1);
         return NewOperation.of(digester, requestKeyOf(request.owner(), key), request.owner(), target.target().id(), target.revision(), target.target().writeProfile(), input,
             new ConflictKey.Of("upload:" + digester.digestUtf8(request.remotePath().value()).hex()), new Deadline.None());
-    }
-
-    private Digest hashOfStoredBytes(ArtifactRecord record) {
-        StreamDigest whole = StreamDigest.sha256();
-        if (record.spec().sizeBytes() == 0) {
-            return whole.finishSha256();
-        }
-        try (PayloadRead read = payloads.open(record.id())) {
-            ByteBuffer buffer = ByteBuffer.allocate(ChunkDigest.MAX_CHUNK_BYTES);
-            long remaining = record.spec().sizeBytes();
-            while (remaining > 0) {
-                int n = read.channel().read(buffer);
-                if (n < 0) {
-                    break;
-                }
-                if (n == 0) {
-                    throw new IOException("Payload channel returned 0 bytes before reaching end-of-stream");
-                }
-                buffer.flip();
-                int take = (int) Math.min(buffer.remaining(), remaining);
-                whole.update(buffer.array(), 0, take);
-                remaining -= take;
-                buffer.clear();
-            }
-        } catch (IOException e) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, e);
-        }
-        return whole.finishSha256();
     }
 
     /** Removes a copy that no operation will ever use. A failure is logged: the row is {@code DELETING} and the start-up check finishes the removal. */

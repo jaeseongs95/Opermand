@@ -236,12 +236,12 @@ class FileArtifactPayloadStoreEdgeTest {
         // 1. Subsequent append to an existing artifact must pass NOFOLLOW_LINKS via PrivateStorages.open
         store.append(ID, 4L, new byte[] {5, 6});
         assertThat(storageOpens).hasSize(1);
-        assertThat(storageOpens.get(0)).contains(LinkOption.NOFOLLOW_LINKS);
+        assertThat(storageOpens.getFirst()).contains(LinkOption.NOFOLLOW_LINKS);
 
         // 2. length() must pass NOFOLLOW_LINKS
         assertThat(store.length(ID)).isEqualTo(6L);
         assertThat(channelOpens).hasSize(1);
-        assertThat(channelOpens.get(0)).contains(LinkOption.NOFOLLOW_LINKS);
+        assertThat(channelOpens.getFirst()).contains(LinkOption.NOFOLLOW_LINKS);
 
         // 3. open() must pass NOFOLLOW_LINKS
         try (var read = store.open(ID)) {

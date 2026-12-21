@@ -84,12 +84,12 @@ public class TransferOutcomes {
         Objects.requireNonNull(published, "published");
         Objects.requireNonNull(permission, "permission");
         return switch (permission) {
-            case PermissionResult.Applied applied -> published(published);
-            case PermissionResult.Unsupported unsupported -> failedAtKnownPoint(false,
+            case PermissionResult.Applied _ -> published(published);
+            case PermissionResult.Unsupported _ -> failedAtKnownPoint(false,
                 "TARGET_CAPABILITY_UNSUPPORTED: The file is published, but the target cannot set its permission bits.");
             case PermissionResult.Refused refused -> permissionFailed(texts(refused.code(), refused.diagnostic(),
                 "The file is published, but its permission bits were refused."));
-            case PermissionResult.Unconfirmed unconfirmed -> unknown(ExecutionReason.TRANSPORT_LOST, List.of(
+            case PermissionResult.Unconfirmed _ -> unknown(ExecutionReason.TRANSPORT_LOST, List.of(
                 "The file is published, but the connection was lost before the permission bits were confirmed; compare the target."));
             case PermissionResult.NotDispatched notDispatched -> failedAtKnownPoint(false,
                 "The file is published, but its permission bits were not sent (" + notDispatched.cause() + ").");
@@ -120,12 +120,12 @@ public class TransferOutcomes {
 
     private ExecutionOutcome unconfirmed(UnconfirmedCause cause) {
         return switch (cause) {
-            case UnconfirmedCause.TransportLost lost -> ExecutionOutcome.transportLost(new ExecutionFailure.Classified(ExecutionStage.SSH_EXECUTION,
+            case UnconfirmedCause.TransportLost _ -> ExecutionOutcome.transportLost(new ExecutionFailure.Classified(ExecutionStage.SSH_EXECUTION,
                 ExecutionErrorCode.SSH_EXECUTION_FAILED, RemoteOutcome.UNKNOWN), List.of("The connection was lost after the first write; the target may or may not hold the file. "
                 + "Compare the target before sending again."));
             case UnconfirmedCause.RestoreUnconfirmed restore -> unknown(ExecutionReason.EXIT, List.of(
                 "The replacement failed and the original file could not be confirmed back in place; a backup named " + restore.leftoverName() + " may remain."));
-            case UnconfirmedCause.DurabilityUnconfirmed durability -> unknown(ExecutionReason.EXIT, List.of(
+            case UnconfirmedCause.DurabilityUnconfirmed _ -> unknown(ExecutionReason.EXIT, List.of(
                 "The file is in place, but the flush that makes it durable failed; compare the target."));
             case UnconfirmedCause.CleanupUnconfirmed cleanup -> unknown(ExecutionReason.EXIT, List.of(
                 "The temporary file " + cleanup.leftoverName() + " could not be removed; compare the target before sending again."));
@@ -147,7 +147,7 @@ public class TransferOutcomes {
         Objects.requireNonNull(result, "result");
         Objects.requireNonNull(deadline, "deadline");
         return switch (result) {
-            case DownloadResult.Fetched fetched -> throw new IllegalArgumentException("A fetched file is stored and verified before it is an outcome; see downloaded()");
+            case DownloadResult.Fetched _ -> throw new IllegalArgumentException("A fetched file is stored and verified before it is an outcome; see downloaded()");
             case DownloadResult.Refused refused -> readOnlyFailure(ExecutionReason.INPUT_FAILED, OPERATION_NOT_STARTED, texts(refused.code(), refused.diagnostic(), "The target is unchanged."));
             case DownloadResult.TooLarge large -> readOnlyFailure(ExecutionReason.INPUT_FAILED, OPERATION_NOT_STARTED, List.of(
                 "FILE_TOO_LARGE: The file is larger than a transfer carries. actualBytes=" + large.actualBytes() + " limitBytes=" + large.limitBytes()));
@@ -276,9 +276,9 @@ public class TransferOutcomes {
 
     private List<String> texts(TransferErrorCode code, FileDiagnostic diagnostic, String closing) {
         String detail = switch (diagnostic) {
-            case FileDiagnostic.None none -> "";
+            case FileDiagnostic.None _ -> "";
             case FileDiagnostic.SftpStatus status -> " sftpStatus=" + status.code();
-            case FileDiagnostic.NoSpace noSpace -> " The file system of the target has no space left.";
+            case FileDiagnostic.NoSpace _ -> " The file system of the target has no space left.";
         };
         return List.of(sentence(code) + detail, closing);
     }

@@ -4,6 +4,7 @@ import java.util.Objects;
 
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * What a desktop lease is bound to: the owner, the target, the revision of that target and the epoch of the lease (2.x desktop-lease.mjs:6-12). A request made
@@ -20,8 +21,8 @@ public record DesktopBinding(String ownerId, TargetId targetId, TargetRevision t
         Objects.requireNonNull(ownerId, "ownerId");
         Objects.requireNonNull(targetId, "targetId");
         Objects.requireNonNull(targetRevision, "targetRevision");
-        if (ownerId.isEmpty() || ownerId.length() > MAX_OWNER_LENGTH) {
-            throw new IllegalArgumentException("A desktop owner id has 1 to " + MAX_OWNER_LENGTH + " characters");
+        if (ownerId.isEmpty() || ownerId.length() > MAX_OWNER_LENGTH || Utf8Text.hasInvalidOrHiddenCharacters(ownerId)) {
+            throw new IllegalArgumentException("A desktop owner id has 1 to " + MAX_OWNER_LENGTH + " visible characters");
         }
         if (epoch < 1 || epoch > MAX_EPOCH) {
             throw new IllegalArgumentException("A desktop epoch is from 1 to 2^53-1");

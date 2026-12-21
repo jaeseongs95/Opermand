@@ -35,86 +35,86 @@ class RemoteResultsTest {
 
     private static String name(UploadResult result) {
         return switch (result) {
-            case UploadResult.Published published -> "published";
-            case UploadResult.Refused refused -> "refused";
-            case UploadResult.RolledBack rolledBack -> "rolled-back";
-            case UploadResult.Unconfirmed unconfirmed -> "unconfirmed";
-            case UploadResult.NotDispatched notDispatched -> "not-dispatched";
+            case UploadResult.Published _ -> "published";
+            case UploadResult.Refused _ -> "refused";
+            case UploadResult.RolledBack _ -> "rolled-back";
+            case UploadResult.Unconfirmed _ -> "unconfirmed";
+            case UploadResult.NotDispatched _ -> "not-dispatched";
         };
     }
 
     private static String name(DownloadResult result) {
         return switch (result) {
-            case DownloadResult.Fetched fetched -> "fetched";
-            case DownloadResult.Refused refused -> "refused";
-            case DownloadResult.TooLarge tooLarge -> "too-large";
-            case DownloadResult.Failed failed -> "failed";
+            case DownloadResult.Fetched _ -> "fetched";
+            case DownloadResult.Refused _ -> "refused";
+            case DownloadResult.TooLarge _ -> "too-large";
+            case DownloadResult.Failed _ -> "failed";
         };
     }
 
     private static String name(PermissionResult result) {
         return switch (result) {
-            case PermissionResult.Applied applied -> "applied";
-            case PermissionResult.Unsupported unsupported -> "unsupported";
-            case PermissionResult.Refused refused -> "refused";
-            case PermissionResult.Unconfirmed unconfirmed -> "unconfirmed";
-            case PermissionResult.NotDispatched notDispatched -> "not-dispatched";
+            case PermissionResult.Applied _ -> "applied";
+            case PermissionResult.Unsupported _ -> "unsupported";
+            case PermissionResult.Refused _ -> "refused";
+            case PermissionResult.Unconfirmed _ -> "unconfirmed";
+            case PermissionResult.NotDispatched _ -> "not-dispatched";
         };
     }
 
     private static String name(ElevationResult result) {
         return switch (result) {
-            case ElevationResult.Granted granted -> "granted";
-            case ElevationResult.Denied denied -> "denied";
-            case ElevationResult.NotApplicable notApplicable -> "not-applicable";
-            case ElevationResult.Unavailable unavailable -> "unavailable";
+            case ElevationResult.Granted _ -> "granted";
+            case ElevationResult.Denied _ -> "denied";
+            case ElevationResult.NotApplicable _ -> "not-applicable";
+            case ElevationResult.Unavailable _ -> "unavailable";
         };
     }
 
     private static String name(PathPolicyDecision decision) {
         return switch (decision) {
-            case PathPolicyDecision.Enforce enforce -> "enforce";
-            case PathPolicyDecision.Bypass bypass -> "bypass";
-            case PathPolicyDecision.NotApplicable notApplicable -> "not-applicable";
-            case PathPolicyDecision.Unconfirmed unconfirmed -> "unconfirmed";
+            case PathPolicyDecision.Enforce _ -> "enforce";
+            case PathPolicyDecision.Bypass _ -> "bypass";
+            case PathPolicyDecision.NotApplicable _ -> "not-applicable";
+            case PathPolicyDecision.Unconfirmed _ -> "unconfirmed";
         };
     }
 
     private static String name(UnconfirmedCause cause) {
         return switch (cause) {
-            case UnconfirmedCause.TransportLost transportLost -> "transport-lost";
+            case UnconfirmedCause.TransportLost _ -> "transport-lost";
             case UnconfirmedCause.RestoreUnconfirmed restoreUnconfirmed -> "restore:" + restoreUnconfirmed.leftoverName();
-            case UnconfirmedCause.DurabilityUnconfirmed durabilityUnconfirmed -> "durability";
+            case UnconfirmedCause.DurabilityUnconfirmed _ -> "durability";
             case UnconfirmedCause.CleanupUnconfirmed cleanupUnconfirmed -> "cleanup:" + cleanupUnconfirmed.leftoverName();
         };
     }
 
     private static String name(FileDiagnostic diagnostic) {
         return switch (diagnostic) {
-            case FileDiagnostic.None none -> "none";
+            case FileDiagnostic.None _ -> "none";
             case FileDiagnostic.SftpStatus status -> "sftp:" + status.code();
-            case FileDiagnostic.NoSpace noSpace -> "no-space";
+            case FileDiagnostic.NoSpace _ -> "no-space";
         };
     }
 
     private static String name(ElevationPlan plan) {
         return switch (plan) {
-            case ElevationPlan.SudoNonInteractive sudo -> "sudo";
-            case ElevationPlan.WindowsAdministratorCheck windows -> "windows";
-            case ElevationPlan.NotSupported notSupported -> "not-supported";
+            case ElevationPlan.SudoNonInteractive _ -> "sudo";
+            case ElevationPlan.WindowsAdministratorCheck _ -> "windows";
+            case ElevationPlan.NotSupported _ -> "not-supported";
         };
     }
 
     private static String name(PermissionSupport support) {
         return switch (support) {
-            case PermissionSupport.Supported supported -> "supported";
+            case PermissionSupport.Supported _ -> "supported";
             case PermissionSupport.Unsupported unsupported -> "unsupported:" + unsupported.reason();
         };
     }
 
     private static String name(ProfileLookup lookup) {
         return switch (lookup) {
-            case ProfileLookup.Found found -> "found";
+            case ProfileLookup.Found _ -> "found";
             case ProfileLookup.NotConfigured notConfigured -> "not-configured:" + notConfigured.alias().value();
         };
     }

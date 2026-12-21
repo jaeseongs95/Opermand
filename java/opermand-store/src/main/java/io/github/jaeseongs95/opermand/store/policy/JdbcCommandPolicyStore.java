@@ -38,13 +38,13 @@ public class JdbcCommandPolicyStore implements CommandPolicyStore {
     private final PolicyMapper mapper;
     private final JdbcOperations jdbcOperations;
 
-    public JdbcCommandPolicyStore(CommandPolicyRowRepository policies, PolicyRuleRowRepository rules, PolicyNameRowRepository names,
-                                  JdbcAggregateOperations aggregates, PolicyMapper mapper) {
+    JdbcCommandPolicyStore(CommandPolicyRowRepository policies, PolicyRuleRowRepository rules, PolicyNameRowRepository names,
+                           JdbcAggregateOperations aggregates, PolicyMapper mapper) {
         this(policies, rules, names, aggregates, mapper, null);
     }
 
-    public JdbcCommandPolicyStore(CommandPolicyRowRepository policies, PolicyRuleRowRepository rules, PolicyNameRowRepository names,
-                                  JdbcAggregateOperations aggregates, PolicyMapper mapper, JdbcOperations jdbcOperations) {
+    JdbcCommandPolicyStore(CommandPolicyRowRepository policies, PolicyRuleRowRepository rules, PolicyNameRowRepository names,
+                           JdbcAggregateOperations aggregates, PolicyMapper mapper, JdbcOperations jdbcOperations) {
         this.policies = policies;
         this.rules = rules;
         this.names = names;

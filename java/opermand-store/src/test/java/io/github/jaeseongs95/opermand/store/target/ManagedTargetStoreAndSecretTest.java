@@ -428,7 +428,10 @@ class ManagedTargetStoreAndSecretTest {
             Path hugeFile = roots.targetSecrets().resolve(hugeSecretId + ".enc");
             try (var ch = storages.open(hugeFile, java.util.Set.of(
                 java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE))) {
-                ch.write(java.nio.ByteBuffer.wrap(new byte[FileTargetSecretStore.MAX_ENVELOPE_BYTES + 1]));
+                java.nio.ByteBuffer buffer = java.nio.ByteBuffer.wrap(new byte[FileTargetSecretStore.MAX_ENVELOPE_BYTES + 1]);
+                while (buffer.hasRemaining()) {
+                    assertThat(ch.write(buffer)).isPositive();
+                }
             }
             assertThat(secrets.resolve(hugeSecretId, alias, TargetSecretKind.PRIVATE_KEY))
                 .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
@@ -606,7 +609,7 @@ class ManagedTargetStoreAndSecretTest {
 
     @Test
     @DisplayName("FileTargetSecretStore constructor proactively rejects UNC, device, and reserved Windows device paths")
-    void constructorRejectsUncAndDeviceSecretRootsProactively(@TempDir Path dir) {
+    void constructorRejectsUncAndDeviceSecretRootsProactively(@TempDir Path dir) throws IOException {
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         SecureRandom random = new SecureRandom();
         StorageRoots validRoots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
@@ -628,15 +631,16 @@ class ManagedTargetStoreAndSecretTest {
         }
 
         // Verify TestStorage.readStreamUtf8 propagates stream I/O failures with cause instead of returning empty text
-        java.io.InputStream brokenStream = new java.io.InputStream() {
+        try (java.io.InputStream brokenStream = new java.io.InputStream() {
             @Override
             public int read() throws IOException {
                 throw new IOException("simulated stream failure");
             }
-        };
-        assertThatThrownBy(() -> TestStorage.readStreamUtf8(brokenStream))
-            .isInstanceOf(java.io.UncheckedIOException.class)
-            .hasCauseInstanceOf(IOException.class);
+        }) {
+            assertThatThrownBy(() -> TestStorage.readStreamUtf8(brokenStream))
+                .isInstanceOf(java.io.UncheckedIOException.class)
+                .hasCauseInstanceOf(IOException.class);
+        }
     }
 
     @Test
@@ -757,27 +761,35 @@ class ManagedTargetStoreAndSecretTest {
         Path directData = dir.resolve("direct-junction-data");
         Files.createDirectories(directData);
         Path directJunction = TestStorage.createNtfsJunction(directData.resolve("target-secrets"), realRoots.targetSecrets());
-        StorageRoots directRoots = new StorageRoots(directData.resolve("artifacts"), directData.resolve("outputs"));
-        FileTargetSecretStore directStore = new FileTargetSecretStore(directRoots, keyring, storages, random);
-        assertThat(directStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
-            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
-        assertThatThrownBy(() -> directStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
-            .isInstanceOf(UncheckedIOException.class);
-        assertThatThrownBy(() -> directStore.deleteIfExists(secretId))
-            .isInstanceOf(UnsafeStorageException.class);
-        assertThat(Files.isRegularFile(realSecretFile)).isTrue();
+        Path ancestorJunction = null;
+        try {
+            StorageRoots directRoots = new StorageRoots(directData.resolve("artifacts"), directData.resolve("outputs"));
+            FileTargetSecretStore directStore = new FileTargetSecretStore(directRoots, keyring, storages, random);
+            assertThat(directStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
+                .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+            assertThatThrownBy(() -> directStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked")))
+                .isInstanceOf(UncheckedIOException.class);
+            assertThatThrownBy(() -> directStore.deleteIfExists(secretId))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.isRegularFile(realSecretFile)).isTrue();
 
-        // 2. Ancestor NTFS junction above target-secrets folder
-        Path ancestorJunction = TestStorage.createNtfsJunction(dir.resolve("ancestor-junction-data"), dir.resolve("real-data"));
-        StorageRoots ancestorRoots = new StorageRoots(ancestorJunction.resolve("artifacts"), ancestorJunction.resolve("outputs"));
-        FileTargetSecretStore ancestorStore = new FileTargetSecretStore(ancestorRoots, keyring, storages, random);
-        assertThat(ancestorStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
-            .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
-        assertThatThrownBy(() -> ancestorStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked-ancestor")))
-            .isInstanceOf(UncheckedIOException.class);
-        assertThatThrownBy(() -> ancestorStore.deleteIfExists(secretId))
-            .isInstanceOf(UnsafeStorageException.class);
-        assertThat(Files.isRegularFile(realSecretFile)).isTrue();
+            // 2. Ancestor NTFS junction above target-secrets folder
+            ancestorJunction = TestStorage.createNtfsJunction(dir.resolve("ancestor-junction-data"), dir.resolve("real-data"));
+            StorageRoots ancestorRoots = new StorageRoots(ancestorJunction.resolve("artifacts"), ancestorJunction.resolve("outputs"));
+            FileTargetSecretStore ancestorStore = new FileTargetSecretStore(ancestorRoots, keyring, storages, random);
+            assertThat(ancestorStore.resolve(secretId, alias, TargetSecretKind.PASSWORD))
+                .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
+            assertThatThrownBy(() -> ancestorStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked-ancestor")))
+                .isInstanceOf(UncheckedIOException.class);
+            assertThatThrownBy(() -> ancestorStore.deleteIfExists(secretId))
+                .isInstanceOf(UnsafeStorageException.class);
+            assertThat(Files.isRegularFile(realSecretFile)).isTrue();
+        } finally {
+            if (ancestorJunction != null) {
+                Files.deleteIfExists(ancestorJunction);
+            }
+            Files.deleteIfExists(directJunction);
+        }
     }
 
     @Test

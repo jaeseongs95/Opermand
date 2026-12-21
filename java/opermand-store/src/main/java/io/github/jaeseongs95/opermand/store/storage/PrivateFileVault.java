@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.store.storage;
 
 import java.io.IOException;
+import java.io.Serial;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
 import java.nio.file.AccessDeniedException;
@@ -21,6 +22,7 @@ import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.LockSupport;
@@ -58,6 +60,7 @@ public final class PrivateFileVault {
     }
 
     private static final Logger LOG = LoggerFactory.getLogger(PrivateFileVault.class);
+    private static final int MAX_QUARANTINE_ATTEMPTS = 10_000;
     private static final int MAX_TRANSIENT_MOVE_ATTEMPTS = 5;
     private static final long INITIAL_MOVE_RETRY_DELAY_MS = 10L;
     private static final long MAX_MOVE_RETRY_DELAY_MS = 80L;
@@ -236,7 +239,7 @@ public final class PrivateFileVault {
                 missingDepth++;
                 continue;
             }
-            BasicFileAttributes attrs = readAttributesOrNull(cursor);
+            BasicFileAttributes attrs = readAttributesIfExists(cursor).orElse(null);
             if (attrs == null) {
                 missingDepth = 1;
                 continue;
@@ -253,7 +256,7 @@ public final class PrivateFileVault {
      */
     public static Path verifySafeExistingDirectory(Path directory) throws IOException {
         Path normalized = validateNoLinkOrReparseInChain(directory);
-        BasicFileAttributes attrs = readAttributesOrNull(normalized);
+        BasicFileAttributes attrs = readAttributesIfExists(normalized).orElse(null);
         if (attrs == null) {
             return null;
         }
@@ -271,11 +274,35 @@ public final class PrivateFileVault {
         return followedReal;
     }
 
-    private static BasicFileAttributes readAttributesOrNull(Path path) throws IOException {
+    private static Optional<BasicFileAttributes> readAttributesIfExists(Path path) throws IOException {
         try {
-            return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return Optional.of(Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS));
         } catch (NoSuchFileException missing) {
-            return null;
+            return Optional.empty();
+        }
+    }
+
+    /** Raised by {@link #readBoundedRegularFile} when a regular file exceeds its configured byte limit. */
+    public static final class BoundedFileTooLargeException extends IOException {
+
+        @Serial
+        private static final long serialVersionUID = 1L;
+
+        private final long actualBytes;
+        private final int maxBytes;
+
+        public BoundedFileTooLargeException(long actualBytes, int maxBytes, String fileName) {
+            super("File exceeds maximum allowed size (" + actualBytes + " > " + maxBytes + "): " + fileName);
+            this.actualBytes = actualBytes;
+            this.maxBytes = maxBytes;
+        }
+
+        public long actualBytes() {
+            return actualBytes;
+        }
+
+        public int maxBytes() {
+            return maxBytes;
         }
     }
 
@@ -329,8 +356,12 @@ public final class PrivateFileVault {
             byte[] out = new byte[len];
             ByteBuffer buf = ByteBuffer.wrap(out);
             while (buf.hasRemaining()) {
-                if (channel.read(buf) < 0) {
+                int n = channel.read(buf);
+                if (n < 0) {
                     break;
+                }
+                if (n == 0) {
+                    throw new IOException("File channel read made no progress: " + safeFile.getFileName());
                 }
             }
             if (!buf.hasRemaining()) {
@@ -375,7 +406,7 @@ public final class PrivateFileVault {
         Path cursor = Objects.requireNonNull(normalized.getRoot(), "normalized path root");
         for (Path segment : normalized) {
             cursor = cursor.resolve(segment);
-            BasicFileAttributes attrs = readAttributesOrNull(cursor);
+            BasicFileAttributes attrs = readAttributesIfExists(cursor).orElse(null);
             if (attrs == null) {
                 storages.createFolder(cursor);
                 attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -478,6 +509,7 @@ public final class PrivateFileVault {
         random.nextBytes(suffix);
         Path tmp = safeDir.resolve(".tmp-" + tempPrefix + "-" + HexFormat.of().formatHex(suffix));
         boolean moved = false;
+        Throwable primary = null;
         try {
             try (FileChannel channel = storages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
                 writeFully(channel, bytes);
@@ -489,11 +521,17 @@ public final class PrivateFileVault {
             if (targetParent != null) {
                 syncDirectoryBestEffort(targetParent);
             }
+        } catch (Throwable failure) {
+            primary = failure;
+            throw failure;
         } finally {
             if (!moved) {
                 try {
                     Files.deleteIfExists(tmp);
                 } catch (IOException ex) {
+                    if (primary != null) {
+                        primary.addSuppressed(ex);
+                    }
                     LOG.debug("Best-effort temp file cleanup failed: {}", tmp.getFileName(), ex);
                 }
             }
@@ -514,6 +552,7 @@ public final class PrivateFileVault {
         random.nextBytes(suffix);
         Path tmp = safeDir.resolve(".tmp-" + tempPrefix + "-" + HexFormat.of().formatHex(suffix));
         boolean moved = false;
+        Throwable primary = null;
         try {
             try (FileChannel channel = storages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
                 writeFully(channel, bytes);
@@ -525,11 +564,17 @@ public final class PrivateFileVault {
             if (targetParent != null) {
                 syncDirectoryBestEffort(targetParent);
             }
+        } catch (Throwable failure) {
+            primary = failure;
+            throw failure;
         } finally {
             if (!moved) {
                 try {
                     Files.deleteIfExists(tmp);
                 } catch (IOException ex) {
+                    if (primary != null) {
+                        primary.addSuppressed(ex);
+                    }
                     LOG.debug("Best-effort temp file cleanup failed: {}", tmp.getFileName(), ex);
                 }
             }
@@ -580,7 +625,7 @@ public final class PrivateFileVault {
     public Path quarantineUnique(Path source, Path quarantineDir, String baseName) throws IOException {
         Path safeSource = validateNoLinkOrReparseInChain(source);
         Path safeQuarantineDir = ensureDirectory(quarantineDir);
-        for (int attempt = 0; ; attempt++) {
+        for (int attempt = 0; attempt < MAX_QUARANTINE_ATTEMPTS; attempt++) {
             Path candidate = attempt == 0 ? safeQuarantineDir.resolve(baseName) : safeQuarantineDir.resolve(baseName + "-" + attempt);
             try {
                 moveWithTransientRetry(() -> mover.move(safeSource, candidate));
@@ -589,6 +634,7 @@ public final class PrivateFileVault {
                 LOG.debug("Quarantine target {} already occupied; trying next unique suffix", candidate.getFileName(), ex);
             }
         }
+        throw new IOException("Exhausted " + MAX_QUARANTINE_ATTEMPTS + " quarantine name attempts for " + baseName);
     }
 
     /** Prepares an owner-only folder, translating storage policy failures into {@link IOException} for callers decoupled from {@code app}. */

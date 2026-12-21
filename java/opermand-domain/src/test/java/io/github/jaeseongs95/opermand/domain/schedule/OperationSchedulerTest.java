@@ -144,19 +144,19 @@ class OperationSchedulerTest {
         assertThat(defaults.queueCapacity()).as("default 32").isEqualTo(new Capacity(32));
         assertThat(defaults.targetQueueCapacity()).isEqualTo(new Capacity(32));
         TargetId alpha = new TargetId("alpha");
-        assertThat(scheduler.admitToQueue(alpha, view(waiting("alpha", 31), 0, Map.of(), 0, Map.of(), Set.of(), defaults))).isEqualTo(new AdmissionDecision.Admit());
-        AdmissionDecision full = scheduler.admitToQueue(alpha, view(waiting("alpha", 32), 0, Map.of(), 0, Map.of(), Set.of(), defaults));
+        assertThat(scheduler.admitToQueue(alpha, view(waiting(31), 0, Map.of(), 0, Map.of(), Set.of(), defaults))).isEqualTo(new AdmissionDecision.Admit());
+        AdmissionDecision full = scheduler.admitToQueue(alpha, view(waiting(32), 0, Map.of(), 0, Map.of(), Set.of(), defaults));
         assertThat(full).isEqualTo(new AdmissionDecision.RejectedCapacity(CapacityKind.EXECUTION_QUEUE));
         ConcurrencyLimits roomy = defaults.withQueueCapacity(new Capacity(100)).withTargetQueueCapacity(alpha, new Capacity(2));
-        assertThat(scheduler.admitToQueue(alpha, view(waiting("alpha", 2), 0, Map.of(), 0, Map.of(), Set.of(), roomy))).isEqualTo(new AdmissionDecision.RejectedCapacity(CapacityKind.TARGET_QUEUE));
-        assertThat(scheduler.admitToQueue(new TargetId("beta"), view(waiting("alpha", 2), 0, Map.of(), 0, Map.of(), Set.of(), roomy))).isEqualTo(new AdmissionDecision.Admit());
+        assertThat(scheduler.admitToQueue(alpha, view(waiting(2), 0, Map.of(), 0, Map.of(), Set.of(), roomy))).isEqualTo(new AdmissionDecision.RejectedCapacity(CapacityKind.TARGET_QUEUE));
+        assertThat(scheduler.admitToQueue(new TargetId("beta"), view(waiting(2), 0, Map.of(), 0, Map.of(), Set.of(), roomy))).isEqualTo(new AdmissionDecision.Admit());
         ConcurrencyLimits shrunk = defaults.withGlobalConcurrency(new Capacity(1)).withTargetConcurrency(new Capacity(1)).withQueueCapacity(new Capacity(1));
-        assertThat(scheduler.admitToQueue(alpha, view(waiting("alpha", 2), 2, Map.of(alpha, 2), 0, Map.of(), Set.of(), shrunk))).as("a reduced capacity refuses new work")
+        assertThat(scheduler.admitToQueue(alpha, view(waiting(2), 2, Map.of(alpha, 2), 0, Map.of(), Set.of(), shrunk))).as("a reduced capacity refuses new work")
             .isEqualTo(new AdmissionDecision.RejectedCapacity(CapacityKind.EXECUTION_QUEUE));
-        assertThat(scheduler.select(view(waiting("alpha", 2), 2, Map.of(alpha, 2), 0, Map.of(), Set.of(), shrunk))).as("the running ones are kept and nothing new starts")
+        assertThat(scheduler.select(view(waiting(2), 2, Map.of(alpha, 2), 0, Map.of(), Set.of(), shrunk))).as("the running ones are kept and nothing new starts")
             .isEqualTo(new SchedulingDecision.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
-        assertThat(scheduler.select(view(waiting("alpha", 2), 1, Map.of(alpha, 1), 0, Map.of(), Set.of(), shrunk))).isEqualTo(new SchedulingDecision.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
-        assertThat(scheduler.select(view(waiting("alpha", 2), 0, Map.of(), 0, Map.of(), Set.of(), shrunk))).isInstanceOf(SchedulingDecision.Claim.class);
+        assertThat(scheduler.select(view(waiting(2), 1, Map.of(alpha, 1), 0, Map.of(), Set.of(), shrunk))).isEqualTo(new SchedulingDecision.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
+        assertThat(scheduler.select(view(waiting(2), 0, Map.of(), 0, Map.of(), Set.of(), shrunk))).isInstanceOf(SchedulingDecision.Claim.class);
     }
 
     @Test
@@ -189,10 +189,10 @@ class OperationSchedulerTest {
         return new QueuedOperation(id(digit), 1, new TargetId(target), REVISION, new ConflictKey.None(), FAR, sequence);
     }
 
-    private static List<QueuedOperation> waiting(String target, int count) {
+    private static List<QueuedOperation> waiting(int count) {
         List<QueuedOperation> queue = new ArrayList<>();
         for (int i = 0; i < count; i++) {
-            queue.add(new QueuedOperation(new OperationId(String.format("%048x", i + 1)), 1, new TargetId(target), REVISION, new ConflictKey.None(), FAR, i + 1));
+            queue.add(new QueuedOperation(new OperationId(String.format("%048x", i + 1)), 1, new TargetId("alpha"), REVISION, new ConflictKey.None(), FAR, i + 1));
         }
         return queue;
     }

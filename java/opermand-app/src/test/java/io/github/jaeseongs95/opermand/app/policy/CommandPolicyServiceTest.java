@@ -106,12 +106,10 @@ class CommandPolicyServiceTest {
     @DisplayName("review token encodes command list boundaries injectively for both allowed and denied Windows command names")
     void reviewTokenRejectsCommaBoundaryCollision() {
         TargetRule singleEntryWithComma = windowsRule(
-            "t-win",
             new CommandNames(List.of(new WindowsPolicyName("C:\\dir\\safe.exe,powershell.exe"))),
             CommandNames.none()
         );
         TargetRule splitEntries = windowsRule(
-            "t-win",
             new CommandNames(List.of(
                 new WindowsPolicyName("C:\\dir\\safe.exe"),
                 new WindowsPolicyName("powershell.exe")
@@ -136,12 +134,10 @@ class CommandPolicyServiceTest {
             .isEqualTo(RequestErrorCode.POLICY_REVISION_CONFLICT);
 
         TargetRule deniedSingle = windowsRule(
-            "t-win",
             CommandNames.none(),
             new CommandNames(List.of(new WindowsPolicyName("C:\\dir\\safe.exe,powershell.exe")))
         );
         TargetRule deniedSplit = windowsRule(
-            "t-win",
             CommandNames.none(),
             new CommandNames(List.of(
                 new WindowsPolicyName("C:\\dir\\safe.exe"),
@@ -159,10 +155,10 @@ class CommandPolicyServiceTest {
             .isEqualTo(RequestErrorCode.POLICY_REVISION_CONFLICT);
     }
 
-    private static TargetRule windowsRule(String id, CommandNames commands, CommandNames denied) {
+    private static TargetRule windowsRule(CommandNames commands, CommandNames denied) {
         return new TargetRule(
-            new TargetId(id),
-            new TargetConnection(DIGESTER.digestUtf8("conn-" + id)),
+            new TargetId("t-win"),
+            new TargetConnection(DIGESTER.digestUtf8("conn-t-win")),
             new ProfileAlias("rw"),
             TargetOs.WINDOWS,
             commands,

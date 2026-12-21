@@ -37,7 +37,7 @@ class CapacityMapper {
 
     private Integer column(CapacityOverride override) {
         return switch (override) {
-            case CapacityOverride.Inherited inherited -> null;
+            case CapacityOverride.Inherited _ -> null;
             case CapacityOverride.Explicit(Capacity capacity) -> capacity.value();
         };
     }

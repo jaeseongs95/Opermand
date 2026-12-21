@@ -40,8 +40,8 @@ public class JdbcOperationJournal implements OperationJournal {
     private final OperationIdGenerator ids;
     private final Clock clock;
 
-    public JdbcOperationJournal(OperationRowRepository operations, OperationEventRowRepository events, OperationStorage storage,
-                                OperationIdGenerator ids, Clock clock) {
+    JdbcOperationJournal(OperationRowRepository operations, OperationEventRowRepository events, OperationStorage storage,
+                         OperationIdGenerator ids, Clock clock) {
         this.operations = operations;
         this.events = events;
         this.storage = storage;

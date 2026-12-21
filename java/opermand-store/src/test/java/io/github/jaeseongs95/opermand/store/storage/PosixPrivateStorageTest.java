@@ -116,7 +116,7 @@ class PosixPrivateStorageTest {
 
     @Test
     @DisplayName("a folder with wide rights that cannot be removed again (something was put in it) is named in the message and stays; nothing is claimed to be removed that was not")
-    void aWideFolderThatCannotBeRemovedIsNamed() throws IOException {
+    void aWideFolderThatCannotBeRemovedIsNamed() {
         Path child = directory.resolve("child");
         // The read-back is the test's value (wide rights); it also puts a file in the new folder, so that the removal that follows fails.
         // A folder that is not empty cannot be removed by any account, root included; taking the parent's write right away would not stop root.

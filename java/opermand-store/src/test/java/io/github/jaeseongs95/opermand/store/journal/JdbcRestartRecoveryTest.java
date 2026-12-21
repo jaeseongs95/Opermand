@@ -6,6 +6,7 @@ import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -85,7 +86,7 @@ class JdbcRestartRecoveryTest {
                 assertThat(settled.finishedAt()).isEqualTo(RESTART);
             });
             List<OperationEvent> history = journal.events(operation.id());
-            assertThat(history.get(history.size() - 1)).as("the last event is the recovery").isEqualTo(new OperationEvent(read.version(), read.state(), RESTART));
+            assertThat(history.getLast()).as("the last event is the recovery").isEqualTo(new OperationEvent(read.version(), read.state(), RESTART));
         }
         assertThat(journal.find(done.id()).orElseThrow().snapshot()).as("an operation that had ended is not touched").isEqualTo(done.snapshot());
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_slot", Long.class)).as("the slots of the active operations are released").isZero();
@@ -98,7 +99,7 @@ class JdbcRestartRecoveryTest {
         Operation waiting = fx.pending(journal, fx.command("waiting", "alpha", "echo", new ConflictKey.None()));
         fx.queued(journal, fx.command("queued", "alpha", "echo", new ConflictKey.None()));
         assertThat(recovery.recoverAfterRestart(RESTART)).hasSize(1);
-        long events = jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class);
+        long events = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class));
 
         assertThat(recovery.recoverAfterRestart(RESTART.plusSeconds(60))).isEmpty();
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class)).isEqualTo(events);
@@ -196,7 +197,7 @@ class JdbcRestartRecoveryTest {
         Operation completed = settled("completed", "gamma", ExecutionOutcome.exited(0, List.of("retained result")));
         List<Map<String, Object>> identity = jdbc.queryForList("SELECT id, request_key, owner_id, target_id, target_revision, input_digest, contract_digest FROM operation ORDER BY id");
         List<Map<String, Object>> inputs = jdbc.queryForList("SELECT * FROM operation_command ORDER BY 1");
-        long events = jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class);
+        long events = Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation_event", Long.class));
 
         List<Operation> first = recovery.recoverAfterRestart(RESTART);
 

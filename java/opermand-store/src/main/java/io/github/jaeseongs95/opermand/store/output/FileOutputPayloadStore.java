@@ -79,10 +79,11 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
         byte[] data = frame.data();
         try (FileChannel spool = files.openReadWrite(files.path(id, PayloadKind.STREAM))) {
             long size = codec.plaintextLength(spool, ChunkedAeadCodec.Scope.OUTPUT_STREAM, id.value());
-            int room = (int) Math.max(0L, Math.min(data.length, limits.maxOutputBytes() - size - FRAME_HEADER_BYTES));
-            if (room == 0) {
+            long available = limits.maxOutputBytes() - size - FRAME_HEADER_BYTES;
+            if (available <= 0L) {
                 return size;
             }
+            int room = (int) Math.min(data.length, available);
             ByteBuffer bytes = ByteBuffer.allocate(FRAME_HEADER_BYTES + room);
             bytes.put(code(frame.kind())).putInt(room).put(data, 0, room);
             return codec.append(spool, ChunkedAeadCodec.Scope.OUTPUT_STREAM, id.value(), size, bytes.array());

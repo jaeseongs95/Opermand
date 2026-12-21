@@ -1,6 +1,8 @@
 package io.github.jaeseongs95.opermand.store.audit;
 
+import java.sql.Connection;
 import java.sql.PreparedStatement;
+import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Savepoint;
@@ -53,6 +55,17 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
           AND last_at >= :cutoff
         """;
 
+    private static final String EXTEND_OPEN_PS_SQL = """
+        UPDATE audit_refusal_streak
+        SET attempt_count = attempt_count + 1,
+            last_at = CASE WHEN last_at < ? THEN ? ELSE last_at END
+        WHERE kind = ?
+          AND source_key = ?
+          AND subject_key = ?
+          AND state = 'OPEN'
+          AND last_at >= ?
+        """;
+
     private static final String CLOSE_EXPIRED_SQL = """
         UPDATE audit_refusal_streak
         SET state = 'DONE',
@@ -64,11 +77,29 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
           AND last_at < :cutoff
         """;
 
+    private static final String CLOSE_EXPIRED_PS_SQL = """
+        UPDATE audit_refusal_streak
+        SET state = 'DONE',
+            open_flag = NULL
+        WHERE kind = ?
+          AND source_key = ?
+          AND subject_key = ?
+          AND state = 'OPEN'
+          AND last_at < ?
+        """;
+
     private static final String COUNT_NEW_STREAKS_SQL = """
         SELECT COUNT(*)
         FROM audit_refusal_streak
         WHERE first_at >= :since
           AND source_key <> :overflowSource
+        """;
+
+    private static final String COUNT_NEW_STREAKS_PS_SQL = """
+        SELECT COUNT(*)
+        FROM audit_refusal_streak
+        WHERE first_at >= ?
+          AND source_key <> ?
         """;
 
     private static final String NEXT_STREAK_NO_SQL = """
@@ -77,6 +108,14 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
         WHERE kind = :kind
           AND source_key = :sourceKey
           AND subject_key = :subjectKey
+        """;
+
+    private static final String NEXT_STREAK_NO_PS_SQL = """
+        SELECT COALESCE(MAX(streak_no), 0) + 1
+        FROM audit_refusal_streak
+        WHERE kind = ?
+          AND source_key = ?
+          AND subject_key = ?
         """;
 
     private static final String INSERT_STREAK_SQL = """
@@ -95,6 +134,15 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
             open_flag = NULL
         WHERE kind = :kind
           AND source_key = :sourceKey
+          AND state = 'OPEN'
+        """;
+
+    private static final String CLOSE_OPEN_PS_SQL = """
+        UPDATE audit_refusal_streak
+        SET state = 'DONE',
+            open_flag = NULL
+        WHERE kind = ?
+          AND source_key = ?
           AND state = 'OPEN'
         """;
 
@@ -130,6 +178,10 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
         LocalDateTime now = timestamps.write(at);
         LocalDateTime cutoff = timestamps.write(at.minus(STREAK_WINDOW));
         try {
+            if (jdbcOperations != null) {
+                recordWithSavepoint(kind, boundedSource, boundedSubject, at, now, cutoff);
+                return;
+            }
             if (tryExtendOpen(kind, boundedSource, boundedSubject, now, cutoff)) {
                 return;
             }
@@ -154,7 +206,28 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
         Objects.requireNonNull(kind, "kind");
         String boundedSource = bound(Objects.requireNonNull(sourceKey, "sourceKey"), MAX_SOURCE_CHARS);
         Objects.requireNonNull(at, "at");
+        if (boundedSource.isEmpty()) {
+            throw new IllegalArgumentException("sourceKey must not be empty");
+        }
         try {
+            if (jdbcOperations != null) {
+                jdbcOperations.execute((ConnectionCallback<Void>) conn -> {
+                    Savepoint outer = conn.getAutoCommit() ? null : conn.setSavepoint();
+                    try (PreparedStatement ps = conn.prepareStatement(CLOSE_OPEN_PS_SQL)) {
+                        ps.setString(1, kind.name());
+                        ps.setString(2, boundedSource);
+                        ps.executeUpdate();
+                        if (outer != null) {
+                            releaseSavepointQuietly(conn, outer);
+                        }
+                        return null;
+                    } catch (SQLException ex) {
+                        rollbackAndReleaseOnError(conn, outer, ex);
+                        throw ex;
+                    }
+                });
+                return;
+            }
             jdbc.sql(CLOSE_OPEN_SQL)
                 .param("kind", kind.name())
                 .param("sourceKey", boundedSource)
@@ -162,6 +235,145 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
         } catch (DataAccessException ex) {
             LOG.warn("Failed to close open refusal streak for kind={} source={} error={} sqlState={}",
                 kind, boundedSource, ex.getClass().getSimpleName(), extractSqlState(ex));
+        }
+    }
+
+    private void recordWithSavepoint(
+        RefusalStreakKind kind,
+        String boundedSource,
+        String boundedSubject,
+        Instant at,
+        LocalDateTime now,
+        LocalDateTime cutoff
+    ) {
+        jdbcOperations.execute((ConnectionCallback<Void>) conn -> {
+            Savepoint outer = conn.getAutoCommit() ? null : conn.setSavepoint();
+            try {
+                if (tryExtendOpen(conn, kind, boundedSource, boundedSubject, now, cutoff)) {
+                    releaseSavepointIfPresent(conn, outer);
+                    return null;
+                }
+                String effectiveSource = chooseEffectiveSource(conn, boundedSource, at);
+                if (!effectiveSource.equals(boundedSource) && tryExtendOpen(conn, kind, effectiveSource, boundedSubject, now, cutoff)) {
+                    releaseSavepointIfPresent(conn, outer);
+                    return null;
+                }
+                insertOrExtendOnRace(conn, kind, effectiveSource, boundedSubject, now, cutoff);
+                releaseSavepointIfPresent(conn, outer);
+                return null;
+            } catch (SQLException ex) {
+                rollbackAndReleaseOnError(conn, outer, ex);
+                throw ex;
+            }
+        });
+    }
+
+    private static boolean tryExtendOpen(
+        Connection conn,
+        RefusalStreakKind kind,
+        String sourceKey,
+        String subjectKey,
+        LocalDateTime at,
+        LocalDateTime cutoff
+    ) throws SQLException {
+        try (PreparedStatement ps = conn.prepareStatement(EXTEND_OPEN_PS_SQL)) {
+            ps.setObject(1, at, Types.TIMESTAMP);
+            ps.setObject(2, at, Types.TIMESTAMP);
+            ps.setString(3, kind.name());
+            ps.setString(4, sourceKey);
+            ps.setString(5, subjectKey);
+            ps.setObject(6, cutoff, Types.TIMESTAMP);
+            return ps.executeUpdate() > 0;
+        }
+    }
+
+    private String chooseEffectiveSource(Connection conn, String sourceKey, Instant at) throws SQLException {
+        if (OVERFLOW_SOURCE.equals(sourceKey)) {
+            return OVERFLOW_SOURCE;
+        }
+        LocalDateTime since = timestamps.write(at.minus(RATE_WINDOW));
+        long recentCount = 0L;
+        try (PreparedStatement ps = conn.prepareStatement(COUNT_NEW_STREAKS_PS_SQL)) {
+            ps.setObject(1, since, Types.TIMESTAMP);
+            ps.setString(2, OVERFLOW_SOURCE);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (rs.next()) {
+                    recentCount = rs.getLong(1);
+                }
+            }
+        }
+        return recentCount >= MAX_NEW_STREAKS_PER_MINUTE ? OVERFLOW_SOURCE : sourceKey;
+    }
+
+    private static void insertOrExtendOnRace(
+        Connection conn,
+        RefusalStreakKind kind,
+        String sourceKey,
+        String subjectKey,
+        LocalDateTime at,
+        LocalDateTime cutoff
+    ) throws SQLException {
+        for (int attempt = 0; attempt < MAX_RACE_RETRIES; attempt++) {
+            if (tryExtendOpen(conn, kind, sourceKey, subjectKey, at, cutoff)) {
+                return;
+            }
+            try (PreparedStatement closePs = conn.prepareStatement(CLOSE_EXPIRED_PS_SQL)) {
+                closePs.setString(1, kind.name());
+                closePs.setString(2, sourceKey);
+                closePs.setString(3, subjectKey);
+                closePs.setObject(4, cutoff, Types.TIMESTAMP);
+                closePs.executeUpdate();
+            }
+            long nextStreakNo = 1L;
+            try (PreparedStatement nextPs = conn.prepareStatement(NEXT_STREAK_NO_PS_SQL)) {
+                nextPs.setString(1, kind.name());
+                nextPs.setString(2, sourceKey);
+                nextPs.setString(3, subjectKey);
+                try (ResultSet rs = nextPs.executeQuery()) {
+                    if (rs.next()) {
+                        nextStreakNo = rs.getLong(1);
+                    }
+                }
+            }
+            if (tryInsertStreakOnConnection(conn, kind, sourceKey, subjectKey, nextStreakNo, at)) {
+                return;
+            }
+            if (tryExtendOpen(conn, kind, sourceKey, subjectKey, at, cutoff)) {
+                return;
+            }
+        }
+        LOG.warn("Exhausted {} race retries recording refusal streak for kind={} source={}", MAX_RACE_RETRIES, kind, sourceKey);
+    }
+
+    private static boolean tryInsertStreakOnConnection(
+        Connection conn,
+        RefusalStreakKind kind,
+        String sourceKey,
+        String subjectKey,
+        long streakNo,
+        LocalDateTime at
+    ) throws SQLException {
+        Savepoint savepoint = conn.getAutoCommit() ? null : conn.setSavepoint();
+        try (PreparedStatement ps = conn.prepareStatement(INSERT_STREAK_PS_SQL)) {
+            ps.setString(1, kind.name());
+            ps.setString(2, sourceKey);
+            ps.setString(3, subjectKey);
+            ps.setLong(4, streakNo);
+            ps.setObject(5, at, Types.TIMESTAMP);
+            ps.setObject(6, at, Types.TIMESTAMP);
+            ps.executeUpdate();
+            releaseSavepointIfPresent(conn, savepoint);
+            return true;
+        } catch (SQLException ex) {
+            if (UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
+                if (savepoint != null) {
+                    conn.rollback(savepoint);
+                    releaseSavepointQuietly(conn, savepoint);
+                }
+                return false;
+            }
+            rollbackAndReleaseOnError(conn, savepoint, ex);
+            throw ex;
         }
     }
 
@@ -217,40 +429,6 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
     }
 
     private boolean tryInsertStreak(RefusalStreakKind kind, String sourceKey, String subjectKey, long streakNo, LocalDateTime at) {
-        if (jdbcOperations != null) {
-            Boolean inserted = jdbcOperations.execute((ConnectionCallback<Boolean>) conn -> {
-                Savepoint savepoint = conn.getAutoCommit() ? null : conn.setSavepoint();
-                try (PreparedStatement ps = conn.prepareStatement(INSERT_STREAK_PS_SQL)) {
-                    ps.setString(1, kind.name());
-                    ps.setString(2, sourceKey);
-                    ps.setString(3, subjectKey);
-                    ps.setLong(4, streakNo);
-                    ps.setObject(5, at, Types.TIMESTAMP);
-                    ps.setObject(6, at, Types.TIMESTAMP);
-                    ps.executeUpdate();
-                    if (savepoint != null) {
-                        releaseSavepointQuietly(conn, savepoint);
-                    }
-                    return Boolean.TRUE;
-                } catch (SQLException ex) {
-                    if (UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
-                        if (savepoint != null) {
-                            conn.rollback(savepoint);
-                        }
-                        return Boolean.FALSE;
-                    }
-                    if (savepoint != null) {
-                        try {
-                            conn.rollback(savepoint);
-                        } catch (SQLException rollbackEx) {
-                            ex.addSuppressed(rollbackEx);
-                        }
-                    }
-                    throw ex;
-                }
-            });
-            return Boolean.TRUE.equals(inserted);
-        }
         try {
             jdbc.sql(INSERT_STREAK_SQL)
                 .param("kind", kind.name())
@@ -270,7 +448,29 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
         }
     }
 
-    private static void releaseSavepointQuietly(java.sql.Connection conn, Savepoint savepoint) throws SQLException {
+    private static void releaseSavepointIfPresent(Connection conn, Savepoint savepoint) throws SQLException {
+        if (savepoint != null) {
+            releaseSavepointQuietly(conn, savepoint);
+        }
+    }
+
+    private static void rollbackAndReleaseOnError(Connection conn, Savepoint savepoint, SQLException primary) {
+        if (savepoint == null) {
+            return;
+        }
+        try {
+            conn.rollback(savepoint);
+        } catch (SQLException rollbackEx) {
+            primary.addSuppressed(rollbackEx);
+        }
+        try {
+            releaseSavepointQuietly(conn, savepoint);
+        } catch (SQLException releaseEx) {
+            primary.addSuppressed(releaseEx);
+        }
+    }
+
+    private static void releaseSavepointQuietly(Connection conn, Savepoint savepoint) throws SQLException {
         try {
             conn.releaseSavepoint(savepoint);
         } catch (SQLFeatureNotSupportedException ex) {

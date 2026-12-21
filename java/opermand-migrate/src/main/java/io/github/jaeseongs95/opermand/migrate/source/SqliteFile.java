@@ -52,7 +52,7 @@ final class SqliteFile implements AutoCloseable {
         SQLiteConfig config = new SQLiteConfig();
         config.setReadOnly(true);
         SQLiteDataSource dataSource = new SQLiteDataSource(config);
-        dataSource.setUrl("jdbc:sqlite:" + safeFile.toString().replace('\\', '/'));
+        dataSource.setUrl("jdbc:sqlite:" + safeFile.toUri().toASCIIString());
         try {
             return new SqliteFile(dataSource.getConnection(), name);
         } catch (SQLException e) {

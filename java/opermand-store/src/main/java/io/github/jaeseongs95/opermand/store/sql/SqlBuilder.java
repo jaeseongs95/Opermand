@@ -419,53 +419,58 @@ public class SqlBuilder {
         }
         String word = sql.substring(start, end);
         String lower = word.toLowerCase(Locale.ROOT);
-        if ("timestamp".equals(lower)) {
-            int precisionEnd = matchTimestampPrecisionSix(sql, end);
-            if (precisionEnd > 0) {
-                out.append(SqlDataType.TIMESTAMP_6.forDatabase(database, sql.substring(start, precisionEnd)));
-                return precisionEnd;
-            }
-            if (!nextNonSpaceIsParen(sql, end)) {
-                out.append(SqlDataType.TIMESTAMP.forDatabase(database, word));
-                return end;
-            }
-        } else if ("char_length".equals(lower)) {
-            int openParen = nextNonSpaceParenIndex(sql, end);
-            if (openParen >= 0) {
-                if (database == Database.ORACLE) {
-                    out.append("LENGTH");
+        switch (lower) {
+            case "timestamp" -> {
+                int precisionEnd = matchTimestampPrecisionSix(sql, end);
+                if (precisionEnd > 0) {
+                    out.append(SqlDataType.TIMESTAMP_6.forDatabase(database, sql.substring(start, precisionEnd)));
+                    return precisionEnd;
+                }
+                if (!nextNonSpaceIsParen(sql, end)) {
+                    out.append(SqlDataType.TIMESTAMP.forDatabase(database, word));
                     return end;
                 }
-                if (database == Database.SQLSERVER) {
-                    out.append("LEN");
-                    return end;
+            }
+            case "char_length" -> {
+                int openParen = nextNonSpaceParenIndex(sql, end);
+                if (openParen >= 0) {
+                    if (database == Database.ORACLE) {
+                        out.append("LENGTH");
+                        return end;
+                    }
+                    if (database == Database.SQLSERVER) {
+                        out.append("LEN");
+                        return end;
+                    }
+                    if (database == Database.DB2) {
+                        int closeParen = findMatchingParen(sql, openParen);
+                        if (closeParen > openParen) {
+                            String inner = translateDdlTokens(database, sql.substring(openParen + 1, closeParen));
+                            out.append("CHARACTER_LENGTH(").append(inner).append(" USING CODEUNITS32)");
+                            return closeParen + 1;
+                        }
+                    }
                 }
-                if (database == Database.DB2) {
+            }
+            case "varchar" -> {
+                int openParen = nextNonSpaceParenIndex(sql, end);
+                if (openParen >= 0) {
                     int closeParen = findMatchingParen(sql, openParen);
                     if (closeParen > openParen) {
-                        String inner = translateDdlTokens(database, sql.substring(openParen + 1, closeParen));
-                        out.append("CHARACTER_LENGTH(").append(inner).append(" USING CODEUNITS32)");
-                        return closeParen + 1;
+                        String lenRaw = sql.substring(openParen + 1, closeParen).trim();
+                        if (exceedsVarcharThreshold(lenRaw)) {
+                            out.append(SqlDataType.OVERSIZED_VARCHAR.forDatabase(database, sql.substring(start, closeParen + 1)));
+                            return closeParen + 1;
+                        }
                     }
                 }
             }
-        } else if ("varchar".equals(lower)) {
-            int openParen = nextNonSpaceParenIndex(sql, end);
-            if (openParen >= 0) {
-                int closeParen = findMatchingParen(sql, openParen);
-                if (closeParen > openParen) {
-                    String lenRaw = sql.substring(openParen + 1, closeParen).trim();
-                    if (exceedsVarcharThreshold(lenRaw)) {
-                        out.append(SqlDataType.OVERSIZED_VARCHAR.forDatabase(database, sql.substring(start, closeParen + 1)));
-                        return closeParen + 1;
-                    }
+            default -> {
+                SqlReservedColumn reserved = SqlReservedColumn.match(lower);
+                if (reserved != null) {
+                    out.append(reserved.quote(database));
+                    return end;
                 }
-            }
-        } else {
-            SqlReservedColumn reserved = SqlReservedColumn.match(lower);
-            if (reserved != null) {
-                out.append(reserved.quote(database));
-                return end;
             }
         }
         out.append(word);

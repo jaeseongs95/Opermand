@@ -77,10 +77,9 @@ public class ArtifactImporter {
         Objects.requireNonNull(source, "source");
         DiskCheck disk = DiskCheck.measure(payloads::usable);
         ArtifactReservation reservation = Objects.requireNonNull(writeTx.execute(status -> registry.reserve(spec, clock.instant(), disk)), "reservation");
-        if (!(reservation instanceof ArtifactReservation.Reserved reserved)) {
+        if (!(reservation instanceof ArtifactReservation.Reserved(ArtifactId id))) {
             return new ImportResult.Refused(ArtifactRefusal.of(reservation));
         }
-        ArtifactId id = reserved.id();
         try {
             ImportResult result = copy(id, spec, source, expected);
             if (!(result instanceof ImportResult.Imported)) {
@@ -116,8 +115,8 @@ public class ArtifactImporter {
                 byte[] piece = new byte[buffer.remaining()];
                 buffer.get(piece);
                 buffer.clear();
-                if (sink.append(piece) instanceof SinkResult.Failed failed) {
-                    return new ImportResult.Failed(reasonOf(failed.cause()));
+                if (sink.append(piece) instanceof SinkResult.Failed(Throwable cause)) {
+                    return new ImportResult.Failed(reasonOf(cause));
                 }
             }
         } catch (IOException e) {

@@ -95,13 +95,7 @@ class AttachmentReaperTest {
         assertThat(store.quarantined).containsExactly(stale);
     }
 
-    private static final class StubMaintenance implements MaintenanceStore {
-        private final boolean occupied;
-
-        StubMaintenance(boolean occupied) {
-            this.occupied = occupied;
-        }
-
+    private record StubMaintenance(boolean occupied) implements MaintenanceStore {
         @Override
         public boolean occupied() {
             return occupied;

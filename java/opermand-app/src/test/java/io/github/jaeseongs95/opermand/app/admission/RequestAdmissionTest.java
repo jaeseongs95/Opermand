@@ -286,4 +286,25 @@ class RequestAdmissionTest {
         subsequent.release();
         assertThat(admission.snapshot()).isEqualTo(new AdmissionSnapshot(0, 0, 0, false));
     }
+
+    @Test
+    @DisplayName("reusing a CancelSource across 5,000 settled queued requests retains zero listeners and zero CompletableFuture dependents")
+    void reusedCancelSourceRetainsNoNodesAfterManyWaits() throws Exception {
+        RequestAdmission admission = entrance(1, 2, Duration.ofSeconds(30), 0);
+        CancelSource sharedCancel = new CancelSource();
+        for (int i = 0; i < 5_000; i++) {
+            AdmissionTicket holder = granted(admission.acquire(new CancelSource()));
+            CompletionStage<AdmissionTicket> queued = admission.acquire(sharedCancel);
+            holder.release();
+            queued.toCompletableFuture().join().release();
+        }
+        assertThat(admission.snapshot()).isEqualTo(new AdmissionSnapshot(0, 0, 0, false));
+        java.lang.reflect.Field listenersField = CancelSource.class.getDeclaredField("listeners");
+        listenersField.setAccessible(true);
+        assertThat((java.util.Collection<?>) listenersField.get(sharedCancel)).isEmpty();
+        java.lang.reflect.Field requestedField = CancelSource.class.getDeclaredField("requested");
+        requestedField.setAccessible(true);
+        CompletableFuture<?> requested = (CompletableFuture<?>) requestedField.get(sharedCancel);
+        assertThat(requested.getNumberOfDependents()).isZero();
+    }
 }

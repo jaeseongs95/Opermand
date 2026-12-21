@@ -11,7 +11,7 @@ import org.springframework.context.annotation.Configuration;
 public class JournalReadOnlyConfiguration {
 
     @Bean
-    public OperationMetadataLookup operationMetadataLookup(OperationRowRepository operations) {
+    OperationMetadataLookup operationMetadataLookup(OperationRowRepository operations) {
         return new OperationMetadataLookup(operations);
     }
 }

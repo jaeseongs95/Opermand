@@ -64,8 +64,8 @@ public final class HistoryWriter {
     public void write(ImportPlan plan) {
         Operation current = store.accept(plan.spec(), plan.admission(), plan.id(), plan.createdAt());
         for (Step step : plan.steps()) {
-            if (step instanceof Step.Claim claim) {
-                current = store.claim(plan.id(), current.version(), UNLIMITED, claim.at())
+            if (step instanceof Step.Claim(Instant at)) {
+                current = store.claim(plan.id(), current.version(), UNLIMITED, at)
                     .orElseThrow(() -> new IllegalStateException("The store did not claim operation " + plan.id().value()));
             } else {
                 current = store.save(step.advance(current), current.version());

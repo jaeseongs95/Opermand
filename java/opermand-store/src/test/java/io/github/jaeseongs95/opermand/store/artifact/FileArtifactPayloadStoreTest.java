@@ -252,7 +252,7 @@ class FileArtifactPayloadStoreTest {
     @Test
     @Tag("fs-links")
     @DisplayName("a symbolic link whose target is missing is not a regular file: it is refused with ARTIFACT_STORAGE_UNSAFE and stays a link (runs where the file store allows symbolic links)")
-    void aDanglingLinkIsRefused(@TempDir Path dir) throws IOException {
+    void aDanglingLinkIsRefused(@TempDir Path dir) {
         FileArtifactPayloadStore store = storeIn(dir);
         store.stored();
         ArtifactId id = ids.next();
@@ -399,7 +399,7 @@ class FileArtifactPayloadStoreTest {
 
     @Test
     @DisplayName("quarantine retries boundedly on transient AccessDeniedException")
-    void quarantineRetriesOnTransientAccessDenied(@TempDir Path dir) throws IOException {
+    void quarantineRetriesOnTransientAccessDenied(@TempDir Path dir) {
         StorageRoots roots = new StorageRoots(dir.resolve("artifacts"), dir.resolve("outputs"));
         java.util.concurrent.atomic.AtomicInteger attempts = new java.util.concurrent.atomic.AtomicInteger();
         io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring keyring = new io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring(
@@ -523,7 +523,7 @@ class FileArtifactPayloadStoreTest {
     @DisplayName("an unprivileged Windows NTFS junction (mklink /J) as artifacts root or payload entry is refused with ARTIFACT_STORAGE_UNSAFE")
     void ntfsJunctionRootAndEntryAreRefused(@TempDir Path dir) throws Exception {
         Path realRoot = Files.createDirectory(dir.resolve("real-root"));
-        Path junctionRoot = TestStorage.createNtfsJunction(dir.resolve("artifacts"), realRoot);
+        TestStorage.createNtfsJunction(dir.resolve("artifacts"), realRoot);
 
         FileArtifactPayloadStore junctionRootStore = storeIn(dir);
         assertRefused(junctionRootStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
@@ -534,7 +534,7 @@ class FileArtifactPayloadStoreTest {
         cleanStore.stored();
         Path outside = Files.createDirectory(cleanDir.resolve("outside"));
         ArtifactId jId = ids.next();
-        Path junctionEntry = TestStorage.createNtfsJunction(cleanDir.resolve("artifacts").resolve(jId.value()), outside);
+        TestStorage.createNtfsJunction(cleanDir.resolve("artifacts").resolve(jId.value()), outside);
 
         assertRefused(cleanStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> cleanStore.open(jId), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);

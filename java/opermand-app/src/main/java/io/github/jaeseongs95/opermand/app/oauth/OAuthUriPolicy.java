@@ -5,6 +5,7 @@ import java.net.URISyntaxException;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 
 
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
@@ -33,7 +34,8 @@ public final class OAuthUriPolicy {
             throw new IllegalArgumentException("Redirect URI must be 1..2000 characters");
         }
         rejectInvalidOrHidden(rawUri, LABEL_REDIRECT_URI);
-        if (rawUri.isBlank() || rawUri.length() > 2000) {
+        rejectOuterWhitespace(rawUri, LABEL_REDIRECT_URI);
+        if (rawUri.isEmpty() || rawUri.length() > 2000) {
             throw new IllegalArgumentException("Redirect URI must be 1..2000 characters");
         }
         Objects.requireNonNull(registrationKind, "registrationKind");
@@ -43,7 +45,7 @@ public final class OAuthUriPolicy {
         }
         String parseTarget = wildcard ? rawUri.substring(0, rawUri.length() - 1) + "wildcard" : rawUri;
         URI uri = parseStrictUri(parseTarget);
-        rejectUserInfoOrFragment(uri, LABEL_REDIRECT_URI);
+        rejectRedirectUserInfoOrFragment(uri);
         rejectUnsafePathSegments(uri.getRawPath(), LABEL_REDIRECT_URI);
 
         String scheme = lower(uri.getScheme());
@@ -80,7 +82,7 @@ public final class OAuthUriPolicy {
         if (candidate == null || candidate.isBlank() || registeredUris == null || registeredUris.isEmpty() || kind == null) {
             return false;
         }
-        URI candidateUri = tryParseStrictUri(candidate);
+        URI candidateUri = tryParseStrictUri(candidate).orElse(null);
         if (candidateUri == null || candidateUri.getRawFragment() != null || candidateUri.getRawUserInfo() != null
             || hasUnsafePathSegments(candidateUri.getRawPath())) {
             return false;
@@ -104,7 +106,7 @@ public final class OAuthUriPolicy {
     }
 
     private boolean matchesLoopbackDynamicPort(URI candidateUri, String registered) {
-        URI regUri = tryParseStrictUri(registered);
+        URI regUri = tryParseStrictUri(registered).orElse(null);
         if (regUri == null) {
             return false;
         }
@@ -125,7 +127,7 @@ public final class OAuthUriPolicy {
             return false;
         }
         String prefixBase = registeredWildcard.substring(0, registeredWildcard.length() - WILDCARD_SUFFIX.length());
-        URI prefixUri = tryParseStrictUri(prefixBase);
+        URI prefixUri = tryParseStrictUri(prefixBase).orElse(null);
         if (prefixUri == null || !SCHEME_HTTPS.equals(lower(prefixUri.getScheme()))) {
             return false;
         }
@@ -159,16 +161,18 @@ public final class OAuthUriPolicy {
      * host on the owner's exact-host allowlist ({@code BRIDGE_OAUTH_DCR_REDIRECT_HOSTS}); an empty list means loopback only.
      */
     public boolean isAllowedDcrRedirect(String rawUri, OAuthRuntimePolicy policy) {
-        if (rawUri == null || policy == null || Utf8Text.hasInvalidOrHiddenCharacters(rawUri)) {
+        if (rawUri == null || policy == null || Utf8Text.hasInvalidOrHiddenCharacters(rawUri)
+            || new Utf8Text(rawUri).hasOuterWhitespace()) {
             return false;
         }
-        URI uri = tryParseStrictUri(rawUri.trim());
-        if (uri == null) {
+        URI uri = tryParseStrictUri(rawUri).orElse(null);
+        if (uri == null || uri.getRawFragment() != null || uri.getRawUserInfo() != null
+            || hasUnsafePathSegments(uri.getRawPath())) {
             return false;
         }
         String scheme = lower(uri.getScheme());
         String host = lower(uri.getHost());
-        if (host == null || host.isBlank()) {
+        if (host == null || host.isBlank() || host.endsWith(".")) {
             return false;
         }
         if (isLoopbackHost(host)) {
@@ -197,9 +201,18 @@ public final class OAuthUriPolicy {
         if (adminMcpResourceUrl != null) {
             rejectInvalidOrHidden(adminMcpResourceUrl, "BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL");
         }
-        String pub = publicUrl == null ? "" : publicUrl.trim();
-        String auth = authorizationUrl == null ? "" : authorizationUrl.trim();
-        String adminRes = adminMcpResourceUrl == null ? "" : adminMcpResourceUrl.trim();
+        String pub = publicUrl == null ? "" : publicUrl;
+        String auth = authorizationUrl == null ? "" : authorizationUrl;
+        String adminRes = adminMcpResourceUrl == null ? "" : adminMcpResourceUrl;
+        if (!pub.isEmpty()) {
+            rejectOuterWhitespace(pub, "BRIDGE_OAUTH_PUBLIC_URL");
+        }
+        if (!auth.isEmpty()) {
+            rejectOuterWhitespace(auth, "BRIDGE_OAUTH_AUTHORIZATION_URL");
+        }
+        if (!adminRes.isEmpty()) {
+            rejectOuterWhitespace(adminRes, "BRIDGE_ADMIN_OAUTH_MCP_RESOURCE_URL");
+        }
         if (mcpEnabled) {
             if (pub.isEmpty()) {
                 throw new IllegalArgumentException("BRIDGE_OAUTH_PUBLIC_URL is required when BRIDGE_OAUTH_ENABLED=true");
@@ -249,13 +262,11 @@ public final class OAuthUriPolicy {
     }
 
     private static String normalizeOptionalResourceUrl(String raw) {
-        if (raw == null) {
+        if (raw == null || raw.isEmpty()) {
             return null;
         }
         rejectInvalidOrHidden(raw, "Resource URL");
-        if (raw.isBlank()) {
-            return null;
-        }
+        rejectOuterWhitespace(raw, "Resource URL");
         return normalizeResourceUrlValue(raw);
     }
 
@@ -276,13 +287,14 @@ public final class OAuthUriPolicy {
             throw new IllegalArgumentException("Resource URL must not be blank");
         }
         rejectInvalidOrHidden(raw, "Resource URL");
-        if (raw.isBlank()) {
+        rejectOuterWhitespace(raw, "Resource URL");
+        if (raw.isEmpty()) {
             throw new IllegalArgumentException("Resource URL must not be blank");
         }
-        URI uri = parseStrictUri(raw.trim());
+        URI uri = parseStrictUri(raw);
         String scheme = lower(uri.getScheme());
         String host = lower(uri.getHost());
-        if (host == null || host.isBlank()
+        if (host == null || host.isBlank() || host.endsWith(".")
             || (!SCHEME_HTTPS.equals(scheme) && !(SCHEME_HTTP.equals(scheme) && isLoopbackHostValue(host)))
             || uri.getRawFragment() != null || uri.getRawUserInfo() != null || uri.getRawQuery() != null) {
             throw new IllegalArgumentException("Invalid OAuth resource URL: " + raw);
@@ -297,33 +309,31 @@ public final class OAuthUriPolicy {
     }
 
     private static String originOfValue(String rawUrl) {
-        if (rawUrl == null) {
-            throw new IllegalArgumentException("URL must not be blank");
-        }
-        rejectInvalidOrHidden(rawUrl, "URL");
-        if (rawUrl.isBlank()) {
-            throw new IllegalArgumentException("URL must not be blank");
-        }
-        URI uri = parseStrictUri(rawUrl.trim());
+        URI uri = parseNonBlankUrl(rawUrl);
         String scheme = lower(uri.getScheme());
         String host = requireHost(uri, "URL");
         return formatOrigin(scheme, host, uri.getPort());
     }
 
     public String hostOf(String rawUrl) {
-        if (rawUrl == null) {
-            throw new IllegalArgumentException("URL must not be blank");
-        }
-        rejectInvalidOrHidden(rawUrl, "URL");
-        if (rawUrl.isBlank()) {
-            throw new IllegalArgumentException("URL must not be blank");
-        }
-        URI uri = parseStrictUri(rawUrl.trim());
+        URI uri = parseNonBlankUrl(rawUrl);
         String host = requireHost(uri, "URL");
         if (host.startsWith("[") && host.endsWith("]")) {
             return host.substring(1, host.length() - 1);
         }
         return host;
+    }
+
+    private static URI parseNonBlankUrl(String rawUrl) {
+        if (rawUrl == null) {
+            throw new IllegalArgumentException("URL must not be blank");
+        }
+        rejectInvalidOrHidden(rawUrl, "URL");
+        rejectOuterWhitespace(rawUrl, "URL");
+        if (rawUrl.isEmpty()) {
+            throw new IllegalArgumentException("URL must not be blank");
+        }
+        return parseStrictUri(rawUrl);
     }
 
     public boolean isLoopbackHost(String host) {
@@ -360,18 +370,21 @@ public final class OAuthUriPolicy {
         if (host == null || host.isBlank()) {
             throw new IllegalArgumentException(label + " must have a host");
         }
+        if (host.endsWith(".")) {
+            throw new IllegalArgumentException(label + " host must not end with a trailing dot");
+        }
         return host;
     }
 
-    private static void rejectUserInfoOrFragment(URI uri, String label) {
+    private static void rejectRedirectUserInfoOrFragment(URI uri) {
         if (uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
-            throw new IllegalArgumentException(label + " must not contain userinfo or fragment");
+            throw new IllegalArgumentException(LABEL_REDIRECT_URI + " must not contain userinfo or fragment");
         }
     }
 
     private static void rejectUnsafePathSegments(String rawPath, String label) {
         if (hasUnsafePathSegments(rawPath)) {
-            throw new IllegalArgumentException(label + " must not contain dot segments, backslashes, or encoded path separators");
+            throw new IllegalArgumentException(label + " must not contain dot segments, semicolons, backslashes, or encoded path separators");
         }
     }
 
@@ -380,7 +393,8 @@ public final class OAuthUriPolicy {
             return false;
         }
         String lower = rawPath.toLowerCase(Locale.ROOT);
-        if (lower.contains("\\") || lower.contains("//") || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%2e")) {
+        if (lower.contains("\\") || lower.contains("//") || lower.contains(";")
+            || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%2e")) {
             return true;
         }
         String[] segments = rawPath.split("/", -1);
@@ -398,12 +412,19 @@ public final class OAuthUriPolicy {
         }
     }
 
+    private static void rejectOuterWhitespace(String raw, String label) {
+        if (new Utf8Text(raw).hasOuterWhitespace()) {
+            throw new IllegalArgumentException(label + " must not have leading or trailing whitespace");
+        }
+    }
+
     private static URI parseStrictUri(String raw) {
         if (raw == null) {
             throw new IllegalArgumentException("URI must not be blank");
         }
         rejectInvalidOrHidden(raw, "URI");
-        if (raw.isBlank()) {
+        rejectOuterWhitespace(raw, "URI");
+        if (raw.isEmpty()) {
             throw new IllegalArgumentException("URI must not be blank");
         }
         try {
@@ -411,17 +432,21 @@ public final class OAuthUriPolicy {
             if (!uri.isAbsolute() || uri.isOpaque()) {
                 throw new IllegalArgumentException("URI must be absolute and hierarchical");
             }
+            int port = uri.getPort();
+            if (port != -1 && (port < 1 || port > 65535)) {
+                throw new IllegalArgumentException("URI port must be between 1 and 65535");
+            }
             return uri;
         } catch (URISyntaxException e) {
             throw new IllegalArgumentException("Malformed URI: " + e.getMessage(), e);
         }
     }
 
-    private static URI tryParseStrictUri(String raw) {
+    private static Optional<URI> tryParseStrictUri(String raw) {
         try {
-            return parseStrictUri(raw);
+            return Optional.of(parseStrictUri(raw));
         } catch (IllegalArgumentException e) {
-            return null;
+            return Optional.empty();
         }
     }
 

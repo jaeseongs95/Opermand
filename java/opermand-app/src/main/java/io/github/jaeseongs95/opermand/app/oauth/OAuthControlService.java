@@ -165,6 +165,7 @@ public final class OAuthControlService {
     /** Switches to OFF, PAUSED or ON. */
     public ChangeResult changeMode(OAuthOperatingMode target, String changedBy) {
         Objects.requireNonNull(target, "target");
+        OAuthAdminService.requireValidActor(changedBy, "changedBy");
         if (target == OAuthOperatingMode.MIXED) {
             throw new IllegalArgumentException("MIXED is not a selectable operating mode");
         }
@@ -184,7 +185,7 @@ public final class OAuthControlService {
             }
             boolean persisted = persist(next);
             settings.publish(next);
-            appendAuditSafely(AuditAction.OAUTH_STATE_CHANGED, SUBJECT_STATE,
+            appendStateChangedAuditSafely(
                 "OAuth operating state changed from " + from + " to " + target + " by " + changedBy + savedWhere(persisted));
             LOG.info("OAuth operating state changed from {} to {}", from, target);
             return new ChangeResult(status(), true, persisted);
@@ -193,6 +194,7 @@ public final class OAuthControlService {
 
     /** Changes the three addresses; allowed only while OFF. Blank values clear an address. */
     public ChangeResult updateUrls(String publicUrl, String authorizationUrl, String adminMcpResourceUrl, String changedBy) {
+        OAuthAdminService.requireValidActor(changedBy, "changedBy");
         synchronized (controlLock) {
             OAuthServerSettings.Snapshot current = settings.snapshot();
             if (current.mode() != OAuthOperatingMode.OFF) {
@@ -212,7 +214,7 @@ public final class OAuthControlService {
             }
             boolean persisted = persist(next);
             settings.publish(next);
-            appendAuditSafely(AuditAction.OAUTH_STATE_CHANGED, SUBJECT_STATE,
+            appendStateChangedAuditSafely(
                 "OAuth addresses changed by " + changedBy
                     + " (public=" + next.publicUrl()
                     + ", authorization=" + next.authorizationUrl()
@@ -223,6 +225,7 @@ public final class OAuthControlService {
 
     /** Revokes every OAuth connection, unconsumed authorization code, and pending consent; requires a reason. */
     public int revokeAllConnections(String reason, String revokedBy) {
+        OAuthAdminService.requireValidActor(revokedBy, "revokedBy");
         String cleanReason = requireValidReason(reason);
         Instant now = clock.instant();
         RevokeAllCounts counts = tx.execute(status -> {
@@ -242,6 +245,7 @@ public final class OAuthControlService {
 
     /** Consumes every live pending consent as denied. */
     public int clearPendingConsents(String clearedBy) {
+        OAuthAdminService.requireValidActor(clearedBy, "clearedBy");
         Instant now = clock.instant();
         Integer cleared = tx.execute(status -> repository.denyAllPendingHandoffs(now, clearedBy));
         int count = cleared == null ? 0 : cleared;
@@ -252,6 +256,7 @@ public final class OAuthControlService {
 
     /** Revokes dynamically registered clients that were never used. */
     public int cleanupUnusedDcrClients(String cleanedBy) {
+        OAuthAdminService.requireValidActor(cleanedBy, "cleanedBy");
         int count = pruneService.revokeNeverUsedDcrClients(clock.instant(), cleanedBy);
         appendAudit(AuditAction.OAUTH_UNUSED_DCR_CLEANED, SUBJECT_DCR_CLIENTS,
             "Owner " + cleanedBy + " revoked " + count + " never-used dynamically registered OAuth clients");
@@ -312,11 +317,11 @@ public final class OAuthControlService {
         auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(subjectId), AuditActorKind.OWNER, null, AuditEvent.truncateNote(note)));
     }
 
-    private void appendAuditSafely(AuditAction action, String subjectId, String note) {
+    private void appendStateChangedAuditSafely(String note) {
         try {
-            appendAudit(action, subjectId, note);
+            appendAudit(AuditAction.OAUTH_STATE_CHANGED, SUBJECT_STATE, note);
         } catch (AuditFailedException | DataAccessException e) {
-            LOG.warn("Failed to record OAuth control audit event {} for {}", action, subjectId, e);
+            LOG.warn("Failed to record OAuth control audit event {} for {}", AuditAction.OAUTH_STATE_CHANGED, SUBJECT_STATE, e);
         }
     }
 }

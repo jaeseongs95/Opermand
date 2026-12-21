@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.app.target;
 
-import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayDeque;
@@ -218,14 +217,9 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                     profileMap.put(ro.alias(), ro);
                     profileMap.put(rw.alias(), rw);
                 } else {
-                    readAlias = parseProfileAlias(command.readProfile(), "readProfile");
-                    writeAlias = parseProfileAlias(command.writeProfile(), "writeProfile");
-                    if (readAlias.equals(writeAlias)) {
-                        throw invalidConfig("readProfile and writeProfile must be distinct profiles");
-                    }
-                    if (!profileMap.containsKey(readAlias) || !profileMap.containsKey(writeAlias)) {
-                        throw invalidConfig("Referenced readProfile and writeProfile must exist");
-                    }
+                    ProfilePair pair = resolveExistingProfilePair(command.readProfile(), command.writeProfile(), profileMap);
+                    readAlias = pair.read();
+                    writeAlias = pair.write();
                 }
 
                 Target target = buildValidatedTarget(
@@ -233,7 +227,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                     command.displayName(),
                     readAlias,
                     writeAlias,
-                    new ProfileAlias("v1"),
+                    new ProfileAlias("v" + Math.max(1L, current.version() + 1L)),
                     command.enabled(),
                     command.os(),
                     command.allowedRoot(),
@@ -386,14 +380,9 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                         || !nextReadAlias.equals(existingTarget.readProfile())
                         || !nextWriteAlias.equals(existingTarget.writeProfile());
                 } else {
-                    nextReadAlias = parseProfileAlias(command.readProfile(), "readProfile");
-                    nextWriteAlias = parseProfileAlias(command.writeProfile(), "writeProfile");
-                    if (nextReadAlias.equals(nextWriteAlias)) {
-                        throw invalidConfig("readProfile and writeProfile must be distinct profiles");
-                    }
-                    if (!profileMap.containsKey(nextReadAlias) || !profileMap.containsKey(nextWriteAlias)) {
-                        throw invalidConfig("Referenced readProfile and writeProfile must exist");
-                    }
+                    ProfilePair pair = resolveExistingProfilePair(command.readProfile(), command.writeProfile(), profileMap);
+                    nextReadAlias = pair.read();
+                    nextWriteAlias = pair.write();
                     connectionOrSecretChanged = !nextReadAlias.equals(existingTarget.readProfile())
                         || !nextWriteAlias.equals(existingTarget.writeProfile());
                     // Clean up previously owned direct profiles if switching away from direct mode
@@ -550,15 +539,15 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         }
         Target target = existing.target();
         SshConnectionTester.ConnectionTestResult writeResult = connectionTester.test(target.writeProfile());
-        if (writeResult instanceof SshConnectionTester.ConnectionTestResult.Unreachable unreachable) {
-            LOG.debug("Connection test for target {} by {} failed on write profile ({})", id.value(), sanitizedActor, unreachable.causeCode());
-            return new TargetConnectionTestView(id.value(), false, unreachable.causeCode(), unreachable.summary(), 0L);
+        if (writeResult instanceof SshConnectionTester.ConnectionTestResult.Unreachable(String causeCode, String summary)) {
+            LOG.debug("Connection test for target {} by {} failed on write profile ({})", id.value(), sanitizedActor, causeCode);
+            return new TargetConnectionTestView(id.value(), false, causeCode, summary, 0L);
         }
         long writeLatency = ((SshConnectionTester.ConnectionTestResult.Reachable) writeResult).latencyMs();
         SshConnectionTester.ConnectionTestResult readResult = connectionTester.test(target.readProfile());
-        if (readResult instanceof SshConnectionTester.ConnectionTestResult.Unreachable unreachable) {
-            LOG.debug("Connection test for target {} by {} failed on read profile ({})", id.value(), sanitizedActor, unreachable.causeCode());
-            return new TargetConnectionTestView(id.value(), false, unreachable.causeCode(), unreachable.summary(), 0L);
+        if (readResult instanceof SshConnectionTester.ConnectionTestResult.Unreachable(String causeCode, String summary)) {
+            LOG.debug("Connection test for target {} by {} failed on read profile ({})", id.value(), sanitizedActor, causeCode);
+            return new TargetConnectionTestView(id.value(), false, causeCode, summary, 0L);
         }
         long readLatency = ((SshConnectionTester.ConnectionTestResult.Reachable) readResult).latencyMs();
         long latencyMs = Math.max(writeLatency, readLatency);
@@ -687,6 +676,25 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     private record SecretIds(String keySecretId, String passwordSecretId, String passphraseSecretId) {
     }
 
+    private record ProfilePair(ProfileAlias read, ProfileAlias write) {
+    }
+
+    private static ProfilePair resolveExistingProfilePair(
+        String rawRead,
+        String rawWrite,
+        Map<ProfileAlias, ManagedProfileRecord> profileMap
+    ) {
+        ProfileAlias read = parseProfileAlias(rawRead, "readProfile");
+        ProfileAlias write = parseProfileAlias(rawWrite, "writeProfile");
+        if (read.equals(write)) {
+            throw invalidConfig("readProfile and writeProfile must be distinct profiles");
+        }
+        if (!profileMap.containsKey(read) || !profileMap.containsKey(write)) {
+            throw invalidConfig("Referenced readProfile and writeProfile must exist");
+        }
+        return new ProfilePair(read, write);
+    }
+
     private SecretIds writeSecretsForAttach(
         ProfileAlias alias,
         SecretValue privateKey,
@@ -771,11 +779,11 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
             return null;
         }
         char[] chars = secret.reveal();
-        java.nio.ByteBuffer encoded = StandardCharsets.UTF_8.encode(java.nio.CharBuffer.wrap(chars));
-        int utf8Len = encoded.remaining();
-        java.util.Arrays.fill(chars, '\0');
-        if (encoded.hasArray()) {
-            java.util.Arrays.fill(encoded.array(), (byte) 0);
+        long utf8Len;
+        try {
+            utf8Len = boundedUtf8ByteLength(chars, maxBytes);
+        } finally {
+            java.util.Arrays.fill(chars, '\0');
         }
         if (utf8Len > maxBytes) {
             throw invalidConfig(fieldName + " exceeds maximum allowed length (" + maxBytes + " bytes)");
@@ -789,6 +797,30 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         String id = secretStore.store(alias, kind, secret);
         createdSecrets.add(id);
         return id;
+    }
+
+    private static long boundedUtf8ByteLength(char[] chars, int maxBytes) {
+        long total = 0L;
+        for (int i = 0; i < chars.length; i++) {
+            char c = chars[i];
+            if (c < 0x80) {
+                total += 1L;
+            } else if (c < 0x800) {
+                total += 2L;
+            } else if (Character.isHighSurrogate(c) && i + 1 < chars.length && Character.isLowSurrogate(chars[i + 1])) {
+                total += 4L;
+                i++;
+            } else if (Character.isSurrogate(c)) {
+                // StandardCharsets.UTF_8 replaces an unpaired surrogate with a single-byte '?'.
+                total += 1L;
+            } else {
+                total += 3L;
+            }
+            if (total > maxBytes) {
+                return total;
+            }
+        }
+        return total;
     }
 
     private void deleteSecretsBestEffort(List<String> secretIds) {
@@ -960,8 +992,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         Set<ProfileAlias> visited = new HashSet<>();
         visited.add(startAlias);
         Setting<ProfileAlias> next = firstVia;
-        while (next instanceof Setting.Given<ProfileAlias> given) {
-            ProfileAlias alias = given.value();
+        while (next instanceof Setting.Given<ProfileAlias>(ProfileAlias alias)) {
             if (!visited.add(alias)) {
                 throw invalidConfig("Cyclic SSH jump chain detected at profile '" + alias.value() + "'");
             }
@@ -999,8 +1030,8 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         }
         for (ManagedProfileRecord p : current.profiles()) {
             if (!detachingId.equals(p.ownerTargetId())
-                && p.connection().via() instanceof Setting.Given<ProfileAlias> given
-                && given.value().equals(alias)) {
+                && p.connection().via() instanceof Setting.Given<ProfileAlias>(ProfileAlias viaAlias)
+                && viaAlias.equals(alias)) {
                 throw new TargetManagementException(
                     TargetManagementError.PROFILE_IN_USE,
                     "Profile '" + alias.value() + "' is still used as a jump host by profile '" + p.alias().value() + "'"
@@ -1025,7 +1056,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         while (!queue.isEmpty()) {
             ProfileAlias current = queue.poll();
             for (ManagedProfileRecord p : allProfiles) {
-                if (p.connection().via() instanceof Setting.Given<ProfileAlias> given && given.value().equals(current)) {
+                if (p.connection().via() instanceof Setting.Given<ProfileAlias>(ProfileAlias viaAlias) && viaAlias.equals(current)) {
                     toEvict.add(p.alias());
                     if (visited.add(p.alias())) {
                         queue.add(p.alias());
@@ -1071,8 +1102,13 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         for (ManagedTargetRecord rec : snapshot.targets()) {
             targetViews.add(presentTargetView(rec, profileMap));
         }
-        List<ProfileChoice> profileChoices = new ArrayList<>(snapshot.profiles().size());
-        for (ManagedProfileRecord p : snapshot.profiles()) {
+        List<ProfileChoice> profileChoices = buildProfileChoices(snapshot.profiles());
+        return new ManagedInventoryView(snapshot.version(), snapshot.updatedAt().toString(), targetViews, profileChoices);
+    }
+
+    private static List<ProfileChoice> buildProfileChoices(List<ManagedProfileRecord> profiles) {
+        List<ProfileChoice> profileChoices = new ArrayList<>(profiles.size());
+        for (ManagedProfileRecord p : profiles) {
             profileChoices.add(new ProfileChoice(
                 p.alias().value(),
                 p.connection().host(),
@@ -1084,7 +1120,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 p.ownerTargetId() != null ? p.ownerTargetId().value() : null
             ));
         }
-        return new ManagedInventoryView(snapshot.version(), snapshot.updatedAt().toString(), targetViews, profileChoices);
+        return profileChoices;
     }
 
     private ManagedTargetView presentTargetView(ManagedTargetSnapshot snapshot, ManagedTargetRecord rec) {
@@ -1106,18 +1142,18 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         boolean hasPw = rw.hasStoredPassword() || ro.hasStoredPassword();
         boolean hasPhrase = rw.hasStoredPassphrase() || ro.hasStoredPassphrase();
 
-        String via = conn.via() instanceof Setting.Given<ProfileAlias> g ? g.value().value() : null;
-        String pinned = conn.pinnedHostKey() instanceof Setting.Given<String> g ? g.value() : null;
-        String keyRef = conn.keyRef() instanceof Setting.Given<String> g ? g.value() : null;
-        String workdir = conn.workdir() instanceof Setting.Given<String> g ? g.value() : null;
-        String keychain = rw.keychainEntry() instanceof Setting.Given<String> g ? g.value() : null;
+        String via = givenOrNull(conn.via(), ProfileAlias::value);
+        String pinned = givenStringOrNull(conn.pinnedHostKey());
+        String keyRef = givenStringOrNull(conn.keyRef());
+        String workdir = givenStringOrNull(conn.workdir());
+        String keychain = givenStringOrNull(rw.keychainEntry());
 
-        String allowedRoot = t.allowedRoot() instanceof Setting.Given<PosixRemotePath> g ? g.value().value() : null;
-        String posixPython = t.posixPython() instanceof Setting.Given<PosixPythonExecutable> g ? g.value().value() : null;
-        String windowsWorkdir = t.windows().workdir() instanceof Setting.Given<WindowsDirectory> g ? g.value().value() : null;
-        String windowsPython = t.windows().python() instanceof Setting.Given<WindowsPythonExecutable> g ? g.value().value() : null;
-        Integer queueCap = t.queueCapacity() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null;
-        Integer maxConc = t.maxConcurrency() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null;
+        String allowedRoot = givenOrNull(t.allowedRoot(), PosixRemotePath::value);
+        String posixPython = givenOrNull(t.posixPython(), PosixPythonExecutable::value);
+        String windowsWorkdir = givenOrNull(t.windows().workdir(), WindowsDirectory::value);
+        String windowsPython = givenOrNull(t.windows().python(), WindowsPythonExecutable::value);
+        Integer queueCap = t.queueCapacity() instanceof CapacityOverride.Explicit(var cap) ? cap.value() : null;
+        Integer maxConc = t.maxConcurrency() instanceof CapacityOverride.Explicit(var cap) ? cap.value() : null;
 
         return new ManagedTargetView(
             t.id().value(),
@@ -1151,6 +1187,14 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
             maxConc,
             rec.updatedAt().toString()
         );
+    }
+
+    private static String givenStringOrNull(Setting<String> setting) {
+        return setting instanceof Setting.Given<String>(String value) ? value : null;
+    }
+
+    private static <T> String givenOrNull(Setting<T> setting, java.util.function.Function<T, String> extractor) {
+        return setting instanceof Setting.Given<T>(T value) ? extractor.apply(value) : null;
     }
 
     private static ProfileMode inferProfileMode(Target t, Map<ProfileAlias, ManagedProfileRecord> profileMap) {

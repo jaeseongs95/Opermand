@@ -179,8 +179,8 @@ public class HistoryService {
             case UploadInput upload -> utf8(upload.remotePath().value()) + utf8(upload.fileName().value());
             case DownloadInput download -> utf8(download.remotePath().value()) + utf8(download.callerContext().value()) + utf8(download.displayContext().value());
         };
-        if (operation.settlement() instanceof Settlement.Settled settled && settled.result() instanceof RecordedResult.Executed executed) {
-            for (String text : executed.outcome().texts()) {
+        if (operation.settlement() instanceof Settlement.Settled(RecordedResult.Executed(var outcome), _, _, _)) {
+            for (String text : outcome.texts()) {
                 bytes += utf8(text);
             }
         }

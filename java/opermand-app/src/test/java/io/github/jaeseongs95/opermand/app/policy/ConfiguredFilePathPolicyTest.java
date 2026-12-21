@@ -79,27 +79,7 @@ class ConfiguredFilePathPolicyTest {
         TargetSource targets = new ResolvedTargets(List.of(linux, winConfined, winBare))::lookup;
 
         AtomicBoolean testModeAvailable = new AtomicBoolean(false);
-        TargetRule testServerRule = new TargetRule(WIN_CONFINED_ID, winConfined.connection(), winConfined.target().writeProfile(),
-            TargetOs.WINDOWS, new CommandNames(List.of()), new CommandNames(List.of()),
-            Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.ON, SourceContract.NONE);
-        CommandPolicyStore policies = new CommandPolicyStore() {
-            @Override
-            public PolicySnapshot current() {
-                return new PolicySnapshot(1L, new CommandPolicyDocument(List.of(testServerRule)));
-            }
-
-            @Override
-            public TargetPolicy targetPolicy(TargetId targetId) {
-                return WIN_CONFINED_ID.equals(targetId)
-                    ? new TargetPolicy(1L, new RuleLookup.Rule(testServerRule))
-                    : TargetPolicy.none();
-            }
-
-            @Override
-            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
-                return new PolicySnapshot(expectedRevision + 1, next);
-            }
-        };
+        CommandPolicyStore policies = testServerPolicies(winConfined);
 
         ConfiguredFilePathPolicy defaultPolicy = new ConfiguredFilePathPolicy(targets, policies);
         assertThat(defaultPolicy.decide(null, null)).isEqualTo(new PathPolicyDecision.Unconfirmed());
@@ -137,6 +117,30 @@ class ConfiguredFilePathPolicyTest {
         });
         assertThat(fallbackWorkdirPolicy.decide(WIN_CONFINED_ID, null))
             .isEqualTo(new PathPolicyDecision.Enforce(new WindowsRemotePath("C:\\Work\\Allowed")));
+    }
+
+    private static CommandPolicyStore testServerPolicies(ResolvedTarget winConfined) {
+        TargetRule testServerRule = new TargetRule(WIN_CONFINED_ID, winConfined.connection(), winConfined.target().writeProfile(),
+            TargetOs.WINDOWS, new CommandNames(List.of()), new CommandNames(List.of()),
+            Toggle.OFF, Toggle.OFF, Toggle.OFF, Toggle.ON, SourceContract.NONE);
+        return new CommandPolicyStore() {
+            @Override
+            public PolicySnapshot current() {
+                return new PolicySnapshot(1L, new CommandPolicyDocument(List.of(testServerRule)));
+            }
+
+            @Override
+            public TargetPolicy targetPolicy(TargetId targetId) {
+                return WIN_CONFINED_ID.equals(targetId)
+                    ? new TargetPolicy(1L, new RuleLookup.Rule(testServerRule))
+                    : TargetPolicy.none();
+            }
+
+            @Override
+            public PolicySnapshot replace(CommandPolicyDocument next, long expectedRevision) {
+                return new PolicySnapshot(expectedRevision + 1, next);
+            }
+        };
     }
 
     @Test

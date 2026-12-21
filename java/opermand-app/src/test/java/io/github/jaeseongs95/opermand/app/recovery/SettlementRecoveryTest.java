@@ -67,7 +67,6 @@ class SettlementRecoveryTest {
     private static final ArtifactId ART_ID = new ArtifactId("a".repeat(48));
     private static final OperationId OP_ID = new OperationId("8".repeat(48));
 
-    private StagedFileService staged;
     private ArtifactRegistry registry;
     private OperationJournal journal;
     private TerminalNotifier terminal;
@@ -76,7 +75,7 @@ class SettlementRecoveryTest {
 
     @BeforeEach
     void setUp() {
-        staged = mock(StagedFileService.class);
+        StagedFileService staged = mock(StagedFileService.class);
         registry = mock(ArtifactRegistry.class);
         journal = mock(OperationJournal.class);
         terminal = mock(TerminalNotifier.class);

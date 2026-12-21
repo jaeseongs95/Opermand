@@ -7,6 +7,7 @@ import java.sql.SQLException;
 
 import javax.sql.DataSource;
 
+import org.jspecify.annotations.NonNull;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 /**
@@ -30,12 +31,12 @@ final class InterceptingDataSource extends DelegatingDataSource {
     }
 
     @Override
-    public Connection getConnection() throws SQLException {
+    public @NonNull Connection getConnection() throws SQLException {
         return intercepted(super.getConnection());
     }
 
     @Override
-    public Connection getConnection(String username, String password) throws SQLException {
+    public @NonNull Connection getConnection(@NonNull String username, @NonNull String password) throws SQLException {
         return intercepted(super.getConnection(username, password));
     }
 

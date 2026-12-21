@@ -201,14 +201,21 @@ class ChunkedAeadCodecEdgeCasesTest {
         Path empty = Files.createFile(dir.resolve("empty-stream.bin"));
         try (FileChannel ch = FileChannel.open(empty, StandardOpenOption.READ)) {
             ChunkedAeadCodec.DecryptedStream stream = codec.openDecryptingChannel(ch, Scope.ARTIFACT, FILE_ID);
-            assertThat(stream.plaintextLength()).isZero();
-            assertThat(stream.channel().isOpen()).isTrue();
-            assertThat(stream.channel().read(ByteBuffer.allocate(0))).isZero();
-            assertThat(stream.channel().read(ByteBuffer.allocate(8))).isEqualTo(-1);
-            stream.channel().close();
-            assertThat(stream.channel().isOpen()).isFalse();
-            assertThatThrownBy(() -> stream.channel().read(ByteBuffer.allocate(8)))
-                    .isInstanceOf(ClosedChannelException.class);
+            ReadableByteChannel decrypted = stream.channel();
+            try {
+                assertThat(stream.plaintextLength()).isZero();
+                assertThat(decrypted.isOpen()).isTrue();
+                assertThat(decrypted.read(ByteBuffer.allocate(0))).isZero();
+                assertThat(decrypted.read(ByteBuffer.allocate(8))).isEqualTo(-1);
+                decrypted.close();
+                assertThat(decrypted.isOpen()).isFalse();
+                assertThatThrownBy(() -> decrypted.read(ByteBuffer.allocate(8)))
+                        .isInstanceOf(ClosedChannelException.class);
+            } finally {
+                if (decrypted.isOpen()) {
+                    decrypted.close();
+                }
+            }
         }
 
         Path bad = Files.write(dir.resolve("bad-header.bin"), new byte[] {'B', 'A', 'D', '1'});

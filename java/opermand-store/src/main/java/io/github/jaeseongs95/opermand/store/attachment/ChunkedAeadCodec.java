@@ -354,8 +354,8 @@ public class ChunkedAeadCodec {
         ByteBuffer prefix = ByteBuffer.allocate(FIXED_HEADER_PREFIX);
         readFullyAt(channel, 0L, prefix);
         prefix.flip();
-        for (int i = 0; i < MAGIC.length; i++) {
-            if (prefix.get() != MAGIC[i]) {
+        for (byte expected : MAGIC) {
+            if (prefix.get() != expected) {
                 throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.INVALID_HEADER, "Invalid PAE1 magic header");
             }
         }
@@ -550,6 +550,9 @@ public class ChunkedAeadCodec {
             if (n < 0) {
                 throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.TRUNCATED_FRAME,
                     "Unexpected EOF reading PAE1 file at offset " + pos);
+            }
+            if (n == 0) {
+                throw new IOException("File channel read made no progress at offset " + pos);
             }
             pos += n;
         }

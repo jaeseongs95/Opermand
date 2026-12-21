@@ -17,5 +17,5 @@ interface CommandOutputFormatRowRepository extends CrudRepository<CommandOutputF
 
     @Modifying
     @Query("DELETE FROM command_output_format WHERE output_id = :outputId")
-    int removeByOutputId(@Param("outputId") String outputId);
+    void removeByOutputId(@Param("outputId") String outputId);
 }

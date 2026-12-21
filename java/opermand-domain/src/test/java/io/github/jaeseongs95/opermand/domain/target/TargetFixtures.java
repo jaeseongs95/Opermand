@@ -25,8 +25,8 @@ final class TargetFixtures {
             new CapacityOverride.Explicit(new Capacity(queue)), new CapacityOverride.Explicit(new Capacity(concurrency)), base.desktop());
     }
 
-    static Target withEnabled(Target base, Toggle enabled) {
-        return new Target(base.id(), base.displayName(), base.readProfile(), base.writeProfile(), base.credentialRevision(), enabled, base.os(), base.windows(),
+    static Target disabled(Target base) {
+        return new Target(base.id(), base.displayName(), base.readProfile(), base.writeProfile(), base.credentialRevision(), Toggle.OFF, base.os(), base.windows(),
             base.queueCapacity(), base.maxConcurrency(), base.desktop());
     }
 

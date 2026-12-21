@@ -58,10 +58,9 @@ final class RemoteCommandRun {
     }
 
     ExecutionReport execute(Operation operation, ExecutionControl control, CommandPreparer preparer) {
-        if (!(targets.lookup(operation.targetId()) instanceof TargetLookup.Found found)) {
+        if (!(targets.lookup(operation.targetId()) instanceof TargetLookup.Found(ResolvedTarget resolved))) {
             throw new DispatchRefusedException(DispatchFailure.refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD));
         }
-        ResolvedTarget resolved = found.target();
         TargetPlatform platform = platforms.platformOf(resolved.target().os());
         AccessMode access = operation.profile().equals(resolved.target().readProfile()) ? AccessMode.READ_ONLY : AccessMode.READ_WRITE;
         ConnectionProfile profile = access == AccessMode.READ_ONLY ? resolved.reader() : resolved.writer();
@@ -76,11 +75,11 @@ final class RemoteCommandRun {
 
     /** The directory a command starts in: the Windows setting of the target, then the working directory of the profile, then the login directory. */
     static WorkingDirectory defaultWorkdirOf(PathSyntax syntax, ResolvedTarget resolved, ConnectionProfile profile) {
-        if (resolved.target().windows().workdir() instanceof Setting.Given<WindowsDirectory> windows) {
-            return parseWorkdir(syntax, windows.value().value());
+        if (resolved.target().windows().workdir() instanceof Setting.Given<WindowsDirectory>(WindowsDirectory windows)) {
+            return parseWorkdir(syntax, windows.value());
         }
-        if (profile.workdir() instanceof Setting.Given<String> posix) {
-            return parseWorkdir(syntax, posix.value());
+        if (profile.workdir() instanceof Setting.Given<String>(String posix)) {
+            return parseWorkdir(syntax, posix);
         }
         return new WorkingDirectory.Default();
     }

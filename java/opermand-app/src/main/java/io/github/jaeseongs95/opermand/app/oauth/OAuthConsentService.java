@@ -166,8 +166,13 @@ public final class OAuthConsentService {
             || !OAuthTokens.isValidPkceChallenge(req.codeChallenge())) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "PKCE S256 code_challenge is required");
         }
-        if (req.state() != null && req.state().length() > MAX_STATE_LENGTH) {
-            return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "state is too long");
+        if (req.state() != null) {
+            if (req.state().length() > MAX_STATE_LENGTH) {
+                return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "state is too long");
+            }
+            if (Utf8Text.hasInvalidOrHiddenCharacters(req.state())) {
+                return new HandoffResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "state must not contain control, format, or invalid Unicode characters");
+            }
         }
         if (!isValidClientId(req.clientId())) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_CLIENT, "Unknown client_id");
@@ -341,14 +346,22 @@ public final class OAuthConsentService {
         if (expectedConsentId == null || expectedConsentId.isBlank()) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Missing consent id");
         }
+        if (Utf8Text.hasInvalidOrHiddenCharacters(expectedConsentId) || new Utf8Text(expectedConsentId).hasOuterWhitespace()) {
+            return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Invalid consent id");
+        }
+        if (approvedBy != null && Utf8Text.hasInvalidOrHiddenCharacters(approvedBy)) {
+            return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Invalid approver identifier");
+        }
+        if (requestedOwnerId != null && Utf8Text.hasInvalidOrHiddenCharacters(requestedOwnerId)) {
+            return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Invalid owner identifier");
+        }
         if (approve && settings.paused()) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, PAUSED_MESSAGE);
         }
         String handoffHash = OAuthTokens.sha256Hex(rawHandoffCookie);
         OAuthRuntimePolicy policy = policyHolder.current();
         Instant now = clock.instant();
-        String expected = expectedConsentId.trim();
-        return tx.execute(status -> executeConsentDecision(handoffHash, expected, approve, requestedOwnerId, approvedBy, policy, now));
+        return tx.execute(_ -> executeConsentDecision(handoffHash, expectedConsentId, approve, requestedOwnerId, approvedBy, policy, now));
     }
 
     private ConsentDecisionResult executeConsentDecision(
@@ -405,7 +418,7 @@ public final class OAuthConsentService {
             return new ConsentDecisionResult.DeniedLocally();
         }
         return new ConsentDecisionResult.Redirect(
-            buildErrorRedirect(row.redirectUri(), OAuthProtocolConstants.ERROR_ACCESS_DENIED, row.clientState())
+            buildAccessDeniedRedirect(row.redirectUri(), row.clientState())
         );
     }
 
@@ -418,9 +431,15 @@ public final class OAuthConsentService {
         OAuthRuntimePolicy policy,
         Instant now
     ) {
-        String resolvedOwner = (requestedOwnerId == null || requestedOwnerId.isBlank())
-            ? suggestOwnerId(client.clientId())
-            : requestedOwnerId.trim();
+        String resolvedOwner;
+        if (requestedOwnerId == null || requestedOwnerId.isBlank()) {
+            resolvedOwner = suggestOwnerId(client.clientId());
+        } else {
+            if (Utf8Text.hasInvalidOrHiddenCharacters(requestedOwnerId) || new Utf8Text(requestedOwnerId).hasOuterWhitespace()) {
+                return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Invalid owner identifier");
+            }
+            resolvedOwner = requestedOwnerId;
+        }
         OwnerId validatedOwner;
         try {
             validatedOwner = OAuthOwnerIdFormat.parse(resolvedOwner);
@@ -470,8 +489,8 @@ public final class OAuthConsentService {
         return appendQueryParams(redirectUri, "code", code, state);
     }
 
-    private static String buildErrorRedirect(String redirectUri, String error, String state) {
-        return appendQueryParams(redirectUri, "error", error, state);
+    private static String buildAccessDeniedRedirect(String redirectUri, String state) {
+        return appendQueryParams(redirectUri, "error", OAuthProtocolConstants.ERROR_ACCESS_DENIED, state);
     }
 
     private static String appendQueryParams(String redirectUri, String key, String value, String state) {

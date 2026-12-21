@@ -103,7 +103,7 @@ class ExecutionSupportTest {
 
     private static String describe(SinkResult result) {
         return switch (result) {
-            case SinkResult.Accepted accepted -> "accepted";
+            case SinkResult.Accepted _ -> "accepted";
             case SinkResult.Failed failed -> "failed: " + failed.cause().getMessage();
         };
     }

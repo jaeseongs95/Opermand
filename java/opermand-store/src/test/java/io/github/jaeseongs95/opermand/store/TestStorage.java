@@ -37,6 +37,8 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
+import org.jspecify.annotations.NonNull;
+
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
@@ -66,6 +68,7 @@ public final class TestStorage {
 
     private static final Pattern SID_PATTERN = Pattern.compile("S-1-[0-9]+(-[0-9]+)+");
     private static final long SID_TIMEOUT_SECONDS = 5L;
+    private static final Pattern CMD_META_PATTERN = Pattern.compile("[&|^%!;=(),\"<>\\r\\n\\u0000\\u007F]");
     private static final Map<String, String> SID_ACCOUNT_CACHE = new ConcurrentHashMap<>();
 
     /** Both rules, in the order of the product ({@code @Order}): permission bits first. */
@@ -85,9 +88,20 @@ public final class TestStorage {
         if (cached != null) {
             return cached;
         }
-        String resolved = translateWellKnownSid(sid);
+        String resolved = translateWellKnownSid(sid, false);
         SID_ACCOUNT_CACHE.put(sid, resolved);
         return resolved;
+    }
+
+    /**
+     * Resolves a well-known SID bypassing the cache while forcing the subprocess to write a fixed diagnostic
+     * message to stderr, used to verify that stderr never pollutes stdout.
+     */
+    public static String resolveWellKnownSidUncachedWithStderrProbe(String sid) {
+        if (sid == null || !SID_PATTERN.matcher(sid).matches()) {
+            throw new IllegalArgumentException("Invalid Windows SID: " + sid);
+        }
+        return translateWellKnownSid(sid, true);
     }
 
     /** Resolves a Windows well-known SID to a {@link UserPrincipal} on the path's file system. */
@@ -96,11 +110,13 @@ public final class TestStorage {
         return anyPath.getFileSystem().getUserPrincipalLookupService().lookupPrincipalByName(account);
     }
 
-    private static String translateWellKnownSid(String sid) {
+    private static String translateWellKnownSid(String sid, boolean emitStderrProbe) {
         Process process = null;
         try {
+            String preamble = emitStderrProbe ? "[Console]::Error.WriteLine('noise-on-stderr'); " : "";
             process = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command",
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; (New-Object System.Security.Principal.SecurityIdentifier('" + sid
+                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + preamble
+                    + "(New-Object System.Security.Principal.SecurityIdentifier('" + sid
                     + "')).Translate([System.Security.Principal.NTAccount]).Value")
                 .redirectErrorStream(false)
                 .start();
@@ -111,8 +127,8 @@ public final class TestStorage {
                 started.destroyForcibly();
                 throw new IllegalStateException("Timed out translating Windows SID " + sid + " after " + SID_TIMEOUT_SECONDS + "s");
             }
-            String stdout = stdoutFuture.join().trim();
-            String stderr = stderrFuture.join().trim();
+            String stdout = requireBoundedOutput(stdoutFuture, "stdout for SID " + sid).trim();
+            String stderr = requireBoundedOutput(stderrFuture, "stderr for SID " + sid).trim();
             int exit = started.exitValue();
             if (exit != 0 || stdout.isEmpty() || stdout.contains("\n") || stdout.contains("\r")) {
                 throw new IllegalStateException("Failed to translate Windows SID " + sid + " (exit=" + exit + ", stderr=" + stderr + ")");
@@ -269,13 +285,13 @@ public final class TestStorage {
     public static void deleteTree(Path root) throws IOException {
         Files.walkFileTree(root, new SimpleFileVisitor<>() {
             @Override
-            public FileVisitResult visitFile(Path file, BasicFileAttributes attributes) throws IOException {
+            public @NonNull FileVisitResult visitFile(@NonNull Path file, @NonNull BasicFileAttributes attributes) throws IOException {
                 Files.delete(file);
                 return FileVisitResult.CONTINUE;
             }
 
             @Override
-            public FileVisitResult postVisitDirectory(Path folder, IOException failure) throws IOException {
+            public @NonNull FileVisitResult postVisitDirectory(@NonNull Path folder, IOException failure) throws IOException {
                 if (failure != null) {
                     throw failure;
                 }
@@ -434,7 +450,12 @@ public final class TestStorage {
 
     /** Creates an unprivileged Windows NTFS junction through the single isolated fixture boundary. */
     public static Path createNtfsJunction(Path link, Path target) throws IOException, InterruptedException {
-        Process p = new ProcessBuilder("cmd.exe", "/c", "mklink", "/J", link.toAbsolutePath().toString(), target.toAbsolutePath().toString())
+        String linkStr = link.toAbsolutePath().toString();
+        String targetStr = target.toAbsolutePath().toString();
+        rejectCmdMetacharacters(linkStr, "link");
+        rejectCmdMetacharacters(targetStr, "target");
+        Path cmdExe = resolveCmdExecutable();
+        Process p = new ProcessBuilder(cmdExe.toString(), "/c", "mklink", "/J", linkStr, targetStr)
             .redirectErrorStream(true)
             .start();
         CompletableFuture<String> outFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(p.getInputStream()));
@@ -445,7 +466,7 @@ public final class TestStorage {
                 p.destroyForcibly();
                 throw new IOException("mklink /J timed out after 10s: " + readBoundedOutput(outFuture));
             }
-            String out = outFuture.join();
+            String out = readBoundedOutput(outFuture);
             if (p.exitValue() != 0) {
                 throw new IOException("mklink /J failed (exit=" + p.exitValue() + "): " + out);
             }
@@ -458,6 +479,35 @@ public final class TestStorage {
             if (!finished) {
                 p.destroyForcibly();
             }
+        }
+    }
+
+    private static void rejectCmdMetacharacters(String value, String label) {
+        if (CMD_META_PATTERN.matcher(value).find()) {
+            throw new IllegalArgumentException("Refusing to pass cmd.exe metacharacter in junction " + label + " path: " + value);
+        }
+    }
+
+    private static Path resolveCmdExecutable() throws IOException {
+        String systemRoot = System.getenv("SystemRoot");
+        if (systemRoot == null || systemRoot.isBlank()) {
+            throw new IOException("SystemRoot environment variable is unset; refusing PATH lookup for cmd.exe");
+        }
+        Path candidate = Path.of(systemRoot, "System32", "cmd.exe").toAbsolutePath().normalize();
+        if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("cmd.exe not found at expected system path: " + candidate);
+        }
+        return candidate;
+    }
+
+    private static String requireBoundedOutput(CompletableFuture<String> future, String streamLabel) {
+        try {
+            return future.get(2, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted waiting for " + streamLabel, e);
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            throw new IllegalStateException("Failed waiting for " + streamLabel, e);
         }
     }
 

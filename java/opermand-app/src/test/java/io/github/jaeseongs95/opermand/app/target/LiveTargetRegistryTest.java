@@ -48,12 +48,12 @@ class LiveTargetRegistryTest {
         );
     }
 
-    private static Target target(String id, Toggle enabled) {
+    private static Target target(Toggle enabled) {
         return new Target(
-            new TargetId(id),
-            TargetDisplayName.of(id),
-            new ProfileAlias(id + "_ro"),
-            new ProfileAlias(id + "_rw"),
+            new TargetId("alpha"),
+            TargetDisplayName.of("alpha"),
+            new ProfileAlias("alpha_ro"),
+            new ProfileAlias("alpha_rw"),
             new ProfileAlias("v1"),
             enabled,
             TargetOs.LINUX,
@@ -67,7 +67,7 @@ class LiveTargetRegistryTest {
     @Test
     @DisplayName("rejects missing profile and cyclic jump chains on construction")
     void validatesMissingProfilesAndJumpCycles() {
-        Target alpha = target("alpha", Toggle.ON);
+        Target alpha = target(Toggle.ON);
         ManagedTargetSnapshot missingProfile = new ManagedTargetSnapshot(
             1L,
             NOW,
@@ -113,7 +113,7 @@ class LiveTargetRegistryTest {
             conn(AccessMode.READ_ONLY, Setting.unset()), true, Setting.given("svc/ro"), null, null, null, NOW);
         ManagedProfileRecord rw = new ManagedProfileRecord(new ProfileAlias("alpha_rw"), new TargetId("alpha"), TargetOrigin.MANAGED,
             conn(AccessMode.READ_WRITE, Setting.unset()), true, Setting.given("svc/rw"), null, null, null, NOW);
-        Target alphaOff = target("alpha", Toggle.OFF);
+        Target alphaOff = target(Toggle.OFF);
 
         registry.publish(new ManagedTargetSnapshot(2L, NOW, List.of(ro, rw), List.of(new ManagedTargetRecord(alphaOff, TargetOrigin.MANAGED, NOW))));
 
@@ -124,7 +124,7 @@ class LiveTargetRegistryTest {
         assertThat(registry.lookupMetadata(new ProfileAlias("alpha_rw")))
             .isEqualTo(new ProfileMetadataSource.ProfileMetadataLookup.Found(true, Setting.given("svc/rw")));
 
-        Target alphaOn = target("alpha", Toggle.ON);
+        Target alphaOn = target(Toggle.ON);
         registry.publish(new ManagedTargetSnapshot(3L, NOW, List.of(ro, rw), List.of(new ManagedTargetRecord(alphaOn, TargetOrigin.MANAGED, NOW))));
         assertThat(registry.lookup(new TargetId("alpha"))).isInstanceOf(TargetLookup.Found.class);
     }

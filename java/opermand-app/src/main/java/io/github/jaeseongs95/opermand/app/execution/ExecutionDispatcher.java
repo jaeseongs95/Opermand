@@ -290,12 +290,11 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
     boolean step() {
         ConcurrencyLimits limits = limitsSource.currentLimits();
         SchedulingDecision decision = Objects.requireNonNull(
-            readTx.execute(status -> scheduler.select(queueView.schedulingView(limits, clock.instant(), limits.queueCapacity().value()))), "decision");
+            readTx.execute(_ -> scheduler.select(queueView.schedulingView(limits, clock.instant(), limits.queueCapacity().value()))), "decision");
         return switch (decision) {
             case SchedulingDecision.Claim claim -> claim(claim, limits);
             case SchedulingDecision.ExpireQueued expire -> expireAll(expire);
-            case SchedulingDecision.Idle idle -> false;
-            case SchedulingDecision.Saturated saturated -> false;
+            case SchedulingDecision.Idle _, SchedulingDecision.Saturated _ -> false;
         };
     }
 
@@ -316,7 +315,7 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
         ClaimResult result;
         try {
             Instant claimAt = clock.instant();
-            result = Objects.requireNonNull(writeTx.execute(status -> claims.claimDeferred(claim.id(), claim.expectedVersion(), limits, claimAt)), "claim").get();
+            result = Objects.requireNonNull(writeTx.execute(_ -> claims.claimDeferred(claim.id(), claim.expectedVersion(), limits, claimAt)), "claim").get();
         } catch (DuplicateKeyException e) {
             // The write transaction rolled back cleanly (PostgreSQL-safe, no 25P02); another claim took the slot or conflict fence.
             result = new ClaimResult.Contended();
@@ -332,9 +331,8 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
                 start(claimed.operation());
                 yield true;
             }
-            case ClaimResult.NotQueued notQueued -> true;
-            case ClaimResult.Contended contended -> true;
-            case ClaimResult.Saturated saturated -> false;
+            case ClaimResult.NotQueued _, ClaimResult.Contended _ -> true;
+            case ClaimResult.Saturated _ -> false;
         };
     }
 
@@ -397,7 +395,7 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
      * and leaves the operation as the journal has it for recovery after a restart.
      */
     private void refuseOrCancel(OperationId id, DispatchFailure failure) {
-        Operation current = readTx.execute(status -> journal.find(id).orElse(null));
+        Operation current = readTx.execute(_ -> journal.find(id).orElse(null));
         for (int attempt = 0; attempt < MAX_SETTLE_CAS_ATTEMPTS && current != null; attempt++) {
             Instant now = clock.instant();
             Optional<Operation> next = switch (current.state()) {
@@ -416,7 +414,7 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
                     throw e;
                 }
                 Operation reloaded = attempt + 1 < MAX_SETTLE_CAS_ATTEMPTS
-                    ? readTx.execute(status -> journal.find(id).orElse(null))
+                    ? readTx.execute(_ -> journal.find(id).orElse(null))
                     : null;
                 if (reloaded != null && reloaded.version() > current.version() && reloaded.state().isActive()) {
                     LOG.debug("Retrying refuseOrCancel for operation {} after concurrent transition to {} (v{} -> v{})",
@@ -437,7 +435,7 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
      * a concurrent non-terminal transition (such as cancel moving STARTING/RUNNING to TERMINATING) bumped the version.
      */
     private void settle(OperationId id, ExecutionReport report) {
-        Operation current = readTx.execute(status -> journal.find(id).orElse(null));
+        Operation current = readTx.execute(_ -> journal.find(id).orElse(null));
         for (int attempt = 0; attempt < MAX_SETTLE_CAS_ATTEMPTS && current != null; attempt++) {
             if (!current.state().isActive()) {
                 LOG.warn("An operation was settled by something else while it ran; its outcome is not stored again");
@@ -449,7 +447,7 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
                 stored = writes.store(settled, current.version());
             } catch (RequestRefusedException e) {
                 if (e.code() == OperationErrorCode.OPERATION_VERSION_CONFLICT && attempt + 1 < MAX_SETTLE_CAS_ATTEMPTS) {
-                    Operation reloaded = readTx.execute(status -> journal.find(id).orElse(null));
+                    Operation reloaded = readTx.execute(_ -> journal.find(id).orElse(null));
                     if (reloaded != null && reloaded.version() > current.version() && reloaded.state().isActive()) {
                         LOG.debug("Retrying settle for operation {} after concurrent transition to {} (v{} -> v{})",
                             id.value(), reloaded.state(), current.version(), reloaded.version());
@@ -472,7 +470,7 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
 
     private void recordTimeline(OperationId id, ExecutionTimeline timeline) {
         try {
-            writeTx.executeWithoutResult(status -> timelines.record(id, timeline));
+            writeTx.executeWithoutResult(_ -> timelines.record(id, timeline));
         } catch (RuntimeException e) {
             LOG.error("The timeline of an execution could not be stored; the result of the operation is unchanged", e);
         }

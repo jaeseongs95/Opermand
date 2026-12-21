@@ -66,24 +66,23 @@ class OperationMapper {
     /** The {@code operation} row. The three store-derived values come from the caller, which knows the previous row and the transition. */
     OperationRow operationRow(OperationSnapshot s, Long readySequence, Instant readyAt, Instant startedAt) {
         Instant expiresAt = switch (s.expiry()) {
-            case Deadline.None none -> null;
+            case Deadline.None _ -> null;
             case Deadline.At at -> at.instant();
         };
         String conflictKey = switch (s.conflictKey()) {
-            case ConflictKey.None none -> null;
+            case ConflictKey.None _ -> null;
             case ConflictKey.Of of -> of.value();
         };
         Instant cancellationRequestedAt = switch (s.cancellation()) {
-            case CancellationRequest.NotRequested notRequested -> null;
+            case CancellationRequest.NotRequested _ -> null;
             case CancellationRequest.RequestedAt requested -> requested.instant();
         };
-        String inputDigest = null;
         return switch (s.settlement()) {
-            case Settlement.Unsettled unsettled -> new OperationRow(s.id().value(), s.requestKey().value(), s.owner().value(), s.targetId().value(), s.targetRevision().hex(),
-                s.kind(), s.state(), s.version(), s.approvalMode(), s.profile().value(), inputDigest, s.contractDigest().hex(), conflictKey, readySequence, s.createdAt(),
+            case Settlement.Unsettled _ -> new OperationRow(s.id().value(), s.requestKey().value(), s.owner().value(), s.targetId().value(), s.targetRevision().hex(),
+                s.kind(), s.state(), s.version(), s.approvalMode(), s.profile().value(), null, s.contractDigest().hex(), conflictKey, readySequence, s.createdAt(),
                 s.updatedAt(), expiresAt, readyAt, startedAt, null, cancellationRequestedAt, null, null, s.recovery(), s.audit());
             case Settlement.Settled settled -> new OperationRow(s.id().value(), s.requestKey().value(), s.owner().value(), s.targetId().value(), s.targetRevision().hex(),
-                s.kind(), s.state(), s.version(), s.approvalMode(), s.profile().value(), inputDigest, s.contractDigest().hex(), conflictKey, readySequence, s.createdAt(),
+                s.kind(), s.state(), s.version(), s.approvalMode(), s.profile().value(), null, s.contractDigest().hex(), conflictKey, readySequence, s.createdAt(),
                 s.updatedAt(), expiresAt, readyAt, startedAt, settled.finishedAt(), cancellationRequestedAt, settled.certainty(), settled.reconciliation(), s.recovery(),
                 s.audit());
         };
@@ -107,11 +106,11 @@ class OperationMapper {
 
     OperationUploadRow uploadRow(OperationId id, UploadInput input) {
         String targetId = switch (input.binding()) {
-            case FileBinding.Unbound unbound -> null;
+            case FileBinding.Unbound _ -> null;
             case FileBinding.Bound bound -> bound.binding().targetId().value();
         };
         String revision = switch (input.binding()) {
-            case FileBinding.Unbound unbound -> null;
+            case FileBinding.Unbound _ -> null;
             case FileBinding.Bound bound -> bound.binding().targetRevision().hex();
         };
         return new OperationUploadRow(id.value(), input.artifactId().value(), input.remotePath().value(), input.fileName().value(), input.sizeBytes(), input.sha256().hex(),
@@ -120,11 +119,11 @@ class OperationMapper {
 
     OperationDownloadRow downloadRow(OperationId id, DownloadInput input, PreparedOperationAttachments prepared) {
         String targetId = switch (input.binding()) {
-            case FileBinding.Unbound unbound -> null;
+            case FileBinding.Unbound _ -> null;
             case FileBinding.Bound bound -> bound.binding().targetId().value();
         };
         String revision = switch (input.binding()) {
-            case FileBinding.Unbound unbound -> null;
+            case FileBinding.Unbound _ -> null;
             case FileBinding.Bound bound -> bound.binding().targetRevision().hex();
         };
         return new OperationDownloadRow(id.value(), input.remotePath().value(), input.elevation(), targetId, revision,
@@ -140,21 +139,21 @@ class OperationMapper {
     OperationResultRow resultRow(OperationId id, RecordedResult.Executed executed, AttachmentId resultTextsAttachmentId) {
         ExecutionOutcome o = executed.outcome();
         OperationResultRow.ExitKind exitKind = switch (o.exit()) {
-            case ExitStatus.Exited exited -> OperationResultRow.ExitKind.EXITED;
-            case ExitStatus.Signaled signaled -> OperationResultRow.ExitKind.SIGNALED;
-            case ExitStatus.NoExit noExit -> OperationResultRow.ExitKind.NO_EXIT;
+            case ExitStatus.Exited _ -> OperationResultRow.ExitKind.EXITED;
+            case ExitStatus.Signaled _ -> OperationResultRow.ExitKind.SIGNALED;
+            case ExitStatus.NoExit _ -> OperationResultRow.ExitKind.NO_EXIT;
         };
-        Integer exitCode = o.exit() instanceof ExitStatus.Exited exited ? exited.code() : null;
-        String exitSignal = o.exit() instanceof ExitStatus.Signaled signaled ? signaled.name() : null;
+        Integer exitCode = o.exit() instanceof ExitStatus.Exited(int code) ? code : null;
+        String exitSignal = o.exit() instanceof ExitStatus.Signaled(String name) ? name : null;
         Long timeoutMs = switch (o.timeout()) {
-            case TimeoutMs.None none -> null;
+            case TimeoutMs.None _ -> null;
             case TimeoutMs.After after -> after.millis();
         };
         StreamColumns out = streamColumns(o.stdout());
         StreamColumns err = streamColumns(o.stderr());
         OperationResultRow.FailureKind failureKind = switch (o.failure()) {
-            case ExecutionFailure.Classified classified -> OperationResultRow.FailureKind.CLASSIFIED;
-            case ExecutionFailure.Unclassified unclassified -> OperationResultRow.FailureKind.UNCLASSIFIED;
+            case ExecutionFailure.Classified _ -> OperationResultRow.FailureKind.CLASSIFIED;
+            case ExecutionFailure.Unclassified _ -> OperationResultRow.FailureKind.UNCLASSIFIED;
         };
         boolean classified = o.failure() instanceof ExecutionFailure.Classified;
         EvidenceColumns evidence = evidenceColumns(o.evidence());
@@ -168,9 +167,9 @@ class OperationMapper {
     OperationResultRow resultRow(OperationId id, RecordedResult.Refused refused, AttachmentId resultTextsAttachmentId) {
         DispatchFailure f = refused.failure();
         OperationResultRow.DispatchKind kind = switch (f) {
-            case DispatchFailure.Refused r -> OperationResultRow.DispatchKind.REFUSED;
-            case DispatchFailure.StepFailed s -> OperationResultRow.DispatchKind.STEP_FAILED;
-            case DispatchFailure.Unclassified u -> OperationResultRow.DispatchKind.UNCLASSIFIED;
+            case DispatchFailure.Refused _ -> OperationResultRow.DispatchKind.REFUSED;
+            case DispatchFailure.StepFailed _ -> OperationResultRow.DispatchKind.STEP_FAILED;
+            case DispatchFailure.Unclassified _ -> OperationResultRow.DispatchKind.UNCLASSIFIED;
         };
         return new OperationResultRow(id.value(), OperationResultRow.ResultKind.REFUSED, io.github.jaeseongs95.opermand.domain.operation.ResultFlag.FAILED, null, null,
             OperationResultRow.ExitKind.NO_EXIT, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
@@ -203,15 +202,15 @@ class OperationMapper {
         ReconciliationOutcome outcome;
         OperationReconciliationRow.EvidenceKind evidenceKind;
         switch (reconciled.evidence()) {
-            case ReconciliationEvidence.Completed completed -> {
+            case ReconciliationEvidence.Completed _ -> {
                 outcome = ReconciliationOutcome.COMPLETED;
                 evidenceKind = OperationReconciliationRow.EvidenceKind.OWNER_CONFIRMED;
             }
-            case ReconciliationEvidence.Failed failed -> {
+            case ReconciliationEvidence.Failed _ -> {
                 outcome = ReconciliationOutcome.FAILED;
                 evidenceKind = null;
             }
-            case ReconciliationEvidence.NeverRan neverRan -> {
+            case ReconciliationEvidence.NeverRan _ -> {
                 outcome = ReconciliationOutcome.NEVER_RAN;
                 evidenceKind = null;
             }
@@ -330,7 +329,7 @@ class OperationMapper {
 
     private StreamColumns streamColumns(StreamCapture capture) {
         return switch (capture) {
-            case StreamCapture.NotCaptured notCaptured -> new StreamColumns(null, null, null, null);
+            case StreamCapture.NotCaptured _ -> new StreamColumns(null, null, null, null);
             case StreamCapture.Captured captured -> new StreamColumns(captured.receivedBytes(), captured.retainedBytes(), captured.cursor(), captured.truncation());
         };
     }
@@ -340,13 +339,13 @@ class OperationMapper {
 
     private EvidenceColumns evidenceColumns(CompletionEvidence evidence) {
         return switch (evidence) {
-            case CompletionEvidence.NoEvidence none -> new EvidenceColumns(OperationResultRow.EvidenceKind.NO_EVIDENCE, null, null, null, null);
+            case CompletionEvidence.NoEvidence _ -> new EvidenceColumns(OperationResultRow.EvidenceKind.NO_EVIDENCE, null, null, null, null);
             case CompletionEvidence.CommandExited exited -> new EvidenceColumns(OperationResultRow.EvidenceKind.COMMAND_EXITED, exited.exitCode(), null, null, null);
             case CompletionEvidence.FilePublished published -> new EvidenceColumns(OperationResultRow.EvidenceKind.FILE_PUBLISHED, null, published.confirmedAt(),
                 published.sha256().hex(), null);
             case CompletionEvidence.FileRead read -> new EvidenceColumns(OperationResultRow.EvidenceKind.FILE_READ, null, null, null,
                 read.verified() ? OperationResultRow.EvidenceRead.VERIFIED : OperationResultRow.EvidenceRead.UNVERIFIED);
-            case CompletionEvidence.OwnerConfirmed ownerConfirmed ->
+            case CompletionEvidence.OwnerConfirmed _ ->
                 throw new IllegalStateException("OwnerConfirmed cannot be stored in operation_result");
         };
     }

@@ -38,7 +38,7 @@ public class JdbcDeviceTokenStore implements DeviceTokenStore {
         SELECT t.id, t.name, t.created_at, r.revoked_at
         FROM device_token t
         LEFT JOIN device_token_revocation r ON r.token_id = t.id
-        ORDER BY t.created_at ASC, t.id ASC
+        ORDER BY t.created_at, t.id
         """;
 
     private static final String INSERT_REVOCATION_IF_ABSENT_SQL = """
@@ -74,14 +74,14 @@ public class JdbcDeviceTokenStore implements DeviceTokenStore {
         Objects.requireNonNull(id, "id");
         return jdbc.sql(FIND_BY_ID_SQL)
             .param("id", id.value())
-            .query(this::mapToken)
+            .query((rs, _) -> mapToken(rs))
             .optional();
     }
 
     @Override
     public List<DeviceTokenSummary> listAll() {
         return jdbc.sql(LIST_ALL_SQL)
-            .query(this::mapSummary)
+            .query((rs, _) -> mapSummary(rs))
             .list();
     }
 
@@ -98,34 +98,34 @@ public class JdbcDeviceTokenStore implements DeviceTokenStore {
         return inserted == 1;
     }
 
-    private DeviceToken mapToken(ResultSet rs, int rowNum) throws SQLException {
+    private DeviceToken mapToken(ResultSet rs) throws SQLException {
         return new DeviceToken(
             new DeviceTokenId(rs.getString("id")),
             rs.getString("name"),
             new DeviceTokenSecretDigest(rs.getString("secret_sha256")),
-            readRequiredTimestamp(rs, "created_at"),
+            readCreatedAt(rs),
             rs.getString("created_by"),
-            readNullableTimestamp(rs, "revoked_at"),
+            readRevokedAt(rs),
             rs.getString("revoked_by")
         );
     }
 
-    private DeviceTokenSummary mapSummary(ResultSet rs, int rowNum) throws SQLException {
+    private DeviceTokenSummary mapSummary(ResultSet rs) throws SQLException {
         return new DeviceTokenSummary(
             new DeviceTokenId(rs.getString("id")),
             rs.getString("name"),
-            readRequiredTimestamp(rs, "created_at"),
-            readNullableTimestamp(rs, "revoked_at")
+            readCreatedAt(rs),
+            readRevokedAt(rs)
         );
     }
 
-    private Instant readRequiredTimestamp(ResultSet rs, String column) throws SQLException {
-        java.time.LocalDateTime ldt = rs.getObject(column, java.time.LocalDateTime.class);
-        return timestamps.read(Objects.requireNonNull(ldt, column));
+    private Instant readCreatedAt(ResultSet rs) throws SQLException {
+        java.time.LocalDateTime ldt = rs.getObject("created_at", java.time.LocalDateTime.class);
+        return timestamps.read(Objects.requireNonNull(ldt, "created_at"));
     }
 
-    private Instant readNullableTimestamp(ResultSet rs, String column) throws SQLException {
-        java.time.LocalDateTime ldt = rs.getObject(column, java.time.LocalDateTime.class);
+    private Instant readRevokedAt(ResultSet rs) throws SQLException {
+        java.time.LocalDateTime ldt = rs.getObject("revoked_at", java.time.LocalDateTime.class);
         return ldt == null ? null : timestamps.read(ldt);
     }
 }

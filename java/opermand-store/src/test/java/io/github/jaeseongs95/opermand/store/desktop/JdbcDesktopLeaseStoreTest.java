@@ -76,7 +76,7 @@ class JdbcDesktopLeaseStoreTest {
         assertThatThrownBy(() -> service.open(key1, target, rev, DesktopLeaseBackend.RFB))
             .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(DesktopErrorCode.DESKTOP_STALE_LEASE));
 
-        DesktopLeaseRecord second = service.open(key2, target, rev, DesktopLeaseBackend.XVNC, Duration.ofMinutes(10));
+        service.open(key2, target, rev, DesktopLeaseBackend.XVNC, Duration.ofMinutes(10));
         assertThat(service.countOpen()).isEqualTo(1L);
 
         now.set(now.get().plusSeconds(30));

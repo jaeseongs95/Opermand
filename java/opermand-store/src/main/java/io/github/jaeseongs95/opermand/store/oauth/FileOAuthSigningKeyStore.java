@@ -248,6 +248,17 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
                 if (read < 0) {
                     break;
                 }
+                if (read == 0) {
+                    zeroize(buf);
+                    throw new IOException("File channel read made no progress: " + file.getFileName());
+                }
+            }
+            if (!bb.hasRemaining()) {
+                ByteBuffer extra = ByteBuffer.allocate(1);
+                if (channel.read(extra) > 0) {
+                    zeroize(buf);
+                    throw new IOException("Ed25519 key file grew while reading: " + file.getFileName());
+                }
             }
             if (bb.hasRemaining()) {
                 byte[] exact = Arrays.copyOf(buf, bb.position());

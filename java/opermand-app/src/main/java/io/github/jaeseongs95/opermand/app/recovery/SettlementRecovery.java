@@ -105,8 +105,8 @@ public class SettlementRecovery {
      * @return how many operations the listeners were told about
      */
     public int sweep(Instant endedBefore) {
-        if (gate.permission() instanceof ReapPermission.Suspended suspended) {
-            LOG.debug("The settlement sweep is held back: {}", suspended.reason());
+        if (gate.permission() instanceof ReapPermission.Suspended(ReapPermission.SuspendReason reason)) {
+            LOG.debug("The settlement sweep is held back: {}", reason);
             return 0;
         }
         Set<OperationId> held = Objects.requireNonNull(readTx.execute(status -> {
@@ -126,8 +126,8 @@ public class SettlementRecovery {
     /** The operations that an artifact depends on: the one that pinned it, and the ones its submitted actions wait for. */
     private Set<OperationId> operationsHeldBy(ArtifactRecord record) {
         Set<OperationId> held = new LinkedHashSet<>();
-        if (record.spec().retention() == ArtifactRetention.PINNED && record.submission() instanceof ArtifactSubmission.SubmittedAs submitted) {
-            held.add(submitted.operationId());
+        if (record.spec().retention() == ArtifactRetention.PINNED && record.submission() instanceof ArtifactSubmission.SubmittedAs(OperationId operationId)) {
+            held.add(operationId);
         }
         if (record.spec().origin() instanceof ArtifactOrigin.Staged) {
             for (StagedAction action : registry.actions(record.id())) {

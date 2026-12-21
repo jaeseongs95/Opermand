@@ -32,6 +32,14 @@ class OAuthDomainTest {
 
         assertThatThrownBy(() -> OAuthScope.parseSpaceDelimited("unknown:scope"))
             .isInstanceOf(IllegalArgumentException.class);
+        for (String nonSp : new String[] {
+            "mcp:tools\toffline_access", "mcp:tools\noffline_access", "mcp:tools\roffline_access",
+            "mcp:tools\u00A0offline_access", "\t", "\n", "\u00A0"
+        }) {
+            assertThatThrownBy(() -> OAuthScope.parseSpaceDelimited(nonSp))
+                .as("scope %s", nonSp)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test

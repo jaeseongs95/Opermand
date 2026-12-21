@@ -60,6 +60,7 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
     private static final Logger LOG = LoggerFactory.getLogger(JdbcManagedTargetStore.class);
     private static final int BATCH_SIZE = 200;
     private static final int MAX_CAUSE_DEPTH = 16;
+    private static final int MAX_UPSERT_ATTEMPTS = 8;
     private static final String UNIQUE_VIOLATION_SQL_STATE = "23505";
 
     private static final String INSERT_PROFILE_PS_SQL = """
@@ -98,7 +99,7 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
         Integer count = jdbc.sql("SELECT COUNT(*) FROM managed_target_state WHERE id = 1")
             .query(Integer.class)
             .single();
-        return count != null && count > 0;
+        return count > 0;
     }
 
     @Override
@@ -115,7 +116,7 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                    auth_method, key_ref, keychain_entry, workdir, access_mode, tty_mode, cert_flag,
                    key_secret_id, password_secret_id, passphrase_secret_id, updated_at
             FROM managed_profile
-            ORDER BY alias ASC
+            ORDER BY alias
             """)
             .query((rs, rowNum) -> {
                 String alias = rs.getString("alias");
@@ -158,7 +159,7 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                    desktop_backend, desktop_enabled, desktop_port, desktop_width, desktop_height, desktop_credential_ref,
                    updated_at
             FROM managed_target
-            ORDER BY id ASC
+            ORDER BY id
             """)
             .query((rs, rowNum) -> {
                 TargetOs os = TargetOs.valueOf(rs.getString("os"));
@@ -260,22 +261,22 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
     @Override
     public void upsertProfile(ManagedProfileRecord profile) {
         Objects.requireNonNull(profile, "profile");
-        if (updateProfile(profile) > 0) {
-            return;
+        for (int attempt = 0; attempt < MAX_UPSERT_ATTEMPTS; attempt++) {
+            if (updateProfile(profile) > 0 || tryInsertProfile(profile)) {
+                return;
+            }
         }
-        if (!tryInsertProfile(profile)) {
-            updateProfile(profile);
-        }
+        throw new IllegalStateException("Concurrent modification prevented upserting profile " + profile.alias().value());
     }
 
     private int updateProfile(ManagedProfileRecord profile) {
         ConnectionProfile conn = profile.connection();
         String ownerTargetId = profile.ownerTargetId() != null ? profile.ownerTargetId().value() : null;
-        String pinned = conn.pinnedHostKey() instanceof Setting.Given<String> g ? g.value() : null;
-        String via = conn.via() instanceof Setting.Given<ProfileAlias> g ? g.value().value() : null;
-        String keyRef = conn.keyRef() instanceof Setting.Given<String> g ? g.value() : null;
-        String workdir = conn.workdir() instanceof Setting.Given<String> g ? g.value() : null;
-        String keychain = profile.keychainEntry() instanceof Setting.Given<String> g ? g.value() : null;
+        String pinned = conn.pinnedHostKey() instanceof Setting.Given<String>(String g) ? g : null;
+        String via = conn.via() instanceof Setting.Given<ProfileAlias>(ProfileAlias g) ? g.value() : null;
+        String keyRef = conn.keyRef() instanceof Setting.Given<String>(String g) ? g : null;
+        String workdir = conn.workdir() instanceof Setting.Given<String>(String g) ? g : null;
+        String keychain = profile.keychainEntry() instanceof Setting.Given<String>(String g) ? g : null;
 
         return jdbc.sql("""
             UPDATE managed_profile
@@ -327,11 +328,11 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
         }
         ConnectionProfile conn = profile.connection();
         String ownerTargetId = profile.ownerTargetId() != null ? profile.ownerTargetId().value() : null;
-        String pinned = conn.pinnedHostKey() instanceof Setting.Given<String> g ? g.value() : null;
-        String via = conn.via() instanceof Setting.Given<ProfileAlias> g ? g.value().value() : null;
-        String keyRef = conn.keyRef() instanceof Setting.Given<String> g ? g.value() : null;
-        String workdir = conn.workdir() instanceof Setting.Given<String> g ? g.value() : null;
-        String keychain = profile.keychainEntry() instanceof Setting.Given<String> g ? g.value() : null;
+        String pinned = conn.pinnedHostKey() instanceof Setting.Given<String>(String g) ? g : null;
+        String via = conn.via() instanceof Setting.Given<ProfileAlias>(ProfileAlias g) ? g.value() : null;
+        String keyRef = conn.keyRef() instanceof Setting.Given<String>(String g) ? g : null;
+        String workdir = conn.workdir() instanceof Setting.Given<String>(String g) ? g : null;
+        String keychain = profile.keychainEntry() instanceof Setting.Given<String>(String g) ? g : null;
         try {
             jdbc.sql("""
                 INSERT INTO managed_profile (
@@ -378,22 +379,22 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
     @Override
     public void upsertTarget(ManagedTargetRecord targetRecord) {
         Objects.requireNonNull(targetRecord, "targetRecord");
-        if (updateTarget(targetRecord) > 0) {
-            return;
+        for (int attempt = 0; attempt < MAX_UPSERT_ATTEMPTS; attempt++) {
+            if (updateTarget(targetRecord) > 0 || tryInsertTarget(targetRecord)) {
+                return;
+            }
         }
-        if (!tryInsertTarget(targetRecord)) {
-            updateTarget(targetRecord);
-        }
+        throw new IllegalStateException("Concurrent modification prevented upserting target " + targetRecord.target().id().value());
     }
 
     private int updateTarget(ManagedTargetRecord targetRecord) {
         Target t = targetRecord.target();
-        String posixPython = t.posixPython() instanceof Setting.Given<PosixPythonExecutable> g ? g.value().value() : null;
-        String allowedRoot = t.allowedRoot() instanceof Setting.Given<PosixRemotePath> g ? g.value().value() : null;
-        String windowsWorkdir = t.windows().workdir() instanceof Setting.Given<WindowsDirectory> g ? g.value().value() : null;
-        String windowsPython = t.windows().python() instanceof Setting.Given<WindowsPythonExecutable> g ? g.value().value() : null;
-        Integer queueCap = t.queueCapacity() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null;
-        Integer maxConc = t.maxConcurrency() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null;
+        String posixPython = t.posixPython() instanceof Setting.Given<PosixPythonExecutable>(PosixPythonExecutable g) ? g.value() : null;
+        String allowedRoot = t.allowedRoot() instanceof Setting.Given<PosixRemotePath>(PosixRemotePath g) ? g.value() : null;
+        String windowsWorkdir = t.windows().workdir() instanceof Setting.Given<WindowsDirectory>(WindowsDirectory g) ? g.value() : null;
+        String windowsPython = t.windows().python() instanceof Setting.Given<WindowsPythonExecutable>(WindowsPythonExecutable g) ? g.value() : null;
+        Integer queueCap = t.queueCapacity() instanceof CapacityOverride.Explicit(Capacity ex) ? ex.value() : null;
+        Integer maxConc = t.maxConcurrency() instanceof CapacityOverride.Explicit(Capacity ex) ? ex.value() : null;
         DesktopColumns desktop = toDesktopColumns(t.desktop());
 
         return jdbc.sql("""
@@ -449,12 +450,12 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
             return tryInsertWithSavepoint(INSERT_TARGET_PS_SQL, ps -> bindTargetInsert(ps, targetRecord, timestamps));
         }
         Target t = targetRecord.target();
-        String posixPython = t.posixPython() instanceof Setting.Given<PosixPythonExecutable> g ? g.value().value() : null;
-        String allowedRoot = t.allowedRoot() instanceof Setting.Given<PosixRemotePath> g ? g.value().value() : null;
-        String windowsWorkdir = t.windows().workdir() instanceof Setting.Given<WindowsDirectory> g ? g.value().value() : null;
-        String windowsPython = t.windows().python() instanceof Setting.Given<WindowsPythonExecutable> g ? g.value().value() : null;
-        Integer queueCap = t.queueCapacity() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null;
-        Integer maxConc = t.maxConcurrency() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null;
+        String posixPython = t.posixPython() instanceof Setting.Given<PosixPythonExecutable>(PosixPythonExecutable g) ? g.value() : null;
+        String allowedRoot = t.allowedRoot() instanceof Setting.Given<PosixRemotePath>(PosixRemotePath g) ? g.value() : null;
+        String windowsWorkdir = t.windows().workdir() instanceof Setting.Given<WindowsDirectory>(WindowsDirectory g) ? g.value() : null;
+        String windowsPython = t.windows().python() instanceof Setting.Given<WindowsPythonExecutable>(WindowsPythonExecutable g) ? g.value() : null;
+        Integer queueCap = t.queueCapacity() instanceof CapacityOverride.Explicit(Capacity ex) ? ex.value() : null;
+        Integer maxConc = t.maxConcurrency() instanceof CapacityOverride.Explicit(Capacity ex) ? ex.value() : null;
         DesktopColumns desktop = toDesktopColumns(t.desktop());
         try {
             jdbc.sql("""
@@ -522,6 +523,7 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                 if (UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
                     if (savepoint != null) {
                         conn.rollback(savepoint);
+                        releaseSavepointQuietly(conn, savepoint);
                     }
                     return Boolean.FALSE;
                 }
@@ -530,6 +532,11 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                         conn.rollback(savepoint);
                     } catch (SQLException rollbackEx) {
                         ex.addSuppressed(rollbackEx);
+                    }
+                    try {
+                        releaseSavepointQuietly(conn, savepoint);
+                    } catch (SQLException releaseEx) {
+                        ex.addSuppressed(releaseEx);
                     }
                 }
                 throw ex;
@@ -565,12 +572,12 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
         ps.setString(4, conn.host());
         ps.setInt(5, conn.port());
         ps.setString(6, conn.user());
-        ps.setString(7, conn.pinnedHostKey() instanceof Setting.Given<String> g ? g.value() : null);
-        ps.setString(8, conn.via() instanceof Setting.Given<ProfileAlias> g ? g.value().value() : null);
+        ps.setString(7, conn.pinnedHostKey() instanceof Setting.Given<String>(String g) ? g : null);
+        ps.setString(8, conn.via() instanceof Setting.Given<ProfileAlias>(ProfileAlias g) ? g.value() : null);
         ps.setString(9, conn.auth().name());
-        ps.setString(10, conn.keyRef() instanceof Setting.Given<String> g ? g.value() : null);
-        ps.setString(11, profile.keychainEntry() instanceof Setting.Given<String> g ? g.value() : null);
-        ps.setString(12, conn.workdir() instanceof Setting.Given<String> g ? g.value() : null);
+        ps.setString(10, conn.keyRef() instanceof Setting.Given<String>(String g) ? g : null);
+        ps.setString(11, profile.keychainEntry() instanceof Setting.Given<String>(String g) ? g : null);
+        ps.setString(12, conn.workdir() instanceof Setting.Given<String>(String g) ? g : null);
         ps.setString(13, conn.access().name());
         ps.setString(14, conn.tty().name());
         ps.setInt(15, profile.cert() ? 1 : 0);
@@ -591,12 +598,12 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
         ps.setString(6, t.credentialRevision().value());
         ps.setInt(7, t.isEnabled() ? 1 : 0);
         ps.setString(8, t.os().name());
-        ps.setString(9, t.posixPython() instanceof Setting.Given<PosixPythonExecutable> g ? g.value().value() : null);
-        ps.setString(10, t.allowedRoot() instanceof Setting.Given<PosixRemotePath> g ? g.value().value() : null);
-        ps.setString(11, t.windows().workdir() instanceof Setting.Given<WindowsDirectory> g ? g.value().value() : null);
-        ps.setString(12, t.windows().python() instanceof Setting.Given<WindowsPythonExecutable> g ? g.value().value() : null);
-        ps.setObject(13, t.queueCapacity() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null, Types.INTEGER);
-        ps.setObject(14, t.maxConcurrency() instanceof CapacityOverride.Explicit ex ? ex.capacity().value() : null, Types.INTEGER);
+        ps.setString(9, t.posixPython() instanceof Setting.Given<PosixPythonExecutable>(PosixPythonExecutable g) ? g.value() : null);
+        ps.setString(10, t.allowedRoot() instanceof Setting.Given<PosixRemotePath>(PosixRemotePath g) ? g.value() : null);
+        ps.setString(11, t.windows().workdir() instanceof Setting.Given<WindowsDirectory>(WindowsDirectory g) ? g.value() : null);
+        ps.setString(12, t.windows().python() instanceof Setting.Given<WindowsPythonExecutable>(WindowsPythonExecutable g) ? g.value() : null);
+        ps.setObject(13, t.queueCapacity() instanceof CapacityOverride.Explicit(Capacity ex) ? ex.value() : null, Types.INTEGER);
+        ps.setObject(14, t.maxConcurrency() instanceof CapacityOverride.Explicit(Capacity ex) ? ex.value() : null, Types.INTEGER);
         ps.setString(15, desktop.backend());
         ps.setInt(16, desktop.enabled() ? 1 : 0);
         ps.setObject(17, desktop.port(), Types.INTEGER);

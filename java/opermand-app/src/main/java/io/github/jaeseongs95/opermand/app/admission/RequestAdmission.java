@@ -98,15 +98,22 @@ public class RequestAdmission {
         if (cancelNow) {
             scheduled.cancel(false);
         }
-        // Clear the waiter reference once this request settles so a reused CancelToken cannot retain completed waiters.
-        AtomicReference<Runnable> onCancel = new AtomicReference<>(() -> leave(waiter, CapacityErrorCode.REQUEST_ABORTED));
-        waiter.future.whenComplete((ignoredTicket, ignoredFailure) -> onCancel.set(null));
-        cancel.whenRequested().thenRun(() -> {
-            Runnable action = onCancel.getAndSet(null);
-            if (action != null) {
-                action.run();
+        // Register a removable cancel subscription so a reused CancelToken retains zero nodes once this request settles.
+        AtomicReference<CancelToken.Registration> registrationRef = new AtomicReference<>();
+        waiter.future.whenComplete((_, _) -> {
+            CancelToken.Registration reg = registrationRef.getAndSet(null);
+            if (reg != null) {
+                reg.close();
             }
         });
+        CancelToken.Registration registration = cancel.onCancel(() -> leave(waiter, CapacityErrorCode.REQUEST_ABORTED));
+        registrationRef.set(registration);
+        if (waiter.future.isDone()) {
+            CancelToken.Registration reg = registrationRef.getAndSet(null);
+            if (reg != null) {
+                reg.close();
+            }
+        }
         return waiter.future;
     }
 

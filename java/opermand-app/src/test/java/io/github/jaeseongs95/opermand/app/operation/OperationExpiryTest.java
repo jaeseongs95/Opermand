@@ -59,11 +59,12 @@ class OperationExpiryTest {
         when(journal.find(OP_ID)).thenReturn(Optional.empty());
         assertThat(expiry.expireIfDue(OP_ID)).isFalse();
 
+        CommandInput idCommand = new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text(""));
+
         // 2. Pre-dispatch but deadline not reached
         NewOperation futureSpec = NewOperation.of(DIGESTER, new RequestKey("exp-future-key-12345"), new OwnerId("owner"),
             new TargetId("linux-1"), new TargetRevision(DIGESTER.digestUtf8("rev")), new ProfileAlias("rw"),
-            new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text("")),
-            new ConflictKey.None(), new Deadline.At(NOW.plusSeconds(60)));
+            idCommand, new ConflictKey.None(), new Deadline.At(NOW.plusSeconds(60)));
         Operation notDue = Operation.admit(futureSpec, OP_ID, NOW, Admission.of(DecisionReason.NO_MATCHING_RULE, futureSpec.kind(), 0L));
         when(journal.find(OP_ID)).thenReturn(Optional.of(notDue));
         assertThat(expiry.expireIfDue(OP_ID)).isFalse();
@@ -71,8 +72,7 @@ class OperationExpiryTest {
         // 3. Past deadline, but already STARTING (not pre-dispatch)
         NewOperation dueSpec = NewOperation.of(DIGESTER, new RequestKey("exp-due-key-12345678"), new OwnerId("owner"),
             new TargetId("linux-1"), new TargetRevision(DIGESTER.digestUtf8("rev")), new ProfileAlias("rw"),
-            new CommandInput(new CommandText("id"), new Utf8Text(""), new Utf8Text("")),
-            new ConflictKey.None(), new Deadline.At(NOW.minusSeconds(10)));
+            idCommand, new ConflictKey.None(), new Deadline.At(NOW.minusSeconds(10)));
         Operation duePending = Operation.admit(dueSpec, OP_ID, NOW.minusSeconds(30), Admission.of(DecisionReason.NO_MATCHING_RULE, dueSpec.kind(), 0L));
         Operation starting = duePending.enqueue(new StartAuthority.Owner(), NOW.minusSeconds(20)).claim(NOW.minusSeconds(15));
         when(journal.find(OP_ID)).thenReturn(Optional.of(starting));

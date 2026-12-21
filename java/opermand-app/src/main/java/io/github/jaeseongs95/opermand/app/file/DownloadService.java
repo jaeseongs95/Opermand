@@ -124,11 +124,11 @@ public class DownloadService {
         } catch (RequestRefusedException e) {
             return new DownloadExecution.NotStored(outcomes.portalFailure(e));
         }
-        if (!(reservation instanceof ArtifactReservation.Reserved reserved)) {
+        if (!(reservation instanceof ArtifactReservation.Reserved(ArtifactId id))) {
             return new DownloadExecution.NotStored(outcomes.reservationRefused(ArtifactRefusal.of(reservation)));
         }
 
-        ArtifactSink sink = new ArtifactSink(reserved.id(), payloads, registry, digester, writeTx);
+        ArtifactSink sink = new ArtifactSink(id, payloads, registry, digester, writeTx);
         DownloadResult result;
         try {
             result = transfer.download(new DownloadRequest(remote, input.remotePath(), access, pathPolicy, limits), sink, control);
@@ -136,29 +136,30 @@ public class DownloadService {
             // The artifact is given back and the exception goes on to DownloadOperationRunner, which settles it: a DispatchRefusedException of the dispatch guard, or a
             // RequestRefusedException of a step of the adapter before it touches the target (the Windows command wrapper in the link probe), as refused before dispatch; any other
             // exception as a local failure of the portal.
-            discard(reserved.id());
+            discard(id);
             throw e;
         }
         if (result instanceof DownloadResult.Fetched fetched) {
-            return stored(reserved.id(), sink, fetched, job.operationId());
+            return stored(id, sink, fetched, job.operationId());
         }
-        discard(reserved.id());
+        discard(id);
         if (sink.refusal().isPresent()) {
             // The target announced a size that the budget or the disk cannot take: the same answer as a refused reservation, now that the size is known.
             return new DownloadExecution.NotStored(outcomes.reservationRefused(ArtifactRefusal.of(sink.refusal().orElseThrow())));
         }
-        if (result instanceof DownloadResult.Failed failed && failed.cause() == TransferFailureCause.LOCAL_IO_FAILED && sink.status() instanceof SinkResult.Failed sinkFailed) {
+        if (result instanceof DownloadResult.Failed(TransferFailureCause cause) && cause == TransferFailureCause.LOCAL_IO_FAILED
+            && sink.status() instanceof SinkResult.Failed(Throwable sinkCause)) {
             // The adapter stopped because the sink failed; the use case, which owns the sink, knows the cause.
-            return new DownloadExecution.NotStored(outcomes.localFailure(sinkFailed.cause()));
+            return new DownloadExecution.NotStored(outcomes.localFailure(sinkCause));
         }
         return new DownloadExecution.NotStored(outcomes.download(result, limits.deadline()));
     }
 
     /** The adapter says the file was read to the end; the use case checks what it stored before the artifact is delivered. */
     private DownloadExecution stored(ArtifactId id, ArtifactSink sink, DownloadResult.Fetched fetched, OperationId operationId) {
-        if (sink.status() instanceof SinkResult.Failed failed) {
+        if (sink.status() instanceof SinkResult.Failed(Throwable cause)) {
             discard(id);
-            return new DownloadExecution.NotStored(outcomes.localFailure(failed.cause()));
+            return new DownloadExecution.NotStored(outcomes.localFailure(cause));
         }
         Digest actual = sink.digest();
         if (sink.writtenBytes() != fetched.size() || !actual.equals(fetched.sha256())) {

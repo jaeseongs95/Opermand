@@ -32,8 +32,8 @@ public class StagedActionSettlement implements TerminalOperationListener {
     }
 
     private static CompletionEvidence evidenceOf(Operation operation) {
-        if (operation.settlement() instanceof Settlement.Settled settled && settled.result() instanceof RecordedResult.Executed executed) {
-            return executed.outcome().evidence();
+        if (operation.settlement() instanceof Settlement.Settled(RecordedResult.Executed(var outcome), _, _, _)) {
+            return outcome.evidence();
         }
         return new CompletionEvidence.NoEvidence();
     }

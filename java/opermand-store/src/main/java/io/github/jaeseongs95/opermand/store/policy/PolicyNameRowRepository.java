@@ -21,5 +21,5 @@ interface PolicyNameRowRepository extends CrudRepository<PolicyNameRow, String> 
     /** Deletes every name. */
     @Modifying
     @Query("DELETE FROM command_policy_name")
-    int deleteAllNames();
+    void deleteAllNames();
 }

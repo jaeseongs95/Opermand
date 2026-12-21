@@ -51,16 +51,16 @@ class TargetRevisionTest {
             base.windows(), base.queueCapacity(), base.maxConcurrency(), base.desktop()), reader, writer));
         changed.add(revision(new Target(base.id(), base.displayName(), base.readProfile(), base.writeProfile(), new ProfileAlias("rev2"), base.enabled(), base.os(),
             base.windows(), base.queueCapacity(), base.maxConcurrency(), base.desktop()), reader, writer));
-        changed.add(revision(TargetFixtures.withEnabled(base, Toggle.OFF), reader, writer));
+        changed.add(revision(TargetFixtures.disabled(base), reader, writer));
         changed.add(revision(TargetFixtures.withCapacities(base, 5, 2), reader, writer));
         changed.add(revision(new Target(base.id(), base.displayName(), base.readProfile(), base.writeProfile(), base.credentialRevision(), base.enabled(), base.os(),
             base.windows(), base.queueCapacity(), base.maxConcurrency(), new DesktopSettings.AttachedRfb(Toggle.ON, 5900, DesktopGeometry.standard())), reader, writer));
         changed.add(revision(new Target(base.id(), base.displayName(), base.readProfile(), base.writeProfile(), base.credentialRevision(), base.enabled(), base.os(),
             base.windows(), base.queueCapacity(), base.maxConcurrency(), new DesktopSettings.AttachedRfb(Toggle.ON, 5901, DesktopGeometry.standard())), reader, writer));
-        changed.add(revision(base, profileWith("other.example.test", 22, "deploy", "key-ref-1", AccessMode.READ_ONLY), writer));
-        changed.add(revision(base, profileWith("host.example.test", 2222, "deploy", "key-ref-1", AccessMode.READ_ONLY), writer));
-        changed.add(revision(base, profileWith("host.example.test", 22, "root", "key-ref-1", AccessMode.READ_ONLY), writer));
-        changed.add(revision(base, profileWith("host.example.test", 22, "deploy", "key-ref-2", AccessMode.READ_ONLY), writer));
+        changed.add(revision(base, readOnlyProfile("other.example.test", 22, "deploy", "key-ref-1"), writer));
+        changed.add(revision(base, readOnlyProfile("host.example.test", 2222, "deploy", "key-ref-1"), writer));
+        changed.add(revision(base, readOnlyProfile("host.example.test", 22, "root", "key-ref-1"), writer));
+        changed.add(revision(base, readOnlyProfile("host.example.test", 22, "deploy", "key-ref-2"), writer));
         changed.add(revision(base, reader, new ConnectionProfile("host.example.test", 22, "deploy", Setting.given("ssh-ed25519 OTHER"), Setting.unset(), AuthMethod.KEY,
             Setting.given("key-ref-1"), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY)));
         changed.add(TargetRevision.of(base, reader, behindJump("jump"), List.of(jumpHost("jump.example.test")), digester));
@@ -163,8 +163,8 @@ class TargetRevisionTest {
             AccessMode.READ_WRITE, TtyMode.NO_TTY);
     }
 
-    private static ConnectionProfile profileWith(String host, int port, String user, String keyRef, AccessMode access) {
-        return new ConnectionProfile(host, port, user, Setting.given("ssh-ed25519 AAAAC3Nza"), Setting.unset(), AuthMethod.KEY, Setting.given(keyRef), Setting.unset(), access,
+    private static ConnectionProfile readOnlyProfile(String host, int port, String user, String keyRef) {
+        return new ConnectionProfile(host, port, user, Setting.given("ssh-ed25519 AAAAC3Nza"), Setting.unset(), AuthMethod.KEY, Setting.given(keyRef), Setting.unset(), AccessMode.READ_ONLY,
             TtyMode.NO_TTY);
     }
 }

@@ -33,9 +33,9 @@ public class OutputMapper {
     public CommandOutputRow newRow(OutputId id, OutputBinding binding, Instant expiresAt, long chargeBytes) {
         String targetId = null;
         String targetRevision = null;
-        if (binding.target() instanceof OutputTarget.Bound bound) {
-            targetId = bound.targetId().value();
-            targetRevision = bound.targetRevision().hex();
+        if (binding.target() instanceof OutputTarget.Bound(TargetId boundTargetId, TargetRevision boundTargetRevision)) {
+            targetId = boundTargetId.value();
+            targetRevision = boundTargetRevision.hex();
         }
         return new CommandOutputRow(id.value(), binding.executionId().value(), targetId, targetRevision, OutputState.PENDING, expiresAt, null, chargeBytes, StreamState.NONE,
             null, null, null, null, null, null, 1L);
@@ -44,7 +44,7 @@ public class OutputMapper {
     /** The row with the stream columns of {@code stream}. */
     public CommandOutputRow withStream(CommandOutputRow row, StreamInfo stream) {
         return switch (stream) {
-            case StreamInfo.NoStream none -> row.withStream(StreamState.NONE, null, null, null, null, null, null);
+            case StreamInfo.NoStream _ -> row.withStream(StreamState.NONE, null, null, null, null, null, null);
             case StreamInfo.OpenStream open -> row.withStream(StreamState.OPEN, open.bytes(), null, null, null, null, null);
             case StreamInfo.CompleteStream complete -> row.withStream(StreamState.COMPLETE, complete.bytes(), complete.size(), complete.sha256().hex(),
                 complete.stdoutCursor(), complete.stderrCursor(), complete.truncation());
@@ -102,7 +102,7 @@ public class OutputMapper {
             case NONE -> new StreamInfo.NoStream();
             case OPEN -> new StreamInfo.OpenStream(required(row, row.streamBytes(), "stream_bytes"));
             case COMPLETE -> new StreamInfo.CompleteStream(required(row, row.streamBytes(), "stream_bytes"), required(row, row.streamSize(), "stream_size"),
-                new Digest(requiredText(row, row.streamSha256(), "stream_sha256")), required(row, row.stdoutCursor(), "stdout_cursor"),
+                new Digest(requiredStreamSha256(row)), required(row, row.stdoutCursor(), "stdout_cursor"),
                 required(row, row.stderrCursor(), "stderr_cursor"), requiredTruncation(row));
         };
     }
@@ -122,9 +122,10 @@ public class OutputMapper {
         return value;
     }
 
-    private String requiredText(CommandOutputRow row, String value, String column) {
+    private String requiredStreamSha256(CommandOutputRow row) {
+        String value = row.streamSha256();
         if (value == null) {
-            throw new IllegalStateException("Output " + row.id() + " has no " + column + " although its stream is " + row.streamState());
+            throw new IllegalStateException("Output " + row.id() + " has no stream_sha256 although its stream is " + row.streamState());
         }
         return value;
     }

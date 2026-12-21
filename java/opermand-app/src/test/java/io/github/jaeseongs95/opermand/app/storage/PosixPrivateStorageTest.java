@@ -42,6 +42,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -118,7 +119,7 @@ class PosixPrivateStorageTest {
 
     @Test
     @DisplayName("createFolder rolls back all created directories in reverse order when a nested directory has wide permissions")
-    void createFolderRollsBackCreatedDirectoriesOnWidePermissions(@TempDir Path root) throws IOException {
+    void createFolderRollsBackCreatedDirectoriesOnWidePermissions(@TempDir Path root) {
         SimulatedPosixFs fs = new SimulatedPosixFs();
         Path nested = root.resolve("parent").resolve("child");
         PosixPrivateStorage storage = new PosixPrivateStorage(path -> {
@@ -138,7 +139,7 @@ class PosixPrivateStorageTest {
 
     @Test
     @DisplayName("createFolder reports cleanup failures and attaches suppressed exceptions when rollback cannot delete wide directory")
-    void createFolderReportsCleanupFailuresOnRollback(@TempDir Path root) throws IOException {
+    void createFolderReportsCleanupFailuresOnRollback(@TempDir Path root) {
         SimulatedPosixFs fs = new SimulatedPosixFs();
         Path target = root.resolve("unremovable");
         fs.failDeletePaths.add(target.toAbsolutePath());
@@ -168,7 +169,10 @@ class PosixPrivateStorageTest {
             return FILE_OWNER_ONLY;
         });
 
-        assertThatThrownBy(() -> storage.open(fs.wrap(existing), Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE)))
+        assertThatThrownBy(() -> {
+            try (FileChannel _ = storage.open(fs.wrap(existing), Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE))) {
+            }
+        })
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("CREATE_NEW");
 
@@ -186,7 +190,7 @@ class PosixPrivateStorageTest {
         PosixPrivateStorage storage = new PosixPrivateStorage(path -> FILE_OWNER_ONLY);
 
         try (FileChannel channel = storage.open(fs.wrap(file), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            channel.write(ByteBuffer.wrap(new byte[] {1, 2, 3}));
+            assertThat(channel.write(ByteBuffer.wrap(new byte[] {1, 2, 3}))).isEqualTo(3);
         }
 
         assertThat(Files.readAllBytes(file)).containsExactly(1, 2, 3);
@@ -195,13 +199,16 @@ class PosixPrivateStorageTest {
 
     @Test
     @DisplayName("open with CREATE_NEW closes channel and removes file when permission check fails, recording close failure as suppressed")
-    void openCreateNewCleansUpAndRecordsSuppressedCloseFailure(@TempDir Path root) throws IOException {
+    void openCreateNewCleansUpAndRecordsSuppressedCloseFailure(@TempDir Path root) {
         SimulatedPosixFs fs = new SimulatedPosixFs();
         Path wideFile = root.resolve("wide.bin");
         PosixPrivateStorage storage = new PosixPrivateStorage(path -> Set.of(
             PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OTHERS_READ));
 
-        assertThatThrownBy(() -> storage.open(fs.wrap(wideFile), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)))
+        assertThatThrownBy(() -> {
+            try (FileChannel _ = storage.open(fs.wrap(wideFile), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            }
+        })
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("file store ignored the mode");
 
@@ -213,7 +220,10 @@ class PosixPrivateStorageTest {
             throw new SecurityException("denied");
         });
 
-        assertThatThrownBy(() -> runtimeFailureStorage.open(fs.wrap(closeFailsFile), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)))
+        assertThatThrownBy(() -> {
+            try (FileChannel _ = runtimeFailureStorage.open(fs.wrap(closeFailsFile), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+            }
+        })
             .isInstanceOf(UnsafeStorageException.class)
             .satisfies(ex -> {
                 assertThat(ex.getCause()).isInstanceOf(SecurityException.class);
@@ -269,7 +279,7 @@ class PosixPrivateStorageTest {
         }
 
         @Override
-        public Path getPath(URI uri) {
+        public @NonNull Path getPath(@NonNull URI uri) {
             throw new UnsupportedOperationException();
         }
 
@@ -455,7 +465,7 @@ class PosixPrivateStorageTest {
         }
 
         @Override
-        public Path getPath(String first, String... more) {
+        public @NonNull Path getPath(@NonNull String first, String @NonNull ... more) {
             return new SimulatedPath(this, Path.of(first, more));
         }
 
@@ -475,21 +485,13 @@ class PosixPrivateStorageTest {
         }
     }
 
-    private static final class SimulatedPath implements Path {
-        private final SimulatedFileSystem fs;
-        private final Path delegate;
-
-        SimulatedPath(SimulatedFileSystem fs, Path delegate) {
-            this.fs = fs;
-            this.delegate = delegate;
-        }
-
+    private record SimulatedPath(SimulatedFileSystem fs, Path delegate) implements Path {
         private Path wrapOrNull(Path p) {
             return p == null ? null : new SimulatedPath(fs, p);
         }
 
         @Override
-        public FileSystem getFileSystem() {
+        public @NonNull FileSystem getFileSystem() {
             return fs;
         }
 
@@ -519,67 +521,67 @@ class PosixPrivateStorageTest {
         }
 
         @Override
-        public Path getName(int index) {
+        public @NonNull Path getName(int index) {
             return new SimulatedPath(fs, delegate.getName(index));
         }
 
         @Override
-        public Path subpath(int beginIndex, int endIndex) {
+        public @NonNull Path subpath(int beginIndex, int endIndex) {
             return new SimulatedPath(fs, delegate.subpath(beginIndex, endIndex));
         }
 
         @Override
-        public boolean startsWith(Path other) {
+        public boolean startsWith(@NonNull Path other) {
             return delegate.startsWith(SimulatedPosixFs.unwrap(other));
         }
 
         @Override
-        public boolean endsWith(Path other) {
+        public boolean endsWith(@NonNull Path other) {
             return delegate.endsWith(SimulatedPosixFs.unwrap(other));
         }
 
         @Override
-        public Path normalize() {
+        public @NonNull Path normalize() {
             return new SimulatedPath(fs, delegate.normalize());
         }
 
         @Override
-        public Path resolve(Path other) {
+        public @NonNull Path resolve(@NonNull Path other) {
             return new SimulatedPath(fs, delegate.resolve(SimulatedPosixFs.unwrap(other)));
         }
 
         @Override
-        public Path relativize(Path other) {
+        public @NonNull Path relativize(@NonNull Path other) {
             return new SimulatedPath(fs, delegate.relativize(SimulatedPosixFs.unwrap(other)));
         }
 
         @Override
-        public URI toUri() {
+        public @NonNull URI toUri() {
             return delegate.toUri();
         }
 
         @Override
-        public Path toAbsolutePath() {
+        public @NonNull Path toAbsolutePath() {
             return new SimulatedPath(fs, delegate.toAbsolutePath());
         }
 
         @Override
-        public Path toRealPath(LinkOption... options) throws IOException {
+        public @NonNull Path toRealPath(LinkOption @NonNull ... options) throws IOException {
             return new SimulatedPath(fs, delegate.toRealPath(options));
         }
 
         @Override
-        public WatchKey register(WatchService watcher, WatchEvent.Kind<?>[] events, WatchEvent.Modifier... modifiers) {
+        public @NonNull WatchKey register(@NonNull WatchService watcher, WatchEvent.@NonNull Kind<?> @NonNull [] events, WatchEvent.@NonNull Modifier @NonNull ... modifiers) {
             throw new UnsupportedOperationException();
         }
 
         @Override
-        public int compareTo(Path other) {
+        public int compareTo(@NonNull Path other) {
             return delegate.compareTo(SimulatedPosixFs.unwrap(other));
         }
 
         @Override
-        public Iterator<Path> iterator() {
+        public @NonNull Iterator<Path> iterator() {
             Iterator<Path> it = delegate.iterator();
             return new Iterator<>() {
                 @Override
@@ -595,7 +597,7 @@ class PosixPrivateStorageTest {
         }
 
         @Override
-        public String toString() {
+        public @NonNull String toString() {
             return delegate.toString();
         }
     }

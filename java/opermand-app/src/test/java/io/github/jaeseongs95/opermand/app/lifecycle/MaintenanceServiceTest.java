@@ -112,9 +112,9 @@ class MaintenanceServiceTest {
         }
     }
 
-    private static StateCounts countsOf(OperationState state, int count) {
+    private static StateCounts countsOf(OperationState state) {
         Map<OperationState, Integer> map = new EnumMap<>(OperationState.class);
-        map.put(state, count);
+        map.put(state, 1);
         return new StateCounts(map);
     }
 
@@ -166,7 +166,7 @@ class MaintenanceServiceTest {
                 e -> assertThat(e.code()).isEqualTo(RequestErrorCode.REQUEST_REFUSED));
 
         // Active operations prevent preservation capture
-        queue.setCounts(countsOf(OperationState.RUNNING, 1));
+        queue.setCounts(countsOf(OperationState.RUNNING));
         assertThatThrownBy(() -> service.capturePreservation("alice")).isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(OperationErrorCode.OPERATION_PRESERVATION_NOT_IDLE));
 
@@ -175,7 +175,7 @@ class MaintenanceServiceTest {
         assertThat(service.capturePreservation("alice").captured()).isTrue();
         assertThat(service.comparePreservation("alice", MaintenanceService.BASELINE_PRESERVATION_CONTRACT).matched()).isTrue();
 
-        queue.setCounts(countsOf(OperationState.PENDING, 1));
+        queue.setCounts(countsOf(OperationState.PENDING));
         assertThat(service.comparePreservation("alice", MaintenanceService.BASELINE_PRESERVATION_CONTRACT).matched()).isFalse();
         assertThatThrownBy(() -> service.release("alice", false, MaintenanceService.BASELINE_PRESERVATION_CONTRACT))
             .isInstanceOfSatisfying(RequestRefusedException.class,
@@ -192,7 +192,7 @@ class MaintenanceServiceTest {
         assertThat(service.status("alice").status()).isEqualTo("idle");
 
         // Null queueView fallback + plain release without compareRequired
-        MaintenanceService nullQueueService = new MaintenanceService(store, (OperationQueueView) null, CLOCK);
+        MaintenanceService nullQueueService = new MaintenanceService(store, null, CLOCK);
         nullQueueService.reserve("carol");
         assertThat(nullQueueService.capturePreservation("carol").captured()).isTrue();
         // Simulated restart with a new MaintenanceService instance retains persisted owner & baseline

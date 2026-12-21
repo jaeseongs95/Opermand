@@ -5,13 +5,23 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Delayed;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.core.task.TaskRejectedException;
+import org.springframework.scheduling.TaskScheduler;
+import org.springframework.scheduling.Trigger;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
@@ -117,51 +127,76 @@ class ChangeWaitersTest {
     @Test
     @DisplayName("rolls back observer slot and cancels late timer if scheduler rejects or operation completes before schedule returns")
     void rollsBackOnSchedulerRejectAndCancelsOnEarlyCompletion() {
-        org.springframework.scheduling.TaskScheduler rejectingScheduler = new org.springframework.scheduling.TaskScheduler() {
-            @Override public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, org.springframework.scheduling.Trigger trigger) {
-                throw new org.springframework.core.task.TaskRejectedException("full");
+        TaskScheduler rejectingScheduler = new TaskScheduler() {
+            @Override public ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Trigger trigger) {
+                throw new TaskRejectedException("full");
             }
-            @Override public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, java.time.Instant startTime) {
-                throw new org.springframework.core.task.TaskRejectedException("full");
+            @Override public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
+                throw new TaskRejectedException("full");
             }
-            @Override public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable task, java.time.Instant startTime, Duration period) { throw new UnsupportedOperationException(); }
-            @Override public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Duration period) { throw new UnsupportedOperationException(); }
-            @Override public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, java.time.Instant startTime, Duration delay) { throw new UnsupportedOperationException(); }
-            @Override public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Duration delay) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration period) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable task, @NonNull Duration period) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration delay) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Duration delay) { throw new UnsupportedOperationException(); }
         };
         ConcurrencyLimits limits = new ConcurrencyLimits(new Capacity(2), new Capacity(1), Map.of(), new Capacity(32), new Capacity(32), Map.of(),
             new ConcurrencyLimits.UnknownBudget.FollowsGlobal(), new Capacity(2));
         ChangeWaiters rejectingWaiters = new ChangeWaiters(rejectingScheduler, limits, Clock.systemUTC());
         assertThatThrownBy(() -> rejectingWaiters.await(ID, 1, Duration.ofSeconds(10), new CancelSource()))
-            .isInstanceOf(org.springframework.core.task.TaskRejectedException.class);
+            .isInstanceOf(TaskRejectedException.class);
         assertThat(rejectingWaiters.waiting()).isZero();
 
-        java.util.concurrent.atomic.AtomicBoolean cancelled = new java.util.concurrent.atomic.AtomicBoolean();
-        java.util.concurrent.atomic.AtomicReference<ChangeWaiters> ref = new java.util.concurrent.atomic.AtomicReference<>();
-        org.springframework.scheduling.TaskScheduler completingScheduler = new org.springframework.scheduling.TaskScheduler() {
-            @Override public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, org.springframework.scheduling.Trigger trigger) { throw new UnsupportedOperationException(); }
-            @Override public java.util.concurrent.ScheduledFuture<?> schedule(Runnable task, java.time.Instant startTime) {
-                ref.get().changed(new OperationChanged(ID, OperationState.RUNNING, 2));
-                return new java.util.concurrent.ScheduledFuture<>() {
-                    @Override public long getDelay(java.util.concurrent.TimeUnit unit) { return 0; }
-                    @Override public int compareTo(java.util.concurrent.Delayed o) { return 0; }
-                    @Override public boolean cancel(boolean mayInterruptIfRunning) { cancelled.set(true); return true; }
-                    @Override public boolean isCancelled() { return cancelled.get(); }
-                    @Override public boolean isDone() { return cancelled.get(); }
-                    @Override public Object get() { return null; }
-                    @Override public Object get(long timeout, java.util.concurrent.TimeUnit unit) { return null; }
-                };
-            }
-            @Override public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable task, java.time.Instant startTime, Duration period) { throw new UnsupportedOperationException(); }
-            @Override public java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(Runnable task, Duration period) { throw new UnsupportedOperationException(); }
-            @Override public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, java.time.Instant startTime, Duration delay) { throw new UnsupportedOperationException(); }
-            @Override public java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(Runnable task, Duration delay) { throw new UnsupportedOperationException(); }
-        };
-        ChangeWaiters earlyWaiters = new ChangeWaiters(completingScheduler, limits, Clock.systemUTC());
-        ref.set(earlyWaiters);
+        AtomicBoolean cancelled = new AtomicBoolean();
+        ChangeWaiters earlyWaiters = earlyWaiters(cancelled, limits);
         CompletableFuture<WaitResult> done = earlyWaiters.await(ID, 1, Duration.ofSeconds(10), new CancelSource());
         assertThat(done).isCompletedWithValue(new WaitResult.Changed(2));
         assertThat(cancelled.get()).isTrue();
         assertThat(earlyWaiters.waiting()).isZero();
+    }
+
+    private static ChangeWaiters earlyWaiters(AtomicBoolean cancelled, ConcurrencyLimits limits) {
+        AtomicReference<ChangeWaiters> ref = new AtomicReference<>();
+        TaskScheduler completingScheduler = new TaskScheduler() {
+            @Override public ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Trigger trigger) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> schedule(@NonNull Runnable task, @NonNull Instant startTime) {
+                ref.get().changed(new OperationChanged(ID, OperationState.RUNNING, 2));
+                return new ScheduledFuture<>() {
+                    @Override public long getDelay(@NonNull TimeUnit unit) { return 0; }
+                    @Override public int compareTo(@NonNull Delayed o) { return 0; }
+                    @Override public boolean cancel(boolean mayInterruptIfRunning) { cancelled.set(true); return true; }
+                    @Override public boolean isCancelled() { return cancelled.get(); }
+                    @Override public boolean isDone() { return cancelled.get(); }
+                    @Override public Object get() { return null; }
+                    @Override public Object get(long timeout, @NonNull TimeUnit unit) { return null; }
+                };
+            }
+            @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration period) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleAtFixedRate(@NonNull Runnable task, @NonNull Duration period) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Instant startTime, @NonNull Duration delay) { throw new UnsupportedOperationException(); }
+            @Override public @NonNull ScheduledFuture<?> scheduleWithFixedDelay(@NonNull Runnable task, @NonNull Duration delay) { throw new UnsupportedOperationException(); }
+        };
+        ChangeWaiters earlyWaiters = new ChangeWaiters(completingScheduler, limits, Clock.systemUTC());
+        ref.set(earlyWaiters);
+        return earlyWaiters;
+    }
+
+    @Test
+    @DisplayName("reusing a CancelSource across 5,000 completed waits retains zero listeners and zero CompletableFuture dependents")
+    void reusedCancelSourceRetainsNoNodesAfterManyWaits() throws Exception {
+        ChangeWaiters waiters = waiters(4);
+        CancelSource sharedCancel = new CancelSource();
+        for (int i = 0; i < 5_000; i++) {
+            CompletableFuture<WaitResult> waiting = waiters.await(ID, i, Duration.ofSeconds(30), sharedCancel);
+            waiters.changed(new OperationChanged(ID, OperationState.RUNNING, i + 1L));
+            assertThat(waiting.join()).isEqualTo(new WaitResult.Changed(i + 1L));
+        }
+        assertThat(waiters.waiting()).isZero();
+        java.lang.reflect.Field listenersField = CancelSource.class.getDeclaredField("listeners");
+        listenersField.setAccessible(true);
+        assertThat((java.util.Collection<?>) listenersField.get(sharedCancel)).isEmpty();
+        java.lang.reflect.Field requestedField = CancelSource.class.getDeclaredField("requested");
+        requestedField.setAccessible(true);
+        CompletableFuture<?> requested = (CompletableFuture<?>) requestedField.get(sharedCancel);
+        assertThat(requested.getNumberOfDependents()).isZero();
     }
 }

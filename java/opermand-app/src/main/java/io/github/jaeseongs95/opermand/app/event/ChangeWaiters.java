@@ -89,19 +89,19 @@ public class ChangeWaiters {
             }
             waiting++;
         }
-        // Clear the waiter/result reference once settled so a reused CancelToken cannot retain completed waits.
-        AtomicReference<Runnable> onCancel = new AtomicReference<>(
-            () -> result.completeExceptionally(new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED))
-        );
-        result.whenComplete((ignoredValue, ignoredFailure) -> {
-            onCancel.set(null);
+        // Register a removable cancel subscription so a reused CancelToken retains zero nodes once settled.
+        AtomicReference<CancelToken.Registration> registrationRef = new AtomicReference<>();
+        result.whenComplete((_, _) -> {
+            CancelToken.Registration reg = registrationRef.getAndSet(null);
+            if (reg != null) {
+                reg.close();
+            }
             forget(waiter);
         });
         ScheduledFuture<?> scheduled;
         try {
             scheduled = scheduler.schedule(() -> result.complete(new WaitResult.TimedOut()), clock.instant().plus(timeout));
         } catch (RuntimeException ex) {
-            onCancel.set(null);
             forget(waiter);
             throw ex;
         }
@@ -113,12 +113,16 @@ public class ChangeWaiters {
         if (cancelNow) {
             scheduled.cancel(false);
         }
-        cancel.whenRequested().thenRun(() -> {
-            Runnable action = onCancel.getAndSet(null);
-            if (action != null) {
-                action.run();
+        CancelToken.Registration registration = cancel.onCancel(
+            () -> result.completeExceptionally(new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED))
+        );
+        registrationRef.set(registration);
+        if (result.isDone()) {
+            CancelToken.Registration reg = registrationRef.getAndSet(null);
+            if (reg != null) {
+                reg.close();
             }
-        });
+        }
         return result;
     }
 

@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.jspecify.annotations.NonNull;
 import org.springframework.core.io.Resource;
 import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 
@@ -37,8 +38,9 @@ record MigrationScript(long version, String file, byte[] bytes, String digest) {
 
     @Override
     public boolean equals(Object other) {
-        return other instanceof MigrationScript that && version == that.version && java.util.Objects.equals(file, that.file)
-            && java.util.Arrays.equals(bytes, that.bytes) && java.util.Objects.equals(digest, that.digest);
+        return other instanceof MigrationScript(long otherVersion, String otherFile, byte[] otherBytes, String otherDigest)
+            && version == otherVersion && java.util.Objects.equals(file, otherFile)
+            && java.util.Arrays.equals(bytes, otherBytes) && java.util.Objects.equals(digest, otherDigest);
     }
 
     @Override
@@ -47,7 +49,7 @@ record MigrationScript(long version, String file, byte[] bytes, String digest) {
     }
 
     @Override
-    public String toString() {
+    public @NonNull String toString() {
         return "MigrationScript[version=" + version + ", file=" + file + ", bytes=" + bytes.length + ", digest=" + digest + "]";
     }
 

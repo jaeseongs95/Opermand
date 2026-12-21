@@ -38,8 +38,8 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 /**
- * The bytecode rules. Each rule names the section of "Java·Spring 개발원칙" it enforces (Principles X.Y) and the case id
- * A rule that finds nothing proves nothing, so RuleFixturesTest runs every rule over classes that break it on purpose.
+ * The bytecode rules. Each rule names the section of "Java·Spring 개발원칙" it enforces (Principles X.Y) and the case id.
+ * Each rule must be able to fail, so RuleFixturesTest runs every rule over classes that break it on purpose.
  */
 final class PortalRules {
 
@@ -52,6 +52,37 @@ final class PortalRules {
     /** Classes that may use JDK FFM ({@code java.lang.foreign..}) or native library bindings (Windows Credential Manager key lookup). */
     static final Set<String> NATIVE_ALLOWED = Set.of(
         "io.github.jaeseongs95.opermand.server.keychain.WindowsCredReadKeychain"
+    );
+
+    /** Non-main test classes allowed to use FFM when exercising {@link #NATIVE_ALLOWED}. */
+    static final Set<String> NON_MAIN_NATIVE_ALLOWED = Set.of(
+        "io.github.jaeseongs95.opermand.server.keychain.KeychainCoverageTest",
+        "io.github.jaeseongs95.opermand.server.keychain.WindowsCredReadKeychainTest"
+    );
+
+    /** Non-main test classes allowed to reference {@code FileSystem.getSeparator()} or {@code File.pathSeparator} in test doubles/assertions. */
+    static final Set<String> NON_MAIN_OS_ALLOWED = Set.of(
+        "io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorageTest",
+        "io.github.jaeseongs95.opermand.client.watch.CompletionWakerTest"
+    );
+
+    /** Non-main test and fixture classes allowed to launch helper OS processes (e.g., symlink/junction setup, CLI/Playwright/PowerShell verification). */
+    static final Set<String> NON_MAIN_PROCESS_ALLOWED = Set.of(
+        "io.github.jaeseongs95.opermand.ssh.profile.TestFiles",
+        "io.github.jaeseongs95.opermand.ssh.profile.TomlProfileLoaderTest",
+        "io.github.jaeseongs95.opermand.ssh.platform.RemoteScriptsTest",
+        "io.github.jaeseongs95.opermand.ssh.platform.WindowsMetadataPreservingReplacerTest",
+        "io.github.jaeseongs95.opermand.ssh.platform.WindowsReparseProbeTest",
+        "io.github.jaeseongs95.opermand.store.TestStorage",
+        "io.github.jaeseongs95.opermand.client.TestClientFsLinks",
+        "io.github.jaeseongs95.opermand.client.watch.CompletionWakerTest",
+        "io.github.jaeseongs95.opermand.client.autostart.HookLauncherTest",
+        "io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunnerTest",
+        "io.github.jaeseongs95.opermand.migrate.TestMigrateFsLinks",
+        "io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures",
+        "io.github.jaeseongs95.opermand.server.PackagingDeliverablesTest",
+        "io.github.jaeseongs95.opermand.server.lifecycle.JvmShutdownHandlerTest",
+        "io.github.jaeseongs95.opermand.server.ui.AdminUiPlaywrightTest"
     );
 
     /**
@@ -70,6 +101,7 @@ final class PortalRules {
     private static final Set<String> NOW_OWNERS = Set.of("java.time.Instant", "java.time.LocalDate", "java.time.LocalDateTime", "java.time.LocalTime",
         "java.time.ZonedDateTime", "java.time.OffsetDateTime", "java.time.OffsetTime", "java.time.Year", "java.time.YearMonth", "java.time.MonthDay");
     private static final Set<String> FILE_SEPARATOR_FIELDS = Set.of("separator", "separatorChar", "pathSeparator", "pathSeparatorChar");
+    private static final Set<String> OS_PROPERTY_ENUM_FIELDS = Set.of("OS_NAME", "OS_ARCH", "OS_VERSION");
     private static final Set<String> THREAD_FACTORIES = Set.of("ofVirtual", "ofPlatform", "startVirtualThread");
     private static final Set<String> POOL_TYPES = Set.of("java.util.concurrent.ThreadPoolExecutor", "java.util.concurrent.ScheduledThreadPoolExecutor",
         "java.util.concurrent.ForkJoinPool", "java.util.Timer");
@@ -88,7 +120,7 @@ final class PortalRules {
 
     /** A-OUT, Principles 6: logging goes through SLF4J, never the standard streams. */
     static List<ArchRule> out() {
-        return List.of(GeneralCodingRules.NO_CLASSES_SHOULD_ACCESS_STANDARD_STREAMS.as("A-OUT: no class accesses System.out or System.err (Principles 6)"));
+        return List.of(GeneralCodingRules.NO_CLASSES_SHOULD_ACCESS_STANDARD_STREAMS.as(RuleIds.OUT + ": no class accesses System.out or System.err (Principles 6)"));
     }
 
     /** A-STACK, Principles 6: an exception goes to the logger as the last argument. */
@@ -96,7 +128,7 @@ final class PortalRules {
         return List.of(ArchRuleDefinition.noClasses()
             .should().callCodeUnitWhere(call("calls printStackTrace on a Throwable",
                 c -> "printStackTrace".equals(c.getTarget().getName()) && c.getTargetOwner().isAssignableTo(Throwable.class)))
-            .as("A-STACK: no class calls Throwable.printStackTrace (Principles 6)"));
+            .as(RuleIds.STACK + ": no class calls Throwable.printStackTrace (Principles 6)"));
     }
 
     /** A-VALUE, Principles 3.5 and 2.2 category 7: configuration is a @ConfigurationProperties record. Fields, methods and constructor parameters. */
@@ -112,9 +144,9 @@ final class PortalRules {
             }
         };
         return List.of(
-            ArchRuleDefinition.noFields().should().beAnnotatedWith(VALUE).as("A-VALUE: no field is annotated with @Value (Principles 3.5)"),
-            ArchRuleDefinition.noMethods().should().beAnnotatedWith(VALUE).as("A-VALUE: no method is annotated with @Value (Principles 3.5)"),
-            ArchRuleDefinition.codeUnits().should(parameterWithValue).as("A-VALUE: no method or constructor parameter is annotated with @Value (Principles 3.5)"));
+            ArchRuleDefinition.noFields().should().beAnnotatedWith(VALUE).as(RuleIds.VALUE + ": no field is annotated with @Value (Principles 3.5)"),
+            ArchRuleDefinition.noMethods().should().beAnnotatedWith(VALUE).as(RuleIds.VALUE + ": no method is annotated with @Value (Principles 3.5)"),
+            ArchRuleDefinition.codeUnits().should(parameterWithValue).as(RuleIds.VALUE + ": no method or constructor parameter is annotated with @Value (Principles 3.5)"));
     }
 
     /** A-ENV, Principles 3.5: environment and system properties are read by Boot's Binder, not by the code. This also covers {@code System.getProperty("os.name")}. */
@@ -127,7 +159,7 @@ final class PortalRules {
                     || "java.lang.Long".equals(owner) && "getLong".equals(name)
                     || "java.lang.Boolean".equals(owner) && "getBoolean".equals(name);
             }))
-            .as("A-ENV: no class calls System.getenv or System.getProperty (Principles 3.5)"));
+            .as(RuleIds.ENV + ": no class calls System.getenv or System.getProperty (Principles 3.5)"));
     }
 
     /** A-JSON, Principles 2.2 category 2: one Boot JsonMapper bean (JsonMapperBuilderCustomizer for settings); no exception, not even a configuration class. */
@@ -135,7 +167,7 @@ final class PortalRules {
         return List.of(ArchRuleDefinition.noClasses()
             .should().callCodeUnitWhere(call("builds a JSON mapper", c -> JSON_MAPPER_TYPES.contains(c.getTargetOwner().getName())
                 && ("<init>".equals(c.getTarget().getName()) || "builder".equals(c.getTarget().getName()))))
-            .as("A-JSON: no class does new ObjectMapper / new JsonMapper / JsonMapper.builder() (Principles 2.2 category 2)"));
+            .as(RuleIds.JSON + ": no class does new ObjectMapper / new JsonMapper / JsonMapper.builder() (Principles 2.2 category 2)"));
     }
 
     /** A-TIME, Principles 4.5: the injected Clock is the one source of time; no system default zone, no Date, no Calendar. */
@@ -151,29 +183,45 @@ final class PortalRules {
                         || "java.time.Clock".equals(owner) && "systemDefaultZone".equals(name)
                         || "java.util.TimeZone".equals(owner) && "getDefault".equals(name);
                 }))
-                .as("A-TIME: no now() without a Clock, no ZoneId.systemDefault, Clock.systemDefaultZone or TimeZone.getDefault (Principles 4.5)"),
+                .as(RuleIds.TIME + ": no now() without a Clock, no ZoneId.systemDefault, Clock.systemDefaultZone or TimeZone.getDefault (Principles 4.5)"),
             ArchRuleDefinition.noClasses()
                 .should().dependOnClassesThat(JavaClass.Predicates.belongToAnyOf(Date.class, Calendar.class, GregorianCalendar.class))
-                .as("A-TIME: no class uses java.util.Date or Calendar (Principles 4.5)"));
+                .as(RuleIds.TIME + ": no class uses java.util.Date or Calendar (Principles 4.5)"));
     }
 
-    /** A-OS (bytecode half), Principles 1.1 and 1.2: no operating system judgement through File or FileSystem separators. The "os.name" literal is checked in the sources (SourceRules). */
+    /** A-OS (bytecode half), Principles 1.1 and 1.2: no operating system judgment through File/FileSystem separators or OS-sniffing libraries. */
     static List<ArchRule> os() {
+        return os(Set.of());
+    }
+
+    /** A-OS (bytecode half) with an exact class allowlist for non-main test fixtures. */
+    static List<ArchRule> os(Set<String> allowedClasses) {
+        DescribedPredicate<JavaClass> scope = notInOrInner(allowedClasses);
         return List.of(
-            ArchRuleDefinition.noClasses()
+            ArchRuleDefinition.noClasses().that(scope)
                 .should().accessFieldWhere(DescribedPredicate.describe("access a java.io.File separator field",
                     a -> "java.io.File".equals(a.getTarget().getOwner().getName()) && FILE_SEPARATOR_FIELDS.contains(a.getTarget().getName())))
-                .as("A-OS: no class reads File.separator or File.pathSeparator (Principles 1.1, 1.2)"),
-            ArchRuleDefinition.noClasses()
+                .as(RuleIds.OS + ": no class reads File.separator or File.pathSeparator (Principles 1.1, 1.2)"),
+            ArchRuleDefinition.noClasses().that(scope)
                 .should().callCodeUnitWhere(call("reads FileSystem.getSeparator()",
                     c -> "java.nio.file.FileSystem".equals(c.getTargetOwner().getName()) && "getSeparator".equals(c.getTarget().getName())))
-                .as("A-OS: no class calls FileSystem.getSeparator() (Principles 1.1, 1.2)"));
+                .as(RuleIds.OS + ": no class calls FileSystem.getSeparator() (Principles 1.1, 1.2)"),
+            ArchRuleDefinition.noClasses().that(scope)
+                .should().accessFieldWhere(DescribedPredicate.describe("reads StandardSystemProperty OS_*",
+                    a -> "com.google.common.base.StandardSystemProperty".equals(a.getTarget().getOwner().getName())
+                        && OS_PROPERTY_ENUM_FIELDS.contains(a.getTarget().getName())))
+                .as(RuleIds.OS + ": no class reads StandardSystemProperty.OS_* (Principles 1.1)"),
+            ArchRuleDefinition.noClasses().that(scope)
+                .should().callCodeUnitWhere(call("calls OperatingSystem.current() or com.sun.jna.Platform",
+                    c -> "OperatingSystem".equals(c.getTargetOwner().getSimpleName()) && "current".equals(c.getTarget().getName())
+                        || "com.sun.jna.Platform".equals(c.getTargetOwner().getName())))
+                .as(RuleIds.OS + ": no class calls OperatingSystem.current() or com.sun.jna.Platform (Principles 1.1)"));
     }
 
     /** A-THREAD, Principles 2.2 category 8: threads come from the Spring TaskExecutor and the scheduler. */
     static List<ArchRule> thread() {
         return List.of(
-            ArchRuleDefinition.noClasses().should().beAssignableTo(Thread.class).as("A-THREAD: no class is a Thread (Principles 2.2 category 8)"),
+            ArchRuleDefinition.noClasses().should().beAssignableTo(Thread.class).as(RuleIds.THREAD + ": no class is a Thread (Principles 2.2 category 8)"),
             ArchRuleDefinition.noClasses()
                 .should().callCodeUnitWhere(call("creates a thread or a pool", c -> {
                     String owner = c.getTargetOwner().getName(), name = c.getTarget().getName();
@@ -181,38 +229,39 @@ final class PortalRules {
                         || "java.util.concurrent.Executors".equals(owner)
                         || POOL_TYPES.contains(owner) && "<init>".equals(name);
                 }))
-                .as("A-THREAD: no class creates a Thread, uses Executors or builds a pool or Timer (Principles 2.2 category 8)"));
+                .as(RuleIds.THREAD + ": no class creates a Thread, uses Executors or builds a pool or Timer (Principles 2.2 category 8)"));
     }
 
     /** A-PROCESS, Principles 1.4 and 2.2 category 6: starting an OS process is allowed only in the listed classes. */
     static List<ArchRule> process(Set<String> allowedClasses) {
-        return List.of(ArchRuleDefinition.noClasses().that(notIn(allowedClasses))
+        return List.of(ArchRuleDefinition.noClasses().that(notInOrInner(allowedClasses))
             .should().callCodeUnitWhere(call("starts an operating system process", PortalRules::startsProcess))
-            .as("A-PROCESS: only the listed classes use ProcessBuilder or Runtime.exec (Principles 1.4, 2.2 category 6)"));
+            .as(RuleIds.PROCESS + ": only the listed classes use ProcessBuilder or Runtime.exec (Principles 1.4, 2.2 category 6)"));
     }
 
     /** A-NATIVE: JDK FFM ({@code java.lang.foreign..}), JNA, {@code Unsafe}, {@code System/Runtime.load*}, and {@code native} methods are restricted to allowlisted classes. */
     static List<ArchRule> nativeAccess(Set<String> allowedClasses) {
+        DescribedPredicate<JavaClass> scope = notInOrInner(allowedClasses);
         DescribedPredicate<JavaClass> unsafeTypes = DescribedPredicate.describe("sun.misc.Unsafe or jdk.internal.misc.Unsafe",
             c -> "sun.misc.Unsafe".equals(c.getName()) || "jdk.internal.misc.Unsafe".equals(c.getName()));
         return List.of(
-            ArchRuleDefinition.noClasses().that(notIn(allowedClasses))
+            ArchRuleDefinition.noClasses().that(scope)
                 .should().dependOnClassesThat().resideInAnyPackage("java.lang.foreign..", "com.sun.jna..")
-                .as("A-NATIVE: only the listed classes use java.lang.foreign or com.sun.jna"),
-            ArchRuleDefinition.noClasses().that(notIn(allowedClasses))
+                .as(RuleIds.NATIVE + ": only the listed classes use java.lang.foreign or com.sun.jna"),
+            ArchRuleDefinition.noClasses().that(scope)
                 .should().dependOnClassesThat(unsafeTypes)
-                .as("A-NATIVE: only the listed classes use sun.misc.Unsafe or jdk.internal.misc.Unsafe"),
-            ArchRuleDefinition.noClasses().that(notIn(allowedClasses))
+                .as(RuleIds.NATIVE + ": only the listed classes use sun.misc.Unsafe or jdk.internal.misc.Unsafe"),
+            ArchRuleDefinition.noClasses().that(scope)
                 .should().callCodeUnitWhere(call("loads a native library", c -> {
                     String owner = c.getTargetOwner().getName();
                     String name = c.getTarget().getName();
                     return ("java.lang.System".equals(owner) || "java.lang.Runtime".equals(owner))
                         && ("load".equals(name) || "loadLibrary".equals(name));
                 }))
-                .as("A-NATIVE: only the listed classes call System.load/loadLibrary or Runtime.load/loadLibrary"),
-            ArchRuleDefinition.noMethods().that().areDeclaredInClassesThat(notIn(allowedClasses))
+                .as(RuleIds.NATIVE + ": only the listed classes call System.load/loadLibrary or Runtime.load/loadLibrary"),
+            ArchRuleDefinition.noMethods().that().areDeclaredInClassesThat(scope)
                 .should().haveModifier(JavaModifier.NATIVE)
-                .as("A-NATIVE: only the listed classes declare native methods")
+                .as(RuleIds.NATIVE + ": only the listed classes declare native methods")
         );
     }
 
@@ -228,7 +277,7 @@ final class PortalRules {
     static List<ArchRule> mina(ModuleTable table) {
         return List.of(ArchRuleDefinition.noClasses().that().resideOutsideOfPackage(table.packageOf("ssh") + "..")
             .should().dependOnClassesThat().resideInAnyPackage("org.apache.sshd..")
-            .as("A-MINA: only opermand-ssh uses org.apache.sshd (stage 3 design 2.1; Principles 3.2)"));
+            .as(RuleIds.MINA + ": only opermand-ssh uses org.apache.sshd (stage 3 design 2.1; Principles 3.2)"));
     }
 
     /**
@@ -239,7 +288,7 @@ final class PortalRules {
         return List.of(ArchRuleDefinition.noClasses()
             .that().resideOutsideOfPackage(table.packageOf("desktop") + ".rfb..")
             .should().dependOnClassesThat().resideInAnyPackage("com.shinyhut.vernacular..")
-            .as("A-RFB-ISOLATION: only opermand-desktop.rfb uses com.shinyhut.vernacular"));
+            .as(RuleIds.RFB_ISOLATION + ": only opermand-desktop.rfb uses com.shinyhut.vernacular"));
     }
 
     /**
@@ -252,23 +301,23 @@ final class PortalRules {
             .that(notIn(Set.of(allowed)))
             .should().implement("org.springframework.beans.factory.SmartInitializingSingleton")
             .allowEmptyShould(true)
-            .as("A-STARTUP-SEQUENCE: only StartupSequence implements SmartInitializingSingleton"));
+            .as(RuleIds.STARTUP_SEQUENCE + ": only StartupSequence implements SmartInitializingSingleton"));
     }
 
     /**
-     * A-NO-LOCAL-PROCESS (S3-AB-03): a remote command is an SSH channel, never a local process. A-PROCESS has an allow list; this rule keeps every class of opermand-ssh
+     * A-NO-LOCAL-PROCESS (S3-AB-03): a remote command is an SSH channel, never a local process. A-PROCESS has an allowlist; this rule keeps every class of opermand-ssh
      * off that list for good, whatever the list holds (currently only {@code LinuxSecretToolKeychain} for Linux Secret Service access and {@code ProcessCommandRunner} for client autostart).
      */
     static List<ArchRule> noLocalProcess(ModuleTable table) {
         return List.of(ArchRuleDefinition.noClasses().that().resideInAPackage(table.packageOf("ssh") + "..")
             .should().callCodeUnitWhere(call("starts an operating system process", PortalRules::startsProcess))
-            .as("A-NO-LOCAL-PROCESS: no class of opermand-ssh uses ProcessBuilder or Runtime.exec (stage 3 design 2.1)"));
+            .as(RuleIds.NO_LOCAL_PROCESS + ": no class of opermand-ssh uses ProcessBuilder or Runtime.exec (stage 3 design 2.1)"));
     }
 
     /**
      * A-NO-RETRY-EXEC (S3-AB-04): an exec or upload request is never sent again by the framework. The {@code ssh.exec} package and every implementation of
      * {@code app.remote.RemoteExecutor} stay free of {@code @Retryable}, {@code RetryTemplate}, {@code @ConcurrencyLimit} and the older spring-retry types.
-     * A hand-written retry loop is not visible in bytecode; it is a review item and the S3-EX no-resend cases fix the behaviour.
+     * A hand-written retry loop is not visible in bytecode; it is a review item and the S3-EX no-resend cases fix the behavior.
      */
     static List<ArchRule> noRetryExec(ModuleTable table) {
         DescribedPredicate<JavaClass> execClasses = JavaClass.Predicates.resideInAPackage(table.packageOf("ssh") + ".exec..")
@@ -276,7 +325,7 @@ final class PortalRules {
         DescribedPredicate<JavaClass> retryTypes = DescribedPredicate.describe("are retry or concurrency-limit types",
             type -> RETRY_TYPES.contains(type.getName()) || type.getName().startsWith("org.springframework.retry."));
         return List.of(ArchRuleDefinition.noClasses().that(execClasses).should().dependOnClassesThat(retryTypes)
-            .as("A-NO-RETRY-EXEC: ssh.exec and the RemoteExecutor implementations use no @Retryable, RetryTemplate or @ConcurrencyLimit (stage 3 design 2.1; Principles 3.6)"));
+            .as(RuleIds.NO_RETRY_EXEC + ": ssh.exec and the RemoteExecutor implementations use no @Retryable, RetryTemplate or @ConcurrencyLimit (stage 3 design 2.1; Principles 3.6)"));
     }
 
     /**
@@ -298,14 +347,14 @@ final class PortalRules {
             ArchRuleDefinition.noClasses().that().resideInAPackage(ssh)
                 .should().callCodeUnitWhere(call("branches on or enumerates the target OS",
                     c -> targetOs.equals(c.getTargetOwner().getName()) && OS_BRANCH_METHODS.contains(c.getTarget().getName())))
-                .as("A-SSH-NO-PLATFORM-BRANCH: no class of opermand-ssh calls ordinal, values, valueOf, equals or compareTo on TargetOs (pattern 8.12)"),
+                .as(RuleIds.SSH_NO_PLATFORM_BRANCH + ": no class of opermand-ssh calls ordinal, values, valueOf, equals or compareTo on TargetOs (pattern 8.12)"),
             ArchRuleDefinition.noClasses().that().resideInAPackage(ssh)
                 .should().accessFieldWhere(DescribedPredicate.describe("read the switch map of the target OS", a -> switchMap.equals(a.getTarget().getName())))
-                .as("A-SSH-NO-PLATFORM-BRANCH: no class of opermand-ssh switches on TargetOs (pattern 8.12)"),
+                .as(RuleIds.SSH_NO_PLATFORM_BRANCH + ": no class of opermand-ssh switches on TargetOs (pattern 8.12)"),
             ArchRuleDefinition.noClasses().that().resideInAPackage(ssh).and().areNotAssignableTo(targetPlatform).and().areNotAssignableTo(commandLineGrammar)
                 .should().accessFieldWhere(DescribedPredicate.describe("read a TargetOs constant",
                     a -> targetOs.equals(a.getTarget().getOwner().getName())))
-                .as("A-SSH-NO-PLATFORM-BRANCH: only a TargetPlatform or CommandLineGrammar implementation of opermand-ssh reads a TargetOs constant (pattern 8.12)"));
+                .as(RuleIds.SSH_NO_PLATFORM_BRANCH + ": only a TargetPlatform or CommandLineGrammar implementation of opermand-ssh reads a TargetOs constant (pattern 8.12)"));
     }
 
     /**
@@ -336,18 +385,25 @@ final class PortalRules {
         return List.of(ArchRuleDefinition.methods().that().areDeclaredInClassesThat().resideInAPackage(remote + "..")
             .and().areDeclaredInClassesThat().areInterfaces()
             .should(sealedResult)
-            .as("A-REMOTE-RESULT: a port of app.remote answers with a sealed result or a record, not Optional or boolean (stage 3 design 2.1; Principles 35)"));
+            .as(RuleIds.REMOTE_RESULT + ": a port of app.remote answers with a sealed result or a record, not Optional or boolean (stage 3 design 2.1; Principles 35)"));
     }
 
     /**
      * A-AUDIT-BOUNDARY (S3-AB-10), (b): {@code AuditFailedException} is an infrastructure exception; the use case turns it into
      * {@code DispatchRefusedException(AUDIT_FAILED)} at its boundary. A public method of {@code app.execution} or {@code app.file} therefore does not declare it in
-     * {@code throws}. The exception is unchecked, so an undeclared leak is not visible in bytecode; the S3-UC cases fix the conversion at run time.
+     * {@code throws}. The exception is unchecked, so an undeclared leak is not visible in bytecode; the S3-UC cases fix the conversion at runtime.
      */
     static List<ArchRule> auditBoundary(ModuleTable table) {
         String app = table.packageOf("app");
         String auditFailed = app + ".audit.AuditFailedException";
-        ArchCondition<JavaMethod> noAuditThrows = new ArchCondition<>("not declare AuditFailedException") {
+        return List.of(ArchRuleDefinition.methods().that().arePublic()
+            .and().areDeclaredInClassesThat().resideInAnyPackage(app + ".execution..", app + ".file..")
+            .should(noAuditThrows(auditFailed))
+            .as(RuleIds.AUDIT_BOUNDARY + ": a public method of app.execution or app.file does not let AuditFailedException out"));
+    }
+
+    private static ArchCondition<JavaMethod> noAuditThrows(String auditFailed) {
+        return new ArchCondition<>("not declare AuditFailedException") {
             @Override
             public void check(JavaMethod method, ConditionEvents events) {
                 if (method.getThrowsClause().containsType(auditFailed)) {
@@ -355,10 +411,6 @@ final class PortalRules {
                 }
             }
         };
-        return List.of(ArchRuleDefinition.methods().that().arePublic()
-            .and().areDeclaredInClassesThat().resideInAnyPackage(app + ".execution..", app + ".file..")
-            .should(noAuditThrows)
-            .as("A-AUDIT-BOUNDARY: a public method of app.execution or app.file does not let AuditFailedException out"));
     }
 
     /** A-DIR, Principles 3.2: a module's classes depend only on the modules the table allows. */
@@ -369,7 +421,7 @@ final class PortalRules {
                 if (!Objects.equals(other, module) && !table.mayUse().get(module).contains(other)) {
                     rules.add(ArchRuleDefinition.noClasses().that().resideInAPackage(table.packageOf(module) + "..")
                         .should().dependOnClassesThat().resideInAPackage(table.packageOf(other) + "..")
-                        .as("A-DIR: " + module + " does not depend on " + other + " (Principles 3.2)"));
+                        .as(RuleIds.DIR + ": " + module + " does not depend on " + other + " (Principles 3.2)"));
                 }
             }
         }
@@ -383,7 +435,7 @@ final class PortalRules {
             .should().onlyDependOnClassesThat().resideInAnyPackage(
                 "java..", "javax..", "com.fasterxml.jackson.annotation..", domain + "..")
             .allowEmptyShould(true)
-            .as("A-DOMAIN: the domain module depends on the JDK, Jackson annotations and itself only (Principles 3.2)"));
+            .as(RuleIds.DOMAIN + ": the domain module depends on the JDK, Jackson annotations and itself only (Principles 3.2)"));
     }
 
     /**
@@ -395,12 +447,12 @@ final class PortalRules {
         List<ArchRule> rules = new ArrayList<>();
         for (String root : packageRoots) {
             rules.add(SlicesRuleDefinition.slices().matching(root + ".(*)..").should().beFreeOfCycles()
-                .as("A-CYCLE: the sub-packages of " + root + " have no dependency cycle (Principles 3.2)"));
+                .as(RuleIds.CYCLE + ": the sub-packages of " + root + " have no dependency cycle (Principles 3.2)"));
         }
         return rules;
     }
 
-    /** A-STRING, Principles 3.3 (check 26): no new String("..."), no hand-made intern. The comparisons themselves ({@code ==}, {@code v.equals("c")}) are a review judgement. */
+    /** A-STRING, Principles 3.3 (check 26): no new String("..."), no manual intern. The comparisons themselves ({@code ==}, {@code v.equals("c")}) are a review judgment. */
     static List<ArchRule> string() {
         return List.of(ArchRuleDefinition.noClasses()
             .should().callCodeUnitWhere(call("copies a string or interns it", c -> {
@@ -411,7 +463,7 @@ final class PortalRules {
                 return "intern".equals(c.getTarget().getName())
                     || "<init>".equals(c.getTarget().getName()) && parameters.size() == 1 && "java.lang.String".equals(parameters.getFirst().getName());
             }))
-            .as("A-STRING: no new String(String) and no String.intern (Principles 3.3)"));
+            .as(RuleIds.STRING + ": no new String(String) and no String.intern (Principles 3.3)"));
     }
 
     /** A-JDBC, Principles 4.1: Spring Data JDBC and the Boot DataSource; no JdbcTemplate of our own, no DriverManager. */
@@ -424,7 +476,7 @@ final class PortalRules {
                     || "org.springframework.jdbc.core.simple.JdbcClient".equals(owner) && "create".equals(name)
                     || "java.sql.DriverManager".equals(owner);
             }))
-            .as("A-JDBC: no new JdbcTemplate, JdbcClient.create or DriverManager (Principles 4.1)"));
+            .as(RuleIds.JDBC + ": no new JdbcTemplate, JdbcClient.create or DriverManager (Principles 4.1)"));
     }
 
     /** A-WEB, Principles 3.8 (checks 27, 28): one advice that extends ResponseEntityExceptionHandler; no local @ExceptionHandler; no raw-bytes body; no Map response. */
@@ -476,16 +528,16 @@ final class PortalRules {
         };
         return List.of(
             ArchRuleDefinition.classes().that(isAdvice).should().beAssignableTo("org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler")
-                .allowEmptyShould(true).as("A-WEB: a controller advice extends ResponseEntityExceptionHandler (Principles 3.8)"),
+                .allowEmptyShould(true).as(RuleIds.WEB + ": a controller advice extends ResponseEntityExceptionHandler (Principles 3.8)"),
             ArchRuleDefinition.methods().that().areAnnotatedWith("org.springframework.web.bind.annotation.ExceptionHandler")
-                .should().beDeclaredInClassesThat(isAdvice).allowEmptyShould(true).as("A-WEB: @ExceptionHandler only in the controller advice (Principles 3.8)"),
-            ArchRuleDefinition.codeUnits().should(rawBytesBody).allowEmptyShould(true).as("A-WEB: no @RequestBody byte[] (Principles 3.8)"),
+                .should().beDeclaredInClassesThat(isAdvice).allowEmptyShould(true).as(RuleIds.WEB + ": @ExceptionHandler only in the controller advice (Principles 3.8)"),
+            ArchRuleDefinition.codeUnits().should(rawBytesBody).allowEmptyShould(true).as(RuleIds.WEB + ": no @RequestBody byte[] (Principles 3.8)"),
             ArchRuleDefinition.methods().that().areDeclaredInClassesThat().areAnnotatedWith("org.springframework.web.bind.annotation.RestController")
-                .should(looseResponse).allowEmptyShould(true).as("A-WEB: a controller answers with a record, not a Map, a JSON tree or byte[] (Principles 3.8)"));
+                .should(looseResponse).allowEmptyShould(true).as(RuleIds.WEB + ": a controller answers with a record, not a Map, a JSON tree or byte[] (Principles 3.8)"));
     }
 
     /**
-     * A-UTIL, Principles 3.0 (check 32): a class whose methods are all static is a business helper that judges data-only types from outside. State and its behaviour
+     * A-UTIL, Principles 3.0 (check 32): a class whose methods are all static is a business helper that judges data-only types from outside. State and its behavior
      * belong in the same type. The entry point ({@code main}) is not a helper.
      */
     static List<ArchRule> util() {
@@ -493,7 +545,7 @@ final class PortalRules {
     }
 
     /**
-     * The same rule with an allow list. Only a constant holder or a pure value calculation (no state, no collaborator, a result that depends on its arguments alone)
+     * The same rule with an allowlist. Only a constant holder or a pure value calculation (no state, no collaborator, a result that depends on its arguments alone)
      * may be listed, each with its reason documented on {@link #UTILITY_ALLOWED} (which lists {@code OAuthTokens} and {@code OAuthOwnerIdFormat}).
      */
     static List<ArchRule> util(Set<String> allowedClasses) {
@@ -512,7 +564,7 @@ final class PortalRules {
                 }
             }
         };
-        return List.of(ArchRuleDefinition.classes().should(notStaticOnly).as("A-UTIL: no class with only static methods (Principles 3.0 encapsulation)"));
+        return List.of(ArchRuleDefinition.classes().should(notStaticOnly).as(RuleIds.UTIL + ": no class with only static methods (Principles 3.0 encapsulation)"));
     }
 
     /** A-DIP, Principles 3.0 (check 34): a collaborator arrives through the constructor; no lookup in the container by hand. */
@@ -520,12 +572,12 @@ final class PortalRules {
         return List.of(ArchRuleDefinition.noClasses()
             .should().callCodeUnitWhere(call("looks a bean up by hand", c -> "getBean".equals(c.getTarget().getName())
                 && c.getTargetOwner().isAssignableTo("org.springframework.beans.factory.BeanFactory")))
-            .as("A-DIP: no class calls getBean (Principles 3.0 dependency inversion)"));
+            .as(RuleIds.DIP + ": no class calls getBean (Principles 3.0 dependency inversion)"));
     }
 
     /** A-ENCAP, Principles 3.0 (check 32): state is private; a public field is allowed only when it is final. */
     static List<ArchRule> encapsulation() {
-        return List.of(ArchRuleDefinition.fields().that().arePublic().should().beFinal().as("A-ENCAP: no public mutable field (Principles 3.0 encapsulation)"));
+        return List.of(ArchRuleDefinition.fields().that().arePublic().should().beFinal().as(RuleIds.ENCAP + ": no public mutable field (Principles 3.0 encapsulation)"));
     }
 
     /** A-LSP, Principles 3.0 (check 34): what a subtype does not support is a result the contract names, not an UnsupportedOperationException. */
@@ -533,13 +585,13 @@ final class PortalRules {
         return List.of(ArchRuleDefinition.noClasses()
             .should().callCodeUnitWhere(call("creates an UnsupportedOperationException",
                 c -> "java.lang.UnsupportedOperationException".equals(c.getTargetOwner().getName()) && "<init>".equals(c.getTarget().getName())))
-            .as("A-LSP: no class throws UnsupportedOperationException (Principles 3.0 substitutability)"));
+            .as(RuleIds.LSP + ": no class throws UnsupportedOperationException (Principles 3.0 substitutability)"));
     }
 
     /** A-LOMBOK, Principles 8.2. */
     static List<ArchRule> lombok() {
         return List.of(ArchRuleDefinition.noClasses().should().dependOnClassesThat().resideInAnyPackage("lombok..")
-            .as("A-LOMBOK: no class depends on Lombok (Principles 8.2)"));
+            .as(RuleIds.LOMBOK + ": no class depends on Lombok (Principles 8.2)"));
     }
 
     /** A-REFLECT, Principles 8.2: no setAccessible. */
@@ -547,7 +599,7 @@ final class PortalRules {
         return List.of(ArchRuleDefinition.noClasses()
             .should().callCodeUnitWhere(call("makes a member accessible",
                 c -> Set.of("setAccessible", "trySetAccessible").contains(c.getTarget().getName()) && c.getTargetOwner().isAssignableTo(AccessibleObject.class)))
-            .as("A-REFLECT: no class calls setAccessible (Principles 8.2)"));
+            .as(RuleIds.REFLECT + ": no class calls setAccessible (Principles 8.2)"));
     }
 
     /**
@@ -568,9 +620,9 @@ final class PortalRules {
         };
         return List.of(
             ArchRuleDefinition.noFields().should().haveRawType(Optional.class)
-                .as("A-OPTIONAL-SLOT: no field or record component has type Optional (Principles 3.3, check 35; anti-patterns O1)"),
+                .as(RuleIds.OPTIONAL_SLOT + ": no field or record component has type Optional (Principles 3.3, check 35; anti-patterns O1)"),
             ArchRuleDefinition.codeUnits().should(optionalParameter)
-                .as("A-OPTIONAL-SLOT: no method or constructor parameter has type Optional (Principles 3.3, check 35; anti-patterns O1)"));
+                .as(RuleIds.OPTIONAL_SLOT + ": no method or constructor parameter has type Optional (Principles 3.3, check 35; anti-patterns O1)"));
     }
 
     /**
@@ -581,7 +633,7 @@ final class PortalRules {
         return List.of(ArchRuleDefinition.noClasses()
             .should().callCodeUnitWhere(call("calls Optional.get()", c -> "java.util.Optional".equals(c.getTargetOwner().getName())
                 && "get".equals(c.getTarget().getName()) && c.getTarget().getRawParameterTypes().isEmpty()))
-            .as("A-OPTIONAL-GET: no class calls Optional.get(); use orElseThrow() (Principles 3.3, check 35; JDK Optional.get() API Note; anti-patterns O2)"));
+            .as(RuleIds.OPTIONAL_GET + ": no class calls Optional.get(); use orElseThrow() (Principles 3.3, check 35; JDK Optional.get() API Note; anti-patterns O2)"));
     }
 
     /**
@@ -599,14 +651,14 @@ final class PortalRules {
                     || "java.lang.String".equals(owner) && "<init>".equals(name) && !parameters.isEmpty() && parameters.getFirst().isEquivalentTo(byte[].class) && !namesCharset
                     || Set.of("java.io.InputStreamReader", "java.io.OutputStreamWriter").contains(owner) && "<init>".equals(name) && !namesCharset;
             }))
-            .as("A-CHARSET: no String.getBytes(), new String(byte[]...), new InputStreamReader or new OutputStreamWriter without a Charset (anti-patterns Z2)"));
+            .as(RuleIds.CHARSET + ": no String.getBytes(), new String(byte[]...), new InputStreamReader or new OutputStreamWriter without a Charset (anti-patterns Z2)"));
     }
 
     /** A-SLEEP, anti-patterns D3 (checklist 14): wait for the event (onExit, waitFor(timeout), CountDownLatch, Future.get(timeout)), do not poll with Thread.sleep. */
     static List<ArchRule> sleep() {
         return List.of(ArchRuleDefinition.noClasses()
             .should().callCodeUnitWhere(call("calls Thread.sleep", c -> "java.lang.Thread".equals(c.getTargetOwner().getName()) && "sleep".equals(c.getTarget().getName())))
-            .as("A-SLEEP: no class calls Thread.sleep (anti-patterns D3)"));
+            .as(RuleIds.SLEEP + ": no class calls Thread.sleep (anti-patterns D3)"));
     }
 
     /**
@@ -648,26 +700,26 @@ final class PortalRules {
             rules.add(ArchRuleDefinition.noClasses().that().resideInAnyPackage(pkgArray)
                 .should().beAnnotatedWith(springTx)
                 .allowEmptyShould(true)
-                .as("A-TX-BOUNDARY: no class outside opermand-app is annotated with Spring @Transactional (Principles 4.4)"));
+                .as(RuleIds.TX_BOUNDARY + ": no class outside opermand-app is annotated with Spring @Transactional (Principles 4.4)"));
             rules.add(ArchRuleDefinition.noClasses().that().resideInAnyPackage(pkgArray)
                 .should().beAnnotatedWith(jakartaTx)
                 .allowEmptyShould(true)
-                .as("A-TX-BOUNDARY: no class outside opermand-app is annotated with Jakarta @Transactional (Principles 4.4)"));
+                .as(RuleIds.TX_BOUNDARY + ": no class outside opermand-app is annotated with Jakarta @Transactional (Principles 4.4)"));
             rules.add(ArchRuleDefinition.noMethods().that().areDeclaredInClassesThat().resideInAnyPackage(pkgArray)
                 .should().beAnnotatedWith(springTx)
                 .allowEmptyShould(true)
-                .as("A-TX-BOUNDARY: no method outside opermand-app is annotated with Spring @Transactional (Principles 4.4)"));
+                .as(RuleIds.TX_BOUNDARY + ": no method outside opermand-app is annotated with Spring @Transactional (Principles 4.4)"));
             rules.add(ArchRuleDefinition.noMethods().that().areDeclaredInClassesThat().resideInAnyPackage(pkgArray)
                 .should().beAnnotatedWith(jakartaTx)
                 .allowEmptyShould(true)
-                .as("A-TX-BOUNDARY: no method outside opermand-app is annotated with Jakarta @Transactional (Principles 4.4)"));
+                .as(RuleIds.TX_BOUNDARY + ": no method outside opermand-app is annotated with Jakarta @Transactional (Principles 4.4)"));
         }
         if (!noTxTypePackages.isEmpty()) {
             String[] pkgArray = noTxTypePackages.toArray(String[]::new);
             rules.add(ArchRuleDefinition.noClasses().that().resideInAnyPackage(pkgArray)
                 .should().dependOnClassesThat(isTxBoundaryType)
                 .allowEmptyShould(true)
-                .as("A-TX-BOUNDARY: no non-service layer depends on TransactionTemplate, TransactionOperations, or PlatformTransactionManager (Principles 4.4)"));
+                .as(RuleIds.TX_BOUNDARY + ": no non-service layer depends on TransactionTemplate, TransactionOperations, or PlatformTransactionManager (Principles 4.4)"));
         }
         DescribedPredicate<JavaCall<?>> callsFileIo = call("performs direct file I/O", c -> fileIoOwners.contains(c.getTargetOwner().getName()));
         ArchCondition<JavaMethod> noFileIoCall = new ArchCondition<>("not perform direct file I/O inside a DB transaction") {
@@ -684,11 +736,11 @@ final class PortalRules {
         rules.add(ArchRuleDefinition.noClasses().that().areAnnotatedWith(springTx).or().areAnnotatedWith(jakartaTx)
             .should().callCodeUnitWhere(callsFileIo)
             .allowEmptyShould(true)
-            .as("A-TX-NO-FILE-IO: no @Transactional class performs direct file I/O inside a DB transaction (Principles 4.4)"));
+            .as(RuleIds.TX_NO_FILE_IO + ": no @Transactional class performs direct file I/O inside a DB transaction (Principles 4.4)"));
         rules.add(ArchRuleDefinition.methods().that().areAnnotatedWith(springTx).or().areAnnotatedWith(jakartaTx)
             .should(noFileIoCall)
             .allowEmptyShould(true)
-            .as("A-TX-NO-FILE-IO: no @Transactional method performs direct file I/O inside a DB transaction (Principles 4.4)"));
+            .as(RuleIds.TX_NO_FILE_IO + ": no @Transactional method performs direct file I/O inside a DB transaction (Principles 4.4)"));
         Set<String> txCallbacks = Set.of(
             "org.springframework.transaction.support.TransactionOperations",
             "org.springframework.transaction.support.TransactionTemplate");
@@ -715,7 +767,7 @@ final class PortalRules {
                 }
             })
             .allowEmptyShould(true)
-            .as("A-TX-NO-FILE-IO: no programmatic transaction callback performs direct file I/O inside a DB transaction (Principles 4.4)"));
+            .as(RuleIds.TX_NO_FILE_IO + ": no programmatic transaction callback performs direct file I/O inside a DB transaction (Principles 4.4)"));
         return List.copyOf(rules);
     }
 
@@ -749,7 +801,7 @@ final class PortalRules {
                 .andShould().haveSimpleNameEndingWith("McpTool")
                 .andShould().haveModifier(JavaModifier.FINAL)
                 .allowEmptyShould(true)
-                .as("A-MCP-TOOL: every McpTool implementation is final, named *McpTool, and resides in web.mcp.tool"),
+                .as(RuleIds.MCP_TOOL + ": every McpTool implementation is final, named *McpTool, and resides in web.mcp.tool"),
             ArchRuleDefinition.noClasses()
                 .that(notIn(specRegistrars))
                 .should().callCodeUnitWhere(call("constructs or builds an MCP tool specification outside tool definitions", c -> {
@@ -762,16 +814,16 @@ final class PortalRules {
                         || c.getTarget().resolveMember().map(m -> m.getModifiers().contains(JavaModifier.STATIC)).orElse(false);
                 }))
                 .allowEmptyShould(true)
-                .as("A-MCP-TOOL: only PublicToolDefinitions and UiToolDefinitions construct or build MCP tool specifications"),
+                .as(RuleIds.MCP_TOOL + ": only PublicToolDefinitions and UiToolDefinitions construct or build MCP tool specifications"),
             ArchRuleDefinition.noMethods()
                 .should().beAnnotatedWith(springAiToolAnnotation)
                 .allowEmptyShould(true)
-                .as("A-MCP-TOOL: no method is annotated with Spring AI @Tool outside governed tool definitions"),
+                .as(RuleIds.MCP_TOOL + ": no method is annotated with Spring AI @Tool outside governed tool definitions"),
             ArchRuleDefinition.noClasses()
                 .that(notIn(specRegistrars))
                 .should().dependOnClassesThat(mcpToolUtilsType)
                 .allowEmptyShould(true)
-                .as("A-MCP-TOOL: only PublicToolDefinitions and UiToolDefinitions may reference org.springframework.ai.mcp.McpToolUtils"));
+                .as(RuleIds.MCP_TOOL + ": only PublicToolDefinitions and UiToolDefinitions may reference org.springframework.ai.mcp.McpToolUtils"));
     }
 
     /**
@@ -786,7 +838,7 @@ final class PortalRules {
             .and().resideOutsideOfPackage(oauthPkg)
             .should().dependOnClassesThat().resideInAPackage(oauthPkg)
             .allowEmptyShould(true)
-            .as("A-OAUTH-APP-ISOLATION: no class in opermand-app outside app.oauth depends on app.oauth"));
+            .as(RuleIds.OAUTH_APP_ISOLATION + ": no class in opermand-app outside app.oauth depends on app.oauth"));
     }
 
     /**
@@ -801,19 +853,21 @@ final class PortalRules {
                 .that().resideInAPackage(mcpPkg)
                 .should().dependOnClassesThat().resideInAPackage(adminPkg)
                 .allowEmptyShould(true)
-                .as("A-WEB-PORT-ISOLATION: no class in web.mcp depends on web.admin"),
+                .as(RuleIds.WEB_PORT_ISOLATION + ": no class in web.mcp depends on web.admin"),
             ArchRuleDefinition.noClasses()
                 .that().resideInAPackage(adminPkg)
                 .should().dependOnClassesThat().resideInAPackage(mcpPkg)
                 .allowEmptyShould(true)
-                .as("A-WEB-PORT-ISOLATION: no class in web.admin depends on web.mcp"));
+                .as(RuleIds.WEB_PORT_ISOLATION + ": no class in web.admin depends on web.mcp"));
     }
 
     /**
      * A-EXPLICIT-WIRING: domain, app, ssh, desktop, and migrate never use Spring stereotypes, JSR-330/Jakarta injection
-     * stereotypes, {@code @ComponentScan}, {@code @ImportResource}, or injection annotations (directly, via meta-annotations,
-     * or via inherited members); store never uses class stereotypes/scans/imports on concrete classes (keeping Spring Data
-     * JDBC repository interfaces) and never uses injection annotations on members (declared or inherited).
+     * stereotypes, {@code @ManagedBean}, {@code @Singleton}, {@code @Configurable}, {@code @ComponentScan},
+     * {@code @ConfigurationPropertiesScan}, {@code @ServletComponentScan}, {@code @ImportResource}, or injection annotations
+     * (directly, via meta-annotations, or via inherited members); store only allows unannotated or {@code @Repository}
+     * interfaces (never scans/imports/stereotypes on concrete classes or non-{@code @Repository} interfaces) and never uses
+     * injection annotations on members (declared or inherited).
      */
     static List<ArchRule> explicitWiring(ModuleTable table) {
         String[] pureModules = {
@@ -824,17 +878,28 @@ final class PortalRules {
             table.packageOf("migrate") + ".."
         };
         String storePkg = table.packageOf("store") + "..";
+        String springComponent = "org.springframework.stereotype.Component";
+        String springRepository = "org.springframework.stereotype.Repository";
+        String springConfiguration = "org.springframework.context.annotation.Configuration";
         List<String> forbiddenClassAnnotations = List.of(
-            "org.springframework.stereotype.Component",
+            springComponent,
             "org.springframework.stereotype.Service",
-            "org.springframework.stereotype.Repository",
+            springRepository,
             "org.springframework.stereotype.Controller",
             "org.springframework.web.bind.annotation.RestController",
             "org.springframework.context.annotation.ComponentScan",
             "org.springframework.context.annotation.ComponentScans",
             "org.springframework.context.annotation.ImportResource",
+            "org.springframework.boot.context.properties.ConfigurationPropertiesScan",
+            "org.springframework.boot.web.servlet.ServletComponentScan",
+            "org.springframework.boot.web.server.servlet.ServletComponentScan",
+            "org.springframework.beans.factory.annotation.Configurable",
             "jakarta.inject.Named",
             "javax.inject.Named",
+            "jakarta.inject.Singleton",
+            "javax.inject.Singleton",
+            "jakarta.annotation.ManagedBean",
+            "javax.annotation.ManagedBean",
             "jakarta.annotation.Resource",
             "javax.annotation.Resource"
         );
@@ -846,11 +911,70 @@ final class PortalRules {
             "javax.annotation.Resource"
         );
         List<ArchRule> rules = new ArrayList<>();
-        String springComponent = "org.springframework.stereotype.Component";
-        String springConfiguration = "org.springframework.context.annotation.Configuration";
-        ArchCondition<JavaClass> noDirectOrNonConfigMetaComponent = new ArchCondition<>(
-            "not be annotated with @Component directly or via non-@Configuration meta-annotations"
-        ) {
+        ArchCondition<JavaClass> componentCondition = noDirectOrNonConfigMetaComponent(springComponent, springConfiguration);
+        for (String ann : forbiddenClassAnnotations) {
+            String simple = ann.substring(ann.lastIndexOf('.') + 1);
+            if (springComponent.equals(ann)) {
+                rules.add(ArchRuleDefinition.classes()
+                    .that().resideInAnyPackage(pureModules)
+                    .should(componentCondition)
+                    .allowEmptyShould(true)
+                    .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " (direct or non-@Configuration meta) in domain/app/ssh/desktop/migrate"));
+                rules.add(ArchRuleDefinition.classes()
+                    .that().resideInAPackage(storePkg)
+                    .should(componentCondition)
+                    .allowEmptyShould(true)
+                    .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " (direct or non-@Configuration meta) in store"));
+                continue;
+            }
+            rules.add(ArchRuleDefinition.noClasses()
+                .that().resideInAnyPackage(pureModules)
+                .should().beAnnotatedWith(ann)
+                .orShould().beMetaAnnotatedWith(ann)
+                .allowEmptyShould(true)
+                .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " (direct or meta) in domain/app/ssh/desktop/migrate"));
+            boolean allowStoreInterfaces = springRepository.equals(ann);
+            var storeClasses = allowStoreInterfaces
+                ? ArchRuleDefinition.noClasses().that().resideInAPackage(storePkg).and().areNotInterfaces()
+                : ArchRuleDefinition.noClasses().that().resideInAPackage(storePkg);
+            rules.add(storeClasses
+                .should().beAnnotatedWith(ann)
+                .orShould().beMetaAnnotatedWith(ann)
+                .allowEmptyShould(true)
+                .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " (direct or meta) "
+                    + (allowStoreInterfaces ? "on concrete classes in store" : "in store")));
+        }
+        ArchCondition<JavaClass> injectionMembersCondition = noInjectionMembers(forbiddenInjectionAnnotations);
+        rules.add(ArchRuleDefinition.classes()
+            .that().resideInAnyPackage(pureModules)
+            .should(injectionMembersCondition)
+            .allowEmptyShould(true)
+            .as(RuleIds.EXPLICIT_WIRING + ": no declared or inherited @Autowired/@Inject/@Resource fields or methods in domain/app/ssh/desktop/migrate"));
+        rules.add(ArchRuleDefinition.classes()
+            .that().resideInAPackage(storePkg)
+            .should(injectionMembersCondition)
+            .allowEmptyShould(true)
+            .as(RuleIds.EXPLICIT_WIRING + ": no declared or inherited @Autowired/@Inject/@Resource fields or methods in store"));
+        for (String ann : forbiddenInjectionAnnotations) {
+            String simple = ann.substring(ann.lastIndexOf('.') + 1);
+            rules.add(ArchRuleDefinition.noConstructors()
+                .that().areDeclaredInClassesThat().resideInAnyPackage(pureModules)
+                .should().beAnnotatedWith(ann)
+                .orShould().beMetaAnnotatedWith(ann)
+                .allowEmptyShould(true)
+                .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " constructors in domain/app/ssh/desktop/migrate"));
+            rules.add(ArchRuleDefinition.noConstructors()
+                .that().areDeclaredInClassesThat().resideInAPackage(storePkg)
+                .should().beAnnotatedWith(ann)
+                .orShould().beMetaAnnotatedWith(ann)
+                .allowEmptyShould(true)
+                .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " constructors in store"));
+        }
+        return rules;
+    }
+
+    private static ArchCondition<JavaClass> noDirectOrNonConfigMetaComponent(String springComponent, String springConfiguration) {
+        return new ArchCondition<>("not be annotated with @Component directly or via non-@Configuration meta-annotations") {
             @Override
             public void check(JavaClass javaClass, ConditionEvents events) {
                 for (JavaAnnotation<JavaClass> annotation : javaClass.getAnnotations()) {
@@ -865,35 +989,10 @@ final class PortalRules {
                 }
             }
         };
-        for (String ann : forbiddenClassAnnotations) {
-            String simple = ann.substring(ann.lastIndexOf('.') + 1);
-            if (springComponent.equals(ann)) {
-                rules.add(ArchRuleDefinition.classes()
-                    .that().resideInAnyPackage(pureModules)
-                    .should(noDirectOrNonConfigMetaComponent)
-                    .allowEmptyShould(true)
-                    .as("A-EXPLICIT-WIRING: no @" + simple + " (direct or non-@Configuration meta) in domain/app/ssh/desktop/migrate"));
-                rules.add(ArchRuleDefinition.classes()
-                    .that().resideInAPackage(storePkg).and().areNotInterfaces()
-                    .should(noDirectOrNonConfigMetaComponent)
-                    .allowEmptyShould(true)
-                    .as("A-EXPLICIT-WIRING: no @" + simple + " (direct or non-@Configuration meta) on concrete classes in store"));
-                continue;
-            }
-            rules.add(ArchRuleDefinition.noClasses()
-                .that().resideInAnyPackage(pureModules)
-                .should().beAnnotatedWith(ann)
-                .orShould().beMetaAnnotatedWith(ann)
-                .allowEmptyShould(true)
-                .as("A-EXPLICIT-WIRING: no @" + simple + " (direct or meta) in domain/app/ssh/desktop/migrate"));
-            rules.add(ArchRuleDefinition.noClasses()
-                .that().resideInAPackage(storePkg).and().areNotInterfaces()
-                .should().beAnnotatedWith(ann)
-                .orShould().beMetaAnnotatedWith(ann)
-                .allowEmptyShould(true)
-                .as("A-EXPLICIT-WIRING: no @" + simple + " (direct or meta) on concrete classes in store"));
-        }
-        ArchCondition<JavaClass> noInjectionMembers = new ArchCondition<>("have no declared or inherited @Autowired/@Inject/@Resource members") {
+    }
+
+    private static ArchCondition<JavaClass> noInjectionMembers(List<String> forbiddenInjectionAnnotations) {
+        return new ArchCondition<>("have no declared or inherited @Autowired/@Inject/@Resource members") {
             @Override
             public void check(JavaClass javaClass, ConditionEvents events) {
                 for (JavaField field : javaClass.getAllFields()) {
@@ -918,32 +1017,6 @@ final class PortalRules {
                 }
             }
         };
-        rules.add(ArchRuleDefinition.classes()
-            .that().resideInAnyPackage(pureModules)
-            .should(noInjectionMembers)
-            .allowEmptyShould(true)
-            .as("A-EXPLICIT-WIRING: no declared or inherited @Autowired/@Inject/@Resource fields or methods in domain/app/ssh/desktop/migrate"));
-        rules.add(ArchRuleDefinition.classes()
-            .that().resideInAPackage(storePkg)
-            .should(noInjectionMembers)
-            .allowEmptyShould(true)
-            .as("A-EXPLICIT-WIRING: no declared or inherited @Autowired/@Inject/@Resource fields or methods in store"));
-        for (String ann : forbiddenInjectionAnnotations) {
-            String simple = ann.substring(ann.lastIndexOf('.') + 1);
-            rules.add(ArchRuleDefinition.noConstructors()
-                .that().areDeclaredInClassesThat().resideInAnyPackage(pureModules)
-                .should().beAnnotatedWith(ann)
-                .orShould().beMetaAnnotatedWith(ann)
-                .allowEmptyShould(true)
-                .as("A-EXPLICIT-WIRING: no @" + simple + " constructors in domain/app/ssh/desktop/migrate"));
-            rules.add(ArchRuleDefinition.noConstructors()
-                .that().areDeclaredInClassesThat().resideInAPackage(storePkg)
-                .should().beAnnotatedWith(ann)
-                .orShould().beMetaAnnotatedWith(ann)
-                .allowEmptyShould(true)
-                .as("A-EXPLICIT-WIRING: no @" + simple + " constructors in store"));
-        }
-        return rules;
     }
 
     /**
@@ -960,18 +1033,31 @@ final class PortalRules {
         Set.of("io.github.jaeseongs95.opermand.store.storage.PrivateFileVault")
     );
 
+    private static final Set<String> SERVLET_WEB_AUTO_CONFIGS = Set.of(
+        "org.springframework.boot.tomcat.autoconfigure.servlet.TomcatServletWebServerAutoConfiguration",
+        "org.springframework.boot.tomcat.autoconfigure.TomcatServletWebServerAutoConfiguration",
+        "org.springframework.boot.autoconfigure.web.servlet.TomcatServletWebServerAutoConfiguration",
+        "org.springframework.boot.webmvc.autoconfigure.DispatcherServletAutoConfiguration",
+        "org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration",
+        "org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration",
+        "org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration",
+        "org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration",
+        "org.springframework.boot.autoconfigure.security.servlet.ServletWebSecurityAutoConfiguration"
+    );
+
     /**
-     * A-WEB-NO-STORE: web child configurations ({@code McpWebConfiguration}, {@code AdminWebConfiguration}) must never
-     * depend directly or transitively on {@code opermand-store} configurations or adapters.
+     * A-WEB-NO-STORE: web child configurations (classes in {@code server} named {@code *WebConfiguration} or importing
+     * servlet web auto-configurations) must never depend directly or transitively on {@code opermand-store}
+     * configurations or adapters. Traversal continues through allowed legacy store leaves so future outgoing edges
+     * into {@code opermand-store} are still detected.
      */
     static List<ArchRule> noStoreInWebChildContexts(ModuleTable table) {
         String serverPkg = table.packageOf("server");
         String storePkg = table.packageOf("store");
         List<String> projectPackages = table.mayUse().keySet().stream().map(table::packageOf).toList();
         DescribedPredicate<JavaClass> isWebChildConfig = DescribedPredicate.describe(
-            "are McpWebConfiguration or AdminWebConfiguration in " + serverPkg,
-            c -> isInPackageOrSubpackage(c.getPackageName(), serverPkg)
-                && ("McpWebConfiguration".equals(c.getSimpleName()) || "AdminWebConfiguration".equals(c.getSimpleName())));
+            "are web child configurations in " + serverPkg,
+            c -> isInPackageOrSubpackage(c.getPackageName(), serverPkg) && isWebChildConfiguration(c));
         ArchCondition<JavaClass> noDirectOrTransitiveStore = new ArchCondition<>("not depend directly or transitively on " + storePkg) {
             @Override
             public void check(JavaClass root, ConditionEvents events) {
@@ -988,10 +1074,21 @@ final class PortalRules {
                             continue;
                         }
                         if (isInPackageOrSubpackage(target.getPackageName(), storePkg)) {
+                            if (isInPackageOrSubpackage(current.getPackageName(), storePkg)
+                                && topLevelClassName(current.getName()).equals(topLevelClassName(target.getName()))) {
+                                if (visited.add(target.getName())) {
+                                    parent.put(target.getName(), current.getName());
+                                    queue.add(target);
+                                }
+                                continue;
+                            }
                             boolean isDirect = current.getName().equals(root.getName());
                             if (isDirect || !isAllowedLegacyTransitiveStoreEdge(current.getName(), target.getName())) {
                                 events.add(SimpleConditionEvent.violated(root,
                                     formatDependencyChain(root.getName(), current.getName(), target.getName(), parent)));
+                            } else if (visited.add(target.getName())) {
+                                parent.put(target.getName(), current.getName());
+                                queue.add(target);
                             }
                             continue;
                         }
@@ -1008,7 +1105,22 @@ final class PortalRules {
                 .that(isWebChildConfig)
                 .should(noDirectOrTransitiveStore)
                 .allowEmptyShould(true)
-                .as("A-WEB-NO-STORE: McpWebConfiguration and AdminWebConfiguration never depend directly or transitively on opermand-store"));
+                .as(RuleIds.WEB_NO_STORE + ": web child configurations never depend directly or transitively on opermand-store"));
+    }
+
+    private static boolean isWebChildConfiguration(JavaClass candidate) {
+        if (candidate.getSimpleName().endsWith("WebConfiguration")) {
+            return true;
+        }
+        boolean importsAutoConfig = hasAnnotationOrMeta(candidate, "org.springframework.boot.autoconfigure.ImportAutoConfiguration")
+            || hasAnnotationOrMeta(candidate, "org.springframework.boot.autoconfigure.EnableAutoConfiguration");
+        return importsAutoConfig && candidate.getDirectDependenciesFromSelf().stream()
+            .anyMatch(dep -> SERVLET_WEB_AUTO_CONFIGS.contains(dep.getTargetClass().getName()));
+    }
+
+    private static String topLevelClassName(String name) {
+        int dollar = name.indexOf('$');
+        return dollar < 0 ? name : name.substring(0, dollar);
     }
 
     private static boolean hasAnnotationOrMeta(CanBeAnnotated target, String annotationType) {
@@ -1075,5 +1187,10 @@ final class PortalRules {
 
     private static DescribedPredicate<JavaClass> notIn(Set<String> classNames) {
         return DescribedPredicate.describe("are not in " + classNames, javaClass -> !classNames.contains(javaClass.getName()));
+    }
+
+    private static DescribedPredicate<JavaClass> notInOrInner(Set<String> classNames) {
+        return DescribedPredicate.describe("are not in or nested inside " + classNames,
+            javaClass -> !classNames.contains(topLevelClassName(javaClass.getName())));
     }
 }

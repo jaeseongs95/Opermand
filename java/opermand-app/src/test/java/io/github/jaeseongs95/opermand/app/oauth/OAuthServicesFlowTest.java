@@ -170,7 +170,7 @@ class OAuthServicesFlowTest {
 
         ConsentDecisionResult approved = consentService.decideConsent(rawHandoff, consentService.pendingConsentId(rawHandoff).orElse("no-pending-consent"), true, "oauth:client-a", "owner");
         assertThat(approved).isInstanceOf(ConsentDecisionResult.Redirect.class);
-        String codeA = extractQueryParam(((ConsentDecisionResult.Redirect) approved).redirectUrl(), "code");
+        String codeA = extractCodeParam(((ConsentDecisionResult.Redirect) approved).redirectUrl());
 
         TokenExchangeResult exchanged = tokenService.exchangeToken(new TokenRequest(
             "authorization_code", codeA, "http://127.0.0.1:41234/cb", verifierA, null, PUBLIC_URL, clientA, null, OAuthClientAuthMethod.NONE
@@ -214,18 +214,17 @@ class OAuthServicesFlowTest {
         String rawHandoff = ((HandoffResult.Created) consentService.createHandoff(new AuthorizeRequest(
             clientId, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools offline_access", null
         ))).rawHandoffToken();
-        String code = extractQueryParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(rawHandoff, consentService.pendingConsentId(rawHandoff).orElse("no-pending-consent"), true, null, "owner")).redirectUrl(), "code");
+        String code = extractCodeParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(rawHandoff, consentService.pendingConsentId(rawHandoff).orElse("no-pending-consent"), true, null, "owner")).redirectUrl());
 
-        TokenExchangeResult first = tokenService.exchangeToken(new TokenRequest(
+        TokenRequest authCodeReq = new TokenRequest(
             "authorization_code", code, "http://127.0.0.1/cb", verifier, null, PUBLIC_URL, clientId, null, OAuthClientAuthMethod.NONE
-        ));
+        );
+        TokenExchangeResult first = tokenService.exchangeToken(authCodeReq);
         assertThat(first).isInstanceOf(TokenExchangeResult.Issued.class);
         assertThat(adminService.listActiveConnections()).hasSize(1);
 
         // Replay consumed auth code -> family revoked with CODE_REPLAY
-        TokenExchangeResult replay = tokenService.exchangeToken(new TokenRequest(
-            "authorization_code", code, "http://127.0.0.1/cb", verifier, null, PUBLIC_URL, clientId, null, OAuthClientAuthMethod.NONE
-        ));
+        TokenExchangeResult replay = tokenService.exchangeToken(authCodeReq);
         assertThat(replay).isInstanceOf(TokenExchangeResult.Rejected.class);
         assertThat(adminService.listActiveConnections()).isEmpty();
 
@@ -233,18 +232,17 @@ class OAuthServicesFlowTest {
         String rawHandoff2 = ((HandoffResult.Created) consentService.createHandoff(new AuthorizeRequest(
             clientId, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools offline_access", null
         ))).rawHandoffToken();
-        String code2 = extractQueryParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(rawHandoff2, consentService.pendingConsentId(rawHandoff2).orElse("no-pending-consent"), true, null, "owner")).redirectUrl(), "code");
+        String code2 = extractCodeParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(rawHandoff2, consentService.pendingConsentId(rawHandoff2).orElse("no-pending-consent"), true, null, "owner")).redirectUrl());
         TokenExchangeResult.Issued grant2 = (TokenExchangeResult.Issued) tokenService.exchangeToken(new TokenRequest(
             "authorization_code", code2, "http://127.0.0.1/cb", verifier, null, PUBLIC_URL, clientId, null, OAuthClientAuthMethod.NONE
         ));
         // Rotate once
-        assertThat(tokenService.exchangeToken(new TokenRequest(
+        TokenRequest refreshReq = new TokenRequest(
             "refresh_token", null, null, null, grant2.refreshToken(), PUBLIC_URL, clientId, null, OAuthClientAuthMethod.NONE
-        ))).isInstanceOf(TokenExchangeResult.Issued.class);
+        );
+        assertThat(tokenService.exchangeToken(refreshReq)).isInstanceOf(TokenExchangeResult.Issued.class);
         // Reuse rotated refresh token -> family revoked!
-        assertThat(tokenService.exchangeToken(new TokenRequest(
-            "refresh_token", null, null, null, grant2.refreshToken(), PUBLIC_URL, clientId, null, OAuthClientAuthMethod.NONE
-        ))).isInstanceOf(TokenExchangeResult.Rejected.class);
+        assertThat(tokenService.exchangeToken(refreshReq)).isInstanceOf(TokenExchangeResult.Rejected.class);
         assertThat(adminService.listActiveConnections()).isEmpty();
 
         // DCR boundary checks: null client_name uses default name; control chars or null redirect_uri are rejected
@@ -616,39 +614,7 @@ class OAuthServicesFlowTest {
         tokenService.revokeToken("ort_unknown", conf.client().clientId().value(), "wrong-secret", OAuthClientAuthMethod.CLIENT_SECRET_POST);
 
         // PruneService individual DCR fallback + batch loops
-        OAuthRepository pruningRepo = new InMemoryOAuthRepository() {
-            private boolean rDone, fDone, aDone, cDone;
-            @Override public List<String> findPrunableRefreshTokenHashes(Instant cutoff, int limit) {
-                if (rDone) return List.of();
-                rDone = true;
-                return List.of("h1", "h2");
-            }
-            @Override public int deleteRefreshTokensByHashes(List<String> hashes) { return hashes.size(); }
-            @Override public List<String> findPrunableTokenFamilyIds(Instant cutoff, int limit) {
-                if (fDone) return List.of();
-                fDone = true;
-                return List.of("of_1");
-            }
-            @Override public int deleteTokenFamiliesByIds(List<String> familyIds) { return familyIds.size(); }
-            @Override public List<String> findPrunableAuthCodeIds(Instant cutoff, int limit) {
-                if (aDone) return List.of();
-                aDone = true;
-                return List.of("oa_1");
-            }
-            @Override public int deleteAuthCodesByIds(List<String> ids) { return ids.size(); }
-            @Override public List<String> findPrunableUnusedDcrClientIds(Instant createdBefore, int limit) {
-                if (cDone) return List.of();
-                cDone = true;
-                return List.of("oc_ok", "oc_fk_conflict");
-            }
-            @Override public int deleteClientById(String clientId) {
-                if ("oc_fk_conflict".equals(clientId)) {
-                    throw new DataIntegrityViolationException("fk still referenced");
-                }
-                return 1;
-            }
-        };
-        OAuthPruneService fallbackPruner = new OAuthPruneService(pruningRepo, settings, keyStore, bootstrapService, txManager, clock);
+        OAuthPruneService fallbackPruner = fallbackPruner();
         OAuthPruneService.PruneSummary summary = fallbackPruner.pruneOnce(policyHolder.current());
         assertThat(summary.deletedRefreshTokens()).isEqualTo(2);
         assertThat(summary.deletedTokenFamilies()).isEqualTo(1);
@@ -689,7 +655,7 @@ class OAuthServicesFlowTest {
         OAuthServerSettings fullyDisabled = OAuthServerSettings.disabled();
         assertThat(fullyDisabled.anyOAuthEnabled()).isFalse();
         assertThat(new OAuthServerSettings(false, true, PUBLIC_URL, AUTH_URL, PUBLIC_URL, settings.keyDirectory()).anyOAuthEnabled()).isTrue();
-        OAuthKeyAdminService noKeyDirAdmin = new OAuthKeyAdminService(fullyDisabled, keyStore, repo, bootstrapService, e -> {}, txManager, clock);
+        OAuthKeyAdminService noKeyDirAdmin = new OAuthKeyAdminService(fullyDisabled, keyStore, repo, bootstrapService, _ -> {}, txManager, clock);
         assertThatThrownBy(() -> noKeyDirAdmin.retireKey(active2, "admin")).isInstanceOf(IllegalStateException.class);
 
         OAuthKeyId active3 = keyAdminService.listKeys().stream()
@@ -698,11 +664,11 @@ class OAuthServicesFlowTest {
             @Override public int markSigningKeyVerifyOnly(OAuthKeyId keyId, Instant retireRequestedAt) { return 0; }
         };
         racingRepo.keys.putAll(repo.keys);
-        OAuthKeyAdminService racingKeyAdmin = new OAuthKeyAdminService(settings, keyStore, racingRepo, bootstrapService, e -> {}, txManager, clock);
+        OAuthKeyAdminService racingKeyAdmin = new OAuthKeyAdminService(settings, keyStore, racingRepo, bootstrapService, _ -> {}, txManager, clock);
         assertThatThrownBy(() -> racingKeyAdmin.retireKey(active3, "admin")).isInstanceOf(IllegalStateException.class);
 
         OAuthServerSettings disabledSettings = new OAuthServerSettings(false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL, settings.keyDirectory());
-        OAuthKeyAdminService disabledKeyAdmin = new OAuthKeyAdminService(disabledSettings, keyStore, repo, bootstrapService, e -> {}, txManager, clock);
+        OAuthKeyAdminService disabledKeyAdmin = new OAuthKeyAdminService(disabledSettings, keyStore, repo, bootstrapService, _ -> {}, txManager, clock);
         assertThat(disabledKeyAdmin.listKeys()).isNotEmpty();
         assertThatThrownBy(() -> disabledKeyAdmin.retireKey(active2, "admin")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> disabledKeyAdmin.forceRetireKey(active2, "admin")).isInstanceOf(IllegalArgumentException.class);
@@ -742,8 +708,8 @@ class OAuthServicesFlowTest {
         String raw = ((HandoffResult.Created) consentService.createHandoff(new AuthorizeRequest(
             clientId, "http://127.0.0.1/cb", "code", pkceChallenge(verifier), "S256", PUBLIC_URL, "mcp:tools offline_access", null
         ))).rawHandoffToken();
-        return extractQueryParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(
-            raw, consentService.pendingConsentId(raw).orElseThrow(), true, null, "owner")).redirectUrl(), "code");
+        return extractCodeParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(
+            raw, consentService.pendingConsentId(raw).orElseThrow(), true, null, "owner")).redirectUrl());
     }
 
     private TokenExchangeResult exchange(String clientId, String code, String verifier) {
@@ -838,7 +804,7 @@ class OAuthServicesFlowTest {
         assertThat(settings.mode()).as("a refused switch changes nothing").isEqualTo(OAuthOperatingMode.OFF);
         control.updateUrls("https://mcp2.example/mcp", AUTH_URL, "https://mcp2.example/mcp", "owner");
 
-        OAuthControlService failing = controlService(runtime, bootstrapService, s -> {
+        OAuthControlService failing = controlService(runtime, bootstrapService, _ -> {
             throw new IllegalStateException("disk full");
         });
         assertThatThrownBy(() -> failing.changeMode(OAuthOperatingMode.ON, "owner"))
@@ -885,23 +851,7 @@ class OAuthServicesFlowTest {
         assertThat(noKeyDir.mode()).isEqualTo(OAuthOperatingMode.OFF);
 
         // Key-ring bootstrap failure preserves underlying cause on ControlRefusedException
-        OAuthServerSettings brokenKeySettings = new OAuthServerSettings(
-            new OAuthServerSettings.Snapshot(false, false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL), keyDir, false);
-        OAuthServerSettings.KeyRingHolder ring3 = new OAuthServerSettings.KeyRingHolder();
-        OAuthServerRuntime brokenKeyRuntime = new OAuthServerRuntime(brokenKeySettings, policyHolder, ring3, new OAuthUriPolicy(), clock, new SecureRandom());
-        OAuthSigningKeyStore brokenKeyStore = new OAuthSigningKeyStore() {
-            @Override public void ensureSafeDirectory(Path directory) {}
-            @Override public Map<String, LoadedSigningKey> loadAllKeys(Path directory) {
-                throw new IllegalStateException("corrupted key directory");
-            }
-            @Override public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId keyId) {
-                throw new IllegalStateException("unreachable");
-            }
-            @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId keyId) {}
-        };
-        OAuthKeyBootstrapService brokenBootstrap = new OAuthKeyBootstrapService(brokenKeySettings, brokenKeyStore, freshRepo, ring3, txManager, clock, new SecureRandom());
-        OAuthControlService brokenKeyControl = new OAuthControlService(brokenKeyRuntime, freshRepo, brokenBootstrap,
-            new OAuthPruneService(freshRepo, brokenKeySettings, brokenKeyStore, brokenBootstrap, txManager, clock), singleProvider(null), auditEvents::add, txManager);
+        OAuthControlService brokenKeyControl = brokenKeyControl(keyDir, freshRepo);
         assertThatThrownBy(() -> brokenKeyControl.changeMode(OAuthOperatingMode.ON, "owner"))
             .isInstanceOfSatisfying(ControlRefusedException.class, e -> {
                 assertThat(e.refusal()).isEqualTo(Refusal.KEY_RING_UNAVAILABLE);
@@ -1037,8 +987,8 @@ class OAuthServicesFlowTest {
             cid, "https://app.example.com/cb", "code", pkceChallenge(verifier2), "S256", PUBLIC_URL, "mcp:tools", "st-ok"
         ))).rawHandoffToken();
         String approveId = consentService.pendingConsentId(approveCookie).orElseThrow();
-        String code = extractQueryParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(
-            approveCookie, approveId, true, "oauth:u1", "owner")).redirectUrl(), "code");
+        String code = extractCodeParam(((ConsentDecisionResult.Redirect) consentService.decideConsent(
+            approveCookie, approveId, true, "oauth:u1", "owner")).redirectUrl());
 
         // Owner removes app.example.com from BRIDGE_OAUTH_DCR_REDIRECT_HOSTS.
         policyHolder.update(policyHolder.current().withDcrRedirectHosts(List.of()));
@@ -1193,11 +1143,21 @@ class OAuthServicesFlowTest {
         )).isInstanceOf(IllegalArgumentException.class)
           .hasMessageContaining("control or format");
 
+        assertThatThrownBy(() -> adminService.registerManualClient(
+            "Valid Client", List.of("  https://client.example/cb  "), OAuthClientAuthMethod.NONE, "owner"
+        )).isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("leading or trailing whitespace");
+
         var created = adminService.registerManualClient(
-            "  Trimmed Manual Client  ", List.of("  https://client.example/cb  "), OAuthClientAuthMethod.NONE, "owner"
+            "  Trimmed Manual Client  ", List.of("https://client.example/cb"), OAuthClientAuthMethod.NONE, "owner"
         );
         assertThat(created.client().clientName()).isEqualTo("Trimmed Manual Client");
         assertThat(created.client().redirectUris()).containsExactly("https://client.example/cb");
+
+        assertThatThrownBy(() -> adminService.updateManualClient(
+            created.client().clientId(), "Updated Client", List.of("https://client.example/cb "), "owner"
+        )).isInstanceOf(IllegalArgumentException.class)
+          .hasMessageContaining("leading or trailing whitespace");
 
         assertThatThrownBy(() -> adminService.updateManualClient(
             created.client().clientId(), "Updated\u0007Bell", List.of("https://client.example/cb"), "owner"
@@ -1228,7 +1188,7 @@ class OAuthServicesFlowTest {
 
         AtomicBoolean persisted = new AtomicBoolean(false);
         OAuthAdminService persistingAdmin = new OAuthAdminService(
-            runtime, repo, singleProvider(p -> { persisted.set(true); return true; }), auditEvents::add, txManager
+            runtime, repo, singleProvider(_ -> { persisted.set(true); return true; }), auditEvents::add, txManager
         );
         auditEvents.clear();
         assertThat(persistingAdmin.updateRuntimePolicy(hugePolicy, "owner")).isTrue();
@@ -1278,7 +1238,7 @@ class OAuthServicesFlowTest {
         var redirect = (OAuthConsentService.ConsentDecisionResult.Redirect) consentService.decideConsent(
             approved.rawHandoffToken(), approvedConsentId, true, "oauth:u1", "owner"
         );
-        String issuedCode = extractQueryParam(redirect.redirectUrl(), "code");
+        String issuedCode = extractCodeParam(redirect.redirectUrl());
 
         // Revoking the client must deny the pending handoff, invalidate the unconsumed auth code, and block both paths
         assertThat(adminService.revokeClient(client.clientId(), "owner")).isZero();
@@ -1310,7 +1270,7 @@ class OAuthServicesFlowTest {
         var redirect = (OAuthConsentService.ConsentDecisionResult.Redirect) consentService.decideConsent(
             handoff.rawHandoffToken(), consentId, true, "oauth:u1", "owner"
         );
-        String code = extractQueryParam(redirect.redirectUrl(), "code");
+        String code = extractCodeParam(redirect.redirectUrl());
         var issued = (OAuthTokenService.TokenExchangeResult.Issued) tokenService.exchangeToken(new OAuthTokenService.TokenRequest(
             "authorization_code", code, "https://client.example/cb", verifier,
             null, "https://mcp.example/mcp", client.clientId().value(), null, OAuthClientAuthMethod.NONE
@@ -1339,10 +1299,11 @@ class OAuthServicesFlowTest {
 
         OAuthTokenService racingTokenService = new OAuthTokenService(runtime, racingRepo, new OAuthAccessTokenCodec(JsonMapper.shared()), auditEvents::add, trackingTx);
         int refreshCountBefore = racingRepo.refreshTokens.size();
-        var result = racingTokenService.exchangeToken(new OAuthTokenService.TokenRequest(
+        OAuthTokenService.TokenRequest refreshReq = new OAuthTokenService.TokenRequest(
             "refresh_token", null, null, null, issued.refreshToken(),
             "https://mcp.example/mcp", client.clientId().value(), null, OAuthClientAuthMethod.NONE
-        ));
+        );
+        var result = racingTokenService.exchangeToken(refreshReq);
         assertThat(result).isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT));
         assertThat(rolledBack.get()).isTrue();
         assertThat(racingRepo.refreshTokens).hasSize(refreshCountBefore);
@@ -1371,10 +1332,7 @@ class OAuthServicesFlowTest {
         missingRowRepo.clients.putAll(repo.clients);
         missingRowRepo.families.putAll(repo.families);
         OAuthTokenService missingRowService = new OAuthTokenService(runtime, missingRowRepo, new OAuthAccessTokenCodec(JsonMapper.shared()), auditEvents::add, missingTx);
-        var missingResult = missingRowService.exchangeToken(new OAuthTokenService.TokenRequest(
-            "refresh_token", null, null, null, issued.refreshToken(),
-            "https://mcp.example/mcp", client.clientId().value(), null, OAuthClientAuthMethod.NONE
-        ));
+        var missingResult = missingRowService.exchangeToken(refreshReq);
         assertThat(missingResult).isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT));
         assertThat(missingRolledBack.get()).isTrue();
     }
@@ -1639,18 +1597,7 @@ class OAuthServicesFlowTest {
     void bootstrapCleansUpGeneratedKeyOnDbFailureAndControlIsolatesAuditFailure(@TempDir Path tempDir) {
         // 1. Bootstrap Phase 3 DB insert failure deletes the newly generated key file on disk
         InMemoryKeyStore failingBootstrapStore = new InMemoryKeyStore();
-        OAuthRepository failingInsertRepo = new InMemoryOAuthRepository() {
-            @Override public void insertSigningKey(SigningKeyRow row) {
-                throw new IllegalStateException("db insert boom");
-            }
-        };
-        OAuthServerSettings freshSettings = new OAuthServerSettings(
-            true, true, PUBLIC_URL, AUTH_URL, PUBLIC_URL, tempDir.resolve("orphan-check")
-        );
-        OAuthKeyBootstrapService failingBootstrap = new OAuthKeyBootstrapService(
-            freshSettings, failingBootstrapStore, failingInsertRepo, new OAuthServerSettings.KeyRingHolder(),
-            txManager, clock, new SecureRandom()
-        );
+        OAuthKeyBootstrapService failingBootstrap = failingBootstrap(tempDir, failingBootstrapStore);
         assertThatThrownBy(failingBootstrap::run)
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("db insert boom");
@@ -1714,6 +1661,78 @@ class OAuthServicesFlowTest {
         }
     }
 
+    private OAuthPruneService fallbackPruner() {
+        OAuthRepository pruningRepo = new InMemoryOAuthRepository() {
+            private boolean rDone, fDone, aDone, cDone;
+            @Override public List<String> findPrunableRefreshTokenHashes(Instant cutoff, int limit) {
+                if (rDone) return List.of();
+                rDone = true;
+                return List.of("h1", "h2");
+            }
+            @Override public int deleteRefreshTokensByHashes(List<String> hashes) { return hashes.size(); }
+            @Override public List<String> findPrunableTokenFamilyIds(Instant cutoff, int limit) {
+                if (fDone) return List.of();
+                fDone = true;
+                return List.of("of_1");
+            }
+            @Override public int deleteTokenFamiliesByIds(List<String> familyIds) { return familyIds.size(); }
+            @Override public List<String> findPrunableAuthCodeIds(Instant cutoff, int limit) {
+                if (aDone) return List.of();
+                aDone = true;
+                return List.of("oa_1");
+            }
+            @Override public int deleteAuthCodesByIds(List<String> ids) { return ids.size(); }
+            @Override public List<String> findPrunableUnusedDcrClientIds(Instant createdBefore, int limit) {
+                if (cDone) return List.of();
+                cDone = true;
+                return List.of("oc_ok", "oc_fk_conflict");
+            }
+            @Override public int deleteClientById(String clientId) {
+                if ("oc_fk_conflict".equals(clientId)) {
+                    throw new DataIntegrityViolationException("fk still referenced");
+                }
+                return 1;
+            }
+        };
+        return new OAuthPruneService(pruningRepo, settings, keyStore, bootstrapService, txManager, clock);
+    }
+
+    private OAuthControlService brokenKeyControl(Path keyDir, InMemoryOAuthRepository freshRepo) {
+        OAuthServerSettings brokenKeySettings = new OAuthServerSettings(
+            new OAuthServerSettings.Snapshot(false, false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL), keyDir, false
+        );
+        OAuthServerSettings.KeyRingHolder ring3 = new OAuthServerSettings.KeyRingHolder();
+        OAuthServerRuntime brokenKeyRuntime = new OAuthServerRuntime(brokenKeySettings, policyHolder, ring3, new OAuthUriPolicy(), clock, new SecureRandom());
+        OAuthSigningKeyStore brokenKeyStore = new OAuthSigningKeyStore() {
+            @Override public void ensureSafeDirectory(Path directory) {}
+            @Override public Map<String, LoadedSigningKey> loadAllKeys(Path directory) {
+                throw new IllegalStateException("corrupted key directory");
+            }
+            @Override public LoadedSigningKey generateAndSaveKey(Path directory, OAuthKeyId keyId) {
+                throw new IllegalStateException("unreachable");
+            }
+            @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId keyId) {}
+        };
+        OAuthKeyBootstrapService brokenBootstrap = new OAuthKeyBootstrapService(brokenKeySettings, brokenKeyStore, freshRepo, ring3, txManager, clock, new SecureRandom());
+        return new OAuthControlService(brokenKeyRuntime, freshRepo, brokenBootstrap,
+            new OAuthPruneService(freshRepo, brokenKeySettings, brokenKeyStore, brokenBootstrap, txManager, clock), singleProvider(null), auditEvents::add, txManager);
+    }
+
+    private OAuthKeyBootstrapService failingBootstrap(Path tempDir, InMemoryKeyStore failingBootstrapStore) {
+        OAuthRepository failingInsertRepo = new InMemoryOAuthRepository() {
+            @Override public void insertSigningKey(SigningKeyRow row) {
+                throw new IllegalStateException("db insert boom");
+            }
+        };
+        OAuthServerSettings freshSettings = new OAuthServerSettings(
+            true, true, PUBLIC_URL, AUTH_URL, PUBLIC_URL, tempDir.resolve("orphan-check")
+        );
+        return new OAuthKeyBootstrapService(
+            freshSettings, failingBootstrapStore, failingInsertRepo, new OAuthServerSettings.KeyRingHolder(),
+            txManager, clock, new SecureRandom()
+        );
+    }
+
     private List<TokenFamilyRow> families() {
         return List.copyOf(repo.families.values());
     }
@@ -1723,15 +1742,15 @@ class OAuthServicesFlowTest {
             .encodeToString(MessageDigest.getInstance("SHA-256").digest(verifier.getBytes(StandardCharsets.US_ASCII)));
     }
 
-    private static String extractQueryParam(String url, String name) {
+    private static String extractCodeParam(String url) {
         String q = url.substring(url.indexOf('?') + 1);
         for (String part : q.split("&")) {
             int eq = part.indexOf('=');
-            if (eq > 0 && part.substring(0, eq).equals(name)) {
+            if (eq > 0 && part.substring(0, eq).equals("code")) {
                 return part.substring(eq + 1);
             }
         }
-        throw new AssertionError("Missing query param " + name + " in " + url);
+        throw new AssertionError("Missing query param code in " + url);
     }
 
     private static <T> ObjectProvider<T> singleProvider(T instance) {

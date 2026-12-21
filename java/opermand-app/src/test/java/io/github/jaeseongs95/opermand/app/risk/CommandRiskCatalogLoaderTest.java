@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.app.risk;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
-import java.lang.reflect.Method;
 import java.net.URL;
 import java.net.URLClassLoader;
 import java.nio.file.Files;
@@ -12,12 +11,35 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.mockito.Mockito;
 import org.springframework.beans.factory.BeanCreationException;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.transaction.PlatformTransactionManager;
 
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactPayloadStore;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
+import io.github.jaeseongs95.opermand.app.artifact.StagingTimes;
+import io.github.jaeseongs95.opermand.app.attachment.AttachmentStore;
+import io.github.jaeseongs95.opermand.app.audit.AuditLog;
+import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
+import io.github.jaeseongs95.opermand.app.capacity.RuntimeCapacityStore;
 import io.github.jaeseongs95.opermand.app.config.CoreAppConfiguration;
+import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseStore;
+import io.github.jaeseongs95.opermand.app.device.DeviceTokenStore;
+import io.github.jaeseongs95.opermand.app.file.UploadAdmission;
+import io.github.jaeseongs95.opermand.app.journal.HistoryQuery;
+import io.github.jaeseongs95.opermand.app.journal.OperationJournal;
+import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
+import io.github.jaeseongs95.opermand.app.output.OutputManifestStore;
+import io.github.jaeseongs95.opermand.app.output.OutputPayloadStore;
+import io.github.jaeseongs95.opermand.app.policy.CommandPolicyStore;
+import io.github.jaeseongs95.opermand.app.remote.RemoteFileTransfer;
+import io.github.jaeseongs95.opermand.app.remote.TransferLimits;
+import io.github.jaeseongs95.opermand.app.storage.StorageProtection;
+import io.github.jaeseongs95.opermand.app.target.TargetPlatformRegistry;
+import io.github.jaeseongs95.opermand.app.target.TargetSource;
 import io.github.jaeseongs95.opermand.domain.command.CommandRiskCatalog;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.DeserializationFeature;
@@ -38,12 +60,10 @@ class CommandRiskCatalogLoaderTest {
     }
 
     @Test
-    @DisplayName("CoreAppConfiguration explicitly registers CommandRiskCatalogLoader as a @Bean and fails startup on a corrupt catalog")
+    @DisplayName("Real CoreAppConfiguration registers CommandRiskCatalogLoader as a @Bean and fails startup on a corrupt catalog")
     void coreAppConfigurationRegistersLoaderAndFailsOnCorruptCatalog(@TempDir Path tempDir) throws Exception {
-        Method beanMethod = CoreAppConfiguration.class.getDeclaredMethod("commandRiskCatalogLoader", JsonMapper.class);
-        assertThat(beanMethod.isAnnotationPresent(Bean.class)).isTrue();
-
-        ApplicationContextRunner runner = new ApplicationContextRunner().withUserConfiguration(RiskLoaderContextConfig.class);
+        ApplicationContextRunner runner = new ApplicationContextRunner()
+            .withUserConfiguration(CoreAppCollaboratorsConfig.class, CoreAppConfiguration.class);
         runner.run(context -> {
             assertThat(context).hasNotFailed();
             assertThat(context).hasSingleBean(CommandRiskCatalogLoader.class);
@@ -76,16 +96,34 @@ class CommandRiskCatalogLoaderTest {
     }
 
     @Configuration(proxyBeanMethods = false)
-    static class RiskLoaderContextConfig {
+    static class CoreAppCollaboratorsConfig {
 
         @Bean
         JsonMapper jsonMapper() {
             return JsonMapper.builder().disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES).build();
         }
 
-        @Bean
-        CommandRiskCatalogLoader commandRiskCatalogLoader(JsonMapper jsonMapper) {
-            return new CoreAppConfiguration().commandRiskCatalogLoader(jsonMapper);
-        }
+        @Bean PlatformTransactionManager txManager() { return Mockito.mock(PlatformTransactionManager.class); }
+        @Bean MaintenanceStore maintenanceStore() { return Mockito.mock(MaintenanceStore.class); }
+        @Bean StorageProtection storageProtection() { return Mockito.mock(StorageProtection.class); }
+        @Bean ArtifactRegistry artifactRegistry() { return Mockito.mock(ArtifactRegistry.class); }
+        @Bean ArtifactPayloadStore artifactPayloadStore() { return Mockito.mock(ArtifactPayloadStore.class); }
+        @Bean AttachmentStore attachmentStore() { return Mockito.mock(AttachmentStore.class); }
+        @Bean OutputManifestStore outputManifestStore() { return Mockito.mock(OutputManifestStore.class); }
+        @Bean OutputPayloadStore outputPayloadStore() { return Mockito.mock(OutputPayloadStore.class); }
+        @Bean TargetPlatformRegistry targetPlatformRegistry() { return Mockito.mock(TargetPlatformRegistry.class); }
+        @Bean RemoteFileTransfer remoteFileTransfer() { return Mockito.mock(RemoteFileTransfer.class); }
+        @Bean TransferLimits transferLimits() { return Mockito.mock(TransferLimits.class); }
+        @Bean StagingTimes stagingTimes() { return StagingTimes.defaults(); }
+        @Bean UploadAdmission uploadAdmission() { return Mockito.mock(UploadAdmission.class); }
+        @Bean OperationJournal operationJournal() { return Mockito.mock(OperationJournal.class); }
+        @Bean RuntimeCapacityStore runtimeCapacityStore() { return Mockito.mock(RuntimeCapacityStore.class); }
+        @Bean ConfiguredTargets configuredTargets() { return Mockito.mock(ConfiguredTargets.class); }
+        @Bean DesktopLeaseStore desktopLeaseStore() { return Mockito.mock(DesktopLeaseStore.class); }
+        @Bean DeviceTokenStore deviceTokenStore() { return Mockito.mock(DeviceTokenStore.class); }
+        @Bean AuditLog auditLog() { return Mockito.mock(AuditLog.class); }
+        @Bean HistoryQuery historyQuery() { return Mockito.mock(HistoryQuery.class); }
+        @Bean TargetSource targetSource() { return Mockito.mock(TargetSource.class); }
+        @Bean CommandPolicyStore commandPolicyStore() { return Mockito.mock(CommandPolicyStore.class); }
     }
 }

@@ -22,5 +22,5 @@ interface PolicyRuleRowRepository extends CrudRepository<PolicyRuleRow, String> 
     /** Deletes every rule; the child command-name rows are deleted first because they reference the rules. */
     @Modifying
     @Query("DELETE FROM command_policy_rule")
-    int deleteAllRules();
+    void deleteAllRules();
 }

@@ -22,6 +22,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -34,6 +35,7 @@ import java.util.regex.Pattern;
 
 import javax.sql.DataSource;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -235,10 +237,10 @@ class PostgresExternalDbmsTest {
         assertThat(migrations.expand()).isEqualTo(EXPECTED_EXPAND_MIGRATIONS);
         assertThat(migrations.expand()).isZero();
 
-        // Revoke UPDATE/DELETE on append-only tables post-migration as required by least-privilege setup.
+        // Revoke UPDATE/DELETE on all append-only tables post-migration as required by least-privilege setup.
         try (Connection ownerConn = ownerDataSource.getConnection();
              Statement stmt = ownerConn.createStatement()) {
-            stmt.execute("REVOKE UPDATE, DELETE ON TABLE audit_record, operation_execution_timeline FROM " + quoteIdent(appUser));
+            stmt.execute("REVOKE UPDATE, DELETE ON TABLE audit_record, operation_execution_timeline, device_token, device_token_revocation, operation_event FROM " + quoteIdent(appUser));
         }
 
         // 4. Verify PostgreSQL SqlBuilder catalog & Korean encoding probe queries.
@@ -366,6 +368,44 @@ class PostgresExternalDbmsTest {
             .isInstanceOf(DataAccessException.class)
             .satisfies(ex -> assertThat(extractSqlState(ex)).isEqualTo("42501"));
 
+        // Verify append-only enforcement on device_token, device_token_revocation, and operation_event.
+        assertThatThrownBy(() -> appClient.sql(
+            "UPDATE device_token SET name = 'tampered' WHERE id = :id"
+        ).param("id", tokenId.value()).update())
+            .isInstanceOf(DataAccessException.class)
+            .satisfies(ex -> assertThat(extractSqlState(ex)).isEqualTo("42501"));
+        assertThatThrownBy(() -> appClient.sql(
+            "DELETE FROM device_token WHERE id = :id"
+        ).param("id", tokenId.value()).update())
+            .isInstanceOf(DataAccessException.class)
+            .satisfies(ex -> assertThat(extractSqlState(ex)).isEqualTo("42501"));
+        assertThatThrownBy(() -> appClient.sql(
+            "UPDATE device_token_revocation SET revoked_by = 'tampered' WHERE token_id = :id"
+        ).param("id", tokenId.value()).update())
+            .isInstanceOf(DataAccessException.class)
+            .satisfies(ex -> assertThat(extractSqlState(ex)).isEqualTo("42501"));
+        assertThatThrownBy(() -> appClient.sql(
+            "DELETE FROM device_token_revocation WHERE token_id = :id"
+        ).param("id", tokenId.value()).update())
+            .isInstanceOf(DataAccessException.class)
+            .satisfies(ex -> assertThat(extractSqlState(ex)).isEqualTo("42501"));
+
+        appClient.sql(
+            "INSERT INTO operation_event (operation_id, version, state, occurred_at) VALUES (:id, 1, 'RUNNING', :at)"
+        ).param("id", timelineOpId).param("at", timestamps.write(FIXED_NOW)).update();
+        assertThat(appClient.sql("SELECT COUNT(*) FROM operation_event WHERE operation_id = :id AND version = 1")
+            .param("id", timelineOpId).query(Long.class).single()).isEqualTo(1L);
+        assertThatThrownBy(() -> appClient.sql(
+            "UPDATE operation_event SET state = 'FAILED' WHERE operation_id = :id AND version = 1"
+        ).param("id", timelineOpId).update())
+            .isInstanceOf(DataAccessException.class)
+            .satisfies(ex -> assertThat(extractSqlState(ex)).isEqualTo("42501"));
+        assertThatThrownBy(() -> appClient.sql(
+            "DELETE FROM operation_event WHERE operation_id = :id AND version = 1"
+        ).param("id", timelineOpId).update())
+            .isInstanceOf(DataAccessException.class)
+            .satisfies(ex -> assertThat(extractSqlState(ex)).isEqualTo("42501"));
+
         // 8. Verify Spring Data JDBC @Query Instant stores (DesktopLeaseStore, StagedRemoveStore) + non-empty LIMIT.
         verifySpringDataStoresAndLimitOnPostgres18(hex64, timestamps);
 
@@ -410,7 +450,7 @@ class PostgresExternalDbmsTest {
             // Non-empty LIMIT verification: 2 rows exist, LIMIT 1 returns exactly 1 row.
             JdbcClient appClient = JdbcClient.create(appDataSource);
             List<String> limited = appClient.sql(
-                "SELECT session_id FROM desktop_lease ORDER BY opened_at ASC " + new SqlBuilder(appDataSource).generateLimit(":lim")
+                "SELECT session_id FROM desktop_lease ORDER BY opened_at " + new SqlBuilder(appDataSource).generateLimit(":lim")
             ).param("lim", 1).query(String.class).list();
             assertThat(limited).containsExactly(sess1);
 
@@ -482,6 +522,24 @@ class PostgresExternalDbmsTest {
         assertThat(updated).isNotNull();
         assertThat(updated.ttlMinutes()).isEqualTo(240);
 
+        // Non-duplicate PG18 error (22021 invalid UTF-8 NUL byte) inside savePolicy must roll back savepoint without poisoning outer tx (no 25P02).
+        AtomicBoolean spoofedEmptyForBadInsert = new AtomicBoolean(false);
+        JdbcClient badInsertClient = delegatingClient(appClient, (sql, inner) -> {
+            if (sql.contains("UPDATE admin_session_policy") && spoofedEmptyForBadInsert.compareAndSet(false, true)) {
+                return zeroUpdateSpec(inner);
+            }
+            return null;
+        });
+        JdbcAdminSessionStore badInsertSessions = new JdbcAdminSessionStore(badInsertClient, appJdbc, timestamps);
+        Long countAfterBadSave = tx.execute(_ -> {
+            assertThatThrownBy(() -> badInsertSessions.savePolicy(180, "bad\0by", FIXED_NOW.plusSeconds(20)))
+                .isInstanceOf(DataAccessException.class)
+                .satisfies(ex -> assertThat(extractSqlState(ex)).isEqualTo("22021"));
+            return appJdbc.queryForObject("SELECT COUNT(*) FROM admin_session_policy", Long.class);
+        });
+        assertThat(spoofedEmptyForBadInsert).isTrue();
+        assertThat(countAfterBadSave).isEqualTo(1L);
+
         String familyId = UUID.randomUUID().toString();
         String tokenHash = "e".repeat(64);
         sessions.insertFamily(new AdminSessionFamily(
@@ -521,23 +579,27 @@ class PostgresExternalDbmsTest {
 
         // 2. Cross-connection unique-key race inside an active PG18 transaction must NOT poison the transaction (no 25P02).
         AtomicBoolean injected = new AtomicBoolean(false);
-        JdbcClient raceClient = delegatingClient(appClient, (sql, inner) -> {
-            if (sql.contains("COALESCE(MAX(streak_no)") && injected.compareAndSet(false, true)) {
-                try (Connection ext = openConnection(isolatedJdbcUrl, appUser, appPassword);
-                     PreparedStatement ps = ext.prepareStatement(
-                         "INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state, open_flag) "
-                             + "VALUES ('ADMIN_LOGIN_REFUSED', '10.0.0.55', 'tx-owner', 1, 1, ?, ?, 'OPEN', 1)"
-                     )) {
-                    ps.setObject(1, timestamps.write(FIXED_NOW));
-                    ps.setObject(2, timestamps.write(FIXED_NOW));
-                    ps.executeUpdate();
-                } catch (SQLException ex) {
-                    throw new IllegalStateException("External race insert failed", ex);
-                }
+        org.springframework.jdbc.core.JdbcOperations raceOps = new org.springframework.jdbc.core.JdbcTemplate(appDataSource) {
+            @Override
+            public <T> T execute(org.springframework.jdbc.core.@NonNull ConnectionCallback<T> action) {
+                return super.execute((org.springframework.jdbc.core.ConnectionCallback<T>) conn -> action.doInConnection(interceptingConnection(conn, sql -> {
+                    if (sql.contains("COALESCE(MAX(streak_no)") && injected.compareAndSet(false, true)) {
+                        try (Connection ext = openConnection(isolatedJdbcUrl, appUser, appPassword);
+                             PreparedStatement ps = ext.prepareStatement(
+                                 "INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state, open_flag) "
+                                     + "VALUES ('ADMIN_LOGIN_REFUSED', '10.0.0.55', 'tx-owner', 1, 1, ?, ?, 'OPEN', 1)"
+                             )) {
+                            ps.setObject(1, timestamps.write(FIXED_NOW));
+                            ps.setObject(2, timestamps.write(FIXED_NOW));
+                            ps.executeUpdate();
+                        } catch (SQLException ex) {
+                            throw new IllegalStateException("External race insert failed", ex);
+                        }
+                    }
+                })));
             }
-            return null;
-        });
-        JdbcRefusalStreakLog racingStreaks = new JdbcRefusalStreakLog(raceClient, appJdbc, timestamps);
+        };
+        JdbcRefusalStreakLog racingStreaks = new JdbcRefusalStreakLog(appClient, raceOps, timestamps);
         Long followUpCount = tx.execute(_ -> {
             racingStreaks.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.55", "tx-owner", FIXED_NOW.plusSeconds(1));
             return appJdbc.queryForObject(
@@ -547,6 +609,34 @@ class PostgresExternalDbmsTest {
         });
         assertThat(injected).isTrue();
         assertThat(followUpCount).isEqualTo(2L);
+
+        // 3. Non-duplicate PG18 error (22021 NUL byte) in record() and closeOpen() inside an active tx must NOT poison the tx (no 25P02).
+        Long countAfterBadStreak = tx.execute(_ -> {
+            streaks.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.56", "bad\0subject", FIXED_NOW.plusSeconds(2));
+            streaks.closeOpen(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "bad\0source", FIXED_NOW.plusSeconds(3));
+            return appJdbc.queryForObject(
+                "SELECT attempt_count FROM audit_refusal_streak WHERE source_key = '10.0.0.55' AND subject_key = 'tx-owner'",
+                Long.class
+            );
+        });
+        assertThat(countAfterBadStreak).isEqualTo(2L);
+    }
+
+    private static Connection interceptingConnection(Connection delegate, java.util.function.Consumer<String> onPrepare) {
+        return (Connection) java.lang.reflect.Proxy.newProxyInstance(
+            Connection.class.getClassLoader(),
+            new Class<?>[] {Connection.class},
+            (_, method, args) -> {
+                if ("prepareStatement".equals(method.getName()) && args != null && args.length >= 1 && args[0] instanceof String sql) {
+                    onPrepare.accept(sql);
+                }
+                try {
+                    return method.invoke(delegate, args);
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    throw ex.getTargetException();
+                }
+            }
+        );
     }
 
     private static JdbcClient delegatingClient(
@@ -560,10 +650,7 @@ class PostgresExternalDbmsTest {
                 if ("sql".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof String sql) {
                     JdbcClient.StatementSpec inner = delegate.sql(sql);
                     JdbcClient.StatementSpec override = interceptor.apply(sql, inner);
-                    if (override != null) {
-                        return override;
-                    }
-                    return inner;
+                    return Objects.requireNonNullElse(override, inner);
                 }
                 try {
                     return method.invoke(delegate, args);

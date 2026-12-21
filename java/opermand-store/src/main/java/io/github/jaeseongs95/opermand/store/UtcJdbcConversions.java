@@ -19,6 +19,7 @@ import java.util.Locale;
 
 import javax.sql.DataSource;
 
+import org.jspecify.annotations.NonNull;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.annotation.Bean;
@@ -54,7 +55,7 @@ class UtcJdbcConversions {
     static BeanPostProcessor utcTimestampDataSourcePostProcessor() {
         return new BeanPostProcessor() {
             @Override
-            public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
+            public Object postProcessAfterInitialization(@NonNull Object bean, @NonNull String beanName) throws BeansException {
                 if (bean instanceof DataSource dataSource && !(bean instanceof UtcTimestampDataSource)) {
                     return new UtcTimestampDataSource(dataSource);
                 }
@@ -73,7 +74,7 @@ class UtcJdbcConversions {
         }
 
         @Override
-        public LocalDateTime convert(Instant source) {
+        public LocalDateTime convert(@NonNull Instant source) {
             return timestamps.write(source);
         }
     }
@@ -89,7 +90,7 @@ class UtcJdbcConversions {
         }
 
         @Override
-        public Instant convert(LocalDateTime source) {
+        public Instant convert(@NonNull LocalDateTime source) {
             return timestamps.read(source);
         }
     }
@@ -102,12 +103,12 @@ class UtcJdbcConversions {
         }
 
         @Override
-        public Connection getConnection() throws SQLException {
+        public @NonNull Connection getConnection() throws SQLException {
             return wrapConnection(obtainTargetDataSource().getConnection());
         }
 
         @Override
-        public Connection getConnection(String username, String password) throws SQLException {
+        public @NonNull Connection getConnection(@NonNull String username, @NonNull String password) throws SQLException {
             return wrapConnection(obtainTargetDataSource().getConnection(username, password));
         }
 
@@ -133,15 +134,9 @@ class UtcJdbcConversions {
         }
     }
 
-    private static final class ConnectionHandler implements InvocationHandler {
+    private record ConnectionHandler(Connection target) implements InvocationHandler {
 
         private static final Object UNHANDLED = new Object();
-
-        private final Connection target;
-
-        ConnectionHandler(Connection target) {
-            this.target = target;
-        }
 
         @Override
         public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
@@ -181,15 +176,7 @@ class UtcJdbcConversions {
         }
     }
 
-    private static final class StatementHandler implements InvocationHandler {
-
-        private final Statement target;
-        private final Connection connectionProxy;
-
-        StatementHandler(Statement target, Connection connectionProxy) {
-            this.target = target;
-            this.connectionProxy = connectionProxy;
-        }
+    private record StatementHandler(Statement target, Connection connectionProxy) implements InvocationHandler {
 
         @Override
         public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {

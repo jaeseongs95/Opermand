@@ -66,8 +66,14 @@ class WellKnownSidLookupTest {
     void stderrIsIsolatedFromStdout() throws IOException {
         TestStorage.requireAbility("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
             "the file store of the test folder has no acl view (it is a posix store)");
-        String first = TestStorage.resolveWellKnownSid("S-1-1-0");
-        // Must be a single clean line with no error/warning lines mixed in.
-        assertThat(first).doesNotContain("\n").doesNotContain("\r").isNotBlank();
+        String expected = TestStorage.resolveWellKnownSid("S-1-1-0");
+        // Bypass cache and force the real subprocess to emit a diagnostic line on stderr.
+        String isolated = TestStorage.resolveWellKnownSidUncachedWithStderrProbe("S-1-1-0");
+        assertThat(isolated)
+            .isEqualTo(expected)
+            .doesNotContain("noise-on-stderr")
+            .doesNotContain("\n")
+            .doesNotContain("\r")
+            .isNotBlank();
     }
 }

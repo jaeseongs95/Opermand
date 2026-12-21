@@ -40,15 +40,16 @@ class SqlBuilderDdlTranslationTest {
     @Test
     @DisplayName("Preserves single-quoted strings, double-quoted identifiers, escaped quotes, and comments untouched")
     void preservesLiteralsEscapedQuotesAndComments() {
-        String sql = "CREATE TABLE _t1 (\n"
-                + "  -- position scope timestamp(6) inside line comment\n"
-                + "  /* block * comment with position and timestamp(6) */\n"
-                + "  note VARCHAR(64) DEFAULT 'it''s a timestamp(6) position',\n"
-                + "  \"quoted\"\"col\" VARCHAR(16),\n"
-                + "  ratio INTEGER CHECK (10 / 2 - 1 > 0),\n"
-                + "  position INTEGER,\n"
-                + "  scope VARCHAR(32)\n"
-                + ")";
+        String sql = """
+                CREATE TABLE _t1 (
+                  -- position scope timestamp(6) inside line comment
+                  /* block * comment with position and timestamp(6) */
+                  note VARCHAR(64) DEFAULT 'it''s a timestamp(6) position',
+                  "quoted""col" VARCHAR(16),
+                  ratio INTEGER CHECK (10 / 2 - 1 > 0),
+                  position INTEGER,
+                  scope VARCHAR(32)
+                )""";
 
         String mysql = SqlBuilder.translateMigrationDdl(Database.MYSQL, sql);
         assertThat(mysql)
@@ -112,18 +113,24 @@ class SqlBuilderDdlTranslationTest {
     @Test
     @DisplayName("Rewrites ALTER TABLE ADD COLUMN past leading whitespace, line comments, and block comments")
     void rewritesAlterAddColumnPastLeadingTrivia() {
-        String withTrivia = "  -- leading line comment\n"
-                + "  /* leading * block comment */\n"
-                + "  ALTER TABLE events ADD COLUMN occurred_at TIMESTAMP(6) NOT NULL  ";
+        String withTrivia = """
+                  -- leading line comment
+                  /* leading * block comment */
+                  ALTER TABLE events ADD COLUMN occurred_at TIMESTAMP(6) NOT NULL \s\
+                """;
 
         assertThat(SqlBuilder.translateMigrationDdl(Database.ORACLE, withTrivia))
-                .isEqualTo("  -- leading line comment\n"
-                        + "  /* leading * block comment */\n"
-                        + "  ALTER TABLE events ADD (occurred_at TIMESTAMP(6) NOT NULL)");
+                .isEqualTo("""
+                  -- leading line comment
+                  /* leading * block comment */
+                  ALTER TABLE events ADD (occurred_at TIMESTAMP(6) NOT NULL)\
+                """);
         assertThat(SqlBuilder.translateMigrationDdl(Database.SQLSERVER, withTrivia))
-                .isEqualTo("  -- leading line comment\n"
-                        + "  /* leading * block comment */\n"
-                        + "  ALTER TABLE events ADD occurred_at DATETIME2(6) NOT NULL");
+                .isEqualTo("""
+                  -- leading line comment
+                  /* leading * block comment */
+                  ALTER TABLE events ADD occurred_at DATETIME2(6) NOT NULL\
+                """);
         assertThat(SqlBuilder.translateMigrationDdl(Database.H2, withTrivia))
                 .isEqualTo(withTrivia);
 
@@ -233,18 +240,19 @@ class SqlBuilderDdlTranslationTest {
     @Test
     @DisplayName("Splits nullable UNIQUE constraints for SQL Server and Db2 across quoted NOT NULL columns, table clauses, and malformed fragments")
     void splitsNullableUniqueConstraintsAndHandlesTableClausesAndQuotedColumns() {
-        String mixed = "CREATE TABLE t_quoted (\n"
-                + "  \"col_a\" INT NOT NULL,\n"
-                + "  `col_b` INT NOT NULL,\n"
-                + "  [col_c] INT NOT NULL,\n"
-                + "  x INT NOT NULL,\n"
-                + "  note VARCHAR(32) DEFAULT 'a,b''c',\n"
-                + "  PRIMARY KEY (x),\n"
-                + "  UNIQUE (note),\n"
-                + "  CHECK (x > 0 AND \"col_a\" > 0),\n"
-                + "  FOREIGN KEY (x) REFERENCES other_tbl (x),\n"
-                + "  CONSTRAINT uq_mixed UNIQUE (\"col_a\", `col_b`, [col_c], x, note)\n"
-                + ")";
+        String mixed = """
+                CREATE TABLE t_quoted (
+                  "col_a" INT NOT NULL,
+                  `col_b` INT NOT NULL,
+                  [col_c] INT NOT NULL,
+                  x INT NOT NULL,
+                  note VARCHAR(32) DEFAULT 'a,b''c',
+                  PRIMARY KEY (x),
+                  UNIQUE (note),
+                  CHECK (x > 0 AND "col_a" > 0),
+                  FOREIGN KEY (x) REFERENCES other_tbl (x),
+                  CONSTRAINT uq_mixed UNIQUE ("col_a", `col_b`, [col_c], x, note)
+                )""";
 
         List<String> sqlServer = SqlBuilder.translateMigrationStatements(Database.SQLSERVER, mixed);
         assertThat(sqlServer).hasSize(2);

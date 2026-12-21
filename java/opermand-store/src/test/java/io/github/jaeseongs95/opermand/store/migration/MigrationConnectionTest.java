@@ -12,6 +12,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import javax.sql.DataSource;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
@@ -30,13 +31,13 @@ class MigrationConnectionTest {
         AtomicInteger opened = new AtomicInteger();
         DataSource counting = new DelegatingDataSource(freshDatabase()) {
             @Override
-            public Connection getConnection() throws SQLException {
+            public @NonNull Connection getConnection() throws SQLException {
                 opened.incrementAndGet();
                 return super.getConnection();
             }
 
             @Override
-            public Connection getConnection(String username, String password) throws SQLException {
+            public @NonNull Connection getConnection(@NonNull String username, @NonNull String password) throws SQLException {
                 opened.incrementAndGet();
                 return super.getConnection(username, password);
             }

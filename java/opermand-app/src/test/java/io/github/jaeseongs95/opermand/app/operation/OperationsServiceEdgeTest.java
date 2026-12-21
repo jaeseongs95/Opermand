@@ -54,7 +54,6 @@ class OperationsServiceEdgeTest {
     private static final TargetRevision REV = new TargetRevision(DIGESTER.digestUtf8("rev"));
 
     private OperationJournal journal;
-    private CurrentTargets targets;
     private ChangeWaiters waiters;
     private RunningExecutions running;
     private OperationWrites writes;
@@ -64,7 +63,7 @@ class OperationsServiceEdgeTest {
     @BeforeEach
     void setUp() {
         journal = mock(OperationJournal.class);
-        targets = mock(CurrentTargets.class);
+        CurrentTargets targets = mock(CurrentTargets.class);
         waiters = mock(ChangeWaiters.class);
         running = mock(RunningExecutions.class);
         writes = mock(OperationWrites.class);

@@ -69,8 +69,8 @@ public class ArtifactReaper {
 
     /** One run. The scheduler calls {@link #reapOnSchedule()}; a caller that wants the report (a test, the lifecycle) calls this. */
     public ReapReport reap() {
-        if (gate.permission() instanceof ReapPermission.Suspended suspended) {
-            return new ReapReport.Suspended(suspended.reason());
+        if (gate.permission() instanceof ReapPermission.Suspended(ReapPermission.SuspendReason reason)) {
+            return new ReapReport.Suspended(reason);
         }
         int removed = 0;
         int failed = 0;
@@ -106,9 +106,9 @@ public class ArtifactReaper {
     }
 
     private void remove(ArtifactRecord due) {
-        if (due.state() == ArtifactState.CONSUMING && due.consumption() instanceof ConsumeState.Consuming consuming) {
+        if (due.state() == ArtifactState.CONSUMING && due.consumption() instanceof ConsumeState.Consuming(ConsumeReason consumeReason)) {
             payloads.delete(due.id());
-            writeTx.executeWithoutResult(status -> registry.completeConsume(due.id(), consuming.reason()));
+            writeTx.executeWithoutResult(status -> registry.completeConsume(due.id(), consumeReason));
             return;
         }
         ReleaseReason reason = due.state() == ArtifactState.DELETING ? ReleaseReason.ABANDONED : ReleaseReason.EXPIRED;

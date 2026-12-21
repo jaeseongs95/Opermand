@@ -445,8 +445,10 @@ class SourceOperationRunnerTest {
         assertThat(RemoteCommandRun.parseWorkdir(PathSyntax.POSIX, "/")).isEqualTo(new WorkingDirectory.Default());
         assertThatThrownBy(() -> new WorkingDirectory.DriveRoot(new WindowsDirectory("C:\\work"))).isInstanceOf(IllegalArgumentException.class);
 
-        OutputRendering.Rendered r1 = new OutputRendering.Rendered("{\"a\":1}".getBytes(StandardCharsets.UTF_8), "ok".getBytes(StandardCharsets.UTF_8));
-        OutputRendering.Rendered r2 = new OutputRendering.Rendered("{\"a\":1}".getBytes(StandardCharsets.UTF_8), "ok".getBytes(StandardCharsets.UTF_8));
+        byte[] jsonBytes = "{\"a\":1}".getBytes(StandardCharsets.UTF_8);
+        byte[] textBytes = "ok".getBytes(StandardCharsets.UTF_8);
+        OutputRendering.Rendered r1 = new OutputRendering.Rendered(jsonBytes, textBytes);
+        OutputRendering.Rendered r2 = new OutputRendering.Rendered(jsonBytes, textBytes);
         OutputRendering.Rendered diffJson = new OutputRendering.Rendered("{\"a\":2}".getBytes(StandardCharsets.UTF_8), "ok".getBytes(StandardCharsets.UTF_8));
         OutputRendering.Rendered diffText = new OutputRendering.Rendered("{\"a\":1}".getBytes(StandardCharsets.UTF_8), "no".getBytes(StandardCharsets.UTF_8));
         assertThat(r1).isEqualTo(r2).hasSameHashCodeAs(r2).isNotEqualTo(diffJson).isNotEqualTo(diffText).isNotEqualTo("other");

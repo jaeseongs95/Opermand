@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.migrate.run;
 
+import org.jspecify.annotations.NonNull;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
 
@@ -21,11 +22,12 @@ public final class DryRunRunner implements ApplicationRunner {
     }
 
     @Override
-    public void run(ApplicationArguments arguments) {
+    public void run(@NonNull ApplicationArguments arguments) {
         MigrationReport report = input.report();
         try {
             new TargetCheck(existing, report).check(input);
         } catch (RuntimeException e) {
+            // Surface store-read runtime failures in the dry-run report without catching Error.
             report.error("the 3.0 store could not be read for the dry run: " + e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }

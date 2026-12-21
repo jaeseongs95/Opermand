@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.domain.command;
 
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -36,8 +37,7 @@ public record SensitiveText(String value) {
     private static final String DOUBLE_QUOTE_ESCAPABLES = "$`\"\\";
     private static final char ANSI_C_QUOTE = 1;
     private static final int SHORT_OPTION_WINDOW = 32;
-    private static final int MAX_EQUALS_SUFFIX_CHECKS = 8;
-    private static final int MAX_AT_SUFFIX_CHECKS = 8;
+    private static final int MAX_PERCENT_DECODE_PASSES = 16;
     private static final Set<String> ETC_SENSITIVE_ENTRIES = Set.of(
         "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d", "opermand", "opermand.env",
         "master.passwd", "crypttab", "krb5.keytab");
@@ -62,19 +62,30 @@ public record SensitiveText(String value) {
 
     /** True when the text holds credential material. A well-formed secret reference alone is not credential material. */
     public boolean containsCredential() {
-        Matcher match = CREDENTIAL_MATERIAL.matcher(value);
-        while (match.find()) {
-            if (isReferencePrefix(match)) {
-                continue;
-            }
+        if (containsCredentialRaw(value)) {
             return true;
+        }
+        if (hasNonLayoutHidden(value)) {
+            return containsCredentialRaw(removeNonLayoutHidden(value))
+                || containsCredentialRaw(replaceNonLayoutHiddenWithSpace(value));
         }
         return false;
     }
 
     /** True when the text holds credential material or names a place where secrets live. */
     public boolean isSensitive() {
-        return containsCredential() || containsSensitivePlace();
+        if (containsCredentialRaw(value) || containsSensitivePlaceRaw(value)) {
+            return true;
+        }
+        if (hasNonLayoutHidden(value)) {
+            String removed = removeNonLayoutHidden(value);
+            if (containsCredentialRaw(removed) || containsSensitivePlaceRaw(removed)) {
+                return true;
+            }
+            String spaced = replaceNonLayoutHiddenWithSpace(value);
+            return containsCredentialRaw(spaced) || containsSensitivePlaceRaw(spaced);
+        }
+        return false;
     }
 
     /**
@@ -85,36 +96,105 @@ public record SensitiveText(String value) {
         if (rawValue == null || rawValue.isEmpty()) {
             return false;
         }
-        if (new SensitiveText(rawValue).containsCredential()) {
+        if (containsCredentialRaw(rawValue) || isSensitiveTokenForms(rawValue)) {
             return true;
         }
-        return isSensitiveTokenForms(rawValue);
+        if (hasNonLayoutHidden(rawValue)) {
+            String removed = removeNonLayoutHidden(rawValue);
+            if (containsCredentialRaw(removed) || isSensitiveTokenForms(removed)) {
+                return true;
+            }
+            String spaced = replaceNonLayoutHiddenWithSpace(rawValue);
+            return containsCredentialRaw(spaced) || isSensitiveTokenForms(spaced);
+        }
+        return false;
+    }
+
+    private static boolean containsCredentialRaw(String text) {
+        Matcher match = CREDENTIAL_MATERIAL.matcher(text);
+        while (match.find()) {
+            if (isReferencePrefix(match, text)) {
+                continue;
+            }
+            return true;
+        }
+        return false;
     }
 
     /** A match of exactly {@code secret:} that starts a name-free position and continues as a well-formed reference is the reference scheme, not an assignment. */
-    private boolean isReferencePrefix(Matcher match) {
+    private static boolean isReferencePrefix(Matcher match, String text) {
         if (!"secret:".equals(match.group())) {
             return false;
         }
         int start = match.start();
-        if (start > 0 && NAME_CHARACTER.matcher(value.substring(start - 1, start)).matches()) {
+        if (start > 0 && NAME_CHARACTER.matcher(text.substring(start - 1, start)).matches()) {
             return false;
         }
-        return SECRET_REFERENCE.matcher(value).region(start, value.length()).lookingAt();
+        return SECRET_REFERENCE.matcher(text).region(start, text.length()).lookingAt();
     }
 
-    private boolean containsSensitivePlace() {
-        int len = value.length();
+    private static boolean containsSensitivePlaceRaw(String text) {
+        int len = text.length();
         int i = 0;
         while (i < len) {
-            i = skipSeparators(value, i);
+            i = skipSeparators(text, i);
             int start = i;
-            i = scanTokenEnd(value, i);
-            if (i > start && isSensitiveRawToken(value.substring(start, i))) {
+            i = scanTokenEnd(text, i);
+            if (i > start && isSensitiveRawToken(text.substring(start, i))) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean hasNonLayoutHidden(String text) {
+        int len = text.length();
+        for (int i = 0; i < len; ) {
+            int cp = text.codePointAt(i);
+            if (isNonLayoutHidden(text, i, cp)) {
+                return true;
+            }
+            i += Character.charCount(cp);
+        }
+        return false;
+    }
+
+    private static String removeNonLayoutHidden(String text) {
+        StringBuilder out = new StringBuilder(text.length());
+        int len = text.length();
+        for (int i = 0; i < len; ) {
+            int cp = text.codePointAt(i);
+            if (!isNonLayoutHidden(text, i, cp)) {
+                out.appendCodePoint(cp);
+            }
+            i += Character.charCount(cp);
+        }
+        return out.toString();
+    }
+
+    private static String replaceNonLayoutHiddenWithSpace(String text) {
+        StringBuilder out = new StringBuilder(text.length());
+        int len = text.length();
+        for (int i = 0; i < len; ) {
+            int cp = text.codePointAt(i);
+            if (isNonLayoutHidden(text, i, cp)) {
+                out.append(' ');
+            } else {
+                out.appendCodePoint(cp);
+            }
+            i += Character.charCount(cp);
+        }
+        return out.toString();
+    }
+
+    private static boolean isNonLayoutHidden(String text, int index, int cp) {
+        if (cp == '\t' || cp == '\n') {
+            return false;
+        }
+        if (cp == '\r' && index + 1 < text.length() && text.charAt(index + 1) == '\n') {
+            return false;
+        }
+        return Utf8Text.isHiddenCodePoint(cp);
     }
 
     private static int skipSeparators(String text, int start) {
@@ -297,6 +377,9 @@ public record SensitiveText(String value) {
         if (hasSensitiveEqualsValue(token)) {
             return true;
         }
+        if (hasSensitiveSpanningUri(token)) {
+            return true;
+        }
         return isSensitiveAttachedShortOption(token);
     }
 
@@ -305,7 +388,6 @@ public record SensitiveText(String value) {
         if (eq < 0) {
             return false;
         }
-        int checkedSuffixes = 0;
         while (eq >= 0) {
             int valueStart = eq + 1;
             int nextEq = token.indexOf('=', valueStart);
@@ -313,12 +395,6 @@ public record SensitiveText(String value) {
                 String segment = nextEq < 0 ? token.substring(valueStart) : token.substring(valueStart, nextEq);
                 if (isSensitivePathOrAtFile(segment)) {
                     return true;
-                }
-                if (nextEq > valueStart && checkedSuffixes < MAX_EQUALS_SUFFIX_CHECKS) {
-                    checkedSuffixes++;
-                    if (isSensitivePathOrAtFile(token.substring(valueStart))) {
-                        return true;
-                    }
                 }
             }
             eq = nextEq;
@@ -341,7 +417,6 @@ public record SensitiveText(String value) {
         if (at < 0) {
             return false;
         }
-        int checkedSuffixes = 0;
         while (at >= 0) {
             int valueStart = at + 1;
             if (valueStart >= candidate.length()) {
@@ -352,15 +427,97 @@ public record SensitiveText(String value) {
             if (isSensitivePathOrList(segment)) {
                 return true;
             }
-            if (nextAt > valueStart && checkedSuffixes < MAX_AT_SUFFIX_CHECKS) {
-                checkedSuffixes++;
-                if (isSensitivePathOrList(candidate.substring(valueStart))) {
-                    return true;
-                }
-            }
             at = nextAt;
         }
         return false;
+    }
+
+    /**
+     * Scans URIs ({@code scheme://...} and case-insensitive {@code file:/...}) monotonically in {@code O(N)} time so
+     * arbitrary numbers of preceding {@code =} or {@code @} delimiters cannot evade detection of a URI containing {@code =} or {@code @}.
+     */
+    private static boolean hasSensitiveSpanningUri(String token) {
+        if (token.indexOf('=') < 0 && token.indexOf('@') < 0) {
+            return false;
+        }
+        if (token.indexOf(':') >= 0 && hasSensitiveSpanningUriRaw(token)) {
+            return true;
+        }
+        if (token.indexOf('%') >= 0) {
+            String decoded = percentDecodeBounded(token).replace('\\', '/');
+            return !decoded.equals(token) && decoded.indexOf(':') >= 0 && hasSensitiveSpanningUriRaw(decoded);
+        }
+        return false;
+    }
+
+    private static boolean hasSensitiveSpanningUriRaw(String text) {
+        int sep = findNextUriSchemeSep(text, 0, 0);
+        while (sep >= 0) {
+            int nextSep = findNextUriSchemeSep(text, sep + 1, sep + 1);
+            int sliceEnd = nextSep < 0 ? text.length() : findUriSliceEnd(text, sep + 1, nextSep);
+            int restStart = text.startsWith("://", sep) ? sep + 3 : sep + 1;
+            if (restStart < sliceEnd) {
+                String rest = text.substring(restStart, sliceEnd);
+                if (rest.startsWith("/")) {
+                    if (isSensitiveUriExtractedPath(rest)) {
+                        return true;
+                    }
+                } else {
+                    int pathSlash = rest.indexOf('/');
+                    if (pathSlash >= 0 && isSensitiveUriExtractedPath(rest.substring(pathSlash))) {
+                        return true;
+                    }
+                }
+            }
+            sep = nextSep;
+        }
+        return false;
+    }
+
+    private static int findNextUriSchemeSep(String text, int from, int floor) {
+        int colon = text.indexOf(':', from);
+        while (colon >= 0) {
+            if (text.startsWith("://", colon) && hasValidSchemeBefore(text, floor, colon)) {
+                return colon;
+            }
+            if (colon - floor >= 4
+                && text.regionMatches(true, colon - 4, "file", 0, 4)
+                && colon + 1 < text.length()
+                && text.charAt(colon + 1) == '/') {
+                return colon;
+            }
+            colon = text.indexOf(':', colon + 1);
+        }
+        return -1;
+    }
+
+    private static boolean hasValidSchemeBefore(String text, int floor, int colon) {
+        int pos = colon;
+        while (pos > floor && isUriSchemeChar(text.charAt(pos - 1))) {
+            pos--;
+        }
+        if (pos == colon) {
+            return false;
+        }
+        while (pos < colon && !Character.isLetter(text.charAt(pos))) {
+            pos++;
+        }
+        return pos < colon;
+    }
+
+    private static int findUriSliceEnd(String text, int floor, int nextSep) {
+        int pos = nextSep;
+        while (pos > floor && isUriSchemeChar(text.charAt(pos - 1))) {
+            pos--;
+        }
+        if (pos > floor && (text.charAt(pos - 1) == '=' || text.charAt(pos - 1) == '@')) {
+            return pos - 1;
+        }
+        return pos;
+    }
+
+    private static boolean isUriSchemeChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '+' || c == '.' || c == '-';
     }
 
     /**
@@ -528,14 +685,21 @@ public record SensitiveText(String value) {
         }
         if (stripped.indexOf('%') >= 0) {
             String decoded = percentDecodeBounded(stripped).replace('\\', '/');
-            return isSensitiveNormalizedPath(collapsePosixPath(decoded), true);
+            if (isSensitiveNormalizedPath(collapsePosixPath(decoded), true)) {
+                return true;
+            }
+            int decodedHash = decoded.indexOf('#');
+            return decodedHash >= 0 && isSensitiveNormalizedPath(collapsePosixPath(decoded.substring(0, decodedHash)), true);
         }
         return false;
     }
 
     private static String percentDecodeBounded(String input) {
         String current = input;
-        for (int pass = 0; pass < 2; pass++) {
+        for (int pass = 0; pass < MAX_PERCENT_DECODE_PASSES; pass++) {
+            if (current.indexOf('%') < 0) {
+                return current;
+            }
             String next = percentDecodeOnce(current);
             if (next.equals(current)) {
                 return current;
@@ -555,23 +719,32 @@ public record SensitiveText(String value) {
         while (i < len) {
             char c = input.charAt(i);
             if (c == '%' && i + 2 < len) {
-                int hi = Character.digit(input.charAt(i + 1), 16);
-                int lo = Character.digit(input.charAt(i + 2), 16);
+                int hi = asciiHexDigit(input.charAt(i + 1));
+                int lo = asciiHexDigit(input.charAt(i + 2));
                 if (hi >= 0 && lo >= 0) {
                     out.write((hi << 4) | lo);
                     i += 3;
                     continue;
                 }
             }
-            if (c < 0x80) {
-                out.write(c);
-            } else {
-                byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
-                out.write(utf8, 0, utf8.length);
-            }
-            i++;
+            int cp = input.codePointAt(i);
+            appendUtf8CodePoint(out, cp);
+            i += Character.charCount(cp);
         }
         return out.toString(StandardCharsets.UTF_8);
+    }
+
+    private static int asciiHexDigit(char c) {
+        if (c >= '0' && c <= '9') {
+            return c - '0';
+        }
+        if (c >= 'a' && c <= 'f') {
+            return 10 + (c - 'a');
+        }
+        if (c >= 'A' && c <= 'F') {
+            return 10 + (c - 'A');
+        }
+        return -1;
     }
 
     /** Strips single, double, and shell {@code $'...'} / {@code $"..."} quotes while turning backslashes into forward slashes so Windows paths stay segmented. */
@@ -727,7 +900,7 @@ public record SensitiveText(String value) {
         int digits = 0;
         int i = escPos + 1;
         while (i < raw.length() && digits < 2) {
-            int digit = Character.digit(raw.charAt(i), 16);
+            int digit = asciiHexDigit(raw.charAt(i));
             if (digit < 0) {
                 break;
             }
@@ -749,7 +922,7 @@ public record SensitiveText(String value) {
         int digits = 0;
         int i = escPos + 1;
         while (i < raw.length() && digits < maxDigits) {
-            int digit = Character.digit(raw.charAt(i), 16);
+            int digit = asciiHexDigit(raw.charAt(i));
             if (digit < 0) {
                 break;
             }
@@ -799,20 +972,28 @@ public record SensitiveText(String value) {
     }
 
     private static void appendUtf8Char(ByteArrayOutputStream out, char c) {
-        if (c < 0x80) {
-            out.write(c);
-        } else {
-            byte[] utf8 = String.valueOf(c).getBytes(StandardCharsets.UTF_8);
-            out.write(utf8, 0, utf8.length);
-        }
+        appendUtf8CodePoint(out, c);
     }
 
     private static void appendUtf8CodePoint(ByteArrayOutputStream out, int codePoint) {
-        if (codePoint < 0x80) {
+        if (codePoint < 0 || codePoint > Character.MAX_CODE_POINT || (codePoint >= 0xD800 && codePoint <= 0xDFFF)) {
+            out.write(0xEF);
+            out.write(0xBF);
+            out.write(0xBD);
+        } else if (codePoint < 0x80) {
             out.write(codePoint);
+        } else if (codePoint < 0x800) {
+            out.write(0xC0 | (codePoint >> 6));
+            out.write(0x80 | (codePoint & 0x3F));
+        } else if (codePoint < 0x10000) {
+            out.write(0xE0 | (codePoint >> 12));
+            out.write(0x80 | ((codePoint >> 6) & 0x3F));
+            out.write(0x80 | (codePoint & 0x3F));
         } else {
-            byte[] utf8 = new String(Character.toChars(codePoint)).getBytes(StandardCharsets.UTF_8);
-            out.write(utf8, 0, utf8.length);
+            out.write(0xF0 | (codePoint >> 18));
+            out.write(0x80 | ((codePoint >> 12) & 0x3F));
+            out.write(0x80 | ((codePoint >> 6) & 0x3F));
+            out.write(0x80 | (codePoint & 0x3F));
         }
     }
 

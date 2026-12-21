@@ -34,10 +34,6 @@ record OperandRules(int max, List<String> first, Predicate<String> each, Functio
         return new OperandRules(UNLIMITED, first, _ -> true);
     }
 
-    static OperandRules atMostWithFirst(int max, List<String> first) {
-        return new OperandRules(max, first, _ -> true);
-    }
-
     /** Every operand satisfies {@code each}. */
     static OperandRules allMatching(Predicate<String> each) {
         return new OperandRules(UNLIMITED, List.of(), each);

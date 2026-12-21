@@ -16,14 +16,14 @@ interface StagedRemoveRowRepository extends CrudRepository<StagedRemoveRow, Stri
 
     @Modifying
     @Query("INSERT INTO staged_remove (artifact_id, operation_key, input_digest, state, settled_at) VALUES (:artifactId, :key, :digest, :state, :settledAt)")
-    int insertRow(@Param("artifactId") String artifactId, @Param("key") String key, @Param("digest") String digest, @Param("state") String state,
-                  @Param("settledAt") Instant settledAt);
+    void insertRow(@Param("artifactId") String artifactId, @Param("key") String key, @Param("digest") String digest, @Param("state") String state,
+                   @Param("settledAt") Instant settledAt);
 
     @Modifying
     @Query("UPDATE staged_remove SET state = 'SETTLED', settled_at = :settledAt WHERE artifact_id = :artifactId AND operation_key = :key AND state = 'RESERVED'")
-    int markSettled(@Param("artifactId") String artifactId, @Param("key") String key, @Param("settledAt") Instant settledAt);
+    void markSettled(@Param("artifactId") String artifactId, @Param("key") String key, @Param("settledAt") Instant settledAt);
 
     @Modifying
     @Query("DELETE FROM staged_remove WHERE artifact_id = :id")
-    int deleteAllOf(@Param("id") String id);
+    void deleteAllOf(@Param("id") String id);
 }

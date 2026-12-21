@@ -85,14 +85,22 @@ class MigrateSourceUnitTest {
     void sqliteFileSafetyAndSchemaChecks(@TempDir Path tempDir) throws Exception {
         Path dir = tempDir.resolve("folder.sqlite");
         Files.createDirectories(dir);
-        assertThatThrownBy(() -> SqliteFile.openReadOnly(dir))
+        assertThatThrownBy(() -> {
+            try (SqliteFile _ = SqliteFile.openReadOnly(dir)) {
+                // Expect openReadOnly to reject the directory before returning.
+            }
+        })
             .isInstanceOf(SourceUnusableException.class)
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNSAFE_FILE));
 
         Path walDb = tempDir.resolve("with-wal.sqlite");
         Files.writeString(walDb, "", StandardCharsets.UTF_8);
         Files.writeString(tempDir.resolve("with-wal.sqlite-wal"), "pending", StandardCharsets.UTF_8);
-        assertThatThrownBy(() -> SqliteFile.openReadOnly(walDb))
+        assertThatThrownBy(() -> {
+            try (SqliteFile _ = SqliteFile.openReadOnly(walDb)) {
+                // Expect openReadOnly to reject the non-quiescent database.
+            }
+        })
             .isInstanceOf(SourceUnusableException.class)
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.NOT_QUIESCENT));
 
@@ -209,7 +217,11 @@ class MigrateSourceUnitTest {
             Path sidecar = tempDir.resolve("dot-check.sqlite" + suffix);
             Files.writeString(sidecar, "pending", StandardCharsets.UTF_8);
             try {
-                assertThatThrownBy(() -> SqliteFile.openReadOnly(dotPath))
+                assertThatThrownBy(() -> {
+                    try (SqliteFile _ = SqliteFile.openReadOnly(dotPath)) {
+                        // Expect openReadOnly to reject the non-quiescent database.
+                    }
+                })
                     .isInstanceOf(SourceUnusableException.class)
                     .satisfies(ex -> {
                         SourceUnusableException sue = (SourceUnusableException) ex;
@@ -224,7 +236,11 @@ class MigrateSourceUnitTest {
         Path externalDir = Files.createDirectories(tempDir.resolve("external-sidecar"));
         Path linkedSidecar = createDirectoryLink(tempDir.resolve("dot-check.sqlite-wal"), externalDir);
         try {
-            assertThatThrownBy(() -> SqliteFile.openReadOnly(dotPath))
+            assertThatThrownBy(() -> {
+                try (SqliteFile _ = SqliteFile.openReadOnly(dotPath)) {
+                    // Expect openReadOnly to reject the linked sidecar.
+                }
+            })
                 .isInstanceOf(SourceUnusableException.class)
                 .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.NOT_QUIESCENT));
         } finally {
@@ -246,7 +262,11 @@ class MigrateSourceUnitTest {
         Path externalTarget = Files.writeString(tempDir.resolve("outside-sidecar"), "data", StandardCharsets.UTF_8);
         Path symlinkWal = Files.createSymbolicLink(tempDir.resolve("dot-symlink.sqlite-wal"), externalTarget);
         try {
-            assertThatThrownBy(() -> SqliteFile.openReadOnly(dotPath))
+            assertThatThrownBy(() -> {
+                try (SqliteFile _ = SqliteFile.openReadOnly(dotPath)) {
+                    // Expect openReadOnly to reject the symlinked WAL sidecar.
+                }
+            })
                 .isInstanceOf(SourceUnusableException.class)
                 .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.NOT_QUIESCENT));
         } finally {
@@ -255,11 +275,30 @@ class MigrateSourceUnitTest {
 
         Path danglingJournal = Files.createSymbolicLink(tempDir.resolve("dot-symlink.sqlite-journal"), tempDir.resolve("missing-target"));
         try {
-            assertThatThrownBy(() -> SqliteFile.openReadOnly(dotPath))
+            assertThatThrownBy(() -> {
+                try (SqliteFile _ = SqliteFile.openReadOnly(dotPath)) {
+                    // Expect openReadOnly to reject the dangling journal symlink.
+                }
+            })
                 .isInstanceOf(SourceUnusableException.class)
                 .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.NOT_QUIESCENT));
         } finally {
             Files.deleteIfExists(danglingJournal);
+        }
+    }
+
+    @Test
+    @DisplayName("SqliteFile opens databases whose path contains percent and fragment characters via URI encoding")
+    void sqliteFileOpensPathsWithUriSpecialCharacters(@TempDir Path tempDir) throws Exception {
+        Path specialDir = Files.createDirectories(tempDir.resolve("dir%25#frag"));
+        Path dbPath = specialDir.resolve("legacy#1%20.sqlite");
+        try (Connection c = DriverManager.getConnection("jdbc:sqlite:" + dbPath.toUri().toASCIIString());
+             Statement st = c.createStatement()) {
+            st.execute("CREATE TABLE items (id TEXT)");
+        }
+        try (SqliteFile sf = SqliteFile.openReadOnly(dbPath)) {
+            assertThat(sf.name()).isEqualTo("legacy#1%20.sqlite");
+            assertThat(sf.columnsOf("items")).contains("id");
         }
     }
 }

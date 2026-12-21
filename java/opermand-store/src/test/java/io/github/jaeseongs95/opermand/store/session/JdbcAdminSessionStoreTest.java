@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -140,27 +141,28 @@ class JdbcAdminSessionStoreTest {
         ));
         store.insertToken(new AdminSessionToken(hashRace, famRace, t0, null));
         java.util.concurrent.CountDownLatch raceReady = new java.util.concurrent.CountDownLatch(2);
-        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            var revokeFuture = exec.submit(() -> {
-                raceReady.countDown();
-                raceReady.await();
-                return store.revokeFamily(famRace, t0.plusSeconds(550), AdminSessionRevocationReason.REVOKED);
-            });
-            var rotateFuture = exec.submit(() -> {
-                raceReady.countDown();
-                raceReady.await();
-                return store.markTokenRotated(hashRace, t0.plusSeconds(551));
-            });
-            boolean revokedOk = revokeFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            boolean rotatedOk = rotateFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            assertThat(revokedOk).isTrue();
-            if (!rotatedOk) {
-                assertThat(store.findToken(hashRace).orElseThrow().rotatedAt()).isNull();
+        try (var exec = java.util.concurrent.Executors.newFixedThreadPool(2)) {
+            try {
+                var revokeFuture = exec.submit(() -> {
+                    raceReady.countDown();
+                    raceReady.await();
+                    return store.revokeFamily(famRace, t0.plusSeconds(550), AdminSessionRevocationReason.REVOKED);
+                });
+                var rotateFuture = exec.submit(() -> {
+                    raceReady.countDown();
+                    raceReady.await();
+                    return store.markTokenRotated(hashRace, t0.plusSeconds(551));
+                });
+                boolean revokedOk = revokeFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                boolean rotatedOk = rotateFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(revokedOk).isTrue();
+                if (!rotatedOk) {
+                    assertThat(store.findToken(hashRace).orElseThrow().rotatedAt()).isNull();
+                }
+                assertThat(store.markTokenRotated(hashRace, t0.plusSeconds(552))).isFalse();
+            } finally {
+                exec.shutdownNow();
             }
-            assertThat(store.markTokenRotated(hashRace, t0.plusSeconds(552))).isFalse();
-        } finally {
-            exec.shutdownNow();
         }
         assertThat(store.revokeAllLive(t0.plusSeconds(600), AdminSessionRevocationReason.REVOKED_ALL)).isEqualTo(1);
         assertThat(store.findLiveFamilies(t0.plusSeconds(601))).isEmpty();
@@ -325,7 +327,7 @@ class JdbcAdminSessionStoreTest {
         }
 
         @Override
-        public StatementSpec sql(String sql) {
+        public @NonNull StatementSpec sql(@NonNull String sql) {
             StatementSpec inner = delegate.sql(sql);
             boolean firstPolicyUpdate = sql.contains("UPDATE admin_session_policy") && updatePolicyCalls++ == 0;
             if (!firstPolicyUpdate) {

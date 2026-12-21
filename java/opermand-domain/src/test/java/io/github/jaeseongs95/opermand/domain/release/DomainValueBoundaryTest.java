@@ -100,11 +100,15 @@ class DomainValueBoundaryTest {
 
         assertThatThrownBy(() -> new DeviceToken(id, "   ", digest, created, "owner", null, null))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeviceToken(id, "\u00A0\u3000\u2003", digest, created, "owner", null, null))
+            .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DeviceToken(id, "x".repeat(129), digest, created, "owner", null, null))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DeviceToken(id, "bad\u200Bname", digest, created, "owner", null, null))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DeviceToken(id, "ok", digest, created, "   ", null, null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new DeviceToken(id, "ok", digest, created, "\u00A0\u3000", null, null))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new DeviceToken(id, "ok", digest, created, "a".repeat(129), null, null))
             .isInstanceOf(IllegalArgumentException.class);
@@ -139,6 +143,22 @@ class DomainValueBoundaryTest {
 
         assertThatThrownBy(() -> new IssuedDeviceToken(id, "laptop", created, "wrong-prefix"))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new IssuedDeviceToken(id, "lap\u200Btop", created, "pdt1." + id.value() + ".secret"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new IssuedDeviceToken(id, "\u00A0\u3000", created, "pdt1." + id.value() + ".secret"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new IssuedDeviceToken(id, "laptop", created, "pdt1." + id.value() + ".sec\u200Bret"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary(id, "lap\u200Btop", created, null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary(id, "\u00A0\u3000", created, null))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.schedule.FenceKey(new TargetId("srv-1"), TargetRevision.of("b".repeat(64)), "key\u200Bx"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.schedule.FenceKey(new TargetId("srv-1"), TargetRevision.of("b".repeat(64)), ""))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.schedule.FenceKey(new TargetId("srv-1"), TargetRevision.of("b".repeat(64)), "k".repeat(513)))
+            .isInstanceOf(IllegalArgumentException.class);
         IssuedDeviceToken issued = new IssuedDeviceToken(id, "laptop", created, "pdt1." + id.value() + ".secret");
         assertThat(issued.toString()).contains("[redacted]").doesNotContain("secret");
     }
@@ -161,19 +181,25 @@ class DomainValueBoundaryTest {
     @Test
     @DisplayName("Utf8Text detects all hidden filler code points and ECMAScript whitespace code points")
     void utf8TextHiddenAndWhitespaceBoundaries() {
-        int[] fillers = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180E, 0x2800, 0x3164, 0xFFA0,
-            0xFE00, 0xFE0F, 0xFFF0, 0xFFFB, 0xFFFC, 0x2028, 0x2029, 0xE0000, 0xE0001, 0xE007F, 0xE0100, 0xE01EF};
+        int[] fillers = {0x034F, 0x115F, 0x1160, 0x17B4, 0x17B5, 0x180B, 0x180C, 0x180D, 0x180E, 0x180F,
+            0x2065, 0x2800, 0x3164, 0xFFA0, 0xFDD0, 0xFDEF, 0xFE00, 0xFE0F, 0xFFF0, 0xFFFB, 0xFFFC, 0xFFFD,
+            0xFFFE, 0xFFFF, 0x1FFFE, 0x1FFFF, 0x10FFFE, 0x10FFFF, 0x2028, 0x2029,
+            0xE0000, 0xE0001, 0xE007F, 0xE0080, 0xE00FF, 0xE0100, 0xE01EF, 0xE01F0, 0xE0FFF};
         for (int cp : fillers) {
             String s = "a" + Character.toString(cp) + "b";
             assertThat(new Utf8Text(s).hasHiddenCharacters()).as("codepoint U+%04X", cp).isTrue();
             assertThat(Utf8Text.hasInvalidOrHiddenCharacters(s)).as("static codepoint U+%04X", cp).isTrue();
         }
         // Code points just outside the blocked ranges remain allowed.
+        assertThat(new Utf8Text("a" + Character.toString(0x180A) + "b").hasHiddenCharacters()).isFalse();
+        assertThat(new Utf8Text("a" + Character.toString(0x1810) + "b").hasHiddenCharacters()).isFalse();
+        assertThat(new Utf8Text("a" + Character.toString(0xFDCF) + "b").hasHiddenCharacters()).isFalse();
+        assertThat(new Utf8Text("a" + Character.toString(0xFDF0) + "b").hasHiddenCharacters()).isFalse();
         assertThat(new Utf8Text("a" + Character.toString(0xFFEF) + "b").hasHiddenCharacters()).isFalse();
         assertThat(new Utf8Text("a" + Character.toString(0xFDFF) + "b").hasHiddenCharacters()).isFalse();
         assertThat(new Utf8Text("a" + Character.toString(0xFE10) + "b").hasHiddenCharacters()).isFalse();
-        assertThat(new Utf8Text("a" + Character.toString(0xE00FF) + "b").hasHiddenCharacters()).isFalse();
-        assertThat(new Utf8Text("a" + Character.toString(0xE01F0) + "b").hasHiddenCharacters()).isFalse();
+        assertThat(new Utf8Text("a" + Character.toString(0xDFFFD) + "b").hasHiddenCharacters()).isFalse();
+        assertThat(new Utf8Text("a" + Character.toString(0xE1000) + "b").hasHiddenCharacters()).isFalse();
 
         String ws = "\t\n\u000B\u000C\r\uFEFF\u2028\u2029\u00A0";
         assertThat(new Utf8Text(ws).isBlank()).isTrue();

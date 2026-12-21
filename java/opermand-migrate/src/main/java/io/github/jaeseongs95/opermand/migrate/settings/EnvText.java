@@ -84,12 +84,13 @@ final class EnvText {
             problems.add("line " + number + ": " + key + " is not a setting of 2.x, which refused it too");
             return;
         }
-        String written = match.group(2).strip();
-        String value = unquoted(written);
-        if (Utf8Text.hasInvalidOrHiddenCharacters(value)) {
+        String rawValue = match.group(2);
+        if (Utf8Text.hasInvalidOrHiddenCharacters(rawValue)) {
             problems.add("line " + number + ": the value of " + key + " holds a forbidden control or hidden character, which 2.x refused too");
             return;
         }
+        String written = rawValue.strip();
+        String value = unquoted(written);
         if (entries.containsKey(key)) {
             duplicates.add(key);
             entries.remove(key);

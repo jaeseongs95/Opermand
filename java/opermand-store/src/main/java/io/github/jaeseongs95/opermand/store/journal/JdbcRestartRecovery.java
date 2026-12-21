@@ -28,7 +28,7 @@ public class JdbcRestartRecovery implements RestartRecovery {
     private final OperationRowRepository operations;
     private final OperationStorage storage;
 
-    public JdbcRestartRecovery(OperationRowRepository operations, OperationStorage storage) {
+    JdbcRestartRecovery(OperationRowRepository operations, OperationStorage storage) {
         this.operations = operations;
         this.storage = storage;
     }

@@ -57,8 +57,8 @@ public class OutputReaper {
 
     /** One run. The scheduler calls {@link #reapOnSchedule()}; a caller that wants the report calls this. */
     public ReapReport reap() {
-        if (gate.permission() instanceof ReapPermission.Suspended suspended) {
-            return new ReapReport.Suspended(suspended.reason());
+        if (gate.permission() instanceof ReapPermission.Suspended(ReapPermission.SuspendReason reason)) {
+            return new ReapReport.Suspended(reason);
         }
         int removed = 0;
         int failed = 0;

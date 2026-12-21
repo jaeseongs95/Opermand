@@ -118,7 +118,7 @@ public final class OwnerOnlyFile {
                 created.add(dir);
             }
             return created;
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | Error e) {
             rollbackFolders(created);
             throw e;
         }

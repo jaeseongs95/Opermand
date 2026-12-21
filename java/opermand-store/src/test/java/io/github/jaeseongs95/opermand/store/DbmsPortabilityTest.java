@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -156,8 +157,8 @@ class DbmsPortabilityTest {
         aggregates.insert(row(OP_A, "request-key-000001", micro, micro));
         aggregates.insert(row(OP_B, "request-key-000002", nextMicro, nextMicro));
 
-        assertThat(aggregates.findById(OP_A, OperationRow.class).createdAt()).isEqualTo(micro);
-        assertThat(aggregates.findById(OP_B, OperationRow.class).createdAt()).isEqualTo(nextMicro);
+        assertThat(Objects.requireNonNull(aggregates.findById(OP_A, OperationRow.class)).createdAt()).isEqualTo(micro);
+        assertThat(Objects.requireNonNull(aggregates.findById(OP_B, OperationRow.class)).createdAt()).isEqualTo(nextMicro);
         assertThat(aggregates.count(Query.query(Criteria.where("createdAt").is(micro)), OperationRow.class)).as("equality on the microsecond (the keyset of the history)").isEqualTo(1L);
         assertThat(aggregates.count(Query.query(Criteria.where("createdAt").lessThan(nextMicro)), OperationRow.class)).as("one microsecond is an order").isEqualTo(1L);
         List<String> ascending = aggregates.findAll(Query.query(Criteria.empty()).sort(Sort.by("createdAt")), OperationRow.class).stream().map(OperationRow::id).toList();
@@ -171,7 +172,7 @@ class DbmsPortabilityTest {
         Instant fine = micro.plusNanos(789);
         aggregates.insert(row(OP_A, "request-key-000001", fine, fine));
 
-        assertThat(aggregates.findById(OP_A, OperationRow.class).createdAt()).isBetween(micro, micro.plusNanos(1_000));
+        assertThat(Objects.requireNonNull(aggregates.findById(OP_A, OperationRow.class)).createdAt()).isBetween(micro, micro.plusNanos(1_000));
     }
 
     // ---- S2-DB-14: CHAR ----
@@ -185,8 +186,8 @@ class DbmsPortabilityTest {
         jdbc.update(insert, "char-b", "abc");
 
         String stored = jdbc.queryForObject("SELECT target_connection FROM command_policy_rule WHERE target_id = 'char-a'", String.class);
-        assertThat(stored).startsWith("abc");
-        assertThat(stored.substring(3)).isBlank();
+        assertThat(stored).isNotNull().startsWith("abc");
+        assertThat(Objects.requireNonNull(stored).substring(3)).isBlank();
         assertThat(stored.stripTrailing()).isEqualTo("abc");
 
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM command_policy_rule WHERE target_id = 'char-a' AND target_connection = ?", Long.class, "abc")).isEqualTo(1L);

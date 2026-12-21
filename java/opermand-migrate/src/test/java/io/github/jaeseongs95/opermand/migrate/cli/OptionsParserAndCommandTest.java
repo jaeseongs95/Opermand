@@ -126,6 +126,38 @@ class OptionsParserAndCommandTest {
                 .isInstanceOf(UsageException.class)
                 .hasMessageContaining("local path");
         }
+
+        // Hidden/control characters and lone surrogates are rejected across all path flags (including --target without --env-file).
+        for (String hiddenPath : java.util.List.of(
+            src + Character.toString(0x202E),
+            src + Character.toString(0x200B),
+            src + Character.toString(0x2028),
+            src + "\uD800"
+        )) {
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + hiddenPath, "--target=" + dst}))
+                .as("--source hidden")
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("control or hidden character");
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + hiddenPath}))
+                .as("--target hidden")
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("control or hidden character");
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--env-file=" + hiddenPath, "--env-out=" + envOut}))
+                .as("--env-file hidden")
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("control or hidden character");
+            assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + dst, "--env-file=" + envIn, "--env-out=" + hiddenPath}))
+                .as("--env-out hidden")
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("control or hidden character");
+        }
+
+        // mklink argument validator rejects ';', ',', '=', and DEL (0x7F).
+        for (String badMklink : java.util.List.of("semi;link", "comma,link", "eq=link", "del\u007Flink")) {
+            assertThatThrownBy(() -> io.github.jaeseongs95.opermand.migrate.TestMigrateFsLinks.createNtfsJunction(tempDir.resolve(badMklink), src))
+                .as("mklink rejects %s", badMklink)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test

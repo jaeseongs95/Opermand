@@ -27,5 +27,5 @@ interface StagedActionRowRepository extends CrudRepository<StagedActionRow, Stri
 
     @Modifying
     @Query("DELETE FROM staged_action WHERE artifact_id = :id")
-    int deleteAllOf(@Param("id") String id);
+    void deleteAllOf(@Param("id") String id);
 }

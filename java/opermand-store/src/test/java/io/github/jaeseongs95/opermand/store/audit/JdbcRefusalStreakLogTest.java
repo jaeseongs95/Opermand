@@ -58,30 +58,31 @@ class JdbcRefusalStreakLogTest {
         for (int round = 0; round < 5; round++) {
             String source = "198.51.100." + (10 + round);
             CyclicBarrier barrier = new CyclicBarrier(threads);
-            ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor();
-            try {
-                List<Future<Void>> futures = new ArrayList<>(threads);
-                for (int i = 0; i < threads; i++) {
-                    final Instant at = T0.plusMillis(i);
-                    futures.add(pool.submit(() -> {
-                        barrier.await();
-                        log.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, source, "admin", at);
-                        return null;
-                    }));
+            try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
+                try {
+                    List<Future<Void>> futures = new ArrayList<>(threads);
+                    for (int i = 0; i < threads; i++) {
+                        final Instant at = T0.plusMillis(i);
+                        futures.add(pool.submit(() -> {
+                            barrier.await();
+                            log.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, source, "admin", at);
+                            return null;
+                        }));
+                    }
+                    for (Future<Void> future : futures) {
+                        future.get();
+                    }
+                } finally {
+                    pool.shutdownNow();
                 }
-                for (Future<Void> future : futures) {
-                    future.get();
-                }
-            } finally {
-                pool.shutdownNow();
             }
 
             List<Map<String, Object>> rows = jdbc.queryForList(
                 "SELECT streak_no, attempt_count, state FROM audit_refusal_streak WHERE source_key = ?", source);
             assertThat(rows).as("round %d", round).hasSize(1);
-            assertThat(((Number) rows.get(0).get("STREAK_NO")).longValue()).isEqualTo(1L);
-            assertThat(((Number) rows.get(0).get("ATTEMPT_COUNT")).longValue()).isEqualTo(100L);
-            assertThat(rows.get(0).get("STATE")).isEqualTo("OPEN");
+            assertThat(((Number) rows.getFirst().get("STREAK_NO")).longValue()).isEqualTo(1L);
+            assertThat(((Number) rows.getFirst().get("ATTEMPT_COUNT")).longValue()).isEqualTo(100L);
+            assertThat(rows.getFirst().get("STATE")).isEqualTo("OPEN");
         }
     }
 
@@ -174,7 +175,7 @@ class JdbcRefusalStreakLogTest {
         JdbcRefusalStreakLog seed = new JdbcRefusalStreakLog(jdbcClient, jdbc, timestamps);
         // Insert row via a separate committed statement once the racing caller selects NEXT_STREAK_NO
         java.util.concurrent.atomic.AtomicBoolean injected = new java.util.concurrent.atomic.AtomicBoolean(false);
-        JdbcClient raceClient = MockitoJdbcClients.beforeNextStreakNo(jdbcClient, () -> {
+        org.springframework.jdbc.core.JdbcOperations raceOps = MockitoJdbcClients.beforeNextStreakNo(jdbc, () -> {
             if (injected.compareAndSet(false, true)) {
                 jdbc.update(
                     "INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state, open_flag) "
@@ -183,9 +184,9 @@ class JdbcRefusalStreakLogTest {
                 );
             }
         });
-        JdbcRefusalStreakLog racingLog = new JdbcRefusalStreakLog(raceClient, jdbc, timestamps);
+        JdbcRefusalStreakLog racingLog = new JdbcRefusalStreakLog(jdbcClient, raceOps, timestamps);
         Long countAfter = tx.execute(_ -> {
-            // Force seed visibility only after initial miss via injected insert on separate transaction
+            // Force seed visibility only after initial miss via injected insert on same connection before INSERT attempt
             racingLog.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.55", "tx-owner", T0.plusSeconds(1));
             return jdbc.queryForObject(
                 "SELECT attempt_count FROM audit_refusal_streak WHERE source_key = '10.0.0.55' AND subject_key = 'tx-owner'",
@@ -198,15 +199,36 @@ class JdbcRefusalStreakLogTest {
     }
 
     private static final class MockitoJdbcClients {
-        static JdbcClient beforeNextStreakNo(JdbcClient delegate, Runnable hook) {
-            JdbcClient spy = org.mockito.Mockito.mock(JdbcClient.class);
-            org.mockito.Mockito.when(spy.sql(org.mockito.ArgumentMatchers.anyString())).thenAnswer(inv -> {
-                String sql = inv.getArgument(0, String.class);
-                if (sql.contains("COALESCE(MAX(streak_no)")) {
-                    hook.run();
-                }
-                return delegate.sql(sql);
-            });
+        static org.springframework.jdbc.core.JdbcOperations beforeNextStreakNo(
+            org.springframework.jdbc.core.JdbcOperations delegate,
+            Runnable hook
+        ) {
+            org.springframework.jdbc.core.JdbcOperations spy = org.mockito.Mockito.mock(org.springframework.jdbc.core.JdbcOperations.class);
+            org.mockito.Mockito.when(spy.execute(org.mockito.ArgumentMatchers.<org.springframework.jdbc.core.ConnectionCallback<Object>>any()))
+                .thenAnswer(inv -> {
+                    org.springframework.jdbc.core.ConnectionCallback<Object> cb = inv.getArgument(0);
+                    return delegate.execute((java.sql.Connection realConn) -> {
+                        java.sql.Connection proxyConn = (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+                            java.sql.Connection.class.getClassLoader(),
+                            new Class<?>[] { java.sql.Connection.class },
+                            (proxy, method, args) -> {
+                                if ("prepareStatement".equals(method.getName())
+                                    && args != null
+                                    && args.length > 0
+                                    && args[0] instanceof String sql
+                                    && sql.contains("COALESCE(MAX(streak_no)")) {
+                                    hook.run();
+                                }
+                                try {
+                                    return method.invoke(realConn, args);
+                                } catch (java.lang.reflect.InvocationTargetException ex) {
+                                    throw ex.getCause();
+                                }
+                            }
+                        );
+                        return cb.doInConnection(proxyConn);
+                    });
+                });
             return spy;
         }
     }

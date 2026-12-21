@@ -11,6 +11,7 @@ import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
+import org.jspecify.annotations.NonNull;
 
 /**
  * The rules that read text instead of bytecode: a string literal is not in the class file's reachable model, and a build file has no class at all.
@@ -18,14 +19,20 @@ import java.util.stream.Stream;
  */
 final class SourceRules {
 
-    record Violation(String rule, Path file, String message) {
+    record Violation(RuleIds rule, Path file, String message) {
         @Override
-        public String toString() {
+        public @NonNull String toString() {
             return rule + " " + file + ": " + message;
         }
     }
 
-    private static final Pattern PROJECT_DEPENDENCY = Pattern.compile("project\\(\":opermand-([a-z-]+)\"\\)");
+    private static final Pattern PROJECT_DEPENDENCY = Pattern.compile(
+        "project\\(\\s*(?:path\\s*=\\s*)?[\"']:opermand-([a-z-]+)[\"']\\s*\\)"
+    );
+    private static final Pattern TYPESAFE_PROJECT_DEPENDENCY = Pattern.compile(
+        "\\bprojects\\.opermand([A-Z][A-Za-z0-9]*)\\b"
+    );
+    private static final Pattern QUOTED_CONCAT = Pattern.compile("\"([^\"]*)\"\\s*\\+\\s*\"([^\"]*)\"");
     private static final Pattern LOMBOK_PATTERN = Pattern.compile("\\blombok\\b");
     private static final Pattern OS_SNIFFING_PATTERN = Pattern.compile(
         "\"os\\.(?:name|arch|version)\""
@@ -33,6 +40,10 @@ final class SourceRules {
             + "|\\bIS_OS_[A-Z0-9_]+\\b"
             + "|@(?:EnabledOnOs|DisabledOnOs)\\b"
             + "|\\bOS\\.(?:WINDOWS|LINUX|MAC|SOLARIS|AIX|FREEBSD|OPENBSD|OTHER)\\b"
+            + "|\\bStandardSystemProperty\\.OS_(?:NAME|ARCH|VERSION)\\b"
+            + "|\\bOperatingSystem\\.current\\s*\\("
+            + "|\\bcom\\.sun\\.jna\\.Platform\\b"
+            + "|\\bPlatform\\.is(?:Windows|Linux|Mac|Solaris|AIX|FreeBSD|OpenBSD|NetBSD|GNU|Android|WindowsCE|Intel|ARM|64Bit)\\s*\\("
     );
     private static final List<String> TEST_SOURCE_ROOTS = List.of(
         "src/test/java",
@@ -41,8 +52,12 @@ final class SourceRules {
         "src/realOpenSsh/java",
         "src/externalDbmsTest/java"
     );
+    private static final String CATCH_TRIVIA = "(?:\\s+|//[^\\r\\n]*+|/\\*[^*]*+(?:\\*(?!/)[^*]*+)*+\\*/)*+";
     private static final Pattern SWALLOWED_CATCH = Pattern.compile(
-        "\\bcatch\\s*+\\([^)]*+\\)\\s*+\\{\\s*+(?:(?://[^\\r\\n]*+|/\\*[^*]*+(?:\\*(?!/)[^*]*+)*+\\*/)\\s*+)*+}"
+        "\\bcatch\\s*+\\([^)]*+\\)\\s*+\\{"
+            + CATCH_TRIVIA
+            + "(?:(?:;|return\\s++null\\s*+;)" + CATCH_TRIVIA + ")*+"
+            + "}"
     );
 
     private final ModuleTable table;
@@ -72,15 +87,16 @@ final class SourceRules {
         try (Stream<Path> files = Files.walk(sources)) {
             for (Path file : files.filter(f -> f.toString().endsWith(".java")).toList()) {
                 String text = Files.readString(file);
-                // The system property key is a string literal. A value named "os" whose enum name() is read (os.name()) is no operating system judgement.
-                if (OS_SNIFFING_PATTERN.matcher(text).find()) {
+                // The system property key is a string literal (possibly split by concatenation or JLS Unicode escapes).
+                // A value named "os" whose enum name() is read (os.name()) is no operating system judgment.
+                if (hasOsSniffing(text)) {
                     violations.add(new Violation(RuleIds.OS, file, "uses OS name/platform sniffing instead of capability detection (Principles 1.1)"));
                 }
                 if (mainTree && LOMBOK_PATTERN.matcher(text).find()) {
                     violations.add(new Violation(RuleIds.LOMBOK, file, "refers to lombok (Principles 8.2)"));
                 }
                 if (mainTree && SWALLOWED_CATCH.matcher(text).find()) {
-                    violations.add(new Violation(RuleIds.SWALLOWED_CATCH, file, "has an empty catch block (Principles 6)"));
+                    violations.add(new Violation(RuleIds.SWALLOWED_CATCH, file, "has an empty or silent catch block (Principles 6)"));
                 }
             }
         } catch (IOException e) {
@@ -88,9 +104,92 @@ final class SourceRules {
         }
     }
 
+    private static boolean hasOsSniffing(String text) {
+        if (OS_SNIFFING_PATTERN.matcher(text).find()) {
+            return true;
+        }
+        String decoded = translateJavaUnicodeEscapes(text);
+        if (!decoded.equals(text) && OS_SNIFFING_PATTERN.matcher(decoded).find()) {
+            return true;
+        }
+        if (decoded.indexOf('+') >= 0) {
+            String collapsed = collapseQuotedConcats(decoded);
+            return !collapsed.equals(decoded) && OS_SNIFFING_PATTERN.matcher(collapsed).find();
+        }
+        return false;
+    }
+
+    private static String translateJavaUnicodeEscapes(String source) {
+        if (!source.contains("\\u")) {
+            return source;
+        }
+        StringBuilder out = new StringBuilder(source.length());
+        int len = source.length();
+        for (int i = 0; i < len; i++) {
+            char c = source.charAt(i);
+            if (c == '\\') {
+                if (i + 1 < len && source.charAt(i + 1) == '\\') {
+                    out.append("\\\\");
+                    i++;
+                    continue;
+                }
+                int u = i + 1;
+                while (u < len && source.charAt(u) == 'u') {
+                    u++;
+                }
+                if (u > i + 1 && u + 4 <= len) {
+                    int value = parseAsciiHex4(source, u);
+                    if (value >= 0) {
+                        out.append((char) value);
+                        i = u + 3;
+                        continue;
+                    }
+                }
+            }
+            out.append(c);
+        }
+        return out.toString();
+    }
+
+    private static int parseAsciiHex4(String text, int start) {
+        int value = 0;
+        for (int i = 0; i < 4; i++) {
+            char ch = text.charAt(start + i);
+            int digit;
+            if (ch >= '0' && ch <= '9') {
+                digit = ch - '0';
+            } else if (ch >= 'a' && ch <= 'f') {
+                digit = 10 + (ch - 'a');
+            } else if (ch >= 'A' && ch <= 'F') {
+                digit = 10 + (ch - 'A');
+            } else {
+                return -1;
+            }
+            value = (value << 4) | digit;
+        }
+        return value;
+    }
+
+    private static String collapseQuotedConcats(String text) {
+        String current = text;
+        for (int pass = 0; pass < 8; pass++) {
+            Matcher matcher = QUOTED_CONCAT.matcher(current);
+            if (!matcher.find()) {
+                return current;
+            }
+            StringBuilder out = new StringBuilder(current.length());
+            do {
+                matcher.appendReplacement(out, Matcher.quoteReplacement("\"" + matcher.group(1) + matcher.group(2) + "\""));
+            } while (matcher.find());
+            matcher.appendTail(out);
+            current = out.toString();
+        }
+        return current;
+    }
+
     /**
-     * A-DIR (Principles 3.2), A-LOMBOK (8.2) and A-REFLECT (8.2) in the build file of one module. {@code module} is the name without the portal- prefix;
-     * a null module is the root build file (no project dependencies to check).
+     * A-DIR (Principles 3.2), A-LOMBOK (8.2) and A-REFLECT (8.2) in the build file of one module. {@code module} is the name without the opermand- prefix;
+     * a null module is the root build or settings file (no project dependencies to check).
      */
     List<Violation> scanBuildFile(Path buildFile, String module) {
         String text;
@@ -100,7 +199,7 @@ final class SourceRules {
             throw new UncheckedIOException("cannot read " + buildFile, e);
         }
         List<Violation> violations = new ArrayList<>();
-        if (OS_SNIFFING_PATTERN.matcher(text).find()) {
+        if (hasOsSniffing(text)) {
             violations.add(new Violation(RuleIds.OS, buildFile, "uses OS name/platform sniffing instead of capability detection (Principles 1.1)"));
         }
         if (text.toLowerCase(Locale.ROOT).contains("lombok")) {
@@ -112,14 +211,31 @@ final class SourceRules {
             }
         }
         if (module != null && table.mayUse().containsKey(module)) {
-            Matcher matcher = PROJECT_DEPENDENCY.matcher(text);
-            while (matcher.find()) {
-                String used = matcher.group(1);
-                if (!table.mayUse().get(module).contains(used)) {
-                    violations.add(new Violation(RuleIds.DIR, buildFile, "opermand-" + module + " depends on opermand-" + used + " (Principles 3.2)"));
-                }
-            }
+            checkProjectDependencyMatches(PROJECT_DEPENDENCY.matcher(text), module, buildFile, false, violations);
+            checkProjectDependencyMatches(TYPESAFE_PROJECT_DEPENDENCY.matcher(text), module, buildFile, true, violations);
         }
         return violations;
+    }
+
+    private void checkProjectDependencyMatches(Matcher matcher, String module, Path buildFile, boolean camelCase, List<Violation> violations) {
+        while (matcher.find()) {
+            String raw = matcher.group(1);
+            String used = camelCase ? camelToKebab(raw) : raw;
+            if (!table.mayUse().get(module).contains(used)) {
+                violations.add(new Violation(RuleIds.DIR, buildFile, "opermand-" + module + " depends on opermand-" + used + " (Principles 3.2)"));
+            }
+        }
+    }
+
+    private static String camelToKebab(String value) {
+        StringBuilder out = new StringBuilder(value.length() + 4);
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (i > 0 && Character.isUpperCase(c)) {
+                out.append('-');
+            }
+            out.append(Character.toLowerCase(c));
+        }
+        return out.toString();
     }
 }

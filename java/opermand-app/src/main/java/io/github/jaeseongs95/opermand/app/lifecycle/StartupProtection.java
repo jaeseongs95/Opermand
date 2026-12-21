@@ -28,8 +28,8 @@ public class StartupProtection implements StartupStep {
 
     /** Throws {@link IllegalStateException} naming the folder and carrying the cause when a folder cannot be used (it is not a folder, or the file store cannot make it private to its owner). */
     public void verify() {
-        if (storageProtection.check() instanceof ProtectionCheck.Unprotected unprotected) {
-            throw new IllegalStateException("The " + unprotected.area() + " folder cannot be used; the application does not start and deletes nothing", unprotected.cause());
+        if (storageProtection.check() instanceof ProtectionCheck.Unprotected(var area, var cause)) {
+            throw new IllegalStateException("The " + area + " folder cannot be used; the application does not start and deletes nothing", cause);
         }
     }
 }

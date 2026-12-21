@@ -76,7 +76,7 @@ class ExpiryTimersTest {
         verify(f1).cancel(false);
 
         // Late invocation of the superseded first callback must not remove the newly armed timer slot
-        capturedTasks.get(0).run();
+        capturedTasks.getFirst().run();
         verify(expiry).expireIfDue(queued.id());
         verify(f2, never()).cancel(false);
 

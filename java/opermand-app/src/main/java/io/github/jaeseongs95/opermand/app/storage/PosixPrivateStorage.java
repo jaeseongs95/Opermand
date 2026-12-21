@@ -13,7 +13,6 @@ import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.nio.file.attribute.PosixFilePermission;
 import java.nio.file.attribute.PosixFilePermissions;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
@@ -21,6 +20,8 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Supplier;
+
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 
 /**
@@ -119,10 +120,7 @@ public final class PosixPrivateStorage implements PrivateStorage {
 
     @Override
     public void createFolder(Path folder) throws IOException {
-        Deque<Path> missing = new ArrayDeque<>();
-        for (Path path = folder.toAbsolutePath(); path != null && !Files.exists(path, LinkOption.NOFOLLOW_LINKS); path = path.getParent()) {
-            missing.push(path);
-        }
+        Deque<Path> missing = PrivateStorages.missingDirectories(folder);
         List<Path> created = new ArrayList<>();
         for (Path path : missing) {
             try {
@@ -238,10 +236,24 @@ public final class PosixPrivateStorage implements PrivateStorage {
         if (owner == null || owner.isBlank()) {
             throw new UnsafeStorageException(target.toString(), label + " has no owner principal");
         }
-        if (!AclPrivateStorage.principalMatchesProcessUser(owner, procUser)) {
+        if (!ownerNameMatchesProcessUser(owner, procUser)) {
             throw new UnsafeStorageException(target.toString(),
                 label + " owner " + owner + " does not match current process user " + procUser);
         }
+    }
+
+    /**
+     * Compares a POSIX owner name against the current process user using case-sensitive exact matching.
+     * Blank values and strings containing control, format, or invalid Unicode characters are rejected before comparison.
+     */
+    static boolean ownerNameMatchesProcessUser(String owner, String procUser) {
+        if (owner == null || procUser == null
+            || owner.isBlank() || procUser.isBlank()
+            || Utf8Text.hasInvalidOrHiddenCharacters(owner)
+            || Utf8Text.hasInvalidOrHiddenCharacters(procUser)) {
+            return false;
+        }
+        return owner.equals(procUser);
     }
 
     private void requireOwnerOnly(Path created, List<Path> removeOnFailure) {

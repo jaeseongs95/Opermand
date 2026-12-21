@@ -73,9 +73,6 @@ class DispatchChecksTest {
     private OperationJournal journal;
     private TargetSource targets;
     private MaintenanceView maintenance;
-    private ApprovalJudge judge;
-    private AuditGate audit;
-    private OperationEvents events;
     private DispatchChecks checks;
 
     @BeforeEach
@@ -83,9 +80,9 @@ class DispatchChecksTest {
         journal = mock(OperationJournal.class);
         targets = mock(TargetSource.class);
         maintenance = mock(MaintenanceView.class);
-        judge = mock(ApprovalJudge.class);
-        audit = mock(AuditGate.class);
-        events = mock(OperationEvents.class);
+        ApprovalJudge judge = mock(ApprovalJudge.class);
+        AuditGate audit = mock(AuditGate.class);
+        OperationEvents events = mock(OperationEvents.class);
 
         when(maintenance.state()).thenReturn(new MaintenanceState.Open());
         when(targets.lookup(TARGET_ID)).thenReturn(new TargetLookup.Found(TARGET));

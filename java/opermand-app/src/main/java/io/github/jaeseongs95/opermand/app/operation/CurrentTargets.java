@@ -24,9 +24,8 @@ public class CurrentTargets {
     /** The target if it is registered and enabled. @throws RequestRefusedException {@code TARGET_UNAVAILABLE} */
     public ResolvedTarget require(TargetId id) {
         return switch (targets.lookup(id)) {
-            case TargetLookup.Found found -> found.target();
-            case TargetLookup.NotRegistered _ -> throw new RequestRefusedException(RequestErrorCode.TARGET_UNAVAILABLE);
-            case TargetLookup.Disabled _ -> throw new RequestRefusedException(RequestErrorCode.TARGET_UNAVAILABLE);
+            case TargetLookup.Found(var target) -> target;
+            case TargetLookup.NotRegistered _, TargetLookup.Disabled _ -> throw new RequestRefusedException(RequestErrorCode.TARGET_UNAVAILABLE);
         };
     }
 

@@ -78,11 +78,11 @@ class MigrationRunnerEdgeTest {
 
     @Test
     @DisplayName("Recovers when a peer creates the history schema/table concurrently and fails when the object still does not exist")
-    void handlesConcurrentCreateRaceInEnsureHistory() throws Exception {
+    void handlesConcurrentCreateRaceInEnsureHistory() {
         try (HikariDataSource real = freshH2()) {
             AtomicBoolean injectedSchemaRace = new AtomicBoolean(false);
             DataSource racingSchemaDs = interceptExecute(real, sql -> {
-                if (sql.startsWith("CREATE SCHEMA ") && injectedSchemaRace.compareAndSet(false, true)) {
+                if (sql.equals("CREATE SCHEMA " + Migrations.SCHEMA) && injectedSchemaRace.compareAndSet(false, true)) {
                     try (Connection peer = real.getConnection(); Statement s = peer.createStatement()) {
                         s.execute(sql);
                     }
@@ -95,7 +95,7 @@ class MigrationRunnerEdgeTest {
 
         try (HikariDataSource real = freshH2()) {
             DataSource failingCreateDs = interceptExecute(real, sql -> {
-                if (sql.startsWith("CREATE SCHEMA ")) {
+                if (sql.equals("CREATE SCHEMA " + Migrations.SCHEMA)) {
                     throw new SQLException("Permission denied creating schema");
                 }
             });
@@ -107,7 +107,7 @@ class MigrationRunnerEdgeTest {
 
     @Test
     @DisplayName("Resumes schema-qualified tables after a prior failure and captures compensating DDL and rollback failures as suppressed exceptions")
-    void resumesSchemaQualifiedTablesAndCapturesCompensationFailures() throws Exception {
+    void resumesSchemaQualifiedTablesAndCapturesCompensationFailures() {
         try (HikariDataSource real = freshH2()) {
             MigrationRunner runner = new MigrationRunner(CLOCK, real);
             // First attempt creates a table and an index, then fails on invalid SQL -> triggers compensation for index + table
@@ -217,10 +217,10 @@ class MigrationRunnerEdgeTest {
 
     @Test
     @DisplayName("Transactional-DDL dialect skips non-transactional object tracking, resume skips, and compensating DROP statements")
-    void transactionalDdlDialectSkipsNonTransactionalTrackingAndCompensation() throws Exception {
+    void transactionalDdlDialectSkipsNonTransactionalTrackingAndCompensation() {
         try (HikariDataSource real = freshH2()) {
             List<String> executedSql = new ArrayList<>();
-            DataSource postgresEmulatedDs = asProductName(real, "PostgreSQL", executedSql::add);
+            DataSource postgresEmulatedDs = asPostgreSql(real, executedSql::add);
             MigrationRunner runner = new MigrationRunner(CLOCK, postgresEmulatedDs);
 
             MigrationScript v1 = MigrationScript.of(1L, "V1__pg_ok.sql",
@@ -239,7 +239,7 @@ class MigrationRunnerEdgeTest {
 
     @Test
     @DisplayName("Refuses with MIGRATION_CHANGED when a peer succeeds on the same version with a different script digest, and propagates non-duplicate record errors")
-    void refusesPeerDigestMismatchAndNonDuplicateRecordErrors() throws Exception {
+    void refusesPeerDigestMismatchAndNonDuplicateRecordErrors() {
         try (HikariDataSource real = freshH2()) {
             // Initialize history table with empty script list first
             new MigrationRunner(CLOCK, real).run(Phase.EXPAND, List.of());
@@ -323,16 +323,16 @@ class MigrationRunnerEdgeTest {
         });
     }
 
-    private DataSource asProductName(DataSource delegate, String productName, SqlHook onExecute) {
+    private DataSource asPostgreSql(DataSource delegate, SqlHook onExecute) {
         return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (p, m, args) -> {
             Object res = invoke(delegate, m, args);
             if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
-                return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (cp, cm, cargs) -> {
+                return Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (cp, cm, cargs) -> {
                     Object cres = invoke(conn, cm, cargs);
                     if ("getMetaData".equals(cm.getName()) && cres instanceof DatabaseMetaData meta) {
                         return Proxy.newProxyInstance(DatabaseMetaData.class.getClassLoader(), new Class<?>[] {DatabaseMetaData.class}, (mp, mm, margs) -> {
                             if ("getDatabaseProductName".equals(mm.getName())) {
-                                return productName;
+                                return "PostgreSQL";
                             }
                             return invoke(meta, mm, margs);
                         });

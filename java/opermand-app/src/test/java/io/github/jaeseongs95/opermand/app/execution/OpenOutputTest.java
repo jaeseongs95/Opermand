@@ -72,7 +72,7 @@ class OpenOutputTest {
     void setUp() {
         payloads = mock(OutputPayloadStore.class);
         manifests = mock(OutputManifestStore.class);
-        redactor = raw -> new io.github.jaeseongs95.opermand.domain.redact.RedactedText(raw);
+        redactor = io.github.jaeseongs95.opermand.domain.redact.RedactedText::new;
         json = JsonMapper.builder().build();
     }
 

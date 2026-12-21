@@ -16,6 +16,7 @@ import io.github.jaeseongs95.opermand.app.artifact.ArtifactPayloadStore;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
 import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
+import io.github.jaeseongs95.opermand.app.artifact.ConsumeReason;
 import io.github.jaeseongs95.opermand.app.artifact.ConsumeState;
 import io.github.jaeseongs95.opermand.app.artifact.QuarantineNotice;
 import io.github.jaeseongs95.opermand.app.artifact.ReleaseReason;
@@ -86,8 +87,8 @@ public class ArtifactStartupCheck {
                 }
                 case CONSUMING -> {
                     // Nothing is in use at a start, so a use that began and did not finish is finished now, for the reason it recorded.
-                    if (record.consumption() instanceof ConsumeState.Consuming consuming && deleteBytes(record)) {
-                        inTransaction.accept(() -> registry.completeConsume(record.id(), consuming.reason()));
+                    if (record.consumption() instanceof ConsumeState.Consuming(ConsumeReason reason) && deleteBytes(record)) {
+                        inTransaction.accept(() -> registry.completeConsume(record.id(), reason));
                         finishedConsumptions.add(record.id());
                     }
                 }
@@ -155,8 +156,12 @@ public class ArtifactStartupCheck {
                 byte[] bytes = new byte[chunk.sizeBytes()];
                 ByteBuffer buffer = ByteBuffer.wrap(bytes);
                 while (buffer.hasRemaining()) {
-                    if (read.channel().read(buffer) < 0) {
+                    int n = read.channel().read(buffer);
+                    if (n < 0) {
                         throw new ArtifactStoreCorruptedException(record.id(), ArtifactStoreCorruptedException.Reason.PAYLOAD_SHORTER);
+                    }
+                    if (n == 0) {
+                        throw new IOException("Payload channel read made no progress");
                     }
                 }
                 if (!digester.digest(bytes).equals(chunk.sha256())) {

@@ -254,7 +254,7 @@ class JdbcOutputManifestStoreTest {
         w.markUnavailable(second, T0.plus(Duration.ofMinutes(65)));
         assertThat(w.manifests.expired(T0.plus(Duration.ofMinutes(70))).stream().map(OutputManifest::id).toList()).containsExactlyInAnyOrder(first, second);
         List<OutputManifest> expired = w.manifests.expired(T0.plus(Duration.ofHours(1)));
-        assertThat(expired.get(0).formats().spans()).hasSize(2);
+        assertThat(expired.getFirst().formats().spans()).hasSize(2);
         assertThat(w.formats.findByOutputId(first.value())).hasSize(2);
 
         w.manifests.delete(first);

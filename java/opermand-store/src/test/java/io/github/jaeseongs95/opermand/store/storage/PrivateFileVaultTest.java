@@ -147,15 +147,15 @@ class PrivateFileVaultTest {
         assertThat(vault.readBoundedRegularFile(nestedFile, payload.length)).isEqualTo(payload);
         assertThat(vault.readBoundedRegularFileIo(nestedFile, payload.length)).isEqualTo(payload);
 
-        // Oversized file is rejected fail-closed with typed BoundedFileTooLargeException
+        // Oversized file is rejected fail-closed with typed PrivateFileVault.BoundedFileTooLargeException
         assertThatThrownBy(() -> vault.readBoundedRegularFile(nestedFile, payload.length - 1))
-            .isInstanceOfSatisfying(BoundedFileTooLargeException.class, ex -> {
+            .isInstanceOfSatisfying(PrivateFileVault.BoundedFileTooLargeException.class, ex -> {
                 assertThat(ex.actualBytes()).isEqualTo(payload.length);
                 assertThat(ex.maxBytes()).isEqualTo(payload.length - 1);
                 assertThat(ex.getMessage()).contains("exceeds maximum allowed size");
             });
         assertThatThrownBy(() -> vault.readBoundedRegularFileIo(nestedFile, payload.length - 1))
-            .isInstanceOf(BoundedFileTooLargeException.class);
+            .isInstanceOf(PrivateFileVault.BoundedFileTooLargeException.class);
 
         // Empty file reads cleanly with maxBytes=0
         Path emptyFile = vault.createNewOwnerOnly(dir.resolve("empty.bin"), new byte[0]);
@@ -213,7 +213,7 @@ class PrivateFileVaultTest {
 
         Path opened = folder.resolve("item.bin");
         try (FileChannel ch = vault.openPrivateIo(opened, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            ch.write(ByteBuffer.wrap("ok".getBytes(StandardCharsets.UTF_8)));
+            writeFully(ch, "ok");
         }
         assertThat(Files.readString(opened, StandardCharsets.UTF_8)).isEqualTo("ok");
         assertThatThrownBy(() -> vault.requireDirectoryNonLinkIo(opened))
@@ -492,11 +492,11 @@ class PrivateFileVaultTest {
         Path existingDir = vault.ensureDirectory(dir.resolve("open-existing"));
         Path existingFile = existingDir.resolve("entry.bin");
         try (FileChannel created = vault.openPrivate(existingDir, existingFile, Set.of(StandardOpenOption.WRITE), Set.of(StandardOpenOption.WRITE))) {
-            created.write(ByteBuffer.wrap("first".getBytes(StandardCharsets.UTF_8)));
+            writeFully(created, "first");
         }
         try (FileChannel reopened = vault.openPrivate(existingDir, existingFile, Set.of(StandardOpenOption.WRITE),
             Set.of(StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING))) {
-            reopened.write(ByteBuffer.wrap("second".getBytes(StandardCharsets.UTF_8)));
+            writeFully(reopened, "second");
         }
         assertThat(Files.readString(existingFile, StandardCharsets.UTF_8)).isEqualTo("second");
 
@@ -573,9 +573,16 @@ class PrivateFileVaultTest {
             .isInstanceOf(IOException.class)
             .hasCauseInstanceOf(UnsafeStorageException.class);
         try (FileChannel ch = vault.openChannel(existingDir.resolve("channel.bin"), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            ch.write(ByteBuffer.wrap("chan".getBytes(StandardCharsets.UTF_8)));
+            writeFully(ch, "chan");
         }
         assertThat(vault.usableBytes(existingDir)).isPositive();
+    }
+
+    private static void writeFully(FileChannel channel, String text) throws IOException {
+        ByteBuffer buffer = ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8));
+        while (buffer.hasRemaining()) {
+            assertThat(channel.write(buffer)).isPositive();
+        }
     }
 
     private static Path createDirectoryLink(Path link, Path target) throws Exception {

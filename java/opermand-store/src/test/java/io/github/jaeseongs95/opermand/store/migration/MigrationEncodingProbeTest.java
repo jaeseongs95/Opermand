@@ -60,6 +60,6 @@ class MigrationEncodingProbeTest {
                 assertThat(failure.reason()).isEqualTo(Reason.DB_ENCODING_MISMATCH);
                 assertThat(failure.getCause()).isInstanceOf(SQLException.class).hasMessage("the database cannot take the text");
             });
-        assertThat(schemaExists(new JdbcTemplate(database), Migrations.SCHEMA)).as("nothing was made").isFalse();
+        assertThat(schemaExists(new JdbcTemplate(database))).as("nothing was made").isFalse();
     }
 }

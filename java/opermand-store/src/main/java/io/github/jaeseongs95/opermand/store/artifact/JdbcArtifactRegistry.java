@@ -63,7 +63,7 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
     private final ArtifactIdGenerator ids;
     private final ArtifactLimits limits;
 
-    public JdbcArtifactRegistry(ArtifactRowRepository artifacts, ArtifactChunkRowRepository chunks, StagedActionRowRepository actions,
+    JdbcArtifactRegistry(ArtifactRowRepository artifacts, ArtifactChunkRowRepository chunks, StagedActionRowRepository actions,
                                 StagedRemoveRowRepository stagedRemoves, StorageBudgetRowRepository budgets, JdbcAggregateOperations aggregates,
                                 ArtifactMapper mapper, RetainedPayloads retained, ArtifactIdGenerator ids, ArtifactLimits limits) {
         this.artifacts = artifacts;
@@ -463,8 +463,25 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         } catch (DuplicateKeyException e) {
             throw new RequestRefusedException(ArtifactErrorCode.OPAQUE_ACTION_CONFLICT, e);
         } catch (DataIntegrityViolationException e) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND, e);
+            if (isForeignKeyViolation(e)) {
+                throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND, e);
+            }
+            throw e;
         }
+    }
+
+    private static boolean isForeignKeyViolation(Throwable ex) {
+        Throwable current = ex;
+        for (int depth = 0; current != null && depth < 16; depth++) {
+            if (current instanceof java.sql.SQLException sqlEx) {
+                String state = sqlEx.getSQLState();
+                if ("23503".equals(state) || "23506".equals(state)) {
+                    return true;
+                }
+            }
+            current = current.getCause();
+        }
+        return false;
     }
 
     @Override

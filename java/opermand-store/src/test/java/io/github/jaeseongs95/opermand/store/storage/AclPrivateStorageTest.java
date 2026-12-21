@@ -30,9 +30,9 @@ import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 
 /**
- *, what the rule makes on a file store with an access control list (an NTFS volume), and that it leaves what exists as it is. The tests change real
- * ACLs of real folders and files, no mock: what Windows does with inherited entries, with the account names and with the entries that are added afterwards is what is
- * asserted. Java SE API: https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html
+ * Tests what the rule makes on a file store with an access control list (an NTFS volume), and that it leaves what exists as it is. The tests change real
+ * ACLs of real folders and files, no mock: what Windows does with inherited entries, with the account names and with the entries that are added afterward is what is
+ * asserted. Java SE API: <a href="https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/attribute/AclFileAttributeView.html">AclFileAttributeView</a>
  */
 @Tag("fs-acl")
 class AclPrivateStorageTest {
@@ -72,7 +72,10 @@ class AclPrivateStorageTest {
 
     private void write(Path file, String text) throws IOException {
         try (FileChannel channel = rule.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-            channel.write(ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8)));
+            ByteBuffer buffer = ByteBuffer.wrap(text.getBytes(StandardCharsets.UTF_8));
+            while (buffer.hasRemaining()) {
+                assertThat(channel.write(buffer)).isPositive();
+            }
         }
     }
 
@@ -249,7 +252,10 @@ class AclPrivateStorageTest {
         List<AclEntry> before = view(file).getAcl();
 
         try (FileChannel channel = rule.open(file, Set.of(StandardOpenOption.WRITE, StandardOpenOption.APPEND))) {
-            channel.write(ByteBuffer.wrap("+more".getBytes(StandardCharsets.UTF_8)));
+            ByteBuffer buffer = ByteBuffer.wrap("+more".getBytes(StandardCharsets.UTF_8));
+            while (buffer.hasRemaining()) {
+                assertThat(channel.write(buffer)).isPositive();
+            }
         }
 
         assertThat(view(file).getAcl()).isEqualTo(before);

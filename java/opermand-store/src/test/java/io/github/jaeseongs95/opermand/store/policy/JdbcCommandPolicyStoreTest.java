@@ -201,7 +201,7 @@ class JdbcCommandPolicyStoreTest {
             CommandPolicyDocument winner = failureA == null ? documentA : documentB;
             assertThat(store.current()).isEqualTo(new PolicySnapshot(1, winner));
             assertThat(count("command_policy_rule")).isEqualTo(1);
-            assertThat(count("command_policy_name")).isEqualTo(winner.targets().get(0).commands().names().size() + winner.targets().get(0).deniedCommands().names().size());
+            assertThat(count("command_policy_name")).isEqualTo(winner.targets().getFirst().commands().names().size() + winner.targets().getFirst().deniedCommands().names().size());
         } finally {
             jdbc.update("DELETE FROM command_policy_name");
             jdbc.update("DELETE FROM command_policy_rule");

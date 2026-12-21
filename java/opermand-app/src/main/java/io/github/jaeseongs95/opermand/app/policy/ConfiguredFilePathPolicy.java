@@ -61,13 +61,12 @@ public final class ConfiguredFilePathPolicy implements FilePathPolicy {
 
     @Override
     public PathPolicyDecision decide(TargetId target, RemotePath path) {
-        if (target == null || !(targets.lookup(target) instanceof TargetLookup.Found found)) {
+        if (target == null || !(targets.lookup(target) instanceof TargetLookup.Found(ResolvedTarget resolved))) {
             return new PathPolicyDecision.Unconfirmed();
         }
-        ResolvedTarget resolved = found.target();
         TargetPolicy targetPolicy = policies.targetPolicy(target);
         RuleLookup lookup = targetPolicy.ruleFor(target, resolved.connection(), resolved.target().writeProfile(), resolved.target().os());
-        if (lookup instanceof RuleLookup.Rule rule && rule.rule().testServer().isOn() && testServerAvailable.getAsBoolean()) {
+        if (lookup instanceof RuleLookup.Rule(var rule) && rule.testServer().isOn() && testServerAvailable.getAsBoolean()) {
             return new PathPolicyDecision.Bypass();
         }
         RemotePath explicit = explicitRoots.get(target);
@@ -75,16 +74,16 @@ public final class ConfiguredFilePathPolicy implements FilePathPolicy {
             return new PathPolicyDecision.Enforce(explicit);
         }
         if (resolved.target().os() == TargetOs.WINDOWS) {
-            if (resolved.target().windows().workdir() instanceof Setting.Given<WindowsDirectory> workdir
-                && !workdir.value().isDriveRoot()) {
-                return new PathPolicyDecision.Enforce(PathSyntax.WINDOWS.path(workdir.value().value()));
+            if (resolved.target().windows().workdir() instanceof Setting.Given<WindowsDirectory>(WindowsDirectory workdir)
+                && !workdir.isDriveRoot()) {
+                return new PathPolicyDecision.Enforce(PathSyntax.WINDOWS.path(workdir.value()));
             }
             return new PathPolicyDecision.Unconfirmed();
         }
         if (resolved.target().os() == TargetOs.LINUX
-            && resolved.target().allowedRoot() instanceof Setting.Given<PosixRemotePath> root
-            && !root.value().basename().isEmpty()) {
-            return new PathPolicyDecision.Enforce(root.value());
+            && resolved.target().allowedRoot() instanceof Setting.Given<PosixRemotePath>(PosixRemotePath root)
+            && !root.basename().isEmpty()) {
+            return new PathPolicyDecision.Enforce(root);
         }
         return new PathPolicyDecision.NotApplicable();
     }

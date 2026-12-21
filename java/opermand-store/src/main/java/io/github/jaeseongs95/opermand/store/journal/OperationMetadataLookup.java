@@ -37,7 +37,7 @@ public class OperationMetadataLookup {
 
     private final OperationRowRepository operations;
 
-    public OperationMetadataLookup(OperationRowRepository operations) {
+    OperationMetadataLookup(OperationRowRepository operations) {
         this.operations = Objects.requireNonNull(operations, "operations");
     }
 

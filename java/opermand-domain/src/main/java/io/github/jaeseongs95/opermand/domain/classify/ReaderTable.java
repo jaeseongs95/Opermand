@@ -117,7 +117,7 @@ final class ReaderTable {
                 "--stat", "-L"))
             .withNumericShort());
         readers.put("git remote", ReaderGrammar.getopt(List.of("-v", "--verbose", "-n", "--push"))
-            .withOperands(OperandRules.atMostWithFirst(2, List.of("get-url"))));
+            .withOperands(new OperandRules(2, List.of("get-url"), _ -> true)));
         readers.put("git show", ReaderGrammar.getopt(List.of("-s", "--no-patch", "--name-only", "--name-status", "--oneline", "--abbrev-commit", "--raw"))
             .withValueFlags(List.of("--date"))
             .withOptionalValueFlags(List.of("--pretty", "--format", "--decorate", "--stat"))

@@ -12,6 +12,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.HashSet;
 import java.util.Set;
 
+import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
@@ -60,7 +61,7 @@ public final class ImportRunner implements ApplicationRunner {
     }
 
     @Override
-    public void run(ApplicationArguments arguments) {
+    public void run(@NonNull ApplicationArguments arguments) {
         runWithWalker(Files::walkFileTree);
     }
 
@@ -122,7 +123,7 @@ public final class ImportRunner implements ApplicationRunner {
             io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.defaultVault().requireDirectoryNonLink(safeAttachments);
             walker.walk(safeAttachments, new SimpleFileVisitor<>() {
                 @Override
-                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                public @NonNull FileVisitResult preVisitDirectory(@NonNull Path dir, @NonNull BasicFileAttributes attrs) {
                     if (attrs.isSymbolicLink() || attrs.isOther()) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
@@ -130,7 +131,7 @@ public final class ImportRunner implements ApplicationRunner {
                 }
 
                 @Override
-                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
+                public @NonNull FileVisitResult visitFile(@NonNull Path file, @NonNull BasicFileAttributes attrs) {
                     if (attrs.isRegularFile() && !attrs.isSymbolicLink() && !attrs.isOther()) {
                         files.add(file);
                     }
@@ -138,7 +139,7 @@ public final class ImportRunner implements ApplicationRunner {
                 }
 
                 @Override
-                public FileVisitResult visitFileFailed(Path file, IOException exc) throws IOException {
+                public @NonNull FileVisitResult visitFileFailed(@NonNull Path file, @NonNull IOException exc) throws IOException {
                     throw exc;
                 }
             });
@@ -158,7 +159,7 @@ public final class ImportRunner implements ApplicationRunner {
             io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.defaultVault().requireDirectoryNonLink(safeAttachments);
             walker.walk(safeAttachments, new SimpleFileVisitor<>() {
                 @Override
-                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                public @NonNull FileVisitResult preVisitDirectory(@NonNull Path dir, @NonNull BasicFileAttributes attrs) {
                     if (attrs.isSymbolicLink() || attrs.isOther()) {
                         return FileVisitResult.SKIP_SUBTREE;
                     }
@@ -166,7 +167,7 @@ public final class ImportRunner implements ApplicationRunner {
                 }
 
                 @Override
-                public FileVisitResult visitFile(Path candidate, BasicFileAttributes attrs) throws IOException {
+                public @NonNull FileVisitResult visitFile(@NonNull Path candidate, @NonNull BasicFileAttributes attrs) throws IOException {
                     if (attrs.isRegularFile() && !attrs.isSymbolicLink() && !attrs.isOther() && !before.contains(candidate)) {
                         Files.deleteIfExists(candidate);
                     }
@@ -174,7 +175,7 @@ public final class ImportRunner implements ApplicationRunner {
                 }
 
                 @Override
-                public FileVisitResult visitFileFailed(Path file, IOException exc) {
+                public @NonNull FileVisitResult visitFileFailed(@NonNull Path file, @NonNull IOException exc) {
                     LOG.warn("Best-effort rollback attachment cleanup skipped unreadable path {}", file, exc);
                     return FileVisitResult.CONTINUE;
                 }

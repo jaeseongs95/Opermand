@@ -71,7 +71,7 @@ class ArtifactImporterAndSinkTest {
         when(registry.reserve(eq(spec), eq(NOW), any())).thenReturn(new ArtifactReservation.Reserved(ART_ID));
 
         // 1. Source channel throws IOException -> SOURCE_FAILED
-        ReadableByteChannel broken = new ReadableByteChannel() {
+        try (ReadableByteChannel broken = new ReadableByteChannel() {
             @Override
             public int read(ByteBuffer dst) throws IOException {
                 throw new IOException("broken stream");
@@ -85,9 +85,12 @@ class ArtifactImporterAndSinkTest {
             @Override
             public void close() {
             }
-        };
-        assertThat(importer.importStream(spec, () -> new PayloadRead(broken, data.length)))
-            .isEqualTo(new ImportResult.Failed(ImportResult.Reason.SOURCE_FAILED));
+        }) {
+            assertThat(importer.importStream(spec, () -> new PayloadRead(broken, data.length)))
+                .isEqualTo(new ImportResult.Failed(ImportResult.Reason.SOURCE_FAILED));
+        } catch (IOException e) {
+            throw new AssertionError(e);
+        }
 
         // 2. Sink fails with non-size error -> LOCAL_IO_FAILED
         doThrow(new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR)).when(payloads).append(eq(ART_ID), anyLong(), any());

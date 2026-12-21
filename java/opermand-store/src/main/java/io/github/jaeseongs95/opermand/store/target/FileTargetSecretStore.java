@@ -67,7 +67,7 @@ public class FileTargetSecretStore implements TargetSecretStore {
     /** Seam for deterministic testing of secret deletion I/O failures. */
     @FunctionalInterface
     interface FileDeleter {
-        boolean deleteIfExists(Path target) throws IOException;
+        void deleteIfExists(Path target) throws IOException;
     }
 
     private final Path rootFolder;

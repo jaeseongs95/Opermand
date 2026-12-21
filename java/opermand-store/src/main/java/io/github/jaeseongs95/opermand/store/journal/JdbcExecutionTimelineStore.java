@@ -25,7 +25,7 @@ public class JdbcExecutionTimelineStore implements ExecutionTimelineStore {
     private final OperationResultRowRepository results;
     private final OperationExecutionTimelineRowRepository timelines;
 
-    public JdbcExecutionTimelineStore(OperationResultRowRepository results, OperationExecutionTimelineRowRepository timelines) {
+    JdbcExecutionTimelineStore(OperationResultRowRepository results, OperationExecutionTimelineRowRepository timelines) {
         this.results = results;
         this.timelines = timelines;
     }

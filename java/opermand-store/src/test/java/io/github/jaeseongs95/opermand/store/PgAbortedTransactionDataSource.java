@@ -13,6 +13,7 @@ import java.util.Set;
 
 import javax.sql.DataSource;
 
+import org.jspecify.annotations.NonNull;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeansException;
@@ -33,7 +34,7 @@ public class PgAbortedTransactionDataSource implements BeanPostProcessor {
     private static final Set<String> STATEMENT_EXECUTORS = Set.of("execute", "executeQuery", "executeUpdate", "executeBatch", "executeLargeUpdate", "executeLargeBatch");
 
     @Override
-    public Object postProcessAfterInitialization(Object bean, String beanName) throws BeansException {
+    public Object postProcessAfterInitialization(@NonNull Object bean, @NonNull String beanName) throws BeansException {
         if (bean instanceof DataSource dataSource) {
             return wrap(dataSource);
         }
@@ -48,13 +49,7 @@ public class PgAbortedTransactionDataSource implements BeanPostProcessor {
             new DataSourceHandler(delegate));
     }
 
-    private static final class DataSourceHandler implements InvocationHandler {
-
-        private final DataSource delegate;
-
-        private DataSourceHandler(DataSource delegate) {
-            this.delegate = delegate;
-        }
+    private record DataSourceHandler(DataSource delegate) implements InvocationHandler {
 
         @Override
         public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {

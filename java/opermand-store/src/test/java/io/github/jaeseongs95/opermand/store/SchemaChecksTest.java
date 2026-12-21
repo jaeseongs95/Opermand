@@ -396,8 +396,8 @@ class SchemaChecksTest {
 
     private void acceptAll(String table, String column, List<String> values) {
         for (String value : values) {
-            // The row is read back after the change, so that the statement is a write that the CHECK has judged, not a statement that matched no row.
-            assertThat(jdbc.update("UPDATE " + table + " SET " + column + " = '" + value + "'")).as(table + "." + column + " = " + value).isGreaterThanOrEqualTo(1);
+            // The row is read back after the change, so that the statement exercises the CHECK constraint, not a statement that matched no row.
+            assertThat(jdbc.update("UPDATE " + table + " SET " + column + " = ?", value)).as(table + "." + column + " = " + value).isGreaterThanOrEqualTo(1);
         }
         jdbc.update("UPDATE " + table + " SET " + column + " = " + column);
     }

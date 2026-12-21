@@ -132,7 +132,7 @@ class ApprovalPolicyTest {
     @DisplayName("the start authority is derived from the stored decision reason and the kind, never from the profile or a missing decision")
     void theAuthorityFollowsFromTheStoredDecision() {
         for (DecisionReason reason : List.of(DecisionReason.READ_ONLY, DecisionReason.COMMAND_SET, DecisionReason.TEST_SERVER_BYPASS)) {
-            Operation claimed = claimed(admitted(DecisionReason.READ_ONLY == reason ? "read-only" : reason.name(), reason, OperationKind.COMMAND));
+            Operation claimed = claimed(admitted(DecisionReason.READ_ONLY == reason ? "read-only" : reason.name(), reason));
             assertThat(claimed.approvalMode()).isEqualTo(ApprovalMode.AUTOMATIC);
             assertThat(policy.checkDispatch(claimed, open, NOW)).as("%s", reason).isEqualTo(new StartDecision.Startable());
             assertThat(policy.checkDispatch(claimed, reserved, NOW)).isEqualTo(refused(DispatchReason.MAINTENANCE, DispatchStage.MAINTENANCE));
@@ -171,8 +171,8 @@ class ApprovalPolicyTest {
         return new StateCounts(counts);
     }
 
-    private static Operation admitted(String key, DecisionReason reason, OperationKind kind) {
-        return Operation.admit(command("admitted-" + key.toLowerCase(java.util.Locale.ROOT), "ls"), id('8'), T0, Admission.of(reason, kind, 3));
+    private static Operation admitted(String key, DecisionReason reason) {
+        return Operation.admit(command("admitted-" + key.toLowerCase(java.util.Locale.ROOT), "ls"), id('8'), T0, Admission.of(reason, OperationKind.COMMAND, 3));
     }
 
     private static Operation claimed(Operation queued) {

@@ -105,13 +105,13 @@ public class DispatchChecks {
             throw refused(DispatchReason.REQUEST_STATE, DispatchStage.REQUEST_STATE);
         }
         TargetLookup lookup = targets.lookup(operation.targetId());
-        if (!(lookup instanceof TargetLookup.Found found) || !found.target().revision().equals(operation.targetRevision())) {
+        if (!(lookup instanceof TargetLookup.Found(var target)) || !target.revision().equals(operation.targetRevision())) {
             throw refused(DispatchReason.TARGET_CHANGED, DispatchStage.TARGET_GUARD);
         }
-        if (approvalPolicy.checkDispatch(operation, snapshot.maintenance(), now) instanceof StartDecision.Refused refusedStart) {
-            throw new DispatchRefusedException(refusedStart.failure());
+        if (approvalPolicy.checkDispatch(operation, snapshot.maintenance(), now) instanceof StartDecision.Refused(var failure)) {
+            throw new DispatchRefusedException(failure);
         }
-        judge.checkBeforeDispatch(operation, found.target());
+        judge.checkBeforeDispatch(operation, target);
         audit.appendBefore(DispatchStage.START_AUDIT, new AuditEvent(operation.approvalMode() == ApprovalMode.AUTOMATIC ? AuditAction.POLICY_EXECUTION_STARTED
             : AuditAction.APPROVED, id, "start"));
         Operation stored;

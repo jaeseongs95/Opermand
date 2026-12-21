@@ -116,11 +116,11 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
     ) {
         ConcurrencyLimits effective = baseLimits;
         for (Target target : targetEntries) {
-            if (target.maxConcurrency() instanceof CapacityOverride.Explicit explicit) {
-                effective = effective.withTargetConcurrency(target.id(), explicit.capacity());
+            if (target.maxConcurrency() instanceof CapacityOverride.Explicit(var capacity)) {
+                effective = effective.withTargetConcurrency(target.id(), capacity);
             }
-            if (target.queueCapacity() instanceof CapacityOverride.Explicit explicit) {
-                effective = effective.withTargetQueueCapacity(target.id(), explicit.capacity());
+            if (target.queueCapacity() instanceof CapacityOverride.Explicit(var capacity)) {
+                effective = effective.withTargetQueueCapacity(target.id(), capacity);
             }
         }
         if (runtime != null) {

@@ -84,8 +84,8 @@ final class ArtifactFixtures {
 
     /** The id of a successful reservation; any refusal fails the test. */
     ArtifactId reservedId(ArtifactReservation reservation) {
-        if (reservation instanceof ArtifactReservation.Reserved reserved) {
-            return reserved.id();
+        if (reservation instanceof ArtifactReservation.Reserved(ArtifactId id)) {
+            return id;
         }
         throw new AssertionError("The reservation was refused: " + reservation);
     }

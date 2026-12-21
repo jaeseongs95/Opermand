@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
 import java.util.List;
+import java.util.Objects;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -62,9 +63,9 @@ class JdbcClaimStoreTest {
         return ((ClaimResult.Claimed) result).operation();
     }
 
-    private Operation finished(Operation starting) {
+    private void finished(Operation starting) {
         Operation running = journal.save(starting.markRunning(AT.plusSeconds(1)), starting.version());
-        return journal.save(running.settle(ExecutionOutcome.exited(0, List.of()), AT.plusSeconds(2)), running.version());
+        journal.save(running.settle(ExecutionOutcome.exited(0, List.of()), AT.plusSeconds(2)), running.version());
     }
 
     private Operation lost(Operation starting) {
@@ -73,8 +74,8 @@ class JdbcClaimStoreTest {
         return journal.save(running.settle(ExecutionOutcome.transportLost(failure, List.of()), AT.plusSeconds(2)), running.version());
     }
 
-    private long count(String table) {
-        return jdbc.queryForObject("SELECT COUNT(*) FROM " + table, Long.class);
+    private long countSlots() {
+        return Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation_slot", Long.class));
     }
 
     @Test
@@ -104,10 +105,10 @@ class JdbcClaimStoreTest {
         Operation startingA = claimed(a, two);
         claimed(b, two);
         assertThat(claims.claim(c.id(), c.version(), two, AT)).isEqualTo(new ClaimResult.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
-        assertThat(count("operation_slot")).isEqualTo(4);
+        assertThat(countSlots()).isEqualTo(4);
 
         finished(startingA);
-        assertThat(count("operation_slot")).isEqualTo(2);
+        assertThat(countSlots()).isEqualTo(2);
         assertThat(claims.claim(c.id(), c.version(), two, AT)).isInstanceOf(ClaimResult.Claimed.class);
     }
 
@@ -145,7 +146,7 @@ class JdbcClaimStoreTest {
 
         Operation unknown = lost(claimed(first, limits));
         assertThat(unknown.state()).isEqualTo(OperationState.UNKNOWN);
-        assertThat(count("operation_slot")).as("an unknown operation holds no slot").isZero();
+        assertThat(countSlots()).as("an unknown operation holds no slot").isZero();
         assertThat(claims.claim(second.id(), second.version(), limits, AT)).isEqualTo(new ClaimResult.Saturated(SaturationReason.UNKNOWN_BUDGET));
     }
 

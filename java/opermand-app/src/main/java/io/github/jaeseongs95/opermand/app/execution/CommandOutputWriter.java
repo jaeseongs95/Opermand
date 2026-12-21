@@ -66,9 +66,8 @@ public class CommandOutputWriter {
         DiskSpace disk = payloads.usable();
         OutputReservation reservation = Objects.requireNonNull(writeTx.execute(status -> manifests.reserve(binding, reserved, clock.instant(), disk)), "reservation");
         return switch (reservation) {
-            case OutputReservation.Reserved ok -> new OutputOpening.Opened(new OpenOutput(ok.id(), reserved, payloads, manifests, redactor, json, clock, writeTx));
-            case OutputReservation.TooLarge _ -> refused(ExecutionErrorCode.OUTPUT_CAPACITY);
-            case OutputReservation.CountExceeded _ -> refused(ExecutionErrorCode.OUTPUT_CAPACITY);
+            case OutputReservation.Reserved(var id) -> new OutputOpening.Opened(new OpenOutput(id, reserved, payloads, manifests, redactor, json, clock, writeTx));
+            case OutputReservation.TooLarge _, OutputReservation.CountExceeded _ -> refused(ExecutionErrorCode.OUTPUT_CAPACITY);
             case OutputReservation.BudgetExceeded _ -> refused(ExecutionErrorCode.ARTIFACT_QUOTA);
             case OutputReservation.DiskSpaceInsufficient _ -> refused(ExecutionErrorCode.ARTIFACT_STORAGE_FULL);
         };

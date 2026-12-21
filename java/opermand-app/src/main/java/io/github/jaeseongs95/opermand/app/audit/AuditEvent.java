@@ -36,8 +36,8 @@ public record AuditEvent(AuditAction action, AuditSubject subject, AuditActorKin
 
     /** Convenience accessor for operation-scoped events; throws {@link IllegalStateException} when the subject is not an operation. */
     public OperationId operationId() {
-        if (subject instanceof AuditSubject.OperationSubject op) {
-            return op.operationId();
+        if (subject instanceof AuditSubject.OperationSubject(OperationId operationId)) {
+            return operationId;
         }
         throw new IllegalStateException("AuditEvent " + action + " has subject kind " + subject.kind() + ", not OPERATION");
     }
