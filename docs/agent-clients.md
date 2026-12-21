@@ -68,7 +68,7 @@ Downloads use the same public submission tool.
 {"kind":"download","operationKey":"example-download-0001","target":"default","remotePath":"/tmp/example.bin","elevate":false}
 ```
 
-The following is the contract for MCP client code reading a server download snapshot. Currently, standalone `opermand-client.jar` (`doctor`, `upload`, `status`, `watch`, `daemon`, `relay`, `ack`, `autostart`) has no download or save command. Saving to the PC must be performed and verified separately by authorized out-of-model code or a supported host's save UI; do not re-emit large base64 payloads in model replies.
+The following is the contract for MCP client code reading a server download snapshot. Currently, standalone `opermand-client.jar` (`doctor`, `upload`, `status`, `watch`, `daemon`, `relay`, `ack`, `autostart`) does not support downloading or saving files. Saving to the PC must be performed and verified separately by authorized out-of-model code or a supported host's save UI; do not re-emit large base64 payloads in model replies.
 
 Once the operation reaches `completed`, call `artifact-read` with the **same operation ID**. No owner download ticket or URL is needed.
 

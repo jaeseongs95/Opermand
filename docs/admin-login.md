@@ -17,5 +17,5 @@ Token authentication (`BRIDGE_ADMIN_AUTH_MODE=token`) remains the default. Optio
 ## Sign-out and recovery
 
 - **Sign out** revokes the server-side Spring Security administrator session (`HttpOnly; Secure; SameSite=Strict`) and redirects to the local signed-out screen without revoking remote MCP bearer tokens or active approved operations.
-- Re-authentication opens a fresh administrator login session against the configured `token` or `oidc` provider. Previously approved work is neither cancelled nor replayed.
+- Re-authentication opens a fresh administrator login session against the configured `token` or `oidc` provider. Previously approved work is neither canceled nor replayed.
 - If locked out, restore the pre-change `.env` backup from the administrator terminal and restart the service after active jobs/transfers finish.

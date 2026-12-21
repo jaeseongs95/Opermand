@@ -18,7 +18,13 @@ Example per-target configurations:
 
 ```json
 {"enabled":true,"backend":"xvnc","width":1280,"height":720}
+```
+
+```json
 {"enabled":true,"backend":"rdp","credentialRef":"secret://local-file/windows-gui"}
+```
+
+```json
 {"enabled":true,"backend":"rfb","port":5901}
 ```
 
@@ -79,4 +85,4 @@ Default and maximum framebuffer size is 4,194,304 pixels. Inbound wire buffers a
 
 RFB details follow Raw encoding, `DesktopSize`, `KeyEvent`, and `PointerEvent` in [RFC 6143](https://www.rfc-editor.org/rfc/rfc6143.html). Clipboards are not forwarded, and incoming lengths are bounded and discarded. Screens, raw input text, VNC server names, and secrets are never logged.
 
-Desktop unit and integration verification runs via Gradle (`./gradlew --no-daemon :opermand-desktop:test :opermand-server:test`). On real RFB/Xvnc desktop targets (and on Windows targets when separately validating the optional deferred RDP relay), verify PNG receipt, key/pointer input into a non-sensitive window, screen change, rejection of stale geometry after resolution change, and release of held inputs on graceful close, TTL expiration, and disconnect. Do not report live dual-OS GUI support as complete from mock tests and syntax checks alone.
+Desktop unit and integration verification runs via Gradle (`./gradlew --no-daemon :opermand-desktop:test :opermand-server:test`). On real RFB/Xvnc desktop targets (and on Windows targets when separately validating the optional deferred RDP relay), verify PNG receipt, key/pointer input into a non-sensitive window, and screen change. Also verify rejection of stale geometry after a resolution change, as well as release of held inputs on graceful close, TTL expiration, and disconnect. Do not report live dual-OS GUI support as complete from mock tests and syntax checks alone.

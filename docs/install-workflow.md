@@ -29,7 +29,7 @@ sudo dnf install build/packages/opermand-*.rpm
 ### C. Unified Install Script for Generic Linux Distributions
 
 ```bash
-SHA256_EXPECTED="<64-char-sha256>" sudo bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
+sudo SHA256_EXPECTED="<64-char-sha256>" bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
 ```
 
 To run pre-flight verification only, set `DRY_RUN=true`:
@@ -38,7 +38,7 @@ To run pre-flight verification only, set `DRY_RUN=true`:
 DRY_RUN=true bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
 ```
 
-The install script applies the following security configuration:
+The installation script applies the following security configuration:
 - Creates an unprivileged system account (`opermand:opermand`, `/usr/sbin/nologin`)
 - Creates the data directory (`/var/lib/opermand`) with owner-only permissions (`0700`, `opermand:opermand`) and the configuration directory (`/etc/opermand`) with `0750` (`root:opermand`) permissions
 - Creates the environment variable file (`/etc/opermand/opermand.env`) with owner-only permissions (`0600`)

@@ -85,7 +85,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - Existing DCR clients that redirect to a non-loopback `https` host stop receiving new authorizations until that host is added to `BRIDGE_OAUTH_DCR_REDIRECT_HOSTS` (Settings · ENV or the `/oauth` policy form). Issued tokens keep working.
 
 ### Security
-- **Dynamic Client Registration Hardening**: Restricted DCR clients to loopback redirect URIs unless the exact `https` host is listed in the new runtime key `BRIDGE_OAUTH_DCR_REDIRECT_HOSTS` (checked at registration, authorization and approval), limited DCR `client_name` to 64 characters without control, format or bidirectional characters, bound each consent decision to the `consentId` the owner was shown (`409 OAUTH_CONSENT_CHANGED` otherwise, nothing consumed), capped pending consents at 16 per client under a process lock alongside an atomic DCR client cap, and revoked DCR clients that never completed an approval 24 hours after registration. The consent card now labels DCR names as unverified, shows the redirect host prominently and names it on the approve button.
+- **Dynamic Client Registration Hardening**: Restricted DCR clients to loopback redirect URIs unless the exact `https` host is listed in the new runtime key `BRIDGE_OAUTH_DCR_REDIRECT_HOSTS` (checked at registration, authorization and approval), limited DCR `client_name` to 64 characters without control, format or bidirectional characters, bound each consent decision to the `consentId` the owner was shown (`409 OAUTH_CONSENT_CHANGED` otherwise, nothing consumed), capped pending consents at 16 per client under a process lock alongside an atomic DCR client cap, and revoked DCR clients that never completed an approval 24 hours after registration. The consent card now labels DCR names as unverified, shows the redirect host prominently and names it on the approval button.
 
 ### Added
 - **OAuth On/Pause/Off and Address Management in the Admin Console (`V21`)**: The `/oauth` tab now has an OAuth on/off card that switches between On, Paused and Off without a restart, edits the three OAuth addresses while OAuth is off, shows pending-consent and DCR-client capacity, and offers Clear pending consents, Remove unused clients and Disconnect all (with a required reason). Every action requires step-up re-authentication and leaves an audit event (`oauth-state-changed`, `oauth-pending-consents-cleared`, `oauth-unused-dcr-cleaned`, `oauth-all-grants-revoked`); the card works even while OAuth is off. New keys: `BRIDGE_OAUTH_PAUSED` (written by the console) and the terminal-only `BRIDGE_OAUTH_FORCE_OFF`.
@@ -389,7 +389,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 - **Security & Boundary Hardening**: Enforces owner-role authentication for interactive UI tools, tightens POSIX/Windows command grammar and read-only sensitive-path checks, enforces per-owner desktop leases, and defaults reverse-proxy client IP header trust to opt-in across Admin, MCP, and OIDC rate limiting.
 
 ### Security
-- **Interactive UI Channel & Owner Isolation**: Requires authenticated owner-role credentials for interactive UI approval tools and download ticket issuance, enforces owning principal matching across approval and transfer actions, and validates exact integer bounds for chunked transfers.
+- **Interactive UI Channel & Owner Isolation**: Requires owner-role credentials to be authenticated for interactive UI approval tools and download ticket issuance, enforces owning principal matching across approval and transfer actions, and validates exact integer bounds for chunked transfers.
 - **Command Grammar & Sensitive-Path Classification**: Expands privilege-wrapper detection and command-option inspection across POSIX and Windows grammars, removes environment-dumping readers from automatic read-only approval, and normalizes quoted/traversed path tokens in sensitive-path checks.
 - **Per-Owner Desktop Lease Enforcement**: Attributes persistent desktop leases to their owning principal and checks ownership before returning lease state or lifecycle diagnostics.
 - **Opt-In Reverse Proxy Header Trust & Redacted Preflight Diagnostics**: Ignores forwarded client IP headers by default across authentication rate limiters unless explicitly opted in (`opermand.admin.trust-proxy=true` or Spring forward-headers strategy), and replaces local filesystem paths in X11 preflight diagnostics with concise fixed labels.
@@ -418,7 +418,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Added
 - **Browser i18n Module (`assets/i18n.js`)**: Locale detection, `opermand.lang` persistence, synchronized `en`/`ko` dictionaries, and localized formatting helpers.
-- **Pre/Post-Auth Topbar Language Selector**: Always-visible `#topbar-lang` control synchronized with `/preferences` and browser `languagechange` events.
+- **Pre/Post-Auth Top-Bar Language Selector**: Always-visible `#topbar-lang` control synchronized with `/preferences` and browser `languagechange` events.
 
 ### Fixed
 - **Mobile Card Overflow & Input Guards**: Wrapped long 48-character operation IDs on narrow screens, added `.table-wrap` horizontal scrolling, prevented premature Enter submission during Korean IME composition, and locked mutation buttons during requests.

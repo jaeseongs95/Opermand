@@ -8,7 +8,7 @@ The existing remote MCP connection is used as-is. The local Java client (`operma
 
 The distribution includes `opermand-client.jar` and host-specific `hooks/*.json` files (including `hooks/antigravity-sidecar.json` and plugin manifests `claude-plugin.json` and `codex-plugin.json`). The host must trust and reload the local hook definitions it executes; merely extracting files does not mean they are loaded into the current session. Do not overwrite existing other hooks or authentication settings.
 
-When you configure environment origins and optional `cloudflared` paths in `completion-watch.json` and wire `--watch-config` into the host hooks, once a registered SSH MCP `submit`, `observe`, or `files` (`copy`/`move`) call finishes, the hook registers the operation with the running resident daemon (`daemon`) over authenticated local IPC—or falls back to a bounded per-operation background watcher if no daemon is running. The agent continues other work without a separate watch command or extra MCP connection. Watching never re-executes the remote command.
+Configure environment origins and optional `cloudflared` paths in `completion-watch.json`, and wire `--watch-config` into the host hooks. When a registered SSH MCP `submit`, `observe`, or `files` (`copy`/`move`) call finishes, the hook registers the operation with the running resident daemon (`daemon`) over authenticated local IPC—or falls back to a bounded per-operation background watcher if no daemon is running. The agent continues other work without a separate watch command or extra MCP connection. Watching never re-executes the remote command.
 
 Codex and Claude Code use the ID from the MCP response forwarded by the host. Because Antigravity does not provide the tool response, it uses the original input's `operationKey` or `observe` ID, and observing by `operationKey` requires server `/api/operations/by-key` support. If server or tool names differ from the default aliases, list the actual server and tool names under each route's `servers` and `tools` arrays in `completion-watch.json`. Origins and executables are read only from local installation config, never from tool responses.
 
@@ -71,7 +71,7 @@ java -jar $clientJar --origin 'https://approve.example.test' upload --file 'C:/w
 {"uuid":"12345678-1234-4234-8234-123456789abc"}
 ```
 
-Once an initial UUID is received, stderr also logs only that UUID and staging stage. Preserve success stdout to pass to UUID file handling on the existing remote MCP connection. Original filenames, internal paths, file bytes, and owner cookies from status output are not forwarded to the model.
+Once an initial UUID is received, stderr also logs only that UUID and the current staging step. Preserve success stdout to pass to UUID file handling on the existing remote MCP connection. Original filenames, internal paths, file bytes, and owner cookies from status output are not forwarded to the model.
 
 If a response drops mid-transfer or chunk verification fails, no success UUID is written to stdout. stderr records only the error code, the known same UUID, stage, and verifiable receipt state. The client never automatically starts a new upload or repeats chunk or finish requests.
 
@@ -101,7 +101,7 @@ Pass the request ID received from remote MCP `submit` to `watch` (this differs f
 java -jar $clientJar --host codex --session EXACT_SESSION_ID watch 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' --wait-timeout-ms 600000
 ```
 
-The agent starts the command above using **the host's background process execution tool** and continues independent work. Replacing it with normal foreground execution or repeated model `observe` calls does not solve the wait problem. The client waits in 25-second status increments and, upon completion, prints a single `operation.finished` JSON line to stdout containing only the original request ID, target revision, status, exit code, and output-ready state—excluding command bodies, output bodies, internal server paths, and credentials. Read any needed output afterward via remote MCP `observe` using the same ID and `includeOutput=true`.
+The agent starts the command above using **the host's background process execution tool** and continues independent work. Replacing it with normal foreground execution or repeated model `observe` calls does not solve the wait problem. The client waits in 25-second status increments. Upon completion, it prints a single `operation.finished` JSON line to stdout containing only the original request ID, target revision, status, exit code, and output-ready state. Command bodies, output bodies, internal server paths, and credentials are excluded. Read any needed output afterward via remote MCP `observe` using the same ID and `includeOutput=true`.
 
 Completion process notification and scheduling the agent's next turn are host capabilities. Hosts that support and enable this feature consume the completion notification; automatic resumption is not guaranteed on hosts whose support has not been verified. Basic stdout observation requires no separate local MCP server or resident service. Native hook delivery requires loading the host's completion plugin.
 

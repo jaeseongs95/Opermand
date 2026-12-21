@@ -8,7 +8,7 @@ The administration menu is divided into Operations, History, Servers, Bridge, an
 
 The filter server only narrows the list. The actual approval target is the server and request identifier recorded on each request. Even if the same command arrives from multiple servers, confirm the target in the request details before acting.
 
-Request details distinguish between approval acceptance and execution outcome. You can continue inspecting the same request's details while an accepted request is running or after it completes. If an approval response cannot be confirmed, query the status again; do not automatically repeat the approval. Administrator sign-out follows the existing administrator session termination behavior.
+Request details distinguish between approval acceptance and execution outcome. You can continue inspecting the same request's details both while an accepted request is running and after it completes. If an approval response cannot be confirmed, query the status again; do not automatically repeat the approval. Administrator sign-out follows the existing administrator session termination behavior.
 
 Command output is read separately. Even if a request record remains, its output may have expired or be unreadable from the current connection. Do not re-run the original command to resolve an output read failure.
 

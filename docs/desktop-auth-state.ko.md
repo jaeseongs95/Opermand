@@ -28,7 +28,7 @@
 
 1. Java 데스크톱·서버 테스트, Node 24 관리자 UI 단위 테스트, Playwright UI 테스트를 실행합니다:
    - `./gradlew --no-daemon :opermand-desktop:test :opermand-server:test`
-   - `node --test java/opermand-web/src/test/js/*.test.mjs`
+   - `node --test java/opermand-web/src/test/js/*.mjs`
    - `./gradlew --no-daemon :opermand-server:uiPlaywrightTest`
 2. `desktop.enabled: true`와 RFB 백엔드가 설정된 대상 호스트에서 전체 레지스트리를 읽지 않고 단일 SAS 정책 값과 RFB 서비스 계정·PID만 확인한 뒤, 입력 없이 잠금 화면을 먼저 관측합니다. 정책 허용과 실제 SAS 수락은 별개입니다.
 3. 소유자가 화면 확인 → 필요한 SAS 1회 전송 → 일회성 자격 입력 → 직접 Enter → 일반 데스크톱 확인을 수행하며, 비밀은 모델·산출물에 노출하지 않습니다. 재부팅 후 인증은 기존 로그인 세션 유지와 구분합니다.

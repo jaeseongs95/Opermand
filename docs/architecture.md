@@ -39,7 +39,7 @@ For PC files, the standalone `opermand-client.jar` streams chunks directly over 
 
 - **Persistent Operations & Scheduler**: Operations progress through explicit durable state transitions before remote dispatch. On restart, in-flight `starting`, `running`, and `terminating` work transitions to `unknown` and is never auto-replayed.
 - **Runtime Capacity Overrides**: Global (`queueCapacity`, `maxConcurrency`) and per-target capacity overrides use optimistic revision compare-and-set APIs (`/api/capacity`).
-- **Artifacts & Staging Limits**: Single-file upload maximum is 64 MiB (default staging budget 512 MiB, approval TTL 1 hour, download ticket TTL 10 minutes). Historical deployment and migration references remain archived in [Deployment Guide](deployment-180.md).
+- **Artifacts & Staging Limits**: Single-file upload maximum is 64 MiB (default staging budget 512 MiB, approval TTL 1 hour, download ticket TTL 10 minutes). Historical deployment and migration notes remain archived in [Deployment Guide](deployment-180.md).
 
 ## Real OS Desktops
 

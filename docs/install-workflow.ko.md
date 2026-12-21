@@ -29,7 +29,7 @@ sudo dnf install build/packages/opermand-*.rpm
 ### C. 일반 Linux 배포판용 통합 설치 스크립트
 
 ```bash
-SHA256_EXPECTED="<64자리-sha256>" sudo bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
+sudo SHA256_EXPECTED="<64자리-sha256>" bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
 ```
 
 사전 검증만 실행하려면 `DRY_RUN=true`를 지정합니다.

@@ -53,7 +53,7 @@ To prevent partial-input execution hazards (where plain `stdin` piping to an int
 - **Separate execution path:** Explicit source execution is kept separate from shell command-string execution. The adapter recomputes body, arguments, manifest, and plan digest before transmission.
 - **Target & profile freshness:** Rejects read-only profiles, TTY profiles, implicit `profile.workdir` profiles (requiring explicit `cwd`), and stale connection profiles whose configuration differs from the active target registry.
 - **No silent retry:** Transport exceptions become unknown-outcome errors without exposing raw source and without automatic retransmission or re-execution.
-- **Policy constraints:** Command-name pre-allow bypasses never apply to `source` requests. Raw source is held only in bounded server memory (never written into audit logs, SQLite persistence, or MCP outputs), readable only by authenticated administrators for pending review (`GET /api/:id/source` with `Cache-Control: no-store`), rendered safely via `textContent`, and discarded immediately upon terminal state or server shutdown.
+- **Policy constraints:** Command-name pre-allow bypasses never apply to `source` requests. Raw source is held only in bounded server memory and is never written to audit logs, SQLite persistence, or MCP outputs. It is readable only by authenticated administrators for pending review (`GET /api/:id/source` with `Cache-Control: no-store`), rendered safely via `textContent`, and discarded immediately upon terminal state or server shutdown.
 
 ## Verification
 

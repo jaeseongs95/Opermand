@@ -18,7 +18,7 @@ Input values are never placed in files, settings, tasks, ledgers, audit payloads
 
 `desktop-status` and lease responses distinguish `transport_ready`, `auth_required`, `desktop_ready`, and `capture_unavailable`. Fixed Windows read commands query only boot generation, console session ID, WTS state, and lock state; account names, credential files, and policies are not read.
 
-`osSessionId` is the observed console ID, not an RFB capture session. Currently the adapter returns `false` for all session, display, and input verifications, so it never produces `desktop_ready`. When the WTS state generation changes, past frames are discarded. This check does not guarantee atomic binding between WTS and capture or prevent transitions between two observations; unrelated session changes can also expire frames.
+`osSessionId` is the observed console ID, not an RFB capture session. Currently, the adapter returns `false` for all session, display, and input verifications, so it never produces `desktop_ready`. When the WTS state generation changes, past frames are discarded. This check does not guarantee atomic binding between WTS and capture or prevent transitions between two observations; unrelated session changes can also expire frames.
 
 Normal login screens can also be seen by the model. `auth_required` is shown as a diagnostic when all queried sessions are locked or no session exists; a locked console alone does not mark another healthy session as requiring authentication. Unverified WTS metadata or query failures do not block the existing input path on a separate RFB screen. Query failures are reported as `transport_ready` with a query blocker rather than assuming capture failure.
 
@@ -28,7 +28,7 @@ Automated suites cover regression behavior on synthetic transports and the admin
 
 1. Run the Java desktop and server tests, the Node 24 admin UI unit tests, and the Playwright UI suite:
    - `./gradlew --no-daemon :opermand-desktop:test :opermand-server:test`
-   - `node --test java/opermand-web/src/test/js/*.test.mjs`
+   - `node --test java/opermand-web/src/test/js/*.mjs`
    - `./gradlew --no-daemon :opermand-server:uiPlaywrightTest`
 2. On a target host configured with `desktop.enabled: true` and an RFB backend, inspect only the single SAS policy value and the RFB service account/PID without reading the full registry, then observe the locked screen before sending input. Policy allowance and actual SAS acceptance are separate.
 3. Have the owner verify the screen, send one required SAS event, submit the one-time credential input, press Enter manually, and confirm the normal desktop without exposing secrets to models or artifacts. Distinguish post-reboot authentication from retaining an existing login session.

@@ -88,4 +88,4 @@ BRIDGE_DEFAULT_TARGET=windows
 - Transfers share the 64 MiB per-file limit, 512 MiB default staging budget, and per-target concurrency limits with Linux targets. Failed or uncertain transfers are never automatically re-executed.
 - Minimum Windows target prerequisites are Windows 10 1809+ or Windows Server 2019+, NTFS, and PowerShell 5.1.
 - Overwrites (`overwrite=true`) preserve existing owner, DACL, integrity label, and timestamps where supported by NTFS, failing closed if atomic replacement fails. Full preservation of non-integrity SACL audit entries or alternate data streams (ADS) is not guaranteed.
-- PowerShell errors fail and return the last native exit code; check intermediate exit codes inside multi-step scripts explicitly. Timeouts or disconnects do not prove remote child processes terminated—inspect state instead of auto-retrying.
+- PowerShell errors fail and return the last native exit code; check intermediate exit codes inside multistep scripts explicitly. Timeouts or disconnects do not prove remote child processes terminated—inspect state instead of auto-retrying.

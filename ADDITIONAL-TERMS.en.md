@@ -21,7 +21,7 @@ Third-party files that carry their own license notice (such as `native/freerdp-i
 
 ## 2. Corresponding Source Offer Under Section 13
 
-If you modify this program and allow users to interact with it remotely through a computer network, Section 13 of AGPL-3.0 requires you to provide every user interacting with the service access to the Corresponding Source of your modified version at no charge via a network server.
+If you modify this program and allow remote interaction over a computer network, Section 13 of AGPL-3.0 requires providing every interacting user free network access to the Corresponding Source of your modified version.
 
 - **Default Upstream Source Location**: `https://github.com/jaeseongs95/Opermand` (or release tag `https://github.com/jaeseongs95/Opermand/tree/v3.0.0`).
 - **Configurable Notice (`BRIDGE_SOURCE_URL`)**: Operators deploying unmodified or modified builds configure `BRIDGE_SOURCE_URL` with an `https://` URL pointing to the Corresponding Source repository or archive for the exact running version. The administrator web footer and MCP `instructions` surface this URL automatically via `SourceOffer`.
