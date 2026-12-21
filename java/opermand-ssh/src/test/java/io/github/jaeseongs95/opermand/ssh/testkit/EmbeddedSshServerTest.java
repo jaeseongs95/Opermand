@@ -254,11 +254,13 @@ class EmbeddedSshServerTest {
         try (ClientSession session = client.open(server, USER, PASSWORD)) {
             SftpClient sftp = sftp(session);
             server.injectSftpFault(SftpFault.of(SftpFault.Operation.OPEN_FOR_READ, "big.bin", SftpFault.Failure.CONNECTION_DROPPED).afterBytes(100_000));
-            assertThatThrownBy(() -> {
-                try (InputStream in = sftp.read("/big.bin")) {
-                    in.transferTo(OutputStream.nullOutputStream());
-                }
-            }).isInstanceOf(IOException.class);
+            IOException readFailure = null;
+            try (InputStream in = sftp.read("/big.bin")) {
+                in.transferTo(OutputStream.nullOutputStream());
+            } catch (IOException e) {
+                readFailure = e;
+            }
+            assertThat(readFailure).isInstanceOf(IOException.class);
             assertThat(session.waitFor(EnumSet.of(ClientSessionEvent.CLOSED), LIMIT)).contains(ClientSessionEvent.CLOSED);
         }
     }

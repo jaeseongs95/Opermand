@@ -105,7 +105,7 @@ public final class OAuthAccessTokenCodec {
         }
     }
 
-    private record DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, byte[] signature) {
+    private record DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, String signaturePart) {
     }
 
     public String sign(AccessTokenIssueRequest req) {
@@ -208,8 +208,8 @@ public final class OAuthAccessTokenCodec {
             if (header == null || payload == null) {
                 return Optional.empty();
             }
-            byte[] sigBytes = decodeCanonicalBase64Url(parts[2]);
-            return Optional.of(new DecodedJwt(header, payload, parts[0] + "." + parts[1], sigBytes));
+            decodeCanonicalBase64Url(parts[2]);
+            return Optional.of(new DecodedJwt(header, payload, parts[0] + "." + parts[1], parts[2]));
         } catch (JacksonException | IllegalArgumentException e) {
             return Optional.empty();
         }
@@ -243,7 +243,7 @@ public final class OAuthAccessTokenCodec {
             Signature verifier = Signature.getInstance(JCA_ED25519);
             verifier.initVerify(key.publicKey());
             verifier.update(decoded.signingInput().getBytes(StandardCharsets.US_ASCII));
-            if (!verifier.verify(decoded.signature())) {
+            if (!verifier.verify(B64_URL_DEC.decode(decoded.signaturePart()))) {
                 return new VerifyResult.Invalid("invalid_signature");
             }
             return null;

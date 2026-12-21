@@ -118,8 +118,8 @@ public final class ClientEnvPolicy {
      * {@code *_ROUTE_TOKEN}, {@code *_DEVICE_TOKEN}, and generic {@code OPERMAND_*_TOKEN} names).
      */
     private static final List<Pattern> ALLOWED_SCOPED_TOKEN_ENV_PATTERNS = List.of(
-        Pattern.compile("^(?:OPERMAND|BRIDGE)_[A-Z0-9]+(?:_[A-Z0-9]+)*_(?:DEVICE|ROUTE)_TOKEN$"),
-        Pattern.compile("^(?:OPERMAND|BRIDGE)_ROUTE_[A-Z0-9]+(?:_[A-Z0-9]+)*_TOKEN$")
+        Pattern.compile("^(?:OPERMAND|BRIDGE)_[A-Z0-9_]+_(?:DEVICE|ROUTE)_TOKEN$"),
+        Pattern.compile("^(?:OPERMAND|BRIDGE)_ROUTE_[A-Z0-9_]+_TOKEN$")
     );
 
     /**

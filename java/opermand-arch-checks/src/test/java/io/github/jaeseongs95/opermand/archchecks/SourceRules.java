@@ -52,13 +52,7 @@ final class SourceRules {
         "src/realOpenSsh/java",
         "src/externalDbmsTest/java"
     );
-    private static final String CATCH_TRIVIA = "(?:\\s+|//[^\\r\\n]*+|/\\*[^*]*+(?:\\*(?!/)[^*]*+)*+\\*/)*+";
-    private static final Pattern SWALLOWED_CATCH = Pattern.compile(
-        "\\bcatch\\s*+\\([^)]*+\\)\\s*+\\{"
-            + CATCH_TRIVIA
-            + "(?:(?:;|return\\s++null\\s*+;)" + CATCH_TRIVIA + ")*+"
-            + "}"
-    );
+    private static final Pattern CATCH_HEADER = Pattern.compile("\\bcatch\\s*\\([^)]*\\)\\s*\\{");
 
     private final ModuleTable table;
 
@@ -95,13 +89,81 @@ final class SourceRules {
                 if (mainTree && LOMBOK_PATTERN.matcher(text).find()) {
                     violations.add(new Violation(RuleIds.LOMBOK, file, "refers to lombok (Principles 8.2)"));
                 }
-                if (mainTree && SWALLOWED_CATCH.matcher(text).find()) {
+                if (mainTree && hasSwallowedCatch(text)) {
                     violations.add(new Violation(RuleIds.SWALLOWED_CATCH, file, "has an empty or silent catch block (Principles 6)"));
                 }
             }
         } catch (IOException e) {
             throw new UncheckedIOException("cannot read the sources under " + sources, e);
         }
+    }
+
+    private static boolean hasSwallowedCatch(String text) {
+        Matcher matcher = CATCH_HEADER.matcher(text);
+        while (matcher.find()) {
+            int pos = skipCatchTrivia(text, matcher.end());
+            while (pos < text.length()) {
+                char ch = text.charAt(pos);
+                if (ch == '}') {
+                    return true;
+                }
+                if (ch == ';') {
+                    pos = skipCatchTrivia(text, pos + 1);
+                    continue;
+                }
+                int afterReturnNull = matchReturnNullStatement(text, pos);
+                if (afterReturnNull > pos) {
+                    pos = skipCatchTrivia(text, afterReturnNull);
+                    continue;
+                }
+                break;
+            }
+        }
+        return false;
+    }
+
+    private static int skipCatchTrivia(String text, int start) {
+        int pos = start;
+        int len = text.length();
+        while (pos < len) {
+            char ch = text.charAt(pos);
+            if (Character.isWhitespace(ch)) {
+                pos++;
+            } else if (ch == '/' && pos + 1 < len && text.charAt(pos + 1) == '/') {
+                pos += 2;
+                while (pos < len && text.charAt(pos) != '\n' && text.charAt(pos) != '\r') {
+                    pos++;
+                }
+            } else if (ch == '/' && pos + 1 < len && text.charAt(pos + 1) == '*') {
+                int end = text.indexOf("*/", pos + 2);
+                if (end < 0) {
+                    return len;
+                }
+                pos = end + 2;
+            } else {
+                break;
+            }
+        }
+        return pos;
+    }
+
+    private static int matchReturnNullStatement(String text, int start) {
+        if (!text.startsWith("return", start)) {
+            return -1;
+        }
+        int pos = start + "return".length();
+        int wsStart = pos;
+        while (pos < text.length() && Character.isWhitespace(text.charAt(pos))) {
+            pos++;
+        }
+        if (pos == wsStart || !text.startsWith("null", pos)) {
+            return -1;
+        }
+        pos += "null".length();
+        while (pos < text.length() && Character.isWhitespace(text.charAt(pos))) {
+            pos++;
+        }
+        return pos < text.length() && text.charAt(pos) == ';' ? pos + 1 : -1;
     }
 
     private static boolean hasOsSniffing(String text) {
