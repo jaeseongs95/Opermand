@@ -103,7 +103,7 @@ class CompletionWakerTest {
         assertThat(result).isEqualTo(CompletionWaker.WakeResult.requested());
         assertThat(calls).isEmpty();
         assertThat(wakeCalls).hasSize(1);
-        assertThat(wakeCalls.get(0)).containsExactly(
+        assertThat(wakeCalls.getFirst()).containsExactly(
             fakeAgentApi.toString(), "agentapi", "send-message", SESSION_UUID, "[opermand:completion:" + RECEIPT_UUID + "]"
         );
 
@@ -143,10 +143,10 @@ class CompletionWakerTest {
         };
 
         // 1. PATH discovery
-        StandardEnvironment pathEnv = envOf(Map.of("PATH", binDir.toString() + File.pathSeparator + tempDir));
+        StandardEnvironment pathEnv = envOf(Map.of("PATH", binDir + File.pathSeparator + tempDir));
         CompletionWaker.WakeResult res = new CompletionWaker(pathEnv, JSON, okRunner).wake("codex", SESSION_UUID, RECEIPT_UUID, null);
         assertThat(res).isEqualTo(CompletionWaker.WakeResult.requested());
-        assertThat(calls.get(0)).containsExactly(
+        assertThat(calls.getFirst()).containsExactly(
             codexBin.toString(), "queue", "--thread", SESSION_UUID, "--message", "[opermand:completion:" + RECEIPT_UUID + "]", "--resume"
         );
 
@@ -164,7 +164,7 @@ class CompletionWakerTest {
         ));
         assertThat(new CompletionWaker(managedEnv, JSON, okRunner).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.requested());
-        assertThat(calls.get(0)).containsExactly(
+        assertThat(calls.getFirst()).containsExactly(
             nodeBin.toString(), codexJs.toString(), "queue", "--thread", SESSION_UUID, "--message", "[opermand:completion:" + RECEIPT_UUID + "]", "--resume"
         );
 
@@ -245,7 +245,7 @@ class CompletionWakerTest {
             fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.requested());
         // Invalid managed root containing traversal segment falls closed
-        assertThat(new CompletionWaker(envOf(Map.of("CODEX_MANAGED_PACKAGE_ROOT", tempDir.toString() + "/../escape")), JSON,
+        assertThat(new CompletionWaker(envOf(Map.of("CODEX_MANAGED_PACKAGE_ROOT", tempDir + "/../escape")), JSON,
             fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
 
@@ -288,7 +288,7 @@ class CompletionWakerTest {
         Files.createDirectories(posixBin);
         Files.writeString(posixBin.resolve("codex"), "bin", StandardCharsets.UTF_8);
         assertThat(new CompletionWaker(envOf(Map.of(
-            "PATH", " : /no/such/opermand/dir : " + posixBin.toString(),
+            "PATH", " : /no/such/opermand/dir : " + posixBin,
             "path.separator", ":"
         )), JSON, fixedRun(new CommandRunner.CommandResult(1, "", null))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_EXIT_NONZERO"));
@@ -363,6 +363,10 @@ class CompletionWakerTest {
         env.put("AWS_SECRET_ACCESS_KEY", "drop-aws");
         env.put("GITHUB_TOKEN", "drop-gh");
         env.put("OPENAI_API_KEY", "drop-openai");
+        env.put("LC_API_TOKEN", "drop-lc-token");
+        env.put("XDG_SECRET_TOKEN", "drop-xdg-secret");
+        env.put("XDG_CONFIG_HOME", "/tmp/drop-xdg-config");
+        env.put("XDG_DATA_DIRS", "/tmp/drop-xdg-data");
         parent.redirectErrorStream(true);
 
         Process started = parent.start();
@@ -376,6 +380,7 @@ class CompletionWakerTest {
             "RESULT=REQUESTED,CALLS=1,RUN_CALLS=0,"
                 + "ENV=LS=127.0.0.1:41234,CSRF=csrf-waker-val,PROJ=proj-waker-val,EXE=" + fakeAgentApi
                 + ",EXTRA=null,MASTER=null,RUSTC=null,MALLOC=null,GRADLE=null,AWS=null,GH=null,OPENAI=null"
+                + ",LC_TOK=null,XDG_SEC=null,XDG_CFG=null,XDG_DATA=null"
         );
 
         // Also confirm direct unmodified ProcessCommandRunner wiring executes the wake path cleanly.
@@ -391,7 +396,7 @@ class CompletionWakerTest {
     }
 
     public static final class WakeIntegrationProbeParent {
-        public static void main(String[] args) throws Exception {
+        static void main(String[] args) throws Exception {
             String javaExe = args[0];
             String classpath = args[1];
             String fakeAgentApi = args[2];
@@ -440,7 +445,7 @@ class CompletionWakerTest {
     }
 
     public static final class WakeEnvDumpChild {
-        public static void main(String[] args) throws Exception {
+        static void main(String[] args) throws Exception {
             String line = "LS=" + System.getenv("ANTIGRAVITY_LS_ADDRESS")
                 + ",CSRF=" + System.getenv("ANTIGRAVITY_CSRF_TOKEN")
                 + ",PROJ=" + System.getenv("ANTIGRAVITY_PROJECT_ID")
@@ -452,7 +457,11 @@ class CompletionWakerTest {
                 + ",GRADLE=" + System.getenv("GRADLE_OPTS")
                 + ",AWS=" + System.getenv("AWS_SECRET_ACCESS_KEY")
                 + ",GH=" + System.getenv("GITHUB_TOKEN")
-                + ",OPENAI=" + System.getenv("OPENAI_API_KEY");
+                + ",OPENAI=" + System.getenv("OPENAI_API_KEY")
+                + ",LC_TOK=" + System.getenv("LC_API_TOKEN")
+                + ",XDG_SEC=" + System.getenv("XDG_SECRET_TOKEN")
+                + ",XDG_CFG=" + System.getenv("XDG_CONFIG_HOME")
+                + ",XDG_DATA=" + System.getenv("XDG_DATA_DIRS");
             Files.writeString(Path.of(args[0]), line, StandardCharsets.UTF_8);
         }
     }

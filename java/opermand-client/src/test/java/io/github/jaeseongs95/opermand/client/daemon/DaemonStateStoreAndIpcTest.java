@@ -89,7 +89,7 @@ class DaemonStateStoreAndIpcTest {
         // Simulate crash mid-write by appending corrupt trailing bytes to state.2.wal.
         Path wal2 = stateDir.resolve("state.2.wal");
         try (FileChannel ch = FileChannel.open(wal2, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
-            ch.write(ByteBuffer.wrap(new byte[]{0, 0, 0, 50, 1, 2, 3, 4, 't', 'o', 'r', 'n'}));
+            writeFully(ch, ByteBuffer.wrap(new byte[]{0, 0, 0, 50, 1, 2, 3, 4, 't', 'o', 'r', 'n'}));
             ch.force(true);
         }
 
@@ -192,12 +192,18 @@ class DaemonStateStoreAndIpcTest {
             assertThat(okReply.path("transportSeen").asString()).isEqualTo("loopback");
         }
 
-        // Short path where d.sock is pre-created as a directory also falls back cleanly to loopback
+        // Short path where d.sock is pre-created as a directory fails closed (no TCP loopback fallback) and preserves the directory
         Path blockedUnixDir = dir.resolve("short");
-        fs.ensureOwnerDirectory(blockedUnixDir.resolve("d.sock"));
-        try (DaemonIpcServer fallbackServer = new DaemonIpcServer(blockedUnixDir, json, fs, exec, req -> Map.of("ok", true))) {
-            assertThat(fallbackServer.transport()).isEqualTo("loopback");
-            assertThat(new DaemonIpcClient(blockedUnixDir, json, fs).send("status", Map.of()).orElseThrow().path("ok").asBoolean()).isTrue();
+        Path blockedSock = fs.ensureOwnerDirectory(blockedUnixDir.resolve("d.sock"));
+        if (blockedSock.toString().getBytes(StandardCharsets.UTF_8).length <= DaemonIpcServer.MAX_AF_UNIX_PATH_UTF8_BYTES) {
+            assertThatThrownBy(() -> new DaemonIpcServer(blockedUnixDir, json, fs, exec, req -> Map.of("ok", true)))
+                .isInstanceOf(SecurityException.class);
+            assertThat(Files.isDirectory(blockedSock)).isTrue();
+        } else {
+            try (DaemonIpcServer fallbackServer = new DaemonIpcServer(blockedUnixDir, json, fs, exec, req -> Map.of("ok", true))) {
+                assertThat(fallbackServer.transport()).isEqualTo("loopback");
+                assertThat(new DaemonIpcClient(blockedUnixDir, json, fs).send("status", Map.of()).orElseThrow().path("ok").asBoolean()).isTrue();
+            }
         }
     }
 
@@ -219,7 +225,7 @@ class DaemonStateStoreAndIpcTest {
             // Async terminal notice wakes long-polling claimNextWake immediately
             Thread producer = Thread.ofVirtual().start(() -> {
                 try {
-                    new java.util.concurrent.CountDownLatch(1).await(40L, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    boolean _ = new java.util.concurrent.CountDownLatch(1).await(40L, java.util.concurrent.TimeUnit.MILLISECONDS);
                 } catch (InterruptedException ie) {
                     Thread.currentThread().interrupt();
                 }
@@ -249,7 +255,7 @@ class DaemonStateStoreAndIpcTest {
                 interruptedResult.set(store.claimNextWake("antigravity", 5_000L, 10_000L));
                 wasInterrupted.set(Thread.currentThread().isInterrupted());
             });
-            new java.util.concurrent.CountDownLatch(1).await(40L, java.util.concurrent.TimeUnit.MILLISECONDS);
+            assertThat(new java.util.concurrent.CountDownLatch(1).await(40L, java.util.concurrent.TimeUnit.MILLISECONDS)).isFalse();
             waiter.interrupt();
             waiter.join();
             assertThat(interruptedResult.get()).isEmpty();
@@ -330,18 +336,18 @@ class DaemonStateStoreAndIpcTest {
                     // Valid length, wrong CRC32C
                     byte[] body = "{\"op\":\"UPSERT_WATCH\"}".getBytes(StandardCharsets.UTF_8);
                     ByteBuffer buf = ByteBuffer.allocate(8 + body.length).putInt(body.length).putInt(0xDEADBEEF).put(body).flip();
-                    ch.write(buf);
+                    writeFully(ch, buf);
                 } else if (shape == 1) {
                     // Invalid zero length
                     ByteBuffer buf = ByteBuffer.allocate(8).putInt(0).putInt(0).flip();
-                    ch.write(buf);
+                    writeFully(ch, buf);
                 } else {
                     // Valid CRC32C over invalid JSON bytes
                     byte[] badJson = "{not-valid-json".getBytes(StandardCharsets.UTF_8);
                     java.util.zip.CRC32C crc = new java.util.zip.CRC32C();
                     crc.update(badJson);
                     ByteBuffer buf = ByteBuffer.allocate(8 + badJson.length).putInt(badJson.length).putInt((int) crc.getValue()).put(badJson).flip();
-                    ch.write(buf);
+                    writeFully(ch, buf);
                 }
                 ch.force(true);
             }
@@ -506,22 +512,74 @@ class DaemonStateStoreAndIpcTest {
             ipcLogger.detachAppender(appender);
         }
 
-        // 3. AF_UNIX socket path escaping stateDir -> rejected cleanly with Optional.empty()
-        Path outsideSock = dir.resolve("outside.sock");
-        fs.writeAtomicFsync(
-            stateDir.resolve("daemon.endpoint"),
-            "{\"transport\":\"unix\",\"path\":\"" + outsideSock.toString().replace("\\", "\\\\") + "\",\"nonce\":\"abc\"}\n"
-        );
-        assertThat(client.send("status", Map.of())).isEmpty();
+        // 3. All 5 security/format endpoint rejections log WARN (not just DEBUG) without echoing raw paths/secrets
+        ch.qos.logback.classic.Logger warnLogger =
+            (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(DaemonIpcClient.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> warnAppender =
+            new ch.qos.logback.core.read.ListAppender<>();
+        warnAppender.start();
+        warnLogger.addAppender(warnAppender);
+        try {
+            // (a) Unsupported transport
+            warnAppender.list.clear();
+            fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "{\"transport\":\"bogus\",\"nonce\":\"SECRET_T_1\"}\n");
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(warnAppender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN
+                && !e.getFormattedMessage().contains("SECRET_T_1"));
 
-        // 4. AF_UNIX socket path pointing to a directory inside stateDir -> rejected cleanly
-        Path dirSock = stateDir.resolve("dir.sock");
-        Files.createDirectories(dirSock);
-        fs.writeAtomicFsync(
-            stateDir.resolve("daemon.endpoint"),
-            "{\"transport\":\"unix\",\"path\":\"" + dirSock.toString().replace("\\", "\\\\") + "\",\"nonce\":\"abc\"}\n"
-        );
-        assertThat(client.send("status", Map.of())).isEmpty();
+            // (b) Missing unix socket path
+            warnAppender.list.clear();
+            fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "{\"transport\":\"unix\",\"path\":\"  \",\"nonce\":\"abc\"}\n");
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(warnAppender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN);
+
+            // (c) AF_UNIX socket path escaping stateDir
+            warnAppender.list.clear();
+            Path outsideSock = dir.resolve("outside.sock");
+            fs.writeAtomicFsync(
+                stateDir.resolve("daemon.endpoint"),
+                "{\"transport\":\"unix\",\"path\":\"" + outsideSock.toString().replace("\\", "\\\\") + "\",\"nonce\":\"abc\"}\n"
+            );
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(warnAppender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN
+                && !e.getFormattedMessage().contains("outside.sock"));
+
+            // (d) AF_UNIX socket path pointing to a directory or regular file inside stateDir
+            warnAppender.list.clear();
+            Path dirSock = stateDir.resolve("dir.sock");
+            Files.createDirectories(dirSock);
+            fs.writeAtomicFsync(
+                stateDir.resolve("daemon.endpoint"),
+                "{\"transport\":\"unix\",\"path\":\"" + dirSock.toString().replace("\\", "\\\\") + "\",\"nonce\":\"abc\"}\n"
+            );
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(warnAppender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN);
+
+            warnAppender.list.clear();
+            Path regSock = Files.writeString(stateDir.resolve("reg.sock"), "not-a-socket", StandardCharsets.UTF_8);
+            fs.writeAtomicFsync(
+                stateDir.resolve("daemon.endpoint"),
+                "{\"transport\":\"unix\",\"path\":\"" + regSock.toString().replace("\\", "\\\\") + "\",\"nonce\":\"abc\"}\n"
+            );
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(warnAppender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN);
+
+            // (e) Invalid loopback port
+            warnAppender.list.clear();
+            fs.writeAtomicFsync(stateDir.resolve("daemon.endpoint"), "{\"transport\":\"loopback\",\"port\":70000,\"nonce\":\"abc\"}\n");
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(warnAppender.list).anyMatch(e -> e.getLevel() == ch.qos.logback.classic.Level.WARN);
+        } finally {
+            warnLogger.detachAppender(warnAppender);
+        }
+
+        // Oversized snapshot generation filename is ignored safely without throwing NumberFormatException
+        Path overflowSnapDir = dir.resolve("overflow-snap-state");
+        fs.ensureOwnerDirectory(overflowSnapDir);
+        fs.writeAtomicFsync(overflowSnapDir.resolve("state.99999999999999999999999999.snap"), "{}");
+        try (DaemonStateStore overflowStore = DaemonStateStore.tryOpen(overflowSnapDir, json, Clock.systemUTC(), fs).orElseThrow()) {
+            assertThat(overflowStore.currentSeq()).isZero();
+        }
 
         // 5. send(command, null) with null fields map and non-object JSON reply from peer -> Optional.empty()
         assertThat(client.send("status", null)).isEmpty();
@@ -592,7 +650,7 @@ class DaemonStateStoreAndIpcTest {
                 assertThat(store.waitForPendingAfter("claude-code", SESSION_A, 0L, 500L)).isEmpty();
                 assertThat(Thread.currentThread().isInterrupted()).isTrue();
             } finally {
-                Thread.interrupted();
+                boolean _ = Thread.interrupted();
             }
         }
 
@@ -641,9 +699,9 @@ class DaemonStateStoreAndIpcTest {
             Path wal = truncDir.resolve("state.1.wal");
             try (FileChannel ch = FileChannel.open(wal, StandardOpenOption.WRITE, StandardOpenOption.APPEND)) {
                 if (kind == 0) {
-                    ch.write(ByteBuffer.wrap(new byte[]{0, 0, 1})); // truncated 3-byte header
+                    writeFully(ch, ByteBuffer.wrap(new byte[]{0, 0, 1})); // truncated 3-byte header
                 } else {
-                    ch.write(ByteBuffer.allocate(10).putInt(500).putInt(0).putShort((short) 0x7B7D).flip()); // truncated body
+                    writeFully(ch, ByteBuffer.allocate(10).putInt(500).putInt(0).putShort((short) 0x7B7D).flip()); // truncated body
                 }
                 ch.force(true);
             }
@@ -700,17 +758,24 @@ class DaemonStateStoreAndIpcTest {
             store.registerWatch("prod", "codex", SESSION_A, OP_ID, null, "srv-1");
             sizeAfterFirst = Files.size(wal1);
             assertThat(sizeAfterFirst).isPositive();
-            FileChannel failingDelegate = new FailingFirstWriteFileChannel();
-            store.wrapWalChannelForTest(ch -> ((FailingFirstWriteFileChannel) failingDelegate).wrap(ch));
-            assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_B, "c".repeat(48), null, "srv-fail"))
-                .isInstanceOf(java.io.UncheckedIOException.class);
-            assertThat(Files.size(wal1)).isEqualTo(sizeAfterFirst);
-            DaemonStateStore.WatchEntry second = store.registerWatch("prod", "codex", SESSION_B, "b".repeat(48), null, "srv-2");
-            assertThat(second.requestId()).isEqualTo("b".repeat(48));
+            try (FailingFirstWriteFileChannel failingDelegate = new FailingFirstWriteFileChannel()) {
+                store.wrapWalChannelForTest(failingDelegate::wrap);
+                assertThatThrownBy(() -> store.registerWatch("prod", "codex", SESSION_B, "c".repeat(48), null, "srv-fail"))
+                    .isInstanceOf(java.io.UncheckedIOException.class);
+                assertThat(Files.size(wal1)).isEqualTo(sizeAfterFirst);
+                DaemonStateStore.WatchEntry second = store.registerWatch("prod", "codex", SESSION_B, "b".repeat(48), null, "srv-2");
+                assertThat(second.requestId()).isEqualTo("b".repeat(48));
+            }
         }
         try (DaemonStateStore reopenedAgain = DaemonStateStore.tryOpen(walDir, json, fixedClock, fs).orElseThrow()) {
             assertThat(reopenedAgain.activeWatches()).extracting(DaemonStateStore.WatchEntry::requestId)
                 .containsExactlyInAnyOrder(OP_ID, "b".repeat(48));
+        }
+    }
+
+    private static void writeFully(FileChannel ch, ByteBuffer buf) throws java.io.IOException {
+        while (buf.hasRemaining()) {
+            assertThat(ch.write(buf)).isPositive();
         }
     }
 
@@ -730,7 +795,12 @@ class DaemonStateStoreAndIpcTest {
             if (failNextWrite.compareAndSet(true, false)) {
                 byte[] partial = new byte[Math.min(4, src.remaining())];
                 src.get(partial);
-                delegate.write(ByteBuffer.wrap(partial));
+                ByteBuffer partialBuf = ByteBuffer.wrap(partial);
+                while (partialBuf.hasRemaining()) {
+                    if (delegate.write(partialBuf) <= 0) {
+                        throw new java.io.IOException("Expected partial WAL write progress");
+                    }
+                }
                 throw new java.io.IOException("Simulated mid-frame WAL write failure");
             }
             return delegate.write(src);
@@ -747,6 +817,10 @@ class DaemonStateStoreAndIpcTest {
         @Override public java.nio.MappedByteBuffer map(MapMode mode, long position, long size) throws java.io.IOException { return delegate.map(mode, position, size); }
         @Override public java.nio.channels.FileLock lock(long position, long size, boolean shared) throws java.io.IOException { return delegate.lock(position, size, shared); }
         @Override public java.nio.channels.FileLock tryLock(long position, long size, boolean shared) throws java.io.IOException { return delegate.tryLock(position, size, shared); }
-        @Override protected void implCloseChannel() throws java.io.IOException { delegate.close(); }
+        @Override protected void implCloseChannel() throws java.io.IOException {
+            if (delegate != null) {
+                delegate.close();
+            }
+        }
     }
 }

@@ -2,6 +2,8 @@ package io.github.jaeseongs95.opermand.client;
 
 import java.util.Locale;
 
+import org.jspecify.annotations.NonNull;
+
 /**
  * Validates HTTP Bearer tokens and {@code Authorization} header values before they reach
  * {@code java.net.http.HttpRequest.Builder}, and sanitizes exception messages so raw tokens
@@ -26,14 +28,14 @@ public record BearerTokens(String value) {
     }
 
     @Override
-    public String toString() {
+    public @NonNull String toString() {
         return "BearerTokens[REDACTED]";
     }
 
     /**
-     * Strips surrounding ASCII spaces and validates a raw bearer token, rejecting all control
-     * characters (including leading or trailing NUL, BEL, ESC, CR, LF, and TAB), internal spaces,
-     * and non-ASCII bytes without ever echoing the token value in the thrown exception message.
+     * Strips surrounding ASCII spaces and validates a raw bearer token.
+     * Rejects all control characters (including leading or trailing NUL, BEL, ESC, CR, LF, and TAB),
+     * internal spaces, and non-ASCII bytes without echoing the token value in the exception message.
      */
     public static String requireValidToken(String rawToken) {
         if (rawToken == null || rawToken.isBlank()) {
@@ -67,7 +69,14 @@ public record BearerTokens(String value) {
         return raw.substring(0, end);
     }
 
-    private static String stripAsciiSpaces(String text) {
+    /**
+     * Trims leading and trailing ASCII space ({@code 0x20}) characters only, preserving all other
+     * whitespace and control characters so callers can reject them explicitly.
+     */
+    public static String stripAsciiSpaces(String text) {
+        if (text == null || text.isEmpty()) {
+            return "";
+        }
         int start = 0;
         int end = text.length();
         while (start < end && text.charAt(start) == ' ') {

@@ -33,6 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.LongSupplier;
 
+import org.jspecify.annotations.NonNull;
 import tools.jackson.core.JacksonException;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -235,7 +236,9 @@ public final class CompletionInbox {
                         break;
                     }
                 }
-                key.reset();
+                if (!key.reset()) {
+                    return listPending(host, sessionId);
+                }
                 List<CompletionNotice> pending = listPending(host, sessionId);
                 if (!pending.isEmpty()) {
                     return pending;
@@ -268,7 +271,7 @@ public final class CompletionInbox {
             throw new UncheckedIOException("Failed inspecting completion inbox size: " + inboxFile, ex);
         }
         try (InputStream rawIn = Files.newInputStream(inboxFile, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
-             InputStream boundedIn = new BoundedInputStream(rawIn, MAX_READ_BYTES, inboxFile);
+             InputStream boundedIn = new BoundedInputStream(rawIn, inboxFile);
              BufferedReader reader = new BufferedReader(
                  new InputStreamReader(
                      boundedIn,
@@ -291,6 +294,9 @@ public final class CompletionInbox {
                     );
                 }
                 CompletionNotice parsed = jsonMapper.readValue(line, CompletionNotice.class);
+                if (parsed == null || parsed.receipt() == null || parsed.receipt().isBlank()) {
+                    throw new IllegalStateException("Corrupted completion inbox JSON entry in " + inboxFile);
+                }
                 byReceipt.put(parsed.receipt(), parsed);
             }
             return List.copyOf(byReceipt.values());
@@ -444,13 +450,11 @@ public final class CompletionInbox {
 
     private static final class BoundedInputStream extends FilterInputStream {
 
-        private final int maxBytes;
         private final Path file;
         private int totalRead;
 
-        private BoundedInputStream(InputStream in, int maxBytes, Path file) {
+        private BoundedInputStream(InputStream in, Path file) {
             super(in);
-            this.maxBytes = maxBytes;
             this.file = file;
         }
 
@@ -461,13 +465,13 @@ public final class CompletionInbox {
         }
 
         @Override
-        public int read(byte[] b, int off, int len) throws IOException {
+        public int read(@NonNull byte[] b, int off, int len) throws IOException {
             int n = super.read(b, off, len);
             if (n > 0) {
                 totalRead += n;
-                if (totalRead > maxBytes) {
+                if (totalRead > MAX_READ_BYTES) {
                     throw new IllegalStateException(
-                        "Completion inbox exceeds maximum allowed size of " + maxBytes + " bytes: " + file
+                        "Completion inbox exceeds maximum allowed size of " + MAX_READ_BYTES + " bytes: " + file
                     );
                 }
             }

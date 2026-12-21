@@ -5,6 +5,8 @@ import java.time.Clock;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 
 import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
@@ -31,9 +33,10 @@ public final class OperationWatcher {
     private final TerminalOperationStates terminalStates;
     private final Clock clock;
     private final Sleeper sleeper;
+    private final LongSupplier millisClock;
 
     public OperationWatcher(OperationObserver observer, Clock clock) {
-        this(observer, clock, Thread::sleep);
+        this(observer, clock, Thread::sleep, System::nanoTime);
     }
 
     public OperationWatcher(OperationObserver observer, Clock clock, Sleeper sleeper) {
@@ -41,20 +44,30 @@ public final class OperationWatcher {
         this.terminalStates = new TerminalOperationStates();
         this.clock = Objects.requireNonNull(clock, "clock");
         this.sleeper = Objects.requireNonNull(sleeper, "sleeper");
+        this.millisClock = clock::millis;
+    }
+
+    public OperationWatcher(OperationObserver observer, Clock clock, Sleeper sleeper, LongSupplier nanoClock) {
+        this.observer = Objects.requireNonNull(observer, "observer");
+        this.terminalStates = new TerminalOperationStates();
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.sleeper = Objects.requireNonNull(sleeper, "sleeper");
+        Objects.requireNonNull(nanoClock, "nanoClock");
+        this.millisClock = () -> TimeUnit.NANOSECONDS.toMillis(nanoClock.getAsLong());
     }
 
     public WatchOutcome watchUntilTerminal(WatchRequest request, CompletionInbox inbox) {
         Objects.requireNonNull(request, "request");
         Objects.requireNonNull(inbox, "inbox");
 
-        long deadlineMs = saturatingAdd(clock.millis(), Math.max(0L, request.maxWaitMs()));
+        long deadlineMs = saturatingAdd(millisClock.getAsLong(), Math.max(0L, request.maxWaitMs()));
         long backoffMs = INITIAL_BACKOFF_MS;
         String currentId = request.requestId();
         String lastState = null;
         boolean finalProbeDone = false;
 
         while (true) {
-            long remainingMs = saturatingSub(deadlineMs, clock.millis());
+            long remainingMs = saturatingSub(deadlineMs, millisClock.getAsLong());
             if (remainingMs < 0L) {
                 if (finalProbeDone) {
                     return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
@@ -65,7 +78,7 @@ public final class OperationWatcher {
                 remainingMs = 0L;
             }
             long pollWaitMs = Math.min(Math.min(request.pollWaitMs(), HttpOperationObserver.MAX_SERVER_WAIT_MS), remainingMs);
-            long cycleStartedMs = clock.millis();
+            long cycleStartedMs = millisClock.getAsLong();
             try {
                 OperationObserver.ObservedOperation obs = currentId != null && !currentId.isBlank()
                     ? observer.observeById(request.origin(), request.authorizationHeader(), currentId, pollWaitMs)
@@ -81,7 +94,7 @@ public final class OperationWatcher {
                     inbox.record(notice);
                     return new WatchOutcome(true, notice, WatchStopReason.TERMINAL.wire(), obs.state());
                 }
-                long afterMs = clock.millis();
+                long afterMs = millisClock.getAsLong();
                 if (afterMs >= deadlineMs) {
                     return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
                 }
@@ -96,7 +109,7 @@ public final class OperationWatcher {
                 if (!ex.retryable()) {
                     return new WatchOutcome(false, null, ex.errorCode(), lastState);
                 }
-                long nowMs = clock.millis();
+                long nowMs = millisClock.getAsLong();
                 if (nowMs >= deadlineMs) {
                     return new WatchOutcome(false, null, WatchStopReason.TIMEOUT.wire(), lastState);
                 }

@@ -22,29 +22,17 @@ import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
  * to their respective Opermand admin origins and token reference paths/environment variable names.
  * Never stores credentials or response bodies.
  */
-public final class WatchRouteConfig {
+public record WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
 
     private static final int MAX_CONFIG_BYTES = 131_072;
     private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
 
-    private final List<Route> routes;
-    private final String defaultCloudflared;
+    public WatchRouteConfig {
+        routes = List.copyOf(Objects.requireNonNull(routes, "routes"));
+    }
 
     public WatchRouteConfig(List<Route> routes) {
         this(routes, null);
-    }
-
-    public WatchRouteConfig(List<Route> routes, String defaultCloudflared) {
-        this.routes = List.copyOf(Objects.requireNonNull(routes, "routes"));
-        this.defaultCloudflared = defaultCloudflared;
-    }
-
-    public List<Route> routes() {
-        return routes;
-    }
-
-    public String defaultCloudflared() {
-        return defaultCloudflared;
     }
 
     public static boolean isSafeEnvName(String name) {
@@ -91,13 +79,13 @@ public final class WatchRouteConfig {
                 if (tokenFile != null) {
                     CompletionInbox.validateSafePath(tokenFile);
                 }
-                String rawTokenEnv = rawTextOrNull(item, "tokenEnv");
+                String rawTokenEnv = rawTokenEnvOrNull(item);
                 String tokenEnv = null;
                 if (rawTokenEnv != null) {
                     if (!ClientEnvPolicy.defaultPolicy().isAllowedTokenEnvKey(rawTokenEnv)) {
-                        throw new IllegalArgumentException("Invalid tokenEnv name in watch route '" + name + "': " + rawTokenEnv.trim());
+                        throw new IllegalArgumentException("Invalid tokenEnv name in watch route '" + name + "'");
                     }
-                    tokenEnv = rawTokenEnv.trim();
+                    tokenEnv = rawTokenEnv;
                 }
                 String routeCloudflared = textOrNull(item, "cloudflared");
                 if (routeCloudflared != null) {
@@ -308,8 +296,8 @@ public final class WatchRouteConfig {
         return List.copyOf(out);
     }
 
-    private static String rawTextOrNull(JsonNode node, String field) {
-        JsonNode child = node.get(field);
+    private static String rawTokenEnvOrNull(JsonNode node) {
+        JsonNode child = node.get("tokenEnv");
         return child != null && child.isString() && !child.stringValue().isBlank() ? child.stringValue() : null;
     }
 
@@ -332,9 +320,8 @@ public final class WatchRouteConfig {
             origin = Objects.requireNonNull(origin, "origin").trim();
             if (tokenEnv != null && !tokenEnv.isBlank()) {
                 if (!ClientEnvPolicy.defaultPolicy().isAllowedTokenEnvKey(tokenEnv)) {
-                    throw new IllegalArgumentException("Invalid tokenEnv name in watch route '" + name + "': " + tokenEnv.trim());
+                    throw new IllegalArgumentException("Invalid tokenEnv name in watch route '" + name + "'");
                 }
-                tokenEnv = tokenEnv.trim();
             }
             servers = List.copyOf(Objects.requireNonNull(servers, "servers"));
             tools = List.copyOf(Objects.requireNonNull(tools, "tools"));

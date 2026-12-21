@@ -64,6 +64,10 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
     private static final int MAX_CAPTURE_BYTES = 4096;
     private static final int MIN_TCP_PORT = 1;
     private static final int MAX_TCP_PORT = 65_535;
+    private static final int MIN_XVNC_DISPLAY = 10;
+    private static final int MAX_XVNC_DISPLAY = 99;
+    private static final long MIN_XVNC_PID = 1L;
+    private static final long MAX_XVNC_PID = 4_194_304L;
     private static final int VNC_PASSWORD_LENGTH = 8;
     private static final String VNC_PASSWORD_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
     private static final Pattern LABELED_PORT = Pattern.compile("(?:^|\\R)RFB_PORT=(\\d{1,5})(?:\\R|$)");
@@ -293,8 +297,8 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         if (candidate != null) {
             int port = Integer.parseInt(candidate);
             if (port >= MIN_TCP_PORT && port <= MAX_TCP_PORT) {
-                int display = parseOptionalInt(LABELED_DISPLAY.matcher(stdout), 10, 99, -1);
-                long pid = parseOptionalLong(LABELED_PID.matcher(stdout), 1L, 4_194_304L, -1L);
+                int display = parseOptionalDisplay(LABELED_DISPLAY.matcher(stdout));
+                long pid = parseOptionalPid(LABELED_PID.matcher(stdout));
                 String authDir = "";
                 Matcher dirMatcher = LABELED_AUTH_DIR.matcher(stdout);
                 if (dirMatcher.find()) {
@@ -308,20 +312,20 @@ public final class RemoteManagedXvncEndpointResolver implements DesktopSessionCo
         );
     }
 
-    private static int parseOptionalInt(Matcher matcher, int min, int max, int fallback) {
+    private static int parseOptionalDisplay(Matcher matcher) {
         if (!matcher.find()) {
-            return fallback;
+            return -1;
         }
         int parsed = Integer.parseInt(matcher.group(1));
-        return parsed >= min && parsed <= max ? parsed : fallback;
+        return parsed >= MIN_XVNC_DISPLAY && parsed <= MAX_XVNC_DISPLAY ? parsed : -1;
     }
 
-    private static long parseOptionalLong(Matcher matcher, long min, long max, long fallback) {
+    private static long parseOptionalPid(Matcher matcher) {
         if (!matcher.find()) {
-            return fallback;
+            return -1L;
         }
         long parsed = Long.parseLong(matcher.group(1));
-        return parsed >= min && parsed <= max ? parsed : fallback;
+        return parsed >= MIN_XVNC_PID && parsed <= MAX_XVNC_PID ? parsed : -1L;
     }
 
     private static String sanitizeAuthDir(String candidate) {

@@ -101,6 +101,29 @@ class CloudflareAccessHeaderProviderTest {
         nextStdout.set("a".repeat(CloudflareAccessHeaderProvider.MAX_TOKEN_BYTES + 1));
         assertThat(provider.apply(origin)).doesNotContainKey("cf-access-token");
 
+        // Exact MAX_TOKEN_BYTES (16,384) passes; C1 NEL (\u0085) and non-ASCII are rejected
+        assertThat(CloudflareAccessHeaderProvider.MAX_TOKEN_BYTES).isEqualTo(16_384);
+        nextStdout.set("a".repeat(CloudflareAccessHeaderProvider.MAX_TOKEN_BYTES));
+        assertThat(provider.apply(origin)).containsEntry("cf-access-token", "a".repeat(16_384));
+
+        for (String badCharTok : List.of("bad\u0085nel", "bad\u0080c1", "bad\u00E9nonascii", "bad\u200Bzwsp")) {
+            provider.invalidate(origin);
+            nextStdout.set(badCharTok);
+            assertThat(provider.apply(origin)).as("reject %s", badCharTok).doesNotContainKey("cf-access-token");
+        }
+
+        // Cache stays bounded at 256 entries and evicts expired entries before inserting new ones
+        java.util.concurrent.atomic.AtomicReference<Instant> nowRef =
+            new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-03T12:00:00Z"));
+        CloudflareAccessHeaderProvider bounded = createBoundedCacheProvider(fakeCf, nowRef);
+        for (int i = 0; i < 300; i++) {
+            bounded.apply(URI.create("https://host-" + i + ".example.test"));
+        }
+        assertThat(bounded.cacheSize()).isLessThanOrEqualTo(256);
+        nowRef.set(nowRef.get().plusSeconds(600L));
+        bounded.apply(URI.create("https://fresh-after-expiry.example.test"));
+        assertThat(bounded.cacheSize()).isEqualTo(1);
+
         // Service-token-only provider without cloudflared binary
         CloudflareAccessHeaderProvider svcOnly = new CloudflareAccessHeaderProvider(null, "only-id", "only-sec", runner, clock);
         assertThat(svcOnly.isConfigured()).isTrue();
@@ -124,6 +147,29 @@ class CloudflareAccessHeaderProviderTest {
         assertThatThrownBy(() -> CloudflareAccessHeaderProvider.validateCloudflaredBinary(badScriptCf))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Script wrapper");
+    }
+
+    private static CloudflareAccessHeaderProvider createBoundedCacheProvider(
+        Path fakeCf,
+        java.util.concurrent.atomic.AtomicReference<Instant> nowRef
+    ) {
+        Clock mutableClock = new Clock() {
+            @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return nowRef.get(); }
+        };
+        CommandRunner anyOriginRunner = new CommandRunner() {
+            @Override
+            public CommandResult run(List<String> command) {
+                return new CommandResult(0, "jwt-ok", "");
+            }
+
+            @Override
+            public long spawnDetached(List<String> command, Path workingDirectory) {
+                throw new UnsupportedOperationException();
+            }
+        };
+        return new CloudflareAccessHeaderProvider(fakeCf, null, null, anyOriginRunner, mutableClock);
     }
 
     @Test

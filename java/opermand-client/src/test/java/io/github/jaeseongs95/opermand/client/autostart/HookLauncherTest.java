@@ -41,24 +41,7 @@ class HookLauncherTest {
         AutostartConfig config = new AutostartConfig("opermand-watch", exe, List.of("watch.mjs"), tempDir.toAbsolutePath(), tempDir.toAbsolutePath());
 
         AtomicInteger spawns = new AtomicInteger();
-        CommandRunner runner = new CommandRunner() {
-            @Override
-            public CommandResult run(List<String> command) {
-                return new CommandResult(0, "", "");
-            }
-
-            @Override
-            public long spawnDetached(List<String> command, Path workingDirectory) {
-                assertThat(workingDirectory).isEqualTo(config.workingDirectory());
-                return 5000L + spawns.incrementAndGet();
-            }
-        };
-
-        HookLauncher launcher = new HookLauncher(
-            runner,
-            (rec, cfg) -> rec.pid() == 5001L && rec.startEpochMillis() == 1700000001000L && "node".equals(rec.executableName()),
-            pid -> 1700000000000L + (pid - 5000L) * 1000L
-        );
+        HookLauncher launcher = createIdentityTestLauncher(config, spawns);
 
         HookLauncher.LaunchOutcome first = launcher.ensureResident(config, pidFile);
         assertThat(first.startedNew()).isTrue();
@@ -249,13 +232,13 @@ class HookLauncherTest {
         }
 
         // ResidentRecord.parse rejects malformed, negative, and missing-field records fail-closed
-        assertThat(HookLauncher.ResidentRecord.parse(null)).isNull();
-        assertThat(HookLauncher.ResidentRecord.parse("5001|12345")).isNull();
-        assertThat(HookLauncher.ResidentRecord.parse("5001|12345|")).isNull();
-        assertThat(HookLauncher.ResidentRecord.parse("abc|12345|node")).isNull();
-        assertThat(HookLauncher.ResidentRecord.parse("-5|12345|node")).isNull();
-        assertThat(HookLauncher.ResidentRecord.parse("5001|-1|node")).isNull();
-        assertThat(HookLauncher.ResidentRecord.parse("5001|12345|   ")).isNull();
+        assertThat(HookLauncher.ResidentRecord.parse(null)).isEmpty();
+        assertThat(HookLauncher.ResidentRecord.parse("5001|12345")).isEmpty();
+        assertThat(HookLauncher.ResidentRecord.parse("5001|12345|")).isEmpty();
+        assertThat(HookLauncher.ResidentRecord.parse("abc|12345|node")).isEmpty();
+        assertThat(HookLauncher.ResidentRecord.parse("-5|12345|node")).isEmpty();
+        assertThat(HookLauncher.ResidentRecord.parse("5001|-1|node")).isEmpty();
+        assertThat(HookLauncher.ResidentRecord.parse("5001|12345|   ")).isEmpty();
 
         // isVerifiedProcessAlive accepts matching current JVM process (with .exe normalization) and rejects invalid/dead records
         Path currentCmd = Path.of(ProcessHandle.current().info().command().orElseThrow());
@@ -367,7 +350,7 @@ class HookLauncherTest {
             AclFileAttributeView realAcl = Files.getFileAttributeView(realAlive, AclFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
             if (realAcl != null) {
                 assertThat(realAcl.getAcl()).hasSize(1);
-                assertThat(realAcl.getAcl().get(0).principal()).isEqualTo(realAcl.getOwner());
+                assertThat(realAcl.getAcl().getFirst().principal()).isEqualTo(realAcl.getOwner());
             }
         }
     }
@@ -415,14 +398,34 @@ class HookLauncherTest {
         }
     }
 
+    private static HookLauncher createIdentityTestLauncher(AutostartConfig config, AtomicInteger spawns) {
+        CommandRunner runner = new CommandRunner() {
+            @Override
+            public CommandResult run(List<String> command) {
+                return new CommandResult(0, "", "");
+            }
+
+            @Override
+            public long spawnDetached(List<String> command, Path workingDirectory) {
+                assertThat(workingDirectory).isEqualTo(config.workingDirectory());
+                return 5000L + spawns.incrementAndGet();
+            }
+        };
+        return new HookLauncher(
+            runner,
+            (rec, cfg) -> rec.pid() == 5001L && rec.startEpochMillis() == 1700000001000L && "node".equals(rec.executableName()),
+            pid -> 1700000000000L + (pid - 5000L) * 1000L
+        );
+    }
+
     public static final class CrossProcessAliveLockHolder {
-        public static void main(String[] args) throws Exception {
+        static void main(String[] args) throws Exception {
             Path lockPath = Path.of(args[0]);
             try (HookLauncher.WatcherLock lock = HookLauncher.tryAcquireWatcherAliveLock(lockPath).orElseThrow()) {
                 assertThat(lock).isNotNull();
                 System.out.println("LOCKED");
                 System.out.flush();
-                System.in.read();
+                int _ = System.in.read();
             }
         }
     }

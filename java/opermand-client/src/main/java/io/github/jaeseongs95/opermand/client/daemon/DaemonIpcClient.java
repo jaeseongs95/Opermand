@@ -9,8 +9,6 @@ import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -93,7 +91,7 @@ public final class DaemonIpcClient {
             try (SocketChannel ch = openSocket(transport, endpoint)) {
                 DaemonIpcServer.writeFrame(ch, payload, readTimeoutBufferMs);
                 byte[] replyBytes = DaemonIpcServer.readFrame(ch, readTimeoutMs);
-                JsonNode reply = jsonMapper.readTree(new String(replyBytes, StandardCharsets.UTF_8));
+                JsonNode reply = jsonMapper.readTree(SafeFilesystem.decodeStrictUtf8(replyBytes, "daemon IPC response"));
                 return reply != null && reply.isObject() ? Optional.of(reply) : Optional.empty();
             }
         } catch (NoSuchFileException | ConnectException ex) {
@@ -127,23 +125,23 @@ public final class DaemonIpcClient {
 
     private SocketChannel openSocket(String transport, JsonNode endpoint) throws IOException {
         DaemonIpcTransport resolved = DaemonIpcTransport.fromWireValue(transport)
-            .orElseThrow(() -> new IOException("Unsupported daemon IPC transport: " + transport));
+            .orElseThrow(() -> new IllegalArgumentException("Unsupported daemon IPC transport"));
         return switch (resolved) {
             case UNIX -> {
                 String pathStr = endpoint.path("path").asString("");
                 if (pathStr.isBlank()) {
-                    throw new IOException("Missing unix socket path in daemon.endpoint");
+                    throw new IllegalArgumentException("Missing unix socket path in daemon.endpoint");
                 }
+                fs.validatePathSyntax(pathStr);
                 Path rawSock = Path.of(pathStr);
                 fs.validatePathSyntax(rawSock);
                 Path sockPath = rawSock.toAbsolutePath().normalize();
                 if (!Objects.equals(sockPath.getParent(), stateDir)) {
-                    throw new IOException("Unix socket path escapes daemon state directory: " + sockPath);
+                    throw new IllegalArgumentException("Unix socket path escapes daemon state directory");
                 }
                 fs.rejectSymlinkChain(stateDir);
-                if (Files.isSymbolicLink(sockPath) || Files.isDirectory(sockPath, LinkOption.NOFOLLOW_LINKS)) {
-                    throw new IOException("Refusing symlink or directory at unix socket path: " + sockPath);
-                }
+                fs.rejectReparsePoint(stateDir, true);
+                fs.rejectUnsafeSocketPath(sockPath, false);
                 SocketChannel ch = SocketChannel.open(StandardProtocolFamily.UNIX);
                 try {
                     ch.connect(UnixDomainSocketAddress.of(sockPath));
@@ -160,7 +158,7 @@ public final class DaemonIpcClient {
             case LOOPBACK -> {
                 int port = endpoint.path("port").asInt(0);
                 if (port <= 0 || port > 65535) {
-                    throw new IOException("Invalid loopback port in daemon.endpoint: " + port);
+                    throw new IllegalArgumentException("Invalid loopback port in daemon.endpoint");
                 }
                 SocketChannel ch = SocketChannel.open();
                 try {

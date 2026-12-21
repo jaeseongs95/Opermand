@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.desktop.session;
 import java.util.Arrays;
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
+
 /**
  * Result of observing a desktop framebuffer, carrying the raw PNG bytes and geometry metadata.
  */
@@ -53,7 +55,7 @@ public record ObserveResult(
     }
 
     @Override
-    public String toString() {
+    public @NonNull String toString() {
         return "ObserveResult[session=" + session
             + ", frameId=" + frameId
             + ", width=" + width

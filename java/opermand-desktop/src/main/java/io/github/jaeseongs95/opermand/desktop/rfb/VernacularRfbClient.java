@@ -66,7 +66,7 @@ final class VernacularRfbClient implements RfbClientPort {
     private final Set<Integer> heldKeys = new LinkedHashSet<>();
     private final AtomicLong frameCopyCount = new AtomicLong();
 
-    private Socket socket;
+    private volatile Socket socket;
     private VernacularClient client;
     private CompletableFuture<RawSnapshot> pendingObserveFuture;
     private int observeWaiters;
@@ -149,6 +149,34 @@ final class VernacularRfbClient implements RfbClientPort {
             throw failure;
         }
         this.socket = guardedSocket;
+        VernacularConfig config = buildVernacularConfig();
+
+        VernacularClient vncClient = new VernacularClient(config);
+        this.client = vncClient;
+        try {
+            guardedSocket.setSoTimeout(clampMillis(options.connectTimeout()));
+            vncClient.start(guardedSocket);
+            DesktopFailure failure = currentFatalFailure();
+            if (failure != null) {
+                throw failAndClose(failure, null);
+            }
+            if (!vncClient.isRunning()) {
+                throw failAndClose(classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, ""), null);
+            }
+            VncSession session = vncClient.getSession();
+            if (session != null) {
+                long pixels = (long) session.getFramebufferWidth() * session.getFramebufferHeight();
+                if (pixels <= 0 || pixels > options.maxPixels()) {
+                    throw failAndClose(classifier.classify(DesktopErrorCode.DESKTOP_FRAME_LIMIT, false, ExecutionAttempt.NOT_ATTEMPTED, ""), null);
+                }
+            }
+            guardedSocket.setSoTimeout(0);
+        } catch (IOException ex) {
+            throw failAndClose(classifyConnectFailure(ex), ex);
+        }
+    }
+
+    private VernacularConfig buildVernacularConfig() {
         VernacularConfig config = new VernacularConfig();
         config.setShared(true);
         config.setEnableExtendedClipboard(false);
@@ -171,32 +199,7 @@ final class VernacularRfbClient implements RfbClientPort {
         }
         config.setScreenUpdateListener(this::onScreenUpdate);
         config.setErrorListener(ex -> onVncError(ex, !isInitialized()));
-
-        VernacularClient vncClient = new VernacularClient(config);
-        this.client = vncClient;
-        try {
-            guardedSocket.setSoTimeout(clampMillis(options.connectTimeout()));
-            vncClient.start(guardedSocket);
-            DesktopFailure failure = currentFatalFailure();
-            if (failure != null) {
-                throw failAndClose(failure, null);
-            }
-            if (!vncClient.isRunning()) {
-                throw failAndClose(classifier.classify(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED, false, ExecutionAttempt.UNKNOWN, ""), null);
-            }
-            VncSession session = vncClient.getSession();
-            if (session != null) {
-                long pixels = (long) session.getFramebufferWidth() * session.getFramebufferHeight();
-                if (pixels <= 0 || pixels > options.maxPixels()) {
-                    throw failAndClose(classifier.classify(DesktopErrorCode.DESKTOP_FRAME_LIMIT, false, ExecutionAttempt.NOT_ATTEMPTED, ""), null);
-                }
-            }
-            guardedSocket.setSoTimeout(0);
-        } catch (DesktopFailureException ex) {
-            throw ex;
-        } catch (IOException ex) {
-            throw failAndClose(classifyConnectFailure(ex), ex);
-        }
+        return config;
     }
 
     @Override
@@ -513,7 +516,11 @@ final class VernacularRfbClient implements RfbClientPort {
         if (width < 1 || height < 1 || pixelsCount > options.maxPixels()) {
             DesktopFailure limitFailure = classifier.classify(DesktopErrorCode.DESKTOP_FRAME_LIMIT, false, ExecutionAttempt.UNKNOWN, "");
             failAsync(limitFailure);
-            close();
+            // Avoid calling close()/activeClient.stop() on the Vernacular event thread, which would self-join.
+            Socket activeSocket = this.socket;
+            if (activeSocket != null && !activeSocket.isClosed()) {
+                closeQuietSocket(activeSocket);
+            }
             return;
         }
         synchronized (lock) {

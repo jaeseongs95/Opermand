@@ -6,6 +6,7 @@ import java.io.Serial;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -50,7 +51,7 @@ public final class SafeFilesystem {
     );
     private static final Pattern DRIVE_RELATIVE_PATH = Pattern.compile("^[A-Za-z]:(?![\\\\/]).*");
     private static final Pattern FORBIDDEN_SCRIPT_EXT = Pattern.compile(
-        ".*\\.(?:cmd|bat|ps1|vbs|js|wsf|hta|com|scr)$",
+        ".*\\.(?:cmd|bat|ps1|psm1|psd1|vbs|vbe|js|jse|wsf|wsh|hta|com|scr|pif|cpl|sct|msi|msp|msc|lnk|reg)$",
         Pattern.CASE_INSENSITIVE
     );
     private static final Set<PosixFilePermission> OWNER_DIR_PERMS = EnumSet.of(
@@ -64,19 +65,31 @@ public final class SafeFilesystem {
     );
 
     public Path validateSafePath(String rawPath) {
+        validatePathSyntax(rawPath);
+        return validateSafePath(Path.of(rawPath.trim()));
+    }
+
+    /**
+     * Validates raw path string syntax before platform {@link Path#of} normalization strips extended
+     * Windows device prefixes such as {@code \\?\}. Always prefer this overload when validating
+     * external string inputs.
+     */
+    public void validatePathSyntax(String rawPath) {
         Objects.requireNonNull(rawPath, "rawPath");
         if (rawPath.isBlank()) {
             throw new IllegalArgumentException("Path must not be blank");
         }
         String trimmed = rawPath.trim();
         rejectUnsafeRawPrefix(trimmed);
-        return validateSafePath(Path.of(trimmed));
+        rejectParentTraversalSegments(trimmed);
     }
 
     /**
      * Validates path syntax (NUL, leading dashes, UNC/mixed-slash/extended prefixes, drive-relative paths,
      * NTFS alternate data streams, reserved Windows device names, and parent traversal) without performing
-     * any filesystem I/O.
+     * any filesystem I/O. Note: callers starting from a raw {@link String} should invoke
+     * {@link #validatePathSyntax(String)} before {@link Path#of} so extended device prefixes like
+     * {@code \\?\} are rejected before platform path parsing strips them.
      */
     public void validatePathSyntax(Path path) {
         Objects.requireNonNull(path, "path");
@@ -87,7 +100,7 @@ public final class SafeFilesystem {
         rejectUnsafeRawPrefix(raw);
         for (int i = 0; i < path.getNameCount(); i++) {
             String segment = path.getName(i).toString();
-            if ("..".equals(segment) || (".".equals(segment) && raw.contains(".."))) {
+            if ("..".equals(segment)) {
                 throw new IllegalArgumentException("Relative parent traversal is forbidden in path: " + raw);
             }
         }
@@ -128,9 +141,33 @@ public final class SafeFilesystem {
 
     public void rejectForbiddenScriptExtension(Path path) {
         Objects.requireNonNull(path, "path");
-        Path fileName = path.getFileName();
-        if (fileName == null || FORBIDDEN_SCRIPT_EXT.matcher(fileName.toString()).matches()) {
+        String raw = path.toString();
+        int slash = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
+        String name = slash >= 0 ? raw.substring(slash + 1) : raw;
+        int end = name.length();
+        while (end > 0 && (name.charAt(end - 1) == '.' || name.charAt(end - 1) == ' ')) {
+            end--;
+        }
+        if (end == 0 || FORBIDDEN_SCRIPT_EXT.matcher(name.substring(0, end)).matches()) {
             throw new IllegalArgumentException("Script wrapper executables are forbidden: " + path);
+        }
+    }
+
+    /** Returns {@code true} only for ASCII letters ({@code A-Z}, {@code a-z}). */
+    public static boolean isAsciiLetter(char ch) {
+        return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+    }
+
+    /** Strictly decodes UTF-8 bytes, failing with {@link IllegalArgumentException} on malformed sequences. */
+    public static String decodeStrictUtf8(byte[] bytes, String label) {
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString();
+        } catch (CharacterCodingException ex) {
+            throw new IllegalArgumentException("Invalid UTF-8 encoding in " + label, ex);
         }
     }
 
@@ -176,7 +213,7 @@ public final class SafeFilesystem {
                 boolean isDriveRoot = firstSegment
                     && start == 0
                     && segment.length() == 2
-                    && Character.isLetter(segment.charAt(0))
+                    && isAsciiLetter(segment.charAt(0))
                     && segment.charAt(1) == ':';
                 if (!isDriveRoot && segment.indexOf(':') >= 0) {
                     throw new IllegalArgumentException("NTFS alternate data stream or colon in path segment is forbidden: " + segment);
@@ -185,6 +222,21 @@ public final class SafeFilesystem {
                     throw new IllegalArgumentException("Reserved Windows device name is forbidden in path: " + segment);
                 }
                 firstSegment = false;
+            }
+            start = sep + 1;
+        }
+    }
+
+    private static void rejectParentTraversalSegments(String raw) {
+        int start = 0;
+        int len = raw.length();
+        while (start < len) {
+            int sep = start;
+            while (sep < len && raw.charAt(sep) != '\\' && raw.charAt(sep) != '/') {
+                sep++;
+            }
+            if (sep > start && "..".equals(raw.substring(start, sep))) {
+                throw new IllegalArgumentException("Relative parent traversal is forbidden in path: " + raw);
             }
             start = sep + 1;
         }
@@ -275,6 +327,34 @@ public final class SafeFilesystem {
             return;
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed inspecting path attributes: " + path, ex);
+        }
+    }
+
+    /**
+     * Validates a Unix-domain socket path without following links. Rejects symlinks and directories
+     * (including NTFS directory junctions, whose {@code BasicFileAttributes#isDirectory()} is {@code true}),
+     * and optionally rejects regular files when connecting as a client.
+     *
+     * <p>Note: legitimate {@code AF_UNIX} socket entries report {@code isOther() == true} (with
+     * {@code isRegularFile == false}, {@code isDirectory == false}, {@code isSymbolicLink == false}) on
+     * both POSIX ({@code S_IFSOCK}) and Windows JDK 25 ({@code IO_REPARSE_TAG_AF_UNIX}); callers must
+     * therefore enforce full {@link #rejectReparsePoint(Path, boolean)} (including {@code isOther()}) on
+     * the owning state directory and endpoint metadata file.
+     */
+    public void rejectUnsafeSocketPath(Path socketPath, boolean allowRegularFile) {
+        validatePathSyntax(socketPath);
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(socketPath, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (attrs.isSymbolicLink() || attrs.isDirectory()) {
+                throw new IllegalArgumentException("Symbolic link, junction, or directory rejected at socket path: " + socketPath);
+            }
+            if (!allowRegularFile && attrs.isRegularFile()) {
+                throw new IllegalArgumentException("Regular file rejected at unix socket path: " + socketPath);
+            }
+        } catch (NoSuchFileException missing) {
+            return;
+        } catch (IOException ex) {
+            throw new UncheckedIOException("Failed inspecting socket path attributes: " + socketPath, ex);
         }
     }
 

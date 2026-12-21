@@ -78,7 +78,7 @@ public final class CompletionWaker {
         if (rawExe == null) {
             rawExe = trimToNull(environment.getProperty("ANTIGRAVITY_AGENTAPI_EXE"));
         }
-        Path exe = validateExecutableFile(rawExe);
+        Path exe = validateExecutableFile(rawExe).orElse(null);
         if (exe == null) {
             return WakeResult.unavailable("ANTIGRAVITY_AGENTAPI_UNAVAILABLE");
         }
@@ -103,7 +103,7 @@ public final class CompletionWaker {
     }
 
     private WakeResult wakeCodex(String sessionId, String marker, String explicitExecutable) {
-        List<String> prefix = resolveCodexCommandPrefix(explicitExecutable);
+        List<String> prefix = resolveCodexCommandPrefix(explicitExecutable).orElse(null);
         if (prefix == null) {
             return WakeResult.unavailable("CODEX_EXECUTABLE_MISSING");
         }
@@ -133,14 +133,13 @@ public final class CompletionWaker {
         return WakeResult.unknown("CODEX_QUEUE_EXIT_NONZERO");
     }
 
-    private List<String> resolveCodexCommandPrefix(String explicitExecutable) {
+    private Optional<List<String>> resolveCodexCommandPrefix(String explicitExecutable) {
         String explicit = trimToNull(explicitExecutable);
         if (explicit == null) {
             explicit = trimToNull(environment.getProperty("OPERMAND_WAKE_EXECUTABLE"));
         }
         if (explicit != null) {
-            Path exe = validateExecutableFile(explicit);
-            return exe != null ? List.of(exe.toString()) : null;
+            return validateExecutableFile(explicit).map(exe -> List.of(exe.toString()));
         }
         String managedRoot = trimToNull(environment.getProperty("CODEX_MANAGED_PACKAGE_ROOT"));
         if (managedRoot != null) {
@@ -150,15 +149,15 @@ public final class CompletionWaker {
                 if (Files.isRegularFile(launcher, LinkOption.NOFOLLOW_LINKS)) {
                     Path nodeExe = resolveAnyFromPath(List.of("node.exe", "node"));
                     if (nodeExe != null) {
-                        return List.of(nodeExe.toString(), launcher.toString());
+                        return Optional.of(List.of(nodeExe.toString(), launcher.toString()));
                     }
                 }
             } catch (IllegalArgumentException | IllegalStateException ex) {
-                return null;
+                return Optional.empty();
             }
         }
         Path pathCodex = resolveAnyFromPath(List.of("codex.exe", "codex"));
-        return pathCodex != null ? List.of(pathCodex.toString()) : null;
+        return pathCodex != null ? Optional.of(List.of(pathCodex.toString())) : Optional.empty();
     }
 
     private Path resolveAnyFromPath(List<String> binaryNames) {
@@ -172,7 +171,7 @@ public final class CompletionWaker {
         List<String> entries = splitPathEntries(pathEnv);
         for (String entry : entries) {
             for (String binaryName : binaryNames) {
-                Path found = tryResolveBinary(entry, binaryName);
+                Path found = tryResolveBinary(entry, binaryName).orElse(null);
                 if (found != null) {
                     return found;
                 }
@@ -204,29 +203,29 @@ public final class CompletionWaker {
         return entries;
     }
 
-    private static Path tryResolveBinary(String entry, String binaryName) {
+    private static Optional<Path> tryResolveBinary(String entry, String binaryName) {
         try {
             Path entryPath = Path.of(entry);
             SAFE_FS.validatePathSyntax(entryPath);
             Path candidate = entryPath.resolve(binaryName).toAbsolutePath().normalize();
             SAFE_FS.validatePathSyntax(candidate);
             if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
-                return null;
+                return Optional.empty();
             }
             return validateExecutableFile(candidate.toString());
         } catch (IllegalArgumentException | IllegalStateException ex) {
-            return null;
+            return Optional.empty();
         }
     }
 
-    private static Path validateExecutableFile(String rawPath) {
+    private static Optional<Path> validateExecutableFile(String rawPath) {
         if (rawPath == null || rawPath.isBlank()) {
-            return null;
+            return Optional.empty();
         }
         try {
-            return SAFE_FS.validateExecutableFile(rawPath.trim());
+            return Optional.of(SAFE_FS.validateExecutableFile(rawPath.trim()));
         } catch (IllegalArgumentException | IllegalStateException ex) {
-            return null;
+            return Optional.empty();
         }
     }
 

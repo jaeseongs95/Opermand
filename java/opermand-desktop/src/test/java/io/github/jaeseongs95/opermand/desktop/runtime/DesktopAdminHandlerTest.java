@@ -74,7 +74,7 @@ class DesktopAdminHandlerTest {
 
     @Test
     @DisplayName("Handles open, status, observe, input, authenticate, and close actions via JSON payloads")
-    void handlesAllDesktopActionsAndValidation(@TempDir Path tmpDir) throws Exception {
+    void handlesAllDesktopActionsAndValidation(@TempDir Path tmpDir) {
         Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
         ResolvedTarget target = sampleRfbTarget();
         DesktopSessionCoordinator coordinator = newCoordinator(tmpDir, clock, target,
@@ -292,7 +292,7 @@ class DesktopAdminHandlerTest {
 
     @Test
     @DisplayName("DesktopAdminHandler maps start timeout to DESKTOP_START_TIMEOUT and expired lease to DESKTOP_EXPIRED")
-    void translatesStartTimeoutAndLeaseExpirationToDistinctErrorCodes(@TempDir Path tmpDir) throws Exception {
+    void translatesStartTimeoutAndLeaseExpirationToDistinctErrorCodes(@TempDir Path tmpDir) {
         Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
         ResolvedTarget target = sampleRfbTarget();
         DesktopSessionCoordinator coordinator = newCoordinator(tmpDir, clock, target,

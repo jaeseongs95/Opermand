@@ -131,15 +131,20 @@ class WatchRouteConfigTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Invalid tokenEnv");
         }
-        // Blank tokenEnv is treated as absent while padded valid tokenEnv is trimmed on Route construction
+        // Blank tokenEnv is treated as absent; padded tokenEnv is rejected strictly while exact scoped names succeed
         WatchRouteConfig.Route blankEnvRoute = new WatchRouteConfig.Route(
             "blank", "https://approve.example.test", null, "   ", null, List.of(), List.of()
         );
         assertThat(blankEnvRoute.tokenEnv()).isEqualTo("   ");
-        WatchRouteConfig.Route trimmedEnvRoute = new WatchRouteConfig.Route(
-            "trimmed", "https://approve.example.test", null, " OPERMAND_CUSTOM_TOKEN ", null, List.of(), List.of()
+        assertThatThrownBy(() -> new WatchRouteConfig.Route(
+            "padded", "https://approve.example.test", null, " OPERMAND_CUSTOM_ROUTE_TOKEN ", null, List.of(), List.of()
+        ))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Invalid tokenEnv");
+        WatchRouteConfig.Route validEnvRoute = new WatchRouteConfig.Route(
+            "valid", "https://approve.example.test", null, "OPERMAND_CUSTOM_ROUTE_TOKEN", null, List.of(), List.of()
         );
-        assertThat(trimmedEnvRoute.tokenEnv()).isEqualTo("OPERMAND_CUSTOM_TOKEN");
+        assertThat(validEnvRoute.tokenEnv()).isEqualTo("OPERMAND_CUSTOM_ROUTE_TOKEN");
 
         // ClientCommand doctor & PostToolUse route selection
         Path fakeJar = tempDir.resolve("opermand-client.jar");
@@ -294,7 +299,7 @@ class WatchRouteConfigTest {
             noopUpload(), new Sha256Digester(), runner
         ).run(new String[] {"--inbox", inboxFile.toString(), "--host", "claude-code"})).isZero();
         assertThat(spawned).hasSize(1);
-        assertThat(spawned.get(0)).contains("--origin", "https://bastion.example.test", "--token-file", customTok.toString());
+        assertThat(spawned.getFirst()).contains("--origin", "https://bastion.example.test", "--token-file", customTok.toString());
 
         // Rejects unsafe --token-env (e.g., JVM system property names)
         ByteArrayOutputStream badEnvErr = new ByteArrayOutputStream();
@@ -408,7 +413,8 @@ class WatchRouteConfigTest {
         assertThat(cfg.matchTool("beta_observe", null, null)).isEmpty();
         assertThat(cfg.matchTool(null, "beta", null).orElseThrow().name()).isEqualTo("custom");
         assertThat(WatchRouteConfig.isSafeEnvName(null)).isFalse();
-        assertThat(WatchRouteConfig.isSafeEnvName("OPERMAND_PROD_TOKEN")).isTrue();
+        assertThat(WatchRouteConfig.isSafeEnvName("OPERMAND_PROD_DEVICE_TOKEN")).isTrue();
+        assertThat(WatchRouteConfig.isSafeEnvName(" OPERMAND_PROD_DEVICE_TOKEN ")).isFalse();
         assertThat(WatchRouteConfig.isSafeEnvName("bad.prop")).isFalse();
 
         // Single-arg constructor
@@ -437,7 +443,7 @@ class WatchRouteConfigTest {
             noopUpload(), new Sha256Digester(), recordingRunner(spawned)
         ).run(new String[] {"--inbox", inboxFile.toString(), "--host", "claude-code", "--cloudflared", routeCf.toString()})).isZero();
         assertThat(spawned).hasSize(1);
-        assertThat(spawned.get(0)).contains("--origin", "https://custom.example.test", "--cloudflared", routeCf.toString());
+        assertThat(spawned.getFirst()).contains("--origin", "https://custom.example.test", "--cloudflared", routeCf.toString());
 
         // doctor reports cloudflaredConfigured
         ByteArrayOutputStream docOut = new ByteArrayOutputStream();
@@ -514,7 +520,7 @@ class WatchRouteConfigTest {
                     {
                       "name": "local-env",
                       "origin": "%s",
-                      "tokenEnv": "OPERMAND_LOCAL_TOKEN"
+                      "tokenEnv": "OPERMAND_LOCAL_DEVICE_TOKEN"
                     }
                   ]
                 }
@@ -526,7 +532,7 @@ class WatchRouteConfigTest {
 
             StandardEnvironment env = isolatedEnv(Map.of(
                 "OPERMAND_WATCH_CONFIG", cfgFile.toString(),
-                "OPERMAND_LOCAL_TOKEN", "route-token-from-env",
+                "OPERMAND_LOCAL_DEVICE_TOKEN", "route-token-from-env",
                 "CF_ACCESS_CLIENT_ID", "cf-svc-id",
                 "CF_ACCESS_CLIENT_SECRET", "cf-svc-secret"
             ));
@@ -592,7 +598,7 @@ class WatchRouteConfigTest {
                 InputStream.nullInputStream()
             ).run(new String[] {
                 "--origin", origin,
-                "--token-env", "OPERMAND_LOCAL_TOKEN",
+                "--token-env", "OPERMAND_LOCAL_DEVICE_TOKEN",
                 "--file", payloadFile.toString(),
                 "--operation-key", "op-upload-key-000001",
                 "upload"
@@ -607,13 +613,13 @@ class WatchRouteConfigTest {
                 InputStream.nullInputStream()
             ).run(new String[] {
                 "--origin", origin,
-                "--token-env", "OPERMAND_LOCAL_TOKEN",
+                "--token-env", "OPERMAND_LOCAL_DEVICE_TOKEN",
                 "status", artifactUuid
             })).isZero();
             assertThat(JSON.readTree(statOut.toString(StandardCharsets.UTF_8)).path("state").stringValue()).isEqualTo("ready");
 
             // 5. Direct watch & status without Cloudflare Access headers (unconfigured provider falls through cleanly)
-            StandardEnvironment plainEnv = isolatedEnv(Map.of("OPERMAND_LOCAL_TOKEN", "plain-token"));
+            StandardEnvironment plainEnv = isolatedEnv(Map.of("OPERMAND_LOCAL_DEVICE_TOKEN", "plain-token"));
             assertThat(new ClientCommand(plainEnv, JSON, FIXED_CLOCK,
                 new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
                 new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
@@ -621,7 +627,7 @@ class WatchRouteConfigTest {
             ).run(new String[] {
                 "--inbox", inboxFile.toString(),
                 "--origin", origin,
-                "--token-env", "OPERMAND_LOCAL_TOKEN",
+                "--token-env", "OPERMAND_LOCAL_DEVICE_TOKEN",
                 "--host", "claude-code",
                 "--session", "s-plain",
                 "watch", opId
@@ -632,7 +638,7 @@ class WatchRouteConfigTest {
                 InputStream.nullInputStream()
             ).run(new String[] {
                 "--origin", origin,
-                "--token-env", "OPERMAND_LOCAL_TOKEN",
+                "--token-env", "OPERMAND_LOCAL_DEVICE_TOKEN",
                 "status", artifactUuid
             })).isZero();
 
@@ -646,7 +652,7 @@ class WatchRouteConfigTest {
             ).run(new String[] {
                 "--inbox", inboxFile.toString(),
                 "--origin", origin,
-                "--token-env", "OPERMAND_LOCAL_TOKEN",
+                "--token-env", "OPERMAND_LOCAL_DEVICE_TOKEN",
                 "--cloudflared", dummyCf.toString(),
                 "--host", "claude-code",
                 "--session", "s-cf-err",
@@ -671,7 +677,6 @@ class WatchRouteConfigTest {
         Path linkDir = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(
             tempDir.resolve("linked-dir"), realDir
         );
-        Path cleanupLink = linkDir;
         Path linkCfg = linkDir.resolve("real-watch.json");
         Path linkTok = linkDir.resolve("real.tok");
         Path linkCf = linkDir.resolve("real-cf");
@@ -705,9 +710,7 @@ class WatchRouteConfigTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Symbolic link");
         } finally {
-            if (cleanupLink != null) {
-                Files.deleteIfExists(cleanupLink);
-            }
+            Files.deleteIfExists(linkDir);
         }
     }
 

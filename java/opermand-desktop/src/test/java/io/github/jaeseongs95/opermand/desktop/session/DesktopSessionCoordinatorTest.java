@@ -98,7 +98,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("Full lifecycle: open, idempotent recovery, observe, input deduplication, authenticate, and CLEAN close teardown")
     void fullDesktopLifecycleAndInputValidation(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget rfbTarget = resolvedRfbTarget("linux-rfb", 5901, Toggle.ON);
@@ -217,7 +217,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("Xvnc open fails preflight on 0755 /tmp with DESKTOP_XVNC_START_FAILED before creating forward; passes preflight when 1777")
     void xvncOpenFailsPreflightOnNonStickyTmp(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget xvncTarget = resolvedXvncTarget("linux-xvnc", Toggle.ON);
@@ -276,7 +276,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("close reports PARTIAL teardown and closeOwner isolates owners")
     void closeReportsPartialTeardownAndCloseOwnerIsolatesOwners(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget target1 = resolvedRfbTarget("linux-1", 5901, Toggle.ON);
@@ -321,8 +321,8 @@ class DesktopSessionCoordinatorTest {
 
         List<TeardownReceipt> owner1Receipts = coordinator.closeOwner(OWNER_1);
         assertThat(owner1Receipts).hasSize(1);
-        assertThat(owner1Receipts.get(0).status()).isEqualTo(TeardownStatus.PARTIAL);
-        assertThat(owner1Receipts.get(0).cleanupErrorCode()).isEqualTo("DESKTOP_TUNNEL_CLEANUP_UNKNOWN");
+        assertThat(owner1Receipts.getFirst().status()).isEqualTo(TeardownStatus.PARTIAL);
+        assertThat(owner1Receipts.getFirst().cleanupErrorCode()).isEqualTo("DESKTOP_TUNNEL_CLEANUP_UNKNOWN");
         assertThat(coordinator.activeSessionCount()).isEqualTo(1);
 
         // OWNER_2 session remains live and unaffected
@@ -335,7 +335,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("separates lease expiration (DESKTOP_EXPIRED) from start timeout (DESKTOP_START_TIMEOUT) and observe timeout (DESKTOP_TIMEOUT)")
     void separatesLeaseExpirationFromStartAndObserveTimeouts(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget target = resolvedRfbTarget("linux-rfb", 5901, Toggle.ON);
@@ -391,12 +391,12 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("Enforces target availability, capacity, resource busy, and stale target guards")
     void enforcesTargetAndCapacityGuards(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget targetA = resolvedRfbTarget("linux-a", 5901, Toggle.ON);
         ResolvedTarget targetB = resolvedRfbTarget("linux-b", 5902, Toggle.ON);
-        ResolvedTarget noDesktop = resolvedNoDesktopTarget("linux-none");
+        ResolvedTarget noDesktop = resolvedNoDesktopTarget();
         ResolvedTarget disabledRfb = resolvedRfbTarget("linux-off", 5903, Toggle.OFF);
         ResolvedTarget rdpTarget = resolvedRdpTarget("win-rdp", Toggle.ON);
 
@@ -590,7 +590,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("reapExpiredSessions re-checks idleExpiresAt inside ioLock so concurrent activity extensions are never evicted")
     void reapSkipsSessionsExtendedConcurrentlyUnderIoLock(@TempDir Path tmpDir) throws Exception {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget target = resolvedRfbTarget("alpha", 5901, Toggle.ON);
@@ -756,7 +756,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("closeAll atomically fences admissionLock so concurrent open never leaves ghost sessions, forwards, or OPEN leases")
     void closeAllFencesConcurrentOpenAtomically(@TempDir Path tmpDir) throws Exception {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         ResolvedTarget target = resolvedRfbTarget("alpha-closeall", 5901, Toggle.ON);
         TargetSource targetSource = id -> id.equals(target.target().id()) ? new TargetLookup.Found(target) : new TargetLookup.NotRegistered(id);
 
@@ -788,55 +788,59 @@ class DesktopSessionCoordinatorTest {
         java.util.concurrent.CountDownLatch passedShutdownCheck = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch closeAllReturnedEarly = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicBoolean openCompletedReserve = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicBoolean closeAllReturnedBeforeReserve = new java.util.concurrent.atomic.AtomicBoolean();
         coordinator.beforeReservePutForTest = () -> {
             passedShutdownCheck.countDown();
             try {
                 // Under intact admissionLock fencing, closeAll blocks here until open inserts and releases the lock.
-                closeAllReturnedEarly.await(250, java.util.concurrent.TimeUnit.MILLISECONDS);
+                closeAllReturnedBeforeReserve.set(closeAllReturnedEarly.await(500, java.util.concurrent.TimeUnit.MILLISECONDS));
             } catch (InterruptedException ex) {
                 Thread.currentThread().interrupt();
             }
             openCompletedReserve.set(true);
         };
 
-        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
-                () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-closeall-race-0001"))
-            );
-            assertThat(passedShutdownCheck.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            java.util.concurrent.atomic.AtomicBoolean reserveDoneAtCloseAllReturn = new java.util.concurrent.atomic.AtomicBoolean();
-            java.util.concurrent.Future<List<TeardownReceipt>> closeAllFuture = exec.submit(() -> {
-                try {
-                    List<TeardownReceipt> receipts = coordinator.closeAll();
-                    reserveDoneAtCloseAllReturn.set(openCompletedReserve.get());
-                    return receipts;
-                } finally {
-                    closeAllReturnedEarly.countDown();
-                }
-            });
-            closeAllFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+        try (ExecutorService exec = Executors.newFixedThreadPool(2)) {
             try {
-                openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            } catch (java.util.concurrent.ExecutionException ex) {
-                assertThat(ex.getCause()).isInstanceOf(DesktopFailureException.class);
+                java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
+                    () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-closeall-race-0001"))
+                );
+                assertThat(passedShutdownCheck.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                java.util.concurrent.atomic.AtomicBoolean reserveDoneAtCloseAllReturn = new java.util.concurrent.atomic.AtomicBoolean();
+                java.util.concurrent.Future<List<TeardownReceipt>> closeAllFuture = exec.submit(() -> {
+                    try {
+                        List<TeardownReceipt> receipts = coordinator.closeAll();
+                        reserveDoneAtCloseAllReturn.set(openCompletedReserve.get());
+                        return receipts;
+                    } finally {
+                        closeAllReturnedEarly.countDown();
+                    }
+                });
+                closeAllFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                try {
+                    openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                } catch (java.util.concurrent.ExecutionException ex) {
+                    assertThat(ex.getCause()).isInstanceOf(DesktopFailureException.class);
+                }
+                assertThat(closeAllReturnedBeforeReserve.get()).isFalse();
+                assertThat(reserveDoneAtCloseAllReturn.get())
+                    .as("closeAll must wait for an in-flight admissionLock reservation before snapshotting sessions")
+                    .isTrue();
+                assertThat(coordinator.activeSessionCount()).isZero();
+                assertThat(leaseStore.countOpen()).isZero();
+                assertThat(fwdReleases.get()).isEqualTo(fwdOpens.get());
+            } finally {
+                closeAllReturnedEarly.countDown();
+                exec.shutdownNow();
             }
-            assertThat(reserveDoneAtCloseAllReturn.get())
-                .as("closeAll must wait for an in-flight admissionLock reservation before snapshotting sessions")
-                .isTrue();
-            assertThat(coordinator.activeSessionCount()).isZero();
-            assertThat(leaseStore.countOpen()).isZero();
-            assertThat(fwdReleases.get()).isEqualTo(fwdOpens.get());
-        } finally {
-            closeAllReturnedEarly.countDown();
-            exec.shutdownNow();
         }
     }
 
     @Test
+    @org.junit.jupiter.api.Timeout(10)
     @DisplayName("closeAll waits for pre-reserve open to roll back DB lease so dbOpenCount is zero upon return, and supports same-thread re-entry")
     void closeAllWaitsForPreReserveOpenAndObservesZeroOpenLeases(@TempDir Path tmpDir) throws Exception {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         ResolvedTarget target = resolvedRfbTarget("alpha-prereserve", 5901, Toggle.ON);
         TargetSource targetSource = id -> id.equals(target.target().id()) ? new TargetLookup.Found(target) : new TargetLookup.NotRegistered(id);
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
@@ -857,70 +861,54 @@ class DesktopSessionCoordinatorTest {
 
         java.util.concurrent.CountDownLatch preReserveEntered = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch allowPreReserveFinish = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicBoolean pausedOnce = new java.util.concurrent.atomic.AtomicBoolean();
-        Digester pausingDigester = new Digester() {
-            @Override
-            public io.github.jaeseongs95.opermand.domain.id.Digest digest(byte[] bytes) {
-                if (leaseStore.countOpen() == 1 && pausedOnce.compareAndSet(false, true)) {
-                    preReserveEntered.countDown();
-                    try {
-                        assertThat(allowPreReserveFinish.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                        throw new IllegalStateException(ex);
-                    }
-                }
-                return digester.digest(bytes);
-            }
-
-            @Override
-            public io.github.jaeseongs95.opermand.domain.id.Digest digestUtf8(String text) {
-                return digester.digestUtf8(text);
-            }
-        };
+        Digester pausingDigester = pausingDigester(leaseStore, preReserveEntered, allowPreReserveFinish);
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
             classifier, pausingDigester, clock, testSettings(tmpDir)
         );
         java.util.concurrent.atomic.AtomicReference<Thread> closeAllThread = new java.util.concurrent.atomic.AtomicReference<>();
-        var exec = java.util.concurrent.Executors.newFixedThreadPool(2);
-        try {
-            java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
-                () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-prereserve-00001"))
-            );
-            assertThat(preReserveEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            assertThat(leaseStore.countOpen()).isEqualTo(1);
-            assertThat(coordinator.activeSessionCount()).isZero();
+        try (ExecutorService exec = Executors.newFixedThreadPool(2)) {
+            try {
+                java.util.concurrent.Future<DesktopSessionSnapshot> openFuture = exec.submit(
+                    () -> coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-prereserve-00001"))
+                );
+                assertThat(preReserveEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                assertThat(leaseStore.countOpen()).isEqualTo(1);
+                assertThat(coordinator.activeSessionCount()).isZero();
 
-            java.util.concurrent.Future<List<TeardownReceipt>> closeAllFuture = exec.submit(() -> {
-                closeAllThread.set(Thread.currentThread());
-                return coordinator.closeAll();
-            });
-            long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-            while (System.nanoTime() < waitDeadline) {
-                Thread t = closeAllThread.get();
-                if (t != null && t.getState() == Thread.State.WAITING) {
-                    break;
+                java.util.concurrent.Future<List<TeardownReceipt>> closeAllFuture = exec.submit(() -> {
+                    closeAllThread.set(Thread.currentThread());
+                    return coordinator.closeAll();
+                });
+                long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+                while (System.nanoTime() < waitDeadline) {
+                    if (closeAllFuture.isDone()) {
+                        break;
+                    }
+                    Thread t = closeAllThread.get();
+                    if (t != null && (t.getState() == Thread.State.WAITING || t.getState() == Thread.State.TIMED_WAITING)) {
+                        break;
+                    }
+                    Thread.onSpinWait();
                 }
-                Thread.onSpinWait();
+                assertThat(closeAllFuture.isDone()).isFalse();
+                allowPreReserveFinish.countDown();
+
+                // Immediately upon closeAll() return, before awaiting openFuture, DB and live counts must already be zero.
+                closeAllFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(coordinator.activeSessionCount()).isZero();
+                assertThat(leaseStore.countOpen()).isZero();
+                assertThat(fwdReleases.get()).isEqualTo(fwdOpens.get());
+
+                assertThatThrownBy(() -> openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                    .hasCauseInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex.getCause()).errorCode())
+                        .isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+            } finally {
+                allowPreReserveFinish.countDown();
+                exec.shutdownNow();
             }
-            assertThat(closeAllFuture.isDone()).isFalse();
-            allowPreReserveFinish.countDown();
-
-            // Immediately upon closeAll() return, before awaiting openFuture, DB and live counts must already be zero.
-            closeAllFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
-            assertThat(coordinator.activeSessionCount()).isZero();
-            assertThat(leaseStore.countOpen()).isZero();
-            assertThat(fwdReleases.get()).isEqualTo(fwdOpens.get());
-
-            assertThatThrownBy(() -> openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
-                .hasCauseInstanceOf(DesktopFailureException.class)
-                .satisfies(ex -> assertThat(((DesktopFailureException) ex.getCause()).errorCode())
-                    .isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
-        } finally {
-            allowPreReserveFinish.countDown();
-            exec.shutdownNow();
         }
 
         // Same-thread re-entry into closeAll() during pre-reserve open() must never self-deadlock.
@@ -959,30 +947,10 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("close between open closed check and OwnedForwardRegistry.openAndTrack preserves closed tombstone so no forward is ever opened")
     void closeBetweenClosedCheckAndForwardTrackPreservesTombstone(@TempDir Path tmpDir) throws Exception {
-        MutableClock baseClock = new MutableClock(T0);
+        MutableClock baseClock = new MutableClock();
         java.util.concurrent.CountDownLatch atOpenAndTrack = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch allowOpenAndTrack = new java.util.concurrent.CountDownLatch(1);
-        java.util.concurrent.atomic.AtomicBoolean pausedOnce = new java.util.concurrent.atomic.AtomicBoolean();
-        Clock pausingClock = new Clock() {
-            @Override public java.time.ZoneId getZone() { return baseClock.getZone(); }
-            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
-            @Override public Instant instant() {
-                boolean insideOpenAndTrack = StackWalker.getInstance().walk(frames ->
-                    frames.anyMatch(f -> f.getClassName().equals(OwnedForwardRegistry.class.getName())
-                        && "openAndTrack".equals(f.getMethodName()))
-                );
-                if (insideOpenAndTrack && pausedOnce.compareAndSet(false, true)) {
-                    atOpenAndTrack.countDown();
-                    try {
-                        assertThat(allowOpenAndTrack.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-                    } catch (InterruptedException ex) {
-                        Thread.currentThread().interrupt();
-                        throw new IllegalStateException(ex);
-                    }
-                }
-                return baseClock.instant();
-            }
-        };
+        Clock pausingClock = pausingClock(baseClock, atOpenAndTrack, allowOpenAndTrack);
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, baseClock);
         ResolvedTarget target = resolvedRfbTarget("alpha-tombstone-window", 5901, Toggle.ON);
@@ -1038,7 +1006,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("close during in-flight open preserves OwnedForwardRegistry closed tombstone until open finishes so late forwards are never leaked")
     void closeDuringInFlightOpenDoesNotLeakLateForward(@TempDir Path tmpDir) throws Exception {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget target = resolvedXvncTarget("alpha-late-fwd", Toggle.ON);
@@ -1120,7 +1088,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("close while forwarder.open is blocked immediately releases late ForwardHandle when open resumes")
     void closeDuringForwardOpenReleasesLateHandle(@TempDir Path tmpDir) throws Exception {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget target = resolvedRfbTarget("alpha-mid-fwd", 5901, Toggle.ON);
@@ -1240,10 +1208,105 @@ class DesktopSessionCoordinatorTest {
         return ResolvedTarget.of(target, profile(AccessMode.READ_ONLY, TargetOs.LINUX), profile(AccessMode.READ_WRITE, TargetOs.LINUX), digester);
     }
 
-    private ResolvedTarget resolvedNoDesktopTarget(String id) {
+    private Digester pausingDigester(
+        InMemoryLeaseStore leaseStore,
+        CountDownLatch entered,
+        CountDownLatch allowFinish
+    ) {
+        AtomicBoolean pausedOnce = new AtomicBoolean();
+        return new Digester() {
+            @Override
+            public io.github.jaeseongs95.opermand.domain.id.Digest digest(byte[] bytes) {
+                if (leaseStore.countOpen() == 1 && pausedOnce.compareAndSet(false, true)) {
+                    entered.countDown();
+                    try {
+                        assertThat(allowFinish.await(5, TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(ex);
+                    }
+                }
+                return digester.digest(bytes);
+            }
+
+            @Override
+            public io.github.jaeseongs95.opermand.domain.id.Digest digestUtf8(String text) {
+                return digester.digestUtf8(text);
+            }
+        };
+    }
+
+    private static Clock pausingClock(MutableClock baseClock, CountDownLatch entered, CountDownLatch allowFinish) {
+        AtomicBoolean pausedOnce = new AtomicBoolean();
+        return new Clock() {
+            @Override public ZoneId getZone() { return baseClock.getZone(); }
+            @Override public Clock withZone(ZoneId zone) { return this; }
+            @Override public Instant instant() {
+                boolean insideOpenAndTrack = StackWalker.getInstance().walk(frames ->
+                    frames.anyMatch(f -> f.getClassName().equals(OwnedForwardRegistry.class.getName())
+                        && "openAndTrack".equals(f.getMethodName()))
+                );
+                if (insideOpenAndTrack && pausedOnce.compareAndSet(false, true)) {
+                    entered.countDown();
+                    try {
+                        assertThat(allowFinish.await(5, TimeUnit.SECONDS)).isTrue();
+                    } catch (InterruptedException ex) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException(ex);
+                    }
+                }
+                return baseClock.instant();
+            }
+        };
+    }
+
+    private static DesktopSessionCoordinator.ManagedXvncEndpointResolver slowTeardownResolver(
+        AtomicInteger portSeq,
+        CountDownLatch releaseStarted,
+        CountDownLatch unblockRelease,
+        CountDownLatch releaseFinished
+    ) {
+        return new DesktopSessionCoordinator.ManagedXvncEndpointResolver() {
+            @Override
+            public boolean performsRemoteX11Preflight() {
+                return true;
+            }
+
+            @Override
+            public int resolveLoopbackRfbPort(Target target, String sessionId, CancelSource cancel) {
+                return portSeq.getAndIncrement();
+            }
+
+            @Override
+            public DesktopSessionCoordinator.ManagedXvncEndpoint resolveEndpoint(
+                Target target,
+                TargetRevision expectedRevision,
+                String sessionId,
+                CancelSource cancel
+            ) {
+                int port = portSeq.getAndIncrement();
+                return new DesktopSessionCoordinator.ManagedXvncEndpoint(
+                    port, port - 5900, 70_000L + port, SecretValue.of("asyncpw1"), "/tmp/.opermand-vnc-" + port
+                );
+            }
+
+            @Override
+            public void releaseEndpoint(
+                Target target,
+                TargetRevision targetRevision,
+                DesktopSessionCoordinator.ManagedXvncEndpoint endpoint
+            ) {
+                releaseStarted.countDown();
+                awaitLatch(unblockRelease);
+                releaseFinished.countDown();
+            }
+        };
+    }
+
+    private ResolvedTarget resolvedNoDesktopTarget() {
         Target target = new Target(
-            new TargetId(id),
-            TargetDisplayName.of(id),
+            new TargetId("linux-none"),
+            TargetDisplayName.of("linux-none"),
             new ProfileAlias("read"),
             new ProfileAlias("write"),
             new ProfileAlias("rev1"),
@@ -1294,8 +1357,8 @@ class DesktopSessionCoordinatorTest {
     private static final class MutableClock extends Clock {
         private Instant current;
 
-        MutableClock(Instant initial) {
-            this.current = initial;
+        MutableClock() {
+            this.current = T0;
         }
 
         void advance(Duration delta) {
@@ -1438,7 +1501,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("Covers RDP/NoDesktop/disabled target guards, input send failure cleanup, stale lease recovery errors, and client close error tolerance")
     void exercisesCoordinatorEdgeFailurePaths(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         TargetSource rdpSource = id -> new TargetLookup.Found(resolvedRdpTarget("win-rdp", Toggle.ON));
@@ -1577,7 +1640,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("Persistent lease ownership isolation: attributes lease to caller owner and refuses cross-owner status/observe/close while live, absent, expired, or closed")
     void enforcesPersistentLeaseOwnershipIsolationAcrossLiveAndEvictedStates(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget rfbTarget = resolvedRfbTarget("linux-rfb-iso", 5901, Toggle.ON);
@@ -1676,7 +1739,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("Covers default Xvnc resolver failure, race during open, dispatch guard refusal, observe error teardown, and capacity/validation edges")
     void coversCoordinatorRaceGuardAndValidationBranches(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget rfbA = resolvedRfbTarget("rfb-race-a", 5901, Toggle.ON);
@@ -2089,7 +2152,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("reapExpiredSessions eagerly reclaims expired and idle desktop sessions without client close()")
     void reapsExpiredAndIdleSessionsEagerly(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget rfb = resolvedRfbTarget("linux-rfb-reap", 5905, Toggle.ON);
@@ -2147,7 +2210,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("Duplicate open awaits OPENING handshake and inputWithSnapshot returns atomic updated sequence")
     void duplicateOpenAwaitsOpeningHandshakeAndInputWithSnapshot(@TempDir Path tmpDir) throws Exception {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget rfb = resolvedRfbTarget("linux-rfb-conc", 5906, Toggle.ON);
@@ -2216,7 +2279,7 @@ class DesktopSessionCoordinatorTest {
         );
         assertThat(explicitAuthDir.authDir()).isEqualTo("/tmp/auth-dir");
 
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget xvncTarget = resolvedXvncTarget("linux-xvnc-auth", Toggle.ON);
@@ -2288,7 +2351,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("Persists EXPIRED leases on status/input/close expiry, maps lease refusals, and tolerates expireIfOpen store errors")
     void persistsExpiryAcrossStatusInputCloseAndMapsLeaseRefusals(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore baseStore = new InMemoryLeaseStore();
         AtomicBoolean failExpireStore = new AtomicBoolean();
         AtomicBoolean expireDuringCloseStore = new AtomicBoolean();
@@ -2427,7 +2490,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("Handles observe mid-flight expiration, exception classification, concurrent close, and unchecked runtime cleanup")
     void handlesObserveMidFlightExpiryAndFailureEdgePaths(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget rfb = resolvedRfbTarget("linux-obs-edge", 5901, Toggle.ON);
@@ -2545,7 +2608,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("Covers concurrent recoverExistingSession failure/timeout/interrupt/owner/expiry paths and ioLock close/reap races")
     void coversConcurrentOpenRecoveryAndReapLockRaces(@TempDir Path tmpDir) throws Exception {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget rfb = resolvedRfbTarget("linux-conc-edge", 5901, Toggle.ON);
@@ -2570,31 +2633,32 @@ class DesktopSessionCoordinatorTest {
             testSettings(tmpDir)
         );
         RequestKey keyRuntime = new RequestKey("op-conc-runtime-0001");
-        ExecutorService exec = Executors.newFixedThreadPool(2);
-        try {
-            Future<DesktopSessionSnapshot> f1 = exec.submit(() -> runtimeFailCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyRuntime));
-            assertThat(entered1.await(5, TimeUnit.SECONDS)).isTrue();
-            AtomicReference<Thread> waiterThread = new AtomicReference<>();
-            Future<DesktopSessionSnapshot> f2 = exec.submit(() -> {
-                waiterThread.set(Thread.currentThread());
-                return runtimeFailCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyRuntime);
-            });
-            awaitThreadState(waiterThread, Thread.State.TIMED_WAITING);
-            allowFail1.countDown();
+        try (ExecutorService exec = Executors.newFixedThreadPool(2)) {
+            try {
+                Future<DesktopSessionSnapshot> f1 = exec.submit(() -> runtimeFailCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyRuntime));
+                assertThat(entered1.await(5, TimeUnit.SECONDS)).isTrue();
+                AtomicReference<Thread> waiterThread = new AtomicReference<>();
+                Future<DesktopSessionSnapshot> f2 = exec.submit(() -> {
+                    waiterThread.set(Thread.currentThread());
+                    return runtimeFailCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyRuntime);
+                });
+                awaitThreadState(waiterThread, Thread.State.TIMED_WAITING);
+                allowFail1.countDown();
 
-            assertThatThrownBy(() -> f1.get(5, TimeUnit.SECONDS))
-                .isInstanceOf(ExecutionException.class)
-                .hasCauseInstanceOf(IllegalStateException.class);
-            assertThatThrownBy(() -> f2.get(5, TimeUnit.SECONDS))
-                .isInstanceOf(ExecutionException.class)
-                .cause()
-                .isInstanceOf(DesktopFailureException.class)
-                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
-                    .isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED));
-            assertThat(runtimeFailCoord.activeSessionCount()).isZero();
-        } finally {
-            allowFail1.countDown();
-            exec.shutdownNow();
+                assertThatThrownBy(() -> f1.get(5, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .hasCauseInstanceOf(IllegalStateException.class);
+                assertThatThrownBy(() -> f2.get(5, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .cause()
+                    .isInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
+                        .isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED));
+                assertThat(runtimeFailCoord.activeSessionCount()).isZero();
+            } finally {
+                allowFail1.countDown();
+                exec.shutdownNow();
+            }
         }
 
         // 2. Concurrent open where first open throws DesktopFailureException -> second receives the same DesktopFailureException
@@ -2619,31 +2683,32 @@ class DesktopSessionCoordinatorTest {
             testSettings(tmpDir)
         );
         RequestKey keyDfe = new RequestKey("op-conc-dfe-00000001");
-        ExecutorService exec2 = Executors.newFixedThreadPool(2);
-        try {
-            Future<DesktopSessionSnapshot> f1 = exec2.submit(() -> dfeFailCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyDfe));
-            assertThat(entered2.await(5, TimeUnit.SECONDS)).isTrue();
-            AtomicReference<Thread> waiterThread = new AtomicReference<>();
-            Future<DesktopSessionSnapshot> f2 = exec2.submit(() -> {
-                waiterThread.set(Thread.currentThread());
-                return dfeFailCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyDfe);
-            });
-            awaitThreadState(waiterThread, Thread.State.TIMED_WAITING);
-            allowFail2.countDown();
+        try (ExecutorService exec2 = Executors.newFixedThreadPool(2)) {
+            try {
+                Future<DesktopSessionSnapshot> f1 = exec2.submit(() -> dfeFailCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyDfe));
+                assertThat(entered2.await(5, TimeUnit.SECONDS)).isTrue();
+                AtomicReference<Thread> waiterThread = new AtomicReference<>();
+                Future<DesktopSessionSnapshot> f2 = exec2.submit(() -> {
+                    waiterThread.set(Thread.currentThread());
+                    return dfeFailCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyDfe);
+                });
+                awaitThreadState(waiterThread, Thread.State.TIMED_WAITING);
+                allowFail2.countDown();
 
-            assertThatThrownBy(() -> f1.get(5, TimeUnit.SECONDS))
-                .isInstanceOf(ExecutionException.class)
-                .cause()
-                .isInstanceOf(DesktopFailureException.class)
-                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_AUTH_FAILED));
-            assertThatThrownBy(() -> f2.get(5, TimeUnit.SECONDS))
-                .isInstanceOf(ExecutionException.class)
-                .cause()
-                .isInstanceOf(DesktopFailureException.class)
-                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_AUTH_FAILED));
-        } finally {
-            allowFail2.countDown();
-            exec2.shutdownNow();
+                assertThatThrownBy(() -> f1.get(5, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .cause()
+                    .isInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_AUTH_FAILED));
+                assertThatThrownBy(() -> f2.get(5, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .cause()
+                    .isInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_AUTH_FAILED));
+            } finally {
+                allowFail2.countDown();
+                exec2.shutdownNow();
+            }
         }
 
         // 3. While OPENING: status() throws DESKTOP_CLOSED, duplicate open times out (DESKTOP_START_TIMEOUT),
@@ -2671,43 +2736,46 @@ class DesktopSessionCoordinatorTest {
             shortConnectSettings
         );
         RequestKey keyOpening = new RequestKey("op-conc-opening-0001");
-        ExecutorService exec3 = Executors.newFixedThreadPool(1);
-        try {
-            Future<DesktopSessionSnapshot> fOpen = exec3.submit(
-                () -> openingCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyOpening)
-            );
-            assertThat(entered3.await(5, TimeUnit.SECONDS)).isTrue();
-
-            String openingSessionId = leaseStore.findByOperationKey(keyOpening).orElseThrow().sessionId();
-            assertDesktopError(() -> openingCoord.status(OWNER_1, openingSessionId, 1L), DesktopErrorCode.DESKTOP_CLOSED);
-            assertDesktopError(
-                () -> openingCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyOpening),
-                DesktopErrorCode.DESKTOP_START_TIMEOUT
-            );
-
-            Thread.currentThread().interrupt();
+        try (ExecutorService exec3 = Executors.newFixedThreadPool(1)) {
             try {
+                Future<DesktopSessionSnapshot> fOpen = exec3.submit(
+                    () -> openingCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyOpening)
+                );
+                assertThat(entered3.await(5, TimeUnit.SECONDS)).isTrue();
+
+                String openingSessionId = leaseStore.findByOperationKey(keyOpening).orElseThrow().sessionId();
+                assertDesktopError(() -> openingCoord.status(OWNER_1, openingSessionId, 1L), DesktopErrorCode.DESKTOP_CLOSED);
                 assertDesktopError(
                     () -> openingCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyOpening),
-                    DesktopErrorCode.DESKTOP_CLOSED
+                    DesktopErrorCode.DESKTOP_START_TIMEOUT
                 );
-                assertThat(Thread.currentThread().isInterrupted()).isTrue();
-            } finally {
-                Thread.interrupted();
-            }
 
-            // Reaping while OPENING completes readyFuture with DESKTOP_EXPIRED
-            clock.advance(Duration.ofMinutes(16));
-            assertThat(openingCoord.reapExpiredSessions()).isEqualTo(1);
-            allowOpen3.countDown();
-            assertThatThrownBy(() -> fOpen.get(5, TimeUnit.SECONDS))
-                .isInstanceOf(ExecutionException.class)
-                .cause()
-                .isInstanceOf(DesktopFailureException.class)
-                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
-        } finally {
-            allowOpen3.countDown();
-            exec3.shutdownNow();
+                Thread.currentThread().interrupt();
+                boolean interruptedInFinally;
+                try {
+                    assertDesktopError(
+                        () -> openingCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), keyOpening),
+                        DesktopErrorCode.DESKTOP_CLOSED
+                    );
+                    assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                } finally {
+                    interruptedInFinally = Thread.interrupted();
+                }
+                assertThat(interruptedInFinally).isTrue();
+
+                // Reaping while OPENING completes readyFuture with DESKTOP_EXPIRED
+                clock.advance(Duration.ofMinutes(16));
+                assertThat(openingCoord.reapExpiredSessions()).isEqualTo(1);
+                allowOpen3.countDown();
+                assertThatThrownBy(() -> fOpen.get(5, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .cause()
+                    .isInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+            } finally {
+                allowOpen3.countDown();
+                exec3.shutdownNow();
+            }
         }
 
         // 4. recoverExistingSession handles expiry during lookup, dead transport, and defense-in-depth owner mismatch
@@ -2798,24 +2866,25 @@ class DesktopSessionCoordinatorTest {
             testSettings(tmpDir)
         );
         DesktopSessionSnapshot sCloseRace = closeReapRaceCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-close-reap-000001"));
-        ExecutorService exec4 = Executors.newFixedThreadPool(2);
-        try {
-            Future<CloseResult> closeFuture = exec4.submit(
-                () -> closeReapRaceCoord.close(OWNER_1, sCloseRace.sessionId(), sCloseRace.epoch())
-            );
-            assertThat(closeInsideDispose.await(5, TimeUnit.SECONDS)).isTrue();
-            AtomicReference<Thread> reaperThread = new AtomicReference<>();
-            Future<Integer> reapFuture = exec4.submit(() -> {
-                reaperThread.set(Thread.currentThread());
-                return closeReapRaceCoord.reapExpiredSessions();
-            });
-            awaitThreadState(reaperThread, Thread.State.BLOCKED);
-            allowCloseFinish.countDown();
-            assertThat(closeFuture.get(5, TimeUnit.SECONDS).teardown().isClean()).isTrue();
-            assertThat(reapFuture.get(5, TimeUnit.SECONDS)).isZero();
-        } finally {
-            allowCloseFinish.countDown();
-            exec4.shutdownNow();
+        try (ExecutorService exec4 = Executors.newFixedThreadPool(2)) {
+            try {
+                Future<CloseResult> closeFuture = exec4.submit(
+                    () -> closeReapRaceCoord.close(OWNER_1, sCloseRace.sessionId(), sCloseRace.epoch())
+                );
+                assertThat(closeInsideDispose.await(5, TimeUnit.SECONDS)).isTrue();
+                AtomicReference<Thread> reaperThread = new AtomicReference<>();
+                Future<Integer> reapFuture = exec4.submit(() -> {
+                    reaperThread.set(Thread.currentThread());
+                    return closeReapRaceCoord.reapExpiredSessions();
+                });
+                awaitThreadState(reaperThread, Thread.State.BLOCKED);
+                allowCloseFinish.countDown();
+                assertThat(closeFuture.get(5, TimeUnit.SECONDS).teardown().isClean()).isTrue();
+                assertThat(reapFuture.get(5, TimeUnit.SECONDS)).isZero();
+            } finally {
+                allowCloseFinish.countDown();
+                exec4.shutdownNow();
+            }
         }
 
         // 6. reapExpiredSessions() wins ioLock and marks session.expired=true before status() acquires ioLock -> DESKTOP_EXPIRED
@@ -2847,33 +2916,34 @@ class DesktopSessionCoordinatorTest {
         );
         DesktopSessionSnapshot sReapRace = reapStatusRaceCoord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-status-00001"));
         clock.advance(Duration.ofMinutes(3));
-        ExecutorService exec5 = Executors.newFixedThreadPool(2);
-        try {
-            Future<Integer> reapFuture = exec5.submit(reapStatusRaceCoord::reapExpiredSessions);
-            assertThat(reapInsideClose.await(5, TimeUnit.SECONDS)).isTrue();
-            AtomicReference<Thread> statusThread = new AtomicReference<>();
-            Future<DesktopSessionSnapshot> statusFuture = exec5.submit(() -> {
-                statusThread.set(Thread.currentThread());
-                return reapStatusRaceCoord.status(OWNER_1, sReapRace.sessionId(), sReapRace.epoch());
-            });
-            awaitThreadState(statusThread, Thread.State.BLOCKED);
-            allowReapFinish.countDown();
-            assertThat(reapFuture.get(5, TimeUnit.SECONDS)).isEqualTo(1);
-            assertThatThrownBy(() -> statusFuture.get(5, TimeUnit.SECONDS))
-                .isInstanceOf(ExecutionException.class)
-                .cause()
-                .isInstanceOf(DesktopFailureException.class)
-                .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
-        } finally {
-            allowReapFinish.countDown();
-            exec5.shutdownNow();
+        try (ExecutorService exec5 = Executors.newFixedThreadPool(2)) {
+            try {
+                Future<Integer> reapFuture = exec5.submit(reapStatusRaceCoord::reapExpiredSessions);
+                assertThat(reapInsideClose.await(5, TimeUnit.SECONDS)).isTrue();
+                AtomicReference<Thread> statusThread = new AtomicReference<>();
+                Future<DesktopSessionSnapshot> statusFuture = exec5.submit(() -> {
+                    statusThread.set(Thread.currentThread());
+                    return reapStatusRaceCoord.status(OWNER_1, sReapRace.sessionId(), sReapRace.epoch());
+                });
+                awaitThreadState(statusThread, Thread.State.BLOCKED);
+                allowReapFinish.countDown();
+                assertThat(reapFuture.get(5, TimeUnit.SECONDS)).isEqualTo(1);
+                assertThatThrownBy(() -> statusFuture.get(5, TimeUnit.SECONDS))
+                    .isInstanceOf(ExecutionException.class)
+                    .cause()
+                    .isInstanceOf(DesktopFailureException.class)
+                    .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+            } finally {
+                allowReapFinish.countDown();
+                exec5.shutdownNow();
+            }
         }
     }
 
     @Test
     @DisplayName("Closes persistent DB lease on transport closed across status, observe, input, and open recovery, and expires absent overdue OPEN leases")
     void closesPersistentLeaseOnTransportClosedAndExpiresAbsentOverdueLeases(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget rfb = resolvedRfbTarget("linux-lease-sync", 5901, Toggle.ON);
@@ -2965,7 +3035,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("Releases resolved Xvnc endpoint immediately when session is closed or shut down concurrently during resolveEndpoint")
     void releasesXvncEndpointWhenClosedConcurrentlyDuringResolveEndpoint(@TempDir Path tmpDir) throws Exception {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget xvncTarget = resolvedXvncTarget("linux-xvnc-race", Toggle.ON);
@@ -3053,7 +3123,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("open() does not block on slow remote Xvnc releaseEndpoint when reaping an expired session")
     void openDoesNotBlockOnSlowRemoteXvncTeardownOfExpiredSession(@TempDir Path tmpDir) throws Exception {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
         DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
         ResolvedTarget xvncTarget = resolvedXvncTarget("linux-xvnc-async", Toggle.ON);
@@ -3064,41 +3134,7 @@ class DesktopSessionCoordinatorTest {
         AtomicInteger portSeq = new AtomicInteger(5930);
 
         DesktopSessionCoordinator.ManagedXvncEndpointResolver slowTeardownResolver =
-            new DesktopSessionCoordinator.ManagedXvncEndpointResolver() {
-                @Override
-                public boolean performsRemoteX11Preflight() {
-                    return true;
-                }
-
-                @Override
-                public int resolveLoopbackRfbPort(Target target, String sessionId, CancelSource cancel) {
-                    return portSeq.getAndIncrement();
-                }
-
-                @Override
-                public DesktopSessionCoordinator.ManagedXvncEndpoint resolveEndpoint(
-                    Target target,
-                    TargetRevision expectedRevision,
-                    String sessionId,
-                    CancelSource cancel
-                ) {
-                    int port = portSeq.getAndIncrement();
-                    return new DesktopSessionCoordinator.ManagedXvncEndpoint(
-                        port, port - 5900, 70_000L + port, SecretValue.of("asyncpw1"), "/tmp/.opermand-vnc-" + port
-                    );
-                }
-
-                @Override
-                public void releaseEndpoint(
-                    Target target,
-                    TargetRevision targetRevision,
-                    DesktopSessionCoordinator.ManagedXvncEndpoint endpoint
-                ) {
-                    releaseStarted.countDown();
-                    awaitLatch(unblockRelease);
-                    releaseFinished.countDown();
-                }
-            };
+            slowTeardownResolver(portSeq, releaseStarted, unblockRelease, releaseFinished);
 
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             leaseService,
@@ -3169,7 +3205,7 @@ class DesktopSessionCoordinatorTest {
         ResolvedTarget rfb = resolvedRfbTarget("rfb-open-race", 5901, Toggle.ON);
 
         // 1. Concurrent explicit close() during openTransport(), even when cleanupFailedOpen() reaches the DB before close()'s own closeQuietly()
-        MutableClock closeClock = new MutableClock(T0);
+        MutableClock closeClock = new MutableClock();
         InMemoryLeaseStore backingCloseStore = new InMemoryLeaseStore();
         AtomicInteger closeRaceExpireCalls = new AtomicInteger();
         CountDownLatch inOpenTransport = new CountDownLatch(1);
@@ -3273,7 +3309,7 @@ class DesktopSessionCoordinatorTest {
         }
 
         // 2. Concurrent closeAll() during openTransport() -> DESKTOP_CLOSED and CLOSED lease with zero expireIfOpen calls
-        MutableClock closeAllClock = new MutableClock(T0);
+        MutableClock closeAllClock = new MutableClock();
         InMemoryLeaseStore backingCloseAllStore = new InMemoryLeaseStore();
         AtomicInteger closeAllExpireCalls = new AtomicInteger();
         DesktopLeaseStore countingCloseAllStore = new DesktopLeaseStore() {
@@ -3347,7 +3383,7 @@ class DesktopSessionCoordinatorTest {
             .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.CLOSED));
 
         // 3. Concurrent reapExpiredSessions() during openTransport() -> DESKTOP_EXPIRED and EXPIRED lease
-        MutableClock reapClock = new MutableClock(T0);
+        MutableClock reapClock = new MutableClock();
         InMemoryLeaseStore reapStore = new InMemoryLeaseStore();
         AtomicReference<DesktopSessionCoordinator> reapCoordRef = new AtomicReference<>();
         FakeRfbClient lateReapClient = new FakeRfbClient(classifier);
@@ -3382,7 +3418,7 @@ class DesktopSessionCoordinatorTest {
         }
 
         // 4. Lease expires during openTransport() even before reapExpiredSessions() runs -> DESKTOP_EXPIRED and EXPIRED lease
-        MutableClock directExpClock = new MutableClock(T0);
+        MutableClock directExpClock = new MutableClock();
         InMemoryLeaseStore directExpStore = new InMemoryLeaseStore();
         FakeRfbClient lateDirectExpClient = new FakeRfbClient(classifier);
         DesktopSessionCoordinator directExpCoord = new DesktopSessionCoordinator(
@@ -3417,7 +3453,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("DesktopLeaseSynchronizer logs expected RequestRefusedException at DEBUG and unexpected store RuntimeException at WARN with stack")
     void leaseSynchronizerLogsExpectedRefusalAtDebugAndUnexpectedErrorsAtWarnWithException(@TempDir Path tmpDir) {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         DesktopLeaseStore failingStore = new DesktopLeaseStore() {
             private final InMemoryLeaseStore delegate = new InMemoryLeaseStore();
 
@@ -3503,7 +3539,7 @@ class DesktopSessionCoordinatorTest {
     @Test
     @DisplayName("open cleans up unreserved leases on admission refusal or immediate expiration and joins concurrent same-key opens")
     void openCleansUpUnreservedLeasesAndJoinsConcurrentSameOperationKey(@TempDir Path tmpDir) throws Exception {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         ResolvedTarget targetA = resolvedRfbTarget("linux-clean-a", 5901, Toggle.ON);
         ResolvedTarget targetB = resolvedRfbTarget("linux-clean-b", 5902, Toggle.ON);
         Map<TargetId, TargetLookup> targets = Map.of(
@@ -3666,7 +3702,7 @@ class DesktopSessionCoordinatorTest {
         TargetSource targetSource = id -> new TargetLookup.Found(rfb);
 
         // Case A: open(sameKey) paused after findByOperationKey() while close() completes -> DESKTOP_STALE_LEASE
-        MutableClock closeClock = new MutableClock(T0);
+        MutableClock closeClock = new MutableClock();
         InMemoryLeaseStore closeBacking = new InMemoryLeaseStore();
         AtomicInteger closeForwardOpens = new AtomicInteger();
         AtomicReference<Thread> closeSecondThread = new AtomicReference<>();
@@ -3743,7 +3779,7 @@ class DesktopSessionCoordinatorTest {
         }
 
         // Case B: open(sameKey) paused after findByOperationKey() while idle reapExpiredSessions() completes -> DESKTOP_EXPIRED
-        MutableClock idleClock = new MutableClock(T0);
+        MutableClock idleClock = new MutableClock();
         InMemoryLeaseStore idleBacking = new InMemoryLeaseStore();
         AtomicInteger idleForwardOpens = new AtomicInteger();
         AtomicReference<Thread> idleSecondThread = new AtomicReference<>();
@@ -3821,7 +3857,7 @@ class DesktopSessionCoordinatorTest {
         }
 
         // Case C: open(sameKey) resumes AFTER disposeLocked removed session from memory and BEFORE reaper persists EXPIRED to DB
-        MutableClock windowClock = new MutableClock(T0);
+        MutableClock windowClock = new MutableClock();
         InMemoryLeaseStore windowBacking = new InMemoryLeaseStore();
         AtomicInteger windowForwardOpens = new AtomicInteger();
         AtomicInteger windowCloseCalls = new AtomicInteger();
@@ -3916,7 +3952,7 @@ class DesktopSessionCoordinatorTest {
     void boundedRetiredSessionEvictionFallsBackToPersistentLeaseVerificationAndUnreservedRefusalRetiresLease(@TempDir Path tmpDir) throws Exception {
         ResolvedTarget rfb = resolvedRfbTarget("linux-evict-verify", 5901, Toggle.ON);
         TargetSource targetSource = id -> new TargetLookup.Found(rfb);
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryLeaseStore backingStore = new InMemoryLeaseStore();
         AtomicInteger forwardOpens = new AtomicInteger();
         AtomicReference<Thread> pausedThread = new AtomicReference<>();
@@ -4068,7 +4104,7 @@ class DesktopSessionCoordinatorTest {
         }
 
         // 4. Direct DesktopLeaseSynchronizer.verifyOpenLease boundary checks (absent, epoch mismatch, CLOSED, EXPIRED, overdue OPEN, valid OPEN)
-        MutableClock syncClock = new MutableClock(T0);
+        MutableClock syncClock = new MutableClock();
         InMemoryLeaseStore syncStore = new InMemoryLeaseStore();
         DesktopLeaseService syncLeaseService = new DesktopLeaseService(syncStore, digester, syncClock);
         DesktopLeaseSynchronizer synchronizer = new DesktopLeaseSynchronizer(syncLeaseService, classifier, syncClock, testSettings(tmpDir));
@@ -4097,7 +4133,7 @@ class DesktopSessionCoordinatorTest {
         assertDesktopError(() -> synchronizer.verifyOpenLease(overdueLease.sessionId(), overdueLease.epoch()), DesktopErrorCode.DESKTOP_EXPIRED);
 
         // 5. cleanupUnreservedLease leaves an already-reserved live session untouched when a racing sibling fails pre-reserve
-        MutableClock keepLiveClock = new MutableClock(T0);
+        MutableClock keepLiveClock = new MutableClock();
         InMemoryLeaseStore keepLiveBacking = new InMemoryLeaseStore();
         AtomicReference<Thread> keepFirstThread = new AtomicReference<>();
         AtomicReference<Thread> keepSecondThread = new AtomicReference<>();
@@ -4255,5 +4291,100 @@ class DesktopSessionCoordinatorTest {
         }
         assertThat(threadRef.get()).isNotNull();
         assertThat(threadRef.get().getState()).isEqualTo(expected);
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(10)
+    @DisplayName("Rejects hidden ownerId, drains concurrent closeAll callers behind leader, and cleans session state when teardown throws Error")
+    void validatesHiddenOwnerDrainsConcurrentCloseAllAndCleansOnError(@TempDir Path tmpDir) throws Exception {
+        MutableClock clock = new MutableClock();
+        ResolvedTarget target = resolvedRfbTarget("alpha-hardening", 5901, Toggle.ON);
+        TargetSource targetSource = id -> id.equals(target.target().id()) ? new TargetLookup.Found(target) : new TargetLookup.NotRegistered(id);
+        InMemoryLeaseStore leaseStore = new InMemoryLeaseStore();
+        DesktopLeaseService leaseService = new DesktopLeaseService(leaseStore, digester, clock);
+        RemoteForwarder forwarder = (req, ctrl) -> {
+            ctrl.guard().beforeDispatch();
+            return new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override public int localPort() { return 45920; }
+                @Override public CleanupState release() { return CleanupState.COMPLETE; }
+            });
+        };
+        CountDownLatch leaderEnteredClose = new CountDownLatch(1);
+        CountDownLatch allowLeaderClose = new CountDownLatch(1);
+        AtomicBoolean leaderFinishedClose = new AtomicBoolean();
+        AtomicBoolean throwErrorOnRelease = new AtomicBoolean();
+        RfbClientFactory factory = (h, p, o, c) -> {
+            FakeRfbClient delegate = new FakeRfbClient(classifier);
+            return new RfbClientPort() {
+                @Override public DesktopFrame observe(Duration timeout) { return delegate.observe(timeout); }
+                @Override public void sendInput(DesktopActions actions) { delegate.sendInput(actions); }
+                @Override public DesktopReadiness readState(Instant observedAt) { return delegate.readState(observedAt); }
+                @Override public boolean isClosed() { return delegate.isClosed(); }
+
+                @Override
+                public boolean releaseHeldInputs() {
+                    if (throwErrorOnRelease.get()) {
+                        throw new AssertionError("simulated fatal error during releaseHeldInputs");
+                    }
+                    return delegate.releaseHeldInputs();
+                }
+
+                @Override
+                public void close() {
+                    if (!throwErrorOnRelease.get()) {
+                        leaderEnteredClose.countDown();
+                        awaitLatch(allowLeaderClose);
+                        leaderFinishedClose.set(true);
+                    }
+                    delegate.close();
+                }
+            };
+        };
+        DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
+            leaseService, targetSource, forwarder, factory,
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir)
+        );
+        assertThatThrownBy(() -> coordinator.open("own\u200Ber", target.target().id(), target.revision(), new RequestKey("op-hidden-owner-01")))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_BINDING));
+
+        coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-closeall-leader-1"));
+        ExecutorService exec = Executors.newFixedThreadPool(2);
+        try {
+            Future<List<TeardownReceipt>> leader = exec.submit(coordinator::closeAll);
+            assertThat(leaderEnteredClose.await(5, TimeUnit.SECONDS)).isTrue();
+            AtomicReference<Thread> followerThread = new AtomicReference<>();
+            AtomicBoolean leaderDoneWhenFollowerReturned = new AtomicBoolean();
+            Future<List<TeardownReceipt>> follower = exec.submit(() -> {
+                followerThread.set(Thread.currentThread());
+                List<TeardownReceipt> res = coordinator.closeAll();
+                leaderDoneWhenFollowerReturned.set(leaderFinishedClose.get());
+                return res;
+            });
+            awaitThreadState(followerThread, Thread.State.TIMED_WAITING);
+            assertThat(follower.isDone()).isFalse();
+            allowLeaderClose.countDown();
+            leader.get(5, TimeUnit.SECONDS);
+            follower.get(5, TimeUnit.SECONDS);
+            assertThat(leaderDoneWhenFollowerReturned.get()).isTrue();
+            assertThat(coordinator.activeSessionCount()).isZero();
+        } finally {
+            allowLeaderClose.countDown();
+            exec.shutdownNow();
+        }
+
+        // Error during releaseHeldInputs must still remove the session from active maps in disposeLocked's finally block.
+        InMemoryLeaseStore errStore = new InMemoryLeaseStore();
+        DesktopSessionCoordinator errCoordinator = new DesktopSessionCoordinator(
+            new DesktopLeaseService(errStore, digester, clock), targetSource, forwarder, factory,
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir)
+        );
+        throwErrorOnRelease.set(true);
+        DesktopSessionSnapshot snap = errCoordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-error-cleanup-01"));
+        assertThatThrownBy(() -> errCoordinator.close(OWNER_1, snap.sessionId(), snap.epoch()))
+            .isInstanceOf(AssertionError.class);
+        assertThat(errCoordinator.activeSessionCount()).isZero();
     }
 }

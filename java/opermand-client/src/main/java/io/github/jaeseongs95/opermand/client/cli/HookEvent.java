@@ -11,7 +11,8 @@ public enum HookEvent {
     POST_TOOL_USE("PostToolUse"),
     PRE_INVOCATION("PreInvocation"),
     POST_INVOCATION("PostInvocation"),
-    STOP("Stop");
+    STOP("Stop"),
+    SESSION_END("SessionEnd");
 
     private final String wire;
 

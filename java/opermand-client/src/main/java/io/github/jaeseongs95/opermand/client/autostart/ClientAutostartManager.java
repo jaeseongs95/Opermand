@@ -124,9 +124,10 @@ public final class ClientAutostartManager {
         if (normalized.startsWith("\\\\") || normalized.contains("..\\") || normalized.contains("\\..") || normalized.equals("..")) {
             throw new IllegalArgumentException("SystemRoot must not be a UNC or relative traversal path");
         }
-        if (normalized.length() < 3 || !Character.isLetter(normalized.charAt(0)) || normalized.charAt(1) != ':' || normalized.charAt(2) != '\\') {
+        if (normalized.length() < 3 || !SafeFilesystem.isAsciiLetter(normalized.charAt(0)) || normalized.charAt(1) != ':' || normalized.charAt(2) != '\\') {
             throw new IllegalArgumentException("SystemRoot must be a rooted Windows path");
         }
+        fs.validatePathSyntax(normalized);
         if (normalized.length() == 3) {
             return normalized + "System32\\reg.exe";
         }
@@ -143,13 +144,17 @@ public final class ClientAutostartManager {
             throw new UncheckedIOException("Failed writing systemd --user unit: " + unitPath, cause);
         }
         runChecked(List.of("systemctl", "--user", "daemon-reload"));
-        runChecked(List.of("systemctl", "--user", "enable", "--now", config.entryName() + ".service"));
+        runChecked(List.of("systemctl", "--user", "enable", "--now", "--", config.entryName() + ".service"));
         return new Registration(ClientPlatform.LINUX, unitPath.toString(), unitContent);
     }
 
     private void unregisterLinux(AutostartConfig config) {
         Path unitPath = systemdUserUnitPath(config);
-        runChecked(List.of("systemctl", "--user", "disable", "--now", config.entryName() + ".service"));
+        fs.validateSafePath(unitPath);
+        fs.rejectReparsePoint(unitPath, false);
+        runChecked(List.of("systemctl", "--user", "disable", "--now", "--", config.entryName() + ".service"));
+        fs.validateSafePath(unitPath);
+        fs.rejectReparsePoint(unitPath, false);
         try {
             Files.deleteIfExists(unitPath);
         } catch (IOException ex) {
@@ -174,16 +179,19 @@ public final class ClientAutostartManager {
             throw new IllegalArgumentException("Systemd WorkingDirectory must not have leading or trailing whitespace");
         }
         char first = raw.charAt(0);
-        if (first == '-' || first == '~') {
+        if (first == '-' || first == '~' || first == '+' || first == '@' || first == ':' || first == '!') {
             throw new IllegalArgumentException("Systemd WorkingDirectory must not start with systemd prefix characters");
         }
         if (raw.endsWith("\\")) {
             throw new IllegalArgumentException("Systemd WorkingDirectory must not end with a backslash");
         }
+        if (raw.indexOf('"') >= 0) {
+            throw new IllegalArgumentException("Systemd WorkingDirectory must not contain double quotes");
+        }
         StringBuilder sb = new StringBuilder(raw.length());
         for (int i = 0; i < raw.length(); i++) {
             char ch = raw.charAt(i);
-            if (Character.isISOControl(ch)) {
+            if (isUnsafeControlOrFormatChar(ch)) {
                 throw new IllegalArgumentException("Systemd WorkingDirectory must not contain control characters");
             }
             if (ch == '%') {
@@ -220,7 +228,8 @@ public final class ClientAutostartManager {
             return "\"\"";
         }
         StringBuilder escaped = new StringBuilder(value.length());
-        boolean needsQuotes = false;
+        char first = value.charAt(0);
+        boolean needsQuotes = first == '+' || first == '@' || first == ':' || first == '!' || first == '-';
         for (int i = 0; i < value.length(); i++) {
             char ch = value.charAt(i);
             switch (ch) {
@@ -255,7 +264,19 @@ public final class ClientAutostartManager {
     }
 
     private static boolean hasControlChars(String text) {
-        return text.codePoints().anyMatch(Character::isISOControl);
+        return text.codePoints().anyMatch(ClientAutostartManager::isUnsafeControlOrFormatCodePoint);
+    }
+
+    private static boolean isUnsafeControlOrFormatChar(char ch) {
+        return isUnsafeControlOrFormatCodePoint(ch);
+    }
+
+    private static boolean isUnsafeControlOrFormatCodePoint(int cp) {
+        int type = Character.getType(cp);
+        return Character.isISOControl(cp)
+            || type == Character.FORMAT
+            || type == Character.LINE_SEPARATOR
+            || type == Character.PARAGRAPH_SEPARATOR;
     }
 
     public record Registration(ClientPlatform platform, String location, String definition) {

@@ -9,7 +9,6 @@ import java.net.http.HttpClient;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.channels.OverlappingFileLockException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -45,6 +44,7 @@ import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.client.BearerTokens;
 import io.github.jaeseongs95.opermand.client.ClientEnvPolicy;
+import io.github.jaeseongs95.opermand.client.ClientHttpSupport;
 import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.TerminalOperationStates;
 import io.github.jaeseongs95.opermand.client.autostart.AutostartConfig;
@@ -451,16 +451,24 @@ public final class ClientCommand {
                 return null;
             }
             return new WaiterSlot(ch, lock);
-        } catch (IOException | UncheckedIOException | IllegalArgumentException | OverlappingFileLockException ex) {
-            LOG.debug("Unable to acquire waiter slot for host '{}' session '{}'", host, sessionId, ex);
-            if (ch != null) {
-                try {
-                    ch.close();
-                } catch (IOException closeEx) {
-                    ex.addSuppressed(closeEx);
-                }
-            }
+        } catch (IllegalArgumentException | UncheckedIOException ex) {
+            LOG.warn("Waiter slot rejected by safety or I/O check for host '{}' ({})", host, ex.getClass().getSimpleName());
+            closeWaiterChannelQuietly(ch, ex);
             return null;
+        } catch (IOException | OverlappingFileLockException ex) {
+            LOG.debug("Unable to acquire waiter slot for host '{}' ({})", host, ex.getClass().getSimpleName());
+            closeWaiterChannelQuietly(ch, ex);
+            return null;
+        }
+    }
+
+    private static void closeWaiterChannelQuietly(FileChannel ch, Throwable primary) {
+        if (ch != null) {
+            try {
+                ch.close();
+            } catch (IOException closeEx) {
+                primary.addSuppressed(closeEx);
+            }
         }
     }
 
@@ -479,14 +487,9 @@ public final class ClientCommand {
         if (slot == null) {
             return;
         }
-        try {
-            try {
-                if (slot.lock().isValid()) {
-                    slot.lock().release();
-                }
-            } finally {
-                slot.channel().close();
-            }
+        FileLock lock = slot.lock();
+        try (FileChannel _ = slot.channel(); FileLock _ = lock != null && lock.isValid() ? lock : null) {
+            // Release valid lock before closing channel.
         } catch (IOException | RuntimeException ex) {
             writeError("WAITER_CLEANUP_FAILED", ex.getMessage());
         }
@@ -695,15 +698,16 @@ public final class ClientCommand {
 
     private ResolvedWatchEndpoint resolveEndpointFromRoute(WatchRouteConfig.Route route, ParsedArgs parsed) {
         String cfPath = resolveCloudflaredPathRaw(parsed, route.cloudflared());
-        boolean hasExplicitTokenSource = (route.tokenFile() != null && !route.tokenFile().isBlank())
-            || (route.tokenEnv() != null && !route.tokenEnv().isBlank());
-        if (route.tokenFile() != null && !route.tokenFile().isBlank()) {
+        boolean hasTokenFile = route.tokenFile() != null && !route.tokenFile().isBlank();
+        boolean hasTokenEnv = route.tokenEnv() != null && !route.tokenEnv().isBlank();
+        boolean hasExplicitTokenSource = hasTokenFile || hasTokenEnv;
+        if (hasTokenFile) {
             Path safe = CompletionInbox.validateSafePath(route.tokenFile());
             if (Files.isRegularFile(safe, LinkOption.NOFOLLOW_LINKS) && readOptionalTokenFile(safe) != null) {
                 return new ResolvedWatchEndpoint(route.origin(), safe.toString(), null, cfPath, true);
             }
         }
-        if (route.tokenEnv() != null && !route.tokenEnv().isBlank()) {
+        if (hasTokenEnv) {
             String envName = validateTokenEnvName(route.tokenEnv(), "tokenEnv");
             String fromEnv = environment.getProperty(envName);
             if (fromEnv != null && !fromEnv.isBlank()) {
@@ -747,7 +751,11 @@ public final class ClientCommand {
 
     private CloudflareAccessHeaderProvider buildAccessHeaderProvider(ParsedArgs parsed, String routeCloudflared) {
         String cfRaw = resolveCloudflaredPathRaw(parsed, routeCloudflared);
-        Path cfPath = cfRaw != null ? CloudflareAccessHeaderProvider.validateCloudflaredBinary(Path.of(cfRaw)) : null;
+        Path cfPath = null;
+        if (cfRaw != null) {
+            safeFs.validatePathSyntax(cfRaw);
+            cfPath = CloudflareAccessHeaderProvider.validateCloudflaredBinary(Path.of(cfRaw));
+        }
         String svcId = environment.getProperty("CF_ACCESS_CLIENT_ID");
         String svcSecret = environment.getProperty("CF_ACCESS_CLIENT_SECRET");
         return new CloudflareAccessHeaderProvider(cfPath, svcId, svcSecret, commandRunner, clock);
@@ -953,6 +961,7 @@ public final class ClientCommand {
             cmd.add(safeWatchConfig.toString());
             String cfRaw = resolveCloudflaredPathRaw(parsed, null);
             if (cfRaw != null && !cfRaw.isBlank()) {
+                safeFs.validatePathSyntax(cfRaw);
                 Path safeCf = CloudflareAccessHeaderProvider.validateCloudflaredBinary(Path.of(cfRaw.trim()));
                 cmd.add("--cloudflared");
                 cmd.add(safeCf.toString());
@@ -962,7 +971,7 @@ public final class ClientCommand {
             List<String> routeTokenEnvs = new ArrayList<>();
             for (WatchRouteConfig.Route route : routeConfig.routes()) {
                 if (route.tokenEnv() != null && !route.tokenEnv().isBlank()) {
-                    routeTokenEnvs.add(route.tokenEnv().trim());
+                    routeTokenEnvs.add(route.tokenEnv());
                 }
             }
             // Rely on IPC probe + ResidentDaemon OS FileLock (daemon.lock) rather than a PID file,
@@ -983,7 +992,7 @@ public final class ClientCommand {
                 continue;
             }
             if (ClientEnvPolicy.defaultPolicy().isAllowedTokenEnvKey(rawKey)) {
-                merged.add(rawKey.trim());
+                merged.add(rawKey);
             }
         }
         return Set.copyOf(merged);
@@ -991,9 +1000,9 @@ public final class ClientCommand {
 
     private static String validateTokenEnvName(String rawName, String sourceLabel) {
         if (!ClientEnvPolicy.defaultPolicy().isAllowedTokenEnvKey(rawName)) {
-            throw new IllegalArgumentException("Invalid " + sourceLabel + " variable name: " + rawName.trim());
+            throw new IllegalArgumentException("Invalid " + sourceLabel + " variable name");
         }
-        return rawName.trim();
+        return rawName;
     }
 
     static boolean isForbiddenTokenEnvKey(String envName) {
@@ -1087,17 +1096,8 @@ public final class ClientCommand {
             ? WatchRouteConfig.load(safeFs.validateSafePath(watchConfigRaw), jsonMapper)
             : new WatchRouteConfig(List.of(), null);
         OperationObserver defaultObserver = resolveOperationObserver(parsed, routeConfig.defaultCloudflared());
-        Map<String, OperationObserver> perRouteObservers = new ConcurrentHashMap<>();
-        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver = route -> {
-            if (customOperationObserver) {
-                return operationObserver;
-            }
-            String effectiveCf = firstNonBlank(route.cloudflared(), routeConfig.defaultCloudflared());
-            if (Objects.equals(effectiveCf, routeConfig.defaultCloudflared())) {
-                return defaultObserver;
-            }
-            return perRouteObservers.computeIfAbsent(route.name(), ignored -> resolveOperationObserver(parsed, effectiveCf));
-        };
+        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver =
+            createRouteObserverResolver(parsed, routeConfig, defaultObserver);
         CompletionWaker waker = new CompletionWaker(environment, jsonMapper, commandRunner);
         CompletionInbox inbox = new CompletionInbox(inboxPath, jsonMapper, clock);
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("opermand-daemon-");
@@ -1123,6 +1123,24 @@ public final class ClientCommand {
             writeError("DAEMON_IO_ERROR", ex.getMessage());
             return 1;
         }
+    }
+
+    private Function<WatchRouteConfig.Route, OperationObserver> createRouteObserverResolver(
+        ParsedArgs parsed,
+        WatchRouteConfig routeConfig,
+        OperationObserver defaultObserver
+    ) {
+        Map<String, OperationObserver> perRouteObservers = new ConcurrentHashMap<>();
+        return route -> {
+            if (customOperationObserver) {
+                return operationObserver;
+            }
+            String effectiveCf = firstNonBlank(route.cloudflared(), routeConfig.defaultCloudflared());
+            if (Objects.equals(effectiveCf, routeConfig.defaultCloudflared())) {
+                return defaultObserver;
+            }
+            return perRouteObservers.computeIfAbsent(route.name(), ignored -> resolveOperationObserver(parsed, effectiveCf));
+        };
     }
 
     private int runRelay(ParsedArgs parsed) {
@@ -1524,7 +1542,7 @@ public final class ClientCommand {
         String sessionId = requireOption(parsed.sessionId, "--session");
         CompletionInbox inbox = openInbox(parsed.inbox);
 
-        boolean syntheticLocalRecord = parsed.notifyHook || parsed.outcome != null || parsed.receipt != null;
+        boolean syntheticLocalRecord = parsed.notifyHook || parsed.outcome != null;
         String rawOrigin = firstNonBlank(parsed.origin, environment.getProperty("BRIDGE_ORIGIN"));
         String token = null;
         String routeCloudflared = null;
@@ -1557,7 +1575,7 @@ public final class ClientCommand {
                 1L,
                 HttpOperationObserver.MAX_SERVER_WAIT_MS
             );
-            OperationWatcher watcher = new OperationWatcher(resolveOperationObserver(parsed, routeCloudflared), clock, watcherSleeper);
+            OperationWatcher watcher = new OperationWatcher(resolveOperationObserver(parsed, routeCloudflared), clock, watcherSleeper, nanoClock);
             OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
                 new OperationWatcher.WatchRequest(
                     origin,
@@ -1773,11 +1791,11 @@ public final class ClientCommand {
 
     private HookContext readHookContext() {
         try {
-            byte[] raw = in.readNBytes(MAX_STDIN_BYTES);
+            byte[] raw = readBoundedStdin("hook payload");
             if (raw.length == 0) {
                 return new HookContext(null, null, null, null, null, null, false);
             }
-            String text = new String(raw, StandardCharsets.UTF_8).trim();
+            String text = SafeFilesystem.decodeStrictUtf8(raw, "hook stdin payload").trim();
             if (text.isEmpty()) {
                 return new HookContext(null, null, null, null, null, null, false);
             }
@@ -1817,7 +1835,7 @@ public final class ClientCommand {
                 || toolError != null
                 || fullyIdleFalse
                 || (terminationReason != null && ANTIGRAVITY_NON_CONTINUABLE_STOP_REASONS.contains(terminationReason));
-            PendingOperation pendingOp = extractPendingOperation(node);
+            PendingOperation pendingOp = extractPendingOperation(node).orElse(null);
             if (pendingOp == null && toolError == null) {
                 pendingOp = extractPendingOperationFromInput(toolName, mcpToolName, toolInput);
             }
@@ -1830,12 +1848,12 @@ public final class ClientCommand {
     private JsonNode extractToolInput(JsonNode root, JsonNode toolCall) {
         JsonNode direct = firstPresent(root, "tool_input", "toolInput", "arguments");
         if (direct != null) {
-            return direct.isString() ? tryParseJsonObject(direct.stringValue()) : direct;
+            return direct.isString() ? tryParseJsonObject(direct.stringValue()).orElse(null) : direct;
         }
         if (toolCall != null && toolCall.isObject()) {
             JsonNode nested = firstPresent(toolCall, "args", "arguments", "input");
             if (nested != null) {
-                return nested.isString() ? tryParseJsonObject(nested.stringValue()) : nested;
+                return nested.isString() ? tryParseJsonObject(nested.stringValue()).orElse(null) : nested;
             }
         }
         return null;
@@ -1901,7 +1919,7 @@ public final class ClientCommand {
             if (nestedArgs.isObject()) {
                 argsNode = nestedArgs;
             } else if (nestedArgs.isString()) {
-                JsonNode parsed = tryParseJsonObject(nestedArgs.stringValue());
+                JsonNode parsed = tryParseJsonObject(nestedArgs.stringValue()).orElse(null);
                 if (parsed != null) {
                     argsNode = parsed;
                 }
@@ -1947,43 +1965,43 @@ public final class ClientCommand {
             || lower.endsWith("/submit");
     }
 
-    private PendingOperation extractPendingOperation(JsonNode root) {
+    private Optional<PendingOperation> extractPendingOperation(JsonNode root) {
         JsonNode response = firstPresent(root, "tool_response", "toolResponse", "tool_result", "toolResult", "response");
         if (response == null || response.isNull() || response.isMissingNode()) {
-            return null;
+            return Optional.empty();
         }
         JsonNode envelope = unwrapToolResponseEnvelope(response);
         if (envelope == null || !envelope.isObject()) {
-            return null;
+            return Optional.empty();
         }
         if (envelope.has("ok") && !envelope.path("ok").booleanValue()) {
-            return null;
+            return Optional.empty();
         }
         JsonNode data = envelope.path("data");
         if (!data.isObject()) {
-            return null;
+            return Optional.empty();
         }
         JsonNode opNode = data.has("request") && data.path("request").isObject() ? data.path("request") : data;
         String id = textField(opNode, "id");
         String state = textField(opNode, "state");
         if (id == null || !HEX48_ID.matcher(id).matches() || state == null) {
-            return null;
+            return Optional.empty();
         }
         try {
             if (terminalStates.isTerminalWire(state)) {
-                return null;
+                return Optional.empty();
             }
         } catch (IllegalArgumentException ex) {
-            return null;
+            return Optional.empty();
         }
         String operationKey = textField(opNode, "operationKey");
         String targetId = textField(opNode, "targetId");
-        return new PendingOperation(id, operationKey, targetId, state);
+        return Optional.of(new PendingOperation(id, operationKey, targetId, state));
     }
 
     private JsonNode unwrapToolResponseEnvelope(JsonNode response) {
         if (response.isString()) {
-            return tryParseJsonObject(response.stringValue());
+            return tryParseJsonObject(response.stringValue()).orElse(null);
         }
         if (!response.isObject()) {
             return null;
@@ -1998,7 +2016,7 @@ public final class ClientCommand {
         if (content.isArray()) {
             for (JsonNode item : content) {
                 if (item.isObject() && "text".equals(textField(item, "type"))) {
-                    JsonNode parsed = tryParseJsonObject(textField(item, "text"));
+                    JsonNode parsed = tryParseJsonObject(textField(item, "text")).orElse(null);
                     if (parsed != null) {
                         return parsed;
                     }
@@ -2008,15 +2026,15 @@ public final class ClientCommand {
         return null;
     }
 
-    private JsonNode tryParseJsonObject(String raw) {
+    private Optional<JsonNode> tryParseJsonObject(String raw) {
         if (raw == null || raw.isBlank()) {
-            return null;
+            return Optional.empty();
         }
         try {
             JsonNode parsed = jsonMapper.readTree(raw.trim());
-            return parsed != null && parsed.isObject() ? parsed : null;
+            return parsed != null && parsed.isObject() ? Optional.of(parsed) : Optional.empty();
         } catch (JacksonException ex) {
-            return null;
+            return Optional.empty();
         }
     }
 
@@ -2128,41 +2146,10 @@ public final class ClientCommand {
         return parseOrigin(requireOption(raw, "--origin"));
     }
 
-    private static URI parseOrigin(String rawOrigin) {
-        URI uri;
-        try {
-            uri = URI.create(rawOrigin.trim());
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("Origin is not a valid URI");
-        }
-        String scheme = uri.getScheme();
-        if (uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null) {
-            throw new IllegalArgumentException("Origin must not contain userinfo, query, or fragment");
-        }
-        if ("https".equalsIgnoreCase(scheme)) {
-            if (uri.getHost() == null || uri.getHost().isBlank()) {
-                throw new IllegalArgumentException("Origin must include a host");
-            }
-            return uri;
-        }
-        if ("http".equalsIgnoreCase(scheme)) {
-            String host = uri.getHost();
-            if (isLoopbackHost(host)) {
-                return uri;
-            }
-            throw new IllegalArgumentException("Non-loopback origins must use https");
-        }
-        throw new IllegalArgumentException("Origin must use https (or http for loopback)");
-    }
+    private static final ClientHttpSupport HTTP_SUPPORT = new ClientHttpSupport();
 
-    private static boolean isLoopbackHost(String host) {
-        if (host == null) {
-            return false;
-        }
-        return "localhost".equalsIgnoreCase(host)
-            || "127.0.0.1".equals(host)
-            || "::1".equals(host)
-            || "[::1]".equals(host);
+    private static URI parseOrigin(String rawOrigin) {
+        return HTTP_SUPPORT.parseHttpOrigin(rawOrigin);
     }
 
     private String requireBearerHeader(ParsedArgs parsed) {
@@ -2196,7 +2183,7 @@ public final class ClientCommand {
         if (parsed.tokenStdin) {
             try {
                 String content = BearerTokens.stripTrailingLineEndings(
-                    new String(in.readNBytes(MAX_STDIN_BYTES), StandardCharsets.UTF_8)
+                    SafeFilesystem.decodeStrictUtf8(readBoundedStdin("token stdin"), "token stdin")
                 );
                 if (content.isBlank()) {
                     throw new IllegalArgumentException("No token received on stdin (--token-stdin)");
@@ -2222,6 +2209,14 @@ public final class ClientCommand {
             return BearerTokens.requireValidToken(legacyToken);
         }
         return null;
+    }
+
+    private byte[] readBoundedStdin(String label) throws IOException {
+        byte[] raw = in.readNBytes(MAX_STDIN_BYTES + 1);
+        if (raw.length > MAX_STDIN_BYTES) {
+            throw new IllegalArgumentException("Stdin " + label + " exceeds maximum allowed size of " + MAX_STDIN_BYTES + " bytes");
+        }
+        return raw;
     }
 
     private String resolveTokenForEndpoint(ResolvedWatchEndpoint ep, ParsedArgs parsed) {
@@ -2389,7 +2384,7 @@ public final class ClientCommand {
             case "--target" -> parsed.target = value;
             case "--outcome" -> parsed.outcome = value;
             case "--exit-code" -> parsed.exitCode = Integer.parseInt(value);
-            case "--terminal" -> parsed.terminal = parseStrictBoolean("--terminal", value);
+            case "--terminal" -> parsed.terminal = parseStrictBoolean(value);
             case "--platform" -> parsed.platform = value;
             case "--name" -> parsed.autostartName = value;
             case "--executable" -> parsed.executable = value;
@@ -2407,14 +2402,14 @@ public final class ClientCommand {
         return eq > 0 ? rawFlag.substring(0, eq) : rawFlag;
     }
 
-    private static boolean parseStrictBoolean(String flagName, String value) {
+    private static boolean parseStrictBoolean(String value) {
         if ("true".equalsIgnoreCase(value)) {
             return true;
         }
         if ("false".equalsIgnoreCase(value)) {
             return false;
         }
-        throw new IllegalArgumentException("Invalid boolean value for " + flagName + " (expected true or false): " + value);
+        throw new IllegalArgumentException("Invalid boolean value for --terminal (expected true or false): " + value);
     }
 
     private record PendingOperation(String id, String operationKey, String targetId, String state) {

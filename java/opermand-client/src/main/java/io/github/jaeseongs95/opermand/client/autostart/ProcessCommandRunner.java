@@ -7,11 +7,13 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -47,6 +49,9 @@ public final class ProcessCommandRunner implements CommandRunner {
 
     ProcessCommandRunner(TaskExecutor streamExecutor, long timeoutMillis) {
         this.streamExecutor = Objects.requireNonNull(streamExecutor, "streamExecutor");
+        if (timeoutMillis <= 0L) {
+            throw new IllegalArgumentException("timeoutMillis must be positive");
+        }
         this.timeoutMillis = timeoutMillis;
     }
 
@@ -97,10 +102,10 @@ public final class ProcessCommandRunner implements CommandRunner {
             boolean finished = process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS);
             if (!finished) {
                 destroyAndAwaitTermination(process);
-                stdoutFuture.cancel(true);
-                stderrFuture.cancel(true);
                 closeQuietly(process.getInputStream());
                 closeQuietly(process.getErrorStream());
+                stdoutFuture.cancel(true);
+                stderrFuture.cancel(true);
                 throw new CommandTimeoutException("Command timed out after " + timeoutMillis + "ms: " + command.getFirst());
             }
             String stdout = awaitStream(stdoutFuture, "stdout");
@@ -112,12 +117,6 @@ public final class ProcessCommandRunner implements CommandRunner {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("Interrupted running command: " + command.getFirst(), ex);
         } finally {
-            if (stdoutFuture != null && !stdoutFuture.isDone()) {
-                stdoutFuture.cancel(true);
-            }
-            if (stderrFuture != null && !stderrFuture.isDone()) {
-                stderrFuture.cancel(true);
-            }
             if (process != null) {
                 if (process.isAlive() || hasAliveDescendant(process)) {
                     destroyAndAwaitTermination(process);
@@ -125,6 +124,12 @@ public final class ProcessCommandRunner implements CommandRunner {
                 closeQuietly(process.getOutputStream());
                 closeQuietly(process.getInputStream());
                 closeQuietly(process.getErrorStream());
+            }
+            if (stdoutFuture != null && !stdoutFuture.isDone()) {
+                stdoutFuture.cancel(true);
+            }
+            if (stderrFuture != null && !stderrFuture.isDone()) {
+                stderrFuture.cancel(true);
             }
         }
     }
@@ -134,24 +139,72 @@ public final class ProcessCommandRunner implements CommandRunner {
     }
 
     private static void destroyAndAwaitTermination(Process process) {
-        List<ProcessHandle> descendants = process.descendants().toList();
-        for (int i = descendants.size() - 1; i >= 0; i--) {
-            descendants.get(i).destroyForcibly();
-        }
-        process.destroyForcibly();
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
+        Set<ProcessHandle> tracked = new LinkedHashSet<>();
         boolean interrupted = Thread.interrupted();
         try {
-            process.waitFor(2, TimeUnit.SECONDS);
-            process.descendants().forEach(ProcessHandle::destroyForcibly);
-            long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(1);
-            for (ProcessHandle handle : descendants) {
-                long remainingMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
-                if (handle.isAlive() && remainingMs > 0L) {
-                    handle.onExit().orTimeout(remainingMs, TimeUnit.MILLISECONDS).exceptionally(ignored -> handle).join();
+            while (true) {
+                List<ProcessHandle> current = process.descendants().toList();
+                tracked.addAll(current);
+                for (int i = current.size() - 1; i >= 0; i--) {
+                    ProcessHandle handle = current.get(i);
+                    if (handle.isAlive()) {
+                        handle.destroyForcibly();
+                    }
+                }
+                for (ProcessHandle handle : tracked) {
+                    if (handle.isAlive()) {
+                        handle.destroyForcibly();
+                    }
+                }
+                if (process.isAlive()) {
+                    process.destroyForcibly();
+                }
+                long remainingNanos = deadlineNanos - System.nanoTime();
+                if (process.isAlive() && remainingNanos > 0L) {
+                    try {
+                        process.waitFor(Math.min(remainingNanos, TimeUnit.MILLISECONDS.toNanos(100)), TimeUnit.NANOSECONDS);
+                    } catch (InterruptedException ex) {
+                        interrupted = true;
+                    }
+                }
+                boolean anyTrackedAlive = false;
+                for (ProcessHandle handle : tracked) {
+                    if (handle.isAlive()) {
+                        long remMs = TimeUnit.NANOSECONDS.toMillis(deadlineNanos - System.nanoTime());
+                        if (remMs > 0L) {
+                            handle.onExit().orTimeout(Math.min(remMs, 100L), TimeUnit.MILLISECONDS)
+                                .exceptionally(ignored -> handle)
+                                .join();
+                        }
+                        if (handle.isAlive()) {
+                            anyTrackedAlive = true;
+                        }
+                    }
+                }
+                if (!process.isAlive() && !anyTrackedAlive && !hasAliveDescendant(process)) {
+                    break;
+                }
+                if (System.nanoTime() >= deadlineNanos) {
+                    process.descendants().forEach(ProcessHandle::destroyForcibly);
+                    tracked.forEach(h -> {
+                        if (h.isAlive()) {
+                            h.destroyForcibly();
+                        }
+                    });
+                    if (process.isAlive()) {
+                        process.destroyForcibly();
+                    }
+                    break;
+                }
+                try {
+                    if (new CountDownLatch(1).await(20L, TimeUnit.MILLISECONDS)) {
+                        throw new IllegalStateException("Unexpected latch release during process cleanup");
+                    }
+                } catch (InterruptedException ex) {
+                    interrupted = true;
                 }
             }
-        } catch (InterruptedException ex) {
-            interrupted = true;
         } finally {
             if (interrupted) {
                 Thread.currentThread().interrupt();

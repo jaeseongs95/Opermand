@@ -17,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -145,7 +146,7 @@ class DaemonIpcServerBoundaryTest {
 
     @Test
     @DisplayName("DaemonIpcServer replaces stale regular d.sock file and falls back to loopback when d.sock is a directory")
-    void handlesStaleRegularSocketAndDirectoryFallbackUnderShortPath() throws Exception {
+    void handlesStaleRegularSocketAndDirectoryFallbackUnderShortPath(@TempDir Path dir) throws Exception {
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-unix-");
         exec.setVirtualThreads(true);
 
@@ -170,20 +171,50 @@ class DaemonIpcServerBoundaryTest {
             deleteRecursivelyQuietly(staleDir);
         }
 
-        // Case 2: Hostile directory occupying d.sock is never deleted and forces fallback to loopback.
+        // Case 2: Hostile directory occupying d.sock is never deleted and fails closed (no loopback fallback when path fits AF_UNIX).
         Path blockedDir = createShortTempDir("bk");
         try {
             Path hostileSockDir = Files.createDirectory(blockedDir.resolve("d.sock"));
-            try (DaemonIpcServer server = new DaemonIpcServer(blockedDir, json, fs, exec, req -> Map.of("ok", true, "fallback", true))) {
-                assertThat(server.transport()).isEqualTo("loopback");
-                assertThat(server.port()).isPositive();
+            boolean fitsUnix = hostileSockDir.toString().getBytes(StandardCharsets.UTF_8).length <= DaemonIpcServer.MAX_AF_UNIX_PATH_UTF8_BYTES;
+            if (fitsUnix) {
+                assertThatThrownBy(() -> new DaemonIpcServer(blockedDir, json, fs, exec, req -> Map.of("ok", true)))
+                    .isInstanceOf(SecurityException.class);
                 assertThat(Files.isDirectory(hostileSockDir)).isTrue();
-                JsonNode reply = new DaemonIpcClient(blockedDir, json, fs).send("ping", Map.of()).orElseThrow();
-                assertThat(reply.path("ok").asBoolean()).isTrue();
-                assertThat(reply.path("fallback").asBoolean()).isTrue();
+            } else {
+                try (DaemonIpcServer server = new DaemonIpcServer(blockedDir, json, fs, exec, req -> Map.of("ok", true, "fallback", true))) {
+                    assertThat(server.transport()).isEqualTo("loopback");
+                    assertThat(Files.isDirectory(hostileSockDir)).isTrue();
+                }
             }
         } finally {
             deleteRecursivelyQuietly(blockedDir);
+        }
+
+        // Case 3: INVALID_REQUEST reply sanitizes Bearer secrets from IllegalArgumentException messages.
+        Path sanitizeDir = dir.resolve("sanitize-err");
+        try (DaemonIpcServer _ = new DaemonIpcServer(
+            sanitizeDir, json, fs, exec,
+            req -> { throw new IllegalArgumentException("bad input Authorization: Bearer SECRET_IPC_LEAK_99"); }
+        )) {
+            JsonNode reply = new DaemonIpcClient(sanitizeDir, json, fs).send("ping", Map.of()).orElseThrow();
+            assertThat(reply.path("ok").asBoolean()).isFalse();
+            assertThat(reply.path("error").asString()).isEqualTo("INVALID_REQUEST");
+            assertThat(reply.path("message").asString())
+                .doesNotContain("SECRET_IPC_LEAK_99");
+        }
+
+        // Case 4: closeAll refuses symlink/junction without deleting victim file.
+        Path victimDir = Files.createDirectories(dir.resolve("closeall-victim-dir"));
+        Path victimFile = Files.writeString(victimDir.resolve("keep.txt"), "keep", StandardCharsets.UTF_8);
+        Path linkEp = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(
+            dir.resolve("closeall-link-ep"), victimDir
+        );
+        try {
+            assertThatThrownBy(() -> DaemonIpcServer.closeAll(() -> { }, linkEp, null))
+                .isInstanceOf(IOException.class);
+            assertThat(Files.exists(victimFile)).isTrue();
+        } finally {
+            Files.deleteIfExists(linkEp);
         }
     }
 
@@ -225,7 +256,7 @@ class DaemonIpcServerBoundaryTest {
             assertThat(DaemonIpcServer.awaitAcceptBackoff(interruptLatch, 1_000L)).isFalse();
             assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            boolean _ = Thread.interrupted();
         }
 
         java.nio.channels.Channel failing = new java.nio.channels.Channel() {
@@ -326,7 +357,7 @@ class DaemonIpcServerBoundaryTest {
             assertThat(DaemonIpcServer.awaitAcceptBackoff(new CountDownLatch(1), 50L)).isFalse();
             assertThat(Thread.interrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            boolean _ = Thread.interrupted();
         }
     }
 
@@ -364,7 +395,7 @@ class DaemonIpcServerBoundaryTest {
             return;
         }
         try (var walk = Files.walk(root)) {
-            walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> {
+            walk.sorted(Comparator.reverseOrder()).forEach(p -> {
                 try {
                     Files.deleteIfExists(p);
                 } catch (IOException ex) {

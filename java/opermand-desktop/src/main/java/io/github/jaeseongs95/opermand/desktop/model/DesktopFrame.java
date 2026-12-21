@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.desktop.model;
 import java.util.Arrays;
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
+
 /**
  * Immutable snapshot of an observed desktop framebuffer encoded as PNG.
  */
@@ -46,7 +48,7 @@ public record DesktopFrame(int width, int height, long geometryRevision, byte[] 
     }
 
     @Override
-    public String toString() {
+    public @NonNull String toString() {
         return "DesktopFrame[width=" + width
             + ", height=" + height
             + ", geometryRevision=" + geometryRevision

@@ -511,21 +511,7 @@ class ClientMainTest {
         // 1. Server watch mode transitions pending -> failed (exitCode=2) and records into inbox
         java.util.concurrent.atomic.AtomicInteger polls = new java.util.concurrent.atomic.AtomicInteger();
         io.github.jaeseongs95.opermand.client.watch.OperationObserver observer =
-            new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
-                @Override
-                public ObservedOperation observeById(URI origin, String auth, String id, long waitMs) {
-                    assertThat(auth).isEqualTo("Bearer secret-device-token-never-in-argv");
-                    if (polls.getAndIncrement() == 0) {
-                        return new ObservedOperation(opId, opKey, "prod", "pending", null, null, null, true);
-                    }
-                    return new ObservedOperation(opId, opKey, "prod", "failed", true, "NON_ZERO_EXIT", 2, false);
-                }
-
-                @Override
-                public ObservedOperation observeByKey(URI origin, String auth, String key, long waitMs) {
-                    return observeById(origin, auth, opId, waitMs);
-                }
-            };
+            createPendingThenFailedObserver(opId, opKey, polls);
 
         ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
         ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
@@ -601,8 +587,8 @@ class ClientMainTest {
             );
             assertThat(post1.exitCode).isZero();
             assertThat(spawnedCommands).hasSize(1);
-            assertThat(spawnedCommands.get(0)).contains("watch", opId, "--host", "antigravity", "--session", "agy-1", "--origin", "https://approve.example.test");
-            assertThat(String.join(" ", spawnedCommands.get(0))).doesNotContain("secret-device-token-never-in-argv", "--token");
+            assertThat(spawnedCommands.getFirst()).contains("watch", opId, "--host", "antigravity", "--session", "agy-1", "--origin", "https://approve.example.test");
+            assertThat(String.join(" ", spawnedCommands.getFirst())).doesNotContain("secret-device-token-never-in-argv", "--token");
 
             // Second PostToolUse for same pending op does NOT spawn duplicate watcher while kernel alive lock is held
             InvocationResult post2 = invokeWithRunner(env,
@@ -703,7 +689,7 @@ class ClientMainTest {
             assertThat(r1.exitCode).isZero();
             assertThat(r1.out.trim()).isEqualTo("{}");
             assertThat(spawned).hasSize(1);
-            assertThat(spawned.get(0)).contains("watch", "--host", "antigravity", "--session", convId, "--operation-key", opKeyObj, "--target", "default");
+            assertThat(spawned.getFirst()).contains("watch", "--host", "antigravity", "--session", convId, "--operation-key", opKeyObj, "--target", "default");
 
             // Duplicate call with same operationKey does not respawn while kernel alive lock is held
             InvocationResult r1Dup = invokeWithRunner(env,
@@ -935,7 +921,7 @@ class ClientMainTest {
                 {
                   "name": "missing-tok",
                   "origin": "https://missing.example.test",
-                  "tokenEnv": "UNSET_ROUTE_TOKEN",
+                  "tokenEnv": "OPERMAND_UNSET_ROUTE_TOKEN",
                   "servers": ["missing_mcp"]
                 }
               ]
@@ -1105,7 +1091,7 @@ class ClientMainTest {
         StandardEnvironment env = testEnv(Map.of(
             "OPERMAND_CLIENT_JAR", fakeJar.toString(),
             "BRIDGE_ORIGIN", "http://127.0.0.1:8080",
-            "MY_CUSTOM_AUTH_TOKEN", "env-tok-val"
+            "OPERMAND_CUSTOM_DEVICE_TOKEN", "env-tok-val"
         ));
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--token-file", goodTok.toString()).out).contains("\"tokenConfigured\":true");
@@ -1130,9 +1116,9 @@ class ClientMainTest {
             "No token received on stdin"
         );
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-env", "MY_CUSTOM_AUTH_TOKEN").out).contains("\"tokenConfigured\":true");
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "OPERMAND_CUSTOM_DEVICE_TOKEN").out).contains("\"tokenConfigured\":true");
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-env", "UNSET_ROUTE_TOKEN").out).contains("\"tokenConfigured\":false");
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "OPERMAND_UNSET_ROUTE_TOKEN").out).contains("\"tokenConfigured\":false");
         assertCliError(
             invoke(env, InputStream.nullInputStream(), new StubTransport(),
                 "doctor", "--inbox", inboxFile.toString(), "--token-env", "bad-var-name"),
@@ -1579,7 +1565,7 @@ class ClientMainTest {
                 assertThat(intStopJson.path("ok").asBoolean()).isFalse();
                 assertThat(intStopJson.path("timedOut").asBoolean()).isTrue();
             } finally {
-                Thread.interrupted();
+                boolean _ = Thread.interrupted();
             }
         }
 
@@ -1884,6 +1870,28 @@ class ClientMainTest {
     }
 
     private record InvocationResult(int exitCode, String out, String err) {
+    }
+
+    private static io.github.jaeseongs95.opermand.client.watch.OperationObserver createPendingThenFailedObserver(
+        String opId,
+        String opKey,
+        java.util.concurrent.atomic.AtomicInteger polls
+    ) {
+        return new io.github.jaeseongs95.opermand.client.watch.OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI origin, String auth, String id, long waitMs) {
+                assertThat(auth).isEqualTo("Bearer secret-device-token-never-in-argv");
+                if (polls.getAndIncrement() == 0) {
+                    return new ObservedOperation(opId, opKey, "prod", "pending", null, null, null, true);
+                }
+                return new ObservedOperation(opId, opKey, "prod", "failed", true, "NON_ZERO_EXIT", 2, false);
+            }
+
+            @Override
+            public ObservedOperation observeByKey(URI origin, String auth, String key, long waitMs) {
+                return observeById(origin, auth, opId, waitMs);
+            }
+        };
     }
 
     private static final class StubTransport implements UploadTransport {

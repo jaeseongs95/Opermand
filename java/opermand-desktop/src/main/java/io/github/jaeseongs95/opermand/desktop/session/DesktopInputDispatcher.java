@@ -100,8 +100,7 @@ final class DesktopInputDispatcher {
                 classifier.classify(DesktopErrorCode.DESKTOP_INPUT_CONFLICT, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );
         }
-        if (session.lastFrameId == null
-            || !frameId.equals(session.lastFrameId)
+        if (!frameId.equals(session.lastFrameId)
             || geometryRevision != session.lastGeometryRevision) {
             throw new DesktopFailureException(
                 classifier.classify(DesktopErrorCode.DESKTOP_STALE_FRAME, false, ExecutionAttempt.NOT_ATTEMPTED, "")

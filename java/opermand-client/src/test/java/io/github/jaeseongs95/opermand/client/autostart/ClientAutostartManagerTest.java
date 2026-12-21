@@ -36,12 +36,12 @@ class ClientAutostartManagerTest {
         ClientAutostartManager.Registration reg = manager.register(ClientPlatform.WINDOWS, shortConfig);
         assertThat(reg.platform()).isEqualTo(ClientPlatform.WINDOWS);
         assertThat(runner.commands).hasSize(1);
-        assertThat(runner.commands.get(0).get(0)).endsWith("\\System32\\reg.exe");
-        assertThat(runner.commands.get(0)).contains("add", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
+        assertThat(runner.commands.getFirst().getFirst()).endsWith("\\System32\\reg.exe");
+        assertThat(runner.commands.getFirst()).contains("add", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
 
         manager.unregister(ClientPlatform.WINDOWS, shortConfig);
         assertThat(runner.commands).hasSize(2);
-        assertThat(runner.commands.get(1).get(0)).endsWith("\\System32\\reg.exe");
+        assertThat(runner.commands.get(1).getFirst()).endsWith("\\System32\\reg.exe");
         assertThat(runner.commands.get(1)).contains("delete", ClientAutostartManager.WINDOWS_RUN_KEY, "/v", "opermand-watch");
 
         AutostartConfig overLimit = new AutostartConfig(
@@ -79,12 +79,12 @@ class ClientAutostartManagerTest {
         assertThat(content).contains("WantedBy=default.target", "NoNewPrivileges=yes", "Type=simple");
         assertThat(runner.commands).hasSize(2);
         assertThat(runner.commands.get(0)).containsExactly("systemctl", "--user", "daemon-reload");
-        assertThat(runner.commands.get(1)).containsExactly("systemctl", "--user", "enable", "--now", "opermand-watch.service");
+        assertThat(runner.commands.get(1)).containsExactly("systemctl", "--user", "enable", "--now", "--", "opermand-watch.service");
 
         manager.unregister(ClientPlatform.LINUX, config);
         assertThat(Files.exists(unitPath)).isFalse();
         assertThat(runner.commands).hasSize(4);
-        assertThat(runner.commands.get(2)).containsExactly("systemctl", "--user", "disable", "--now", "opermand-watch.service");
+        assertThat(runner.commands.get(2)).containsExactly("systemctl", "--user", "disable", "--now", "--", "opermand-watch.service");
         assertThat(runner.commands.get(3)).containsExactly("systemctl", "--user", "daemon-reload");
     }
 
@@ -143,8 +143,8 @@ class ClientAutostartManagerTest {
         Files.createDirectories(unitDir);
         Files.writeString(unitDir.resolve("nonempty"), "x", StandardCharsets.UTF_8);
         assertThatThrownBy(() -> manager.unregister(ClientPlatform.LINUX, deleteFailConfig))
-            .isInstanceOf(UncheckedIOException.class)
-            .hasMessageContaining("Failed deleting systemd --user unit");
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Expected regular file");
     }
 
     @Test
@@ -189,8 +189,9 @@ class ClientAutostartManagerTest {
         String specialUnit = manager.renderSystemdUserUnit(specialCfg);
         assertThat(specialUnit).contains("WorkingDirectory=" + specialWorkDir.toString().replace("%", "%%") + "\n");
         assertThat(specialUnit).doesNotContain("WorkingDirectory=\"");
-        // Empty arguments are preserved as explicit "" tokens in both Windows Run and systemd ExecStart
-        assertThat(specialUnit).contains("ExecStart=\"" + exe.toString().replace("\\", "\\\\") + "\" \"\" --flag \"\"\n");
+        // Empty arguments are preserved as explicit "" tokens in both Windows Run and systemd ExecStart;
+        // leading '-' tokens are quoted in systemd ExecStart so directive/prefix parsing cannot misread them.
+        assertThat(specialUnit).contains("ExecStart=\"" + exe.toString().replace("\\", "\\\\") + "\" \"\" \"--flag\" \"\"\n");
         assertThat(manager.buildWindowsRunCommand(specialCfg)).contains("\"" + exe + "\" \"\" --flag \"\"");
 
         // AutostartConfig rejects UNC, mixed-slash UNC, extended device paths, ADS, and reserved device names
@@ -338,6 +339,63 @@ class ClientAutostartManagerTest {
             .hasMessageContaining("control characters");
         assertThat(ClientAutostartManager.formatSystemdWorkingDirectory(absoluteSyntheticPath("/opt/app 100% dir")))
             .isEqualTo("/opt/app 100%% dir");
+    }
+
+    @Test
+    @DisplayName("Enforces autostart hardening: leading-dash entry names, Unicode format/line-sep chars, ADS/non-ASCII SystemRoot, systemd quoting, and symlinked unit dir refusal")
+    void autostartHardeningBoundaries(@TempDir Path tempDir) throws Exception {
+        Path abs = tempDir.toAbsolutePath();
+        for (String badEntry : List.of("-foo", "bad\u2028name", "bad\u2029name", "bad\u200Bname")) {
+            assertThatThrownBy(() -> new AutostartConfig(badEntry, abs, List.of(), abs, abs))
+                .as("AutostartConfig entry %s", badEntry)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        for (String badArg : List.of("a\u2028b", "a\u2029b", "a\u200Bb")) {
+            assertThatThrownBy(() -> new AutostartConfig("good", abs, List.of(badArg), abs, abs))
+                .as("AutostartConfig arg %s", badArg)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        RecordingRunner runner = new RecordingRunner();
+        assertThatThrownBy(() -> new ClientAutostartManager(runner, "\uAC00:\\Windows").resolveWindowsRegExe())
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new ClientAutostartManager(runner, "C:\\Windows:ads").resolveWindowsRegExe())
+            .isInstanceOf(IllegalArgumentException.class);
+
+        for (String badWd : List.of(
+            "/opt/a\u2028b", "/opt/a\u2029b", "/opt/a\u200Bb", "/opt/a\"b",
+            "+/opt/a", "@/opt/a", ":/opt/a", "!/opt/a"
+        )) {
+            assertThatThrownBy(() -> ClientAutostartManager.formatSystemdWorkingDirectory(absoluteSyntheticPath(badWd)))
+                .as("formatSystemdWorkingDirectory(%s)", badWd)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        ClientAutostartManager manager = new ClientAutostartManager(runner);
+        Path exe = tempDir.resolve("bin/node").toAbsolutePath();
+        AutostartConfig quotedArgsCfg = new AutostartConfig(
+            "opermand-watch", exe, List.of("+evil", "@spoof", ":colon", "!bang", "-dash"), abs, abs
+        );
+        String rendered = manager.renderSystemdUserUnit(quotedArgsCfg);
+        assertThat(rendered).contains("\"+evil\" \"@spoof\" \":colon\" \"!bang\" \"-dash\"");
+
+        // Symlinked/junctioned ~/.config/systemd/user must fail closed before invoking systemctl or deleting victim unit
+        Path fakeHome = Files.createDirectories(tempDir.resolve("sym-home"));
+        Path victimDir = Files.createDirectories(tempDir.resolve("victim-units"));
+        Path victimUnit = Files.writeString(victimDir.resolve("opermand-watch.service"), "keep", StandardCharsets.UTF_8);
+        Path systemdParent = Files.createDirectories(fakeHome.resolve(".config").resolve("systemd"));
+        Path linkUnitDir = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(
+            systemdParent.resolve("user"), victimDir
+        );
+        try {
+            AutostartConfig symCfg = new AutostartConfig("opermand-watch", exe, List.of(), fakeHome, abs);
+            assertThatThrownBy(() -> manager.unregister(ClientPlatform.LINUX, symCfg))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThat(Files.exists(victimUnit)).isTrue();
+            assertThat(runner.commands).isEmpty();
+        } finally {
+            Files.deleteIfExists(linkUnitDir);
+        }
     }
 
     private static Path absoluteSyntheticPath(String rawPath) {

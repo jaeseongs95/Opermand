@@ -108,8 +108,9 @@ class DaemonStateStoreBoundaryTest {
     @DisplayName("DaemonStateStore coalesces missing targets, preserves fields on partial updates, and scopes active-watch checks by host")
     void watchCoalescingPartialUpdateAndPostCloseBoundaries(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("coalesce-state");
-        DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, json, fixedClock, fs).orElseThrow();
-        try {
+        DaemonStateStore closedStore;
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(stateDir, json, fixedClock, fs).orElseThrow()) {
+            closedStore = store;
             DaemonStateStore.WatchEntry initial = store.registerWatch("prod", "codex", SESSION_A, OP_ID_A, null, null);
             assertThat(initial.target()).isNull();
 
@@ -145,12 +146,10 @@ class DaemonStateStoreBoundaryTest {
                 .hasMessageContaining("Unsupported wakeState");
             store.updateWatchProgress(initial.watchId(), OP_ID_A, null, "srv-enriched", 5L, WatchState.TERMINAL_RECORDED);
             assertThat(store.hasActiveWatchesForSession("codex", SESSION_A)).isFalse();
-        } finally {
-            store.close();
         }
 
         // Post-close updateWatchProgress returns null cleanly.
-        assertThat(store.updateWatchProgress("any-id", OP_ID_A, null, "srv", 1L, "ACTIVE")).isNull();
+        assertThat(closedStore.updateWatchProgress("any-id", OP_ID_A, null, "srv", 1L, "ACTIVE")).isNull();
     }
 
     @Test
@@ -192,7 +191,7 @@ class DaemonStateStoreBoundaryTest {
             writeWalFrame(ch, watchRecord);
             ByteBuffer oversizedHeader = ByteBuffer.allocate(8).putInt(262_145).putInt(0).flip();
             while (oversizedHeader.hasRemaining()) {
-                ch.write(oversizedHeader);
+                assertThat(ch.write(oversizedHeader)).isPositive();
             }
             ch.force(true);
         }
@@ -319,11 +318,12 @@ class DaemonStateStoreBoundaryTest {
 
         // 3. walChannel.close() failure during close() propagates IOException AND still releases daemon.lock
         Path closeFailDir = dir.resolve("wal-close-fail");
-        DaemonStateStore store = DaemonStateStore.tryOpen(closeFailDir, json, fixedClock, fs).orElseThrow();
-        store.wrapWalChannelForTest(ch -> new FaultInjectingFileChannel(ch, false, false, true));
-        assertThatThrownBy(store::close)
-            .isInstanceOf(IOException.class)
-            .hasMessageContaining("simulated-close-error");
+        try (DaemonStateStore store = DaemonStateStore.tryOpen(closeFailDir, json, fixedClock, fs).orElseThrow()) {
+            store.wrapWalChannelForTest(ch -> new FaultInjectingFileChannel(ch, false, false, true));
+            assertThatThrownBy(store::close)
+                .isInstanceOf(IOException.class)
+                .hasMessageContaining("simulated-close-error");
+        }
 
         // Lock must have been released despite WAL close error -> reopening in same JVM succeeds immediately
         try (DaemonStateStore reopened = DaemonStateStore.tryOpen(closeFailDir, json, fixedClock, fs).orElseThrow()) {
@@ -340,7 +340,7 @@ class DaemonStateStoreBoundaryTest {
             .put(body)
             .flip();
         while (buf.hasRemaining()) {
-            ch.write(buf);
+            assertThat(ch.write(buf)).isPositive();
         }
     }
 

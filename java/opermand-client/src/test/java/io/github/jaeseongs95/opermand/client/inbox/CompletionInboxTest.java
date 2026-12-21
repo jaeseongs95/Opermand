@@ -126,8 +126,12 @@ class CompletionInboxTest {
         assertThatThrownBy(() -> inbox.ack("codex", " ", "r-dup", "c-2"))
             .isInstanceOf(IllegalArgumentException.class);
 
-        // Corrupt JSONL raises IllegalStateException
+        // Corrupt JSONL raises IllegalStateException (including JSON literal null rows)
         java.nio.file.Files.writeString(inboxFile, "{broken-json\n");
+        assertThatThrownBy(() -> inbox.listPending("codex", "s-1"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("Corrupted");
+        java.nio.file.Files.writeString(inboxFile, "null\n");
         assertThatThrownBy(() -> inbox.listPending("codex", "s-1"))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("Corrupted");
@@ -180,7 +184,7 @@ class CompletionInboxTest {
             java.nio.file.LinkOption.NOFOLLOW_LINKS
         );
         assertThat(aclView.getAcl()).hasSize(1);
-        assertThat(aclView.getAcl().get(0).principal()).isEqualTo(aclView.getOwner());
+        assertThat(aclView.getAcl().getFirst().principal()).isEqualTo(aclView.getOwner());
     }
 
     @Test
@@ -203,7 +207,7 @@ class CompletionInboxTest {
 
     @Test
     @DisplayName("Covers wildcard listPending filters, null/blank ACK validation, immediate/interrupted waitForPending, and reserved path prefixes")
-    void coversFiltersAckValidationAndWaitBoundaries(@TempDir Path tempDir) throws Exception {
+    void coversFiltersAckValidationAndWaitBoundaries(@TempDir Path tempDir) {
         Path inboxFile = tempDir.resolve("filters-inbox.jsonl");
         CompletionInbox inbox = new CompletionInbox(inboxFile, new JsonMapper(), FIXED_CLOCK);
         CompletionNotice n1 = new CompletionNotice(
@@ -232,7 +236,7 @@ class CompletionInboxTest {
             assertThat(inbox.waitForPending("codex", "sess-missing", 500L)).isEmpty();
             assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            boolean _ = Thread.interrupted();
         }
 
         // Null/blank ACK argument validation
@@ -265,24 +269,7 @@ class CompletionInboxTest {
     @DisplayName("Enforces bounded retention and file size across 1,100+ writes, prunes expired ACKs, and rejects oversized files")
     void boundsGrowthPrunesExpiredAcksAndRejectsOversizedReads(@TempDir Path tempDir) throws Exception {
         Path inboxFile = tempDir.resolve("bounded-inbox.jsonl");
-        CompletionInbox inbox = new CompletionInbox(inboxFile, new JsonMapper(), FIXED_CLOCK);
-
-        // 1. High-volume sequential record + ack load converges below MAX_ENTRIES and MAX_INBOX_BYTES
-        for (int i = 0; i < 1_100; i++) {
-            String id = "r-" + i;
-            String claim = "c-" + i;
-            inbox.record(new CompletionNotice(
-                id, claim, "codex", "sess-load", "req-" + i, "key-" + i, "prod",
-                "COMPLETED", 0, true, "2026-12-02T02:59:00Z", null
-            ));
-            if (i % 2 == 0) {
-                inbox.ack("codex", "sess-load", id, claim);
-            }
-        }
-        assertThat(java.nio.file.Files.size(inboxFile)).isLessThanOrEqualTo(CompletionInbox.MAX_INBOX_BYTES);
-        List<CompletionNotice> remainingPending = inbox.listPending("codex", "sess-load");
-        assertThat(remainingPending.size()).isLessThanOrEqualTo(CompletionInbox.MAX_ENTRIES);
-        assertThat(remainingPending).isNotEmpty();
+        exerciseHighVolumeLoadConvergence(inboxFile);
 
         // 2. Expired ACKed notices older than 7 days are pruned during compaction
         Path pruneFile = tempDir.resolve("prune-inbox.jsonl");
@@ -306,6 +293,26 @@ class CompletionInboxTest {
         assertThatThrownBy(() -> oversizedInbox.listPending(null, null))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("exceeds maximum allowed size");
+    }
+
+    private static void exerciseHighVolumeLoadConvergence(Path inboxFile) throws Exception {
+        CompletionInbox inbox = new CompletionInbox(inboxFile, new JsonMapper(), FIXED_CLOCK);
+        // 1. High-volume sequential record + ack load converges below MAX_ENTRIES and MAX_INBOX_BYTES
+        for (int i = 0; i < 1_100; i++) {
+            String id = "r-" + i;
+            String claim = "c-" + i;
+            inbox.record(new CompletionNotice(
+                id, claim, "codex", "sess-load", "req-" + i, "key-" + i, "prod",
+                "COMPLETED", 0, true, "2026-12-02T02:59:00Z", null
+            ));
+            if (i % 2 == 0) {
+                inbox.ack("codex", "sess-load", id, claim);
+            }
+        }
+        assertThat(java.nio.file.Files.size(inboxFile)).isLessThanOrEqualTo(CompletionInbox.MAX_INBOX_BYTES);
+        List<CompletionNotice> remainingPending = inbox.listPending("codex", "sess-load");
+        assertThat(remainingPending.size()).isLessThanOrEqualTo(CompletionInbox.MAX_ENTRIES);
+        assertThat(remainingPending).isNotEmpty();
     }
 
     @Test
@@ -443,9 +450,7 @@ class CompletionInboxTest {
             "r", "c", "codex", "s", "q", null, null, "OK", 0, true, "2026-12-02T03:00:00Z", null
         )) + "\n";
         StringBuilder sb = new StringBuilder(singleLine.length() * (CompletionInbox.MAX_READ_LINES + 1));
-        for (int i = 0; i < CompletionInbox.MAX_READ_LINES + 1; i++) {
-            sb.append(singleLine);
-        }
+        sb.repeat(singleLine, CompletionInbox.MAX_READ_LINES + 1);
         assertThat(sb.length()).isLessThan(CompletionInbox.MAX_READ_BYTES);
         java.nio.file.Files.writeString(manyLinesFile, sb.toString());
 

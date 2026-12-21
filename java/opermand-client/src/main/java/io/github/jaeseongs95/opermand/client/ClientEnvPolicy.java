@@ -31,8 +31,8 @@ public final class ClientEnvPolicy {
 
     /**
      * Minimal OS and non-secret runtime environment allowlist preserved by default for child processes.
-     * Everything outside this allowlist (and outside {@link #ALLOWED_BASE_ENV_PREFIXES}) is stripped
-     * unless explicitly requested via {@code preserveEnvKeys} and not forbidden.
+     * Everything outside this exact allowlist is stripped unless explicitly requested via
+     * {@code preserveEnvKeys} and permitted by the strict allowlist.
      */
     private static final Set<String> ALLOWED_BASE_ENV_KEYS = Set.of(
         "PATH",
@@ -63,6 +63,21 @@ public final class ClientEnvPolicy {
         "WAYLAND_DISPLAY",
         "DBUS_SESSION_BUS_ADDRESS",
         "LANG",
+        "LC_ALL",
+        "LC_CTYPE",
+        "LC_MESSAGES",
+        "LC_COLLATE",
+        "LC_MONETARY",
+        "LC_NUMERIC",
+        "LC_TIME",
+        "LC_PAPER",
+        "LC_NAME",
+        "LC_ADDRESS",
+        "LC_TELEPHONE",
+        "LC_MEASUREMENT",
+        "LC_IDENTIFICATION",
+        "XDG_RUNTIME_DIR",
+        "XDG_STATE_HOME",
         "TZ",
         "TERM",
         "OPERMAND_STATE_DIR",
@@ -74,8 +89,6 @@ public final class ClientEnvPolicy {
         "BRIDGE_ORIGIN",
         "CF_ACCESS_CLIENT_ID"
     );
-
-    private static final List<String> ALLOWED_BASE_ENV_PREFIXES = List.of("LC_", "XDG_");
 
     /**
      * Non-token environment variables that may be explicitly requested via {@code preserveEnvKeys}
@@ -94,25 +107,31 @@ public final class ClientEnvPolicy {
         "OPERMAND_TOKEN",
         "BRIDGE_TOKEN",
         "OPERMAND_DEVICE_TOKEN",
-        "BRIDGE_DEVICE_TOKEN"
+        "BRIDGE_DEVICE_TOKEN",
+        "OPERMAND_ROUTE_TOKEN",
+        "BRIDGE_ROUTE_TOKEN"
     );
 
     /**
-     * Explicit naming suffixes required for custom (non-{@code OPERMAND_}/{@code BRIDGE_}) route
-     * bearer token environment variable names (must have at least 3 underscore-delimited segments).
+     * Narrow dedicated route/device token environment variable namespaces permitted under
+     * {@code OPERMAND_} or {@code BRIDGE_} only (rejecting arbitrary third-party {@code *_AUTH_TOKEN},
+     * {@code *_ROUTE_TOKEN}, {@code *_DEVICE_TOKEN}, and generic {@code OPERMAND_*_TOKEN} names).
      */
-    private static final List<String> ALLOWED_CUSTOM_TOKEN_SUFFIXES = List.of(
-        "_DEVICE_TOKEN",
-        "_ROUTE_TOKEN",
-        "_AUTH_TOKEN"
+    private static final List<Pattern> ALLOWED_SCOPED_TOKEN_ENV_PATTERNS = List.of(
+        Pattern.compile("^(?:OPERMAND|BRIDGE)_[A-Z0-9]+(?:_[A-Z0-9]+)*_(?:DEVICE|ROUTE)_TOKEN$"),
+        Pattern.compile("^(?:OPERMAND|BRIDGE)_ROUTE_[A-Z0-9]+(?:_[A-Z0-9]+)*_TOKEN$")
     );
 
     /**
      * Segment-level defense-in-depth denylist rejecting privileged, internal, credential, database,
-     * cloud, runtime-injection, and proxy words inside non-exact {@code *_TOKEN} names.
+     * cloud, runtime-injection, and proxy words inside scoped {@code OPERMAND_}/{@code BRIDGE_}
+     * route or device token names.
      */
     private static final Set<String> FORBIDDEN_TOKEN_SEGMENTS = Set.of(
-        "ADMIN", "OPERATOR", "VIEWER", "MCP", "CSRF", "OAUTH", "OIDC", "UI", "VAULT",
+        "ADMIN", "OPERATOR", "VIEWER", "OWNER", "SUPERUSER", "SUDO", "SERVICE", "AGENT",
+        "DEPLOY", "TUNNEL", "SERVER", "DAEMON", "EXEC", "BYPASS", "CONTROL", "RELAY",
+        "HOST", "AUTHZ", "IDENTITY", "BILLING", "TENANT", "WORKSPACE", "ORG",
+        "MCP", "CSRF", "OAUTH", "OIDC", "UI", "VAULT",
         "SECRET", "SIGNING", "TLS", "SSL", "WAKE", "CONFIG", "DATA", "BACKUP", "MASTER",
         "DB", "DATABASE", "JDBC", "MYSQL", "POSTGRES", "PG", "REDIS", "MONGO", "MONGODB",
         "KEYSTORE", "PRIVATE", "COOKIE", "JWT", "API", "CLIENT", "SESSION", "ROOT",
@@ -481,29 +500,22 @@ public final class ClientEnvPolicy {
         return DEFAULT;
     }
 
-    /** Returns {@code true} when {@code name} is a valid uppercase environment variable name without control characters. */
+    /** Returns {@code true} when {@code name} is a valid uppercase ASCII environment variable name without padding or control characters. */
     public boolean isSafeEnvName(String name) {
-        if (name == null || hasControlChars(name)) {
+        if (name == null || hasControlOrNonAsciiOrWhitespace(name)) {
             return false;
         }
-        return SAFE_ENV_NAME.matcher(name.trim()).matches();
+        return SAFE_ENV_NAME.matcher(name).matches();
     }
 
     /**
-     * Returns {@code true} when {@code key} is null/blank, contains control characters, matches an
-     * explicitly forbidden variable, or falls outside the strict allowlist of base OS/runtime keys,
+     * Returns {@code true} when {@code key} is null/empty, contains whitespace/non-ASCII/control characters,
+     * matches an explicitly forbidden variable, or falls outside the strict allowlist of base OS/runtime keys,
      * explicitly permitted non-token daemon config keys, and validated route token env names.
      */
     public boolean isForbiddenPreservedEnvKey(String key) {
-        if (key == null || hasControlChars(key)) {
-            return true;
-        }
-        String trimmed = key.trim();
-        if (trimmed.isEmpty()) {
-            return true;
-        }
-        String upper = trimmed.toUpperCase(Locale.ROOT);
-        if (isExplicitlyForbiddenEnvKey(upper)) {
+        String upper = normalizeExactEnvKeyUpper(key);
+        if (upper == null || isExplicitlyForbiddenEnvKey(upper)) {
             return true;
         }
         if (isAllowedBaseEnvKey(upper)) {
@@ -520,7 +532,7 @@ public final class ClientEnvPolicy {
         if (!isSafeEnvName(key)) {
             return false;
         }
-        return isAllowedTokenEnvKeyUpper(key.trim().toUpperCase(Locale.ROOT));
+        return isAllowedTokenEnvKeyUpper(key);
     }
 
     /**
@@ -533,19 +545,18 @@ public final class ClientEnvPolicy {
     /**
      * Removes all environment variables outside the base OS/runtime allowlist unless explicitly
      * requested in {@code preserveEnvKeys} and permitted by the strict allowlist. Keys containing
-     * control characters or leading/trailing whitespace padding are always removed.
+     * control characters, non-ASCII characters, or leading/trailing whitespace padding are always removed.
      */
     public void scrubEnvironment(Map<String, String> env, Set<String> preserveEnvKeys) {
         Set<String> preservedUpper = new HashSet<>();
         for (String rawKey : preserveEnvKeys) {
-            if (rawKey == null || hasControlChars(rawKey)) {
+            if (rawKey == null || hasControlOrNonAsciiOrWhitespace(rawKey)) {
                 continue;
             }
-            String trimmed = rawKey.trim();
-            if (!PRESERVED_ENV_NAME.matcher(trimmed).matches()) {
+            if (!PRESERVED_ENV_NAME.matcher(rawKey).matches()) {
                 continue;
             }
-            String upper = trimmed.toUpperCase(Locale.ROOT);
+            String upper = rawKey.toUpperCase(Locale.ROOT);
             if (isAllowedPreservedExtraEnvKey(upper)) {
                 preservedUpper.add(upper);
             }
@@ -584,14 +595,10 @@ public final class ClientEnvPolicy {
     }
 
     private static String normalizeExactEnvKeyUpper(String key) {
-        if (key == null || hasControlChars(key)) {
+        if (key == null || key.isEmpty() || hasControlOrNonAsciiOrWhitespace(key)) {
             return null;
         }
-        String trimmed = key.trim();
-        if (trimmed.isEmpty() || !trimmed.equals(key)) {
-            return null;
-        }
-        return trimmed.toUpperCase(Locale.ROOT);
+        return key.toUpperCase(Locale.ROOT);
     }
 
     private boolean isAllowedPreservedExtraEnvKey(String upperKey) {
@@ -617,27 +624,23 @@ public final class ClientEnvPolicy {
         if (ALLOWED_EXACT_TOKEN_ENV_KEYS.contains(upperKey)) {
             return true;
         }
-        if (!upperKey.endsWith("_TOKEN")) {
+        boolean matchesScopedNamespace = false;
+        for (Pattern pattern : ALLOWED_SCOPED_TOKEN_ENV_PATTERNS) {
+            if (pattern.matcher(upperKey).matches()) {
+                matchesScopedNamespace = true;
+                break;
+            }
+        }
+        if (!matchesScopedNamespace) {
             return false;
         }
         String[] segments = upperKey.split("_", -1);
-        if (segments.length < 3) {
-            return false;
-        }
         for (String segment : segments) {
             if (segment.isEmpty() || FORBIDDEN_TOKEN_SEGMENTS.contains(segment)) {
                 return false;
             }
         }
-        if (upperKey.startsWith("OPERMAND_") || upperKey.startsWith("BRIDGE_")) {
-            return true;
-        }
-        for (String suffix : ALLOWED_CUSTOM_TOKEN_SUFFIXES) {
-            if (upperKey.endsWith(suffix)) {
-                return true;
-            }
-        }
-        return false;
+        return true;
     }
 
     private boolean isExplicitlyForbiddenEnvKey(String upperKey) {
@@ -653,15 +656,7 @@ public final class ClientEnvPolicy {
     }
 
     private boolean isAllowedBaseEnvKey(String upperKey) {
-        if (ALLOWED_BASE_ENV_KEYS.contains(upperKey)) {
-            return true;
-        }
-        for (String prefix : ALLOWED_BASE_ENV_PREFIXES) {
-            if (upperKey.startsWith(prefix)) {
-                return true;
-            }
-        }
-        return false;
+        return ALLOWED_BASE_ENV_KEYS.contains(upperKey);
     }
 
     private boolean isForbiddenTokenOnlyEnvKey(String upperKey) {
@@ -676,7 +671,13 @@ public final class ClientEnvPolicy {
         return false;
     }
 
-    private static boolean hasControlChars(String text) {
-        return text.codePoints().anyMatch(Character::isISOControl);
+    private static boolean hasControlOrNonAsciiOrWhitespace(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            char ch = text.charAt(i);
+            if (ch < 0x21 || ch > 0x7E) {
+                return true;
+            }
+        }
+        return false;
     }
 }

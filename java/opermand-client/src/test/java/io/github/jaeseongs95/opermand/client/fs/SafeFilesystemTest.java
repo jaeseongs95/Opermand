@@ -105,7 +105,13 @@ class SafeFilesystemTest {
             .hasMessageContaining("traversal");
 
         Path dotWithDoubleDot = Path.of(".", "prefix..suffix", "file.txt");
-        assertThatThrownBy(() -> fs.validateSafePath(dotWithDoubleDot))
+        assertThat(fs.validateSafePath(dotWithDoubleDot)).isEqualTo(dotWithDoubleDot.toAbsolutePath().normalize());
+
+        Path fooDoubleDot = Path.of(".", "foo..bar");
+        assertThat(fs.validateSafePath(fooDoubleDot)).isEqualTo(fooDoubleDot.toAbsolutePath().normalize());
+
+        Path dotParentTraversal = Path.of(".", "..", "secret");
+        assertThatThrownBy(() -> fs.validateSafePath(dotParentTraversal))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("traversal");
 
@@ -160,7 +166,10 @@ class SafeFilesystemTest {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = {"run.cmd", "RUN.BAT", "script.ps1", "hook.Vbs", "cli.js", "job.wsf", "ui.hta", "legacy.com", "screen.SCR"})
+    @ValueSource(strings = {
+        "run.cmd", "RUN.BAT", "script.ps1", "hook.Vbs", "cli.js", "job.wsf", "ui.hta", "legacy.com", "screen.SCR",
+        "a.pif", "b.cpl", "c.vbe", "d.jse", "e.wsh", "f.sct", "g.msi", "h.msp", "i.msc", "j.lnk"
+    })
     @DisplayName("validateExecutableFile and rejectForbiddenScriptExtension reject script wrapper extensions")
     void rejectsForbiddenScriptExtensions(String fileName, @TempDir Path tempDir) throws IOException {
         Path script = Files.writeString(tempDir.resolve(fileName), "echo hi", StandardCharsets.UTF_8);
@@ -170,6 +179,36 @@ class SafeFilesystemTest {
         assertThatThrownBy(() -> fs.validateExecutableFile(script))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("Script wrapper");
+    }
+
+    @Test
+    @DisplayName("Enforces trailing-dot/space script extension guards, raw extended device prefix checks, ASCII drive letters, strict UTF-8, and mklink metacharacter validation")
+    void pathSyntaxStrictUtf8AndJunctionPathValidation() {
+        for (String trailing : List.of("C:\\tmp\\evil.cmd.", "C:\\tmp\\evil.bat ", "C:\\tmp\\evil.ps1. ")) {
+            assertThatThrownBy(() -> fs.rejectForbiddenScriptExtension(TestClientFsLinks.syntheticPath(trailing)))
+                .as("rejectForbiddenScriptExtension(%s)", trailing)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Script wrapper");
+        }
+        assertThatThrownBy(() -> fs.validatePathSyntax("\\\\?\\C:\\foo"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> fs.validatePathSyntax("\\\\.\\pipe\\foo"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> fs.validatePathSyntax("\uAC00:\\Windows\\System32\\cmd.exe"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> SafeFilesystem.decodeStrictUtf8(new byte[]{(byte) 0xFF, (byte) 0xFE}, "test"))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        for (String unsafeJunction : List.of(
+            "C:\\tmp\\a&b", "C:\\tmp\\a|b", "C:\\tmp\\a^b", "C:\\tmp\\a%PATH%",
+            "C:\\tmp\\a!b", "C:\\tmp\\a;b", "C:\\tmp\\a,b", "C:\\tmp\\a=b",
+            "C:\\tmp\\a<b", "C:\\tmp\\a>b", "C:\\tmp\\a\"b", "C:\\tmp\\a\nb",
+            "C:\\tmp\\a\u007Fb", "C:\\tmp\\a\u200Bb", "C:\\tmp\\a\u2028b", "-flag"
+        )) {
+            assertThatThrownBy(() -> TestClientFsLinks.validateJunctionPath(TestClientFsLinks.syntheticPath(unsafeJunction), "link"))
+                .as("validateJunctionPath(%s)", unsafeJunction)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 
     @Test
@@ -290,7 +329,7 @@ class SafeFilesystemTest {
                 .hasMessageContaining("Interrupted during atomic move retry");
             assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            boolean _ = Thread.interrupted();
         }
 
         // writeAtomicFsync cleans up its temporary file and preserves existing target content on write failure
@@ -304,7 +343,7 @@ class SafeFilesystemTest {
                 .hasMessageContaining("Failed atomic fsync write")
                 .hasCauseInstanceOf(java.nio.channels.ClosedByInterruptException.class);
         } finally {
-            Thread.interrupted();
+            boolean _ = Thread.interrupted();
         }
         assertThat(Files.readString(protectedTarget, StandardCharsets.UTF_8)).isEqualTo("{\"state\":\"original\"}");
         try (var entries = Files.list(atomicDir)) {

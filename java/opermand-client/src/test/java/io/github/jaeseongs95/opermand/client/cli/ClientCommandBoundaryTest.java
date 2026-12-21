@@ -133,7 +133,7 @@ class ClientCommandBoundaryTest {
             {
               "cloudflared": "%s",
               "routes": [
-                {"name": "prod", "origin": "https://prod.example.test", "tokenEnv": "OPERMAND_PROD_TOKEN"}
+                {"name": "prod", "origin": "https://prod.example.test", "tokenEnv": "OPERMAND_PROD_DEVICE_TOKEN"}
               ]
             }
             """.formatted(escapeJson(fakeCf)), StandardCharsets.UTF_8);
@@ -141,7 +141,7 @@ class ClientCommandBoundaryTest {
         ByteArrayOutputStream out1 = new ByteArrayOutputStream();
         ByteArrayOutputStream err1 = new ByteArrayOutputStream();
         ClientCommand fgCmd1 = new ClientCommand(
-            envOf(Map.of("OPERMAND_PROD_TOKEN", "tok-1")),
+            envOf(Map.of("OPERMAND_PROD_DEVICE_TOKEN", "tok-1")),
             JSON,
             FIXED_CLOCK,
             new PrintStream(out1, true, StandardCharsets.UTF_8),
@@ -243,8 +243,8 @@ class ClientCommandBoundaryTest {
                 {
                   "cloudflared": "%s",
                   "routes": [
-                    {"name": "default-cf", "origin": "%s", "tokenEnv": "OPERMAND_PROD_TOKEN"},
-                    {"name": "override-cf", "origin": "%s", "tokenEnv": "OPERMAND_PROD_TOKEN", "cloudflared": "%s"}
+                    {"name": "default-cf", "origin": "%s", "tokenEnv": "OPERMAND_PROD_DEVICE_TOKEN"},
+                    {"name": "override-cf", "origin": "%s", "tokenEnv": "OPERMAND_PROD_DEVICE_TOKEN", "cloudflared": "%s"}
                   ]
                 }
                 """.formatted(escapeJson(fakeCfDefault), origin, origin, escapeJson(fakeCfOverride)), StandardCharsets.UTF_8);
@@ -255,7 +255,7 @@ class ClientCommandBoundaryTest {
             ByteArrayOutputStream out1 = new ByteArrayOutputStream();
             ByteArrayOutputStream err1 = new ByteArrayOutputStream();
             ClientCommand cmd1 = new ClientCommand(
-                envOf(Map.of("OPERMAND_PROD_TOKEN", "tok-1")),
+                envOf(Map.of("OPERMAND_PROD_DEVICE_TOKEN", "tok-1")),
                 JSON,
                 FIXED_CLOCK,
                 new PrintStream(out1, true, StandardCharsets.UTF_8),
@@ -275,7 +275,7 @@ class ClientCommandBoundaryTest {
                     "routeName", "override-cf", "host", "codex", "sessionId", "s-obs", "requestId", reqOverrideId
                 )).orElseThrow().path("ok").asBoolean()).isTrue();
 
-                JsonNode pending1 = awaitPendingCount(ipc1, "codex", "s-obs", 2);
+                JsonNode pending1 = awaitPendingCount(ipc1, "s-obs", 2);
                 assertThat(pending1.path("pending")).hasSize(2);
             } finally {
                 ipc1.send("shutdown", Map.of());
@@ -299,7 +299,7 @@ class ClientCommandBoundaryTest {
                 }
             };
             ClientCommand cmd2 = new ClientCommand(
-                envOf(Map.of("OPERMAND_PROD_TOKEN", "tok-2")),
+                envOf(Map.of("OPERMAND_PROD_DEVICE_TOKEN", "tok-2")),
                 JSON,
                 FIXED_CLOCK,
                 new PrintStream(out2, true, StandardCharsets.UTF_8),
@@ -321,7 +321,7 @@ class ClientCommandBoundaryTest {
                     "routeName", "default-cf", "host", "codex", "sessionId", "s-custom", "requestId", reqCustomId
                 )).orElseThrow().path("ok").asBoolean()).isTrue();
 
-                JsonNode pending2 = awaitPendingCount(ipc2, "codex", "s-custom", 1);
+                JsonNode pending2 = awaitPendingCount(ipc2, "s-custom", 1);
                 assertThat(pending2.path("pending")).hasSize(1);
                 assertThat(pending2.path("pending").get(0).path("requestId").asString()).isEqualTo(reqCustomId);
             } finally {
@@ -333,9 +333,9 @@ class ClientCommandBoundaryTest {
         }
     }
 
-    private static JsonNode awaitPendingCount(DaemonIpcClient ipc, String host, String sessionId, int expectedCount) throws InterruptedException {
+    private static JsonNode awaitPendingCount(DaemonIpcClient ipc, String sessionId, int expectedCount) throws InterruptedException {
         for (int i = 0; i < 200; i++) {
-            Optional<JsonNode> reply = ipc.send("list_pending", Map.of("host", host, "sessionId", sessionId, "afterSeq", 0L));
+            Optional<JsonNode> reply = ipc.send("list_pending", Map.of("host", "codex", "sessionId", sessionId, "afterSeq", 0L));
             if (reply.isPresent() && reply.orElseThrow().path("pending").size() >= expectedCount) {
                 return reply.orElseThrow();
             }
@@ -418,7 +418,7 @@ class ClientCommandBoundaryTest {
         Path fakeJar = Files.writeString(dir.resolve("client.jar"), "jar", StandardCharsets.UTF_8);
         Path fakeCf = Files.writeString(dir.resolve("cloudflared"), "bin", StandardCharsets.UTF_8);
         Path validCfg = Files.writeString(dir.resolve("valid-watch.json"),
-            "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"OPERMAND_PROD_TOKEN\"}]}",
+            "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"OPERMAND_PROD_DEVICE_TOKEN\"}]}",
             StandardCharsets.UTF_8);
         List<List<String>> spawned = new ArrayList<>();
         CommandRunner recordingRunner = new CommandRunner() {
@@ -714,7 +714,7 @@ class ClientCommandBoundaryTest {
         };
         StandardEnvironment watchEnv = envOf(Map.of(
             "OPERMAND_DEVICE_TOKEN", "global-dev-tok",
-            "MY_ENV_ROUTE_TOKEN", "route-env-secret"
+            "OPERMAND_ENV_ROUTE_TOKEN", "route-env-secret"
         ));
         CliResult timedOut = runWith(watchEnv, InputStream.nullInputStream(), timeoutObserver, noopRunner(),
             "watch", "a".repeat(48), "--host", "codex", "--session", "s-to",
@@ -743,7 +743,7 @@ class ClientCommandBoundaryTest {
             {
               "routes": [
                 {"name": "global-fb", "origin": "https://fb.example.test"},
-                {"name": "env-only", "origin": "https://env.example.test", "tokenEnv": "MY_ENV_ROUTE_TOKEN"}
+                {"name": "env-only", "origin": "https://env.example.test", "tokenEnv": "OPERMAND_ENV_ROUTE_TOKEN"}
               ]
             }
             """, StandardCharsets.UTF_8);
@@ -854,7 +854,7 @@ class ClientCommandBoundaryTest {
 
         // Route with explicit tokenEnv merges it into preserved daemon env keys
         Path withTokenEnvCfg = Files.writeString(dir.resolve("with-token-env.json"),
-            "{\"routes\":[{\"name\":\"custom\",\"origin\":\"https://custom.example.test\",\"tokenEnv\":\"CUSTOM_ROUTE_TOKEN\"}]}",
+            "{\"routes\":[{\"name\":\"custom\",\"origin\":\"https://custom.example.test\",\"tokenEnv\":\"OPERMAND_CUSTOM_ROUTE_TOKEN\"}]}",
             StandardCharsets.UTF_8);
         StandardEnvironment customStartEnv = envOf(Map.of(
             "OPERMAND_WATCH_CONFIG", withTokenEnvCfg.toString(),
@@ -865,7 +865,7 @@ class ClientCommandBoundaryTest {
             "--state-dir", dir.resolve("state-custom").toString(), "--host", "codex");
         assertThat(customStart.exitCode()).isZero();
         assertThat(spawnedEnvKeys).hasSize(2);
-        assertThat(spawnedEnvKeys.get(1)).contains("CUSTOM_ROUTE_TOKEN", "OPERMAND_DEVICE_TOKEN");
+        assertThat(spawnedEnvKeys.get(1)).contains("OPERMAND_CUSTOM_ROUTE_TOKEN", "OPERMAND_DEVICE_TOKEN");
 
         // 5. --terminal accepts false strictly, rejects invalid boolean text, and unknown --flag=secret omits secret from error
         CliResult falseTerm = runWith(envOf(Map.of()), InputStream.nullInputStream(), noopObserver(), noopRunner(),
@@ -1021,7 +1021,7 @@ class ClientCommandBoundaryTest {
             .doesNotContain("SECRET_BAD_URI_PASS");
 
         // 3. --token-file + --token-env LD_PRELOAD never injects LD_PRELOAD into child watcher preservedEnv,
-        //    and --token-env " MY_CUSTOM_AUTH_TOKEN " is trimmed so it survives ProcessCommandRunner scrubbing
+        //    padded --token-env is rejected strictly, and exact scoped --token-env is preserved into child watcher env
         List<java.util.Set<String>> capturedEnvSets = new ArrayList<>();
         CommandRunner envCapturingRunner = new CommandRunner() {
             @Override public CommandResult run(List<String> command) { return new CommandResult(0, "", ""); }
@@ -1056,29 +1056,46 @@ class ClientCommandBoundaryTest {
             "--host", "codex",
             "--inbox", dir.resolve("file-wins.jsonl").toString(),
             "--token-file", validTokFile.toString(),
-            "--token-env", "MY_UNUSED_ROUTE_TOKEN"
+            "--token-env", "OPERMAND_UNUSED_ROUTE_TOKEN"
         );
         assertThat(tokenFileWins.exitCode()).isZero();
         assertThat(capturedEnvSets).hasSize(1);
-        assertThat(capturedEnvSets.getFirst()).doesNotContain("MY_UNUSED_ROUTE_TOKEN", "LD_PRELOAD");
+        assertThat(capturedEnvSets.getFirst()).doesNotContain("OPERMAND_UNUSED_ROUTE_TOKEN", "LD_PRELOAD");
 
-        // Whitespace-padded --token-env is trimmed before preserving into child watcher env
+        // Whitespace-padded --token-env is rejected; exact scoped --token-env is preserved into child watcher env
         CliResult paddedTokenEnv = runWith(
             envOf(Map.of(
                 "OPERMAND_CLIENT_JAR", fakeJar.toString(),
                 "BRIDGE_ORIGIN", "https://portal.example.test",
-                "MY_CUSTOM_AUTH_TOKEN", "custom-tok-ok"
+                "OPERMAND_CUSTOM_DEVICE_TOKEN", "custom-tok-ok"
             )),
             streamOf(pendingHook),
             noopObserver(),
             envCapturingRunner,
             "--host", "codex",
             "--inbox", dir.resolve("padded-env.jsonl").toString(),
-            "--token-env", " MY_CUSTOM_AUTH_TOKEN "
+            "--token-env", " OPERMAND_CUSTOM_DEVICE_TOKEN "
         );
         assertThat(paddedTokenEnv.exitCode()).isZero();
+        assertThat(paddedTokenEnv.err()).contains("WATCH_LAUNCH_FAILED").contains("Invalid --token-env variable name");
+        assertThat(capturedEnvSets).hasSize(1);
+
+        CliResult exactTokenEnv = runWith(
+            envOf(Map.of(
+                "OPERMAND_CLIENT_JAR", fakeJar.toString(),
+                "BRIDGE_ORIGIN", "https://portal.example.test",
+                "OPERMAND_CUSTOM_DEVICE_TOKEN", "custom-tok-ok"
+            )),
+            streamOf(pendingHook),
+            noopObserver(),
+            envCapturingRunner,
+            "--host", "codex",
+            "--inbox", dir.resolve("exact-env.jsonl").toString(),
+            "--token-env", "OPERMAND_CUSTOM_DEVICE_TOKEN"
+        );
+        assertThat(exactTokenEnv.exitCode()).isZero();
         assertThat(capturedEnvSets).hasSize(2);
-        assertThat(capturedEnvSets.get(1)).contains("MY_CUSTOM_AUTH_TOKEN").doesNotContain(" MY_CUSTOM_AUTH_TOKEN ");
+        assertThat(capturedEnvSets.get(1)).contains("OPERMAND_CUSTOM_DEVICE_TOKEN");
 
         // Direct buildPreservedDaemonEnvKeys validation: trims valid custom keys, ignores null/blank/unsafe/forbidden keys
         List<String> forbiddenTokenEnvs = List.of(
@@ -1115,11 +1132,13 @@ class ClientCommandBoundaryTest {
         mixedExtra.add("KEY\nINJECT");
         mixedExtra.add("KEY\0NUL");
         mixedExtra.addAll(forbiddenTokenEnvs);
-        mixedExtra.add(" CUSTOM_ROUTE_TOKEN ");
+        mixedExtra.add(" OPERMAND_EXTRA_ROUTE_TOKEN ");
+        mixedExtra.add("OPERMAND_CUSTOM_ROUTE_TOKEN");
         java.util.Set<String> built = ClientCommand.buildPreservedDaemonEnvKeys(mixedExtra);
         assertThat(built)
-            .contains("CUSTOM_ROUTE_TOKEN", "OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET")
+            .contains("OPERMAND_CUSTOM_ROUTE_TOKEN", "OPERMAND_DEVICE_TOKEN", "BRIDGE_DEVICE_TOKEN", "CF_ACCESS_CLIENT_SECRET")
             .doesNotContain(
+                " OPERMAND_EXTRA_ROUTE_TOKEN ", "OPERMAND_EXTRA_ROUTE_TOKEN",
                 "LD_PRELOAD", "JAVA_TOOL_OPTIONS", "BRIDGE_ADMIN_TOKEN", "BRIDGE_UI_TICKET_KEY",
                 "BRIDGE_OIDC_CLIENT_SECRET", "ANTIGRAVITY_CSRF_TOKEN", "CLASSPATH", "OPENSSL_CONF",
                 "SHELLOPTS", "GLIBC_TUNABLES", "GCONV_PATH", "PS4", "NODE_PATH", "DOTNET_STARTUP_HOOKS",
@@ -1194,6 +1213,59 @@ class ClientCommandBoundaryTest {
             .contains("\"error\":\"IO_ERROR\"")
             .contains("Authentication or HTTP header validation failed")
             .doesNotContain("SECRET_UIO_LEAK");
+
+        // 5. --receipt with --origin and token stays in server watch mode (never forced synthetic local)
+        String srvOpId = "a".repeat(48);
+        AtomicInteger srvPolls = new AtomicInteger();
+        OperationObserver serverModeObs = new OperationObserver() {
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long w) {
+                srvPolls.incrementAndGet();
+                return new ObservedOperation(id, null, "srv", "COMPLETED", false, null, 0, false);
+            }
+            @Override
+            public ObservedOperation observeByKey(URI o, String a, String k, long w) {
+                throw new AssertionError();
+            }
+        };
+        CliResult serverReceiptWatch = runWith(
+            envOf(Map.of("OPERMAND_DEVICE_TOKEN", "dev-tok")),
+            InputStream.nullInputStream(),
+            serverModeObs,
+            noopRunner(),
+            "watch", srvOpId,
+            "--origin", "https://portal.example.test",
+            "--receipt", "rcpt-srv-1",
+            "--host", "claude-code",
+            "--session", "s-rcpt",
+            "--inbox", dir.resolve("srv-rcpt.jsonl").toString()
+        );
+        assertThat(serverReceiptWatch.exitCode()).isZero();
+        assertThat(srvPolls.get()).isEqualTo(1);
+        assertThat(serverReceiptWatch.out()).contains("\"mode\":\"server\"", "\"reachedTerminal\":true");
+
+        // 6. invalid UTF-8 and oversized stdin are rejected fail-closed
+        CliResult badUtf8Hook = runWith(
+            envOf(Map.of()),
+            new ByteArrayInputStream(new byte[]{(byte) 0xFF, (byte) 0xFE}),
+            noopObserver(),
+            noopRunner(),
+            "--inbox", inboxFile.toString(),
+            "--host", "codex"
+        );
+        assertThat(badUtf8Hook.exitCode()).isEqualTo(1);
+
+        byte[] oversizedStdin = new byte[1_048_576 + 16];
+        java.util.Arrays.fill(oversizedStdin, (byte) ' ');
+        CliResult hugeStdinHook = runWith(
+            envOf(Map.of()),
+            new ByteArrayInputStream(oversizedStdin),
+            noopObserver(),
+            noopRunner(),
+            "--inbox", inboxFile.toString(),
+            "--host", "codex"
+        );
+        assertThat(hugeStdinHook.exitCode()).isEqualTo(1);
     }
 
     private static JsonNode awaitDaemonStatus(DaemonIpcClient ipc) throws InterruptedException {

@@ -189,7 +189,7 @@ class RemoteManagedXvncEndpointResolverTest {
 
         RemoteManagedXvncEndpointResolver disabledResolver = new RemoteManagedXvncEndpointResolver(
             labeledExecutor,
-            id -> new TargetLookup.Disabled(id),
+            TargetLookup.Disabled::new,
             classifier,
             settings
         );
@@ -538,7 +538,7 @@ class RemoteManagedXvncEndpointResolverTest {
 
         // Release still executes remote teardown when target is disabled
         RemoteManagedXvncEndpointResolver disabledRelease = new RemoteManagedXvncEndpointResolver(
-            recordingExecutor, id -> new TargetLookup.Disabled(id), classifier, settings
+            recordingExecutor, TargetLookup.Disabled::new, classifier, settings
         );
         disabledRelease.releaseEndpoint(currentTarget.target(), currentTarget.revision(), ep);
         assertThat(cmds).hasSize(2);
@@ -577,7 +577,7 @@ class RemoteManagedXvncEndpointResolverTest {
 
         // 2-arg releaseEndpoint on Disabled target falls back to zero TargetRevision when targetRevision is null
         RemoteManagedXvncEndpointResolver disabledResolver = new RemoteManagedXvncEndpointResolver(
-            recordingExecutor, id -> new TargetLookup.Disabled(id), classifier, settings
+            recordingExecutor, TargetLookup.Disabled::new, classifier, settings
         );
         disabledResolver.releaseEndpoint(currentTarget.target(), fullEndpoint);
         assertThat(executions).hasSize(2);

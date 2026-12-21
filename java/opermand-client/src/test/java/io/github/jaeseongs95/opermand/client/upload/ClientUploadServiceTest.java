@@ -236,21 +236,13 @@ class ClientUploadServiceTest {
         exchange.close();
     }
 
-    private static final class FixedStatusTransport implements UploadTransport {
-
-        private final ArtifactUuid beginUuid;
-        private final ArtifactUuid completeUuid;
-        private final String statusState;
-        private final long statusReceived;
-        private final Digest statusDigest;
-
-        private FixedStatusTransport(ArtifactUuid beginUuid, ArtifactUuid completeUuid, String statusState, long statusReceived, Digest statusDigest) {
-            this.beginUuid = beginUuid;
-            this.completeUuid = completeUuid;
-            this.statusState = statusState;
-            this.statusReceived = statusReceived;
-            this.statusDigest = statusDigest;
-        }
+    private record FixedStatusTransport(
+        ArtifactUuid beginUuid,
+        ArtifactUuid completeUuid,
+        String statusState,
+        long statusReceived,
+        Digest statusDigest
+    ) implements UploadTransport {
 
         @Override
         public ArtifactUuid begin(URI adminOrigin, String authorizationHeader, RequestKey operationKey, FileName fileName, long size, Digest sha256) {
@@ -395,7 +387,7 @@ class ClientUploadServiceTest {
                 .hasMessageContaining("interrupted");
             assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            boolean _ = Thread.interrupted();
         }
 
         HttpUploadTransport status199 = new HttpUploadTransport(new StubHttpClient((req) -> stubResponse(req, 199, "{}")), mapper);

@@ -31,35 +31,36 @@ class PathLockTableTest {
             .isInstanceOf(NullPointerException.class);
 
         int threads = 8;
-        ExecutorService pool = Executors.newFixedThreadPool(threads);
-        try {
-            List<ReentrantLock> retained = new ArrayList<>();
-            for (int round = 0; round < 40; round++) {
-                Path key = tempDir.resolve("contended-" + round + ".lock");
-                CyclicBarrier startGate = new CyclicBarrier(threads);
-                Set<ReentrantLock> observed = ConcurrentHashMap.newKeySet();
-                List<Callable<ReentrantLock>> tasks = new ArrayList<>(threads);
-                for (int t = 0; t < threads; t++) {
-                    tasks.add(() -> {
-                        startGate.await(5, TimeUnit.SECONDS);
-                        ReentrantLock lock = table.get(key);
-                        observed.add(lock);
-                        return lock;
-                    });
+        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
+            try {
+                List<ReentrantLock> retained = new ArrayList<>();
+                for (int round = 0; round < 40; round++) {
+                    Path key = tempDir.resolve("contended-" + round + ".lock");
+                    CyclicBarrier startGate = new CyclicBarrier(threads);
+                    Set<ReentrantLock> observed = ConcurrentHashMap.newKeySet();
+                    List<Callable<ReentrantLock>> tasks = new ArrayList<>(threads);
+                    for (int t = 0; t < threads; t++) {
+                        tasks.add(() -> {
+                            startGate.await(5, TimeUnit.SECONDS);
+                            ReentrantLock lock = table.get(key);
+                            observed.add(lock);
+                            return lock;
+                        });
+                    }
+                    List<Future<ReentrantLock>> futures = pool.invokeAll(tasks);
+                    ReentrantLock canonical = futures.getFirst().get(5, TimeUnit.SECONDS);
+                    for (Future<ReentrantLock> f : futures) {
+                        assertThat(f.get(5, TimeUnit.SECONDS)).isSameAs(canonical);
+                    }
+                    assertThat(observed).hasSize(1);
+                    retained.add(canonical);
                 }
-                List<Future<ReentrantLock>> futures = pool.invokeAll(tasks);
-                ReentrantLock canonical = futures.getFirst().get(5, TimeUnit.SECONDS);
-                for (Future<ReentrantLock> f : futures) {
-                    assertThat(f.get(5, TimeUnit.SECONDS)).isSameAs(canonical);
-                }
-                assertThat(observed).hasSize(1);
-                retained.add(canonical);
+                assertThat(table.approximateSize()).isEqualTo(40);
+                assertThat(retained).hasSize(40);
+            } finally {
+                pool.shutdown();
+                assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
             }
-            assertThat(table.approximateSize()).isEqualTo(40);
-            assertThat(retained).hasSize(40);
-        } finally {
-            pool.shutdown();
-            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
     }
 

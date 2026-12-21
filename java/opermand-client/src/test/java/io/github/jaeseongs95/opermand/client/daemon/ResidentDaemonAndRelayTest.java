@@ -1038,17 +1038,7 @@ class ResidentDaemonAndRelayTest {
             return Map.of("ok", true);
         })) {
             java.util.Objects.requireNonNull(customSrv);
-            DaemonIpcClient customClient = new DaemonIpcClient(customIpcDir, JSON, fs);
-            CommandRunner corruptingRunner = new CommandRunner() {
-                @Override
-                public CommandResult run(List<String> command) {
-                    // Corrupt daemon.endpoint mid-wake so release_wake throws JacksonException (added as suppressed!)
-                    fs.writeAtomicFsync(customIpcDir.resolve("daemon.endpoint"), "{corrupt-json");
-                    throw new LinkageError("Primary wake error");
-                }
-                @Override public long spawnDetached(List<String> command, Path workDir) { return 0L; }
-            };
-            AntigravitySidecarRelay customRelay = new AntigravitySidecarRelay(customClient, new CompletionWaker(env, JSON, corruptingRunner), null);
+            AntigravitySidecarRelay customRelay = createCorruptingRelay(customIpcDir, env, fs);
             assertThat(customRelay.pollOnce()).isTrue();
             assertThat(reportedReason.get()).isEqualTo("INVALID_WAKE_UUID");
 
@@ -1196,7 +1186,7 @@ class ResidentDaemonAndRelayTest {
         WatchRouteConfig routeConfig = new WatchRouteConfig(List.of(
             new WatchRouteConfig.Route("global-fallback", "https://legacy.example.test", null, null, null, List.of("legacy_mcp"), List.of()),
             new WatchRouteConfig.Route("global-fallback-2", "https://legacy2.example.test", null, null, null, List.of("legacy2_mcp"), List.of()),
-            new WatchRouteConfig.Route("second", "https://second.example.test", null, "SECOND_ROUTE_TOKEN", null, List.of("second_mcp"), List.of())
+            new WatchRouteConfig.Route("second", "https://second.example.test", null, "OPERMAND_SECOND_ROUTE_TOKEN", null, List.of("second_mcp"), List.of())
         ), null);
 
         String idDone = "1".repeat(48);
@@ -1219,11 +1209,6 @@ class ResidentDaemonAndRelayTest {
             @Override
             public ObservedOperation observeByKey(URI adminOrigin, String authorizationHeader, String operationKey, long waitMs) {
                 return new ObservedOperation("4".repeat(48), operationKey, "srv-2", "COMPLETED", false, null, null, false);
-            }
-
-            @Override
-            public BatchWatchResult watchBatch(URI adminOrigin, String authorizationHeader, List<BatchWatchTarget> targets, long waitMs) {
-                return new BatchWatchResult(false, List.of(), false);
             }
         };
 
@@ -1262,12 +1247,12 @@ class ResidentDaemonAndRelayTest {
             @Override public Instant instant() { return clockRef.get(); }
         };
 
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
-        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            stateDir, routeConfig, legacyObserver,
-            new CompletionWaker(env, JSON, wakeRunner),
-            null, env, mutableClock, new SafeFilesystem(), pool::execute, JSON
-        ).orElseThrow()) {
+        try (java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool()) {
+            try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+                stateDir, routeConfig, legacyObserver,
+                new CompletionWaker(env, JSON, wakeRunner),
+                null, env, mutableClock, new SafeFilesystem(), pool::execute, JSON
+            ).orElseThrow()) {
             DaemonIpcClient ipc = new DaemonIpcClient(stateDir, JSON, new SafeFilesystem());
 
             // Dynamic override rejection over IPC (static-trust boundary)
@@ -1328,9 +1313,10 @@ class ResidentDaemonAndRelayTest {
             assertThat(emptyClaim.path("hasNotice").asBoolean()).isFalse();
             assertThat(ipc.send("report_wake", Map.of("receipt", "missing-rcpt", "wakeState", "REQUESTED")).orElseThrow().path("ok").asBoolean()).isTrue();
             assertThat(ipc.send("release_wake", Map.of("receipt", "missing-rcpt", "retryAfterMs", 500)).orElseThrow().path("ok").asBoolean()).isTrue();
-        } finally {
-            pool.shutdown();
-            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            } finally {
+                pool.shutdown();
+                assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
         }
     }
 
@@ -1395,7 +1381,7 @@ class ResidentDaemonAndRelayTest {
                 {
                   "name": "prod",
                   "origin": "https://prod.opermand.test",
-                  "tokenEnv": "OPERMAND_PROD_TOKEN",
+                  "tokenEnv": "OPERMAND_PROD_DEVICE_TOKEN",
                   "servers": ["ssh-test-mcp"],
                   "tools": []
                 }
@@ -1403,7 +1389,7 @@ class ResidentDaemonAndRelayTest {
             }
             """, StandardCharsets.UTF_8);
         WatchRouteConfig routeConfig = WatchRouteConfig.load(watchCfg, JSON);
-        StandardEnvironment env = envOf(Map.of("OPERMAND_PROD_TOKEN", "prod-secret"));
+        StandardEnvironment env = envOf(Map.of("OPERMAND_PROD_DEVICE_TOKEN", "prod-secret"));
         SafeFilesystem fs = new SafeFilesystem();
         Clock clock = Clock.systemUTC();
         CommandRunner noopRunner = new CommandRunner() {
@@ -1646,11 +1632,11 @@ class ResidentDaemonAndRelayTest {
         };
 
         WatchRouteConfig multiCfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("bad-route", "https://bad.opermand.test", null, "OPERMAND_TEST_TOKEN", null, List.of("bad-mcp"), List.of()),
-            new WatchRouteConfig.Route("good-route", "https://good.opermand.test", null, "OPERMAND_TEST_TOKEN", null, List.of("good-mcp"), List.of())
+            new WatchRouteConfig.Route("bad-route", "https://bad.opermand.test", null, "OPERMAND_DEVICE_TOKEN", null, List.of("bad-mcp"), List.of()),
+            new WatchRouteConfig.Route("good-route", "https://good.opermand.test", null, "OPERMAND_DEVICE_TOKEN", null, List.of("good-mcp"), List.of())
         ), null);
         StandardEnvironment env = envOf(Map.of(
-            "OPERMAND_TEST_TOKEN", "route-tok",
+            "OPERMAND_DEVICE_TOKEN", "route-tok",
             "OPERMAND_WAKE_EXECUTABLE", fakeCodex.toString()
         ));
 
@@ -1750,7 +1736,7 @@ class ResidentDaemonAndRelayTest {
         //    and Codex wake handles UNAVAILABLE and MAX_TRANSIENT_WAKE_ATTEMPTS exhaustion -> FAILED
         Path catchAllDir = dir.resolve("catchall-codex-state");
         WatchRouteConfig catchAllCfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("solo", "https://solo.opermand.test", null, "OPERMAND_TEST_TOKEN", null, List.of(), List.of())
+            new WatchRouteConfig.Route("solo", "https://solo.opermand.test", null, "OPERMAND_DEVICE_TOKEN", null, List.of(), List.of())
         ), null);
         CommandRunner alwaysFailCodex = new CommandRunner() {
             @Override public CommandResult run(List<String> command) { return new CommandResult(1, "", "persistent failure"); }
@@ -1788,7 +1774,7 @@ class ResidentDaemonAndRelayTest {
                 List<DaemonStateStore.NoticeEntry> p = soloDaemon.store().listPending("codex", CODEX_SESSION, 0L);
                 return p.size() == 1 && "FAILED".equals(p.getFirst().wakeState()) && Files.isRegularFile(soloLastWake);
             });
-            // Repeated shutdown IPC is idempotent (try-with-resources close() afterwards is also idempotent)
+            // Repeated shutdown IPC is idempotent (try-with-resources close() afterward is also idempotent)
             assertThat(soloIpc.send("shutdown", Map.of())).isPresent();
             soloIpc.send("shutdown", Map.of());
         }
@@ -1797,11 +1783,11 @@ class ResidentDaemonAndRelayTest {
         // and explicit --route flag registers directly on the named route
         Path toolPinnedDir = dir.resolve("tool-pinned-state");
         WatchRouteConfig toolPinnedCfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("tool-only", "https://tool.opermand.test", null, "OPERMAND_TEST_TOKEN", null, List.of(), List.of("custom_submit"))
+            new WatchRouteConfig.Route("tool-only", "https://tool.opermand.test", null, "OPERMAND_DEVICE_TOKEN", null, List.of(), List.of("custom_submit"))
         ), null);
         Path toolPinnedFile = dir.resolve("tool-pinned.json");
         Files.writeString(toolPinnedFile,
-            "{\"routes\":[{\"name\":\"tool-only\",\"origin\":\"https://tool.opermand.test\",\"tokenEnv\":\"OPERMAND_TEST_TOKEN\",\"servers\":[],\"tools\":[\"custom_submit\"]}]}",
+            "{\"routes\":[{\"name\":\"tool-only\",\"origin\":\"https://tool.opermand.test\",\"tokenEnv\":\"OPERMAND_DEVICE_TOKEN\",\"servers\":[],\"tools\":[\"custom_submit\"]}]}",
             StandardCharsets.UTF_8);
         try (ResidentDaemon tpDaemon = ResidentDaemon.tryStart(
             toolPinnedDir, toolPinnedCfg, isolatingObserver, new CompletionWaker(env, JSON, alwaysFailCodex),
@@ -1908,17 +1894,18 @@ class ResidentDaemonAndRelayTest {
             @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
         };
-        SimpleAsyncTaskExecutor delegateExec = new SimpleAsyncTaskExecutor("fail-2nd-");
-        AtomicInteger execCalls = new AtomicInteger();
-        org.springframework.core.task.TaskExecutor failOnWatchLoopExec = task -> {
-            if (execCalls.incrementAndGet() >= 2) {
-                throw new java.util.concurrent.RejectedExecutionException("simulated watchLoop rejection");
-            }
-            delegateExec.execute(task);
-        };
-        assertThatThrownBy(() -> ResidentDaemon.tryStart(
-            initFailDir, cfg, noopObs, new CompletionWaker(env, JSON, noopRunner), null, env, clock, fs, failOnWatchLoopExec, JSON
-        )).isInstanceOf(java.util.concurrent.RejectedExecutionException.class);
+        try (SimpleAsyncTaskExecutor delegateExec = new SimpleAsyncTaskExecutor("fail-2nd-")) {
+            AtomicInteger execCalls = new AtomicInteger();
+            org.springframework.core.task.TaskExecutor failOnWatchLoopExec = task -> {
+                if (execCalls.incrementAndGet() >= 2) {
+                    throw new java.util.concurrent.RejectedExecutionException("simulated watchLoop rejection");
+                }
+                delegateExec.execute(task);
+            };
+            assertThatThrownBy(() -> ResidentDaemon.tryStart(
+                initFailDir, cfg, noopObs, new CompletionWaker(env, JSON, noopRunner), null, env, clock, fs, failOnWatchLoopExec, JSON
+            )).isInstanceOf(java.util.concurrent.RejectedExecutionException.class);
+        }
 
         // Lock, IPC server, and store must have been cleanly released -> tryOpen succeeds immediately in the same JVM.
         try (DaemonStateStore reopened = DaemonStateStore.tryOpen(initFailDir, JSON, clock, fs).orElseThrow()) {
@@ -1958,63 +1945,79 @@ class ResidentDaemonAndRelayTest {
 
         // 2. Transient RuntimeException in acceptLoop executor.execute(clientHandler) must close client socket, release permit idempotently, and keep acceptLoop alive.
         Path surviveDir = dir.resolve("survive-dispatch-reject");
-        java.util.concurrent.ExecutorService realPool = java.util.concurrent.Executors.newCachedThreadPool();
-        AtomicInteger callIndex = new AtomicInteger();
-        org.springframework.core.task.TaskExecutor rejectSecondTaskExec = task -> {
-            int n = callIndex.incrementAndGet();
-            if (n == 2) {
-                throw new java.util.concurrent.RejectedExecutionException("simulated transient client handler rejection");
-            }
-            if (n == 3) {
-                task.run();
-                throw new IllegalStateException("simulated post-execution throw to verify idempotent permit release");
-            }
-            realPool.execute(task);
-        };
-        try (DaemonIpcServer ipc = new DaemonIpcServer(
-            surviveDir,
-            JSON,
-            fs,
-            rejectSecondTaskExec,
-            req -> Map.of("ok", true, "echo", req.path("command").asString(""))
-        )) {
-            assertThat(Files.isRegularFile(ipc.endpointFile())).isTrue();
-            DaemonIpcClient client = new DaemonIpcClient(surviveDir, JSON, fs);
-            // First client request triggers n==2 rejection -> returns empty without crashing acceptLoop or leaking permit.
-            assertThat(client.send("ping", Map.of())).isEmpty();
-            // Subsequent requests (including n==3 post-run throw) succeed cleanly without acceptLoop death or permit corruption.
-            for (int i = 0; i < 4; i++) {
-                Optional<JsonNode> reply = client.send("ping", Map.of());
-                assertThat(reply).isPresent();
-                assertThat(reply.orElseThrow().path("ok").asBoolean()).isTrue();
-                assertThat(reply.orElseThrow().path("echo").asString()).isEqualTo("ping");
-            }
-            assertThat(callIndex.get()).isGreaterThanOrEqualTo(6);
-        } finally {
-            realPool.shutdown();
-            assertThat(realPool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
-        }
-
-        // 3. Hostile directory occupying AF_UNIX d.sock path is never deleted and safely falls back to hardened loopback.
-        Path shortFallbackDir = Files.createTempDirectory("op-ipc-fb-");
-        java.util.concurrent.ExecutorService fbPool = java.util.concurrent.Executors.newCachedThreadPool();
-        try {
-            Path hostileSockDir = shortFallbackDir.resolve("d.sock");
-            Files.createDirectories(hostileSockDir);
-            try (DaemonIpcServer fbIpc = new DaemonIpcServer(
-                shortFallbackDir,
+        try (java.util.concurrent.ExecutorService realPool = java.util.concurrent.Executors.newCachedThreadPool()) {
+            AtomicInteger callIndex = new AtomicInteger();
+            org.springframework.core.task.TaskExecutor rejectSecondTaskExec = task -> {
+                int n = callIndex.incrementAndGet();
+                if (n == 2) {
+                    throw new java.util.concurrent.RejectedExecutionException("simulated transient client handler rejection");
+                }
+                if (n == 3) {
+                    task.run();
+                    throw new IllegalStateException("simulated post-execution throw to verify idempotent permit release");
+                }
+                realPool.execute(task);
+            };
+            try (DaemonIpcServer ipc = new DaemonIpcServer(
+                surviveDir,
                 JSON,
                 fs,
-                fbPool::execute,
-                req -> Map.of("ok", true)
+                rejectSecondTaskExec,
+                req -> Map.of("ok", true, "echo", req.path("command").asString(""))
             )) {
-                assertThat(fbIpc.transport()).isEqualTo("loopback");
-                assertThat(Files.isDirectory(hostileSockDir)).isTrue();
-                assertThat(new DaemonIpcClient(shortFallbackDir, JSON, fs).send("ping", Map.of())).isPresent();
+                assertThat(Files.isRegularFile(ipc.endpointFile())).isTrue();
+                DaemonIpcClient client = new DaemonIpcClient(surviveDir, JSON, fs);
+                // First client request triggers n==2 rejection -> returns empty without crashing acceptLoop or leaking permit.
+                assertThat(client.send("ping", Map.of())).isEmpty();
+                // Subsequent requests (including n==3 post-run throw) succeed cleanly without acceptLoop death or permit corruption.
+                for (int i = 0; i < 4; i++) {
+                    Optional<JsonNode> reply = client.send("ping", Map.of());
+                    assertThat(reply).isPresent();
+                    assertThat(reply.orElseThrow().path("ok").asBoolean()).isTrue();
+                    assertThat(reply.orElseThrow().path("echo").asString()).isEqualTo("ping");
+                }
+                assertThat(callIndex.get()).isGreaterThanOrEqualTo(6);
+            } finally {
+                realPool.shutdown();
+                assertThat(realPool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+            }
+        }
+
+        // 3. Hostile directory occupying AF_UNIX d.sock path is never deleted and fails closed (no TCP loopback fallback).
+        Path shortFallbackDir = Files.createTempDirectory("op-ipc-fb-");
+        try {
+            try (java.util.concurrent.ExecutorService fbPool = java.util.concurrent.Executors.newCachedThreadPool()) {
+                try {
+                    Path hostileSockDir = shortFallbackDir.resolve("d.sock");
+                    Files.createDirectories(hostileSockDir);
+                    boolean fitsUnix = hostileSockDir.toString().getBytes(StandardCharsets.UTF_8).length <= DaemonIpcServer.MAX_AF_UNIX_PATH_UTF8_BYTES;
+                    if (fitsUnix) {
+                        assertThatThrownBy(() -> new DaemonIpcServer(
+                            shortFallbackDir,
+                            JSON,
+                            fs,
+                            fbPool::execute,
+                            req -> Map.of("ok", true)
+                        )).isInstanceOf(SecurityException.class);
+                        assertThat(Files.isDirectory(hostileSockDir)).isTrue();
+                    } else {
+                        try (DaemonIpcServer fbIpc = new DaemonIpcServer(
+                            shortFallbackDir,
+                            JSON,
+                            fs,
+                            fbPool::execute,
+                            req -> Map.of("ok", true)
+                        )) {
+                            assertThat(fbIpc.transport()).isEqualTo("loopback");
+                            assertThat(Files.isDirectory(hostileSockDir)).isTrue();
+                        }
+                    }
+                } finally {
+                    fbPool.shutdown();
+                    assertThat(fbPool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
+                }
             }
         } finally {
-            fbPool.shutdown();
-            assertThat(fbPool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
             Files.deleteIfExists(shortFallbackDir.resolve("daemon.endpoint"));
             Files.deleteIfExists(shortFallbackDir.resolve("d.sock"));
             Files.deleteIfExists(shortFallbackDir);
@@ -2341,20 +2344,21 @@ class ResidentDaemonAndRelayTest {
         StandardEnvironment isolatedEnv = new StandardEnvironment();
         isolatedEnv.getPropertySources().remove(StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME);
         isolatedEnv.getPropertySources().remove(StandardEnvironment.SYSTEM_PROPERTIES_PROPERTY_SOURCE_NAME);
-        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool();
-        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            stateDir, routeCfg, failIfCalled,
-            new CompletionWaker(isolatedEnv, JSON, new CommandRunner() {
-                @Override public CommandResult run(List<String> cmd) { return new CommandResult(0, "", ""); }
-                @Override public long spawnDetached(List<String> cmd, Path wd) { return 1L; }
-            }),
-            null, isolatedEnv, Clock.systemUTC(), fs, pool::execute, JSON
-        ).orElseThrow()) {
-            daemon.store().registerWatch("prod", "codex", "s1", "a".repeat(48), null, "t1");
-            daemon.pollOnce(10L);
-            assertThat(observerCalls.get()).isZero();
-        } finally {
-            pool.shutdownNow();
+        try (java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool()) {
+            try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+                stateDir, routeCfg, failIfCalled,
+                new CompletionWaker(isolatedEnv, JSON, new CommandRunner() {
+                    @Override public CommandResult run(List<String> cmd) { return new CommandResult(0, "", ""); }
+                    @Override public long spawnDetached(List<String> cmd, Path wd) { return 1L; }
+                }),
+                null, isolatedEnv, Clock.systemUTC(), fs, pool::execute, JSON
+            ).orElseThrow()) {
+                daemon.store().registerWatch("prod", "codex", "s1", "a".repeat(48), null, "t1");
+                daemon.pollOnce(10L);
+                assertThat(observerCalls.get()).isZero();
+            } finally {
+                pool.shutdownNow();
+            }
         }
 
         // 3. RejectedExecutionException during drainPendingCodexWakes immediately releases wake lease for fast retry
@@ -2362,47 +2366,70 @@ class ResidentDaemonAndRelayTest {
         AtomicBoolean rejectWakes = new AtomicBoolean(false);
         AtomicInteger rejectedCount = new AtomicInteger(0);
         AtomicInteger executedCount = new AtomicInteger(0);
-        java.util.concurrent.ExecutorService backing = java.util.concurrent.Executors.newCachedThreadPool();
-        org.springframework.core.task.TaskExecutor flakyExecutor = task -> {
-            if (rejectWakes.get()) {
-                rejectedCount.incrementAndGet();
-                throw new java.util.concurrent.RejectedExecutionException("saturated");
+        try (java.util.concurrent.ExecutorService backing = java.util.concurrent.Executors.newCachedThreadPool()) {
+            org.springframework.core.task.TaskExecutor flakyExecutor = task -> {
+                if (rejectWakes.get()) {
+                    rejectedCount.incrementAndGet();
+                    throw new java.util.concurrent.RejectedExecutionException("saturated");
+                }
+                executedCount.incrementAndGet();
+                backing.execute(task);
+            };
+            java.util.concurrent.atomic.AtomicReference<Instant> clockRef =
+                new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-06T02:00:00Z"));
+            Clock mutableClock = new Clock() {
+                @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
+                @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+                @Override public Instant instant() { return clockRef.get(); }
+            };
+            try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+                rejectDir, new WatchRouteConfig(List.of(), null), failIfCalled,
+                new CompletionWaker(isolatedEnv, JSON, new CommandRunner() {
+                    @Override public CommandResult run(List<String> cmd) { return new CommandResult(0, "", ""); }
+                    @Override public long spawnDetached(List<String> cmd, Path wd) { return 1L; }
+                }),
+                null, isolatedEnv, mutableClock, fs, flakyExecutor, JSON
+            ).orElseThrow()) {
+                rejectWakes.set(true);
+                int executedBefore = executedCount.get();
+                daemon.store().recordTerminalNotice("prod", "codex", "sess-rej", "b".repeat(48), null, "t1", "COMPLETED", 0);
+                daemon.drainPendingCodexWakes();
+                awaitCondition(() -> rejectedCount.get() >= 1
+                    && daemon.store().listPending("codex", "sess-rej", 0L).stream()
+                        .anyMatch(n -> "EXECUTOR_REJECTED".equals(n.wakeReason())));
+                assertThat(executedCount.get()).isEqualTo(executedBefore);
+                // Advance only 2 seconds (well below 30s CODEX_LEASE_MS): released lease must be retried immediately once executor recovers
+                rejectWakes.set(false);
+                clockRef.set(clockRef.get().plusSeconds(2));
+                daemon.drainPendingCodexWakes();
+                awaitCondition(() -> executedCount.get() > executedBefore);
+            } finally {
+                rejectWakes.set(false);
+                backing.shutdownNow();
             }
-            executedCount.incrementAndGet();
-            backing.execute(task);
-        };
-        java.util.concurrent.atomic.AtomicReference<Instant> clockRef =
-            new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-06T02:00:00Z"));
-        Clock mutableClock = new Clock() {
-            @Override public java.time.ZoneId getZone() { return ZoneOffset.UTC; }
-            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
-            @Override public Instant instant() { return clockRef.get(); }
-        };
-        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
-            rejectDir, new WatchRouteConfig(List.of(), null), failIfCalled,
-            new CompletionWaker(isolatedEnv, JSON, new CommandRunner() {
-                @Override public CommandResult run(List<String> cmd) { return new CommandResult(0, "", ""); }
-                @Override public long spawnDetached(List<String> cmd, Path wd) { return 1L; }
-            }),
-            null, isolatedEnv, mutableClock, fs, flakyExecutor, JSON
-        ).orElseThrow()) {
-            rejectWakes.set(true);
-            int executedBefore = executedCount.get();
-            daemon.store().recordTerminalNotice("prod", "codex", "sess-rej", "b".repeat(48), null, "t1", "COMPLETED", 0);
-            daemon.drainPendingCodexWakes();
-            awaitCondition(() -> rejectedCount.get() >= 1
-                && daemon.store().listPending("codex", "sess-rej", 0L).stream()
-                    .anyMatch(n -> "EXECUTOR_REJECTED".equals(n.wakeReason())));
-            assertThat(executedCount.get()).isEqualTo(executedBefore);
-            // Advance only 2 seconds (well below 30s CODEX_LEASE_MS): released lease must be retried immediately once executor recovers
-            rejectWakes.set(false);
-            clockRef.set(clockRef.get().plusSeconds(2));
-            daemon.drainPendingCodexWakes();
-            awaitCondition(() -> executedCount.get() > executedBefore);
-        } finally {
-            rejectWakes.set(false);
-            backing.shutdownNow();
         }
+    }
+
+    private static AntigravitySidecarRelay createCorruptingRelay(
+        Path customIpcDir,
+        StandardEnvironment env,
+        SafeFilesystem fs
+    ) {
+        DaemonIpcClient customClient = new DaemonIpcClient(customIpcDir, JSON, fs);
+        CommandRunner corruptingRunner = new CommandRunner() {
+            @Override
+            public CommandResult run(List<String> command) {
+                // Corrupt daemon.endpoint mid-wake so release_wake throws JacksonException (added as suppressed!)
+                fs.writeAtomicFsync(customIpcDir.resolve("daemon.endpoint"), "{corrupt-json");
+                throw new LinkageError("Primary wake error");
+            }
+
+            @Override
+            public long spawnDetached(List<String> command, Path workDir) {
+                return 0L;
+            }
+        };
+        return new AntigravitySidecarRelay(customClient, new CompletionWaker(env, JSON, corruptingRunner), null);
     }
 
     private static void awaitCondition(java.util.function.BooleanSupplier condition) throws InterruptedException {

@@ -45,7 +45,7 @@ class HttpOperationObserverTest {
 
     @Test
     @DisplayName("Enforces HTTPS or loopback HTTP origin and validates 48-hex requestId and operationKey format")
-    void originAndIdentifierValidation() throws Exception {
+    void originAndIdentifierValidation() {
         HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
         HttpOperationObserver observer = new HttpOperationObserver(client, JSON);
 
@@ -54,7 +54,7 @@ class HttpOperationObserverTest {
             .hasMessageContaining("Non-loopback origins must use https");
         assertThatThrownBy(() -> observer.observeById(URI.create("ftp://127.0.0.1"), "Bearer tok", OP_ID, 0L))
             .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("http (loopback only) or https");
+            .hasMessageContaining("https (or http for loopback)");
         assertThatThrownBy(() -> observer.observeById(URI.create("https://portal.example.test"), "Bearer tok", "A".repeat(48), 0L))
             .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("48 lowercase hex");
@@ -262,9 +262,9 @@ class HttpOperationObserverTest {
             assertThat(ok.batchSupported()).isTrue();
             assertThat(ok.timedOut()).isTrue();
             assertThat(ok.items()).hasSize(3);
-            assertThat(ok.items().get(0).status()).isEqualTo(BatchWatchItemStatus.CHANGED);
-            assertThat(ok.items().get(0).version()).isEqualTo(7L);
-            assertThat(ok.items().get(0).operation()).isNotNull();
+            assertThat(ok.items().getFirst().status()).isEqualTo(BatchWatchItemStatus.CHANGED);
+            assertThat(ok.items().getFirst().version()).isEqualTo(7L);
+            assertThat(ok.items().getFirst().operation()).isNotNull();
             assertThat(ok.items().get(1).status()).isEqualTo(BatchWatchItemStatus.UNCHANGED);
             assertThat(ok.items().get(1).operation()).isNull();
             assertThat(ok.items().get(2).status()).isEqualTo(BatchWatchItemStatus.UNKNOWN);
@@ -404,7 +404,7 @@ class HttpOperationObserverTest {
                     });
                 assertThat(Thread.currentThread().isInterrupted()).isTrue();
             } finally {
-                Thread.interrupted();
+                boolean _ = Thread.interrupted();
             }
         } finally {
             server.stop(0);
@@ -421,6 +421,134 @@ class HttpOperationObserverTest {
                 assertThat(ex.errorCode()).isEqualTo("NETWORK_ERROR");
                 assertThat(ex.retryable()).isTrue();
             });
+    }
+
+    @Test
+    @DisplayName("Enforces strict origin parity, reserved/duplicate extra-header blocking, bounded response reads, and sanitized NETWORK_ERROR messages")
+    void enforcesHttpOriginHeadersBoundsAndErrorSanitization() throws Exception {
+        HttpClient client = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
+        HttpOperationObserver observer = new HttpOperationObserver(client, JSON);
+        io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport uploader =
+            new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(client, JSON);
+
+        for (URI badOrigin : List.of(
+            URI.create("https://user:pass@example.test"),
+            URI.create("https://example.test?q=1"),
+            URI.create("https://example.test#frag"),
+            URI.create("https:///nohost")
+        )) {
+            assertThatThrownBy(() -> observer.observeById(badOrigin, "Bearer tok", OP_ID, 0L))
+                .as("observer reject %s", badOrigin)
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> uploader.stat(
+                badOrigin, "Bearer tok", io.github.jaeseongs95.opermand.domain.id.ArtifactUuid.parse("11111111-2222-4333-8444-555555555555")
+            ))
+                .as("uploader reject %s", badOrigin)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+
+        for (String reserved : List.of("Authorization", "Host")) {
+            HttpOperationObserver obsReserved = new HttpOperationObserver(client, JSON, u -> Map.of(reserved, "override-val"));
+            assertThatThrownBy(() -> obsReserved.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Invalid HTTP header: " + reserved)
+                .hasMessageNotContaining("override-val");
+
+            io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport upReserved =
+                new io.github.jaeseongs95.opermand.client.upload.HttpUploadTransport(client, JSON, u -> Map.of(reserved, "override-val"));
+            assertThatThrownBy(() -> upReserved.stat(
+                URI.create("https://portal.example.test"), "Bearer tok",
+                io.github.jaeseongs95.opermand.domain.id.ArtifactUuid.parse("11111111-2222-4333-8444-555555555555")
+            ))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Invalid HTTP header: " + reserved)
+                .hasMessageNotContaining("override-val");
+        }
+
+        // Case-insensitive duplicate extra headers rejected
+        Map<String, String> dupHeaders = new java.util.LinkedHashMap<>();
+        dupHeaders.put("X-Dup", "v1");
+        dupHeaders.put("x-dup", "v2");
+        HttpOperationObserver dupObs = new HttpOperationObserver(client, JSON, u -> dupHeaders);
+        assertThatThrownBy(() -> dupObs.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("Duplicate HTTP header");
+
+        // Oversized HTTP response (> 1 MiB) is rejected by bounded BodySubscriber without OOM
+        HttpServer bigServer = HttpServer.create(new InetSocketAddress(InetAddress.getByAddress(new byte[]{127, 0, 0, 1}), 0), 0);
+        bigServer.createContext("/api/", exchange -> {
+            byte[] oversized = new byte[1_048_576 + 1024];
+            java.util.Arrays.fill(oversized, (byte) 'a');
+            exchange.getResponseHeaders().set("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, oversized.length);
+            try (OutputStream os = exchange.getResponseBody()) {
+                os.write(oversized);
+            } catch (IOException ignored) {
+                // Client cancels subscription immediately upon crossing the byte ceiling.
+            } finally {
+                exchange.close();
+            }
+        });
+        bigServer.start();
+        try {
+            URI bigOrigin = URI.create("http://127.0.0.1:" + bigServer.getAddress().getPort());
+            assertThatThrownBy(() -> observer.observeById(bigOrigin, "Bearer tok", OP_ID, 100L))
+                .isInstanceOfSatisfying(OperationObserveException.class, ex -> {
+                    assertThat(ex.errorCode()).isEqualTo("NETWORK_ERROR");
+                    assertThat(ex.retryable()).isTrue();
+                });
+        } finally {
+            bigServer.stop(0);
+        }
+
+        // NETWORK_ERROR message sanitizes Bearer secrets from IOException
+        HttpOperationObserver sanitizingObs = createBearerSanitizingObserver();
+        assertThatThrownBy(() -> sanitizingObs.observeById(URI.create("https://portal.example.test"), "Bearer tok", OP_ID, 0L))
+            .isInstanceOfSatisfying(OperationObserveException.class, ex -> {
+                assertThat(ex.errorCode()).isEqualTo("NETWORK_ERROR");
+                assertThat(ex.retryable()).isTrue();
+                assertThat(ex.getMessage()).doesNotContain("SECRET_NET_99");
+            });
+    }
+
+    private static HttpOperationObserver createBearerSanitizingObserver() {
+        HttpClient failingIoClient = new HttpClient() {
+            @Override
+            public <T> java.net.http.HttpResponse<T> send(
+                java.net.http.HttpRequest request,
+                java.net.http.HttpResponse.BodyHandler<T> responseBodyHandler
+            ) throws IOException {
+                throw new IOException("connect failed Authorization: Bearer SECRET_NET_99");
+            }
+
+            @Override
+            public <T> java.util.concurrent.CompletableFuture<java.net.http.HttpResponse<T>> sendAsync(
+                java.net.http.HttpRequest request,
+                java.net.http.HttpResponse.BodyHandler<T> responseBodyHandler
+            ) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override
+            public <T> java.util.concurrent.CompletableFuture<java.net.http.HttpResponse<T>> sendAsync(
+                java.net.http.HttpRequest request,
+                java.net.http.HttpResponse.BodyHandler<T> responseBodyHandler,
+                java.net.http.HttpResponse.PushPromiseHandler<T> pushPromiseHandler
+            ) {
+                throw new UnsupportedOperationException();
+            }
+
+            @Override public java.util.Optional<java.net.CookieHandler> cookieHandler() { return java.util.Optional.empty(); }
+            @Override public java.util.Optional<Duration> connectTimeout() { return java.util.Optional.empty(); }
+            @Override public Redirect followRedirects() { return Redirect.NEVER; }
+            @Override public java.util.Optional<java.net.ProxySelector> proxy() { return java.util.Optional.empty(); }
+            @Override public javax.net.ssl.SSLContext sslContext() { return null; }
+            @Override public javax.net.ssl.SSLParameters sslParameters() { return new javax.net.ssl.SSLParameters(); }
+            @Override public java.util.Optional<java.net.Authenticator> authenticator() { return java.util.Optional.empty(); }
+            @Override public Version version() { return Version.HTTP_1_1; }
+            @Override public java.util.Optional<java.util.concurrent.Executor> executor() { return java.util.Optional.empty(); }
+        };
+        return new HttpOperationObserver(failingIoClient, JSON);
     }
 
     private static void reply(HttpExchange exchange, int status, String body) throws IOException {

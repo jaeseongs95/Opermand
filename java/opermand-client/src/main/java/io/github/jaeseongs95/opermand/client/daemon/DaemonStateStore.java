@@ -690,9 +690,13 @@ public final class DaemonStateStore implements Closeable {
             for (Path p : files.toList()) {
                 Matcher m = SNAP_PATTERN.matcher(p.getFileName().toString());
                 if (m.matches()) {
-                    long gen = Long.parseLong(m.group(1));
-                    if (gen > maxGen) {
-                        maxGen = gen;
+                    try {
+                        long gen = Long.parseLong(m.group(1));
+                        if (gen > maxGen) {
+                            maxGen = gen;
+                        }
+                    } catch (NumberFormatException ex) {
+                        LOG.warn("Ignoring snapshot file with out-of-range generation number");
                     }
                 }
             }
@@ -749,9 +753,9 @@ public final class DaemonStateStore implements Closeable {
                 break;
             }
             try {
-                JsonNode recordNode = jsonMapper.readTree(new String(payloadBytes, StandardCharsets.UTF_8));
+                JsonNode recordNode = jsonMapper.readTree(SafeFilesystem.decodeStrictUtf8(payloadBytes, "daemon WAL record"));
                 applyWalRecord(recordNode);
-            } catch (JacksonException ex) {
+            } catch (JacksonException | IllegalArgumentException ex) {
                 break;
             }
             validPos += 8L + len;

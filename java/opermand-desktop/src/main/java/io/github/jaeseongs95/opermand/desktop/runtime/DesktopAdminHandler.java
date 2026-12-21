@@ -51,6 +51,16 @@ public final class DesktopAdminHandler {
     private record InputDetail(long sequence, String requestKey, String state) {
     }
 
+    private record InputTarget(
+        String sessionId,
+        long epoch,
+        String frameId,
+        long geometryRevision,
+        long sequence,
+        String requestKey
+    ) {
+    }
+
     private record CloseDetail(
         String teardownStatus,
         boolean releaseSent,
@@ -109,7 +119,7 @@ public final class DesktopAdminHandler {
     private DesktopActionOutcome handleOpen(JsonNode payload, String ownerId) {
         TargetId targetId = parseTargetId(requireText(payload, "target"));
         TargetRevision revision = parseRevision(requireText(payload, "expectedTargetRevision"));
-        String rawOpKey = optionalText(payload, "operationKey");
+        String rawOpKey = optionalOperationKey(payload);
         RequestKey operationKey = rawOpKey != null
             ? parseRequestKey(rawOpKey)
             : new RequestKey("admin-open-" + UUID.randomUUID());
@@ -142,15 +152,17 @@ public final class DesktopAdminHandler {
     }
 
     private DesktopActionOutcome handleInput(JsonNode payload, String ownerId) {
-        String sessionId = requireText(payload, "sessionId");
-        long epoch = requirePositiveLong(payload, "epoch");
-        String frameId = requireText(payload, "frameId");
-        long geometryRevision = requirePositiveLong(payload, "geometryRevision");
-        long sequence = requirePositiveLong(payload, "sequence");
-        String requestKey = requireText(payload, "requestKey");
+        InputTarget target = parseInputTarget(payload);
         DesktopActions actions = parseActions(payload.get("actions"));
         DesktopSessionCoordinator.InputOutcome outcome = coordinator.inputWithSnapshot(
-            ownerId, sessionId, epoch, frameId, geometryRevision, sequence, requestKey, actions
+            ownerId,
+            target.sessionId(),
+            target.epoch(),
+            target.frameId(),
+            target.geometryRevision(),
+            target.sequence(),
+            target.requestKey(),
+            actions
         );
         InputReceipt receipt = outcome.receipt();
         DesktopSessionSnapshot snap = outcome.session();
@@ -159,12 +171,7 @@ public final class DesktopAdminHandler {
     }
 
     private DesktopActionOutcome handleAuthenticate(JsonNode payload, String ownerId) {
-        String sessionId = requireText(payload, "sessionId");
-        long epoch = requirePositiveLong(payload, "epoch");
-        String frameId = requireText(payload, "frameId");
-        long geometryRevision = requirePositiveLong(payload, "geometryRevision");
-        long sequence = requirePositiveLong(payload, "sequence");
-        String requestKey = requireText(payload, "requestKey");
+        InputTarget target = parseInputTarget(payload);
         String authAction = requireText(payload, "action");
         JsonNode confirmedNode = payload.get("confirmed");
         if (confirmedNode == null || !confirmedNode.isBoolean()) {
@@ -179,12 +186,32 @@ public final class DesktopAdminHandler {
             valueChars = payload.get("value").asString().toCharArray();
         }
         DesktopSessionCoordinator.InputOutcome outcome = coordinator.authenticateWithSnapshot(
-            ownerId, sessionId, epoch, frameId, geometryRevision, sequence, requestKey, authAction, confirmed, valueChars
+            ownerId,
+            target.sessionId(),
+            target.epoch(),
+            target.frameId(),
+            target.geometryRevision(),
+            target.sequence(),
+            target.requestKey(),
+            authAction,
+            confirmed,
+            valueChars
         );
         InputReceipt receipt = outcome.receipt();
         DesktopSessionSnapshot snap = outcome.session();
         String detail = jsonMapper.writeValueAsString(new InputDetail(receipt.sequence(), receipt.requestKey(), receipt.state()));
         return toOutcome(DesktopAdminAction.AUTHENTICATE, snap, detail);
+    }
+
+    private InputTarget parseInputTarget(JsonNode payload) {
+        return new InputTarget(
+            requireText(payload, "sessionId"),
+            requirePositiveLong(payload, "epoch"),
+            requireText(payload, "frameId"),
+            requirePositiveLong(payload, "geometryRevision"),
+            requirePositiveLong(payload, "sequence"),
+            requireText(payload, "requestKey")
+        );
     }
 
     private DesktopActionOutcome handleClose(JsonNode payload, String ownerId) {
@@ -306,8 +333,8 @@ public final class DesktopAdminHandler {
         return node.asString();
     }
 
-    private String optionalText(JsonNode obj, String field) {
-        JsonNode node = obj.get(field);
+    private String optionalOperationKey(JsonNode obj) {
+        JsonNode node = obj.get("operationKey");
         if (node == null || node.isNull()) {
             return null;
         }

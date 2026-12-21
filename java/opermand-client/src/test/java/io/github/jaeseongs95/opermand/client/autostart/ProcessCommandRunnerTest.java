@@ -113,7 +113,7 @@ class ProcessCommandRunnerTest {
         ProcessCommandRunner.scrubEnvironment(scrubbedAll, java.util.Set.of());
         assertThat(scrubbedAll).containsOnlyKeys("PATH", "OPERMAND_STATE_DIR", "LC_ALL", "XDG_RUNTIME_DIR");
 
-        // Selective preserve keeps ONLY non-forbidden requested keys (trimmed, case-insensitive) and NEVER allows forbidden injection or admin keys
+        // Selective preserve keeps ONLY non-forbidden exact requested keys (case-insensitive, no whitespace padding) and NEVER allows forbidden injection or admin keys
         java.util.Map<String, String> preservedDaemon = new java.util.LinkedHashMap<>(defaultEnv);
         preservedDaemon.put("opermand_device_token", "lower-dev-tok");
         java.util.Set<String> requestedPreserve = new java.util.HashSet<>();
@@ -122,7 +122,8 @@ class ProcessCommandRunnerTest {
         requestedPreserve.add("OPERMAND_DEVICE_TOKEN");
         requestedPreserve.add("BRIDGE_DEVICE_TOKEN");
         requestedPreserve.add("CF_ACCESS_CLIENT_SECRET");
-        requestedPreserve.add(" OPERMAND_PROD_DEVICE_TOKEN ");
+        requestedPreserve.add("OPERMAND_PROD_DEVICE_TOKEN");
+        requestedPreserve.add(" OPERMAND_TEST_DEVICE_TOKEN ");
         requestedPreserve.add("LD_PRELOAD");
         requestedPreserve.add("DYLD_INSERT_LIBRARIES");
         requestedPreserve.add("JAVA_TOOL_OPTIONS");
@@ -190,7 +191,9 @@ class ProcessCommandRunnerTest {
         assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("PS4")).isTrue();
         assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("NODE_PATH")).isTrue();
         assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("DOTNET_STARTUP_HOOKS")).isTrue();
-        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("MY_CUSTOM_AUTH_TOKEN")).isFalse();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("MY_CUSTOM_AUTH_TOKEN")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey(" OPERMAND_PROD_DEVICE_TOKEN ")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("OPERMAND_CUSTOM_ROUTE_TOKEN")).isFalse();
 
         // Real spawnDetached overload with preserveEnvKeys runs cleanly
         ProcessCommandRunner runner = new ProcessCommandRunner();
@@ -207,15 +210,18 @@ class ProcessCommandRunnerTest {
     @Test
     @DisplayName("readBoundedUtf8 and awaitStream propagate stream I/O and execution failures instead of silently returning empty strings")
     void streamReadersPropagateIoAndExecutionFailures() {
-        InputStream broken = new InputStream() {
+        try (InputStream broken = new InputStream() {
             @Override
             public int read() throws IOException {
                 throw new IOException("broken pipe");
             }
-        };
-        assertThatThrownBy(() -> ProcessCommandRunner.readBoundedUtf8(broken))
-            .isInstanceOf(UncheckedIOException.class)
-            .hasCauseInstanceOf(IOException.class);
+        }) {
+            assertThatThrownBy(() -> ProcessCommandRunner.readBoundedUtf8(broken))
+                .isInstanceOf(UncheckedIOException.class)
+                .hasCauseInstanceOf(IOException.class);
+        } catch (IOException ex) {
+            throw new UncheckedIOException(ex);
+        }
 
         CompletableFuture<String> ioFailed = CompletableFuture.failedFuture(
             new UncheckedIOException(new IOException("stream io"))
@@ -235,7 +241,7 @@ class ProcessCommandRunnerTest {
                 .isInstanceOf(IllegalStateException.class);
             assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            boolean _ = Thread.interrupted();
         }
 
         CompletableFuture<String> hung = new CompletableFuture<>();
@@ -277,6 +283,57 @@ class ProcessCommandRunnerTest {
         assertThatThrownBy(() -> shortRunner.run(List.of(javaExe, "-cp", classpath, HangingChild.class.getName())))
             .isInstanceOf(CommandTimeoutException.class)
             .hasMessageContaining("Command timed out after 100ms");
+
+        assertThatThrownBy(() -> new ProcessCommandRunner(r -> Thread.ofVirtual().start(r), 0L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("positive");
+        assertThatThrownBy(() -> new ProcessCommandRunner(r -> Thread.ofVirtual().start(r), -1L))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("positive");
+    }
+
+    @Test
+    @DisplayName("run interruption cleans up descendant process tree and restores interrupt flag")
+    void runInterruptDestroysDescendantProcessTreeAndRestoresInterrupt(@TempDir Path workDir) throws Exception {
+        String javaExe = ProcessHandle.current().info().command().orElseThrow();
+        String classpath = System.getProperty("java.class.path");
+        Path grandchildPidFile = workDir.resolve("interrupt-grandchild.pid");
+        ProcessCommandRunner longRunner = new ProcessCommandRunner(r -> Thread.ofVirtual().start(r), 10_000L);
+        java.util.concurrent.atomic.AtomicBoolean wasInterrupted = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicReference<Throwable> thrown = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread caller = new Thread(() -> {
+            try {
+                longRunner.run(List.of(
+                    javaExe, "-cp", classpath, SpawningGrandchildParent.class.getName(), javaExe, classpath, grandchildPidFile.toString()
+                ));
+            } catch (Throwable ex) {
+                thrown.set(ex);
+                wasInterrupted.set(Thread.currentThread().isInterrupted());
+            }
+        });
+        caller.start();
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        String pidText = "";
+        while (pidText.isEmpty() && System.nanoTime() < deadline) {
+            if (java.nio.file.Files.exists(grandchildPidFile)) {
+                pidText = java.nio.file.Files.readString(grandchildPidFile).trim();
+            }
+            if (pidText.isEmpty()) {
+                Thread.sleep(20L);
+            }
+        }
+        assertThat(pidText).isNotEmpty();
+        long grandchildPid = Long.parseLong(pidText);
+        caller.interrupt();
+        caller.join(5_000L);
+
+        assertThat(caller.isAlive()).isFalse();
+        assertThat(thrown.get()).isInstanceOf(IllegalStateException.class);
+        assertThat(wasInterrupted.get()).isTrue();
+        ProcessHandle.of(grandchildPid).ifPresent(ph ->
+            ph.onExit().orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join()
+        );
+        assertThat(ProcessHandle.of(grandchildPid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
     }
 
     @Test
@@ -359,27 +416,7 @@ class ProcessCommandRunnerTest {
     void realChildProcessSeparatesAntigravityWakeFromUntrustedPreserve() throws Exception {
         String javaExe = ProcessHandle.current().info().command().orElseThrow();
         String classpath = System.getProperty("java.class.path");
-        ProcessBuilder parent = new ProcessBuilder(
-            javaExe, "-cp", classpath, WakeScrubProbeParent.class.getName(), javaExe, classpath
-        );
-        java.util.Map<String, String> env = parent.environment();
-        env.put("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234");
-        env.put("ANTIGRAVITY_CSRF_TOKEN", "csrf-probe-val");
-        env.put("ANTIGRAVITY_PROJECT_ID", "proj-probe-val");
-        env.put("ANTIGRAVITY_AGENTAPI_EXE", "/bin/agentapi");
-        env.put("ANTIGRAVITY_EXTRA_SECRET", "must-drop-extra");
-        env.put("MALLOC_CONF", "prof:true");
-        env.put("GRADLE_OPTS", "-showversion");
-        env.put("OPERMAND_SECRET_ENV_FILE", "/tmp/secret.env");
-        env.put("BRIDGE_VAULT_TOKEN_REF", "vault-ref");
-        env.put("BRIDGE_OIDC_OWNER_SUBJECT", "sub-123");
-        env.put("CODEX_MANAGED_PACKAGE_ROOT", "/tmp/codex");
-        env.put("AWS_SECRET_ACCESS_KEY", "aws-secret");
-        env.put("GITHUB_TOKEN", "ghp-secret");
-        env.put("OPENAI_API_KEY", "openai-secret");
-        parent.redirectErrorStream(true);
-
-        Process started = parent.start();
+        Process started = startWakeScrubProbe(javaExe, classpath);
         String output;
         try (InputStream in = started.getInputStream()) {
             output = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
@@ -400,8 +437,31 @@ class ProcessCommandRunnerTest {
         );
     }
 
+    private static Process startWakeScrubProbe(String javaExe, String classpath) throws IOException {
+        ProcessBuilder parent = new ProcessBuilder(
+            javaExe, "-cp", classpath, WakeScrubProbeParent.class.getName(), javaExe, classpath
+        );
+        java.util.Map<String, String> env = parent.environment();
+        env.put("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234");
+        env.put("ANTIGRAVITY_CSRF_TOKEN", "csrf-probe-val");
+        env.put("ANTIGRAVITY_PROJECT_ID", "proj-probe-val");
+        env.put("ANTIGRAVITY_AGENTAPI_EXE", "/bin/agentapi");
+        env.put("ANTIGRAVITY_EXTRA_SECRET", "must-drop-extra");
+        env.put("MALLOC_CONF", "prof:true");
+        env.put("GRADLE_OPTS", "-showversion");
+        env.put("OPERMAND_SECRET_ENV_FILE", "/tmp/secret.env");
+        env.put("BRIDGE_VAULT_TOKEN_REF", "vault-ref");
+        env.put("BRIDGE_OIDC_OWNER_SUBJECT", "sub-123");
+        env.put("CODEX_MANAGED_PACKAGE_ROOT", "/tmp/codex");
+        env.put("AWS_SECRET_ACCESS_KEY", "aws-secret");
+        env.put("GITHUB_TOKEN", "ghp-secret");
+        env.put("OPENAI_API_KEY", "openai-secret");
+        parent.redirectErrorStream(true);
+        return parent.start();
+    }
+
     public static final class WakeScrubProbeParent {
-        public static void main(String[] args) {
+        static void main(String[] args) {
             ProcessCommandRunner runner = new ProcessCommandRunner();
             List<String> childCmd = List.of(args[0], "-cp", args[1], EnvDumpChild.class.getName());
             CommandRunner.CommandResult wake = runner.runForAntigravityWake(childCmd);
@@ -431,7 +491,7 @@ class ProcessCommandRunnerTest {
     }
 
     public static final class EnvDumpChild {
-        public static void main(String[] args) {
+        static void main(String[] args) {
             System.out.println(
                 "LS=" + System.getenv("ANTIGRAVITY_LS_ADDRESS")
                     + ",CSRF=" + System.getenv("ANTIGRAVITY_CSRF_TOKEN")
@@ -452,7 +512,7 @@ class ProcessCommandRunnerTest {
     }
 
     public static final class SpawningGrandchildParent {
-        public static void main(String[] args) throws Exception {
+        static void main(String[] args) throws Exception {
             ProcessBuilder grandchild = new ProcessBuilder(args[0], "-cp", args[1], HangingChildWithPid.class.getName(), args[2]);
             grandchild.inheritIO();
             Process started = grandchild.start();
@@ -461,20 +521,20 @@ class ProcessCommandRunnerTest {
     }
 
     public static final class HangingChild {
-        public static void main(String[] args) throws InterruptedException {
+        static void main(String[] args) throws InterruptedException {
             new java.util.concurrent.CountDownLatch(1).await();
         }
     }
 
     public static final class HangingChildWithPid {
-        public static void main(String[] args) throws Exception {
+        static void main(String[] args) throws Exception {
             java.nio.file.Files.writeString(Path.of(args[0]), Long.toString(ProcessHandle.current().pid()));
             new java.util.concurrent.CountDownLatch(1).await();
         }
     }
 
     public static final class StdinEofChild {
-        public static void main(String[] args) throws IOException {
+        static void main(String[] args) throws IOException {
             byte[] data = System.in.readAllBytes();
             if (data.length == 0) {
                 System.out.println("EOF");

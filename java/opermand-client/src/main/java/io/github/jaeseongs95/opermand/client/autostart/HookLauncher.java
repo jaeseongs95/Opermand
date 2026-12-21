@@ -208,7 +208,7 @@ public final class HookLauncher {
         if (!SAFE_FS.isSafeRegularFile(pidFile)) {
             return null;
         }
-        return ResidentRecord.parse(SAFE_FS.readBoundedUtf8File(pidFile, MAX_PID_FILE_BYTES).trim());
+        return ResidentRecord.parse(SAFE_FS.readBoundedUtf8File(pidFile, MAX_PID_FILE_BYTES).trim()).orElse(null);
     }
 
     static boolean isVerifiedProcessAlive(ResidentRecord record, AutostartConfig config) {
@@ -273,29 +273,29 @@ public final class HookLauncher {
             return pid + "|" + startEpochMillis + "|" + executableName;
         }
 
-        static ResidentRecord parse(String raw) {
+        static Optional<ResidentRecord> parse(String raw) {
             if (raw == null || raw.isBlank()) {
-                return null;
+                return Optional.empty();
             }
             int firstBar = raw.indexOf('|');
             if (firstBar <= 0) {
                 // Legacy plain-PID files carry no start-time or executable identity -> fail closed against PID reuse.
-                return null;
+                return Optional.empty();
             }
             int secondBar = raw.indexOf('|', firstBar + 1);
             if (secondBar <= firstBar + 1 || secondBar >= raw.length() - 1) {
-                return null;
+                return Optional.empty();
             }
             try {
                 long parsedPid = Long.parseLong(raw.substring(0, firstBar).trim());
                 long parsedStart = Long.parseLong(raw.substring(firstBar + 1, secondBar).trim());
                 String exec = raw.substring(secondBar + 1).trim();
                 if (parsedPid <= 0L || parsedStart < 0L || exec.isEmpty()) {
-                    return null;
+                    return Optional.empty();
                 }
-                return new ResidentRecord(parsedPid, parsedStart, exec);
+                return Optional.of(new ResidentRecord(parsedPid, parsedStart, exec));
             } catch (NumberFormatException ex) {
-                return null;
+                return Optional.empty();
             }
         }
     }

@@ -19,9 +19,9 @@ import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 
 /**
- * Inspects and constrains the full RFB wire protocol prior to delegating bytes to the Vernacular client,
- * rejecting disallowed or unsupported security types and blocking oversized handshake headers,
- * framebuffer resize pseudo-encodings, compressed rectangles, or clipboard payloads before memory allocation occurs.
+ * Inspects and constrains the RFB wire protocol prior to delegating bytes to the Vernacular client,
+ * rejecting disallowed or unsupported security types, unknown messages or encodings, oversized handshake headers,
+ * clipboard payloads, or rectangles (including resize pseudo-encodings exceeding {@code maxPixels}) before memory allocation occurs.
  */
 final class GuardedRfbSocket extends Socket {
 
@@ -242,10 +242,10 @@ final class GuardedRfbSocket extends Socket {
         );
     }
 
-    private RfbGuardException unsupportedProtocolVersion(String detail) {
+    private RfbGuardException unsupportedProtocolVersion() {
         return new RfbGuardException(
             classifier.classify(DesktopErrorCode.DESKTOP_UNSUPPORTED_RFB_VERSION, false, ExecutionAttempt.NOT_ATTEMPTED, ""),
-            detail
+            "Unsupported RFB client protocol version"
         );
     }
 
@@ -361,21 +361,36 @@ final class GuardedRfbSocket extends Socket {
         private boolean fillNextPhaseBuffer() throws IOException {
             return switch (phase) {
                 case SERVER_BANNER -> readServerBanner();
-                case SECURITY_NEGOTIATION -> readSecurityNegotiation();
+                case SECURITY_NEGOTIATION -> {
+                    readSecurityNegotiation();
+                    yield true;
+                }
                 case AWAIT_CLIENT_SECURITY_CHOICE -> throw invalidMessage("RFB server sent unexpected data before client security choice");
-                case VNC_AUTH_CHALLENGE -> readVncAuthChallenge();
-                case SECURITY_RESULT -> readSecurityResult();
-                case SERVER_INIT -> readServerInit();
+                case VNC_AUTH_CHALLENGE -> {
+                    readVncAuthChallenge();
+                    yield true;
+                }
+                case SECURITY_RESULT -> {
+                    readSecurityResult();
+                    yield true;
+                }
+                case SERVER_INIT -> {
+                    readServerInit();
+                    yield true;
+                }
                 case SERVER_MESSAGE -> readServerMessage();
                 case FB_RECT_HEADER -> readFramebufferRectHeader();
-                case HEXTILE_TILE -> readHextileTile();
+                case HEXTILE_TILE -> {
+                    readHextileTile();
+                    yield true;
+                }
                 case STREAM_BYTES -> true;
                 case TERMINAL_EOF -> false;
             };
         }
 
         private boolean readServerBanner() throws IOException {
-            byte[] banner = readExactOrEof(BANNER_LENGTH);
+            byte[] banner = readExactOrEof();
             if (banner == null) {
                 return false;
             }
@@ -384,10 +399,10 @@ final class GuardedRfbSocket extends Socket {
             return true;
         }
 
-        private boolean readSecurityNegotiation() throws IOException {
+        private void readSecurityNegotiation() throws IOException {
             int minor = clientMinorVersion;
             if (minor < 0) {
-                throw unsupportedProtocolVersion("Unsupported RFB client protocol version");
+                throw unsupportedProtocolVersion();
             }
             if (minor == 3) {
                 byte[] typeBytes = readExact(4);
@@ -398,12 +413,8 @@ final class GuardedRfbSocket extends Socket {
                     if (reasonLen > MAX_RFB_REASON_BYTES) {
                         throw invalidMessage("RFB connection failure reason exceeds maximum allowed size");
                     }
-                    byte[] combined = new byte[8];
-                    System.arraycopy(typeBytes, 0, combined, 0, 4);
-                    System.arraycopy(reasonHeader, 0, combined, 4, 4);
-                    stage(combined);
-                    enterStream(reasonLen, Phase.TERMINAL_EOF);
-                    return true;
+                    stageFailureWithReason(typeBytes, reasonHeader, reasonLen);
+                    return;
                 }
                 if (secType == SECURITY_TYPE_NONE) {
                     if (!allowNoneSecurity) {
@@ -412,13 +423,13 @@ final class GuardedRfbSocket extends Socket {
                     stage(typeBytes);
                     guardedOut.enterClientInit();
                     phase = Phase.SERVER_INIT;
-                    return true;
+                    return;
                 }
                 if (secType == SECURITY_TYPE_VNC_AUTH) {
                     stage(typeBytes);
                     guardedOut.enterVncAuthResponse();
                     phase = Phase.VNC_AUTH_CHALLENGE;
-                    return true;
+                    return;
                 }
                 throw unsupportedSecurity("RFB security type is not supported by guard policy");
             }
@@ -437,7 +448,7 @@ final class GuardedRfbSocket extends Socket {
                 System.arraycopy(reasonHeader, 0, combined, 1, 4);
                 stage(combined);
                 enterStream(reasonLen, Phase.TERMINAL_EOF);
-                return true;
+                return;
             }
             byte[] types = readExact(count);
             ByteArrayOutputStream filtered = new ByteArrayOutputStream(count);
@@ -469,7 +480,6 @@ final class GuardedRfbSocket extends Socket {
             stage(packet);
             guardedOut.awaitSecuritySelection(minor);
             phase = Phase.AWAIT_CLIENT_SECURITY_CHOICE;
-            return true;
         }
 
         private void onClientSecurityChoice(int minor, int choice) throws IOException {
@@ -491,21 +501,20 @@ final class GuardedRfbSocket extends Socket {
             }
         }
 
-        private boolean readVncAuthChallenge() throws IOException {
+        private void readVncAuthChallenge() throws IOException {
             byte[] challenge = readExact(VNC_CHALLENGE_LENGTH);
             stage(challenge);
             phase = Phase.SECURITY_RESULT;
-            return true;
         }
 
-        private boolean readSecurityResult() throws IOException {
+        private void readSecurityResult() throws IOException {
             byte[] resultBuf = readExact(4);
             int status = readIntBigEndian(resultBuf, 0);
             if (status == 0) {
                 stage(resultBuf);
                 guardedOut.enterClientInit();
                 phase = Phase.SERVER_INIT;
-                return true;
+                return;
             }
             if (clientMinorVersion >= 8) {
                 byte[] reasonHeader = readExact(4);
@@ -513,19 +522,14 @@ final class GuardedRfbSocket extends Socket {
                 if (reasonLen > MAX_RFB_REASON_BYTES) {
                     throw invalidMessage("RFB security failure reason exceeds maximum allowed size");
                 }
-                byte[] combined = new byte[8];
-                System.arraycopy(resultBuf, 0, combined, 0, 4);
-                System.arraycopy(reasonHeader, 0, combined, 4, 4);
-                stage(combined);
-                enterStream(reasonLen, Phase.TERMINAL_EOF);
-                return true;
+                stageFailureWithReason(resultBuf, reasonHeader, reasonLen);
+                return;
             }
             stage(resultBuf);
             phase = Phase.TERMINAL_EOF;
-            return true;
         }
 
-        private boolean readServerInit() throws IOException {
+        private void readServerInit() throws IOException {
             byte[] header = readExact(SERVER_INIT_HEADER_LENGTH);
             int width = readUnsignedShortBigEndian(header, 0);
             int height = readUnsignedShortBigEndian(header, 2);
@@ -540,7 +544,6 @@ final class GuardedRfbSocket extends Socket {
             }
             stage(header);
             enterStream(nameLength, Phase.SERVER_MESSAGE);
-            return true;
         }
 
         private boolean readServerMessage() throws IOException {
@@ -703,7 +706,7 @@ final class GuardedRfbSocket extends Socket {
             };
         }
 
-        private boolean readHextileTile() throws IOException {
+        private void readHextileTile() throws IOException {
             int tileW = (hextileTileX == hextileTilesX - 1 && hextileRectWidth % 16 != 0)
                 ? (hextileRectWidth % 16)
                 : 16;
@@ -722,14 +725,14 @@ final class GuardedRfbSocket extends Socket {
             if ((subencoding & HEXTILE_RAW) != 0) {
                 stage(subByte);
                 enterStream((long) tileW * tileH * bpp, afterTile);
-                return true;
+                return;
             }
             int fixedLen = ((subencoding & HEXTILE_BACKGROUND) != 0 ? bpp : 0)
                 + ((subencoding & HEXTILE_FOREGROUND) != 0 ? bpp : 0);
             if ((subencoding & HEXTILE_ANY_SUBRECTS) == 0) {
                 stage(subByte);
                 enterStream(fixedLen, afterTile);
-                return true;
+                return;
             }
             byte[] prefixAndCount = readExact(fixedLen + 1);
             int numSubrects = prefixAndCount[fixedLen] & 0xFF;
@@ -739,7 +742,14 @@ final class GuardedRfbSocket extends Socket {
             stage(combined);
             long subrectSize = ((subencoding & HEXTILE_SUBRECTS_COLOURED) != 0 ? bpp : 0L) + 2L;
             enterStream((long) numSubrects * subrectSize, afterTile);
-            return true;
+        }
+
+        private void stageFailureWithReason(byte[] prefix4, byte[] reasonHeader, long reasonLen) {
+            byte[] combined = new byte[8];
+            System.arraycopy(prefix4, 0, combined, 0, 4);
+            System.arraycopy(reasonHeader, 0, combined, 4, 4);
+            stage(combined);
+            enterStream(reasonLen, Phase.TERMINAL_EOF);
         }
 
         private void enterStream(long byteCount, Phase nextPhase) {
@@ -754,11 +764,11 @@ final class GuardedRfbSocket extends Socket {
             }
         }
 
-        private byte[] readExactOrEof(int length) throws IOException {
-            byte[] buf = new byte[length];
+        private byte[] readExactOrEof() throws IOException {
+            byte[] buf = new byte[BANNER_LENGTH];
             int total = 0;
-            while (total < length) {
-                int n = raw.read(buf, total, length - total);
+            while (total < BANNER_LENGTH) {
+                int n = raw.read(buf, total, BANNER_LENGTH - total);
                 if (n < 0) {
                     if (total == 0) {
                         return null;
@@ -804,6 +814,7 @@ final class GuardedRfbSocket extends Socket {
         private int clientMsgHeaderPos;
         private int clientMsgHeaderTarget;
         private long remainingClientBodyBytes;
+        private int pendingSetPixelFormatBpp = -1;
 
         GuardedOutputStream(OutputStream raw) {
             this.raw = raw;
@@ -906,7 +917,12 @@ final class GuardedRfbSocket extends Socket {
                     case UNTRACKED -> remaining = 0;
                 }
             }
+            int nextBpp = pendingSetPixelFormatBpp;
             raw.write(b, off, len);
+            if (nextBpp >= 0) {
+                pendingSetPixelFormatBpp = -1;
+                updateBytesPerPixel(nextBpp);
+            }
         }
 
         private int clientMessageHeaderLength(int msgType) {
@@ -914,9 +930,8 @@ final class GuardedRfbSocket extends Socket {
                 case CLIENT_MSG_SET_PIXEL_FORMAT -> 20;
                 case CLIENT_MSG_SET_ENCODINGS -> 4;
                 case CLIENT_MSG_FB_UPDATE_REQUEST -> 10;
-                case CLIENT_MSG_KEY_EVENT -> 8;
                 case CLIENT_MSG_POINTER_EVENT -> 6;
-                case CLIENT_MSG_CUT_TEXT, CLIENT_MSG_SET_DESKTOP_SIZE -> 8;
+                case CLIENT_MSG_KEY_EVENT, CLIENT_MSG_CUT_TEXT, CLIENT_MSG_SET_DESKTOP_SIZE -> 8;
                 default -> -1;
             };
         }
@@ -924,7 +939,7 @@ final class GuardedRfbSocket extends Socket {
         private void finishClientMessageHeader() {
             switch (currentClientMsgType) {
                 case CLIENT_MSG_SET_PIXEL_FORMAT -> {
-                    updateBytesPerPixel(clientMsgHeaderBuf[4] & 0xFF);
+                    pendingSetPixelFormatBpp = clientMsgHeaderBuf[4] & 0xFF;
                     resetClientMessage();
                 }
                 case CLIENT_MSG_SET_ENCODINGS -> {
@@ -933,7 +948,7 @@ final class GuardedRfbSocket extends Socket {
                 }
                 case CLIENT_MSG_CUT_TEXT -> {
                     int len = readIntBigEndian(clientMsgHeaderBuf, 4);
-                    long bodyLen = len >= 0 ? len : Integer.toUnsignedLong(-len);
+                    long bodyLen = Integer.toUnsignedLong(len);
                     enterClientBody(bodyLen);
                 }
                 case CLIENT_MSG_SET_DESKTOP_SIZE -> {

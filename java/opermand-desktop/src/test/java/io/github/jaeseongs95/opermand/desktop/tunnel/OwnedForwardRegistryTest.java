@@ -124,17 +124,18 @@ class OwnedForwardRegistryTest {
             return new ForwardOpenResult.Opened(handle(41005, CleanupState.COMPLETE, lateReleases));
         };
 
-        assertThatThrownBy(() -> registry.openAndTrack("sess-race", racingForwarder, forwardRequest(), control(), T0.plusSeconds(60)))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+        assertOpenAndTrackFails(registry, "sess-race", racingForwarder, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_CLOSED);
         assertThat(lateReleases.get()).isEqualTo(1);
         assertThat(registry.activeForwardCount("sess-race")).isZero();
 
         // Already closed session rejects new opens and register calls
-        assertThatThrownBy(() -> registry.openAndTrack("sess-race", (r, c) -> new ForwardOpenResult.Opened(handle(1, CleanupState.COMPLETE, lateReleases)),
-            forwardRequest(), control(), T0.plusSeconds(60)))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+        assertOpenAndTrackFails(
+            registry,
+            "sess-race",
+            (r, c) -> new ForwardOpenResult.Opened(handle(1, CleanupState.COMPLETE, lateReleases)),
+            T0.plusSeconds(60),
+            DesktopErrorCode.DESKTOP_CLOSED
+        );
 
         assertThatThrownBy(() -> registry.register("sess-race", handle(41006, CleanupState.COMPLETE, lateReleases)))
             .isInstanceOf(DesktopFailureException.class)
@@ -148,28 +149,18 @@ class OwnedForwardRegistryTest {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, fixedClock);
         RemoteForwarder deadlineForwarder = (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE);
 
-        assertThatThrownBy(() -> registry.openAndTrack("sess-timeout", deadlineForwarder, forwardRequest(), control(), T0.plusSeconds(60)))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_START_TIMEOUT));
+        assertOpenAndTrackFails(registry, "sess-timeout", deadlineForwarder, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_START_TIMEOUT);
 
-        assertThatThrownBy(() -> registry.openAndTrack("sess-expired", deadlineForwarder, forwardRequest(), control(), T0))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+        assertOpenAndTrackFails(registry, "sess-expired", deadlineForwarder, T0, DesktopErrorCode.DESKTOP_EXPIRED);
 
         RemoteForwarder refusedChannel = (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.CHANNEL_OPEN_FAILED);
-        assertThatThrownBy(() -> registry.openAndTrack("sess-refused", refusedChannel, forwardRequest(), control(), T0.plusSeconds(60)))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TUNNEL_UNAVAILABLE));
+        assertOpenAndTrackFails(registry, "sess-refused", refusedChannel, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_TUNNEL_UNAVAILABLE);
 
         RemoteForwarder cancelled = (req, ctrl) -> new ForwardOpenResult.Refused(TransferFailureCause.CANCELLED);
-        assertThatThrownBy(() -> registry.openAndTrack("sess-cancel", cancelled, forwardRequest(), control(), T0.plusSeconds(60)))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+        assertOpenAndTrackFails(registry, "sess-cancel", cancelled, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_CLOSED);
 
         RemoteForwarder unconfirmed = (req, ctrl) -> new ForwardOpenResult.Unconfirmed(new UnconfirmedCause.TransportLost());
-        assertThatThrownBy(() -> registry.openAndTrack("sess-unconfirmed", unconfirmed, forwardRequest(), control(), T0.plusSeconds(60)))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_TRANSPORT_FAILED));
+        assertOpenAndTrackFails(registry, "sess-unconfirmed", unconfirmed, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
 
         assertThat(registry.teardownAll()).isNotEmpty();
     }
@@ -203,9 +194,7 @@ class OwnedForwardRegistryTest {
             now.set(T0.plusSeconds(20));
             return new ForwardOpenResult.Opened(handle(42001, CleanupState.COMPLETE, releases));
         };
-        assertThatThrownBy(() -> registry.openAndTrack("sess-exp-open", expiringOpened, forwardRequest(), control(), deadline))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+        assertOpenAndTrackFails(registry, "sess-exp-open", expiringOpened, deadline, DesktopErrorCode.DESKTOP_EXPIRED);
         assertThat(releases.get()).isEqualTo(1);
 
         // Lease expires while forwarder.open() returns Refused -> maps refusal to DESKTOP_EXPIRED
@@ -214,9 +203,7 @@ class OwnedForwardRegistryTest {
             now.set(T0.plusSeconds(20));
             return new ForwardOpenResult.Refused(TransferFailureCause.DEADLINE);
         };
-        assertThatThrownBy(() -> registry.openAndTrack("sess-exp-refused", expiringRefused, forwardRequest(), control(), deadline))
-            .isInstanceOf(DesktopFailureException.class)
-            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+        assertOpenAndTrackFails(registry, "sess-exp-refused", expiringRefused, deadline, DesktopErrorCode.DESKTOP_EXPIRED);
 
         // forgetSession on an open session does not remove active handles; null CleanupState maps to INCOMPLETE
         now.set(T0);
@@ -365,6 +352,22 @@ class OwnedForwardRegistryTest {
             assertThatThrownBy(() -> joinedError.get(5, TimeUnit.SECONDS))
                 .hasRootCauseInstanceOf(AssertionError.class);
         }
+    }
+
+    private static void assertOpenAndTrackFails(
+        OwnedForwardRegistry registry,
+        String sessionId,
+        RemoteForwarder forwarder,
+        Instant deadline,
+        DesktopErrorCode expectedCode
+    ) {
+        assertThatThrownBy(() -> {
+            try (ForwardHandle handle = registry.openAndTrack(sessionId, forwarder, forwardRequest(), control(), deadline)) {
+                throw new AssertionError("Expected openAndTrack() to fail with " + expectedCode + ", got port " + handle.localPort());
+            }
+        })
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(expectedCode));
     }
 
     private static ForwardRequest forwardRequest() {

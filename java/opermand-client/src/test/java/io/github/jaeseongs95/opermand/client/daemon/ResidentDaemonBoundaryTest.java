@@ -94,13 +94,13 @@ class ResidentDaemonBoundaryTest {
         Path oversizedTokFile = Files.writeString(dir.resolve("oversized.tok"), "x".repeat(SafeFilesystem.MAX_TOKEN_FILE_BYTES + 1), StandardCharsets.UTF_8);
 
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("blank-sources", "https://blank.example.test", blankTokFile.toString(), "BLANK_ROUTE_TOKEN", null, List.of(), List.of()),
+            new WatchRouteConfig.Route("blank-sources", "https://blank.example.test", blankTokFile.toString(), "OPERMAND_BLANK_ROUTE_TOKEN", null, List.of(), List.of()),
             new WatchRouteConfig.Route("oversized-file", "https://big.example.test", oversizedTokFile.toString(), null, null, List.of(), List.of()),
             new WatchRouteConfig.Route("no-global", "https://noglobal.example.test", null, null, null, List.of(), List.of())
         ), null);
 
         StandardEnvironment blankEnv = envOf(Map.of(
-            "BLANK_ROUTE_TOKEN", "   ",
+            "OPERMAND_BLANK_ROUTE_TOKEN", "   ",
             "OPERMAND_DEVICE_TOKEN", "   ",
             "BRIDGE_DEVICE_TOKEN", "   "
         ));
@@ -298,32 +298,12 @@ class ResidentDaemonBoundaryTest {
             """.formatted(SESSION_ID, keyWithBlankId, SESSION_ID, idWithBlankKey));
 
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "OPERMAND_PROD_TOKEN", null, List.of(), List.of())
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "OPERMAND_PROD_DEVICE_TOKEN", null, List.of(), List.of())
         ), null);
-        StandardEnvironment env = envOf(Map.of("OPERMAND_PROD_TOKEN", "tok"));
+        StandardEnvironment env = envOf(Map.of("OPERMAND_PROD_DEVICE_TOKEN", "tok"));
 
         AtomicInteger round = new AtomicInteger();
-        OperationObserver obs = new OperationObserver() {
-            @Override
-            public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
-                if (w != 10L) {
-                    return new BatchWatchResult(true, List.of(), false);
-                }
-                int r = round.getAndIncrement();
-                if (r == 0) {
-                    return new BatchWatchResult(true, List.of(
-                        new BatchWatchItemResult(null, keyWithBlankId, BatchWatchItemStatus.UNCHANGED, 5L, null),
-                        new BatchWatchItemResult(null, "   ", BatchWatchItemStatus.UNCHANGED, 9L, null),
-                        new BatchWatchItemResult("9".repeat(48), null, BatchWatchItemStatus.UNCHANGED, 9L, null)
-                    ), false);
-                }
-                return new BatchWatchResult(true, List.of(
-                    new BatchWatchItemResult("   ", keyWithBlankId, BatchWatchItemStatus.UNCHANGED, 7L, null)
-                ), false);
-            }
-            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
-            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
-        };
+        OperationObserver obs = createBlankIdBatchObserver(keyWithBlankId, round);
 
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-blank-");
         exec.setVirtualThreads(true);
@@ -357,9 +337,9 @@ class ResidentDaemonBoundaryTest {
     void legacyPollErrorClassificationBoundaries(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("legacy-err-state");
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("leg", "https://leg.example.test", null, "LEGACY_ROUTE_TOKEN", null, List.of(), List.of())
+            new WatchRouteConfig.Route("leg", "https://leg.example.test", null, "OPERMAND_LEGACY_ROUTE_TOKEN", null, List.of(), List.of())
         ), null);
-        StandardEnvironment env = envOf(Map.of("LEGACY_ROUTE_TOKEN", "tok"));
+        StandardEnvironment env = envOf(Map.of("OPERMAND_LEGACY_ROUTE_TOKEN", "tok"));
 
         String id503 = "1".repeat(48);
         String id404 = "2".repeat(48);
@@ -367,10 +347,6 @@ class ResidentDaemonBoundaryTest {
         String id403 = "4".repeat(48);
 
         OperationObserver legacyErrObserver = new OperationObserver() {
-            @Override
-            public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
-                return new BatchWatchResult(false, List.of(), false);
-            }
             @Override
             public ObservedOperation observeById(URI o, String a, String id, long w) {
                 if (id503.equals(id)) {
@@ -418,7 +394,9 @@ class ResidentDaemonBoundaryTest {
         Files.createDirectories(stateDir.resolve("watchers").resolve("last-wake.json"));
 
         // Pre-seed snapshot with:
-        // - two active watches having unparseable and null expiresAt (neither must be expired)
+        // - one active watch with unparseable expiresAt (must fail closed as EXPIRED)
+        // - one active watch with valid future expiresAt (must complete despite blocked mirror/last-wake.json)
+        // - one active watch with null expiresAt (must remain ACTIVE, not expired)
         // - one pending codex notice to trigger watchLoop drainPendingCodexWakes -> RejectedExecutionException backoff
         fs.writeAtomicFsync(stateDir.resolve("state.1.snap"), """
             {
@@ -431,6 +409,12 @@ class ResidentDaemonBoundaryTest {
                   "requestId": "%s", "operationKey": null, "target": "srv", "lastSeenVersion": 0,
                   "status": "ACTIVE", "createdAt": "2026-12-06T08:00:00Z",
                   "updatedAt": "2026-12-06T08:00:00Z", "expiresAt": "not-an-instant"
+                },
+                {
+                  "watchId": "w-ok-exp", "routeName": "prod", "host": "claude-code", "sessionId": "%s",
+                  "requestId": "%s", "operationKey": null, "target": "srv", "lastSeenVersion": 0,
+                  "status": "ACTIVE", "createdAt": "2026-12-06T08:00:00Z",
+                  "updatedAt": "2026-12-06T08:00:00Z", "expiresAt": "2026-12-06T10:00:00Z"
                 },
                 {
                   "watchId": "w-null-exp", "routeName": "prod", "host": "claude-code", "sessionId": "%s",
@@ -450,12 +434,16 @@ class ResidentDaemonBoundaryTest {
                 }
               ]
             }
-            """.formatted(SESSION_ID, "a".repeat(48), SESSION_ID, "b".repeat(48), SESSION_ID, "c".repeat(48)));
+            """.formatted(
+                SESSION_ID, "d".repeat(48),
+                SESSION_ID, "a".repeat(48),
+                SESSION_ID, "b".repeat(48),
+                SESSION_ID, "c".repeat(48)));
 
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "OPERMAND_PROD_TOKEN", null, List.of(), List.of())
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "OPERMAND_PROD_DEVICE_TOKEN", null, List.of(), List.of())
         ), null);
-        StandardEnvironment env = envOf(Map.of("OPERMAND_PROD_TOKEN", "tok"));
+        StandardEnvironment env = envOf(Map.of("OPERMAND_PROD_DEVICE_TOKEN", "tok"));
 
         OperationObserver completeOneObs = new OperationObserver() {
             @Override
@@ -482,11 +470,11 @@ class ResidentDaemonBoundaryTest {
             pool.execute(task);
         };
 
+        ResidentDaemon daemon = ResidentDaemon.tryStart(
+            stateDir, cfg, completeOneObs, new CompletionWaker(env, JSON, noopRunner()),
+            new CompletionInbox(dirInbox, JSON, FIXED_CLOCK), env, FIXED_CLOCK, fs, rejectThirdExec, JSON
+        ).orElseThrow();
         try {
-            ResidentDaemon daemon = ResidentDaemon.tryStart(
-                stateDir, cfg, completeOneObs, new CompletionWaker(env, JSON, noopRunner()),
-                new CompletionInbox(dirInbox, JSON, FIXED_CLOCK), env, FIXED_CLOCK, fs, rejectThirdExec, JSON
-            ).orElseThrow();
 
             assertThat(rejectedLatch.await(3, TimeUnit.SECONDS)).isTrue();
 
@@ -506,7 +494,7 @@ class ResidentDaemonBoundaryTest {
                 daemon.awaitShutdown(new CountDownLatch(1));
                 assertThat(Thread.currentThread().isInterrupted()).isTrue();
             } finally {
-                Thread.interrupted();
+                boolean _ = Thread.interrupted();
             }
 
             // Interrupted close() still completes cleanup and preserves interrupt flag.
@@ -515,9 +503,10 @@ class ResidentDaemonBoundaryTest {
                 daemon.close();
                 assertThat(Thread.currentThread().isInterrupted()).isTrue();
             } finally {
-                Thread.interrupted();
+                boolean _ = Thread.interrupted();
             }
         } finally {
+            daemon.close();
             pool.shutdown();
             assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
@@ -544,7 +533,7 @@ class ResidentDaemonBoundaryTest {
         Instant now = Instant.parse("2026-12-06T08:00:00Z");
         assertThat(ResidentDaemon.isExpired(null, now, "w-null")).isFalse();
         assertThat(ResidentDaemon.isExpired("   ", now, "w-blank")).isFalse();
-        assertThat(ResidentDaemon.isExpired("not-a-timestamp", now, "w-bad")).isFalse();
+        assertThat(ResidentDaemon.isExpired("not-a-timestamp", now, "w-bad")).isTrue();
         assertThat(ResidentDaemon.isExpired("2026-12-06T07:59:59Z", now, "w-past")).isTrue();
         assertThat(ResidentDaemon.isExpired("2026-12-06T08:00:01Z", now, "w-future")).isFalse();
     }
@@ -561,11 +550,11 @@ class ResidentDaemonBoundaryTest {
         WatchRouteConfig multiCfg = new WatchRouteConfig(List.of(
             new WatchRouteConfig.Route("crashing-route", "https://crash.example.test", null, null, null, List.of(), List.of()),
             new WatchRouteConfig.Route("healthy-route", "https://healthy.example.test", null, null, null, List.of(), List.of()),
-            new WatchRouteConfig.Route("bad-tok-route", "https://badtok.example.test", null, "BAD_ROUTE_TOKEN", null, List.of(), List.of())
+            new WatchRouteConfig.Route("bad-tok-route", "https://badtok.example.test", null, "OPERMAND_BAD_ROUTE_TOKEN", null, List.of(), List.of())
         ), null);
         StandardEnvironment legacyEnv = envOf(Map.of(
             "BRIDGE_DEVICE_TOKEN", "legacy-bridge-tok",
-            "BAD_ROUTE_TOKEN", "invalid token with space\r\n"
+            "OPERMAND_BAD_ROUTE_TOKEN", "invalid token with space\r\n"
         ));
         java.util.concurrent.atomic.AtomicReference<String> capturedAuth = new java.util.concurrent.atomic.AtomicReference<>();
         AtomicInteger badRouteCalls = new AtomicInteger();
@@ -611,24 +600,12 @@ class ResidentDaemonBoundaryTest {
         // 2. Transient RuntimeException inside watchLoop iteration is caught, logged with sanitization, and daemon stays alive
         Path stateDir2 = dir.resolve("watchloop-exception-state");
         WatchRouteConfig singleCfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "OPERMAND_PROD_TOKEN", null, List.of(), List.of())
+            new WatchRouteConfig.Route("prod", "https://prod.example.test", null, "OPERMAND_PROD_DEVICE_TOKEN", null, List.of(), List.of())
         ), null);
-        StandardEnvironment prodEnv = envOf(Map.of("OPERMAND_PROD_TOKEN", "tok-prod"));
+        StandardEnvironment prodEnv = envOf(Map.of("OPERMAND_PROD_DEVICE_TOKEN", "tok-prod"));
         CountDownLatch loopThrew = new CountDownLatch(1);
         AtomicInteger clockReads = new AtomicInteger();
-        Clock flakyClock = new Clock() {
-            @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
-            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
-            @Override
-            public Instant instant() {
-                // First instant() read happens in watchLoop -> drainPendingCodexWakes -> claimNextWake
-                if (clockReads.incrementAndGet() == 1) {
-                    loopThrew.countDown();
-                    throw new IllegalStateException("Simulated watchLoop failure with Bearer SECRET_LOOP_TOK");
-                }
-                return Instant.parse("2026-12-06T09:00:00Z");
-            }
-        };
+        Clock flakyClock = createFlakyOnceClock(loopThrew, clockReads);
         OperationObserver idleObs = new OperationObserver() {
             @Override public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
                 return new BatchWatchResult(true, List.of(), false);
@@ -726,6 +703,159 @@ class ResidentDaemonBoundaryTest {
             assertThat(observedAuthHeaders).contains("Bearer legit-route-token-42");
             assertThat(observedAuthHeaders).noneMatch(h -> h.contains("sensitive-value-"));
         }
+    }
+
+    @Test
+    @DisplayName("ResidentDaemon logs sanitized WARN on unsafe token file and retries batch watch after 5m backoff on transient 404/405")
+    void warnsWithoutSecretsOnUnsafeTokenFileAndRetriesBatchAfterBackoff(@TempDir Path dir) throws Exception {
+        SafeFilesystem fs = new SafeFilesystem();
+        SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("rd-ipc-");
+        exec.setVirtualThreads(true);
+
+        // 1. Unsafe tokenFile (symlink/junction or oversized) emits sanitized WARN without leaking raw path/contents
+        Path realDir = Files.createDirectories(dir.resolve("real-tok-dir"));
+        Path realTok = Files.writeString(realDir.resolve("secret-name.tok"), "SECRET_TOK_FILE_VAL", StandardCharsets.UTF_8);
+        Path linkDir = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(
+            dir.resolve("link-tok-dir"), realDir
+        );
+        ch.qos.logback.classic.Logger rdLogger =
+            (ch.qos.logback.classic.Logger) org.slf4j.LoggerFactory.getLogger(ResidentDaemon.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+            new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        rdLogger.addAppender(appender);
+        try {
+            WatchRouteConfig unsafeCfg = new WatchRouteConfig(List.of(
+                new WatchRouteConfig.Route("unsafe-tok", "https://unsafe.example.test", linkDir.resolve("secret-name.tok").toString(), null, null, List.of(), List.of())
+            ), null);
+            StandardEnvironment emptyEnv = envOf(Map.of());
+            OperationObserver noopObs = new OperationObserver() {
+                @Override public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> t, long w) { throw new AssertionError(); }
+                @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+                @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+            };
+            try (ResidentDaemon daemon = ResidentDaemon.tryStart(
+                dir.resolve("unsafe-tok-state"), unsafeCfg, noopObs,
+                new CompletionWaker(emptyEnv, JSON, noopRunner()), null, emptyEnv, FIXED_CLOCK, fs, exec, JSON
+            ).orElseThrow()) {
+                daemon.store().registerWatch("unsafe-tok", "codex", SESSION_ID, "a".repeat(48), null, "srv");
+                daemon.pollOnce(10L);
+            }
+            assertThat(appender.list).anyMatch(e ->
+                e.getLevel() == ch.qos.logback.classic.Level.WARN
+                    && e.getFormattedMessage().contains("unsafe-tok")
+                    && !e.getFormattedMessage().contains("secret-name.tok")
+                    && !e.getFormattedMessage().contains("SECRET_TOK_FILE_VAL")
+            );
+        } finally {
+            rdLogger.detachAppender(appender);
+            Files.deleteIfExists(linkDir);
+            assertThat(Files.exists(realTok)).isTrue();
+        }
+
+        // 2. Transient batchSupported=false backs off 5 minutes and then re-attempts watchBatch cleanly
+        java.util.concurrent.atomic.AtomicReference<Instant> nowRef =
+            new java.util.concurrent.atomic.AtomicReference<>(Instant.parse("2026-12-06T09:00:00Z"));
+        Clock mutableClock = new Clock() {
+            @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override public Instant instant() { return nowRef.get(); }
+        };
+        AtomicInteger batchCalls = new AtomicInteger();
+        OperationObserver recoveringObs = new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
+                if (w != 10L) {
+                    return new BatchWatchResult(true, List.of(), false);
+                }
+                int n = batchCalls.incrementAndGet();
+                if (n == 1) {
+                    return new BatchWatchResult(false, List.of(), false);
+                }
+                return new BatchWatchResult(true, List.of(), false);
+            }
+            @Override
+            public ObservedOperation observeById(URI o, String a, String id, long w) {
+                return new ObservedOperation(id, null, "srv", "RUNNING", null, null, null, true);
+            }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+        WatchRouteConfig batchCfg = new WatchRouteConfig(List.of(
+            new WatchRouteConfig.Route("retry-batch", "https://retry.example.test", null, "OPERMAND_RETRY_ROUTE_TOKEN", null, List.of(), List.of())
+        ), null);
+        StandardEnvironment batchEnv = envOf(Map.of("OPERMAND_RETRY_ROUTE_TOKEN", "tok-retry"));
+        CountDownLatch loopGate = new CountDownLatch(1);
+        TaskExecutor gatedExec = task -> exec.execute(() -> {
+            try {
+                if (!loopGate.await(5, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("Timed out waiting to release gated daemon loop");
+                }
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+            task.run();
+        });
+        ResidentDaemon daemon = ResidentDaemon.tryStart(
+            dir.resolve("retry-batch-state"), batchCfg, recoveringObs,
+            new CompletionWaker(batchEnv, JSON, noopRunner()), null, batchEnv, mutableClock, fs, gatedExec, JSON
+        ).orElseThrow();
+        try {
+            daemon.store().registerWatch("retry-batch", "codex", SESSION_ID, "b".repeat(48), null, "srv");
+            daemon.pollOnce(10L);
+            assertThat(batchCalls.get()).isEqualTo(1);
+            // Within 5m backoff window: skips watchBatch
+            nowRef.set(nowRef.get().plusSeconds(60L));
+            daemon.pollOnce(10L);
+            assertThat(batchCalls.get()).isEqualTo(1);
+            // After 5m backoff window: retries watchBatch and recovers
+            nowRef.set(nowRef.get().plusSeconds(300L));
+            daemon.pollOnce(10L);
+            assertThat(batchCalls.get()).isEqualTo(2);
+        } finally {
+            loopGate.countDown();
+            daemon.close();
+        }
+    }
+
+    private static OperationObserver createBlankIdBatchObserver(String keyWithBlankId, AtomicInteger round) {
+        return new OperationObserver() {
+            @Override
+            public BatchWatchResult watchBatch(URI o, String a, List<BatchWatchTarget> targets, long w) {
+                if (w != 10L) {
+                    return new BatchWatchResult(true, List.of(), false);
+                }
+                int r = round.getAndIncrement();
+                if (r == 0) {
+                    return new BatchWatchResult(true, List.of(
+                        new BatchWatchItemResult(null, keyWithBlankId, BatchWatchItemStatus.UNCHANGED, 5L, null),
+                        new BatchWatchItemResult(null, "   ", BatchWatchItemStatus.UNCHANGED, 9L, null),
+                        new BatchWatchItemResult("9".repeat(48), null, BatchWatchItemStatus.UNCHANGED, 9L, null)
+                    ), false);
+                }
+                return new BatchWatchResult(true, List.of(
+                    new BatchWatchItemResult("   ", keyWithBlankId, BatchWatchItemStatus.UNCHANGED, 7L, null)
+                ), false);
+            }
+
+            @Override public ObservedOperation observeById(URI o, String a, String id, long w) { throw new AssertionError(); }
+            @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
+        };
+    }
+
+    private static Clock createFlakyOnceClock(CountDownLatch loopThrew, AtomicInteger clockReads) {
+        return new Clock() {
+            @Override public ZoneOffset getZone() { return ZoneOffset.UTC; }
+            @Override public Clock withZone(java.time.ZoneId zone) { return this; }
+            @Override
+            public Instant instant() {
+                // First instant() read happens in watchLoop -> drainPendingCodexWakes -> claimNextWake
+                if (clockReads.incrementAndGet() == 1) {
+                    loopThrew.countDown();
+                    throw new IllegalStateException("Simulated watchLoop failure with Bearer SECRET_LOOP_TOK");
+                }
+                return Instant.parse("2026-12-06T09:00:00Z");
+            }
+        };
     }
 
     private static StandardEnvironment envOf(Map<String, Object> props) {

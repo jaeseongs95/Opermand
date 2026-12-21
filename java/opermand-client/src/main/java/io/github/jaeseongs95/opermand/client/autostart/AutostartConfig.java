@@ -16,7 +16,7 @@ public record AutostartConfig(
     Path workingDirectory
 ) {
 
-    private static final Pattern ENTRY_NAME_PATTERN = Pattern.compile("[A-Za-z0-9._-]{1,64}");
+    private static final Pattern ENTRY_NAME_PATTERN = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
     private static final SafeFilesystem SAFE_FS = new SafeFilesystem();
 
     public AutostartConfig {
@@ -49,7 +49,11 @@ public record AutostartConfig(
     private static void requireNoControlChars(String value, String fieldName) {
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (Character.isISOControl(c)) {
+            int type = Character.getType(c);
+            if (Character.isISOControl(c)
+                || type == Character.FORMAT
+                || type == Character.LINE_SEPARATOR
+                || type == Character.PARAGRAPH_SEPARATOR) {
                 throw new IllegalArgumentException("Autostart " + fieldName + " must not contain control characters");
             }
         }

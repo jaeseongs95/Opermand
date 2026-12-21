@@ -169,7 +169,40 @@ class ClientEnvPolicyTest {
         "MY_UNKNOWN_TOKEN",
         "FOO_BAR_TOKEN",
         "CUSTOM_SAFE_TOKEN",
-        "FOO=BAR"
+        "MY_CUSTOM_AUTH_TOKEN",
+        "FOO=BAR",
+        // Privileged and third-party token names must all be rejected
+        "OPERMAND_OWNER_TOKEN",
+        "BRIDGE_OWNER_TOKEN",
+        "OPERMAND_SUPERUSER_TOKEN",
+        "OPERMAND_SERVICE_TOKEN",
+        "OPERMAND_AGENT_TOKEN",
+        "BRIDGE_AGENT_TOKEN",
+        "OPERMAND_DEPLOY_TOKEN",
+        "BRIDGE_TUNNEL_TOKEN",
+        "OPERMAND_SERVER_TOKEN",
+        "OPERMAND_PROD_TOKEN",
+        "OPERMAND_DAEMON_TOKEN",
+        "OPERMAND_EXEC_TOKEN",
+        "OPERMAND_BYPASS_TOKEN",
+        "BRIDGE_CONTROL_TOKEN",
+        "OPERMAND_RELAY_TOKEN",
+        "BRIDGE_HOST_TOKEN",
+        "OPERMAND_AUTHZ_TOKEN",
+        "BRIDGE_IDENTITY_TOKEN",
+        "OPERMAND_ROUTE_ADMIN_TOKEN",
+        "OPERMAND_ROUTE_OWNER_TOKEN",
+        "TWITCH_PROD_AUTH_TOKEN",
+        "LINEAR_PROD_AUTH_TOKEN",
+        "SUPABASE_PROD_AUTH_TOKEN",
+        "MYAPP_PROD_ROUTE_TOKEN",
+        "CORP_ERP_DEVICE_TOKEN",
+        "OKTA_PROD_AUTH_TOKEN",
+        "AUTH0_PROD_AUTH_TOKEN",
+        "CLOUDFLARED_TUNNEL_AUTH_TOKEN",
+        "DATABRICKS_PROD_AUTH_TOKEN",
+        "SNOWFLAKE_PROD_AUTH_TOKEN",
+        "PAYPAL_PROD_AUTH_TOKEN"
     );
 
     private static final List<String> NON_TOKEN_OS_AND_CONFIG_KEYS = List.of(
@@ -257,20 +290,31 @@ class ClientEnvPolicyTest {
         assertThat(policy.isForbiddenPreservedEnvKey("CF_ACCESS_CLIENT_SECRET")).isFalse();
         assertThat(policy.isForbiddenTokenEnvKey("CF_ACCESS_CLIENT_SECRET")).isTrue();
 
-        // Legitimate bearer token env names pass both checks (with optional ASCII space padding)
+        // Legitimate bearer token env names pass both checks strictly without whitespace padding
         for (String allowed : List.of(
             "BRIDGE_TOKEN",
             "OPERMAND_TOKEN",
+            "OPERMAND_ROUTE_TOKEN",
+            "BRIDGE_ROUTE_TOKEN",
             "OPERMAND_DEVICE_TOKEN",
             "BRIDGE_DEVICE_TOKEN",
             "OPERMAND_PROD_DEVICE_TOKEN",
-            "MY_CUSTOM_AUTH_TOKEN",
-            " MY_CUSTOM_AUTH_TOKEN "
+            "OPERMAND_STAGING_DEVICE_TOKEN",
+            "OPERMAND_ROUTE_ALPHA_TOKEN",
+            "BRIDGE_CUSTOM_ROUTE_TOKEN"
         )) {
             assertThat(policy.isSafeEnvName(allowed)).as("isSafeEnvName(%s)", allowed).isTrue();
             assertThat(policy.isForbiddenPreservedEnvKey(allowed)).as("isForbiddenPreservedEnvKey(%s)", allowed).isFalse();
             assertThat(policy.isAllowedTokenEnvKey(allowed)).as("isAllowedTokenEnvKey(%s)", allowed).isTrue();
             assertThat(policy.isForbiddenTokenEnvKey(allowed)).as("isForbiddenTokenEnvKey(%s)", allowed).isFalse();
+        }
+
+        // Whitespace-padded names are rejected symmetrically across every policy check
+        for (String padded : List.of(" OPERMAND_PROD_DEVICE_TOKEN ", " MY_CUSTOM_AUTH_TOKEN ", " PATH ")) {
+            assertThat(policy.isSafeEnvName(padded)).as("isSafeEnvName(%s)", padded).isFalse();
+            assertThat(policy.isForbiddenPreservedEnvKey(padded)).as("isForbiddenPreservedEnvKey(%s)", padded).isTrue();
+            assertThat(policy.isAllowedTokenEnvKey(padded)).as("isAllowedTokenEnvKey(%s)", padded).isFalse();
+            assertThat(policy.isForbiddenTokenEnvKey(padded)).as("isForbiddenTokenEnvKey(%s)", padded).isTrue();
         }
     }
 
@@ -283,8 +327,25 @@ class ClientEnvPolicyTest {
         env.put(" PATH ", "/tmp/padded-path");
         env.put("ProgramFiles(x86)", "C:\\Program Files (x86)");
         env.put("LC_ALL", "C.UTF-8");
+        env.put("LC_CTYPE", "C.UTF-8");
         env.put("XDG_RUNTIME_DIR", "/run/user/1000");
+        env.put("XDG_STATE_HOME", "/tmp/xdg-state");
+        env.put("LC_API_TOKEN", "drop-lc-token");
+        env.put("LC_SECRET", "drop-lc-secret");
+        env.put("LC_\u200B", "drop-lc-zwsp");
+        env.put("LC_\u202E", "drop-lc-bidi");
+        env.put("LC_\u00A0", "drop-lc-nbsp");
+        env.put("LC_\u2028", "drop-lc-lsep");
+        env.put("LC_\u2029", "drop-lc-psep");
+        env.put("LC_\uFEFF", "drop-lc-bom");
+        env.put("LC_\u3000", "drop-lc-ideographic-space");
+        env.put("XDG_CONFIG_HOME", "/tmp/xdg-config");
+        env.put("XDG_DATA_DIRS", "/tmp/xdg-data");
+        env.put("XDG_SECRET_TOKEN", "drop-xdg-secret");
+        env.put("XDG_MY_PASSWORD", "drop-xdg-pass");
+        env.put("XDG_\u200B", "drop-xdg-zwsp");
         env.put("OPERMAND_DEVICE_TOKEN", "dev-tok");
+        env.put("OPERMAND_PROD_DEVICE_TOKEN", "drop-padded-request");
         env.put("CF_ACCESS_CLIENT_SECRET", "cf-secret");
         env.put("ANTIGRAVITY_CSRF_TOKEN", "ag-secret");
         env.put("BRIDGE_UI_TICKET_KEY", "ui-secret");
@@ -322,6 +383,10 @@ class ClientEnvPolicyTest {
         preserve.add("BAD KEY");
         preserve.add("KEY\nINJECT");
         preserve.add("OPERMAND_DEVICE_TOKEN");
+        preserve.add(" OPERMAND_PROD_DEVICE_TOKEN ");
+        preserve.add("LC_API_TOKEN");
+        preserve.add("XDG_SECRET_TOKEN");
+        preserve.add("XDG_CONFIG_HOME");
         preserve.add("CF_ACCESS_CLIENT_SECRET");
         preserve.add("ANTIGRAVITY_CSRF_TOKEN");
         preserve.add("BRIDGE_UI_TICKET_KEY");
@@ -356,7 +421,9 @@ class ClientEnvPolicyTest {
             "PATH",
             "ProgramFiles(x86)",
             "LC_ALL",
+            "LC_CTYPE",
             "XDG_RUNTIME_DIR",
+            "XDG_STATE_HOME",
             "OPERMAND_DEVICE_TOKEN",
             "CF_ACCESS_CLIENT_SECRET"
         );
@@ -366,22 +433,7 @@ class ClientEnvPolicyTest {
     @DisplayName("Separates trusted Antigravity wake env allowlist from untrusted preserveEnvKeys scrubbing")
     void separatesAntigravityWakeAllowlistFromUntrustedPreserve() {
         ClientEnvPolicy policy = ClientEnvPolicy.defaultPolicy();
-        Map<String, String> source = new LinkedHashMap<>();
-        source.put("PATH", "/usr/bin");
-        source.put("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234");
-        source.put("ANTIGRAVITY_CSRF_TOKEN", "csrf-tok");
-        source.put("ANTIGRAVITY_PROJECT_ID", "proj-1");
-        source.put("ANTIGRAVITY_AGENTAPI_EXE", "/usr/local/bin/agentapi");
-        source.put("ANTIGRAVITY_INTERNAL_KEY", "drop-internal");
-        source.put(" ANTIGRAVITY_CSRF_TOKEN ", "drop-padded");
-        source.put("ANTIGRAVITY_CSRF_TOKEN\u0085", "drop-ctrl");
-        source.put("MALLOC_CONF", "prof:true");
-        source.put("GRADLE_OPTS", "-javaagent:/tmp/x.jar");
-        source.put("OPERMAND_SECRET_ENV_FILE", "/tmp/secret.env");
-        source.put("AWS_SECRET_ACCESS_KEY", "aws-secret");
-        source.put("GITHUB_TOKEN", "ghp_secret");
-        source.put("OPENAI_API_KEY", "sk-secret");
-        source.put("OPERMAND_DEVICE_TOKEN", "dev-tok");
+        Map<String, String> source = createWakeEnvScrubFixture();
 
         // Untrusted preserveEnvKeys can NEVER retain any ANTIGRAVITY_* or forbidden key
         Map<String, String> untrusted = new LinkedHashMap<>(source);
@@ -415,5 +467,33 @@ class ClientEnvPolicyTest {
             "ANTIGRAVITY_PROJECT_ID",
             "ANTIGRAVITY_AGENTAPI_EXE"
         );
+    }
+
+    private static Map<String, String> createWakeEnvScrubFixture() {
+        Map<String, String> source = new LinkedHashMap<>();
+        source.put("PATH", "/usr/bin");
+        source.put("ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234");
+        source.put("ANTIGRAVITY_CSRF_TOKEN", "csrf-tok");
+        source.put("ANTIGRAVITY_PROJECT_ID", "proj-1");
+        source.put("ANTIGRAVITY_AGENTAPI_EXE", "/usr/local/bin/agentapi");
+        source.put("ANTIGRAVITY_INTERNAL_KEY", "drop-internal");
+        source.put(" ANTIGRAVITY_CSRF_TOKEN ", "drop-padded");
+        source.put("ANTIGRAVITY_CSRF_TOKEN\u0085", "drop-ctrl");
+        source.put("MALLOC_CONF", "prof:true");
+        source.put("GRADLE_OPTS", "-javaagent:/tmp/x.jar");
+        source.put("OPERMAND_SECRET_ENV_FILE", "/tmp/secret.env");
+        source.put("AWS_SECRET_ACCESS_KEY", "aws-secret");
+        source.put("GITHUB_TOKEN", "ghp_secret");
+        source.put("OPENAI_API_KEY", "sk-secret");
+        source.put("OPERMAND_DEVICE_TOKEN", "dev-tok");
+        source.put("LC_API_TOKEN", "drop-lc-tok");
+        source.put("LC_SECRET", "drop-lc-sec");
+        source.put("LC_\u200B", "drop-lc-zwsp");
+        source.put("XDG_CONFIG_HOME", "/tmp/drop-xdg-cfg");
+        source.put("XDG_DATA_DIRS", "/tmp/drop-xdg-data");
+        source.put("XDG_SECRET_TOKEN", "drop-xdg-tok");
+        source.put("XDG_MY_PASSWORD", "drop-xdg-pass");
+        source.put("XDG_\u200B", "drop-xdg-zwsp");
+        return source;
     }
 }

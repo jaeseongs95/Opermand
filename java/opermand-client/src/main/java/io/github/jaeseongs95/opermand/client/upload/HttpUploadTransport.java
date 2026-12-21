@@ -18,6 +18,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.client.BearerTokens;
+import io.github.jaeseongs95.opermand.client.ClientHttpSupport;
 import io.github.jaeseongs95.opermand.domain.file.FileName;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
@@ -80,7 +81,7 @@ public final class HttpUploadTransport implements UploadTransport {
         bodyMap.put("size", size);
         bodyMap.put("sha256", sha256.hex());
 
-        JsonNode json = sendJson(adminOrigin, "POST", resolveEndpoint(adminOrigin, "/api/artifacts"), validAuth, serialize(bodyMap));
+        JsonNode json = sendJsonPost(adminOrigin, resolveEndpoint(adminOrigin, "/api/artifacts"), validAuth, serialize(bodyMap));
         return ArtifactUuid.parse(requireString(json, "uuid"));
     }
 
@@ -102,7 +103,7 @@ public final class HttpUploadTransport implements UploadTransport {
         HttpRequest request = builder.PUT(HttpRequest.BodyPublishers.ofByteArray(bytes)).build();
         JsonNode json = executeAndParse(request);
         ArtifactUuid responseUuid = ArtifactUuid.parse(requireString(json, "uuid"));
-        int sequenceAck = requireInt(json, "sequence");
+        int sequenceAck = requireSequence(json);
         long receivedBytes = requireLong(json, "received");
         return new ChunkAck(responseUuid, sequenceAck, receivedBytes);
     }
@@ -114,7 +115,7 @@ public final class HttpUploadTransport implements UploadTransport {
         Objects.requireNonNull(uuid, "uuid");
 
         URI uri = resolveEndpoint(adminOrigin, "/api/artifacts/" + uuid.text() + "/complete");
-        JsonNode json = sendJson(adminOrigin, "POST", uri, validAuth, "{}");
+        JsonNode json = sendJsonPost(adminOrigin, uri, validAuth, "{}");
         return ArtifactUuid.parse(requireString(json, "uuid"));
     }
 
@@ -139,13 +140,13 @@ public final class HttpUploadTransport implements UploadTransport {
         return new StagedStatus(responseUuid, state, declaredBytes, receivedBytes, sha256);
     }
 
-    private JsonNode sendJson(URI adminOrigin, String method, URI uri, String authorizationHeader, String body) {
+    private JsonNode sendJsonPost(URI adminOrigin, URI uri, String authorizationHeader, String body) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
             .timeout(requestTimeout)
             .header("Content-Type", "application/json");
         applyAuthorizationHeader(builder, authorizationHeader);
         applyExtraHeaders(builder, adminOrigin);
-        HttpRequest request = builder.method(method, HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build();
+        HttpRequest request = builder.POST(HttpRequest.BodyPublishers.ofString(body, StandardCharsets.UTF_8)).build();
         return executeAndParse(request);
     }
 
@@ -158,24 +159,19 @@ public final class HttpUploadTransport implements UploadTransport {
         }
     }
 
+    private static final ClientHttpSupport HTTP_SUPPORT = new ClientHttpSupport();
+
     private void applyExtraHeaders(HttpRequest.Builder builder, URI adminOrigin) {
-        Map<String, String> extraHeaders = extraHeadersProvider.apply(adminOrigin);
-        if (extraHeaders != null) {
-            for (Map.Entry<String, String> entry : extraHeaders.entrySet()) {
-                BearerTokens.requireValidHeader(entry.getKey(), entry.getValue());
-                try {
-                    builder.header(entry.getKey(), entry.getValue());
-                } catch (IllegalArgumentException ex) {
-                    throw new IllegalArgumentException("Invalid HTTP header: " + entry.getKey());
-                }
-            }
-        }
+        HTTP_SUPPORT.applySafeExtraHeaders(builder, adminOrigin, extraHeadersProvider);
     }
 
     private JsonNode executeAndParse(HttpRequest request) {
         HttpResponse<String> response;
         try {
-            response = httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            response = httpClient.send(
+                request,
+                HTTP_SUPPORT.boundedUtf8BodyHandler(ClientHttpSupport.DEFAULT_MAX_RESPONSE_BYTES)
+            );
         } catch (IOException ex) {
             throw new UncheckedIOException("Upload HTTP request failed: " + request.uri(), ex);
         } catch (InterruptedException ex) {
@@ -202,19 +198,7 @@ public final class HttpUploadTransport implements UploadTransport {
     }
 
     private static void requireHttpOrigin(URI origin) {
-        Objects.requireNonNull(origin, "adminOrigin");
-        String scheme = origin.getScheme();
-        if ("https".equalsIgnoreCase(scheme)) {
-            return;
-        }
-        if ("http".equalsIgnoreCase(scheme)) {
-            String host = origin.getHost();
-            if ("localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "::1".equals(host) || "[::1]".equals(host)) {
-                return;
-            }
-            throw new IllegalArgumentException("Non-loopback origins must use https: " + origin);
-        }
-        throw new IllegalArgumentException("adminOrigin must use http (loopback only) or https scheme");
+        HTTP_SUPPORT.requireHttpOrigin(origin);
     }
 
     private static URI resolveEndpoint(URI origin, String path) {
@@ -231,10 +215,10 @@ public final class HttpUploadTransport implements UploadTransport {
         return child.asString();
     }
 
-    private static int requireInt(JsonNode node, String field) {
-        JsonNode child = node.get(field);
+    private static int requireSequence(JsonNode node) {
+        JsonNode child = node.get("sequence");
         if (child == null || !child.isIntegralNumber()) {
-            throw new IllegalStateException("Missing integer field '" + field + "' in upload response");
+            throw new IllegalStateException("Missing integer field 'sequence' in upload response");
         }
         return child.intValue();
     }
