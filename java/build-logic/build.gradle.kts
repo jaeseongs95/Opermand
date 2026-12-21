@@ -17,7 +17,7 @@ gradlePlugin {
     plugins {
         register("licenseCheck") {
             id = "opermand.license-check"
-            implementationClass = "io.github.jaeseongs95.opermand.build.LicenseCheckPlugin"
+            implementationClass = "io.github.jaeseongs95.opermand.buildlogic.LicenseCheckPlugin"
         }
     }
 }

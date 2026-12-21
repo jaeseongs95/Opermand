@@ -11,13 +11,13 @@ import org.junit.jupiter.api.Test;
 
 /**
  * Verifies AGPL-3.0-or-later dependency license policy rules in
- * {@code java/build-logic/src/main/java/io/github/jaeseongs95/opermand/build/LicenseCheckPlugin.java}
+ * {@code java/build-logic/src/main/java/io/github/jaeseongs95/opermand/buildlogic/LicenseCheckPlugin.java}
  * so incompatible licenses (EPL-1.0, EPL-2.0, CDDL-1.0) and substring MIT false positives are not accepted.
  */
 class LicenseCheckPolicyTest {
 
     private static final String PLUGIN_SOURCE =
-        "java/build-logic/src/main/java/io/github/jaeseongs95/opermand/build/LicenseCheckPlugin.java";
+        "java/build-logic/src/main/java/io/github/jaeseongs95/opermand/buildlogic/LicenseCheckPlugin.java";
 
     @Test
     @DisplayName("license check excludes incompatible EPL/CDDL from allowlist, uses word-boundary MIT matching, and embeds negative self-checks")
