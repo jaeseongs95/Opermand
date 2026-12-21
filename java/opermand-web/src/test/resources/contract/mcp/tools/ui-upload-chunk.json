@@ -1,7 +1,7 @@
 {
   "name": "ui-upload-chunk",
   "description": "Owner UI only: append the next upload chunk using its ticket and sequence.",
-  "descriptionSha256": "a116d593c211c9aad4b71af2a22e7dc3b600ce60198d85ab395e22222b390c1f",
+  "descriptionSha256": "6c93c26dfc3d5f36d422061dd641c0a2e2e1b57ccc79c50d1d3b33c3f7a8306a",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

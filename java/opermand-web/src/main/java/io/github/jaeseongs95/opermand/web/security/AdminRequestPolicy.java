@@ -1,5 +1,9 @@
 package io.github.jaeseongs95.opermand.web.security;
 
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.Enumeration;
 import java.util.Locale;
 import java.util.Objects;
@@ -67,12 +71,12 @@ public class AdminRequestPolicy {
     }
 
     private static boolean isAmbiguousOriginValue(String value) {
-        if (value.isBlank()) {
+        if (Utf8Text.hasInvalidOrHiddenCharacters(value) || value.isBlank()) {
             return true;
         }
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (c == ',' || Character.isWhitespace(c)) {
+            if (c == ',' || Character.isWhitespace(c) || Character.isSpaceChar(c)) {
                 return true;
             }
         }
@@ -90,7 +94,7 @@ public class AdminRequestPolicy {
         if (configured.isEmpty()) {
             return false;
         }
-        return readOriginHeader(request) instanceof OriginHeader.Single single && configured.equals(single.value());
+        return readOriginHeader(request) instanceof OriginHeader.Single(String value) && configured.equals(value);
     }
 
     /** Checks whether an optional {@code Origin} header (e.g. on Bearer requests or GETs) is either absent or a single header equal to {@code BRIDGE_ADMIN_ORIGIN}. */
@@ -177,20 +181,71 @@ public class AdminRequestPolicy {
         return contentEncoding.isBlank() || "identity".equalsIgnoreCase(contentEncoding.trim());
     }
 
+    /**
+     * Checks that a single {@code Content-Type} header is present (rejecting duplicate headers and control/hidden characters)
+     * and matches {@code expectedMediaType}. When {@code exact} is {@code true}, no parameters are permitted; otherwise only
+     * a single {@code charset=utf-8} parameter is permitted.
+     */
+    public static boolean hasMediaType(HttpServletRequest request, String expectedMediaType, boolean exact) {
+        String contentType = readSingleHeader(request, HttpHeaders.CONTENT_TYPE);
+        if (contentType == null || Utf8Text.hasInvalidOrHiddenCharacters(contentType)) {
+            return false;
+        }
+        String normalized = contentType.trim().toLowerCase(Locale.ROOT);
+        String expected = expectedMediaType.toLowerCase(Locale.ROOT);
+        if (exact) {
+            return normalized.equals(expected);
+        }
+        int semi = normalized.indexOf(';');
+        if (semi < 0) {
+            return normalized.equals(expected);
+        }
+        if (normalized.indexOf(';', semi + 1) >= 0) {
+            return false;
+        }
+        String base = normalized.substring(0, semi).trim();
+        if (!base.equals(expected)) {
+            return false;
+        }
+        String param = normalized.substring(semi + 1).trim();
+        int eq = param.indexOf('=');
+        if (eq < 0 || param.indexOf('=', eq + 1) >= 0) {
+            return false;
+        }
+        String key = param.substring(0, eq).trim();
+        String val = param.substring(eq + 1).trim();
+        return "charset".equals(key) && "utf-8".equals(val);
+    }
+
+    /** Decodes raw bytes strictly as UTF-8, throwing {@link CharacterCodingException} on malformed or unmappable sequences. */
+    public static String decodeUtf8Strict(byte[] bytes) throws CharacterCodingException {
+        return StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString();
+    }
+
+    /** Returns {@code true} if {@code value} contains any Unicode whitespace or space separator character. */
+    public static boolean containsWhitespace(String value) {
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (Character.isWhitespace(c) || Character.isSpaceChar(c)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Extracts a single non-empty {@code Authorization: Bearer <token>} value, rejecting duplicate, hidden/control, or whitespace-containing tokens. */
     public static String extractBearerToken(HttpServletRequest request) {
         String header = readSingleHeader(request, HttpHeaders.AUTHORIZATION);
         if (header == null || Utf8Text.hasInvalidOrHiddenCharacters(header) || !header.regionMatches(true, 0, "Bearer ", 0, 7)) {
             return null;
         }
-        String token = header.substring(7).trim();
-        if (token.isEmpty()) {
+        String token = header.substring(7);
+        if (token.isEmpty() || containsWhitespace(token)) {
             return null;
-        }
-        for (int i = 0; i < token.length(); i++) {
-            if (Character.isWhitespace(token.charAt(i))) {
-                return null;
-            }
         }
         return token;
     }

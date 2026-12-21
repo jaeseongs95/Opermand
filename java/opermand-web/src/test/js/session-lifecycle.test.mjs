@@ -294,7 +294,7 @@ test('app lifecycle coalesces pageshow+visibilitychange, blocks stale probe afte
 
     // 3. bootstrap() receiving 200 text/html (SESSION_RELOAD_REQUIRED) renders Reload page CTA, never Token password login
     globalThis.location.pathname = '/';
-    sessionResponder = () => htmlResponse('<!doctype html><html><body>Access Login</body></html>', 200);
+    sessionResponder = () => htmlResponse('<!doctype html><html lang="en"><body>Access Login</body></html>', 200);
     dispatchWin('pageshow', { persisted: true });
     await flush(30);
     const viewRoot = elementsById.get('view-root');
@@ -334,7 +334,8 @@ test('styles.css mobile breakpoint enforces >= 44px touch targets for inline car
     assert.ok(mobileBlock.includes(selector), `Expected mobile 44px touch target selector ${selector} in styles.css`);
   }
   assert.match(mobileBlock, /min-height:\s*44px/);
-  assert.match(mobileBlock, /\.toast-region\s*\{[^}]*top:\s*max\(12px,\s*env\(safe-area-inset-top,\s*12px\)\)[^}]*bottom:\s*auto/);
+  assert.match(mobileBlock, /\.toast-region\s*\{[^}]*position:\s*static[^}]*inset:\s*auto[^}]*width:\s*100%/);
+  assert.match(mobileBlock, /\.toast-region:empty\s*\{[^}]*display:\s*none/);
   assert.match(css, /\.toast\s*\{[^}]*overflow-wrap:\s*anywhere/);
   assert.match(css, /\.input-with-action\s+\.btn\s*\{[^}]*white-space:\s*nowrap/);
 

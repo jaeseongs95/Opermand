@@ -117,6 +117,17 @@ function buildKeyboardActions(ev) {
   return actions;
 }
 
+/**
+ * @param {any} root
+ * @param {{
+ *   registerCleanup?: (fn: () => void) => void,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   initialTab?: string | null,
+ * }} [options]
+ */
 export async function renderServersView(
   root,
   { registerCleanup = () => {}, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null, initialTab = null } = {}
@@ -639,6 +650,11 @@ export async function renderServersView(
       syncSessionButtons();
     }
 
+    /**
+     * @param {string} action
+     * @param {any} payload
+     * @param {{ onRetrySuccess?: (() => any) | null }} [options]
+     */
     async function callDesktop(action, payload, { onRetrySuccess = null } = {}) {
       if (desktopInFlight || desktopUnavailable) return false;
       desktopInFlight = true;

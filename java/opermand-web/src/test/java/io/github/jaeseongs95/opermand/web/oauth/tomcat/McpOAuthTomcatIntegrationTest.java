@@ -22,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -162,16 +163,16 @@ class McpOAuthTomcatIntegrationTest {
         PlatformTransactionManager noopTransactionManager() {
             return new PlatformTransactionManager() {
                 @Override
-                public TransactionStatus getTransaction(TransactionDefinition definition) {
+                public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) {
                     return new SimpleTransactionStatus();
                 }
 
                 @Override
-                public void commit(TransactionStatus status) {
+                public void commit(@NonNull TransactionStatus status) {
                 }
 
                 @Override
-                public void rollback(TransactionStatus status) {
+                public void rollback(@NonNull TransactionStatus status) {
                 }
             };
         }
@@ -740,8 +741,6 @@ class McpOAuthTomcatIntegrationTest {
         }
         @Override public int revokeAllTokenFamilies(Instant revokedAt, String revokedBy, OAuthRevocationReason reason) { return 0; }
         @Override public int denyAllPendingHandoffs(Instant now, String deniedBy) { return 0; }
-        @Override public int denyPendingHandoffsByClient(OAuthClientId clientId, Instant now, String deniedBy) { return 0; }
-        @Override public int invalidateUnconsumedAuthCodesByClient(OAuthClientId clientId, Instant now) { return 0; }
         @Override public int revokeTokenFamiliesByClient(OAuthClientId clientId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason) { return 0; }
         @Override public void insertRefreshToken(RefreshTokenRow row) { refreshTokens.put(row.tokenHash(), row); }
         @Override public Optional<RefreshTokenRow> findRefreshToken(String tokenHash) { return Optional.ofNullable(refreshTokens.get(tokenHash)); }

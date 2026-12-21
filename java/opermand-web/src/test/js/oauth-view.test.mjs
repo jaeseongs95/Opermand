@@ -65,7 +65,7 @@ class FakeElement {
   remove() { this.isConnected = false; }
   append(...nodes) { this.children.push(...nodes); }
   matchesSelector(selector) {
-    const attrMatch = selector.match(/^([a-z0-9-]*)\[([^=\]]+)(?:="([^"]*)")?\]$/i);
+    const attrMatch = selector.match(/^([a-z0-9-]*)\[([^=\]]+)(?:="([^"]*)")?]$/i);
     if (attrMatch) {
       const [, tag, attr, val] = attrMatch;
       if (tag && this.tagName !== tag.toUpperCase()) return false;

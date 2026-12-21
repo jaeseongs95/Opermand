@@ -3,14 +3,7 @@ package io.github.jaeseongs95.opermand.web.admin;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
-import java.nio.charset.StandardCharsets;
-import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
-import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.OptionalInt;
@@ -21,7 +14,6 @@ import java.util.regex.Pattern;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpSession;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
@@ -48,12 +40,11 @@ import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.SourceInput;
 import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
-import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
-import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
+import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
@@ -280,26 +271,10 @@ public class AdminRequestHelper {
         return AdminRequestPolicy.hasAllowedContentEncoding(request);
     }
 
-    /** Checks {@code Content-Type} strictly equals {@code expectedMediaType} (no parameters when {@code exact} is true) and {@code Content-Encoding} is absent or {@code identity}. */
+    /** Checks a single {@code Content-Type} header matches {@code expectedMediaType} (no params when {@code exact} is true; only {@code charset=utf-8} otherwise) and {@code Content-Encoding} is absent or {@code identity}. */
     public void requireContentTypeAndEncoding(HttpServletRequest request, String expectedMediaType, boolean exact, String errorCode) {
-        if (!hasAllowedContentEncoding(request)) {
+        if (!hasAllowedContentEncoding(request) || !AdminRequestPolicy.hasMediaType(request, expectedMediaType, exact)) {
             throw new AdminApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, errorCode);
-        }
-        String contentType = request.getContentType();
-        if (contentType == null || Utf8Text.hasInvalidOrHiddenCharacters(contentType)) {
-            throw new AdminApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, errorCode);
-        }
-        String normalized = contentType.trim().toLowerCase(Locale.ROOT);
-        if (exact) {
-            if (!normalized.equals(expectedMediaType)) {
-                throw new AdminApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, errorCode);
-            }
-        } else {
-            int semi = normalized.indexOf(';');
-            String base = semi >= 0 ? normalized.substring(0, semi).trim() : normalized;
-            if (!base.equals(expectedMediaType)) {
-                throw new AdminApiException(HttpStatus.UNSUPPORTED_MEDIA_TYPE, errorCode);
-            }
         }
     }
 
@@ -428,28 +403,27 @@ public class AdminRequestHelper {
         return waitMs;
     }
 
-    private String resolveDefaultTargetId() {
-        List<Target> entries = configuredTargets.entries();
-        if (entries.isEmpty()) {
+    static String optionalStrictString(JsonNode obj, String field) {
+        if (!obj.has(field)) {
             return null;
         }
-        if (entries.size() == 1) {
-            return entries.getFirst().id().value();
+        JsonNode node = obj.get(field);
+        if (node == null || node.isNull()) {
+            return null;
         }
-        return entries.stream()
-            .filter(t -> "default".equals(t.id().value()))
-            .findFirst()
-            .map(t -> t.id().value())
-            .orElse(null);
+        if (!node.isString()) {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+        }
+        return node.asString();
     }
 
-    private static String decodeStrictUtf8(byte[] bytes, String invalidJsonCode) {
+    private String resolveDefaultTargetId() {
+        return OperationViewPresenter.resolveDefaultTargetId(configuredTargets.entries());
+    }
+
+    static String decodeStrictUtf8(byte[] bytes, String invalidJsonCode) {
         try {
-            CharBuffer decoded = StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes));
-            return decoded.toString();
+            return AdminRequestPolicy.decodeUtf8Strict(bytes);
         } catch (CharacterCodingException ex) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, invalidJsonCode, ex);
         }

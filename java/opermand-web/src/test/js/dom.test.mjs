@@ -145,6 +145,7 @@ const {
   createLoadingState,
   createReadinessPoller,
   el,
+  isSafeHttpOrRelativeUrl,
   makeCopyButton,
   makePageHeader,
   makeReloadButton,
@@ -693,24 +694,24 @@ test('createReadinessPoller handles pending->online, timeout+retry, poll errors,
   clearToasts();
 });
 
+function assertFrozenProp(obj, key) {
+  assert.throws(() => {
+    Object.assign(obj, { [key]: 'other' });
+  }, TypeError);
+}
+
 test('ADMIN_AUTH_MODE and HOST_KEY_MODE are frozen enums with exact wire values', () => {
   assert.equal(Object.isFrozen(ADMIN_AUTH_MODE), true);
   assert.deepEqual(ADMIN_AUTH_MODE, { TOKEN: 'token', OIDC: 'oidc' });
-  assert.throws(() => {
-    ADMIN_AUTH_MODE.TOKEN = 'other';
-  }, TypeError);
+  assertFrozenProp(ADMIN_AUTH_MODE, 'TOKEN');
 
   assert.equal(Object.isFrozen(HOST_KEY_MODE), true);
   assert.deepEqual(HOST_KEY_MODE, { STRICT: 'strict', TOFU: 'tofu' });
-  assert.throws(() => {
-    HOST_KEY_MODE.STRICT = 'other';
-  }, TypeError);
+  assertFrozenProp(HOST_KEY_MODE, 'STRICT');
 
   assert.equal(Object.isFrozen(READINESS_POLL_STATE), true);
   assert.deepEqual(READINESS_POLL_STATE, { READY: 'ready', PENDING: 'pending', FAILED: 'failed' });
-  assert.throws(() => {
-    READINESS_POLL_STATE.READY = 'other';
-  }, TypeError);
+  assertFrozenProp(READINESS_POLL_STATE, 'READY');
 });
 
 test('backend-contract enums are frozen with exact wire values', () => {
@@ -728,9 +729,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     OAUTH_SETTINGS_NOT_SAVED: 'OAUTH_SETTINGS_NOT_SAVED',
     RESTART_BUSY: 'RESTART_BUSY',
   });
-  assert.throws(() => {
-    API_ERROR_CODE.UNAUTHENTICATED = 'other';
-  }, TypeError);
+  assertFrozenProp(API_ERROR_CODE, 'UNAUTHENTICATED');
 
   assert.equal(Object.isFrozen(DESKTOP_ADMIN_ACTION), true);
   assert.deepEqual(DESKTOP_ADMIN_ACTION, {
@@ -741,9 +740,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     AUTHENTICATE: 'authenticate',
     CLOSE: 'close',
   });
-  assert.throws(() => {
-    DESKTOP_ADMIN_ACTION.OPEN = 'other';
-  }, TypeError);
+  assertFrozenProp(DESKTOP_ADMIN_ACTION, 'OPEN');
 
   assert.equal(Object.isFrozen(DESKTOP_INPUT_ACTION), true);
   assert.deepEqual(DESKTOP_INPUT_ACTION, {
@@ -751,9 +748,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     POINTER: 'pointer',
     TEXT: 'text',
   });
-  assert.throws(() => {
-    DESKTOP_INPUT_ACTION.KEY = 'other';
-  }, TypeError);
+  assertFrozenProp(DESKTOP_INPUT_ACTION, 'KEY');
 
   assert.equal(Object.isFrozen(DESKTOP_ERROR_CODE), true);
   assert.deepEqual(DESKTOP_ERROR_CODE, {
@@ -763,18 +758,14 @@ test('backend-contract enums are frozen with exact wire values', () => {
     DESKTOP_NOT_FOUND: 'DESKTOP_NOT_FOUND',
     DESKTOP_TRANSPORT_CLOSED: 'DESKTOP_TRANSPORT_CLOSED',
   });
-  assert.throws(() => {
-    DESKTOP_ERROR_CODE.DESKTOP_EXPIRED = 'other';
-  }, TypeError);
+  assertFrozenProp(DESKTOP_ERROR_CODE, 'DESKTOP_EXPIRED');
 
   assert.equal(Object.isFrozen(SOURCE_CONTRACT), true);
   assert.deepEqual(SOURCE_CONTRACT, {
     NONE: 'none',
     PYTHON_SOURCE_V1: 'python-source-v1',
   });
-  assert.throws(() => {
-    SOURCE_CONTRACT.NONE = 'other';
-  }, TypeError);
+  assertFrozenProp(SOURCE_CONTRACT, 'NONE');
 
   assert.equal(Object.isFrozen(OPERATION_KIND), true);
   assert.deepEqual(OPERATION_KIND, {
@@ -784,30 +775,22 @@ test('backend-contract enums are frozen with exact wire values', () => {
     DOWNLOAD: 'download',
     DESKTOP: 'desktop',
   });
-  assert.throws(() => {
-    OPERATION_KIND.COMMAND = 'other';
-  }, TypeError);
+  assertFrozenProp(OPERATION_KIND, 'COMMAND');
 
   assert.equal(Object.isFrozen(OUTPUT_FORMAT), true);
   assert.deepEqual(OUTPUT_FORMAT, {
     TEXT: 'text',
     JSON: 'json',
   });
-  assert.throws(() => {
-    OUTPUT_FORMAT.TEXT = 'other';
-  }, TypeError);
+  assertFrozenProp(OUTPUT_FORMAT, 'TEXT');
 
   assert.equal(Object.isFrozen(TARGET_OS), true);
   assert.deepEqual(TARGET_OS, { LINUX: 'linux', WINDOWS: 'windows' });
-  assert.throws(() => {
-    TARGET_OS.LINUX = 'other';
-  }, TypeError);
+  assertFrozenProp(TARGET_OS, 'LINUX');
 
   assert.equal(Object.isFrozen(PROFILE_MODE), true);
   assert.deepEqual(PROFILE_MODE, { DIRECT: 'direct', EXISTING: 'existing' });
-  assert.throws(() => {
-    PROFILE_MODE.DIRECT = 'other';
-  }, TypeError);
+  assertFrozenProp(PROFILE_MODE, 'DIRECT');
 
   assert.equal(Object.isFrozen(AUTH_METHOD), true);
   assert.deepEqual(AUTH_METHOD, {
@@ -816,9 +799,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     AGENT: 'agent',
     KEYCHAIN: 'keychain',
   });
-  assert.throws(() => {
-    AUTH_METHOD.KEY = 'other';
-  }, TypeError);
+  assertFrozenProp(AUTH_METHOD, 'KEY');
 
   assert.equal(Object.isFrozen(SECRET_UPDATE_ACTION), true);
   assert.deepEqual(SECRET_UPDATE_ACTION, {
@@ -826,9 +807,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     REPLACE: 'replace',
     CLEAR: 'clear',
   });
-  assert.throws(() => {
-    SECRET_UPDATE_ACTION.KEEP = 'other';
-  }, TypeError);
+  assertFrozenProp(SECRET_UPDATE_ACTION, 'KEEP');
 
   assert.equal(Object.isFrozen(RELEASE_CHECK_STATUS), true);
   assert.deepEqual(RELEASE_CHECK_STATUS, {
@@ -836,9 +815,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     UP_TO_DATE: 'up_to_date',
     UPDATE_AVAILABLE: 'update_available',
   });
-  assert.throws(() => {
-    RELEASE_CHECK_STATUS.UNAVAILABLE = 'other';
-  }, TypeError);
+  assertFrozenProp(RELEASE_CHECK_STATUS, 'UNAVAILABLE');
 
   assert.equal(Object.isFrozen(OAUTH_CONTROL_MODE), true);
   assert.deepEqual(OAUTH_CONTROL_MODE, {
@@ -847,9 +824,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     OFF: 'OFF',
     MIXED: 'MIXED',
   });
-  assert.throws(() => {
-    OAUTH_CONTROL_MODE.ON = 'other';
-  }, TypeError);
+  assertFrozenProp(OAUTH_CONTROL_MODE, 'ON');
 
   assert.equal(Object.isFrozen(OAUTH_KEY_STATE), true);
   assert.deepEqual(OAUTH_KEY_STATE, {
@@ -857,18 +832,14 @@ test('backend-contract enums are frozen with exact wire values', () => {
     VERIFY_ONLY: 'VERIFY_ONLY',
     RETIRED: 'RETIRED',
   });
-  assert.throws(() => {
-    OAUTH_KEY_STATE.ACTIVE = 'other';
-  }, TypeError);
+  assertFrozenProp(OAUTH_KEY_STATE, 'ACTIVE');
 
   assert.equal(Object.isFrozen(DECISION_ACTION), true);
   assert.deepEqual(DECISION_ACTION, {
     APPROVE: 'approve',
     DENY: 'deny',
   });
-  assert.throws(() => {
-    DECISION_ACTION.APPROVE = 'other';
-  }, TypeError);
+  assertFrozenProp(DECISION_ACTION, 'APPROVE');
 
   assert.equal(Object.isFrozen(OPERATION_STATE), true);
   assert.deepEqual(OPERATION_STATE, {
@@ -884,9 +855,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     EXPIRED: 'expired',
     UNKNOWN: 'unknown',
   });
-  assert.throws(() => {
-    OPERATION_STATE.PENDING = 'other';
-  }, TypeError);
+  assertFrozenProp(OPERATION_STATE, 'PENDING');
 
   assert.equal(Object.isFrozen(RECONCILIATION_OUTCOME), true);
   assert.deepEqual(RECONCILIATION_OUTCOME, {
@@ -894,9 +863,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     FAILED: 'failed',
     NEVER_RAN: 'never_ran',
   });
-  assert.throws(() => {
-    RECONCILIATION_OUTCOME.COMPLETED = 'other';
-  }, TypeError);
+  assertFrozenProp(RECONCILIATION_OUTCOME, 'COMPLETED');
 
   assert.equal(Object.isFrozen(UI_STATUS_STATE), true);
   assert.deepEqual(UI_STATUS_STATE, {
@@ -905,9 +872,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     REVOKED: 'revoked',
     CANCELLING: 'cancelling',
   });
-  assert.throws(() => {
-    UI_STATUS_STATE.ACTIVE = 'other';
-  }, TypeError);
+  assertFrozenProp(UI_STATUS_STATE, 'ACTIVE');
 
   assert.equal(Object.isFrozen(UI_LOCALE), true);
   assert.deepEqual(UI_LOCALE, {
@@ -915,9 +880,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     KO: 'ko',
     EN: 'en',
   });
-  assert.throws(() => {
-    UI_LOCALE.AUTO = 'other';
-  }, TypeError);
+  assertFrozenProp(UI_LOCALE, 'AUTO');
 
   assert.equal(Object.isFrozen(UI_THEME), true);
   assert.deepEqual(UI_THEME, {
@@ -925,9 +888,7 @@ test('backend-contract enums are frozen with exact wire values', () => {
     LIGHT: 'light',
     DARK: 'dark',
   });
-  assert.throws(() => {
-    UI_THEME.SYSTEM = 'other';
-  }, TypeError);
+  assertFrozenProp(UI_THEME, 'SYSTEM');
 
   assert.equal(Object.isFrozen(ALERT_TONE), true);
   assert.deepEqual(ALERT_TONE, {
@@ -1096,5 +1057,27 @@ test('createReadinessPoller surfaces onOnline rejections instead of silently swa
   } finally {
     console.warn = origWarn;
     clearToasts();
+  }
+});
+
+test('isSafeHttpOrRelativeUrl allows safe http/https and single-slash relative URLs while rejecting unsafe schemes', () => {
+  assert.equal(isSafeHttpOrRelativeUrl('/downloads/abc/def?ticket=123'), true);
+  assert.equal(isSafeHttpOrRelativeUrl('https://127.0.0.1:8443/cb?code=1'), true);
+  assert.equal(isSafeHttpOrRelativeUrl('http://localhost/cb'), true);
+  for (const bad of [
+    '',
+    '  ',
+    '//evil.example/cb',
+    '/\\evil.example/cb',
+    'javascript:alert(1)',
+    'data:text/html,<script>',
+    'vbscript:msgbox(1)',
+    ' https://example.com/cb',
+    'https://example.com/cb\n',
+    'ftp://example.com/file',
+    null,
+    undefined,
+  ]) {
+    assert.equal(isSafeHttpOrRelativeUrl(bad), false, `expected unsafe URL rejection for ${String(bad)}`);
   }
 });

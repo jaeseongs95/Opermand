@@ -121,8 +121,8 @@ public class HistoryAdminController {
     }
 
     private static String formatCursor(HistoryCursor cursor) {
-        return cursor instanceof HistoryCursor.After after
-            ? after.createdAt().toEpochMilli() + ":" + after.id().value()
+        return cursor instanceof HistoryCursor.After(Instant createdAt, OperationId id)
+            ? createdAt.toEpochMilli() + ":" + id.value()
             : null;
     }
 

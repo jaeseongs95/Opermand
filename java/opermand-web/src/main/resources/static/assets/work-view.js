@@ -29,6 +29,18 @@ import {
 } from './dom.js';
 import { formatBytes, formatDateTime, formatNumber, formatOpKind, formatOpState, t } from './i18n.js';
 
+/**
+ * @param {any} root
+ * @param {{
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   onRefreshBanner?: () => any,
+ *   onPendingCountChange?: (count: number) => void,
+ *   registerCleanup?: (fn: () => void) => void,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ * }} [options]
+ */
 export async function renderWorkView(
   root,
   {
@@ -191,6 +203,14 @@ export async function renderWorkView(
     }
   }
 
+  /**
+   * @param {any} err
+   * @param {string} opId
+   * @param {string} shortId
+   * @param {string} decisionAction
+   * @param {any} cardFeedbackSlot
+   * @param {any[] | null} [lockButtons]
+   */
   async function handleDecisionError(err, opId, shortId, decisionAction, cardFeedbackSlot, lockButtons = null) {
     const targetSlot = cardFeedbackSlot || statusSlot;
     if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
@@ -329,6 +349,13 @@ export async function renderWorkView(
     pendingSlot.replaceChildren(list);
   }
 
+  /**
+   * @param {string} opId
+   * @param {string} shortId
+   * @param {string} [action]
+   * @param {any} [feedbackSlot]
+   * @param {any[] | null} [lockButtons]
+   */
   async function showStepUpPrompt(opId, shortId, action = DECISION_ACTION.APPROVE, feedbackSlot = statusSlot, lockButtons = null) {
     activePrompts.add(opId);
     const decisionAction = action === DECISION_ACTION.DENY ? DECISION_ACTION.DENY : DECISION_ACTION.APPROVE;

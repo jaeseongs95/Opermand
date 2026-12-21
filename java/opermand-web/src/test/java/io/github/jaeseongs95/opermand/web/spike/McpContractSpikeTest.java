@@ -23,7 +23,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- * Spike (a), cases P-01 .. P-09 : can the Spring AI MCP server (webmvc, Streamable HTTP, /mcp) present the tools, the
+ * Spike (a), cases P-01..P-09: can the Spring AI MCP server (webmvc, Streamable HTTP, /mcp) present the tools, the
  * input schemas, the tool _meta, the ui:// resource and the result shape of Contract 3.0? Real HTTP to the started server; JSON-RPC by hand so that the test
  * sees the raw wire JSON, not a client library's model of it.
  */
@@ -43,7 +43,7 @@ class McpContractSpikeTest {
     record Reply(int status, HttpHeaders headers, String body) {
     }
 
-    /** Constructor injection (anti-patterns SP1): Spring's TestContext resolves the parameters of an @Autowired test constructor, @LocalServerPort included. */
+    /** Constructor injection (antipatterns SP1): Spring's TestContext resolves the parameters of an @Autowired test constructor, @LocalServerPort included. */
     @Autowired
     McpContractSpikeTest(JsonMapper json, @LocalServerPort int port) {
         this.json = json;

@@ -114,11 +114,11 @@ public final class OAuthAuthorizeController {
             firstParam(params, "scope"),
             firstParam(params, "state")
         ));
-        if (result instanceof HandoffResult.Rejected rejected) {
-            HttpStatus status = rejected.error() == OAuthProtocolError.TEMPORARILY_UNAVAILABLE
+        if (result instanceof HandoffResult.Rejected(OAuthProtocolError error, String message)) {
+            HttpStatus status = error == OAuthProtocolError.TEMPORARILY_UNAVAILABLE
                 ? HttpStatus.SERVICE_UNAVAILABLE
                 : HttpStatus.BAD_REQUEST;
-            return htmlErrorResponse(status, "Authorization Request Rejected (" + rejected.error().wire() + ")", rejected.message(), 0L);
+            return htmlErrorResponse(status, "Authorization Request Rejected (" + error.wire() + ")", message, 0L);
         }
 
         HandoffResult.Created created = (HandoffResult.Created) result;

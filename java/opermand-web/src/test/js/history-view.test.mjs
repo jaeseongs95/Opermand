@@ -519,3 +519,64 @@ test('history view covers filters, date validation, pagination back, import draf
     globalThis.sessionStorage = prevSessionStorage;
   }
 });
+
+test('history-view blocks unsafe downloadUrl schemes and preserves page state when pagination fails', async () => {
+  const opDl = 'c'.repeat(48);
+  let failNextPage = false;
+  globalThis.fetch = async (url, opts = {}) => {
+    if (url === '/api/targets') return jsonResponse({ targets: [] });
+    if (url === '/api/automation-metrics') return jsonResponse({ pending: 0, queued: 0, running: 0, completed: 1, failed: 0, denied: 0, unknown: 0 });
+    if (url.startsWith('/api/history')) {
+      if (url.includes('cursor=page-2') && failNextPage) {
+        return jsonResponse({ detail: 'page-2 unavailable' }, 500);
+      }
+      return jsonResponse({
+        entries: [
+          { operation: { id: opDl, targetId: 'win-01', kind: 'download', state: 'completed', remotePath: '/tmp/a', createdAt: '2026-12-02T00:00:00Z' } },
+        ],
+        nextCursor: url.includes('cursor=page-2') ? null : 'page-2',
+      });
+    }
+    if (url === `/api/${opDl}`) {
+      return jsonResponse({ id: opDl, targetId: 'win-01', kind: 'download', state: 'completed', remotePath: '/tmp/a', createdAt: '2026-12-02T00:00:00Z', output: false });
+    }
+    if (url === `/api/${opDl}/download` && opts.method === 'POST') {
+      return jsonResponse({ downloadUrl: 'javascript:alert(1)' });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const root = new FakeElement('div');
+  let cleanupFn = null;
+  await renderHistoryView(root, { registerCleanup: fn => { cleanupFn = fn; } });
+
+  // Target cell has nowrap helper class (.cell-target)
+  const targetCell = root.queryAll(n => n.tagName === 'TD' && n.textContent === 'win-01')[0];
+  assert.equal(targetCell.className, 'cell-target');
+
+  // Unsafe javascript: downloadUrl is blocked (no anchor rendered)
+  const inspectBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Inspect')[0];
+  await inspectBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  const dlBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Get download link')[0];
+  await dlBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(root.queryAll(n => n.tagName === 'A' && n.href === 'javascript:alert(1)').length, 0);
+
+  // Failed pagination does not advance cursorStack / currentCursor
+  failNextPage = true;
+  const nextBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Load next page')[0];
+  await nextBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(root.queryAll(n => n.textContent.includes('page-2 unavailable')).length > 0);
+  // Retrying page 1 -> page 2 succeeds with Previous page enabled only after success (page 2)
+  failNextPage = false;
+  const searchBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Search')[0];
+  await searchBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  const nextBtn2 = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Load next page')[0];
+  await nextBtn2.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.ok(root.queryAll(n => n.textContent.includes('Page 2')).length > 0);
+  cleanupFn?.();
+});

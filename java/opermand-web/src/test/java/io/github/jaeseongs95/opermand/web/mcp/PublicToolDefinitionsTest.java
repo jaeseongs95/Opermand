@@ -37,6 +37,7 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.ImageContent;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -237,7 +238,7 @@ class PublicToolDefinitionsTest {
         assertThat(targetsRes.isError()).isFalse();
 
         // 2. submit with null request / missing required / unknown kind / conflicting fields / missing kind-specific fields
-        assertError(invokeNull(f.specs, "submit"), "OPERATION_INPUT_REQUIRED");
+        assertError(invokeSubmitNull(f.specs), "OPERATION_INPUT_REQUIRED");
         assertError(invoke(f.specs, "submit", Map.of("kind", "bogus", "operationKey", "op_key_1234567890_01")), "INVALID_OPERATION_INPUT");
         assertError(invoke(f.specs, "submit", Map.of("kind", "command", "operationKey", "op_key_1234567890_01", "remotePath", "/tmp/x")), "OPERATION_INPUT_CONFLICT");
         assertError(invoke(f.specs, "submit", Map.of("kind", "command", "operationKey", "op_key_1234567890_01")), "OPERATION_INPUT_REQUIRED");
@@ -852,8 +853,8 @@ class PublicToolDefinitionsTest {
         return specs.get(name).callHandler().apply(null, CallToolRequest.builder(name).arguments(args).build());
     }
 
-    private static CallToolResult invokeNull(Map<String, SyncToolSpecification> specs, String name) {
-        return specs.get(name).callHandler().apply(null, null);
+    private static CallToolResult invokeSubmitNull(Map<String, SyncToolSpecification> specs) {
+        return specs.get("submit").callHandler().apply(null, null);
     }
 
     private JsonNode textJson(CallToolResult result) {
@@ -1232,7 +1233,7 @@ class PublicToolDefinitionsTest {
     private static <T> ObjectProvider<T> fixedProvider(T value) {
         return new ObjectProvider<>() {
             @Override
-            public T getObject() {
+            public @NonNull T getObject() {
                 if (value == null) {
                     throw new IllegalStateException("absent");
                 }
@@ -1240,7 +1241,7 @@ class PublicToolDefinitionsTest {
             }
 
             @Override
-            public T getObject(Object... args) {
+            public @NonNull T getObject(Object @NonNull ... args) {
                 return getObject();
             }
 
@@ -1443,11 +1444,6 @@ class PublicToolDefinitionsTest {
         }
 
         @Override
-        public Optional<ArtifactRecord> findByOperation(OperationId operationId) {
-            return Optional.empty();
-        }
-
-        @Override
         public List<ArtifactRecord> holding() {
             return List.copyOf(records.values());
         }
@@ -1603,11 +1599,6 @@ class PublicToolDefinitionsTest {
         @Override
         public OutputLookup find(io.github.jaeseongs95.opermand.app.output.OutputId id, Instant now) {
             throw new UnsupportedOperationException();
-        }
-
-        @Override
-        public Optional<OutputManifest> findByOperation(OperationId operationId) {
-            return Optional.empty();
         }
 
         @Override

@@ -39,10 +39,12 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
 import io.github.jaeseongs95.opermand.domain.operation.DecisionAction;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
 import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
+import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.web.security.OAuthHandoffCookie;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
@@ -367,7 +369,7 @@ public final class OAuthAdminController {
         long refreshTtl = readLongOrDefault(body, FIELD_REFRESH_TTL, cur.refreshTokenTtl().toSeconds());
         long authCodeTtl = readLongOrDefault(body, FIELD_AUTH_CODE_TTL, cur.authCodeTtl().toSeconds());
         long handoffTtl = readLongOrDefault(body, FIELD_HANDOFF_TTL, cur.handoffTtl().toSeconds());
-        boolean dcrEnabled = readBooleanOrDefault(body, FIELD_DCR_ENABLED, cur.dcrEnabled());
+        boolean dcrEnabled = readDcrEnabledOrDefault(body, cur.dcrEnabled());
         long dcrMaxClientsRaw = readLongOrDefault(body, FIELD_DCR_MAX_CLIENTS, cur.dcrMaxClients());
         if (dcrMaxClientsRaw < OAuthRuntimePolicy.MIN_DCR_MAX_CLIENTS
             || dcrMaxClientsRaw > OAuthRuntimePolicy.MAX_DCR_MAX_CLIENTS) {
@@ -415,21 +417,13 @@ public final class OAuthAdminController {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
             }
             String rawHost = item.asString("");
-            if (rawHost.isEmpty() || rawHost.indexOf(',') >= 0 || containsWhitespace(rawHost)) {
+            if (rawHost.isEmpty() || Utf8Text.hasInvalidOrHiddenCharacters(rawHost)
+                || rawHost.indexOf(',') >= 0 || AdminRequestPolicy.containsWhitespace(rawHost)) {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
             }
             hosts.add(rawHost);
         }
         return hosts;
-    }
-
-    private static boolean containsWhitespace(String value) {
-        for (int i = 0; i < value.length(); i++) {
-            if (Character.isWhitespace(value.charAt(i))) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static String requireString(JsonNode body, String field) {
@@ -536,11 +530,11 @@ public final class OAuthAdminController {
             .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT));
     }
 
-    private static boolean readBooleanOrDefault(JsonNode body, String field, boolean fallback) {
-        if (!body.has(field) || body.get(field).isNull()) {
+    private static boolean readDcrEnabledOrDefault(JsonNode body, boolean fallback) {
+        if (!body.has(FIELD_DCR_ENABLED) || body.get(FIELD_DCR_ENABLED).isNull()) {
             return fallback;
         }
-        JsonNode node = body.get(field);
+        JsonNode node = body.get(FIELD_DCR_ENABLED);
         if (!node.isBoolean()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);
         }

@@ -9,6 +9,7 @@ import io.modelcontextprotocol.json.McpJsonMapper;
 import io.modelcontextprotocol.json.jackson3.JacksonMcpJsonMapper;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncResourceSpecification;
 import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
+import org.jspecify.annotations.NonNull;
 import org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerProperties;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanPostProcessor;
@@ -93,7 +94,7 @@ public class McpServerConfiguration {
     public static BeanPostProcessor mcpServerPropertiesCustomizer(ObjectProvider<McpToolCatalog> catalogProvider) {
         return new BeanPostProcessor() {
             @Override
-            public Object postProcessAfterInitialization(Object bean, String beanName) {
+            public Object postProcessAfterInitialization(@NonNull Object bean, @NonNull String beanName) {
                 if (bean instanceof McpServerProperties props) {
                     McpToolCatalog catalog = catalogProvider.getObject();
                     props.setName(catalog.serverName());

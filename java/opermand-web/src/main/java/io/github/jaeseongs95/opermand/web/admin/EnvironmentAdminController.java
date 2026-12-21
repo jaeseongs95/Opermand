@@ -1,6 +1,5 @@
 package io.github.jaeseongs95.opermand.web.admin;
 
-import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
@@ -59,7 +58,7 @@ public class EnvironmentAdminController {
     private String readValidatedJsonBody(HttpServletRequest request) {
         helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         byte[] raw = helper.readBoundedBytes(request, MAX_ENV_BODY_BYTES, OperationErrorCode.OPERATION_TOO_LARGE.name());
-        return new String(raw, StandardCharsets.UTF_8);
+        return AdminRequestHelper.decodeStrictUtf8(raw, AdminApiErrorCode.INVALID_JSON.wireCode());
     }
 
     private boolean modifiesOAuthKey(String rawJson) {

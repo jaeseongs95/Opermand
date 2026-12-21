@@ -107,7 +107,7 @@ public class AdminPersistentSessionService {
 
         // Defense against session fixation: revoke any stale persistent cookie attached to the login request.
         if (extractCookie(request) instanceof CookieExtraction.Present(String staleValue)) {
-            revokeByRawToken(staleValue, AdminSessionRevocationReason.LOGOUT);
+            revokeLogoutToken(staleValue);
         }
 
         Instant now = truncatedNow();
@@ -117,7 +117,7 @@ public class AdminPersistentSessionService {
         String familyId = UUID.randomUUID().toString();
         String rawToken = generateOpaqueToken();
         String tokenHash = sha256Hex(rawToken);
-        String csrfToken = randomHex(32);
+        String csrfToken = randomCsrfTokenHex();
         String clientFamily = ClientFingerprint.classify(request);
         String clientHash = sha256Hex(clientFamily);
         Instant expiresAt = now.plusSeconds(policy.ttlSeconds());
@@ -333,7 +333,7 @@ public class AdminPersistentSessionService {
             if (rawFamId instanceof String famId && !famId.isBlank()) {
                 store.revokeFamily(famId, now, AdminSessionRevocationReason.LOGOUT);
             } else if (extractCookie(request) instanceof CookieExtraction.Present(String presentValue)) {
-                revokeByRawToken(presentValue, AdminSessionRevocationReason.LOGOUT);
+                revokeLogoutToken(presentValue);
             }
         }
         clearAllSessionCookies(response);
@@ -461,12 +461,12 @@ public class AdminPersistentSessionService {
         return request != null && extractCookie(request) instanceof CookieExtraction.Present;
     }
 
-    private void revokeByRawToken(String rawToken, AdminSessionRevocationReason reason) {
+    private void revokeLogoutToken(String rawToken) {
         if (rawToken == null || !OPAQUE_TOKEN_SHAPE.matcher(rawToken).matches()) {
             return;
         }
         String hash = sha256Hex(rawToken);
-        store.findToken(hash).ifPresent(tok -> store.revokeFamily(tok.familyId(), truncatedNow(), reason));
+        store.findToken(hash).ifPresent(tok -> store.revokeFamily(tok.familyId(), truncatedNow(), AdminSessionRevocationReason.LOGOUT));
     }
 
     private void writeAuthCookie(HttpServletResponse response, String rawToken, long maxAgeSeconds) {
@@ -507,8 +507,8 @@ public class AdminPersistentSessionService {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
     }
 
-    private String randomHex(int byteLen) {
-        byte[] bytes = new byte[byteLen];
+    private String randomCsrfTokenHex() {
+        byte[] bytes = new byte[32];
         random.nextBytes(bytes);
         return HexFormat.of().formatHex(bytes);
     }

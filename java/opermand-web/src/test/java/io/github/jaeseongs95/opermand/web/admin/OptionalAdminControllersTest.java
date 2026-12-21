@@ -275,7 +275,7 @@ class OptionalAdminControllersTest {
             new java.security.SecureRandom()
         );
         ConfiguredTargets targets = List::of;
-        TargetSource source = id -> new TargetLookup.NotRegistered(id);
+        TargetSource source = TargetLookup.NotRegistered::new;
         return new AdminRequestHelper(mapper, noopDevices, sessionAdapter, settings, targets, source);
     }
 }

@@ -61,7 +61,7 @@ class NullInclusionSpikeTest {
     private final int port;
     private final JsonMapper json;
 
-    /** Constructor injection (anti-patterns SP1): Spring's TestContext resolves the parameters of an @Autowired test constructor, @LocalServerPort included. */
+    /** Constructor injection (antipatterns SP1): Spring's TestContext resolves the parameters of an @Autowired test constructor, @LocalServerPort included. */
     @Autowired
     NullInclusionSpikeTest(JsonMapper json, @LocalServerPort int port) {
         this.json = json;

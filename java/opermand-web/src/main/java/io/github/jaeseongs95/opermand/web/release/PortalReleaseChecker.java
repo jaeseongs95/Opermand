@@ -189,7 +189,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
                     if (!res.getStatusCode().is2xxSuccessful()) {
                         return null;
                     }
-                    return readBounded(res.getBody(), MAX_RESPONSE_BYTES);
+                    return readBounded(res.getBody());
                 });
             if (body == null || body.length == 0) {
                 return unavailable(now);
@@ -308,17 +308,17 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
         return new ReleasePayload(tagName.trim(), htmlUrl != null ? htmlUrl.trim() : null, publishedAt, draft, prerelease);
     }
 
-    private static byte[] readBounded(InputStream in, int maxBytes) throws IOException {
+    private static byte[] readBounded(InputStream in) throws IOException {
         if (in == null) {
             return null;
         }
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(Math.min(maxBytes, 8192));
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(8192);
         byte[] buf = new byte[4096];
         int total = 0;
         int read;
         while ((read = in.read(buf)) >= 0) {
             total += read;
-            if (total > maxBytes) {
+            if (total > MAX_RESPONSE_BYTES) {
                 return null;
             }
             out.write(buf, 0, read);

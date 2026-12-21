@@ -13,6 +13,7 @@ import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 
 import javax.crypto.Mac;
@@ -20,8 +21,7 @@ import javax.crypto.spec.SecretKeySpec;
 
 
 /**
- * HMAC-SHA256 signer and one-time verifier for download capability tickets and MCP Apps card tickets
- *.
+ * HMAC-SHA256 signer and one-time verifier for download capability tickets and MCP Apps card tickets.
  *
  * <p>Download tickets bind {@code artifactId}, {@code sha256}, {@code nonce}, {@code targetId}, {@code targetRevision},
  * and expiry (capped at 10 minutes or the artifact's expiry, whichever is earlier). {@code GET} claims and consumes the
@@ -89,30 +89,15 @@ public class UiTicketSigner {
         String targetRevision,
         boolean consume
     ) {
-        if (ticket == null || ticket.isBlank()) {
+        ParsedExpiry parsed = parseUnexpiredExpiry(ticket).orElse(null);
+        if (parsed == null) {
             return false;
         }
         int dot = ticket.indexOf('.');
-        if (dot <= 0 || dot != ticket.lastIndexOf('.')) {
-            return false;
-        }
-        String expPart = ticket.substring(0, dot);
-        if (!isUnsignedAsciiDigits(expPart)) {
-            return false;
-        }
-        long expEpoch;
-        Instant expiresAt;
-        try {
-            expEpoch = Long.parseLong(expPart);
-            expiresAt = Instant.ofEpochSecond(expEpoch);
-        } catch (NumberFormatException | DateTimeException | ArithmeticException ex) {
-            return false;
-        }
-        Instant now = clock.instant();
-        if (!expiresAt.isAfter(now)) {
-            return false;
-        }
         String presentedSig = ticket.substring(dot + 1);
+        long expEpoch = parsed.epoch();
+        Instant expiresAt = parsed.instant();
+        Instant now = clock.instant();
         String expectedSig = hmacBase64Url("dl:" + artifactId + ":" + sha256 + ":" + nonce + ":" + targetId + ":" + targetRevision + ":" + expEpoch);
         if (!MessageDigest.isEqual(presentedSig.getBytes(StandardCharsets.US_ASCII), expectedSig.getBytes(StandardCharsets.US_ASCII))) {
             return false;
@@ -154,27 +139,10 @@ public class UiTicketSigner {
     }
 
     private boolean isValidUnexpiredShape(String ticket) {
-        if (ticket == null || ticket.isBlank()) {
+        if (parseUnexpiredExpiry(ticket).isEmpty()) {
             return false;
         }
         int dot = ticket.indexOf('.');
-        if (dot <= 0 || dot != ticket.lastIndexOf('.')) {
-            return false;
-        }
-        String expPart = ticket.substring(0, dot);
-        if (!isUnsignedAsciiDigits(expPart)) {
-            return false;
-        }
-        Instant expiresAt;
-        try {
-            long expEpoch = Long.parseLong(expPart);
-            expiresAt = Instant.ofEpochSecond(expEpoch);
-        } catch (NumberFormatException | DateTimeException | ArithmeticException ex) {
-            return false;
-        }
-        if (!expiresAt.isAfter(clock.instant())) {
-            return false;
-        }
         String sig = ticket.substring(dot + 1);
         if (sig.length() != EXPECTED_SIG_LENGTH) {
             return false;
@@ -189,17 +157,41 @@ public class UiTicketSigner {
         return true;
     }
 
-    private static boolean isUnsignedAsciiDigits(String value) {
+    private Optional<ParsedExpiry> parseUnexpiredExpiry(String ticket) {
+        if (ticket == null || ticket.isBlank()) {
+            return Optional.empty();
+        }
+        int dot = ticket.indexOf('.');
+        if (dot <= 0 || dot != ticket.lastIndexOf('.')) {
+            return Optional.empty();
+        }
+        String expPart = ticket.substring(0, dot);
+        if (hasInvalidExpiryDigits(expPart)) {
+            return Optional.empty();
+        }
+        try {
+            long expEpoch = Long.parseLong(expPart);
+            Instant expiresAt = Instant.ofEpochSecond(expEpoch);
+            return expiresAt.isAfter(clock.instant()) ? Optional.of(new ParsedExpiry(expEpoch, expiresAt)) : Optional.empty();
+        } catch (NumberFormatException | DateTimeException | ArithmeticException ex) {
+            return Optional.empty();
+        }
+    }
+
+    private record ParsedExpiry(long epoch, Instant instant) {
+    }
+
+    private static boolean hasInvalidExpiryDigits(String value) {
         if (value.isEmpty()) {
-            return false;
+            return true;
         }
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
             if (c < '0' || c > '9') {
-                return false;
+                return true;
             }
         }
-        return true;
+        return false;
     }
 
     private String hmacBase64Url(String message) {

@@ -46,13 +46,24 @@ function unsupportedReasonText(reason) {
   }
 }
 
+/**
+ * @param {any} root
+ * @param {{
+ *   registerCleanup?: (fn: () => void) => void,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   onVersionUpdated?: ((version: any) => void) | null,
+ * }} [options]
+ */
 export async function renderUpdatesView(
   root,
   { registerCleanup, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null, onVersionUpdated = null } = {}
 ) {
   let loadSeq = 0;
   let loadAbort = null;
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { className: 'card-feedback' });
   const statusCardSlot = el('div', {}, createLoadingState());
   const poller = createReadinessPoller({
     root,

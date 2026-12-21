@@ -25,6 +25,17 @@ function consumeImportDraft() {
   return null;
 }
 
+/**
+ * @param {any} container
+ * @param {{
+ *   targets?: any[],
+ *   policySnapshot?: any,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ * }} [options]
+ */
 export function renderCommandPolicyPanel(
   container,
   { targets = [], policySnapshot, session = null, onSessionUpdated = null, isStale = () => false, signal = undefined } = {}

@@ -148,6 +148,15 @@ export async function renderHistoryView(root, options = {}) {
   return renderHistoryViewModule(root, options);
 }
 
+/**
+ * @param {any} root
+ * @param {{
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ * }} [options]
+ */
 export async function renderDevicesView(root, { isStale = () => false, signal = undefined, session = null, onSessionUpdated = null } = {}) {
   const feedbackSlot = el('div', { className: 'card-feedback', 'aria-live': 'polite' });
   const issuedSlot = el('div');

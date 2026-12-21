@@ -428,7 +428,7 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
     assert.equal(closeBtn.focusCalls, prevCloseFocus + 1);
     assert.equal(inputPayloads.length, 3);
 
-    // X11 KeySym mapping: ASCII, Latin-1 Supplement (U+00A0..U+00FF), and Unicode > U+00FF all transmit cleanly
+    // X11 KeySym mapping: ASCII, Latin-1 Supplement (U+00A0 to U+00FF), and Unicode > U+00FF all transmit cleanly
     const sentBefore = inputPayloads.length;
     for (const key of ['a', 'é', 'ü', '가']) {
       await canvasWrap.dispatch('keydown', { key, preventDefault: () => {} });

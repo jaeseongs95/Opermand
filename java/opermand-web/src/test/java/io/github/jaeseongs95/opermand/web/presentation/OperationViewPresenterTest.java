@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -205,7 +206,6 @@ class OperationViewPresenterTest {
         TargetSource source = id -> switch (id.value()) {
             case "default" -> new TargetLookup.Found(resolve(linRfb));
             case "xvnc" -> new TargetLookup.Disabled(id);
-            case "none" -> new TargetLookup.NotRegistered(id);
             case "win" -> new TargetLookup.Found(resolve(winRdp));
             case "winoff" -> new TargetLookup.Found(resolve(winRdpOff));
             default -> new TargetLookup.NotRegistered(id);
@@ -228,9 +228,9 @@ class OperationViewPresenterTest {
         assertThat(data.defaultTarget()).isEqualTo("default");
         assertThat(data.approval().ownerUrl()).isEqualTo("https://custom.opermand.test");
         assertThat(data.targets()).hasSize(5);
-        assertThat(data.targets().get(0).gui().backend()).isEqualTo(GuiBackendWire.RFB);
-        assertThat(data.targets().get(0).gui().status()).isEqualTo(GuiStatusWire.CONFIGURED);
-        assertThat(data.targets().get(0).filePolicy().mode()).isEqualTo(FileAccessModeWire.CONFIGURED_ROOT);
+        assertThat(data.targets().getFirst().gui().backend()).isEqualTo(GuiBackendWire.RFB);
+        assertThat(data.targets().getFirst().gui().status()).isEqualTo(GuiStatusWire.CONFIGURED);
+        assertThat(data.targets().getFirst().filePolicy().mode()).isEqualTo(FileAccessModeWire.CONFIGURED_ROOT);
         assertThat(data.targets().get(1).gui().backend()).isEqualTo(GuiBackendWire.XVNC);
         assertThat(data.targets().get(1).gui().status()).isEqualTo(GuiStatusWire.DISABLED);
         assertThat(data.targets().get(1).filePolicy().mode()).isEqualTo(FileAccessModeWire.TEST_SERVER_BYPASS);
@@ -258,7 +258,7 @@ class OperationViewPresenterTest {
         StubOutputManifestStore outputs = new StubOutputManifestStore();
         StubOutputPayloadStore payloads = new StubOutputPayloadStore();
         StubJournal journal = new StubJournal();
-        OperationViewPresenter presenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+        OperationViewPresenter presenter = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             artifacts, outputs, payloads, journal, null, null);
 
         // 1. UPLOAD with Completed(OwnerConfirmed) reconciliation + denied decision diagnostic
@@ -372,7 +372,7 @@ class OperationViewPresenterTest {
     void outputPagingAndErrorPaths() {
         StubOutputManifestStore outputs = new StubOutputManifestStore();
         StubOutputPayloadStore payloads = new StubOutputPayloadStore();
-        OperationViewPresenter presenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+        OperationViewPresenter presenter = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             new StubArtifactRegistry(), outputs, payloads, new StubJournal(), null, null);
 
         Operation cmdOp = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
@@ -434,7 +434,7 @@ class OperationViewPresenterTest {
     void adminOutputPageSupportsFormatAndFallback() {
         StubOutputManifestStore outputs = new StubOutputManifestStore();
         StubOutputPayloadStore payloads = new StubOutputPayloadStore();
-        OperationViewPresenter presenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+        OperationViewPresenter presenter = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             new StubArtifactRegistry(), outputs, payloads, new StubJournal(), null, null);
 
         byte[] textBytes = "plain-text".getBytes(StandardCharsets.UTF_8);
@@ -469,7 +469,7 @@ class OperationViewPresenterTest {
     @DisplayName("presentStagedFile, presentTransferStatus, and presentDesktopSession/Close cover all states")
     void presentStagedTransferAndDesktopViews() {
         StubJournal journal = new StubJournal();
-        OperationViewPresenter presenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+        OperationViewPresenter presenter = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             new StubArtifactRegistry(), new StubOutputManifestStore(), new StubOutputPayloadStore(), journal, null, null);
 
         ArtifactUuid uuid = new ArtifactUuid(java.util.UUID.fromString("11111111-2222-4333-8444-555555555555"));
@@ -591,7 +591,7 @@ class OperationViewPresenterTest {
         StubArtifactRegistry artifacts = new StubArtifactRegistry();
         StubOutputManifestStore outputs = new StubOutputManifestStore();
         StubOutputPayloadStore payloads = new StubOutputPayloadStore();
-        OperationViewPresenter p = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+        OperationViewPresenter p = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             artifacts, outputs, payloads, new StubJournal(), null, null);
 
         CommandInput dummyCmd = new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT);
@@ -780,7 +780,7 @@ class OperationViewPresenterTest {
                 return new DiskSpace(10_000_000L);
             }
         };
-        OperationViewPresenter seekPresenter = presenter(List.of(), id -> new TargetLookup.NotRegistered(id), null,
+        OperationViewPresenter seekPresenter = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             artifacts, outputs, seekableAndShortStore, new StubJournal(), null, null);
         assertThat(seekPresenter.readAdminOutputPage(OP_ID, 4, 4).text()).isEqualTo("4567");
     }
@@ -834,7 +834,7 @@ class OperationViewPresenterTest {
     private static <T> ObjectProvider<T> fixedProvider(T value) {
         return new ObjectProvider<>() {
             @Override
-            public T getObject() {
+            public @NonNull T getObject() {
                 if (value == null) {
                     throw new IllegalStateException("absent");
                 }
@@ -842,7 +842,7 @@ class OperationViewPresenterTest {
             }
 
             @Override
-            public T getObject(Object... args) {
+            public @NonNull T getObject(Object @NonNull ... args) {
                 return getObject();
             }
 

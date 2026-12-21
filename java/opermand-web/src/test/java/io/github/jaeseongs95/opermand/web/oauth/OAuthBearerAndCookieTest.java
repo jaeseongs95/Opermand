@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.servlet.http.Cookie;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
@@ -79,11 +80,12 @@ class OAuthBearerAndCookieTest {
 
         Map<OAuthFamilyId, Boolean> activeFamilies = new ConcurrentHashMap<>();
         OAuthRepository repo = new MinimalFamilyRepo(activeFamilies);
+        Path unusedDir = Path.of("/tmp/unused");
         OAuthServerSettings enabledSettings = new OAuthServerSettings(
-            true, true, PUBLIC_URL, "https://admin.example/oauth/authorize", PUBLIC_URL, Path.of("/tmp/unused")
+            true, true, PUBLIC_URL, "https://admin.example/oauth/authorize", PUBLIC_URL, unusedDir
         );
         OAuthServerSettings disabledSettings = new OAuthServerSettings(
-            false, false, PUBLIC_URL, "https://admin.example/oauth/authorize", PUBLIC_URL, Path.of("/tmp/unused")
+            false, false, PUBLIC_URL, "https://admin.example/oauth/authorize", PUBLIC_URL, unusedDir
         );
         OAuthServerRuntime runtime = new OAuthServerRuntime(
             enabledSettings, policyHolder, keyRing, uriPolicy, Clock.fixed(T0, ZoneOffset.UTC), new SecureRandom()
@@ -274,9 +276,9 @@ class OAuthBearerAndCookieTest {
 
     private static PlatformTransactionManager noopTxManager() {
         return new PlatformTransactionManager() {
-            @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
-            @Override public void commit(TransactionStatus status) {}
-            @Override public void rollback(TransactionStatus status) {}
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+            @Override public void commit(@NonNull TransactionStatus status) {}
+            @Override public void rollback(@NonNull TransactionStatus status) {}
         };
     }
 

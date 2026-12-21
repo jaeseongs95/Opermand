@@ -24,6 +24,7 @@ import java.util.function.Supplier;
 
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.Cookie;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.BeansException;
 import org.springframework.beans.factory.ObjectProvider;
@@ -324,7 +325,7 @@ class OAuthWebSecurityTest {
         List<Filter> filters = chain.getFilters();
         MockFilterChain capturingTail = new MockFilterChain() {
             @Override
-            public void doFilter(jakarta.servlet.ServletRequest request, jakarta.servlet.ServletResponse response) {
+            public void doFilter(jakarta.servlet.@NonNull ServletRequest request, jakarta.servlet.@NonNull ServletResponse response) {
                 capturedAuth.set(SecurityContextHolder.getContext().getAuthentication());
             }
         };
@@ -653,7 +654,7 @@ class OAuthWebSecurityTest {
     private static <T> ObjectProvider<T> providerOf(T value) {
         return new ObjectProvider<>() {
             @Override
-            public T getObject(Object... args) throws BeansException {
+            public @NonNull T getObject(Object @NonNull ... args) throws BeansException {
                 return value;
             }
 
@@ -663,7 +664,7 @@ class OAuthWebSecurityTest {
             }
 
             @Override
-            public T getIfAvailable(Supplier<T> defaultSupplier) throws BeansException {
+            public @NonNull T getIfAvailable(@NonNull Supplier<T> defaultSupplier) throws BeansException {
                 return value != null ? value : defaultSupplier.get();
             }
 
@@ -673,7 +674,7 @@ class OAuthWebSecurityTest {
             }
 
             @Override
-            public T getObject() throws BeansException {
+            public @NonNull T getObject() throws BeansException {
                 return value;
             }
         };

@@ -1491,7 +1491,7 @@ export function t(key, params = {}, lang = getLang()) {
     ? dict[key]
     : (Object.hasOwn(STRINGS.en, key) ? STRINGS.en[key] : key);
   const safeParams = params && typeof params === 'object' ? params : {};
-  return String(template).replace(/\{([A-Za-z0-9_]+)\}/g, (match, name) => (
+  return String(template).replace(/\{([A-Za-z0-9_]+)}/g, (match, name) => (
     Object.hasOwn(safeParams, name) ? String(safeParams[name]) : match
   ));
 }

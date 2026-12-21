@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.web.security;
 import java.net.Inet6Address;
 import java.net.InetAddress;
 import java.util.Objects;
+import java.util.Optional;
 
 import jakarta.servlet.http.HttpServletRequest;
 
@@ -59,7 +60,7 @@ public record SourceAddressKey(String value) {
             return new SourceAddressKey("unknown");
         }
         String trimmed = remoteAddr.trim();
-        InetAddress addr = parseIpLiteral(trimmed);
+        InetAddress addr = parseIpLiteral(trimmed).orElse(null);
         if (addr instanceof Inet6Address) {
             return new SourceAddressKey(truncate(formatIpv6Prefix64(addr.getAddress())));
         }
@@ -134,37 +135,36 @@ public record SourceAddressKey(String value) {
     }
 
     private static boolean isLoopbackLiteral(String remoteAddr) {
-        InetAddress addr = parseIpLiteral(remoteAddr);
-        return addr != null && addr.isLoopbackAddress();
+        return parseIpLiteral(remoteAddr).map(InetAddress::isLoopbackAddress).orElse(false);
     }
 
     private static boolean isValidIpLiteral(String candidate) {
-        return parseIpLiteral(candidate) != null;
+        return parseIpLiteral(candidate).isPresent();
     }
 
-    private static InetAddress parseIpLiteral(String candidate) {
+    private static Optional<InetAddress> parseIpLiteral(String candidate) {
         if (candidate == null || candidate.isBlank() || candidate.length() > MAX_LENGTH) {
-            return null;
+            return Optional.empty();
         }
         String clean = stripZone(candidate.trim());
         if (clean.isEmpty() || clean.indexOf('[') >= 0 || clean.indexOf(']') >= 0) {
-            return null;
+            return Optional.empty();
         }
         int lastColon = clean.lastIndexOf(':');
         if (lastColon < 0) {
             if (!isStrictDottedQuadIpv4(clean)) {
-                return null;
+                return Optional.empty();
             }
         } else {
             String suffix = clean.substring(lastColon + 1);
             if (suffix.indexOf('.') >= 0 && !isStrictDottedQuadIpv4(suffix)) {
-                return null;
+                return Optional.empty();
             }
         }
         try {
-            return InetAddress.ofLiteral(clean);
+            return Optional.of(InetAddress.ofLiteral(clean));
         } catch (IllegalArgumentException ex) {
-            return null;
+            return Optional.empty();
         }
     }
 

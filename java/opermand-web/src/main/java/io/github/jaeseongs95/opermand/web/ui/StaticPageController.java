@@ -26,7 +26,7 @@ public class StaticPageController {
     private static final MediaType TEXT_JAVASCRIPT_UTF8 = new MediaType("text", "javascript", StandardCharsets.UTF_8);
     private static final MediaType IMAGE_X_ICON = new MediaType("image", "x-icon");
     private static final String SHELL_CSP =
-        "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+        "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
             + "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
 
     private final Resource indexHtml = new ClassPathResource("static/index.html");

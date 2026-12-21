@@ -139,11 +139,22 @@ function defaultPlaceholder(meta) {
   return t('envDefaultHint', { value: display });
 }
 
+/**
+ * @param {any} root
+ * @param {{
+ *   registerCleanup?: (fn: () => void) => void,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   initialTab?: string | null,
+ * }} [options]
+ */
 export async function renderBridgeView(
   root,
   { registerCleanup, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null, initialTab = null } = {}
 ) {
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { className: 'card-feedback' });
   const editorSlot = el('div', {}, createLoadingState());
   let activeTabKey = initialTab || ENV_GROUP.GENERAL;
   let loadSeq = 0;

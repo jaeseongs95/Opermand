@@ -29,6 +29,7 @@ import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.modelcontextprotocol.spec.McpSchema.TextContent;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -338,6 +339,7 @@ class UiToolDefinitionsTest {
         SeededOutput largeOut = f.seedCompletedCommandWithOutput(UI_OWNER, "ui-owner-large-out-01", "x".repeat(5000));
         CallToolResult showLarge = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", largeOut.operation().id().value()));
         String largeTicket = metaString(showLarge, "sshApproval", "outputTicket");
+        assertThat(largeTicket).isNotNull();
         CallToolResult readDefault = invokeRaw(f.uiSpecs, "ui-read-command-output", Map.of(
             "id", largeOut.operation().id().value(), "outputId", largeOut.outputId().value(), "ticket", largeTicket
         ));
@@ -384,6 +386,7 @@ class UiToolDefinitionsTest {
             "direction", "upload", "remotePath", "/tmp/ui-num.txt", "target", "default", "elevate", false, "overwrite", false
         ));
         String ftTicket = metaString(showFt, "sshApproval", "bootstrapTicket");
+        assertThat(ftTicket).isNotNull();
         byte[] upBytes = "num-check".getBytes(StandardCharsets.UTF_8);
         String upSha = DIGESTER.digest(upBytes).hex();
         Map<String, Object> transferMap = Map.of(
@@ -403,6 +406,7 @@ class UiToolDefinitionsTest {
         assertThat(begun.isError()).isFalse();
         String transferId = textJson(begun).path("transferId").asString();
         String uploadTicket = metaString(begun, "sshApproval", "uploadTicket");
+        assertThat(uploadTicket).isNotNull();
         String chunkB64 = Base64.getEncoder().encodeToString(upBytes);
 
         assertUiRefused(f.uiSpecs, "ui-upload-chunk", Map.of(
@@ -466,6 +470,7 @@ class UiToolDefinitionsTest {
         assertThat(begun.isError()).isFalse();
         String transferId = textJson(begun).path("transferId").asString();
         String uploadTicket = metaString(begun, "sshApproval", "uploadTicket");
+        assertThat(uploadTicket).isNotNull();
 
         CallToolResult chunkOk = invokeRaw(f.uiSpecs, "ui-upload-chunk", Map.of(
             "id", transferId, "ticket", uploadTicket, "sequence", (short) 0, "data", Base64.getEncoder().encodeToString(payload)
@@ -1112,12 +1117,12 @@ class UiToolDefinitionsTest {
     private static <T> ObjectProvider<T> fixedProvider(T value) {
         return new ObjectProvider<>() {
             @Override
-            public T getObject() {
+            public @NonNull T getObject() {
                 return value;
             }
 
             @Override
-            public T getObject(Object... args) {
+            public @NonNull T getObject(Object @NonNull ... args) {
                 return value;
             }
 

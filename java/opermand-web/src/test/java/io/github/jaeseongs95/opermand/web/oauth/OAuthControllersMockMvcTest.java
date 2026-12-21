@@ -31,6 +31,7 @@ import java.util.function.Supplier;
 
 import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.Cookie;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -177,7 +178,7 @@ class OAuthControllersMockMvcTest {
             new java.security.SecureRandom()
         );
         ConfiguredTargets configuredTargets = List::of;
-        TargetSource targetSource = id -> new io.github.jaeseongs95.opermand.domain.target.TargetLookup.NotRegistered(id);
+        TargetSource targetSource = io.github.jaeseongs95.opermand.domain.target.TargetLookup.NotRegistered::new;
         adminHelper = new AdminRequestHelper(
             jsonMapper, deviceTokens, sessionAdapter, webSecuritySettings, configuredTargets, targetSource
         );
@@ -1101,7 +1102,7 @@ class OAuthControllersMockMvcTest {
                 sessionAdapter,
                 webSecuritySettings,
                 List::of,
-                id -> new io.github.jaeseongs95.opermand.domain.target.TargetLookup.NotRegistered(id)
+                io.github.jaeseongs95.opermand.domain.target.TargetLookup.NotRegistered::new
             ),
             webSecuritySettings
         );
@@ -1323,7 +1324,9 @@ class OAuthControllersMockMvcTest {
             .andExpect(status().isFound())
             .andExpect(header().string(HttpHeaders.LOCATION, "/oauth"))
             .andReturn();
-        String rawHandoff = extractCookieValue(authRes.getResponse().getHeader(HttpHeaders.SET_COOKIE), OAuthHandoffCookie.HOST_COOKIE_NAME);
+        String setCookie = authRes.getResponse().getHeader(HttpHeaders.SET_COOKIE);
+        assertThat(setCookie).isNotNull();
+        String rawHandoff = extractCookieValue(setCookie, OAuthHandoffCookie.HOST_COOKIE_NAME);
         Cookie handoffCookie = new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, rawHandoff);
 
         MvcResult consentView = mockMvc.perform(get("/api/oauth/consent/current")
@@ -1604,13 +1607,13 @@ class OAuthControllersMockMvcTest {
             }
 
             @Override
-            public ServletInputStream getInputStream() {
+            public @NonNull ServletInputStream getInputStream() {
                 return new ServletInputStream() {
                     @Override public boolean isFinished() { return false; }
                     @Override public boolean isReady() { return true; }
                     @Override public void setReadListener(jakarta.servlet.ReadListener readListener) {}
                     @Override public int read() throws IOException { throw new IOException("simulated disconnect"); }
-                    @Override public int read(byte[] b, int off, int len) throws IOException { throw new IOException("simulated disconnect"); }
+                    @Override public int read(byte @NonNull [] b, int off, int len) throws IOException { throw new IOException("simulated disconnect"); }
                 };
             }
         };
@@ -1649,18 +1652,18 @@ class OAuthControllersMockMvcTest {
 
     private static <T> ObjectProvider<T> singleProvider(T value) {
         return new ObjectProvider<>() {
-            @Override public T getObject(Object... args) throws BeansException { return value; }
+            @Override public @NonNull T getObject(Object @NonNull ... args) throws BeansException { return value; }
             @Override public T getIfAvailable() throws BeansException { return value; }
-            @Override public T getIfAvailable(Supplier<T> defaultSupplier) throws BeansException { return value; }
+            @Override public @NonNull T getIfAvailable(@NonNull Supplier<T> defaultSupplier) throws BeansException { return value; }
             @Override public T getIfUnique() throws BeansException { return value; }
-            @Override public T getObject() throws BeansException { return value; }
+            @Override public @NonNull T getObject() throws BeansException { return value; }
         };
     }
 
     private static final class NoopTxManager implements PlatformTransactionManager {
-        @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
-        @Override public void commit(TransactionStatus status) {}
-        @Override public void rollback(TransactionStatus status) {}
+        @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+        @Override public void commit(@NonNull TransactionStatus status) {}
+        @Override public void rollback(@NonNull TransactionStatus status) {}
     }
 
     private static final class InMemoryKeyStore implements OAuthSigningKeyStore {

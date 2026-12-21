@@ -1,11 +1,15 @@
 package io.github.jaeseongs95.opermand.web.presentation;
 
 import java.net.URI;
+import java.util.Map;
 import java.util.Objects;
 
+import jakarta.servlet.http.HttpServletRequest;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
@@ -17,6 +21,7 @@ import tools.jackson.databind.exc.JsonNodeException;
 import io.github.jaeseongs95.opermand.domain.error.PortalException;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
 
 /**
  * Single admin HTTP exception handler extending {@link ResponseEntityExceptionHandler} (A-WEB, stage 4 design B-7).
@@ -61,6 +66,25 @@ public class AdminExceptionHandler extends ResponseEntityExceptionHandler {
     @ExceptionHandler(JsonNodeException.class)
     public ResponseEntity<ProblemDetail> handleJsonNodeException(JsonNodeException ex) {
         LOG.debug("Out-of-range or invalid JSON value rejected at admin HTTP boundary", ex);
+        return problemResponse(presenter.toProblemDetail(
+            RefusalResult.from(new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT, ex))
+        ));
+    }
+
+    @ExceptionHandler(McpSecurityConfiguration.MalformedFormBodyException.class)
+    public ResponseEntity<?> handleMalformedFormBody(
+        McpSecurityConfiguration.MalformedFormBodyException ex,
+        HttpServletRequest request
+    ) {
+        LOG.debug("Malformed form or query parameters rejected at HTTP boundary", ex);
+        if (McpSecurityConfiguration.isOAuthEndpointPath(request)) {
+            return ResponseEntity.status(HttpStatus.BAD_REQUEST)
+                .contentType(MediaType.APPLICATION_JSON)
+                .header(HttpHeaders.CACHE_CONTROL, "no-store")
+                .header(HttpHeaders.PRAGMA, "no-cache")
+                .header("X-Content-Type-Options", "nosniff")
+                .body(Map.of("error", "invalid_request"));
+        }
         return problemResponse(presenter.toProblemDetail(
             RefusalResult.from(new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT, ex))
         ));

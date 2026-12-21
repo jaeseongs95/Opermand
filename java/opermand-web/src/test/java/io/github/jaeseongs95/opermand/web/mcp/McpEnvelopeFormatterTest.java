@@ -33,7 +33,7 @@ class McpEnvelopeFormatterTest {
 
     @Test
     @DisplayName("Formats Contract 3.0 success, PNG image attachment, and all refusal exception types without leaking quota details")
-    void formatsSuccessImageAndRefusals() throws Exception {
+    void formatsSuccessImageAndRefusals() {
         CallToolResult ok = formatter.executePublic(() -> Map.of("hello", "world"));
         assertThat(ok.isError()).isFalse();
         assertThat(ok.content()).hasSize(1);
@@ -84,7 +84,7 @@ class McpEnvelopeFormatterTest {
 
     @Test
     @DisplayName("Formats runtime exceptions as MCP error envelopes while propagating fatal JVM Error subclasses uncaught")
-    void formatsExceptionsAndPropagatesFatalErrors() throws Exception {
+    void formatsExceptionsAndPropagatesFatalErrors() {
         CallToolResult publicRuntimeErr = formatter.executePublic(() -> {
             throw new IllegalStateException("unexpected runtime failure");
         });

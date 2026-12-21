@@ -43,7 +43,7 @@ class ContractBaselineIntegrityTest {
             assertThat(route.path("port").asString()).as(key).isIn("mcp", "admin");
             String pattern = route.path("pathPattern").asString();
             if (pattern.startsWith("^") && !pattern.contains(" with query ")) {
-                Pattern.compile(pattern);
+                assertThat(Pattern.compile(pattern)).isNotNull();
             }
         }
         JsonNode last = routes.get(routes.size() - 1);

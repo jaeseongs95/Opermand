@@ -16,6 +16,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
@@ -156,7 +157,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     }
 
     @Override
-    public void configure(HttpSecurity http) throws Exception {
+    public void configure(HttpSecurity http) {
         ClientRegistrationRepository repo = clientRegistrations.getIfAvailable();
         if (repo == null) {
             throw new IllegalStateException("ClientRegistrationRepository bean is required when BRIDGE_ADMIN_AUTH_MODE=oidc");
@@ -308,12 +309,12 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         }
 
         @Override
-        public OAuth2AuthorizationRequest resolve(HttpServletRequest request) {
+        public OAuth2AuthorizationRequest resolve(@NonNull HttpServletRequest request) {
             return applyStepUpParameters(request, delegate.resolve(request));
         }
 
         @Override
-        public OAuth2AuthorizationRequest resolve(HttpServletRequest request, String clientRegistrationId) {
+        public OAuth2AuthorizationRequest resolve(@NonNull HttpServletRequest request, @NonNull String clientRegistrationId) {
             return applyStepUpParameters(request, delegate.resolve(request, clientRegistrationId));
         }
 
@@ -385,7 +386,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     private final class PreAuthOidcStartFilter extends OncePerRequestFilter {
 
         @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+        protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
             if (!"GET".equalsIgnoreCase(request.getMethod()) || !AUTHORIZATION_START_PATH.equals(request.getServletPath())) {
                 filterChain.doFilter(request, response);

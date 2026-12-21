@@ -84,7 +84,7 @@ class TargetManagementAdminControllerTest {
             "", "", null, "", null, "Opermand", "Node", false
         );
         ConfiguredTargets targets = List::of;
-        TargetSource source = id -> new TargetLookup.NotRegistered(id);
+        TargetSource source = TargetLookup.NotRegistered::new;
         return new AdminRequestHelper(mapper, devices, new BrowserSessionAdapter(Clock.systemUTC()), settings, targets, source);
     }
 

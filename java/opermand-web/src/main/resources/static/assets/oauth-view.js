@@ -17,6 +17,7 @@ import {
   createEmptyState,
   createLoadingState,
   el,
+  isSafeHttpOrRelativeUrl,
   makeCopyButton,
   makePageHeader,
   makeStatusPill,
@@ -123,7 +124,7 @@ function buildConsentCard(ctx, consent) {
   const isDcr = consent.registrationKind === 'DCR';
   const approveBtn = el('button', {
     type: 'button',
-    className: 'btn',
+    className: 'btn oauth-consent-approve-btn',
     textContent: t('oauthConsentApproveHost', { host: consent.redirectHost || '' }),
   });
   const denyBtn = el('button', { type: 'button', className: 'btn secondary', textContent: t('oauthConsentDeny') });
@@ -149,6 +150,9 @@ function buildConsentCard(ctx, consent) {
           throw err;
         }
         if (res?.redirectUrl) {
+          if (!isSafeHttpOrRelativeUrl(res.redirectUrl)) {
+            throw new Error(t('requestFailed'));
+          }
           globalThis.location.assign(res.redirectUrl);
         } else {
           await ctx.loadAll();
@@ -831,6 +835,17 @@ async function loadOAuthViewData(ctx, routeSignal) {
   }
 }
 
+/**
+ * @param {any} root
+ * @param {{
+ *   registerCleanup?: (fn: () => void) => void,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   initialTab?: string | null,
+ * }} [options]
+ */
 export async function renderOAuthView(
   root,
   {
@@ -842,7 +857,7 @@ export async function renderOAuthView(
     initialTab = null,
   } = {}
 ) {
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { className: 'card-feedback' });
   const contentSlot = el('div', {}, createLoadingState());
   const ctx = {
     feedbackSlot,

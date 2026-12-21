@@ -14,6 +14,7 @@ import org.springframework.web.bind.annotation.RestController;
 import tools.jackson.databind.JsonNode;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
 import io.github.jaeseongs95.opermand.app.artifact.ChunkDigest;
 import io.github.jaeseongs95.opermand.app.file.StagedBegin;
 import io.github.jaeseongs95.opermand.app.file.StagedFileService;
@@ -29,6 +30,7 @@ import io.github.jaeseongs95.opermand.web.error.AdminApiErrorCode;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
 import io.github.jaeseongs95.opermand.web.presentation.ArtifactRefusedException;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
+import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 
 /**
  * Staged opaque artifact upload endpoints ({@code auth30: owner-or-device}, stage 4 design B-2a, decision L-1):
@@ -57,21 +59,7 @@ public class StagedFileAdminController {
 
     @PostMapping("/api/artifacts")
     public ArtifactUuidResponse createArtifact(HttpServletRequest request, Authentication authentication) {
-        helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_ARTIFACT_ROUTE.wireCode());
-        helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.UNSUPPORTED_ARTIFACT_CONTENT_TYPE.wireCode());
-        JsonNode body = helper.readJsonObject(
-            request,
-            MAX_CONTROL_BODY_BYTES,
-            AdminApiErrorCode.ARTIFACT_REQUEST_TOO_LARGE.wireCode(),
-            AdminApiErrorCode.INVALID_JSON.wireCode()
-        );
-        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.ARTIFACT_AUTHORIZATION_CHANGED.wireCode());
-        helper.requireExactOrAllowedKeys(
-            body,
-            Set.of("operationKey", "fileName", "size", "sha256"),
-            Set.of(),
-            AdminApiErrorCode.INVALID_ARTIFACT_FIELDS.wireCode()
-        );
+        JsonNode body = readControlJson(request, authentication, Set.of("operationKey", "fileName", "size", "sha256"));
 
         String operationKey = requireString(body, "operationKey");
         FileName fileName = parseFileName(requireString(body, "fileName"));
@@ -80,10 +68,10 @@ public class StagedFileAdminController {
         OwnerId owner = helper.ownerIdOf(authentication);
 
         StagedBegin begun = stagedFiles.begin(owner, operationKey, fileName, size, sha256);
-        if (begun instanceof StagedBegin.Refused refused) {
-            throw new ArtifactRefusedException(refused.refusal());
-        }
-        return new ArtifactUuidResponse(((StagedBegin.Begun) begun).uuid().text());
+        return switch (begun) {
+            case StagedBegin.Refused(ArtifactRefusal refusal) -> throw new ArtifactRefusedException(refusal);
+            case StagedBegin.Begun(ArtifactUuid uuid) -> new ArtifactUuidResponse(uuid.text());
+        };
     }
 
     @GetMapping("/api/artifacts/{uuid:" + UUID_V4 + "}")
@@ -112,7 +100,7 @@ public class StagedFileAdminController {
         helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.ARTIFACT_AUTHORIZATION_CHANGED.wireCode());
 
         int seq = parseSequence(rawSeq);
-        String chunkShaHeader = request.getHeader(CHUNK_SHA_HEADER);
+        String chunkShaHeader = AdminRequestPolicy.readSingleHeader(request, CHUNK_SHA_HEADER);
         if (chunkShaHeader == null || !AdminRequestHelper.HEX64_PATTERN.matcher(chunkShaHeader).matches()) {
             throw new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK);
         }
@@ -128,6 +116,14 @@ public class StagedFileAdminController {
 
     @PostMapping("/api/artifacts/{uuid:" + UUID_V4 + "}/complete")
     public ArtifactUuidResponse completeArtifact(@PathVariable("uuid") String uuid, HttpServletRequest request, Authentication authentication) {
+        readControlJson(request, authentication, Set.of());
+
+        OwnerId owner = helper.ownerIdOf(authentication);
+        stagedFiles.complete(owner, ArtifactUuid.parse(uuid));
+        return new ArtifactUuidResponse(uuid);
+    }
+
+    private JsonNode readControlJson(HttpServletRequest request, Authentication authentication, Set<String> requiredKeys) {
         helper.requireNoQueryString(request, AdminApiErrorCode.INVALID_ARTIFACT_ROUTE.wireCode());
         helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.UNSUPPORTED_ARTIFACT_CONTENT_TYPE.wireCode());
         JsonNode body = helper.readJsonObject(
@@ -137,11 +133,8 @@ public class StagedFileAdminController {
             AdminApiErrorCode.INVALID_JSON.wireCode()
         );
         helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.ARTIFACT_AUTHORIZATION_CHANGED.wireCode());
-        helper.requireExactOrAllowedKeys(body, Set.of(), Set.of(), AdminApiErrorCode.INVALID_ARTIFACT_FIELDS.wireCode());
-
-        OwnerId owner = helper.ownerIdOf(authentication);
-        stagedFiles.complete(owner, ArtifactUuid.parse(uuid));
-        return new ArtifactUuidResponse(uuid);
+        helper.requireExactOrAllowedKeys(body, requiredKeys, Set.of(), AdminApiErrorCode.INVALID_ARTIFACT_FIELDS.wireCode());
+        return body;
     }
 
     private static int parseSequence(String rawSeq) {

@@ -11,15 +11,11 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
-import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
-import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
-import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.web.codec.ArtifactChunkCodec;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;
-import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
 /** MCP tool implementation for {@code ui-upload-chunk}. */
@@ -66,17 +62,12 @@ public final class UiUploadChunkMcpTool implements McpTool {
     @Override
     public CallToolResult execute(CallToolRequest request) {
         return formatter.executeUi(() -> {
-            jobPresenter.requireUiInteractiveEnabled();
-            OwnerId callerOwner = support.resolveCallerOwner();
             Map<String, Object> args = support.safeArgs(request);
-            ArtifactId id = new ArtifactId(support.requireString(args, "id", RequestErrorCode.INVALID_OPERATION_INPUT));
-            String ticket = support.requireString(args, "ticket", RequestErrorCode.INVALID_OPERATION_INPUT);
-            if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.UPLOAD, id.value())) {
-                throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
-            }
+            UiApprovalJobPresenter.VerifiedUploadTicket verified = UiApprovalJobPresenter.verifyUploadCall(jobPresenter, support, ticketSigner, args);
             int sequence = support.requireUiExactInt(args, "sequence", 0, Integer.MAX_VALUE);
             byte[] decoded = chunkCodec.decodeCanonicalChunk(support.requireString(args, "data", RequestErrorCode.INVALID_OPERATION_INPUT));
-            ArtifactRecord updated = directTransfers.appendChunk(id, sequence, decoded, null, UploadProtocol.MCP_JSON_V1, callerOwner);
+            ArtifactRecord updated = directTransfers.appendChunk(
+                verified.artifactId(), sequence, decoded, null, UploadProtocol.MCP_JSON_V1, verified.callerOwner());
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("sequence", sequence);
             payload.put("received", updated.receivedBytes());

@@ -9,6 +9,7 @@ import io.modelcontextprotocol.spec.McpSchema.CallToolRequest;
 import io.modelcontextprotocol.spec.McpSchema.CallToolResult;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
 import io.github.jaeseongs95.opermand.app.operation.CurrentTargets;
@@ -93,11 +94,11 @@ public final class UiUploadBeginMcpTool implements McpTool {
                 }
             }
             String ticket = support.requireString(args, "ticket", RequestErrorCode.INVALID_OPERATION_INPUT);
-            String remotePathRaw = support.requireString(transfer, "remotePath", RequestErrorCode.INVALID_OPERATION_INPUT);
-            boolean elevate = support.optBoolean(transfer, "elevate", false);
-            boolean overwrite = support.optBoolean(transfer, "overwrite", false);
-            String rawTarget = support.optString(transfer, "target", null);
-            String targetName = rawTarget != null && !rawTarget.isBlank() ? rawTarget : null;
+            UiApprovalJobPresenter.TransferParams params = UiApprovalJobPresenter.readTransferParams(support, transfer);
+            String remotePathRaw = params.remotePath();
+            boolean elevate = params.elevate();
+            boolean overwrite = params.overwrite();
+            String targetName = params.targetName();
             String subject = jobPresenter.transferSubject(TransferDirection.UPLOAD, remotePathRaw, elevate, overwrite, targetName);
             if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.TRANSFER, subject)) {
                 throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
@@ -122,10 +123,10 @@ public final class UiUploadBeginMcpTool implements McpTool {
                 elevate ? Elevation.SUDO : Elevation.NONE,
                 UploadProtocol.MCP_JSON_V1
             );
-            if (begun instanceof DirectTransferService.DirectBegin.Refused refused) {
-                throw new ArtifactRefusedException(refused.refusal());
-            }
-            ArtifactRecord created = ((DirectTransferService.DirectBegin.Begun) begun).artifact();
+            ArtifactRecord created = switch (begun) {
+                case DirectTransferService.DirectBegin.Refused(ArtifactRefusal refusal) -> throw new ArtifactRefusedException(refusal);
+                case DirectTransferService.DirectBegin.Begun(ArtifactRecord artifact) -> artifact;
+            };
             String uploadTicket = ticketSigner.signCardTicket(CardTicketScope.UPLOAD, created.id().value(), UiApprovalJobPresenter.CARD_TICKET_TTL);
             Map<String, Object> payload = new LinkedHashMap<>();
             payload.put("transferId", created.id().value());

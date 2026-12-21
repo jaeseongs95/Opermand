@@ -68,7 +68,7 @@ import io.github.jaeseongs95.opermand.web.security.SessionProbeController;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
- * {@code }: verifies {@link StaticPageConfiguration}, {@link WebUiAndReleaseConfiguration},
+ * {@link StaticPageConfigurationTest}: verifies {@link StaticPageConfiguration}, {@link WebUiAndReleaseConfiguration},
  * static ES module serving, security headers, anonymous vs authenticated access, {@link SourceOffer} exposure,
  * and {@link CardResource} baseline compliance.
  */
@@ -107,6 +107,8 @@ class StaticPageConfigurationTest {
                     .andExpect(header().string("X-Content-Type-Options", "nosniff"))
                     .andExpect(header().string("Referrer-Policy", "no-referrer"))
                     .andExpect(header().exists("Content-Security-Policy"))
+                    .andExpect(header().string("Content-Security-Policy", org.hamcrest.Matchers.containsString("style-src 'self'")))
+                    .andExpect(header().string("Content-Security-Policy", org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("'unsafe-inline'"))))
                     .andExpect(content().string(org.hamcrest.Matchers.containsString("/app.js")));
             }
 
@@ -418,7 +420,7 @@ class StaticPageConfigurationTest {
                         return false;
                     }
                 },
-                event -> {
+                _ -> {
                 },
                 digester,
                 clock,

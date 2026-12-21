@@ -158,7 +158,7 @@ public final class SubmitMcpTool implements McpTool {
                 }
                 case SOURCE -> {
                     Setting<SourceRuntime> runtimeSetting = target.target().sourceRuntime();
-                    if (!(runtimeSetting instanceof Setting.Given<SourceRuntime> givenRuntime)) {
+                    if (!(runtimeSetting instanceof Setting.Given<SourceRuntime>(SourceRuntime sourceRuntime))) {
                         throw new RequestRefusedException(RequestErrorCode.TARGET_CAPABILITY_UNSUPPORTED);
                     }
                     SourceText src = support.parseSourceText(support.requireString(args, "source", RequestErrorCode.OPERATION_INPUT_REQUIRED));
@@ -166,7 +166,7 @@ public final class SubmitMcpTool implements McpTool {
                     List<String> argvList = support.parseStringList(args.get("argv"));
                     Elevation elevation = support.optBoolean(args, "elevate", false) ? Elevation.SUDO : Elevation.NONE;
                     WorkingDirectory workdir = support.parseWorkingDirectory(platform, target.target().os(), cwdStr);
-                    PreparedCommand prepared = platform.prepareSource(src, new SourceArguments(argvList), workdir, givenRuntime.value(), elevation);
+                    PreparedCommand prepared = platform.prepareSource(src, new SourceArguments(argvList), workdir, sourceRuntime, elevation);
                     Digest sourceSha = digester.digestUtf8(src.value());
                     Digest planDigest = digester.digestUtf8(prepared.commandLine() + "\0" + sourceSha.hex());
                     String argvJson = jsonMapper.writeValueAsString(argvList);

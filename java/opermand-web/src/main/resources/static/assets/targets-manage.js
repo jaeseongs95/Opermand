@@ -199,6 +199,18 @@ export function buildTogglePayload(targetView, expectedVersion) {
   }, expectedVersion);
 }
 
+/**
+ * @param {any} container
+ * @param {{
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   onTargetsChanged?: () => Promise<void>,
+ *   onOpenCapacityTab?: (() => void) | null,
+ *   loadFallbackTargets?: (() => any) | null,
+ * }} [options]
+ */
 export async function renderManagedTargetsPanel(
   container,
   {
@@ -211,7 +223,7 @@ export async function renderManagedTargetsPanel(
     loadFallbackTargets = null,
   } = {}
 ) {
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { className: 'card-feedback' });
   const formSlot = el('div');
   const listSlot = el('div');
   let inventory = null;

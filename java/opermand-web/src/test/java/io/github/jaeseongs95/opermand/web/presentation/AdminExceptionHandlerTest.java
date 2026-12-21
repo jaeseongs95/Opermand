@@ -10,8 +10,10 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.dao.DataRetrievalFailureException;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
+import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -23,6 +25,7 @@ import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
 
 /**
  * verifies {@link AdminExceptionHandler} translates {@link RequestRefusedException},
@@ -110,6 +113,38 @@ class AdminExceptionHandlerTest {
             .andExpect(jsonPath("$.type").value("urn:opermand:error:OWNER_REAUTH_REQUIRED"))
             .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"))
             .andExpect(jsonPath("$.detail").doesNotExist());
+    }
+
+    @Test
+    @DisplayName("MalformedFormBodyException maps to 400 invalid_request on OAuth endpoints and 400 ProblemDetail elsewhere")
+    void translatesMalformedFormBodyExceptionTo400() {
+        AdminExceptionHandler advice = new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable()));
+        McpSecurityConfiguration.MalformedFormBodyException ex =
+            assertThrowsMalformedFromStrictQuery();
+
+        MockHttpServletRequest oauthReq = new MockHttpServletRequest("POST", "/oauth/token");
+        oauthReq.setServletPath("/oauth/token");
+        var oauthRes = advice.handleMalformedFormBody(ex, oauthReq);
+        assertThat(oauthRes.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(oauthRes.getHeaders().getFirst(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(oauthRes.getHeaders().getFirst(HttpHeaders.PRAGMA)).isEqualTo("no-cache");
+        assertThat(oauthRes.getHeaders().getFirst("X-Content-Type-Options")).isEqualTo("nosniff");
+        assertThat(oauthRes.getBody()).isEqualTo(java.util.Map.of("error", "invalid_request"));
+
+        MockHttpServletRequest adminReq = new MockHttpServletRequest("POST", "/api/something");
+        adminReq.setServletPath("/api/something");
+        var adminRes = advice.handleMalformedFormBody(ex, adminReq);
+        assertThat(adminRes.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(adminRes.getHeaders().getContentType()).isEqualTo(MediaType.APPLICATION_PROBLEM_JSON);
+    }
+
+    private static McpSecurityConfiguration.MalformedFormBodyException assertThrowsMalformedFromStrictQuery() {
+        try {
+            McpSecurityConfiguration.parseStrictQueryParameters("a=%GG");
+            throw new AssertionError("Expected MalformedFormBodyException");
+        } catch (McpSecurityConfiguration.MalformedFormBodyException expected) {
+            return expected;
+        }
     }
 
     @RestController

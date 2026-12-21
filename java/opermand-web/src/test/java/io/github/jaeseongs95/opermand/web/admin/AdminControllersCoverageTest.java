@@ -42,6 +42,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import jakarta.servlet.AsyncEvent;
 import jakarta.servlet.AsyncListener;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.ObjectProvider;
@@ -1064,7 +1065,7 @@ class AdminControllersCoverageTest {
             .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
             .build();
 
-        // Multi-threaded principal watch slot contention: never exceeds MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL (8) and leaves map empty when idle.
+        // Multithreaded principal watch slot contention: never exceeds MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL (8) and leaves map empty when idle.
         String contendedPrincipal = "owner:contended-watch";
         int threads = 24;
         int iterations = 400;
@@ -1386,7 +1387,7 @@ class AdminControllersCoverageTest {
         mvc.perform(get("/api/history?q=default")).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(4));
         mvc.perform(get("/api/history?q=unmatched-needle")).andExpect(status().isOk()).andExpect(jsonPath("$.entries.length()").value(0));
 
-        // HistoryAdminController multi-page filtered scan skips empty newer pages so older matching entries appear on page 1
+        // HistoryAdminController multipage filtered scan skips empty newer pages so older matching entries appear on page 1
         for (int i = 0; i < 25; i++) {
             String hex = String.format("%048x", 0x9000 + i);
             Instant ts = NOW.plusSeconds(100L + i);
@@ -1900,6 +1901,7 @@ class AdminControllersCoverageTest {
         assertThat(timeoutAsync.getRequest().isAsyncStarted()).isTrue();
         assertThat(controller.activePrincipalWatchCount("owner:" + ownerAuth.getName())).isEqualTo(1);
         MockAsyncContext timeoutCtx = (MockAsyncContext) timeoutAsync.getRequest().getAsyncContext();
+        assertThat(timeoutCtx).isNotNull();
         for (AsyncListener listener : timeoutCtx.getListeners()) {
             listener.onTimeout(new AsyncEvent(timeoutCtx));
         }
@@ -1922,6 +1924,7 @@ class AdminControllersCoverageTest {
             .andReturn();
         assertThat(errorAsync.getRequest().isAsyncStarted()).isTrue();
         MockAsyncContext errorCtx = (MockAsyncContext) errorAsync.getRequest().getAsyncContext();
+        assertThat(errorCtx).isNotNull();
         for (AsyncListener listener : errorCtx.getListeners()) {
             listener.onError(new AsyncEvent(errorCtx, new IOException("client reset")));
         }
@@ -1998,11 +2001,12 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.code").value("OPERATION_OBSERVATION_FAILED"));
 
         // Direct unit verification: watchBatch & observeById preserve original cause on OPERATION_OBSERVATION_FAILED AdminApiException
+        byte[] watchPayload = ("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + baseVer + "}],\"waitMs\":500}").getBytes(StandardCharsets.UTF_8);
         IllegalStateException watchCause = new IllegalStateException("watch-boom-cause");
         nextAwaitAny.set(cancel -> CompletableFuture.failedFuture(new CompletionException(watchCause)));
         MockHttpServletRequest directWatchReq = new MockHttpServletRequest("POST", "/api/operations/watch");
         directWatchReq.setContentType("application/json");
-        directWatchReq.setContent(("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + baseVer + "}],\"waitMs\":500}").getBytes(StandardCharsets.UTF_8));
+        directWatchReq.setContent(watchPayload);
         var directWatchDeferred = controller.watchBatch(directWatchReq, ownerAuth);
         assertThat(directWatchDeferred.getResult())
             .isInstanceOfSatisfying(io.github.jaeseongs95.opermand.web.presentation.AdminApiException.class, ex -> {
@@ -2027,7 +2031,7 @@ class AdminControllersCoverageTest {
         });
         MockHttpServletRequest syncBoomReq = new MockHttpServletRequest("POST", "/api/operations/watch");
         syncBoomReq.setContentType("application/json");
-        syncBoomReq.setContent(("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + baseVer + "}],\"waitMs\":500}").getBytes(StandardCharsets.UTF_8));
+        syncBoomReq.setContent(watchPayload);
         assertThatThrownBy(() -> controller.watchBatch(syncBoomReq, ownerAuth))
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("sync-await-failure");
@@ -2585,11 +2589,6 @@ class AdminControllersCoverageTest {
         }
 
         @Override
-        public Optional<ArtifactRecord> findByOperation(OperationId operationId) {
-            return Optional.empty();
-        }
-
-        @Override
         public List<ArtifactRecord> holding() {
             return List.copyOf(records.values());
         }
@@ -2842,11 +2841,6 @@ class AdminControllersCoverageTest {
         }
 
         @Override
-        public Optional<OutputManifest> findByOperation(OperationId operationId) {
-            return Optional.empty();
-        }
-
-        @Override
         public OutputReservation reserve(OutputBinding binding, long expectedBytes, Instant at, DiskSpace disk) {
             throw new UnsupportedOperationException();
         }
@@ -2941,7 +2935,7 @@ class AdminControllersCoverageTest {
         private static final long serialVersionUID = 1L;
 
         @Override
-        public Collection<? extends GrantedAuthority> getAuthorities() {
+        public @NonNull Collection<? extends GrantedAuthority> getAuthorities() {
             return List.of(new SimpleGrantedAuthority("ROLE_OWNER"));
         }
 

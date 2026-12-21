@@ -367,7 +367,7 @@ test('200 text/html proxy intercept on /approve triggers SESSION_RELOAD_REQUIRED
       return jsonResponse([{ id: opId, targetId: 'alpha', kind: 'command', state: 'pending', command: 'uptime', createdAt: '2026-12-02T00:00:00Z' }]);
     }
     if (url === `/api/${opId}/approve` && method === 'POST') {
-      return htmlResponse('<!doctype html><html><body>Access Login</body></html>', 200);
+      return htmlResponse('<!doctype html><html lang="en"><body>Access Login</body></html>', 200);
     }
     return jsonResponse({}, 404);
   };
@@ -594,7 +594,7 @@ test('step-up wrong token and 429 throttle preserve input/buttons, while expired
         sessionAlive = false;
         return jsonResponse({ code: 'UNAUTHENTICATED', detail: 'Session expired' }, 401);
       }
-      return htmlResponse('<!doctype html><html><body>Proxy Login</body></html>', 200);
+      return htmlResponse('<!doctype html><html lang="en"><body>Proxy Login</body></html>', 200);
     }
     return jsonResponse({}, 404);
   };

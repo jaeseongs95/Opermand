@@ -12,5 +12,5 @@ public interface AdminAuthMethod {
 
     AdminAuthMode mode();
 
-    void configure(HttpSecurity http) throws Exception;
+    void configure(HttpSecurity http);
 }

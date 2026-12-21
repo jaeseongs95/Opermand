@@ -3,19 +3,18 @@ package io.github.jaeseongs95.opermand.web.mcp.oauth;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.servlet.http.HttpServletRequest;
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -37,6 +36,7 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService.TokenExchangeR
 import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService.TokenRequest;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.web.security.LoginThrottle;
 import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
@@ -111,22 +111,14 @@ public final class OAuthTokenController {
     )
     public ResponseEntity<Object> token(
         HttpServletRequest request,
-        @RequestParam(required = false) MultiValueMap<String, String> form
+        @RequestParam(required = false) @Nullable MultiValueMap<@NonNull String, @NonNull String> form
     ) {
-        SourceAddressKey throttleKey = SourceAddressKey.fromRequest(request, securitySettings.trustProxy()).scoped(SCOPE_OAUTH_TOKEN);
-        long retryAfter = oauthTokenThrottle.checkRetryAfterSeconds(throttleKey);
-        if (retryAfter > 0) {
-            return rateLimitedResponse(retryAfter);
+        AuthenticatedClient auth = authenticateThrottledClient(request, form);
+        if (auth.error() != null) {
+            return auth.error();
         }
-        if (hasQueryString(request) || hasDuplicateParam(form)) {
-            return errorResponse(OAuthProtocolError.INVALID_REQUEST);
-        }
-
-        ClientCreds creds = extractClientCreds(request, firstParam(form, PARAM_CLIENT_ID), firstParam(form, PARAM_CLIENT_SECRET));
-        if (creds == null) {
-            oauthTokenThrottle.recordFailure(throttleKey);
-            return errorResponse(OAuthProtocolError.INVALID_CLIENT);
-        }
+        SourceAddressKey throttleKey = auth.throttleKey();
+        ClientCreds creds = auth.creds();
 
         TokenExchangeResult result = tokenService.exchangeToken(new TokenRequest(
             firstParam(form, "grant_type"),
@@ -139,15 +131,18 @@ public final class OAuthTokenController {
             creds.clientSecret(),
             creds.authMethod()
         ));
-        if (result instanceof TokenExchangeResult.Issued issued) {
+        if (result instanceof TokenExchangeResult.Issued(
+            String accessToken,
+            String tokenType,
+            long expiresInSeconds,
+            String refreshToken,
+            String scope
+        )) {
             oauthTokenThrottle.recordSuccess(throttleKey);
             return ResponseEntity.ok()
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.PRAGMA, HEADER_NO_CACHE)
-                .body(new TokenSuccessResponse(
-                    issued.accessToken(), issued.tokenType(), issued.expiresInSeconds(),
-                    issued.refreshToken(), issued.scope()
-                ));
+                .body(new TokenSuccessResponse(accessToken, tokenType, expiresInSeconds, refreshToken, scope));
         }
         TokenExchangeResult.Rejected rejected = (TokenExchangeResult.Rejected) result;
         oauthTokenThrottle.recordFailure(throttleKey);
@@ -161,22 +156,14 @@ public final class OAuthTokenController {
     )
     public ResponseEntity<Object> revoke(
         HttpServletRequest request,
-        @RequestParam(required = false) MultiValueMap<String, String> form
+        @RequestParam(required = false) @Nullable MultiValueMap<@NonNull String, @NonNull String> form
     ) {
-        SourceAddressKey throttleKey = SourceAddressKey.fromRequest(request, securitySettings.trustProxy()).scoped(SCOPE_OAUTH_TOKEN);
-        long retryAfter = oauthTokenThrottle.checkRetryAfterSeconds(throttleKey);
-        if (retryAfter > 0) {
-            return rateLimitedResponse(retryAfter);
+        AuthenticatedClient auth = authenticateThrottledClient(request, form);
+        if (auth.error() != null) {
+            return auth.error();
         }
-        if (hasQueryString(request) || hasDuplicateParam(form)) {
-            return errorResponse(OAuthProtocolError.INVALID_REQUEST);
-        }
-
-        ClientCreds creds = extractClientCreds(request, firstParam(form, PARAM_CLIENT_ID), firstParam(form, PARAM_CLIENT_SECRET));
-        if (creds == null) {
-            oauthTokenThrottle.recordFailure(throttleKey);
-            return errorResponse(OAuthProtocolError.INVALID_CLIENT);
-        }
+        SourceAddressKey throttleKey = auth.throttleKey();
+        ClientCreds creds = auth.creds();
         boolean ok = tokenService.revokeToken(firstParam(form, "token"), creds.clientId(), creds.clientSecret(), creds.authMethod());
         if (!ok) {
             oauthTokenThrottle.recordFailure(throttleKey);
@@ -187,6 +174,23 @@ public final class OAuthTokenController {
             .cacheControl(CacheControl.noStore())
             .header(HttpHeaders.PRAGMA, HEADER_NO_CACHE)
             .build();
+    }
+
+    private AuthenticatedClient authenticateThrottledClient(HttpServletRequest request, MultiValueMap<String, String> form) {
+        SourceAddressKey throttleKey = SourceAddressKey.fromRequest(request, securitySettings.trustProxy()).scoped(SCOPE_OAUTH_TOKEN);
+        long retryAfter = oauthTokenThrottle.checkRetryAfterSeconds(throttleKey);
+        if (retryAfter > 0) {
+            return new AuthenticatedClient(throttleKey, null, rateLimitedResponse(retryAfter));
+        }
+        if (hasQueryString(request) || hasDuplicateParam(form)) {
+            return new AuthenticatedClient(throttleKey, null, errorResponse(OAuthProtocolError.INVALID_REQUEST));
+        }
+        ClientCreds creds = extractClientCreds(request, firstParam(form, PARAM_CLIENT_ID), firstParam(form, PARAM_CLIENT_SECRET)).orElse(null);
+        if (creds == null) {
+            oauthTokenThrottle.recordFailure(throttleKey);
+            return new AuthenticatedClient(throttleKey, null, errorResponse(OAuthProtocolError.INVALID_CLIENT));
+        }
+        return new AuthenticatedClient(throttleKey, creds, null);
     }
 
     @PostMapping(
@@ -203,19 +207,22 @@ public final class OAuthTokenController {
         if (hasQueryString(request)) {
             return errorResponse(OAuthProtocolError.INVALID_REQUEST);
         }
-        DcrRequest body = parseDcrRequest(request);
+        DcrRequest body = parseDcrRequest(request).orElse(null);
         if (body == null) {
             return errorResponse(OAuthProtocolError.INVALID_CLIENT_METADATA);
         }
         DcrResult result = tokenService.registerDcrClient(body.clientName(), body.redirectUris(), body.tokenEndpointAuthMethod());
-        if (result instanceof DcrResult.Registered reg) {
+        if (result instanceof DcrResult.Registered(
+            String clientId,
+            String clientName,
+            List<String> redirectUris,
+            String tokenEndpointAuthMethod,
+            long clientIdIssuedAt
+        )) {
             return ResponseEntity.status(HttpStatus.CREATED)
                 .cacheControl(CacheControl.noStore())
                 .header(HttpHeaders.PRAGMA, HEADER_NO_CACHE)
-                .body(new DcrResponse(
-                    reg.clientId(), reg.clientName(), reg.redirectUris(),
-                    reg.tokenEndpointAuthMethod(), reg.clientIdIssuedAt()
-                ));
+                .body(new DcrResponse(clientId, clientName, redirectUris, tokenEndpointAuthMethod, clientIdIssuedAt));
         }
         DcrResult.Rejected rejected = (DcrResult.Rejected) result;
         return errorResponse(rejected.error(), rejected.errorDescription());
@@ -226,37 +233,37 @@ public final class OAuthTokenController {
         return rawQuery != null && !rawQuery.isEmpty();
     }
 
-    private static DcrRequest parseDcrRequest(HttpServletRequest request) {
-        byte[] raw = readBoundedBody(request, MAX_DCR_BODY_BYTES);
+    private static Optional<DcrRequest> parseDcrRequest(HttpServletRequest request) {
+        byte[] raw = readBoundedDcrBody(request).orElse(null);
         if (raw == null || raw.length == 0) {
-            return null;
+            return Optional.empty();
         }
-        String text = decodeStrictUtf8(raw);
+        String text = decodeStrictUtf8(raw).orElse(null);
         if (text == null || text.isBlank()) {
-            return null;
+            return Optional.empty();
         }
         JsonNode root;
         try {
             root = JSON_MAPPER.readTree(text);
         } catch (JacksonException ex) {
-            return null;
+            return Optional.empty();
         }
         if (root == null || !root.isObject()) {
-            return null;
+            return Optional.empty();
         }
         ParsedField<String> clientName = readOptionalJsonString(root, "client_name");
         if (!clientName.valid()) {
-            return null;
+            return Optional.empty();
         }
         ParsedField<String> authMethod = readOptionalJsonString(root, "token_endpoint_auth_method");
         if (!authMethod.valid()) {
-            return null;
+            return Optional.empty();
         }
-        ParsedField<List<String>> redirectUris = readOptionalJsonStringList(root, "redirect_uris");
+        ParsedField<List<String>> redirectUris = readOptionalRedirectUris(root);
         if (!redirectUris.valid()) {
-            return null;
+            return Optional.empty();
         }
-        return new DcrRequest(clientName.value(), redirectUris.value(), authMethod.value());
+        return Optional.of(new DcrRequest(clientName.value(), redirectUris.value(), authMethod.value()));
     }
 
     private record ParsedField<T>(boolean valid, T value) {
@@ -283,11 +290,11 @@ public final class OAuthTokenController {
         return ParsedField.ok(node.asString());
     }
 
-    private static ParsedField<List<String>> readOptionalJsonStringList(JsonNode root, String field) {
-        if (!root.has(field)) {
+    private static ParsedField<List<String>> readOptionalRedirectUris(JsonNode root) {
+        if (!root.has("redirect_uris")) {
             return ParsedField.ok(null);
         }
-        JsonNode node = root.get(field);
+        JsonNode node = root.get("redirect_uris");
         if (node == null || node.isNull()) {
             return ParsedField.ok(null);
         }
@@ -304,38 +311,34 @@ public final class OAuthTokenController {
         return ParsedField.ok(out);
     }
 
-    private static byte[] readBoundedBody(HttpServletRequest request, int maxBytes) {
+    private static Optional<byte[]> readBoundedDcrBody(HttpServletRequest request) {
         long contentLength = request.getContentLengthLong();
-        if (contentLength > maxBytes) {
-            return null;
+        if (contentLength > MAX_DCR_BODY_BYTES) {
+            return Optional.empty();
         }
         try (InputStream in = request.getInputStream()) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(maxBytes, 4096));
+            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(MAX_DCR_BODY_BYTES, 4096));
             byte[] buf = new byte[4096];
             int total = 0;
             int read;
             while ((read = in.read(buf)) >= 0) {
                 total += read;
-                if (total > maxBytes) {
-                    return null;
+                if (total > MAX_DCR_BODY_BYTES) {
+                    return Optional.empty();
                 }
                 out.write(buf, 0, read);
             }
-            return out.toByteArray();
+            return Optional.of(out.toByteArray());
         } catch (IOException ex) {
-            return null;
+            return Optional.empty();
         }
     }
 
-    private static String decodeStrictUtf8(byte[] bytes) {
+    private static Optional<String> decodeStrictUtf8(byte[] bytes) {
         try {
-            CharBuffer decoded = StandardCharsets.UTF_8.newDecoder()
-                .onMalformedInput(CodingErrorAction.REPORT)
-                .onUnmappableCharacter(CodingErrorAction.REPORT)
-                .decode(ByteBuffer.wrap(bytes));
-            return decoded.toString();
+            return Optional.of(AdminRequestPolicy.decodeUtf8Strict(bytes));
         } catch (CharacterCodingException ex) {
-            return null;
+            return Optional.empty();
         }
     }
 
@@ -363,7 +366,7 @@ public final class OAuthTokenController {
             return false;
         }
         for (List<String> values : form.values()) {
-            if (values != null && values.size() > 1) {
+            if (values.size() > 1) {
                 return true;
             }
         }
@@ -374,51 +377,64 @@ public final class OAuthTokenController {
         return form == null ? null : form.getFirst(name);
     }
 
+    private record AuthenticatedClient(SourceAddressKey throttleKey, ClientCreds creds, ResponseEntity<Object> error) {
+    }
+
     private record ClientCreds(String clientId, String clientSecret, OAuthClientAuthMethod authMethod) {
     }
 
-    private static ClientCreds extractClientCreds(HttpServletRequest request, String formClientId, String formClientSecret) {
+    private static Optional<ClientCreds> extractClientCreds(HttpServletRequest request, String formClientId, String formClientSecret) {
         String authHeader = switch (AdminRequestPolicy.readHeaderValue(request, HttpHeaders.AUTHORIZATION)) {
             case AdminRequestPolicy.HeaderValue.Duplicate ignored -> null;
             case AdminRequestPolicy.HeaderValue.Absent ignored -> "";
             case AdminRequestPolicy.HeaderValue.Single(String value) -> value;
         };
         if (authHeader == null) {
-            return null;
+            return Optional.empty();
+        }
+        if (!authHeader.isEmpty() && Utf8Text.hasInvalidOrHiddenCharacters(authHeader)) {
+            return Optional.empty();
         }
         boolean hasBasic = authHeader.regionMatches(true, 0, "Basic ", 0, 6);
+        if (!authHeader.isEmpty() && !hasBasic) {
+            return Optional.empty();
+        }
         boolean hasFormSecret = formClientSecret != null && !formClientSecret.isBlank();
-        if (hasBasic && hasFormSecret) {
-            return null;
+        if (hasBasic && formClientSecret != null) {
+            return Optional.empty();
         }
         if (hasBasic) {
             return parseBasicAuth(authHeader, formClientId);
         }
         if (hasFormSecret) {
-            return new ClientCreds(formClientId, formClientSecret, OAuthClientAuthMethod.CLIENT_SECRET_POST);
+            return Optional.of(new ClientCreds(formClientId, formClientSecret, OAuthClientAuthMethod.CLIENT_SECRET_POST));
         }
-        return new ClientCreds(formClientId, null, OAuthClientAuthMethod.NONE);
+        return Optional.of(new ClientCreds(formClientId, null, OAuthClientAuthMethod.NONE));
     }
 
-    private static ClientCreds parseBasicAuth(String authHeader, String formClientId) {
+    private static Optional<ClientCreds> parseBasicAuth(String authHeader, String formClientId) {
+        String encoded = authHeader.substring(6);
+        if (encoded.isEmpty() || AdminRequestPolicy.containsWhitespace(encoded)) {
+            return Optional.empty();
+        }
         try {
-            byte[] decoded = Base64.getDecoder().decode(authHeader.substring(6).trim());
-            String pair = decodeStrictUtf8(decoded);
+            byte[] decoded = Base64.getDecoder().decode(encoded);
+            String pair = decodeStrictUtf8(decoded).orElse(null);
             if (pair == null) {
-                return null;
+                return Optional.empty();
             }
             int sep = pair.indexOf(':');
             if (sep <= 0) {
-                return null;
+                return Optional.empty();
             }
             String basicId = pair.substring(0, sep);
             String basicSecret = pair.substring(sep + 1);
             if (formClientId != null && !formClientId.isBlank() && !formClientId.equals(basicId)) {
-                return null;
+                return Optional.empty();
             }
-            return new ClientCreds(basicId, basicSecret, OAuthClientAuthMethod.CLIENT_SECRET_BASIC);
+            return Optional.of(new ClientCreds(basicId, basicSecret, OAuthClientAuthMethod.CLIENT_SECRET_BASIC));
         } catch (IllegalArgumentException e) {
-            return null;
+            return Optional.empty();
         }
     }
 }

@@ -323,9 +323,7 @@ public record WebSecuritySettings(
         }
         char[] revealed = expected.reveal();
         try {
-            ByteBuffer expectedBuf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(revealed));
-            byte[] expectedBytes = new byte[expectedBuf.remaining()];
-            expectedBuf.get(expectedBytes);
+            byte[] expectedBytes = encodeUtf8(revealed);
             byte[] presentedBytes = presented.getBytes(StandardCharsets.UTF_8);
             try {
                 return MessageDigest.isEqual(expectedBytes, presentedBytes);

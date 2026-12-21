@@ -88,9 +88,11 @@ import io.github.jaeseongs95.opermand.domain.contract.TransferData;
 import io.github.jaeseongs95.opermand.domain.contract.TransferStateWire;
 import io.github.jaeseongs95.opermand.domain.contract.TransferStatus;
 import io.github.jaeseongs95.opermand.domain.error.ArtifactErrorCode;
+import io.github.jaeseongs95.opermand.domain.error.DispatchFailure;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RemoteOutcome;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.operation.AuditState;
 import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
@@ -175,7 +177,7 @@ public class OperationViewPresenter {
     /** Builds Contract 3.0 {@link TargetsData} for MCP {@code targets} and Admin target listings. */
     public TargetsData presentTargets() {
         List<Target> entries = configuredTargets.entries();
-        String defaultId = resolveDefaultTarget(entries);
+        String defaultId = resolveDefaultTargetId(entries);
         List<TargetData> presented = new ArrayList<>(entries.size());
         for (Target target : entries) {
             presented.add(presentTarget(target, target.id().value().equals(defaultId)));
@@ -193,7 +195,7 @@ public class OperationViewPresenter {
         return new TargetsData(presented, defaultId, limits, ApprovalData.of(adminOrigin));
     }
 
-    private String resolveDefaultTarget(List<Target> entries) {
+    public static String resolveDefaultTargetId(List<Target> entries) {
         if (entries.isEmpty()) {
             return null;
         }
@@ -303,7 +305,7 @@ public class OperationViewPresenter {
             case AUTOMATIC -> ApprovalModeWire.AUTOMATIC;
             case NOT_DECIDED -> null;
         };
-        Long expiresAt = op.expiry() instanceof Deadline.At at ? at.instant().toEpochMilli() : null;
+        Long expiresAt = op.expiry() instanceof Deadline.At(Instant instant) ? instant.toEpochMilli() : null;
         Settlement settlement = op.settlement();
         Long finishedAt = settlement instanceof Settlement.Settled s ? s.finishedAt().toEpochMilli() : null;
         Boolean failed = computeFailed(op);
@@ -542,14 +544,13 @@ public class OperationViewPresenter {
                 yield switch (r.state()) {
                     case STAGING -> StagedFileStateWire.STAGING;
                     case READY -> StagedFileStateWire.READY;
-                    case DELETING -> StagedFileStateWire.CONSUMING;
-                    case CONSUMING -> StagedFileStateWire.CONSUMING;
+                    case DELETING, CONSUMING -> StagedFileStateWire.CONSUMING;
                     case CONSUMED -> StagedFileStateWire.REMOVED;
                 };
             }
         };
-        String sha256 = r.content() instanceof ContentDigest.Sealed s
-            ? s.sha256().hex()
+        String sha256 = r.content() instanceof ContentDigest.Sealed(Digest digest)
+            ? digest.hex()
             : (r.spec().expectedSha256() != null ? r.spec().expectedSha256().hex() : "0".repeat(64));
         List<StagedOperation> ops = new ArrayList<>(view.actions().size());
         for (StagedAction a : view.actions()) {
@@ -612,8 +613,8 @@ public class OperationViewPresenter {
         if (!(record.spec().destination() instanceof ArtifactDestination.Assigned assigned)) {
             throw new IllegalArgumentException("Transfer artifact must have an assigned destination");
         }
-        String sha = record.content() instanceof ContentDigest.Sealed s
-            ? s.sha256().hex()
+        String sha = record.content() instanceof ContentDigest.Sealed(Digest digest)
+            ? digest.hex()
             : (record.spec().expectedSha256() != null ? record.spec().expectedSha256().hex() : "0".repeat(64));
         return new TransferData(
             record.id().value(),
@@ -697,11 +698,11 @@ public class OperationViewPresenter {
 
     private String computeFailureCode(Operation op) {
         if (op.settlement() instanceof Settlement.Settled settled) {
-            if (settled.result() instanceof RecordedResult.Refused refused) {
-                return refused.failure().reason().name();
+            if (settled.result() instanceof RecordedResult.Refused(DispatchFailure failure)) {
+                return failure.reason().name();
             }
-            if (settled.result() instanceof RecordedResult.Executed exec && exec.outcome().failed() == ResultFlag.FAILED) {
-                return exec.outcome().failure().code().name();
+            if (settled.result() instanceof RecordedResult.Executed(ExecutionOutcome outcome) && outcome.failed() == ResultFlag.FAILED) {
+                return outcome.failure().code().name();
             }
         }
         if (op.decision() instanceof DecisionRecord.Decided d && d.kind() == DecisionKind.DENY) {
@@ -719,8 +720,8 @@ public class OperationViewPresenter {
     }
 
     private Diagnostic computeDiagnostic(Operation op) {
-        if (op.settlement() instanceof Settlement.Settled settled && settled.result() instanceof RecordedResult.Refused refused) {
-            return new Diagnostic(DiagnosticOriginWire.POLICY, refused.failure().reason().name(), refused.failure().stage().name(), null);
+        if (op.settlement() instanceof Settlement.Settled settled && settled.result() instanceof RecordedResult.Refused(DispatchFailure failure)) {
+            return new Diagnostic(DiagnosticOriginWire.POLICY, failure.reason().name(), failure.stage().name(), null);
         }
         if (op.decision() instanceof DecisionRecord.Decided d && d.kind() == DecisionKind.DENY) {
             return new Diagnostic(DiagnosticOriginWire.POLICY, d.reason().name(), null, null);
@@ -730,26 +731,25 @@ public class OperationViewPresenter {
 
     private RemoteCleanupWire computeRemoteCleanup(Operation op) {
         if (op.settlement() instanceof Settlement.Settled settled
-            && settled.result() instanceof RecordedResult.Executed exec) {
-            return exec.outcome().cleanup() == CleanupState.COMPLETE ? RemoteCleanupWire.CONFIRMED : RemoteCleanupWire.UNCONFIRMED;
+            && settled.result() instanceof RecordedResult.Executed(ExecutionOutcome outcome)) {
+            return outcome.cleanup() == CleanupState.COMPLETE ? RemoteCleanupWire.CONFIRMED : RemoteCleanupWire.UNCONFIRMED;
         }
         return null;
     }
 
     private ExecutionData computeExecution(Operation op) {
         if (!(op.settlement() instanceof Settlement.Settled settled)
-            || !(settled.result() instanceof RecordedResult.Executed exec)) {
+            || !(settled.result() instanceof RecordedResult.Executed(ExecutionOutcome o))) {
             return null;
         }
-        ExecutionOutcome o = exec.outcome();
-        Long exitCode = o.exit() instanceof ExitStatus.Exited ex ? (long) ex.code() : null;
-        String signal = o.exit() instanceof ExitStatus.Signaled sig ? sig.name() : null;
+        Long exitCode = o.exit() instanceof ExitStatus.Exited(int code) ? (long) code : null;
+        String signal = o.exit() instanceof ExitStatus.Signaled(String name) ? name : null;
         SignalDeliveryWire sigDelivery = switch (o.signalDelivery()) {
             case REQUESTED -> SignalDeliveryWire.REQUESTED;
             case UNSUPPORTED -> SignalDeliveryWire.UNSUPPORTED;
             case NOT_SENT -> null;
         };
-        Long timeoutMs = o.timeout() instanceof TimeoutMs.After after ? after.millis() : null;
+        Long timeoutMs = o.timeout() instanceof TimeoutMs.After(long millis) ? millis : null;
         Boolean cleanupComplete = o.cleanup() == CleanupState.COMPLETE;
         Boolean requiresRec = o.reconciliation() == Reconciliation.REQUIRED;
         OutputStateWire outputState = switch (o.outputState()) {
@@ -781,10 +781,10 @@ public class OperationViewPresenter {
     }
 
     private StreamMetadata presentStream(StreamCapture capture) {
-        if (!(capture instanceof StreamCapture.Captured c)) {
+        if (!(capture instanceof StreamCapture.Captured(long receivedBytes, long retainedBytes, long cursor, Truncation truncation))) {
             return null;
         }
-        return new StreamMetadata(c.receivedBytes(), c.retainedBytes(), c.cursor(), c.truncation() == Truncation.TRUNCATED);
+        return new StreamMetadata(receivedBytes, retainedBytes, cursor, truncation == Truncation.TRUNCATED);
     }
 
     private OutputReference presentOutputReference(Operation op, Instant now) {

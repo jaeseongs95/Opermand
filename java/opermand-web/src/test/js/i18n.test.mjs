@@ -24,7 +24,7 @@ import {
 } from '../../main/resources/static/assets/i18n.js';
 
 function placeholders(str) {
-  return [...str.matchAll(/\{([A-Za-z0-9_]+)\}/g)].map(m => m[1]).sort();
+  return [...str.matchAll(/\{([A-Za-z0-9_]+)}/g)].map(m => m[1]).sort();
 }
 
 test('EN and KO catalogs have 100% key and placeholder parity and zero duplicate source keys', () => {
@@ -47,7 +47,7 @@ test('EN and KO catalogs have 100% key and placeholder parity and zero duplicate
     const startMatch = startRe.exec(src);
     assert.ok(startMatch, `Expected ${locale}: { block in i18n.js`);
     const afterStart = src.slice(startMatch.index + startMatch[0].length);
-    const endMatch = /^\s{2}\},?\s*$/m.exec(afterStart);
+    const endMatch = /^\s{2}},?\s*$/m.exec(afterStart);
     assert.ok(endMatch, `Expected closing brace for ${locale} block in i18n.js`);
     const block = afterStart.slice(0, endMatch.index);
     const seen = new Set();

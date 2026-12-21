@@ -54,6 +54,7 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -94,7 +95,7 @@ class SecurityChainsCoverageTest {
         McpSecurityConfiguration config = new McpSecurityConfiguration();
         SecurityFilterChain chain = config.mcpSecurityFilterChain(settings, fixedProvider(clock));
         List<Filter> filters = chain.getFilters();
-        Filter bearerFilter = filters.get(0);
+        Filter bearerFilter = filters.getFirst();
 
         // GET /health allowed unauthenticated
         MockHttpServletRequest healthReq = new MockHttpServletRequest("GET", "/health");
@@ -174,7 +175,7 @@ class SecurityChainsCoverageTest {
             ORIGIN, "", "", null, "", null, "", "", false, false, false,
             null, null, Duration.ofMinutes(15), Map.of("claude", SecretValue.of("claude-agent-secret-token-1"))
         );
-        Filter agentFilter = config.mcpSecurityFilterChain(agentSettings, fixedProvider(clock)).getFilters().get(0);
+        Filter agentFilter = config.mcpSecurityFilterChain(agentSettings, fixedProvider(clock)).getFilters().getFirst();
         MockHttpServletRequest agentReq = new MockHttpServletRequest("POST", "/mcp");
         agentReq.setServletPath("/mcp");
         agentReq.setRemoteAddr("198.51.100.12");
@@ -212,6 +213,7 @@ class SecurityChainsCoverageTest {
         assertThat(unauthOwner.getPrincipal()).isNull();
 
         Authentication ownerAuth = provider.authenticate(unauthOwner);
+        assertThat(ownerAuth).isNotNull();
         assertThat(ownerAuth.isAuthenticated()).isTrue();
         assertThat(ownerAuth.getPrincipal()).isInstanceOf(AdminPrincipal.OwnerToken.class);
         assertThat(((BearerTokenAuthenticationToken) ownerAuth).sourceAddress()).isEqualTo(src);
@@ -219,6 +221,7 @@ class SecurityChainsCoverageTest {
 
         IssuedDeviceToken issued = devices.issue("cli-device", "owner");
         Authentication devAuth = provider.authenticate(BearerTokenAuthenticationToken.unauthenticated(issued.token(), src));
+        assertThat(devAuth).isNotNull();
         assertThat(devAuth.getPrincipal()).isInstanceOf(AdminPrincipal.Device.class);
 
         // Secret mismatch
@@ -480,6 +483,7 @@ class SecurityChainsCoverageTest {
                 .andExpect(status().isFound())
                 .andReturn();
             MockHttpSession stepUpSession = (MockHttpSession) reauthLogin.getRequest().getSession(false);
+            assertThat(stepUpSession).isNotNull();
             jakarta.servlet.http.Cookie stepUpCookie = reauthLogin.getResponse().getCookie(BrowserSessionAdapter.COOKIE_NAME);
             assertThat(stepUpCookie).isNotNull();
             String stepUpProbe1 = mvc.perform(get("/api/session").servletPath("/api/session").session(stepUpSession).cookie(stepUpCookie))
@@ -655,13 +659,13 @@ class SecurityChainsCoverageTest {
     @RestController
     static class DummyProtectedController {
         @GetMapping({"/api/maintenance/status", "/api/capacity", "/api/targets", "/api/environment", "/api/source-offer", "/assets/app.js", "/downloads/{id}/{nonce}", "/login/oauth2/code/oidc"})
-        String okGet() {
-            return "ok";
+        String okGet(@PathVariable(required = false) String id, @PathVariable(required = false) String nonce) {
+            return id == null && nonce == null ? "ok" : "ok";
         }
 
         @PostMapping({"/api/capacity", "/api/{id:[a-f0-9]{48}}/approve"})
-        String okPost() {
-            return "ok";
+        String okPost(@PathVariable(required = false) String id) {
+            return id == null ? "ok" : "ok";
         }
 
         @PutMapping("/api/capacity")

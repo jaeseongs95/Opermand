@@ -17,7 +17,7 @@
       --accent-btn-hover: #1e40af;
       --accent-btn-active: #1e3a8a;
       --accent-btn-ink: #ffffff;
-      --focus: #82a7ff;
+      --focus: #1d56d8;
       --green: #147547;
       --green-bg: #e6f6ee;
       --green-border: #b2e2c9;
@@ -40,6 +40,7 @@
         --accent-btn-hover: #1d4ed8;
         --accent-btn-active: #1e40af;
         --accent-btn-ink: #ffffff;
+        --focus: #82a7ff;
         --green: #6fd9a4;
         --green-bg: #163328;
         --green-border: #275944;
@@ -63,6 +64,7 @@
       --accent-btn-hover: #1d4ed8;
       --accent-btn-active: #1e40af;
       --accent-btn-ink: #ffffff;
+      --focus: #82a7ff;
       --green: #6fd9a4;
       --green-bg: #163328;
       --green-border: #275944;
@@ -113,7 +115,7 @@
       color: var(--muted);
     }
     h1 { margin: 0; font-size: 18px; line-height: 1.3; }
-    .intro { margin: 4px 0 0; font-size: 12.5px; color: var(--muted); }
+    .intro { margin: 4px 0 0; font-size: 13px; color: var(--muted); }
     .head-tools {
       display: flex;
       align-items: center;
@@ -155,7 +157,7 @@
       border: 1px solid var(--line);
       border-radius: 10px;
       background: var(--soft);
-      font-size: 12.5px;
+      font-size: 13px;
     }
     .meta-grid dt { color: var(--muted); font-weight: 600; }
     .meta-grid dd { margin: 0; overflow-wrap: anywhere; }
@@ -166,7 +168,7 @@
       border: 1px solid var(--line);
       border-radius: 10px;
       background: var(--soft);
-      font: 12.5px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
+      font: 13px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace;
       white-space: pre-wrap;
       overflow-wrap: anywhere;
       max-height: 360px;
@@ -257,7 +259,7 @@
       border-radius: 8px;
       border: 1px solid var(--line);
       background: var(--soft);
-      font-size: 12.5px;
+      font-size: 13px;
     }
     .banner.error { color: var(--red); background: var(--red-bg); border-color: var(--red-border); }
     .banner.ok { color: var(--green); background: var(--green-bg); border-color: var(--green-border); }
@@ -554,6 +556,7 @@ function initCard(env = globalThis) {
   let liveFileInputTransferKey = null;
 
   const $ = id => doc.getElementById(id);
+  const langToggleEl = $('lang-toggle');
   const t = (key, vars = {}) => {
     const safeKey = String(key);
     const langDict = Object.hasOwn(DICT, state.lang) ? DICT[state.lang] : DICT[CARD_LOCALE.EN];
@@ -563,7 +566,7 @@ function initCard(env = globalThis) {
     } else if (Object.hasOwn(DICT[CARD_LOCALE.EN], safeKey)) {
       tmpl = DICT[CARD_LOCALE.EN][safeKey];
     }
-    return tmpl.replace(/\{([A-Za-z0-9_]+)\}/g, (m, k) => (Object.hasOwn(vars, k) ? String(vars[k]) : m));
+    return tmpl.replace(/\{([A-Za-z0-9_]+)}/g, (m, k) => (Object.hasOwn(vars, k) ? String(vars[k]) : m));
   };
   const utf8ByteLength = text => {
     if (!text) return 0;
@@ -590,6 +593,11 @@ function initCard(env = globalThis) {
       if (v === null || v === undefined) continue;
       if (k === 'className') node.className = v;
       else if (k === 'textContent') node.textContent = v;
+      else if (k === 'disabled') {
+        node.disabled = Boolean(v);
+        if (v) node.setAttribute('disabled', 'disabled');
+        else node.removeAttribute('disabled');
+      }
       else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
       else node.setAttribute(k, String(v));
     }
@@ -631,10 +639,14 @@ function initCard(env = globalThis) {
   const pendingRpc = new Map();
 
   function clearPendingRpc() {
-    for (const entry of pendingRpc.values()) {
-      clearTimeoutRef(entry.timer);
-    }
+    const entries = [...pendingRpc.values()];
     pendingRpc.clear();
+    for (const entry of entries) {
+      clearTimeoutRef(entry.timer);
+      const err = new Error(t('errCall'));
+      err.cancelled = true;
+      entry.reject(err);
+    }
   }
 
   function targetPostOrigin() {
@@ -661,7 +673,7 @@ function initCard(env = globalThis) {
     }
   }
 
-  win.addEventListener('message', event => {
+  const onMessage = event => {
     if (win.parent === win || event.source !== win.parent) return;
     if (pinnedHostOrigin && event.origin !== pinnedHostOrigin) return;
     const msg = event.data;
@@ -683,7 +695,8 @@ function initCard(env = globalThis) {
       applyHostContext(msg.params);
       render();
     }
-  });
+  };
+  win.addEventListener('message', onMessage);
 
   function stopPoll() {
     state.pollSeq += 1;
@@ -698,6 +711,17 @@ function initCard(env = globalThis) {
   function handlePageHide() {
     stopPoll();
     clearPendingRpc();
+    if (state.busy) {
+      state.busy = false;
+      render();
+    }
+  }
+  function dispose() {
+    if (typeof win.removeEventListener === 'function') {
+      win.removeEventListener('message', onMessage);
+      win.removeEventListener('pagehide', handlePageHide);
+    }
+    handlePageHide();
   }
   if (typeof win.addEventListener === 'function') {
     win.addEventListener('pagehide', handlePageHide);
@@ -760,9 +784,9 @@ function initCard(env = globalThis) {
     const isJobSwitch = nextMode === CARD_MODE.JOB && (state.mode !== CARD_MODE.JOB || state.job?.id !== sc.id);
     const isTransferSwitch = nextMode === CARD_MODE.TRANSFER && (
       state.mode !== CARD_MODE.TRANSFER
-      || state.transfer?.transfer?.target !== sc.transfer?.target
-      || state.transfer?.transfer?.remotePath !== sc.transfer?.remotePath
-      || state.transfer?.transfer?.direction !== sc.transfer?.direction
+      || !state.transfer?.transfer
+      || !sc.transfer
+      || transferKeyOf(state.transfer.transfer) !== transferKeyOf(sc.transfer)
     );
     const isContextSwitch = isModeSwitch || isJobSwitch || isTransferSwitch;
     const preservedDisplay = {};
@@ -829,7 +853,7 @@ function initCard(env = globalThis) {
           applyToolResult(latest);
         }
       } catch (err) {
-        if (myPollSeq !== state.pollSeq || myContextSeq !== state.contextSeq) {
+        if (err?.cancelled || myPollSeq !== state.pollSeq || myContextSeq !== state.contextSeq) {
           return;
         }
         stopPoll();
@@ -875,7 +899,7 @@ function initCard(env = globalThis) {
     try {
       await fn(myContextSeq);
     } catch (err) {
-      if (myContextSeq === state.contextSeq) {
+      if (myContextSeq === state.contextSeq && !err?.cancelled) {
         showMessage(BANNER_TONE.ERROR, err?.message || t('errCall'));
       }
     } finally {
@@ -975,12 +999,14 @@ function initCard(env = globalThis) {
   function render() {
     doc.documentElement.lang = state.lang;
     $('footer-note').textContent = t('footerNote');
-    const langToggle = $('lang-toggle');
+    const langToggle = langToggleEl;
     langToggle.textContent = state.lang === CARD_LOCALE.KO ? 'EN / 한국어' : 'KO / English';
     langToggle.setAttribute('aria-label', t('languageLabel'));
     $('eyebrow').textContent = state.meta.bridgeDisplayName || 'Opermand';
     $('meta-origin').textContent = state.meta.targetDisplayName || '';
 
+    const titleEl = $('title');
+    const introEl = $('intro');
     const statusEl = $('status');
     const detailsEl = $('details');
     const controlsEl = $('controls');
@@ -990,8 +1016,8 @@ function initCard(env = globalThis) {
     if (state.mode === CARD_MODE.EMPTY) {
       liveFileInputEl = null;
       liveFileInputTransferKey = null;
-      $('title').textContent = t('titleApproval');
-      $('intro').textContent = t('introApproval');
+      titleEl.textContent = t('titleApproval');
+      introEl.textContent = t('introApproval');
       statusEl.textContent = t('connecting');
       statusEl.removeAttribute('data-state');
       detailsEl.replaceChildren();
@@ -1010,8 +1036,8 @@ function initCard(env = globalThis) {
         renderOutputPanel();
         return;
       }
-      $('title').textContent = t('titleProbe');
-      $('intro').textContent = t('introProbe');
+      titleEl.textContent = t('titleProbe');
+      introEl.textContent = t('introProbe');
       statusEl.textContent = probe.uiEnabled ? t('ready') : t('uiDisabled');
       statusEl.setAttribute('data-state', probe.uiEnabled ? CARD_STATE.COMPLETED : CARD_STATE.EXPIRED);
       detailsEl.replaceChildren(el('dl', { className: 'meta-grid' },
@@ -1037,8 +1063,8 @@ function initCard(env = globalThis) {
         renderOutputPanel();
         return;
       }
-      $('title').textContent = t('titleTransfer');
-      $('intro').textContent = t('introTransfer');
+      titleEl.textContent = t('titleTransfer');
+      introEl.textContent = t('introTransfer');
       statusEl.textContent = transferState.uiEnabled ? t('ready') : t('uiDisabled');
       statusEl.setAttribute('data-state', transferState.uiEnabled ? CARD_STATE.READY : CARD_STATE.EXPIRED);
       detailsEl.replaceChildren(el('dl', { className: 'meta-grid' },
@@ -1100,8 +1126,8 @@ function initCard(env = globalThis) {
     }
     const op = (job.operation && typeof job.operation === 'object') ? job.operation : {};
     const uiEnabled = state.meta.uiEnabled !== false;
-    $('title').textContent = t('titleApproval');
-    $('intro').textContent = t('introApproval');
+    titleEl.textContent = t('titleApproval');
+    introEl.textContent = t('introApproval');
     statusEl.textContent = formatStateLabel(job.state);
     statusEl.setAttribute('data-state', typeof job.state === 'string' ? job.state : CARD_STATE.UNKNOWN);
 
@@ -1212,8 +1238,13 @@ function initCard(env = globalThis) {
       showMessage(BANNER_TONE.ERROR, t('errNoFile'));
       return;
     }
-    if (file.size > state.transfer.maxBytes) {
-      showMessage(BANNER_TONE.ERROR, t('errFileTooLarge', { max: state.transfer.maxBytes }));
+    const maxBytes = state.transfer?.maxBytes;
+    if (typeof maxBytes !== 'number' || !Number.isFinite(maxBytes) || maxBytes < 0) {
+      showMessage(BANNER_TONE.ERROR, t('errCall'));
+      return;
+    }
+    if (file.size > maxBytes) {
+      showMessage(BANNER_TONE.ERROR, t('errFileTooLarge', { max: maxBytes }));
       return;
     }
     if (!cryptoRef?.subtle?.digest) {
@@ -1293,7 +1324,7 @@ function initCard(env = globalThis) {
     });
   }
 
-  $('lang-toggle').addEventListener('click', () => {
+  langToggleEl.addEventListener('click', () => {
     state.lang = state.lang === CARD_LOCALE.KO ? CARD_LOCALE.EN : CARD_LOCALE.KO;
     render();
   });
@@ -1309,16 +1340,17 @@ function initCard(env = globalThis) {
       rpcNotify('ui/notifications/initialized', {});
       render();
     }).catch(err => {
+      if (err?.cancelled) return;
       if (typeof consoleRef !== 'undefined' && typeof consoleRef.warn === 'function') {
         consoleRef.warn('MCP host ui/initialize failed:', err);
       }
     });
   }
 
-  return { dispose: handlePageHide };
+  return { dispose };
 }
 initCard(globalThis);
 })();
-  </script>
+</script>
 </body>
 </html>

@@ -7,6 +7,7 @@ import {
   createEmptyState,
   createLoadingState,
   el,
+  isSafeHttpOrRelativeUrl,
   makeCopyButton,
   makePageHeader,
   makeStatusPill,
@@ -202,6 +203,10 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
           const dl = await apiRequest(`/api/${full.id}/download`, { method: 'POST', signal: linked.signal });
           if (isStale() || dismissedByUser || seq !== inspectSeq || curDlSeq !== dlSeq) return;
           const label = full.fileName || dl.downloadUrl;
+          if (!isSafeHttpOrRelativeUrl(dl.downloadUrl)) {
+            downloadSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('requestFailed')));
+            return;
+          }
           downloadSlot.replaceChildren(
             el('div', { className: 'actions inline-controls' },
               el('strong', { textContent: t('downloadCapabilityTitle') }),
@@ -350,7 +355,11 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
     }
   }
 
-  async function loadHistory(cursor = '') {
+  /**
+   * @param {string} [cursor]
+   * @param {{ onSuccess?: (() => void) | null }} [options]
+   */
+  async function loadHistory(cursor = '', { onSuccess = null } = {}) {
     const seq = ++historySeq;
     historyAbort?.controller.abort();
     const linked = createLinkedAbortController(signal);
@@ -379,14 +388,20 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
     try {
       const page = await apiRequest(`/api/history${qs ? `?${qs}` : ''}`, { signal: linked.signal });
       if (isStale() || seq !== historySeq) return;
+      onSuccess?.();
       const prevBtn = cursorStack.length > 0 ? el('button', {
         type: 'button',
         className: 'btn secondary small',
         textContent: t('prevPage'),
         onClick: () => {
-          const prevCursor = cursorStack.pop() ?? '';
-          currentCursor = prevCursor;
-          void runLocked(prevBtn, () => loadHistory(prevCursor));
+          const nextStack = cursorStack.slice(0, -1);
+          const prevCursor = cursorStack.at(-1) ?? '';
+          void runLocked(prevBtn, () => loadHistory(prevCursor, {
+            onSuccess: () => {
+              cursorStack = nextStack;
+              currentCursor = prevCursor;
+            },
+          }));
         },
       }) : null;
       const nextBtn = page?.nextCursor ? el('button', {
@@ -394,9 +409,14 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
         className: 'btn secondary small',
         textContent: t('loadNextPage'),
         onClick: () => {
-          cursorStack.push(currentCursor);
-          currentCursor = page.nextCursor;
-          void runLocked(nextBtn, () => loadHistory(page.nextCursor));
+          const nextCursor = page.nextCursor;
+          const nextStack = [...cursorStack, currentCursor];
+          void runLocked(nextBtn, () => loadHistory(nextCursor, {
+            onSuccess: () => {
+              cursorStack = nextStack;
+              currentCursor = nextCursor;
+            },
+          }));
         },
       }) : null;
       const paginationBar = (prevBtn || nextBtn)
@@ -435,7 +455,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
           });
           return el('tr', {},
             el('td', { 'data-label': t('colId') }, el('code', { title: op.id, textContent: `${shortId}...` })),
-            el('td', { 'data-label': t('colTarget'), textContent: op.targetId }),
+            el('td', { 'data-label': t('colTarget'), className: 'cell-target', textContent: op.targetId }),
             el('td', { 'data-label': t('colKind'), textContent: formatOpKind(op.kind) }),
             el('td', { 'data-label': t('colState') }, makeStatusPill(op.state, formatOpState(op.state))),
             el('td', { 'data-label': t('colPreview'), className: 'cell-preview' }, el('code', { className: 'cmd-table-preview', title: previewSummary(op), textContent: previewSummary(op) })),

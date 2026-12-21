@@ -80,11 +80,11 @@ export function el(tag, attrs = {}, ...children) {
   for (const [key, value] of Object.entries(attrs)) {
     if (value === null || value === undefined) continue;
     if (key === 'className') {
-      node.className = value;
+      node.className = String(value);
     } else if (key === 'textContent') {
-      node.textContent = value;
+      node.textContent = String(value);
     } else if (key.startsWith('on') && typeof value === 'function') {
-      node.addEventListener(key.slice(2).toLowerCase(), value);
+      node.addEventListener(key.slice(2).toLowerCase(), /** @type {EventListener} */ (value));
     } else if (typeof value === 'boolean') {
       if (value) node.setAttribute(key, '');
     } else {
@@ -107,6 +107,21 @@ export function alertBox(kind, text) {
   });
 }
 
+export function isSafeHttpOrRelativeUrl(raw) {
+  if (typeof raw !== 'string' || !raw || raw.trim() !== raw || /[\u0000-\u001F\u007F]/.test(raw)) {
+    return false;
+  }
+  if (raw.startsWith('/')) {
+    return !raw.startsWith('//') && !raw.includes('\\');
+  }
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+  } catch {
+    return false;
+  }
+}
+
 export function isComposingEvent(ev) {
   return Boolean(ev?.isComposing || ev?.keyCode === 229);
 }
@@ -126,6 +141,11 @@ export function attachImeSafeEnter(inputEl, onEnter) {
   });
 }
 
+/**
+ * @param {any} button
+ * @param {() => any} action
+ * @param {{ syncDisabled?: (() => void) | null }} [options]
+ */
 export async function runLocked(button, action, { syncDisabled = null } = {}) {
   if (!button || button.disabled) {
     return;
@@ -299,6 +319,17 @@ export function makeCopyButton(getText, optionsOrClass = {}) {
   return btn;
 }
 
+/**
+ * @param {any} slot
+ * @param {{
+ *   title?: any,
+ *   subtitle?: any,
+ *   actions?: any[],
+ *   body?: any[],
+ *   triggerEl?: any,
+ *   onClose?: (() => void) | null,
+ * }} [options]
+ */
 export function mountInspectorPanel(slot, {
   title,
   subtitle,
@@ -368,6 +399,7 @@ export function mountInspectorPanel(slot, {
   return dispose;
 }
 
+/** @param {string | null} [lang] */
 export function makeReloadButton(lang = null) {
   return el('button', {
     type: 'button',
@@ -391,6 +423,15 @@ export function renderInlineActionAlert(targetSlot, message, actionEl, { toast =
   }
 }
 
+/**
+ * @param {any} targetSlot
+ * @param {{
+ *   refreshed?: any,
+ *   fallbackMode?: string,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   lang?: string | null,
+ * }} [options]
+ */
 export function renderSessionRecoveryAlert(
   targetSlot,
   { refreshed = null, fallbackMode = ADMIN_AUTH_MODE.TOKEN, onSessionUpdated = null, lang = null } = {}
@@ -420,6 +461,21 @@ export function showErrorFeedback(slot, message) {
   showToast(text, ALERT_TONE.ERROR, 4500);
 }
 
+/**
+ * @param {any} feedbackSlot
+ * @param {{
+ *   authMode?: string,
+ *   reauth?: any,
+ *   retryFn?: any,
+ *   isStale?: () => boolean,
+ *   checkSession?: (() => any) | null,
+ *   onSessionExpired?: ((session: any) => void) | null,
+ *   onReloadRequired?: ((err: any) => void) | null,
+ *   onClose?: ((reason: string) => void) | null,
+ *   lockButtons?: any[] | null,
+ *   lang?: string | null,
+ * }} [options]
+ */
 export function mountStepUpPrompt(feedbackSlot, {
   authMode = ADMIN_AUTH_MODE.TOKEN,
   reauth,
@@ -587,6 +643,20 @@ export function mountStepUpPrompt(feedbackSlot, {
   feedbackSlot.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
 }
 
+/**
+ * @param {any} feedbackSlot
+ * @param {{
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   probeSession?: any,
+ *   reauth?: any,
+ *   retryFn?: any,
+ *   isStale?: () => boolean,
+ *   onClose?: ((reason: string) => void) | null,
+ *   lockButtons?: any[] | null,
+ *   lang?: string | null,
+ * }} [options]
+ */
 export async function mountLiveStepUp(feedbackSlot, {
   session = null,
   onSessionUpdated = null,
@@ -646,6 +716,18 @@ export async function mountLiveStepUp(feedbackSlot, {
   });
 }
 
+/**
+ * @param {{
+ *   root: any,
+ *   feedbackSlot: any,
+ *   probeSession: any,
+ *   onOnline: any,
+ *   onError?: ((msg: string) => void) | null,
+ *   isStale?: () => boolean,
+ *   intervalMs?: number,
+ *   maxAttempts?: number,
+ * }} [options]
+ */
 export function createReadinessPoller({
   root,
   feedbackSlot,
@@ -669,6 +751,14 @@ export function createReadinessPoller({
     pollInFlight = false;
   }
 
+  /**
+   * @param {{
+   *   initialMessage?: string,
+   *   onlineMessage?: string,
+   *   verifyReady?: ((session: any) => any) | null,
+   *   onPollError?: ((err: any) => void) | null,
+   * }} [options]
+   */
   function start({
     initialMessage = t('restartPolling'),
     onlineMessage = t('restartOnline'),
@@ -758,7 +848,6 @@ export function createReadinessPoller({
             onPollError?.(onlineErr);
             console.warn?.('Readiness onOnline handler failed:', onlineErr);
           }
-          return;
         }
       } catch (err) {
         if (mySeq === pollSeq) {

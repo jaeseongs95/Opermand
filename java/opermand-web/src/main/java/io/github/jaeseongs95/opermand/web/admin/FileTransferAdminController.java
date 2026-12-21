@@ -19,6 +19,7 @@ import tools.jackson.databind.JsonNode;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactDestination;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRecord;
+import io.github.jaeseongs95.opermand.app.artifact.ArtifactRefusal;
 import io.github.jaeseongs95.opermand.app.artifact.BindingKind;
 import io.github.jaeseongs95.opermand.app.artifact.ContentDigest;
 import io.github.jaeseongs95.opermand.app.file.DirectTransferService;
@@ -63,7 +64,7 @@ import io.github.jaeseongs95.opermand.web.security.WebLayerErrorCode;
 public class FileTransferAdminController {
 
     private static final int MAX_CONTROL_BODY_BYTES = 8192;
-    private static final int MAX_BASE64_LENGTH = 349_528;
+    private static final int MAX_BASE64_LENGTH = ArtifactChunkCodec.MAX_BASE64_LENGTH;
     private static final int MAX_CHUNK_BODY_BYTES = MAX_BASE64_LENGTH + 512;
     private static final HexFormat HEX = HexFormat.of();
     private static final ArtifactChunkCodec CHUNK_CODEC = new ArtifactChunkCodec();
@@ -94,29 +95,22 @@ public class FileTransferAdminController {
 
     @PostMapping("/api/files/uploads")
     public UploadBeginResponse beginUpload(HttpServletRequest request, Authentication authentication) {
-        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
-        helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.JSON_REQUIRED.wireCode());
-        JsonNode body = helper.readJsonObject(
+        JsonNode body = readJsonAndReverify(
             request,
+            authentication,
             MAX_CONTROL_BODY_BYTES,
-            ArtifactErrorCode.FILE_TOO_LARGE.name(),
-            AdminApiErrorCode.INVALID_JSON.wireCode()
-        );
-        helper.reverifyPrincipal(request, authentication, WebLayerErrorCode.UNAUTHENTICATED.name());
-        helper.requireExactOrAllowedKeys(
-            body,
             Set.of("fileName", "size", "sha256", "remotePath"),
             Set.of("target", "overwrite", "elevate", "expectedTargetRevision"),
             RequestErrorCode.INVALID_OPERATION_INPUT.name()
         );
         String rawFileName = requireString(body, "fileName");
-        long size = requireNonNegativeLong(body, "size");
+        long size = requireSize(body);
         String rawSha = requireString(body, "sha256");
         String rawRemotePath = requireString(body, "remotePath");
-        String rawTarget = optionalString(body, "target");
-        String expectedRevision = optionalString(body, "expectedTargetRevision");
-        boolean overwrite = optionalBoolean(body, "overwrite", false);
-        boolean elevate = optionalBoolean(body, "elevate", false);
+        String rawTarget = AdminRequestHelper.optionalStrictString(body, "target");
+        String expectedRevision = AdminRequestHelper.optionalStrictString(body, "expectedTargetRevision");
+        boolean overwrite = optionalBoolean(body, "overwrite");
+        boolean elevate = optionalBoolean(body, "elevate");
 
         ResolvedTarget target = helper.resolveTarget(rawTarget, expectedRevision);
         RemotePath remotePath = directTransfer.parseRemotePath(target, rawRemotePath);
@@ -136,10 +130,10 @@ public class FileTransferAdminController {
             elevate ? Elevation.SUDO : Elevation.NONE,
             UploadProtocol.UNSPECIFIED
         );
-        if (result instanceof DirectTransferService.DirectBegin.Refused refused) {
-            throw new ArtifactRefusedException(refused.refusal());
-        }
-        ArtifactRecord artifact = ((DirectTransferService.DirectBegin.Begun) result).artifact();
+        ArtifactRecord artifact = switch (result) {
+            case DirectTransferService.DirectBegin.Refused(ArtifactRefusal refusal) -> throw new ArtifactRefusedException(refusal);
+            case DirectTransferService.DirectBegin.Begun(ArtifactRecord begunArtifact) -> begunArtifact;
+        };
         boolean bound = artifact.spec().destination() instanceof ArtifactDestination.Assigned a && a.binding() == BindingKind.BOUND;
         return new UploadBeginResponse(
             artifact.id().value(),
@@ -159,8 +153,8 @@ public class FileTransferAdminController {
         }
         ArtifactRecord r = view.artifact();
         ArtifactDestination.Assigned assigned = r.spec().destination() instanceof ArtifactDestination.Assigned a ? a : null;
-        String sha = r.content() instanceof ContentDigest.Sealed s
-            ? s.sha256().hex()
+        String sha = r.content() instanceof ContentDigest.Sealed(Digest digest)
+            ? digest.hex()
             : (r.spec().expectedSha256() != null ? r.spec().expectedSha256().hex() : null);
         String state = view.expired() ? "expired" : r.state().name().toLowerCase(java.util.Locale.ROOT);
         UploadTransferDetail detail = new UploadTransferDetail(
@@ -184,16 +178,14 @@ public class FileTransferAdminController {
 
     @PostMapping("/api/files/uploads/{id:[a-f0-9]{48}}/chunks")
     public UploadChunkAckResponse appendUploadChunk(@PathVariable("id") String id, HttpServletRequest request, Authentication authentication) {
-        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
-        helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.JSON_REQUIRED.wireCode());
-        JsonNode body = helper.readJsonObject(
+        JsonNode body = readJsonAndReverify(
             request,
+            authentication,
             MAX_CHUNK_BODY_BYTES,
-            ArtifactErrorCode.FILE_TOO_LARGE.name(),
-            AdminApiErrorCode.INVALID_JSON.wireCode()
+            Set.of("sequence", "data"),
+            Set.of(),
+            ArtifactErrorCode.INVALID_ARTIFACT_CHUNK.name()
         );
-        helper.reverifyPrincipal(request, authentication, WebLayerErrorCode.UNAUTHENTICATED.name());
-        helper.requireExactOrAllowedKeys(body, Set.of("sequence", "data"), Set.of(), ArtifactErrorCode.INVALID_ARTIFACT_CHUNK.name());
         int seq = AdminRequestHelper.exactInt(body.get("sequence"))
             .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.INVALID_ARTIFACT_CHUNK));
         if (seq < 0) {
@@ -214,16 +206,14 @@ public class FileTransferAdminController {
 
     @PostMapping("/api/files/uploads/{id:[a-f0-9]{48}}/finish")
     public AdminOperationView finishUpload(@PathVariable("id") String id, HttpServletRequest request, Authentication authentication) {
-        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
-        helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.JSON_REQUIRED.wireCode());
-        JsonNode body = helper.readJsonObject(
+        readJsonAndReverify(
             request,
+            authentication,
             MAX_CONTROL_BODY_BYTES,
-            ArtifactErrorCode.FILE_TOO_LARGE.name(),
-            AdminApiErrorCode.INVALID_JSON.wireCode()
+            Set.of(),
+            Set.of(),
+            RequestErrorCode.INVALID_OPERATION_INPUT.name()
         );
-        helper.reverifyPrincipal(request, authentication, WebLayerErrorCode.UNAUTHENTICATED.name());
-        helper.requireExactOrAllowedKeys(body, Set.of(), Set.of(), RequestErrorCode.INVALID_OPERATION_INPUT.name());
         OwnerId owner = helper.ownerIdOf(authentication);
         boolean enforceOwner = helper.deviceOwnerOrNull(authentication) != null;
         Operation submitted = directTransfer.finishUpload(new ArtifactId(id), owner, enforceOwner);
@@ -232,25 +222,18 @@ public class FileTransferAdminController {
 
     @PostMapping("/api/files/downloads")
     public AdminOperationView requestDownload(HttpServletRequest request, Authentication authentication) {
-        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
-        helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.JSON_REQUIRED.wireCode());
-        JsonNode body = helper.readJsonObject(
+        JsonNode body = readJsonAndReverify(
             request,
+            authentication,
             MAX_CONTROL_BODY_BYTES,
-            ArtifactErrorCode.FILE_TOO_LARGE.name(),
-            AdminApiErrorCode.INVALID_JSON.wireCode()
-        );
-        helper.reverifyPrincipal(request, authentication, WebLayerErrorCode.UNAUTHENTICATED.name());
-        helper.requireExactOrAllowedKeys(
-            body,
             Set.of("remotePath"),
             Set.of("target", "elevate", "expectedTargetRevision"),
             RequestErrorCode.INVALID_OPERATION_INPUT.name()
         );
         String rawRemotePath = requireString(body, "remotePath");
-        String rawTarget = optionalString(body, "target");
-        String expectedRevision = optionalString(body, "expectedTargetRevision");
-        boolean elevate = optionalBoolean(body, "elevate", false);
+        String rawTarget = AdminRequestHelper.optionalStrictString(body, "target");
+        String expectedRevision = AdminRequestHelper.optionalStrictString(body, "expectedTargetRevision");
+        boolean elevate = optionalBoolean(body, "elevate");
 
         ResolvedTarget target = helper.resolveTarget(rawTarget, expectedRevision);
         RemotePath remotePath = directTransfer.parseRemotePath(target, rawRemotePath);
@@ -262,8 +245,7 @@ public class FileTransferAdminController {
             new Utf8Text(""),
             new Utf8Text("")
         );
-        OwnerId deviceOwner = helper.deviceOwnerOrNull(authentication);
-        OwnerId owner = deviceOwner != null ? deviceOwner : new OwnerId("admin:owner");
+        OwnerId owner = helper.ownerIdOf(authentication);
         RequestKey key = new RequestKey("dl_" + UUID.randomUUID().toString().replace("-", ""));
         NewOperation spec = NewOperation.of(
             digester,
@@ -281,7 +263,8 @@ public class FileTransferAdminController {
     }
 
     @PostMapping("/api/{id:[a-f0-9]{48}}/download")
-    public DownloadLinkResponse createDownloadLink(@PathVariable("id") String id, Authentication authentication) {
+    public DownloadLinkResponse createDownloadLink(@PathVariable("id") String id, HttpServletRequest request, Authentication authentication) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         OperationId opId = new OperationId(id);
         ArtifactRecord artifact;
         Digest sha256;
@@ -343,23 +326,30 @@ public class FileTransferAdminController {
         return node.asString();
     }
 
-    private static String optionalString(JsonNode obj, String field) {
-        if (!obj.has(field)) {
-            return null;
-        }
-        JsonNode node = obj.get(field);
-        if (node == null || node.isNull()) {
-            return null;
-        }
-        if (!node.isString()) {
-            throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
-        }
-        return node.asString();
+    private JsonNode readJsonAndReverify(
+        HttpServletRequest request,
+        Authentication authentication,
+        int maxBytes,
+        Set<String> requiredKeys,
+        Set<String> optionalKeys,
+        String invalidFieldsCode
+    ) {
+        helper.requireNoQueryString(request, RequestErrorCode.INVALID_OPERATION_INPUT.name());
+        helper.requireContentTypeAndEncoding(request, "application/json", true, AdminApiErrorCode.JSON_REQUIRED.wireCode());
+        JsonNode body = helper.readJsonObject(
+            request,
+            maxBytes,
+            ArtifactErrorCode.FILE_TOO_LARGE.name(),
+            AdminApiErrorCode.INVALID_JSON.wireCode()
+        );
+        helper.reverifyPrincipal(request, authentication, WebLayerErrorCode.UNAUTHENTICATED.name());
+        helper.requireExactOrAllowedKeys(body, requiredKeys, optionalKeys, invalidFieldsCode);
+        return body;
     }
 
-    private static boolean optionalBoolean(JsonNode obj, String field, boolean defaultValue) {
+    private static boolean optionalBoolean(JsonNode obj, String field) {
         if (!obj.has(field) || obj.get(field).isNull()) {
-            return defaultValue;
+            return false;
         }
         JsonNode node = obj.get(field);
         if (!node.isBoolean()) {
@@ -368,8 +358,8 @@ public class FileTransferAdminController {
         return node.booleanValue();
     }
 
-    private static long requireNonNegativeLong(JsonNode obj, String field) {
-        long value = AdminRequestHelper.exactLong(obj.get(field))
+    private static long requireSize(JsonNode obj) {
+        long value = AdminRequestHelper.exactLong(obj.get("size"))
             .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.INVALID_FILE_SIZE));
         if (value < 0) {
             throw new RequestRefusedException(ArtifactErrorCode.INVALID_FILE_SIZE);

@@ -16,7 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
 
 /**
- * & verifies {@code mcp/server.json} instructions templating with {@link SourceOffer}
+ * Verifies {@code mcp/server.json} instructions templating with {@link SourceOffer}
  * and the {@link CardResource} MCP Apps URI, MIME type, and CSP {@code _meta}.
  */
 class McpServerInfoTest {
@@ -30,7 +30,7 @@ class McpServerInfoTest {
         CardResource card = new CardResource();
         McpToolCatalog catalog = new McpToolCatalog(json, card, offer);
 
-        JsonNode baselineServer = read("contract/mcp/server.json");
+        JsonNode baselineServer = readServerJson();
         String expectedInstructions = baselineServer.path("instructions").asString()
             .replace("{sourceUrl}", "https://example.org/custom-source");
 
@@ -51,7 +51,8 @@ class McpServerInfoTest {
         assertThat(actualMeta).isEqualTo(baselineServer.path("resources").get(0).path("contents").path("_meta"));
     }
 
-    private JsonNode read(String resource) {
+    private JsonNode readServerJson() {
+        String resource = "contract/mcp/server.json";
         try (InputStream in = McpServerInfoTest.class.getClassLoader().getResourceAsStream(resource)) {
             assertThat(in).as("%s on classpath", resource).isNotNull();
             return json.readTree(in);

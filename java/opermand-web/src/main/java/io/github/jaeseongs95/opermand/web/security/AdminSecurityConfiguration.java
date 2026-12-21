@@ -12,6 +12,7 @@ import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
+import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -223,7 +224,7 @@ public class AdminSecurityConfiguration {
         }
 
         @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+        protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
             requestPolicy.applyStandardHeaders(response);
             filterChain.doFilter(request, response);
@@ -240,7 +241,7 @@ public class AdminSecurityConfiguration {
         }
 
         @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+        protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
             if (!requestPolicy.isOptionalOriginAllowed(request)) {
                 securityRefusal.write(response, WebLayerErrorCode.ORIGIN_REJECTED);
@@ -260,7 +261,7 @@ public class AdminSecurityConfiguration {
         }
 
         @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+        protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
             if (requestPolicy.isUnsafeMethod(request.getMethod())) {
                 if (!requestPolicy.hasMatchingRequiredOrigin(request)) {
@@ -297,16 +298,15 @@ public class AdminSecurityConfiguration {
         }
 
         @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+        protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
             if (persistentSessionService == null || shouldSkipPersistentSessionAuth(request)) {
                 filterChain.doFilter(request, response);
                 return;
             }
             AdminPersistentSessionService.AuthOutcome outcome = persistentSessionService.authenticate(request, response);
-            if (outcome instanceof AdminPersistentSessionService.AuthOutcome.Authenticated authOutcome) {
-                AdminSessionFamily family = authOutcome.family();
-                if (authOutcome.cookieRotated()) {
+            if (outcome instanceof AdminPersistentSessionService.AuthOutcome.Authenticated(AdminSessionFamily family, boolean cookieRotated)) {
+                if (cookieRotated) {
                     HttpSession restored = request.getSession(true);
                     preAuthSessionGuard.promoteToAuthenticated(restored, null);
                     sessionAdapter.markRestored(restored, family.authTime());
@@ -370,7 +370,7 @@ public class AdminSecurityConfiguration {
         }
 
         @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+        protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
             HttpSession session = request.getSession(false);
             if (session != null && sessionAdapter.isExpired(session)) {
@@ -415,7 +415,7 @@ public class AdminSecurityConfiguration {
         }
 
         @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+        protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
             SourceAddressKey clientSource = SourceAddressKey.fromRequest(request, trustProxyHeaders);
             SourceAddressKey throttleKey = clientSource.scoped("bearer");

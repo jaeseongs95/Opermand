@@ -41,6 +41,7 @@ import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.Cookie;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -547,6 +548,7 @@ class OidcAdminAuthMethodTest {
                     .andExpect(status().isFound())
                     .andReturn();
                 MockHttpSession authedSession = (MockHttpSession) normalCb.getRequest().getSession(false);
+                assertThat(authedSession).isNotNull();
                 String probe1 = mvc.perform(get("/api/session").servletPath("/api/session").session(authedSession))
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString();
@@ -560,19 +562,23 @@ class OidcAdminAuthMethodTest {
                     .andExpect(status().isFound())
                     .andReturn();
                 String googleLoc = googleStepStart.getResponse().getHeader(HttpHeaders.LOCATION);
+                assertThat(googleLoc).isNotNull();
                 assertThat(extractQueryParam(googleLoc, "prompt")).isEqualTo("login");
                 assertThat(extractQueryParam(googleLoc, "max_age")).isEqualTo("0");
                 nonceHolder.set(extractQueryParam(googleLoc, "nonce"));
                 authTimeHolder.set(null);
                 issuedAtHolder.set(Instant.now());
+                String googleState = extractQueryParam(googleLoc, "state");
+                assertThat(googleState).isNotNull();
                 MvcResult googleStepCb = mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
                         .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
                         .session(authedSession)
                         .param("code", "c-google-fresh")
-                        .param("state", extractQueryParam(googleLoc, "state")))
+                        .param("state", googleState))
                     .andExpect(status().isFound())
                     .andReturn();
                 MockHttpSession googleStepSession = (MockHttpSession) googleStepCb.getRequest().getSession(false);
+                assertThat(googleStepSession).isNotNull();
                 String googleProbe = mvc.perform(get("/api/session").servletPath("/api/session").session(googleStepSession))
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString();
@@ -586,14 +592,17 @@ class OidcAdminAuthMethodTest {
                     .andExpect(status().isFound())
                     .andReturn();
                 String staleIatLoc = staleIatStart.getResponse().getHeader(HttpHeaders.LOCATION);
+                assertThat(staleIatLoc).isNotNull();
                 nonceHolder.set(extractQueryParam(staleIatLoc, "nonce"));
                 authTimeHolder.set(null);
                 issuedAtHolder.set(Instant.now().minusSeconds(600));
+                String staleIatState = extractQueryParam(staleIatLoc, "state");
+                assertThat(staleIatState).isNotNull();
                 mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
                         .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
                         .session(googleStepSession)
                         .param("code", "c-stale-iat")
-                        .param("state", extractQueryParam(staleIatLoc, "state")))
+                        .param("state", staleIatState))
                     .andExpect(status().isForbidden())
                     .andExpect(content().string(org.hamcrest.Matchers.containsString("OWNER_REAUTH_REQUIRED")));
 
@@ -605,17 +614,20 @@ class OidcAdminAuthMethodTest {
                     .andExpect(status().isFound())
                     .andReturn();
                 String loc = stepStart.getResponse().getHeader(HttpHeaders.LOCATION);
+                assertThat(loc).isNotNull();
                 assertThat(extractQueryParam(loc, "prompt")).isEqualTo("login");
                 assertThat(extractQueryParam(loc, "max_age")).isEqualTo("0");
                 nonceHolder.set(extractQueryParam(loc, "nonce"));
 
                 issuedAtHolder.set(Instant.now());
                 authTimeHolder.set(Instant.now().minusSeconds(600));
+                String stepState = extractQueryParam(loc, "state");
+                assertThat(stepState).isNotNull();
                 mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
                         .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
                         .session(googleStepSession)
                         .param("code", "c-stale")
-                        .param("state", extractQueryParam(loc, "state")))
+                        .param("state", stepState))
                     .andExpect(status().isForbidden())
                     .andExpect(content().string(org.hamcrest.Matchers.containsString("OWNER_REAUTH_REQUIRED")));
 
@@ -627,16 +639,20 @@ class OidcAdminAuthMethodTest {
                     .andExpect(status().isFound())
                     .andReturn();
                 String loc2 = stepStart2.getResponse().getHeader(HttpHeaders.LOCATION);
+                assertThat(loc2).isNotNull();
                 nonceHolder.set(extractQueryParam(loc2, "nonce"));
                 authTimeHolder.set(Instant.now());
+                String stepState2 = extractQueryParam(loc2, "state");
+                assertThat(stepState2).isNotNull();
                 MvcResult freshCb = mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
                         .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
                         .session(googleStepSession)
                         .param("code", "c-fresh")
-                        .param("state", extractQueryParam(loc2, "state")))
+                        .param("state", stepState2))
                     .andExpect(status().isFound())
                     .andReturn();
                 MockHttpSession freshSession = (MockHttpSession) freshCb.getRequest().getSession(false);
+                assertThat(freshSession).isNotNull();
                 String probe2 = mvc.perform(get("/api/session").servletPath("/api/session").session(freshSession))
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString();
@@ -654,6 +670,7 @@ class OidcAdminAuthMethodTest {
                     .andExpect(status().isFound())
                     .andReturn();
                 MockHttpSession s6Session = (MockHttpSession) s6InitCb.getRequest().getSession(false);
+                assertThat(s6Session).isNotNull();
 
                 MvcResult abandonedStepUp = mvc.perform(get(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
                         .servletPath(OidcAdminAuthMethod.AUTHORIZATION_START_PATH)
@@ -670,18 +687,22 @@ class OidcAdminAuthMethodTest {
                     .andExpect(status().isFound())
                     .andReturn();
                 String downgradedLoc = downgradedStart.getResponse().getHeader(HttpHeaders.LOCATION);
+                assertThat(downgradedLoc).isNotNull();
                 nonceHolder.set(extractQueryParam(downgradedLoc, "nonce"));
                 assertThat(s6Session.getAttribute(OidcAdminAuthMethod.STEP_UP_CHALLENGE_ATTR)).isNull();
                 authTimeHolder.set(null);
                 issuedAtHolder.set(Instant.now());
+                String downgradedState = extractQueryParam(downgradedLoc, "state");
+                assertThat(downgradedState).isNotNull();
                 MvcResult downgradedCb = mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
                         .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
                         .session(s6Session)
                         .param("code", "c-downgraded")
-                        .param("state", extractQueryParam(downgradedLoc, "state")))
+                        .param("state", downgradedState))
                     .andExpect(status().isFound())
                     .andReturn();
                 MockHttpSession downgradedSession = (MockHttpSession) downgradedCb.getRequest().getSession(false);
+                assertThat(downgradedSession).isNotNull();
                 String downgradedProbe = mvc.perform(get("/api/session").servletPath("/api/session").session(downgradedSession))
                     .andExpect(status().isOk())
                     .andReturn().getResponse().getContentAsString();
@@ -760,9 +781,9 @@ class OidcAdminAuthMethodTest {
             new SecureRandom()
         );
         PlatformTransactionManager noopTx = new PlatformTransactionManager() {
-            @Override public TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
-            @Override public void commit(TransactionStatus status) {}
-            @Override public void rollback(TransactionStatus status) {}
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) { return new SimpleTransactionStatus(); }
+            @Override public void commit(@NonNull TransactionStatus status) {}
+            @Override public void rollback(@NonNull TransactionStatus status) {}
         };
         OAuthConsentService consentService = new OAuthConsentService(oauthRuntime, stubOAuthRepo, event -> {}, noopTx);
 

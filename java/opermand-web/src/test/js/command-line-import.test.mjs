@@ -301,5 +301,9 @@ test('windowsPolicyName and windowsCommandLineNames reject hidden, filler, varia
   for (const ch of hiddenChars) {
     assert.equal(windowsPolicyName(`who${ch}ami.exe`), null, `expected windowsPolicyName to reject U+${ch.codePointAt(0).toString(16)}`);
     assert.equal(windowsCommandLineNames(`who${ch}ami.exe`).complete, false, `expected windowsCommandLineNames to reject U+${ch.codePointAt(0).toString(16)}`);
+    assert.equal(commandLineNames(`echo ok${ch}arg`).complete, false, `expected POSIX commandLineNames to reject hidden U+${ch.codePointAt(0).toString(16)} in args`);
   }
+  const tabCmd = commandLineNames('ls\t-la');
+  assert.equal(tabCmd.complete, true, 'POSIX commandLineNames must continue accepting horizontal tab separators');
+  assert.deepEqual(tabCmd.names, ['ls']);
 });

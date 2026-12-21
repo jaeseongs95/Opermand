@@ -82,18 +82,9 @@ public class AdminRouteMatchers {
         };
     }
 
-    /** Matches the 15 {@code auth30: owner-or-device} routes from {@code admin-routes.json}. */
+    /** Matches the 14 {@code auth30: owner-or-device} routes from {@code admin-routes.json}. */
     public RequestMatcher ownerOrDevice() {
-        return request -> {
-            String method = request.getMethod();
-            String path = pathOf(request);
-            for (MethodPathPattern pattern : OWNER_OR_DEVICE_PATTERNS) {
-                if (pattern.method().equalsIgnoreCase(method) && pattern.path().matcher(path).matches()) {
-                    return true;
-                }
-            }
-            return false;
-        };
+        return request -> matchesAny(request, OWNER_OR_DEVICE_PATTERNS);
     }
 
     /** Matches read-only routes allowed for {@code ROLE_VIEWER} (excludes {@code /api/environment} and {@code /api/maintenance/**}). */

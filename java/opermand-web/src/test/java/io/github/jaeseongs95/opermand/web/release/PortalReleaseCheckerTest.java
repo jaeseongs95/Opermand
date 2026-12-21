@@ -29,7 +29,7 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 /**
- *: tests {@link PortalReleaseChecker} over embedded {@link HttpServer} with injected {@link Clock}
+ * Tests {@link PortalReleaseChecker} over embedded {@link HttpServer} with injected {@link Clock}
  * for semver comparison, TTL caching, {@code refresh=1} bypass, and honest {@code unavailable} failure reporting.
  */
 class PortalReleaseCheckerTest {
@@ -143,7 +143,7 @@ class PortalReleaseCheckerTest {
             assertThat(noPrefix.status()).isEqualTo(ReleaseCheckStatus.UPDATE_AVAILABLE);
             assertThat(noPrefix.latestVersion()).isEqualTo("3.0.1");
 
-            // Non-repository HTTPS html_url values and traversal paths fall back to DEFAULT_RELEASE_URL
+            // Non-repository HTTPS `html_url` values and traversal paths fall back to DEFAULT_RELEASE_URL
             for (String untrustedUrl : java.util.List.of(
                 "https://evil.example/releases/tag/v3.2.0",
                 "https://github.com/attacker/Opermand/releases/tag/v3.2.0",
@@ -189,8 +189,9 @@ class PortalReleaseCheckerTest {
         }
 
         // Unreachable host -> honest unavailable
-        PortalReleaseChecker dead = new PortalReleaseChecker(RestClient.create(), clock, "http://127.0.0.1:1/latest", "3.0.0", Duration.ofMinutes(1));
-        assertThat(dead.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
+        try (PortalReleaseChecker dead = new PortalReleaseChecker(RestClient.create(), clock, "http://127.0.0.1:1/latest", "3.0.0", Duration.ofMinutes(1))) {
+            assertThat(dead.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
+        }
 
         // Negative TTL rejected
         assertThatThrownBy(() -> new PortalReleaseChecker(RestClient.create(), clock, "https://example.invalid", "3.0.0", Duration.ofSeconds(-1)))
@@ -201,12 +202,13 @@ class PortalReleaseCheckerTest {
         AtomicInteger concurrentHits = new AtomicInteger();
         java.util.concurrent.CountDownLatch arrived = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean releaseCompleted = new java.util.concurrent.atomic.AtomicBoolean();
         try {
             slowServer.createContext("/releases/latest", exchange -> {
                 concurrentHits.incrementAndGet();
                 arrived.countDown();
                 try {
-                    release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    releaseCompleted.set(release.await(5, java.util.concurrent.TimeUnit.SECONDS));
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                 }
@@ -219,16 +221,18 @@ class PortalReleaseCheckerTest {
             slowServer.start();
             String slowUrl = "http://127.0.0.1:" + slowServer.getAddress().getPort() + "/releases/latest";
             RestClient timedClient = RestClient.builder().requestFactory(PortalReleaseChecker.defaultRequestFactory()).build();
-            PortalReleaseChecker singleFlightChecker = new PortalReleaseChecker(timedClient, clock, slowUrl, "3.0.0", Duration.ofMinutes(15));
-            java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> f1 =
-                java.util.concurrent.CompletableFuture.supplyAsync(() -> singleFlightChecker.check(false));
-            assertThat(arrived.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> f2 =
-                java.util.concurrent.CompletableFuture.supplyAsync(() -> singleFlightChecker.check(false));
-            release.countDown();
-            assertThat(f1.get(5, java.util.concurrent.TimeUnit.SECONDS).latestVersion()).isEqualTo("3.9.0");
-            assertThat(f2.get(5, java.util.concurrent.TimeUnit.SECONDS).latestVersion()).isEqualTo("3.9.0");
-            assertThat(concurrentHits.get()).isEqualTo(1);
+            try (PortalReleaseChecker singleFlightChecker = new PortalReleaseChecker(timedClient, clock, slowUrl, "3.0.0", Duration.ofMinutes(15))) {
+                java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> f1 =
+                    java.util.concurrent.CompletableFuture.supplyAsync(() -> singleFlightChecker.check(false));
+                assertThat(arrived.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> f2 =
+                    java.util.concurrent.CompletableFuture.supplyAsync(() -> singleFlightChecker.check(false));
+                release.countDown();
+                assertThat(f1.get(5, java.util.concurrent.TimeUnit.SECONDS).latestVersion()).isEqualTo("3.9.0");
+                assertThat(f2.get(5, java.util.concurrent.TimeUnit.SECONDS).latestVersion()).isEqualTo("3.9.0");
+                assertThat(releaseCompleted.get()).isTrue();
+                assertThat(concurrentHits.get()).isEqualTo(1);
+            }
         } finally {
             release.countDown();
             slowServer.stop(0);
@@ -243,73 +247,79 @@ class PortalReleaseCheckerTest {
         // 1. Leader throws unexpected RuntimeException: follower receives unavailable fallback and leader rethrows
         java.util.concurrent.CountDownLatch leaderEntered = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch allowLeaderFail = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean leaderReleased = new java.util.concurrent.atomic.AtomicBoolean();
         RestClient throwingClient = RestClient.builder()
             .requestFactory((uri, method) -> {
                 leaderEntered.countDown();
                 try {
-                    allowLeaderFail.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    leaderReleased.set(allowLeaderFail.await(5, java.util.concurrent.TimeUnit.SECONDS));
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                 }
                 throw new IllegalStateException("unexpected client failure");
             })
             .build();
-        PortalReleaseChecker failingChecker = new PortalReleaseChecker(
+        try (PortalReleaseChecker failingChecker = new PortalReleaseChecker(
             throwingClient, clock, "http://127.0.0.1:1/releases/latest", "3.0.0", Duration.ofMinutes(5)
-        );
-        java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> leaderFuture =
-            java.util.concurrent.CompletableFuture.supplyAsync(() -> failingChecker.check(false));
-        assertThat(leaderEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-        AtomicReference<ReleaseCheckPort.ReleaseStatusView> followerResult = new AtomicReference<>();
-        Thread followerThread = new Thread(() -> followerResult.set(failingChecker.check(false)), "release-checker-follower");
-        followerThread.start();
-        long attachDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-        while (followerThread.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < attachDeadline) {
-            Thread.onSpinWait();
-        }
-        assertThat(followerThread.getState()).isEqualTo(Thread.State.TIMED_WAITING);
-        allowLeaderFail.countDown();
+        )) {
+            java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> leaderFuture =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> failingChecker.check(false));
+            assertThat(leaderEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+            AtomicReference<ReleaseCheckPort.ReleaseStatusView> followerResult = new AtomicReference<>();
+            Thread followerThread = new Thread(() -> followerResult.set(failingChecker.check(false)), "release-checker-follower");
+            followerThread.start();
+            long attachDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+            while (followerThread.getState() != Thread.State.TIMED_WAITING && System.nanoTime() < attachDeadline) {
+                Thread.onSpinWait();
+            }
+            assertThat(followerThread.getState()).isEqualTo(Thread.State.TIMED_WAITING);
+            allowLeaderFail.countDown();
 
-        assertThatThrownBy(() -> leaderFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
-            .hasCauseInstanceOf(IllegalStateException.class);
-        followerThread.join(5_000L);
-        assertThat(followerThread.isAlive()).isFalse();
-        assertThat(followerResult.get()).isNotNull();
-        assertThat(followerResult.get().status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
-        assertThat(followerResult.get().latestVersion()).isNull();
+            assertThatThrownBy(() -> leaderFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                .hasCauseInstanceOf(IllegalStateException.class);
+            assertThat(leaderReleased.get()).isTrue();
+            followerThread.join(5_000L);
+            assertThat(followerThread.isAlive()).isFalse();
+            assertThat(followerResult.get()).isNotNull();
+            assertThat(followerResult.get().status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
+            assertThat(followerResult.get().latestVersion()).isNull();
+        }
 
         // 2. Follower interrupted while another request is in-flight preserves interrupt flag and returns unavailable
         java.util.concurrent.CountDownLatch secondLeaderEntered = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch releaseSecondLeader = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean secondLeaderReleased = new java.util.concurrent.atomic.AtomicBoolean();
         RestClient blockingClient = RestClient.builder()
             .requestFactory((uri, method) -> {
                 secondLeaderEntered.countDown();
                 try {
-                    releaseSecondLeader.await(5, java.util.concurrent.TimeUnit.SECONDS);
+                    secondLeaderReleased.set(releaseSecondLeader.await(5, java.util.concurrent.TimeUnit.SECONDS));
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                 }
                 throw new IllegalStateException("released");
             })
             .build();
-        PortalReleaseChecker interruptChecker = new PortalReleaseChecker(
+        try (PortalReleaseChecker interruptChecker = new PortalReleaseChecker(
             blockingClient, clock, "http://127.0.0.1:1/releases/latest", "3.0.0", Duration.ofMinutes(5)
-        );
-        java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> holderFuture =
-            java.util.concurrent.CompletableFuture.supplyAsync(() -> interruptChecker.check(false));
-        try {
-            assertThat(secondLeaderEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
-            Thread.currentThread().interrupt();
+        )) {
+            java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> holderFuture =
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> interruptChecker.check(false));
             try {
-                ReleaseCheckPort.ReleaseStatusView interruptedView = interruptChecker.check(false);
-                assertThat(interruptedView.status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
-                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                assertThat(secondLeaderEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
+                Thread.currentThread().interrupt();
+                try {
+                    ReleaseCheckPort.ReleaseStatusView interruptedView = interruptChecker.check(false);
+                    assertThat(interruptedView.status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
+                    assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                } finally {
+                    Thread.interrupted();
+                }
             } finally {
-                Thread.interrupted();
+                releaseSecondLeader.countDown();
+                holderFuture.handle((ok, err) -> null).get(5, java.util.concurrent.TimeUnit.SECONDS);
+                assertThat(secondLeaderReleased.get()).isTrue();
             }
-        } finally {
-            releaseSecondLeader.countDown();
-            holderFuture.handle((ok, err) -> null).get(5, java.util.concurrent.TimeUnit.SECONDS);
         }
     }
 
@@ -365,7 +375,7 @@ class PortalReleaseCheckerTest {
 
     @Test
     @DisplayName("logs full Throwable stack trace on both fetchLatest and in-flight release check failures")
-    void logsThrowableStackOnFetchAndInFlightFailures() throws Exception {
+    void logsThrowableStackOnFetchAndInFlightFailures() {
         Logger logger = (Logger) LoggerFactory.getLogger(PortalReleaseChecker.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();
         appender.start();
@@ -379,35 +389,36 @@ class PortalReleaseCheckerTest {
                     throw new java.io.IOException("simulated fetch network error");
                 })
                 .build();
-            PortalReleaseChecker fetchChecker = new PortalReleaseChecker(
+            try (PortalReleaseChecker fetchChecker = new PortalReleaseChecker(
                 failingFetchClient, clock, "http://127.0.0.1:1/releases/latest", "4.5.3", Duration.ofMinutes(5)
-            );
-            ReleaseCheckPort.ReleaseStatusView fetchView = fetchChecker.check(true);
-            assertThat(fetchView.status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
-            assertThat(appender.list)
-                .anySatisfy(event -> {
-                    assertThat(event.getLevel()).isEqualTo(Level.WARN);
-                    assertThat(event.getFormattedMessage()).contains("Release check against");
-                    assertThat(event.getThrowableProxy()).isNotNull();
-                });
-
-            appender.list.clear();
-
-            // 2. Follower encountering ExecutionException on in-flight future logs WARN with non-null ThrowableProxy
-            java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> failedFuture =
-                java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("in-flight leader failed"));
-            fetchChecker.inFlight.set(failedFuture);
-            try {
-                ReleaseCheckPort.ReleaseStatusView followerView = fetchChecker.check(true);
-                assertThat(followerView.status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
+            )) {
+                ReleaseCheckPort.ReleaseStatusView fetchView = fetchChecker.check(true);
+                assertThat(fetchView.status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
                 assertThat(appender.list)
                     .anySatisfy(event -> {
                         assertThat(event.getLevel()).isEqualTo(Level.WARN);
-                        assertThat(event.getFormattedMessage()).contains("Waiting for in-flight release check");
+                        assertThat(event.getFormattedMessage()).contains("Release check against");
                         assertThat(event.getThrowableProxy()).isNotNull();
                     });
-            } finally {
-                fetchChecker.inFlight.set(null);
+
+                appender.list.clear();
+
+                // 2. Follower encountering ExecutionException on in-flight future logs WARN with non-null ThrowableProxy
+                java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> failedFuture =
+                    java.util.concurrent.CompletableFuture.failedFuture(new IllegalStateException("in-flight leader failed"));
+                fetchChecker.inFlight.set(failedFuture);
+                try {
+                    ReleaseCheckPort.ReleaseStatusView followerView = fetchChecker.check(true);
+                    assertThat(followerView.status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
+                    assertThat(appender.list)
+                        .anySatisfy(event -> {
+                            assertThat(event.getLevel()).isEqualTo(Level.WARN);
+                            assertThat(event.getFormattedMessage()).contains("Waiting for in-flight release check");
+                            assertThat(event.getThrowableProxy()).isNotNull();
+                        });
+                } finally {
+                    fetchChecker.inFlight.set(null);
+                }
             }
         } finally {
             logger.detachAppender(appender);

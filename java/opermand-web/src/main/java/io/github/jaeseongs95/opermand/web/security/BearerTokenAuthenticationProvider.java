@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.web.security;
 import java.util.List;
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.springframework.security.authentication.AuthenticationProvider;
 import org.springframework.security.authentication.BadCredentialsException;
 import org.springframework.security.core.Authentication;
@@ -55,7 +57,7 @@ public class BearerTokenAuthenticationProvider implements AuthenticationProvider
     }
 
     @Override
-    public Authentication authenticate(Authentication authentication) throws AuthenticationException {
+    public @Nullable Authentication authenticate(@NonNull Authentication authentication) throws AuthenticationException {
         if (!(authentication instanceof BearerTokenAuthenticationToken token)) {
             return null;
         }
@@ -89,7 +91,7 @@ public class BearerTokenAuthenticationProvider implements AuthenticationProvider
     }
 
     @Override
-    public boolean supports(Class<?> authentication) {
+    public boolean supports(@NonNull Class<?> authentication) {
         return BearerTokenAuthenticationToken.class.isAssignableFrom(authentication);
     }
 }

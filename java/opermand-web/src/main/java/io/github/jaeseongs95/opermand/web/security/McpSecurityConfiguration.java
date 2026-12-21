@@ -8,16 +8,14 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.Serial;
 import java.net.URI;
-import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
-import java.nio.charset.CodingErrorAction;
 import java.nio.charset.IllegalCharsetNameException;
 import java.nio.charset.StandardCharsets;
 import java.nio.charset.UnsupportedCharsetException;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
@@ -34,6 +32,7 @@ import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
+import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -71,6 +70,8 @@ public class McpSecurityConfiguration {
     public static final long MAX_MCP_REQUEST_BYTES = 1_048_576L;
     static final int MAX_FORM_PARAMETERS = 128;
     static final int MAX_DUPLICATE_KEY_VALUES = 8;
+    static final int MAX_FORM_KEY_LENGTH = 256;
+    static final int MAX_FORM_VALUE_LENGTH = 8_192;
     private static final String CACHE_CONTROL_NO_STORE = "no-store";
     private static final String HEADER_PRAGMA_NO_CACHE = "no-cache";
     private static final String HEADER_CONTENT_TYPE_OPTIONS = "X-Content-Type-Options";
@@ -123,14 +124,14 @@ public class McpSecurityConfiguration {
         SecurityContextHolderAwareRequestFilter awareFilter = new SecurityContextHolderAwareRequestFilter();
         awareFilter.afterPropertiesSet();
         return new DefaultSecurityFilterChain(
-            request -> true,
+            _ -> true,
             new McpBearerFilter(settings, new LoginThrottle(clock), oauthSettings, oauthAuthenticator),
             new McpRequestBodyLimitFilter(MAX_MCP_REQUEST_BYTES),
             awareFilter
         );
     }
 
-    static boolean isOAuthEndpointPath(HttpServletRequest request) {
+    public static boolean isOAuthEndpointPath(HttpServletRequest request) {
         String path = request.getServletPath();
         if (path == null) {
             return false;
@@ -206,13 +207,17 @@ public class McpSecurityConfiguration {
         return parsed;
     }
 
-    private static void sendUnsupportedMediaType(HttpServletResponse response) throws IOException {
+    private static void sendUnsupportedMediaType(HttpServletRequest request, HttpServletResponse response) throws IOException {
         response.setStatus(HttpServletResponse.SC_UNSUPPORTED_MEDIA_TYPE);
         response.setContentType(CONTENT_TYPE_JSON);
         response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         applySecurityHeaders(response);
         response.setHeader(HttpHeaders.PRAGMA, HEADER_PRAGMA_NO_CACHE);
-        response.getWriter().write("{\"error\":\"invalid_request\"}");
+        if (isOAuthEndpointPath(request)) {
+            response.getWriter().write("{\"error\":\"invalid_request\"}");
+        } else {
+            response.getWriter().write("{\"code\":\"UNSUPPORTED_MEDIA_TYPE\"}");
+        }
     }
 
     private static void sendMalformedFormBody(HttpServletRequest request, HttpServletResponse response) throws IOException {
@@ -323,50 +328,101 @@ public class McpSecurityConfiguration {
     }
 
     private static String extractHostOnly(String rawHost) {
-        if (Utf8Text.hasInvalidOrHiddenCharacters(rawHost)) {
+        if (Utf8Text.hasInvalidOrHiddenCharacters(rawHost) || rawHost.isEmpty() || containsForbiddenHostChars(rawHost)) {
             return null;
         }
-        String trimmed = rawHost.trim();
-        if (trimmed.isEmpty() || containsForbiddenHostChars(trimmed)) {
-            return null;
+        if (rawHost.startsWith("[")) {
+            return extractBracketedHost(rawHost);
         }
-        if (trimmed.startsWith("[")) {
-            return extractBracketedHost(trimmed);
-        }
-        return extractUnbracketedHost(trimmed);
+        return extractUnbracketedHost(rawHost);
     }
 
     private static boolean containsForbiddenHostChars(String value) {
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
-            if (c == '@' || c == '/' || c == '\\' || c == ',' || Character.isWhitespace(c)) {
+            if (c == '@' || c == '/' || c == '\\' || c == ',' || c == '?' || c == '#' || c == ';'
+                || Character.isWhitespace(c) || Character.isSpaceChar(c)) {
                 return true;
             }
         }
         return false;
     }
 
-    private static String extractBracketedHost(String trimmed) {
-        int close = trimmed.indexOf(']');
-        if (close <= 1) {
+    private static String extractBracketedHost(String rawHost) {
+        int close = rawHost.indexOf(']');
+        if (close <= 1 || rawHost.indexOf('[', 1) >= 0 || rawHost.indexOf(']', close + 1) >= 0) {
             return null;
         }
-        String rest = trimmed.substring(close + 1);
+        String inner = rawHost.substring(1, close);
+        if (!isValidIpv6Literal(inner)) {
+            return null;
+        }
+        String rest = rawHost.substring(close + 1);
         if (!rest.isEmpty() && !isValidPortSuffix(rest)) {
             return null;
         }
-        return trimmed.substring(1, close).toLowerCase(Locale.ROOT);
+        return inner.toLowerCase(Locale.ROOT);
     }
 
-    private static String extractUnbracketedHost(String trimmed) {
-        int colon = trimmed.indexOf(':');
-        if (colon < 0) {
-            return trimmed.toLowerCase(Locale.ROOT);
-        }
-        if (trimmed.indexOf(':', colon + 1) >= 0 || !isValidPortSuffix(trimmed.substring(colon))) {
+    private static String extractUnbracketedHost(String rawHost) {
+        if (rawHost.indexOf('[') >= 0 || rawHost.indexOf(']') >= 0) {
             return null;
         }
-        return trimmed.substring(0, colon).toLowerCase(Locale.ROOT);
+        int colon = rawHost.indexOf(':');
+        if (colon < 0) {
+            return rawHost.toLowerCase(Locale.ROOT);
+        }
+        if (rawHost.indexOf(':', colon + 1) >= 0 || !isValidPortSuffix(rawHost.substring(colon))) {
+            return null;
+        }
+        return rawHost.substring(0, colon).toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isValidIpv6Literal(String value) {
+        if (value.isEmpty() || value.indexOf(':') < 0) {
+            return false;
+        }
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            boolean isHex = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+            if (!isHex && c != ':') {
+                return false;
+            }
+        }
+        int doubleColon = value.indexOf("::");
+        if (doubleColon < 0) {
+            String[] groups = value.split(":", -1);
+            if (groups.length != 8) {
+                return false;
+            }
+            for (String group : groups) {
+                if (group.isEmpty() || group.length() > 4) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        if (value.indexOf("::", doubleColon + 2) >= 0) {
+            return false;
+        }
+        String left = value.substring(0, doubleColon);
+        String right = value.substring(doubleColon + 2);
+        int leftCount = countValidIpv6SideGroups(left);
+        int rightCount = countValidIpv6SideGroups(right);
+        return leftCount >= 0 && rightCount >= 0 && (leftCount + rightCount) < 8;
+    }
+
+    private static int countValidIpv6SideGroups(String side) {
+        if (side.isEmpty()) {
+            return 0;
+        }
+        String[] groups = side.split(":", -1);
+        for (String group : groups) {
+            if (group.isEmpty() || group.length() > 4) {
+                return -1;
+            }
+        }
+        return groups.length;
     }
 
     private static boolean isValidPortSuffix(String rest) {
@@ -385,14 +441,20 @@ public class McpSecurityConfiguration {
     }
 
     private static String normalizeHost(String host) {
-        if (host == null || Utf8Text.hasInvalidOrHiddenCharacters(host)) {
+        if (host == null || host.isEmpty() || Utf8Text.hasInvalidOrHiddenCharacters(host) || containsForbiddenHostChars(host)) {
             return null;
         }
-        String trimmed = host.trim();
-        if (trimmed.startsWith("[") && trimmed.endsWith("]") && trimmed.length() > 2) {
-            trimmed = trimmed.substring(1, trimmed.length() - 1);
+        if (host.startsWith("[") && host.endsWith("]") && host.length() > 2) {
+            String inner = host.substring(1, host.length() - 1);
+            return isValidIpv6Literal(inner) ? inner.toLowerCase(Locale.ROOT) : null;
         }
-        return trimmed.isEmpty() ? null : trimmed.toLowerCase(Locale.ROOT);
+        if (host.indexOf('[') >= 0 || host.indexOf(']') >= 0) {
+            return null;
+        }
+        if (host.indexOf(':') >= 0) {
+            return isValidIpv6Literal(host) ? host.toLowerCase(Locale.ROOT) : null;
+        }
+        return host.toLowerCase(Locale.ROOT);
     }
 
     /**
@@ -415,7 +477,7 @@ public class McpSecurityConfiguration {
         }
 
         @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+        protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
             applySecurityHeaders(response);
             if (!isAllowedHost(request, settings, oauthSettings)) {
@@ -440,7 +502,7 @@ public class McpSecurityConfiguration {
     /** Rejects browser cross-origin POST requests to server-to-server OAuth endpoints. */
     private static final class OAuthEndpointCsrfFilter extends OncePerRequestFilter {
         @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+        protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
             String method = request.getMethod();
             boolean isReadMethod = "GET".equalsIgnoreCase(method)
@@ -475,7 +537,7 @@ public class McpSecurityConfiguration {
         }
 
         @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+        protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
             applySecurityHeaders(response);
             if (!isAllowedOrigin(request, settings)) {
@@ -639,7 +701,7 @@ public class McpSecurityConfiguration {
         }
 
         @Override
-        protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain filterChain)
+        protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
             if (isOAuthEndpointPath(request) && !isValidOAuthQueryString(request)) {
                 sendMalformedFormBody(request, response);
@@ -650,8 +712,8 @@ public class McpSecurityConfiguration {
                 filterChain.doFilter(request, response);
                 return;
             }
-            if (isOAuthEndpointPath(request) && !AdminRequestPolicy.hasAllowedContentEncoding(request)) {
-                sendUnsupportedMediaType(response);
+            if (!AdminRequestPolicy.hasAllowedContentEncoding(request) || !hasAllowedContentType(request)) {
+                sendUnsupportedMediaType(request, response);
                 return;
             }
             if (exceedsDeclaredContentLength(request)) {
@@ -670,7 +732,32 @@ public class McpSecurityConfiguration {
                 sendMalformedFormBody(request, response);
                 return;
             }
-            filterChain.doFilter(wrapped, response);
+            try {
+                filterChain.doFilter(wrapped, response);
+            } catch (MalformedFormBodyException ex) {
+                if (response.isCommitted()) {
+                    throw ex;
+                }
+                sendMalformedFormBody(request, response);
+            }
+        }
+
+        private static boolean hasAllowedContentType(HttpServletRequest request) {
+            return switch (AdminRequestPolicy.readHeaderValue(request, HttpHeaders.CONTENT_TYPE)) {
+                case AdminRequestPolicy.HeaderValue.Absent ignored -> true;
+                case AdminRequestPolicy.HeaderValue.Duplicate ignored -> false;
+                case AdminRequestPolicy.HeaderValue.Single(String raw) -> {
+                    if (Utf8Text.hasInvalidOrHiddenCharacters(raw)) {
+                        yield false;
+                    }
+                    int semi = raw.indexOf(';');
+                    String base = (semi >= 0 ? raw.substring(0, semi) : raw).trim().toLowerCase(Locale.ROOT);
+                    if (BoundedBodyHttpServletRequest.FORM_URLENCODED.equals(base) || CONTENT_TYPE_JSON.equals(base)) {
+                        yield AdminRequestPolicy.hasMediaType(request, base, false);
+                    }
+                    yield true;
+                }
+            };
         }
 
         private static boolean isValidOAuthQueryString(HttpServletRequest request) {
@@ -753,8 +840,8 @@ public class McpSecurityConfiguration {
             super(message);
         }
 
-        private MalformedFormBodyException(String message, Throwable cause) {
-            super(message, cause);
+        private MalformedFormBodyException(Throwable cause) {
+            super("Invalid UTF-8 byte sequence in form body", cause);
         }
     }
 
@@ -768,11 +855,22 @@ public class McpSecurityConfiguration {
         BoundedBodyHttpServletRequest(HttpServletRequest request, byte[] body) {
             super(request);
             this.body = body;
-            if (body.length > 0 && isFormUrlEncoded(request.getContentType())) {
+            if (body.length > 0 && AdminRequestPolicy.hasMediaType(request, FORM_URLENCODED, false)) {
                 String encoded = decodeStrictUtf8(body);
+                Map<String, List<String>> queryParams = new LinkedHashMap<>();
+                String rawQuery = request.getQueryString();
+                int queryCount = 0;
+                Map<String, Integer> queryKeyCounts = new LinkedHashMap<>();
+                if (rawQuery != null && !rawQuery.isEmpty()) {
+                    parseFormBody(rawQuery, queryParams);
+                    for (Map.Entry<String, List<String>> entry : queryParams.entrySet()) {
+                        int size = entry.getValue().size();
+                        queryKeyCounts.put(entry.getKey(), size);
+                        queryCount += size;
+                    }
+                }
                 Map<String, List<String>> parsed = new LinkedHashMap<>();
-                int queryCount = countQueryParameters(request.getQueryString());
-                parseFormBody(encoded, parsed, queryCount);
+                parseFormBody(encoded, parsed, queryKeyCounts, queryCount);
                 this.formParameters = parsed;
             } else {
                 this.formParameters = Collections.emptyMap();
@@ -836,26 +934,12 @@ public class McpSecurityConfiguration {
             if (parentParams != null) {
                 for (Map.Entry<String, String[]> entry : parentParams.entrySet()) {
                     if (entry.getKey() != null && entry.getValue() != null) {
-                        List<String> list = merged.computeIfAbsent(entry.getKey(), k -> new ArrayList<>());
-                        for (String value : entry.getValue()) {
-                            totalCount++;
-                            if (totalCount > MAX_FORM_PARAMETERS || list.size() >= MAX_DUPLICATE_KEY_VALUES) {
-                                throw new MalformedFormBodyException("Too many request parameters");
-                            }
-                            list.add(value);
-                        }
+                        totalCount = appendBoundedParams(merged, totalCount, entry.getKey(), Arrays.asList(entry.getValue()));
                     }
                 }
             }
             for (Map.Entry<String, List<String>> entry : formParameters.entrySet()) {
-                List<String> list = merged.computeIfAbsent(entry.getKey(), k -> new ArrayList<>());
-                for (String value : entry.getValue()) {
-                    totalCount++;
-                    if (totalCount > MAX_FORM_PARAMETERS || list.size() >= MAX_DUPLICATE_KEY_VALUES) {
-                        throw new MalformedFormBodyException("Too many request parameters");
-                    }
-                    list.add(value);
-                }
+                totalCount = appendBoundedParams(merged, totalCount, entry.getKey(), entry.getValue());
             }
             Map<String, String[]> built = new LinkedHashMap<>(merged.size());
             for (Map.Entry<String, List<String>> entry : merged.entrySet()) {
@@ -865,66 +949,70 @@ public class McpSecurityConfiguration {
             return cachedParameters;
         }
 
-        private static boolean isFormUrlEncoded(String contentType) {
-            if (contentType == null) {
-                return false;
-            }
-            int semi = contentType.indexOf(';');
-            String mediaType = (semi >= 0 ? contentType.substring(0, semi) : contentType).trim();
-            return FORM_URLENCODED.equalsIgnoreCase(mediaType);
-        }
-
-        private static int countQueryParameters(String rawQuery) {
-            if (rawQuery == null || rawQuery.isEmpty()) {
-                return 0;
-            }
-            int count = 0;
-            int start = 0;
-            int len = rawQuery.length();
-            while (start <= len) {
-                int amp = rawQuery.indexOf('&', start);
-                int end = amp >= 0 ? amp : len;
-                if (end > start) {
-                    count++;
-                    if (count > MAX_FORM_PARAMETERS) {
-                        throw new MalformedFormBodyException("Too many query parameters");
-                    }
+        private static int appendBoundedParams(
+            Map<String, List<String>> merged,
+            int totalCount,
+            String key,
+            List<String> values
+        ) {
+            List<String> list = merged.computeIfAbsent(key, _ -> new ArrayList<>());
+            int updatedCount = totalCount;
+            for (String value : values) {
+                updatedCount++;
+                if (updatedCount > MAX_FORM_PARAMETERS || list.size() >= MAX_DUPLICATE_KEY_VALUES) {
+                    throw new MalformedFormBodyException("Too many request parameters");
                 }
-                if (amp < 0) {
-                    break;
-                }
-                start = amp + 1;
+                list.add(value);
             }
-            return count;
+            return updatedCount;
         }
 
         private static void parseFormBody(String encoded, Map<String, List<String>> target) {
-            parseFormBody(encoded, target, 0);
+            parseFormBody(encoded, target, Collections.emptyMap(), 0);
         }
 
-        private static void parseFormBody(String encoded, Map<String, List<String>> target, int initialCount) {
+        private static void parseFormBody(
+            String encoded,
+            Map<String, List<String>> target,
+            Map<String, Integer> existingKeyCounts,
+            int initialCount
+        ) {
+            if (encoded.isEmpty()) {
+                return;
+            }
             int start = 0;
             int len = encoded.length();
             int totalCount = initialCount;
             while (start <= len) {
                 int amp = encoded.indexOf('&', start);
                 String pair = amp >= 0 ? encoded.substring(start, amp) : encoded.substring(start);
-                if (!pair.isEmpty()) {
-                    totalCount++;
-                    if (totalCount > MAX_FORM_PARAMETERS) {
-                        throw new MalformedFormBodyException("Too many parameters in form body");
-                    }
-                    int eq = pair.indexOf('=');
-                    String rawKey = eq >= 0 ? pair.substring(0, eq) : pair;
-                    String rawVal = eq >= 0 ? pair.substring(eq + 1) : "";
-                    String key = decodeFormComponent(rawKey);
-                    String val = decodeFormComponent(rawVal);
-                    List<String> values = target.computeIfAbsent(key, k -> new ArrayList<>());
-                    if (values.size() >= MAX_DUPLICATE_KEY_VALUES) {
-                        throw new MalformedFormBodyException("Too many duplicate parameter values in form body");
-                    }
-                    values.add(val);
+                if (pair.isEmpty()) {
+                    throw new MalformedFormBodyException("Empty parameter pair in form body");
                 }
+                totalCount++;
+                if (totalCount > MAX_FORM_PARAMETERS) {
+                    throw new MalformedFormBodyException("Too many parameters in form body");
+                }
+                int eq = pair.indexOf('=');
+                String rawKey = eq >= 0 ? pair.substring(0, eq) : pair;
+                String rawVal = eq >= 0 ? pair.substring(eq + 1) : "";
+                if (rawKey.length() > MAX_FORM_KEY_LENGTH * 3 || rawVal.length() > MAX_FORM_VALUE_LENGTH * 3) {
+                    throw new MalformedFormBodyException("Parameter component exceeds length limit");
+                }
+                String key = decodeFormComponent(rawKey);
+                String val = decodeFormComponent(rawVal);
+                if (key.length() > MAX_FORM_KEY_LENGTH || val.length() > MAX_FORM_VALUE_LENGTH) {
+                    throw new MalformedFormBodyException("Decoded parameter component exceeds length limit");
+                }
+                if (Utf8Text.hasInvalidOrHiddenCharacters(key) || Utf8Text.hasInvalidOrHiddenCharacters(val)) {
+                    throw new MalformedFormBodyException("Parameter contains disallowed control or hidden characters");
+                }
+                List<String> values = target.computeIfAbsent(key, _ -> new ArrayList<>());
+                int priorCount = existingKeyCounts.getOrDefault(key, 0);
+                if (priorCount + values.size() >= MAX_DUPLICATE_KEY_VALUES) {
+                    throw new MalformedFormBodyException("Too many duplicate parameter values in form body");
+                }
+                values.add(val);
                 if (amp < 0) {
                     break;
                 }
@@ -994,13 +1082,9 @@ public class McpSecurityConfiguration {
 
         private static String decodeStrictUtf8(byte[] bytes) {
             try {
-                CharBuffer decoded = StandardCharsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(bytes));
-                return decoded.toString();
+                return AdminRequestPolicy.decodeUtf8Strict(bytes);
             } catch (CharacterCodingException ex) {
-                throw new MalformedFormBodyException("Invalid UTF-8 byte sequence in form body", ex);
+                throw new MalformedFormBodyException(ex);
             }
         }
 
@@ -1030,7 +1114,7 @@ public class McpSecurityConfiguration {
         }
 
         @Override
-        public int read(byte[] b, int off, int len) {
+        public int read(byte @NonNull [] b, int off, int len) {
             return delegate.read(b, off, len);
         }
 

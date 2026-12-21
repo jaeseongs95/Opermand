@@ -101,9 +101,18 @@ function isMeaningfulTimestamp(iso) {
   return Number.isFinite(parsed) && parsed > 0;
 }
 
+/**
+ * @param {any} root
+ * @param {{
+ *   session?: any,
+ *   onSessionUpdated?: ((session: any) => void) | null,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ * }} [options]
+ */
 export async function renderSessionsView(root, { session = null, onSessionUpdated = null, isStale = () => false, signal = undefined } = {}) {
   const activeLang = getLang();
-  const feedbackSlot = el('div', { id: 'session-feedback', 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { id: 'session-feedback', className: 'card-feedback' });
   const policyBody = el('div', {}, createLoadingState());
   const activeSessionsSlot = el('div', { id: 'active-sessions-body' }, createLoadingState());
 

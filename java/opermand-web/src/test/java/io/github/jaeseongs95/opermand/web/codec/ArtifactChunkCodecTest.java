@@ -51,6 +51,16 @@ class ArtifactChunkCodecTest {
         assertThatThrownBy(() -> codec.decodeCanonicalChunk("AB=="))
             .isInstanceOf(RequestRefusedException.class)
             .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(ArtifactErrorCode.ARTIFACT_INVALID_CHUNK));
+
+        // Pre-check rejects Base64 strings exceeding MAX_BASE64_LENGTH or with non-multiple-of-4 length
+        String hugeB64 = "A".repeat(ArtifactChunkCodec.MAX_BASE64_LENGTH + 4);
+        assertThatThrownBy(() -> codec.decodeCanonicalChunk(hugeB64))
+            .isInstanceOf(RequestRefusedException.class)
+            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(ArtifactErrorCode.ARTIFACT_INVALID_CHUNK));
+
+        assertThatThrownBy(() -> codec.decodeCanonicalChunk("AAA"))
+            .isInstanceOf(RequestRefusedException.class)
+            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(ArtifactErrorCode.ARTIFACT_INVALID_CHUNK));
     }
 
     @Test

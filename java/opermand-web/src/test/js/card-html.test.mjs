@@ -2,19 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { initCard } from '../../main/js/card-app.mjs';
 
-const cardAppPath = path.resolve(import.meta.dirname, '../../main/js/card-app.mjs');
-const cardHtmlPath = path.resolve(import.meta.dirname, '../../main/resources/mcp/card.html');
+const currentDir = path.dirname(fileURLToPath(import.meta.url));
+const cardAppPath = path.resolve(currentDir, '../../main/js/card-app.mjs');
+const cardHtmlPath = path.resolve(currentDir, '../../main/resources/mcp/card.html');
 const cardAppSource = fs.readFileSync(cardAppPath, 'utf8').replace(/\r\n/g, '\n');
 const html = fs.readFileSync(cardHtmlPath, 'utf8').replace(/\r\n/g, '\n');
 const match = html.match(/<script>([\s\S]*?)<\/script>/);
-assert.ok(match, 'card.html should contain an inline <script> block');
+assert.ok(match, 'card.html should contain an inline script block');
 const inlineScript = match[1].trim();
 const expectedMarker = 'export function initCard(';
 assert.ok(cardAppSource.startsWith(expectedMarker), 'card-app.mjs must export initCard');
 const expectedInline = `(() => {\nfunction initCard(${cardAppSource.slice(expectedMarker.length).trimEnd()}\ninitCard(globalThis);\n})();`;
-assert.equal(inlineScript, expectedInline, 'card.html inline <script> must stay byte-for-byte synced with card-app.mjs');
+assert.equal(inlineScript, expectedInline, 'card.html inline script must stay byte-for-byte synced with card-app.mjs');
 
 function harness() {
   const listeners = {};
@@ -33,6 +35,10 @@ function harness() {
     location: { search: '' },
     addEventListener(type, fn) {
       (listeners[type] ||= []).push(fn);
+    },
+    removeEventListener(type, fn) {
+      if (!listeners[type]) return;
+      listeners[type] = listeners[type].filter(existing => existing !== fn);
     }
   };
   const makeEl = (tag = 'div') => {
@@ -126,7 +132,7 @@ function harness() {
       intervals.delete(id);
     },
   };
-  initCard(fakeEnv);
+  const card = initCard(fakeEnv);
   const onMessage = listeners.message?.[0];
   const onPageHide = listeners.pagehide?.[0];
   assert.ok(typeof onMessage === 'function', 'window message listener must be registered');
@@ -134,6 +140,11 @@ function harness() {
   return {
     onMessage,
     onPageHide,
+    dispose: card.dispose,
+    getListenerCounts: () => ({
+      message: listeners.message?.length ?? 0,
+      pagehide: listeners.pagehide?.length ?? 0,
+    }),
     parentWin,
     parentMessages,
     elements,
@@ -142,6 +153,25 @@ function harness() {
     docListeners,
     warnings,
   };
+}
+
+async function nextPendingToolCall(parentMessages, answered, deadline) {
+  while (Date.now() < deadline) {
+    await new Promise(r => setTimeout(r, 5));
+    const pendingCall = parentMessages.at(-1)?.msg;
+    if (pendingCall && pendingCall.method === 'tools/call' && !answered.has(pendingCall.id)) {
+      answered.add(pendingCall.id);
+      return pendingCall;
+    }
+  }
+  return null;
+}
+
+function assertUploadDetails(elements, remotePath, expectedLabel) {
+  const dds = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
+  assert.ok(dds.includes(expectedLabel));
+  assert.ok(dds.includes(remotePath));
+  assert.equal(elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File').length, 1);
 }
 
 test('card.html postMessage ignores non-parent sources and non-JSON-RPC messages', () => {
@@ -294,11 +324,8 @@ test('card.html handles 0-byte upload without chunks, connects file label for/id
   // (Windows CI) cannot end the loop before the card has sent every call.
   const answered = new Set();
   const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    await new Promise(r => setTimeout(r, 5));
-    const pendingCall = parentMessages.at(-1)?.msg;
-    if (!pendingCall || pendingCall.method !== 'tools/call' || answered.has(pendingCall.id)) continue;
-    answered.add(pendingCall.id);
+  let pendingCall;
+  while ((pendingCall = await nextPendingToolCall(parentMessages, answered, deadline)) !== null) {
     const name = pendingCall.params.name;
     if (name === 'show-file-transfer') {
       onMessage({ source: parentWin, data: { jsonrpc: '2.0', id: pendingCall.id, result: { structuredContent: { uiEnabled: true }, _meta: { sshApproval: { bootstrapTicket: 'boot-2' } } } } });
@@ -370,7 +397,7 @@ test('card.html resists Object.prototype keys for state and kind without throwin
 test('card.html resets job-scoped tickets, output buffer, and message banner when switching jobs or transfers', async () => {
   const { onMessage, parentWin, parentMessages, elements } = harness();
 
-  // Receive Job A with decisionTicket and outputTicket, then read its output (including multi-byte UTF-8)
+  // Receive Job A with decisionTicket and outputTicket, then read its output (including multibyte UTF-8)
   onMessage({
     source: parentWin,
     data: {
@@ -623,11 +650,8 @@ test('card.html keeps live progress bar visible and updated across multi-chunk u
   const observedWidths = [];
   const answered = new Set();
   const deadline = Date.now() + 5000;
-  while (Date.now() < deadline) {
-    await new Promise(r => setTimeout(r, 5));
-    const pendingCall = parentMessages.at(-1)?.msg;
-    if (!pendingCall || pendingCall.method !== 'tools/call' || answered.has(pendingCall.id)) continue;
-    answered.add(pendingCall.id);
+  let pendingCall;
+  while ((pendingCall = await nextPendingToolCall(parentMessages, answered, deadline)) !== null) {
     const name = pendingCall.params.name;
     const liveProgress = elements.get('controls').queryAll(n => n.className === 'progress-bar')[0];
     if (name === 'show-file-transfer') {
@@ -771,10 +795,7 @@ test('card.html preserves active transfer state and displays an error banner on 
   assert.equal(elements.get('message').hidden, false);
   assert.match(elements.get('message').className, /error/);
   assert.equal(elements.get('message').textContent, 'REQUEST_REFUSED');
-  const ddsBeforeToggle = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
-  assert.ok(ddsBeforeToggle.includes('Upload'));
-  assert.ok(ddsBeforeToggle.includes('/tmp/report.bin'));
-  assert.equal(elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File').length, 1);
+  assertUploadDetails(elements, '/tmp/report.bin', 'Upload');
 
   await assert.doesNotReject(() => elements.get('lang-toggle').trigger('click'));
   const ddsAfterToggle = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
@@ -835,10 +856,7 @@ test('card.html ignores unrecognized partial tool-result payloads in transfer mo
     });
   });
 
-  const ddsEn = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
-  assert.ok(ddsEn.includes('Upload'));
-  assert.ok(ddsEn.includes('/tmp/payload.bin'));
-  assert.equal(elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File').length, 1);
+  assertUploadDetails(elements, '/tmp/payload.bin', 'Upload');
 
   await assert.doesNotReject(() => elements.get('lang-toggle').trigger('click'));
   const ddsKo = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
@@ -1049,4 +1067,153 @@ test('card.html clears active poll interval on pagehide and pins non-opaque pare
   onPageHide();
   assert.equal(intervals.size, 0, 'pagehide must clear active poll timer');
   assert.ok(getClearIntervalCalls() >= 1);
+});
+
+test('card.html rejects pending RPC cleanly on pagehide without leaving buttons disabled, unifies elevate/overwrite transfer switch, guards null maxBytes, separates light/dark --focus, and detaches listeners on dispose', async () => {
+  // 1. Separate light (--focus: #1d56d8) and dark (--focus: #82a7ff) focus ring tokens
+  assert.match(html, /--focus:\s*#1d56d8/);
+  assert.equal((html.match(/--focus:\s*#82a7ff/g) || []).length, 2, 'both dark mode blocks must preserve --focus: #82a7ff');
+
+  // 2. pagehide rejects in-flight RPC and re-enables button cleanly without flashing an error banner
+  const h = harness();
+  h.onMessage({
+    source: h.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: { id: 'job-bfcache', kind: 'command', state: 'pending', target: 'alpha' },
+        _meta: { sshApproval: { decisionTicket: 'tk-bf' } },
+      },
+    },
+  });
+  const approveBtn = h.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  const clickPromise = approveBtn.trigger('click');
+  const busyApproveBtn = h.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  assert.equal(busyApproveBtn.disabled, true);
+  assert.equal(busyApproveBtn.getAttribute('disabled'), 'disabled');
+  h.onPageHide();
+  await clickPromise;
+  await new Promise(r => setTimeout(r, 10));
+  const afterHideBtn = h.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  assert.equal(afterHideBtn.disabled, false, 'bfcache pagehide must never leave action button permanently disabled');
+  assert.equal(afterHideBtn.getAttribute('disabled'), undefined);
+  assert.equal(h.elements.get('message').hidden, true, 'pagehide cancellation must not flash an error banner');
+
+  // 3. elevate/overwrite change matches transferKeyOf and triggers full context switch (clearing banner/input consistently)
+  const tr = harness();
+  tr.onMessage({
+    source: tr.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 1024,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/same.bin', elevate: false, overwrite: false },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-sw-1' } },
+      },
+    },
+  });
+  tr.onMessage({
+    source: tr.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: { isError: true, content: [{ type: 'text', text: 'stale-error' }] },
+    },
+  });
+  assert.equal(tr.elements.get('message').hidden, false);
+  const input1 = tr.elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
+  const keptFile = { name: 'same.bin', size: 4, async arrayBuffer() { return new ArrayBuffer(4); } };
+  input1.files = [keptFile];
+  // Identical transfer preserves input + file
+  tr.onMessage({
+    source: tr.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 1024,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/same.bin', elevate: false, overwrite: false },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-sw-1b' } },
+      },
+    },
+  });
+  const inputSame = tr.elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
+  assert.equal(inputSame, input1);
+  assert.equal(inputSame.files[0], keptFile);
+  assert.equal(tr.elements.get('message').hidden, false);
+  // Changing elevate triggers context switch: new file input AND banner cleared
+  tr.onMessage({
+    source: tr.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 1024,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/same.bin', elevate: true, overwrite: false },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-sw-2' } },
+      },
+    },
+  });
+  const inputElevate = tr.elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
+  assert.notEqual(inputElevate, input1, 'elevate change must perform a full transfer context switch');
+  assert.equal(tr.elements.get('message').hidden, true, 'elevate context switch must clear stale banner');
+  // Changing overwrite triggers context switch
+  tr.onMessage({
+    source: tr.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 1024,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/same.bin', elevate: true, overwrite: true },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-sw-3' } },
+      },
+    },
+  });
+  const inputOverwrite = tr.elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
+  assert.notEqual(inputOverwrite, inputElevate, 'overwrite change must perform a full transfer context switch');
+
+  // 4. Null/missing maxBytes fails closed before calling upload tools
+  const nullMax = harness();
+  nullMax.onMessage({
+    source: nullMax.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: null,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/null-max.bin', elevate: false, overwrite: false },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-null' } },
+      },
+    },
+  });
+  const nmInput = nullMax.elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
+  const nmBtn = nullMax.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File')[0];
+  nmInput.files = [{ name: 'nm.bin', size: 1, async arrayBuffer() { return new ArrayBuffer(1); } }];
+  await nmBtn.trigger('click');
+  assert.equal(nullMax.elements.get('message').hidden, false);
+  assert.match(nullMax.elements.get('message').className, /error/);
+  assert.equal(nullMax.parentMessages.some(m => m.msg?.method === 'tools/call'), false);
+
+  // 5. dispose() removes both message and pagehide listeners
+  assert.deepEqual(nullMax.getListenerCounts(), { message: 1, pagehide: 1 });
+  nullMax.dispose();
+  assert.deepEqual(nullMax.getListenerCounts(), { message: 0, pagehide: 0 });
 });

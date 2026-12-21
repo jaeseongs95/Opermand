@@ -20,6 +20,7 @@ import jakarta.servlet.ServletInputStream;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletRequestWrapper;
 import org.assertj.core.api.ThrowableAssert.ThrowingCallable;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
@@ -89,7 +90,7 @@ class AdminRequestHelperTest {
         InMemoryDeviceStore store = new InMemoryDeviceStore();
         DeviceTokenService deviceService = new DeviceTokenService(store, event -> { }, digester, clock, new java.security.SecureRandom());
         BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(clock);
-        AdminRequestHelper helper = helperWith(List.of(), id -> new TargetLookup.NotRegistered(id), deviceService, sessionAdapter);
+        AdminRequestHelper helper = helperWith(List.of(), TargetLookup.NotRegistered::new, deviceService, sessionAdapter);
 
         assertThatThrownBy(() -> helper.requirePrincipal(null))
             .isInstanceOf(AdminApiException.class)
@@ -210,8 +211,8 @@ class AdminRequestHelperTest {
             deviceService,
             sessionAdapter,
             persistentSettings,
-            () -> List.of(),
-            id -> new TargetLookup.NotRegistered(id),
+            List::of,
+            TargetLookup.NotRegistered::new,
             persistentService
         );
         MockHttpServletRequest persistentReq = new MockHttpServletRequest("POST", "/login/token");
@@ -242,7 +243,7 @@ class AdminRequestHelperTest {
             java.time.Duration.ofMinutes(15), java.util.Map.of(), java.time.Duration.ofMinutes(30), java.time.Duration.ofHours(24)
         );
         AdminRequestHelper tieredHelper = new AdminRequestHelper(
-            mapper, deviceService, sessionAdapter, tieredSec, () -> List.of(), id -> new TargetLookup.NotRegistered(id)
+            mapper, deviceService, sessionAdapter, tieredSec, List::of, TargetLookup.NotRegistered::new
         );
         TestingAuthenticationToken opAuth = new TestingAuthenticationToken(new AdminPrincipal.OperatorToken(), null, List.of(new SimpleGrantedAuthority("ROLE_OPERATOR")));
         opAuth.setAuthenticated(true);
@@ -269,8 +270,8 @@ class AdminRequestHelperTest {
             deviceService,
             sessionAdapter,
             persistentSettings,
-            () -> List.of(),
-            id -> new TargetLookup.NotRegistered(id),
+            List::of,
+            TargetLookup.NotRegistered::new,
             (org.springframework.beans.factory.ObjectProvider<AdminPersistentSessionService>) null
         );
         assertThat(helperNullProvider.reverifyPrincipal(persistentReq, sessAuth, "OWNER_REAUTH_REQUIRED"))
@@ -304,7 +305,7 @@ class AdminRequestHelperTest {
     @Test
     @DisplayName("query string, Content-Type, Content-Encoding, bounded body, UTF-8 JSON, keys, and waitMs validations")
     void requestParsingAndValidationPaths() {
-        AdminRequestHelper helper = defaultHelper(List.of(), id -> new TargetLookup.NotRegistered(id));
+        AdminRequestHelper helper = defaultHelper(List.of(), TargetLookup.NotRegistered::new);
 
         // requireNoQueryString
         MockHttpServletRequest clean = new MockHttpServletRequest();
@@ -373,6 +374,25 @@ class AdminRequestHelperTest {
         assertAdminApiError(() -> helper.requireContentTypeAndEncoding(ctrlEnc, "application/json", true, "JSON_REQUIRED"),
             HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
 
+        // Duplicate Content-Type header, non-UTF-8 charset, and arbitrary extra params -> 415
+        MockHttpServletRequest dupCt = new MockHttpServletRequest();
+        dupCt.addHeader(HttpHeaders.CONTENT_TYPE, "application/json");
+        dupCt.addHeader(HttpHeaders.CONTENT_TYPE, "text/plain");
+        assertAdminApiError(() -> helper.requireContentTypeAndEncoding(dupCt, "application/json", false, "JSON_REQUIRED"),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+
+        for (String badCt : List.of(
+            "application/json; charset=iso-8859-1",
+            "application/json; foo=bar",
+            "application/json; charset=utf-8; foo=bar",
+            "application/json;"
+        )) {
+            MockHttpServletRequest badCtReq = new MockHttpServletRequest();
+            badCtReq.addHeader(HttpHeaders.CONTENT_TYPE, badCt);
+            assertAdminApiError(() -> helper.requireContentTypeAndEncoding(badCtReq, "application/json", false, "JSON_REQUIRED"),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+        }
+
         // readBoundedBytes: Content-Length too large, stream too large, IOException
         MockHttpServletRequest bigHeader = new MockHttpServletRequest();
         bigHeader.setContent("123456".getBytes(StandardCharsets.UTF_8));
@@ -396,7 +416,7 @@ class AdminRequestHelperTest {
             }
 
             @Override
-            public ServletInputStream getInputStream() {
+            public @NonNull ServletInputStream getInputStream() {
                 return new ServletInputStream() {
                     @Override
                     public int read() throws IOException {
@@ -514,7 +534,7 @@ class AdminRequestHelperTest {
         InMemoryDeviceStore store = new InMemoryDeviceStore();
         DeviceTokenService deviceService = new DeviceTokenService(store, e -> { }, digester, clock, new java.security.SecureRandom());
         BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(clock);
-        AdminRequestHelper helper = helperWith(List.of(), id -> new TargetLookup.NotRegistered(id), deviceService, sessionAdapter);
+        AdminRequestHelper helper = helperWith(List.of(), TargetLookup.NotRegistered::new, deviceService, sessionAdapter);
         io.github.jaeseongs95.opermand.domain.classify.VendorCommandClassifier classifier =
             new io.github.jaeseongs95.opermand.domain.classify.VendorCommandClassifier();
 
@@ -678,7 +698,7 @@ class AdminRequestHelperTest {
             SecretValue.of("operator_token_for_helper_test_01234"),
             java.time.Duration.ofMinutes(15), Map.of()
         );
-        AdminRequestHelper multiRoleHelper = new AdminRequestHelper(mapper, deviceService, sessionAdapter, multiRoleSettings, () -> List.of(), id -> new TargetLookup.NotRegistered(id));
+        AdminRequestHelper multiRoleHelper = new AdminRequestHelper(mapper, deviceService, sessionAdapter, multiRoleSettings, List::of, TargetLookup.NotRegistered::new);
 
         TestingAuthenticationToken opAuth = new TestingAuthenticationToken(new AdminPrincipal.OperatorToken(), null, "ROLE_OPERATOR");
         opAuth.setAuthenticated(true);

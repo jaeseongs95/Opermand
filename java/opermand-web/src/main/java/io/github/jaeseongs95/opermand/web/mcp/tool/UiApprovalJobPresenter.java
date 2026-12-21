@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.web.mcp.tool;
 
 import java.time.Duration;
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,6 +14,8 @@ import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.domain.contract.OperationKindWire;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
+import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import io.github.jaeseongs95.opermand.domain.operation.ApprovalMode;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.domain.operation.Deadline;
@@ -28,6 +31,7 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
+import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 
 /**
@@ -68,6 +72,37 @@ public final class UiApprovalJobPresenter {
     public String transferSubject(TransferDirection direction, String remotePath, boolean elevate, boolean overwrite, String target) {
         Objects.requireNonNull(direction, "direction");
         return direction.wireValue() + ":" + (target == null ? "" : target) + ":" + remotePath + ":" + elevate + ":" + overwrite;
+    }
+
+    static TransferParams readTransferParams(McpToolSupport support, Map<String, Object> source) {
+        String remotePath = support.requireString(source, "remotePath", RequestErrorCode.INVALID_OPERATION_INPUT);
+        boolean elevate = support.optBoolean(source, "elevate", false);
+        boolean overwrite = support.optBoolean(source, "overwrite", false);
+        String rawTarget = support.optString(source, "target", null);
+        String targetName = rawTarget != null && !rawTarget.isBlank() ? rawTarget : null;
+        return new TransferParams(remotePath, elevate, overwrite, targetName);
+    }
+
+    static VerifiedUploadTicket verifyUploadCall(
+        UiApprovalJobPresenter jobPresenter,
+        McpToolSupport support,
+        UiTicketSigner ticketSigner,
+        Map<String, Object> args
+    ) {
+        jobPresenter.requireUiInteractiveEnabled();
+        OwnerId callerOwner = support.resolveCallerOwner();
+        ArtifactId id = new ArtifactId(support.requireString(args, "id", RequestErrorCode.INVALID_OPERATION_INPUT));
+        String ticket = support.requireString(args, "ticket", RequestErrorCode.INVALID_OPERATION_INPUT);
+        if (!ticketSigner.verifyCardTicket(ticket, CardTicketScope.UPLOAD, id.value())) {
+            throw new RequestRefusedException(RequestErrorCode.REQUEST_REFUSED);
+        }
+        return new VerifiedUploadTicket(callerOwner, id);
+    }
+
+    record TransferParams(String remotePath, boolean elevate, boolean overwrite, String targetName) {
+    }
+
+    record VerifiedUploadTicket(OwnerId callerOwner, ArtifactId artifactId) {
     }
 
     public CardTicketScope ticketScopeForApproval(Operation op) {
@@ -169,8 +204,8 @@ public final class UiApprovalJobPresenter {
             job.put("approvalMode", op.approvalMode().wire());
         }
         job.put("createdAt", op.createdAt().toEpochMilli());
-        long expiresAt = op.expiry() instanceof Deadline.At at
-            ? at.instant().toEpochMilli()
+        long expiresAt = op.expiry() instanceof Deadline.At(Instant instant)
+            ? instant.toEpochMilli()
             : op.createdAt().plus(CARD_TICKET_TTL).toEpochMilli();
         job.put("expiresAt", expiresAt);
         if (op.settlement() instanceof Settlement.Settled settled) {

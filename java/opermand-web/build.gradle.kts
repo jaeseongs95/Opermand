@@ -1,4 +1,4 @@
-// Web adapter: the MCP server (Spring AI, Streamable HTTP), the admin MVC API, the MCP Apps card resources. spring-security, the device tokens and the
+// Web adapter: the MCP server (Spring AI, Streamable HTTP), the admin MVC API, the MCP Apps card resources. Spring Security, the device tokens and the
 // static admin UI arrive with the web module's own step (plan step 4); a security starter on the classpath now would lock /mcp behind a generated password
 // before any authentication design exists.
 val springAiVersion = property("springAiVersion")
@@ -44,7 +44,7 @@ extensions.configure<org.sonarqube.gradle.SonarExtension> {
 }
 
 val cardAppFile = layout.projectDirectory.file("src/main/js/card-app.mjs").asFile
-tasks.named<org.gradle.language.jvm.tasks.ProcessResources>("processResources") {
+tasks.named<ProcessResources>("processResources") {
     inputs.file(cardAppFile)
     doLast {
         val cardHtmlOut = destinationDir.resolve("mcp/card.html")
@@ -103,9 +103,7 @@ val jsTest = tasks.register<Exec>("jsTest") {
                 ) + testFiles.map { it.absolutePath }
             )
         } else {
-            // card-html.test.mjs uses import.meta.dirname (Node 20.11+); run all other ESM tests including oauth-view.test.mjs.
-            val selected = testFiles.filter { it.name != "card-html.test.mjs" }
-            commandLine(listOf("node", "--test") + selected.map { it.absolutePath })
+            commandLine(listOf("node", "--test") + testFiles.map { it.absolutePath })
         }
     }
     doLast {

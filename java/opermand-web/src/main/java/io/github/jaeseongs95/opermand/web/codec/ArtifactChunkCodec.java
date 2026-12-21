@@ -14,13 +14,14 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
  */
 public class ArtifactChunkCodec {
 
+    public static final int MAX_BASE64_LENGTH = ((ChunkDigest.MAX_CHUNK_BYTES + 2) / 3) * 4;
     private static final Base64.Decoder STRICT_DECODER = Base64.getDecoder();
     private static final Base64.Encoder CANONICAL_ENCODER = Base64.getEncoder();
 
     /** Decodes {@code base64Data}, rejecting non-canonical padding/characters and lengths outside 1..262144 bytes. */
     public byte[] decodeCanonicalChunk(String base64Data) {
         Objects.requireNonNull(base64Data, "data");
-        if (base64Data.isEmpty()) {
+        if (base64Data.isEmpty() || base64Data.length() > MAX_BASE64_LENGTH || (base64Data.length() % 4) != 0) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_CHUNK);
         }
         byte[] decoded;

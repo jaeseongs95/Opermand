@@ -238,6 +238,7 @@ export function initCard(env = globalThis) {
   let liveFileInputTransferKey = null;
 
   const $ = id => doc.getElementById(id);
+  const langToggleEl = $('lang-toggle');
   const t = (key, vars = {}) => {
     const safeKey = String(key);
     const langDict = Object.hasOwn(DICT, state.lang) ? DICT[state.lang] : DICT[CARD_LOCALE.EN];
@@ -247,7 +248,7 @@ export function initCard(env = globalThis) {
     } else if (Object.hasOwn(DICT[CARD_LOCALE.EN], safeKey)) {
       tmpl = DICT[CARD_LOCALE.EN][safeKey];
     }
-    return tmpl.replace(/\{([A-Za-z0-9_]+)\}/g, (m, k) => (Object.hasOwn(vars, k) ? String(vars[k]) : m));
+    return tmpl.replace(/\{([A-Za-z0-9_]+)}/g, (m, k) => (Object.hasOwn(vars, k) ? String(vars[k]) : m));
   };
   const utf8ByteLength = text => {
     if (!text) return 0;
@@ -274,6 +275,11 @@ export function initCard(env = globalThis) {
       if (v === null || v === undefined) continue;
       if (k === 'className') node.className = v;
       else if (k === 'textContent') node.textContent = v;
+      else if (k === 'disabled') {
+        node.disabled = Boolean(v);
+        if (v) node.setAttribute('disabled', 'disabled');
+        else node.removeAttribute('disabled');
+      }
       else if (k.startsWith('on') && typeof v === 'function') node.addEventListener(k.slice(2).toLowerCase(), v);
       else node.setAttribute(k, String(v));
     }
@@ -315,10 +321,14 @@ export function initCard(env = globalThis) {
   const pendingRpc = new Map();
 
   function clearPendingRpc() {
-    for (const entry of pendingRpc.values()) {
-      clearTimeoutRef(entry.timer);
-    }
+    const entries = [...pendingRpc.values()];
     pendingRpc.clear();
+    for (const entry of entries) {
+      clearTimeoutRef(entry.timer);
+      const err = new Error(t('errCall'));
+      err.cancelled = true;
+      entry.reject(err);
+    }
   }
 
   function targetPostOrigin() {
@@ -345,7 +355,7 @@ export function initCard(env = globalThis) {
     }
   }
 
-  win.addEventListener('message', event => {
+  const onMessage = event => {
     if (win.parent === win || event.source !== win.parent) return;
     if (pinnedHostOrigin && event.origin !== pinnedHostOrigin) return;
     const msg = event.data;
@@ -367,7 +377,8 @@ export function initCard(env = globalThis) {
       applyHostContext(msg.params);
       render();
     }
-  });
+  };
+  win.addEventListener('message', onMessage);
 
   function stopPoll() {
     state.pollSeq += 1;
@@ -382,6 +393,17 @@ export function initCard(env = globalThis) {
   function handlePageHide() {
     stopPoll();
     clearPendingRpc();
+    if (state.busy) {
+      state.busy = false;
+      render();
+    }
+  }
+  function dispose() {
+    if (typeof win.removeEventListener === 'function') {
+      win.removeEventListener('message', onMessage);
+      win.removeEventListener('pagehide', handlePageHide);
+    }
+    handlePageHide();
   }
   if (typeof win.addEventListener === 'function') {
     win.addEventListener('pagehide', handlePageHide);
@@ -444,9 +466,9 @@ export function initCard(env = globalThis) {
     const isJobSwitch = nextMode === CARD_MODE.JOB && (state.mode !== CARD_MODE.JOB || state.job?.id !== sc.id);
     const isTransferSwitch = nextMode === CARD_MODE.TRANSFER && (
       state.mode !== CARD_MODE.TRANSFER
-      || state.transfer?.transfer?.target !== sc.transfer?.target
-      || state.transfer?.transfer?.remotePath !== sc.transfer?.remotePath
-      || state.transfer?.transfer?.direction !== sc.transfer?.direction
+      || !state.transfer?.transfer
+      || !sc.transfer
+      || transferKeyOf(state.transfer.transfer) !== transferKeyOf(sc.transfer)
     );
     const isContextSwitch = isModeSwitch || isJobSwitch || isTransferSwitch;
     const preservedDisplay = {};
@@ -513,7 +535,7 @@ export function initCard(env = globalThis) {
           applyToolResult(latest);
         }
       } catch (err) {
-        if (myPollSeq !== state.pollSeq || myContextSeq !== state.contextSeq) {
+        if (err?.cancelled || myPollSeq !== state.pollSeq || myContextSeq !== state.contextSeq) {
           return;
         }
         stopPoll();
@@ -559,7 +581,7 @@ export function initCard(env = globalThis) {
     try {
       await fn(myContextSeq);
     } catch (err) {
-      if (myContextSeq === state.contextSeq) {
+      if (myContextSeq === state.contextSeq && !err?.cancelled) {
         showMessage(BANNER_TONE.ERROR, err?.message || t('errCall'));
       }
     } finally {
@@ -659,12 +681,14 @@ export function initCard(env = globalThis) {
   function render() {
     doc.documentElement.lang = state.lang;
     $('footer-note').textContent = t('footerNote');
-    const langToggle = $('lang-toggle');
+    const langToggle = langToggleEl;
     langToggle.textContent = state.lang === CARD_LOCALE.KO ? 'EN / 한국어' : 'KO / English';
     langToggle.setAttribute('aria-label', t('languageLabel'));
     $('eyebrow').textContent = state.meta.bridgeDisplayName || 'Opermand';
     $('meta-origin').textContent = state.meta.targetDisplayName || '';
 
+    const titleEl = $('title');
+    const introEl = $('intro');
     const statusEl = $('status');
     const detailsEl = $('details');
     const controlsEl = $('controls');
@@ -674,8 +698,8 @@ export function initCard(env = globalThis) {
     if (state.mode === CARD_MODE.EMPTY) {
       liveFileInputEl = null;
       liveFileInputTransferKey = null;
-      $('title').textContent = t('titleApproval');
-      $('intro').textContent = t('introApproval');
+      titleEl.textContent = t('titleApproval');
+      introEl.textContent = t('introApproval');
       statusEl.textContent = t('connecting');
       statusEl.removeAttribute('data-state');
       detailsEl.replaceChildren();
@@ -694,8 +718,8 @@ export function initCard(env = globalThis) {
         renderOutputPanel();
         return;
       }
-      $('title').textContent = t('titleProbe');
-      $('intro').textContent = t('introProbe');
+      titleEl.textContent = t('titleProbe');
+      introEl.textContent = t('introProbe');
       statusEl.textContent = probe.uiEnabled ? t('ready') : t('uiDisabled');
       statusEl.setAttribute('data-state', probe.uiEnabled ? CARD_STATE.COMPLETED : CARD_STATE.EXPIRED);
       detailsEl.replaceChildren(el('dl', { className: 'meta-grid' },
@@ -721,8 +745,8 @@ export function initCard(env = globalThis) {
         renderOutputPanel();
         return;
       }
-      $('title').textContent = t('titleTransfer');
-      $('intro').textContent = t('introTransfer');
+      titleEl.textContent = t('titleTransfer');
+      introEl.textContent = t('introTransfer');
       statusEl.textContent = transferState.uiEnabled ? t('ready') : t('uiDisabled');
       statusEl.setAttribute('data-state', transferState.uiEnabled ? CARD_STATE.READY : CARD_STATE.EXPIRED);
       detailsEl.replaceChildren(el('dl', { className: 'meta-grid' },
@@ -784,8 +808,8 @@ export function initCard(env = globalThis) {
     }
     const op = (job.operation && typeof job.operation === 'object') ? job.operation : {};
     const uiEnabled = state.meta.uiEnabled !== false;
-    $('title').textContent = t('titleApproval');
-    $('intro').textContent = t('introApproval');
+    titleEl.textContent = t('titleApproval');
+    introEl.textContent = t('introApproval');
     statusEl.textContent = formatStateLabel(job.state);
     statusEl.setAttribute('data-state', typeof job.state === 'string' ? job.state : CARD_STATE.UNKNOWN);
 
@@ -896,8 +920,13 @@ export function initCard(env = globalThis) {
       showMessage(BANNER_TONE.ERROR, t('errNoFile'));
       return;
     }
-    if (file.size > state.transfer.maxBytes) {
-      showMessage(BANNER_TONE.ERROR, t('errFileTooLarge', { max: state.transfer.maxBytes }));
+    const maxBytes = state.transfer?.maxBytes;
+    if (typeof maxBytes !== 'number' || !Number.isFinite(maxBytes) || maxBytes < 0) {
+      showMessage(BANNER_TONE.ERROR, t('errCall'));
+      return;
+    }
+    if (file.size > maxBytes) {
+      showMessage(BANNER_TONE.ERROR, t('errFileTooLarge', { max: maxBytes }));
       return;
     }
     if (!cryptoRef?.subtle?.digest) {
@@ -977,7 +1006,7 @@ export function initCard(env = globalThis) {
     });
   }
 
-  $('lang-toggle').addEventListener('click', () => {
+  langToggleEl.addEventListener('click', () => {
     state.lang = state.lang === CARD_LOCALE.KO ? CARD_LOCALE.EN : CARD_LOCALE.KO;
     render();
   });
@@ -993,11 +1022,12 @@ export function initCard(env = globalThis) {
       rpcNotify('ui/notifications/initialized', {});
       render();
     }).catch(err => {
+      if (err?.cancelled) return;
       if (typeof consoleRef !== 'undefined' && typeof consoleRef.warn === 'function') {
         consoleRef.warn('MCP host ui/initialize failed:', err);
       }
     });
   }
 
-  return { dispose: handlePageHide };
+  return { dispose };
 }

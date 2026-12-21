@@ -146,8 +146,7 @@ public class HttpStatusTable {
 
     private HttpStatus statusForExecution(ExecutionErrorCode code) {
         return switch (code) {
-            case ARTIFACT_QUOTA -> HttpStatus.INSUFFICIENT_STORAGE;
-            case ARTIFACT_STORAGE_FULL -> HttpStatus.INSUFFICIENT_STORAGE;
+            case ARTIFACT_QUOTA, ARTIFACT_STORAGE_FULL -> HttpStatus.INSUFFICIENT_STORAGE;
             case OUTPUT_CAPACITY -> HttpStatus.CONTENT_TOO_LARGE;
             case SSH_CONNECT_FAILED, SSH_CHANNEL_OPEN_FAILED -> HttpStatus.BAD_GATEWAY;
             case SSH_EXECUTION_FAILED, OUTPUT_CAPTURE_FAILED, OPERATION_FAILED -> HttpStatus.INTERNAL_SERVER_ERROR;

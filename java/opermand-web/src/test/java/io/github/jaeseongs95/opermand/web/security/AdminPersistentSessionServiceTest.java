@@ -76,7 +76,7 @@ class AdminPersistentSessionServiceTest {
     @Test
     @DisplayName("Issues 256-bit opaque cookie, rotates via atomic CAS across restarts, allows 5s grace, and revokes entire family on replay/mismatch")
     void issueRotateGraceReplayAndMismatchKillSwitch() {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryAdminSessionStore store = new InMemoryAdminSessionStore();
         AdminPersistentSessionService service = new AdminPersistentSessionService(settings(), store, clock);
 
@@ -140,7 +140,7 @@ class AdminPersistentSessionServiceTest {
     @Test
     @DisplayName("Enforces downward TTL cap immediately, blocks retroactive extension, and supports overview/revoke/revoke-all")
     void policyCapRevokeAndOverview() {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryAdminSessionStore store = new InMemoryAdminSessionStore();
         AdminPersistentSessionService service = new AdminPersistentSessionService(settings(), store, clock);
 
@@ -187,7 +187,7 @@ class AdminPersistentSessionServiceTest {
     @Test
     @DisplayName("Covers absent/malformed/ambiguous cookies, active HttpSession checks, config rotation invalidation, step-up freshness, and pruning")
     void authenticationEdgeCasesAndLifecycleHelpers() {
-        MutableClock clock = new MutableClock(T0);
+        MutableClock clock = new MutableClock();
         InMemoryAdminSessionStore store = new InMemoryAdminSessionStore();
         WebSecuritySettings baseSettings = settings();
         AdminPersistentSessionService service = new AdminPersistentSessionService(baseSettings, store, clock);
@@ -337,25 +337,7 @@ class AdminPersistentSessionServiceTest {
         MockHttpServletResponse casRes = new MockHttpServletResponse();
         service.issueSession(reqWithUa(CHROME_WIN), casRes, "token-owner", AdminAuthMode.TOKEN, clock.instant());
         String casRaw = extractCookieValue(casRes);
-        var casGraceStore = new io.github.jaeseongs95.opermand.app.session.AdminSessionStore() {
-            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy> readPolicy() { return store.readPolicy(); }
-            @Override public io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy savePolicy(int m, String b, Instant t) { return store.savePolicy(m, b, t); }
-            @Override public void insertFamily(AdminSessionFamily f) { store.insertFamily(f); }
-            @Override public void insertToken(io.github.jaeseongs95.opermand.app.session.AdminSessionToken t) { store.insertToken(t); }
-            @Override public java.util.Optional<AdminSessionFamily> findFamily(String id) { return store.findFamily(id); }
-            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionToken> findToken(String h) { return store.findToken(h); }
-            @Override public boolean markTokenRotated(String h, Instant at) {
-                store.markTokenRotated(h, at.minusSeconds(2));
-                return false;
-            }
-            @Override public boolean touchFamily(String id, Instant at) { return store.touchFamily(id, at); }
-            @Override public boolean updateAuthTime(String id, Instant a, Instant l) { return store.updateAuthTime(id, a, l); }
-            @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return store.revokeFamily(id, at, r); }
-            @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return store.revokeAllLive(at, r); }
-            @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
-            @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
-        };
-        AdminPersistentSessionService casGraceService = new AdminPersistentSessionService(baseSettings, casGraceStore, clock);
+        AdminPersistentSessionService casGraceService = casGraceService(baseSettings, store, clock);
         MockHttpServletRequest casGraceReq = reqWithUa(CHROME_WIN);
         casGraceReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, casRaw));
         var casOut = (AdminPersistentSessionService.AuthOutcome.Authenticated) casGraceService.authenticate(casGraceReq, new MockHttpServletResponse());
@@ -452,7 +434,7 @@ class AdminPersistentSessionServiceTest {
         assertThat(adapter.isStepUpFresh(clock.instant(), Duration.ZERO)).isTrue();
 
         // isFamilyStillActive boundary checks: null, live active, expired, and revoked families
-        MutableClock activeClock = new MutableClock(T0);
+        MutableClock activeClock = new MutableClock();
         InMemoryAdminSessionStore activeStore = new InMemoryAdminSessionStore();
         AdminPersistentSessionService activeSvc = new AdminPersistentSessionService(settings(), activeStore, activeClock);
         assertThat(activeSvc.isFamilyStillActive(null)).isFalse();
@@ -542,7 +524,7 @@ class AdminPersistentSessionServiceTest {
         assertThat(activeSvc.isFamilyStillActive(httpRevoked)).isFalse();
 
         // Concurrent touchFamily failure (e.g. family revoked/expired mid-request) across rotation, grace, CAS-loss grace, and active HttpSession
-        MutableClock touchClock = new MutableClock(T0);
+        MutableClock touchClock = new MutableClock();
         InMemoryAdminSessionStore underlyingStore = new InMemoryAdminSessionStore();
         java.util.concurrent.atomic.AtomicBoolean failTouch = new java.util.concurrent.atomic.AtomicBoolean(false);
         java.util.concurrent.atomic.AtomicBoolean simulateCasGrace = new java.util.concurrent.atomic.AtomicBoolean(false);
@@ -631,11 +613,36 @@ class AdminPersistentSessionServiceTest {
             .isEqualTo(AdminPersistentSessionService.AuthOutcome.ABSENT);
     }
 
+    private static AdminPersistentSessionService casGraceService(
+            WebSecuritySettings settings,
+            InMemoryAdminSessionStore store,
+            Clock clock) {
+        var casGraceStore = new io.github.jaeseongs95.opermand.app.session.AdminSessionStore() {
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy> readPolicy() { return store.readPolicy(); }
+            @Override public io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy savePolicy(int m, String b, Instant t) { return store.savePolicy(m, b, t); }
+            @Override public void insertFamily(AdminSessionFamily f) { store.insertFamily(f); }
+            @Override public void insertToken(io.github.jaeseongs95.opermand.app.session.AdminSessionToken t) { store.insertToken(t); }
+            @Override public java.util.Optional<AdminSessionFamily> findFamily(String id) { return store.findFamily(id); }
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionToken> findToken(String h) { return store.findToken(h); }
+            @Override public boolean markTokenRotated(String h, Instant at) {
+                store.markTokenRotated(h, at.minusSeconds(2));
+                return false;
+            }
+            @Override public boolean touchFamily(String id, Instant at) { return store.touchFamily(id, at); }
+            @Override public boolean updateAuthTime(String id, Instant a, Instant l) { return store.updateAuthTime(id, a, l); }
+            @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return store.revokeFamily(id, at, r); }
+            @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return store.revokeAllLive(at, r); }
+            @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
+            @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
+        };
+        return new AdminPersistentSessionService(settings, casGraceStore, clock);
+    }
+
     private static final class MutableClock extends Clock {
         private Instant current;
 
-        private MutableClock(Instant initial) {
-            this.current = initial;
+        private MutableClock() {
+            this.current = T0;
         }
 
         private void advance(Duration d) {

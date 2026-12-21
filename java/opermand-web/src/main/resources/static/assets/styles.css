@@ -41,7 +41,7 @@
     --line-strong: #354663;
     --accent: #8ab0ff;
     --accent-btn-bg: #2563eb;
-    --accent-btn-hover: #3b82f6;
+    --accent-btn-hover: #1d4ed8;
     --accent-btn-ink: #ffffff;
     --accent-soft: #1b2c4b;
     --info: #7dd3fc;
@@ -73,7 +73,7 @@
   --line-strong: #354663;
   --accent: #8ab0ff;
   --accent-btn-bg: #2563eb;
-  --accent-btn-hover: #3b82f6;
+  --accent-btn-hover: #1d4ed8;
   --accent-btn-ink: #ffffff;
   --accent-soft: #1b2c4b;
   --info: #7dd3fc;
@@ -94,10 +94,11 @@
 
 body {
   margin: 0;
-  font: 14.5px/1.55 system-ui, -apple-system, "Segoe UI", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
+  font: 15px/1.55 system-ui, -apple-system, "Segoe UI", "Noto Sans KR", "Apple SD Gothic Neo", sans-serif;
   background: var(--bg);
   color: var(--ink);
   word-break: keep-all;
+  overflow-wrap: break-word;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -239,7 +240,7 @@ summary:focus-visible,
   color: var(--muted);
   text-decoration: none;
   font-weight: 600;
-  font-size: 13.5px;
+  font-size: 14px;
   transition: background-color 140ms ease, color 140ms ease;
 }
 
@@ -519,7 +520,7 @@ body.is-unauthenticated .view-root {
 
 .page-subtitle {
   margin: 0;
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--muted);
 }
 
@@ -535,7 +536,7 @@ body.is-unauthenticated .view-root {
 .section-header h2,
 .section-header h3 {
   margin: 0;
-  font-size: 16.5px;
+  font-size: 17px;
 }
 
 .grid-two {
@@ -628,7 +629,7 @@ body.is-unauthenticated .view-root {
   background: var(--accent-btn-bg);
   color: var(--accent-btn-ink);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
   cursor: pointer;
   text-decoration: none;
@@ -665,7 +666,7 @@ body.is-unauthenticated .view-root {
 .btn.small {
   min-height: 31px;
   padding: 4px 10px;
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .btn:disabled {
@@ -745,7 +746,7 @@ pre.code-block {
   padding: 12px;
   overflow: auto;
   max-height: 320px;
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.5;
   white-space: pre-wrap;
   word-break: break-word;
@@ -755,7 +756,7 @@ pre.code-block {
   padding: 10px 14px;
   border-radius: 8px;
   margin-bottom: 12px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -812,7 +813,7 @@ pre.code-block {
 table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13.5px;
+  font-size: 14px;
   font-variant-numeric: tabular-nums;
 }
 
@@ -861,7 +862,7 @@ tbody tr:hover {
 }
 
 .small-meta {
-  font-size: 12.5px;
+  font-size: 13px;
 }
 
 .link {
@@ -878,7 +879,7 @@ tbody tr:hover {
   margin-top: auto;
   padding-top: 16px;
   border-top: 1px solid var(--line);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--muted);
 }
 
@@ -975,7 +976,7 @@ tbody tr:hover {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 500;
   cursor: pointer;
 }
@@ -1094,7 +1095,7 @@ tbody tr:hover {
 .info-guide strong {
   display: block;
   margin-bottom: 6px;
-  font-size: 13.5px;
+  font-size: 14px;
   color: var(--ink);
 }
 
@@ -1203,9 +1204,9 @@ tbody tr:hover {
 }
 
 .tab-btn[aria-selected="true"] .env-tab-count {
-  background: rgba(255, 255, 255, 0.22);
-  color: var(--accent-btn-ink);
-  border-color: rgba(255, 255, 255, 0.45);
+  background: var(--accent-btn-ink);
+  color: #1e40af;
+  border-color: var(--accent-btn-ink);
 }
 
 .env-tabpanel {
@@ -1297,7 +1298,7 @@ tbody tr:hover {
 }
 
 .env-rev-badge {
-  font-size: 11.5px;
+  font-size: 12px;
   padding: 2px 8px;
   border-radius: 999px;
   background: var(--surface-2);
@@ -1366,7 +1367,7 @@ tbody tr:hover {
 }
 
 .env-field-key {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--muted);
   background: var(--code);
   padding: 1px 6px;
@@ -1386,13 +1387,22 @@ tbody tr:hover {
   padding: 1px 7px;
 }
 
+html:has(.env-sticky-bar) {
+  scroll-padding-bottom: 120px;
+}
+
+.env-control,
+.env-field-card {
+  scroll-margin-bottom: 120px;
+}
+
 .env-control {
   width: 100%;
   background: var(--surface);
 }
 
 .env-field-desc {
-  font-size: 12.5px;
+  font-size: 13px;
   line-height: 1.45;
   color: var(--muted);
   font-weight: 400;
@@ -1471,6 +1481,15 @@ tbody tr:hover {
   .env-sticky-bar {
     position: static;
   }
+
+  html:has(.env-sticky-bar) {
+    scroll-padding-bottom: 0;
+  }
+
+  .env-control,
+  .env-field-card {
+    scroll-margin-bottom: 16px;
+  }
 }
 
 .version-badge-link {
@@ -1533,7 +1552,7 @@ tbody tr:hover {
   flex-direction: column;
   gap: 6px;
   color: var(--muted);
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .sessions-page-header .page-header {
@@ -1590,7 +1609,7 @@ tbody tr:hover {
 
 .session-count-label {
   margin: 0 0 10px;
-  font-size: 13.5px;
+  font-size: 14px;
   font-weight: 700;
 }
 
@@ -1607,7 +1626,7 @@ tbody tr:hover {
   border-radius: 6px;
   border: 1px solid var(--line);
   background: var(--surface-2);
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--ink);
 }
 
@@ -1644,8 +1663,8 @@ tbody tr:hover {
   box-shadow: var(--shadow-md);
   font-size: 13px;
   font-weight: 600;
+  word-break: keep-all;
   overflow-wrap: anywhere;
-  word-break: break-word;
 }
 
 .toast.success {
@@ -1869,11 +1888,15 @@ tbody tr:hover {
   }
 
   .toast-region {
-    top: max(12px, env(safe-area-inset-top, 12px));
-    right: 12px;
-    left: 12px;
-    bottom: auto;
+    position: static;
+    inset: auto;
+    width: 100%;
     max-width: none;
+    pointer-events: auto;
+  }
+
+  .toast-region:empty {
+    display: none;
   }
 }
 
@@ -1948,7 +1971,7 @@ tbody tr:hover {
 .advanced-box > summary {
   cursor: pointer;
   font-weight: 600;
-  font-size: 13.5px;
+  font-size: 14px;
 }
 
 .target-detach-confirm {
@@ -1966,6 +1989,24 @@ tbody tr:hover {
 .consent-redirect-host-value {
   font-size: 1.4em;
   overflow-wrap: anywhere;
+}
+
+.oauth-consent-approve-btn {
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
+
+.cell-target {
+  white-space: nowrap;
+}
+
+@media (max-width: 780px) {
+  .cell-target {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
 }
 
 .field-label {
@@ -1988,7 +2029,7 @@ tbody tr:hover {
 }
 
 .kv-list dt {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--muted);
 }

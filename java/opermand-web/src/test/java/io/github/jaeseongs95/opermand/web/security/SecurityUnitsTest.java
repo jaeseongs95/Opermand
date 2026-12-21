@@ -78,7 +78,7 @@ class SecurityUnitsTest {
         assertThat(guard.isSaturated()).isTrue();
         assertThat(guard.registerPreAuthSession(new MockHttpSession())).isFalse();
 
-        MockHttpSession promoted = sessions.get(0);
+        MockHttpSession promoted = sessions.getFirst();
         guard.promoteToAuthenticated(promoted, promoted.getId());
         assertThat(promoted.getMaxInactiveInterval()).isEqualTo(PreAuthSessionGuard.AUTHENTICATED_MAX_INACTIVE_SECONDS);
         assertThat(guard.activePreAuthCount()).isEqualTo(PreAuthSessionGuard.MAX_PRE_AUTH_SESSIONS - 1);
@@ -194,7 +194,7 @@ class SecurityUnitsTest {
         assertThat(SourceAddressKey.fromRemoteAddr("h".repeat(80)).value()).hasSize(64);
         assertThat(SourceAddressKey.fromRemoteAddr("198.51.100.7").scoped("bearer").value()).isEqualTo("bearer:198.51.100.7");
 
-        // By default (trustProxyHeaders=false), forwarding headers are ignored even on loopback peers.
+        // By default, when trustProxyHeaders=false, forwarding headers are ignored even on loopback peers.
         MockHttpServletRequest loopbackXff = new MockHttpServletRequest();
         loopbackXff.setRemoteAddr("127.0.0.1");
         loopbackXff.addHeader("X-Forwarded-For", "192.0.2.1");
