@@ -45,6 +45,42 @@ services:
       retries: 30
       start_period: 3s
 
+  inspect:
+    image: postgres:18-alpine@sha256:4239b4eefbca93fc6c8acc998198c6fdccfdf74d1c05f4aebf882998bdc01411
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:55436:5432"
+    environment:
+      POSTGRES_DB: postgres
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+      TZ: UTC
+    command:
+      - postgres
+      - -c
+      - timezone=UTC
+      - -c
+      - log_timezone=UTC
+      - -c
+      - password_encryption=scram-sha-256
+    secrets:
+      - postgres
+      - opermand_owner
+      - opermand_app
+    volumes:
+      - opermand_inspect_data:/var/lib/postgresql
+      - ./init-inspect:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U postgres -d opermand_inspect"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 3s
+
+volumes:
+  opermand_inspect_data:
+
 secrets:
   postgres:
     file: ./postgres.pw

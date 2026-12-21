@@ -34,10 +34,11 @@ ALTER DEFAULT PRIVILEGES FOR ROLE opermand_test IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO opermand_test_app;
 EOSQL
 
-# Append-only tables (audit_record, operation_execution_timeline) are created later
-# by schema migrations, so per-table REVOKE UPDATE, DELETE cannot run at empty-DB init.
+# Append-only tables (audit_record, operation_execution_timeline, device_token,
+# device_token_revocation, operation_event) are created later by schema migrations,
+# so per-table REVOKE UPDATE, DELETE cannot run at empty-DB init.
 # Test setups and deployments must run after migrations:
-#   REVOKE UPDATE, DELETE ON TABLE audit_record, operation_execution_timeline FROM opermand_test_app;
+#   REVOKE UPDATE, DELETE ON TABLE audit_record, operation_execution_timeline, device_token, device_token_revocation, operation_event FROM opermand_test_app;
 
 # Replace initdb's default local/loopback trust rules with scram-sha-256 before the
 # real server starts (the temporary init server shuts down via signal without psql auth).
