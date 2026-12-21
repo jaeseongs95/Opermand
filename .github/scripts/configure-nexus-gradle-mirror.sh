@@ -6,6 +6,14 @@ if [ -z "${NEXUS_MIRROR_URL:-}" ] || [ -z "${NEXUS_MIRROR_USER:-}" ] || [ -z "${
   exit 0
 fi
 
+case "$NEXUS_MIRROR_URL" in
+  https://*) ;;
+  *)
+    echo "Error: NEXUS_MIRROR_URL must use https://" >&2
+    exit 1
+    ;;
+esac
+
 gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
 mkdir -p "$gradle_home/init.d"
 cat <<'EOF' > "$gradle_home/init.d/nexus-mirror.gradle.kts"
@@ -17,6 +25,7 @@ val nexusUser = (System.getenv("NEXUS_MIRROR_USER") ?: "").trim()
 val nexusPassword = (System.getenv("NEXUS_MIRROR_PASSWORD") ?: "").trim()
 
 if (baseUrl.isNotEmpty() && nexusUser.isNotEmpty() && nexusPassword.isNotEmpty()) {
+    require(baseUrl.startsWith("https://")) { "NEXUS_MIRROR_URL must use https://" }
     val mavenMirrorUrl = "$baseUrl/repository/maven-public/"
     val gradlePluginsMirrorUrl = "$baseUrl/repository/gradle-plugins/"
 

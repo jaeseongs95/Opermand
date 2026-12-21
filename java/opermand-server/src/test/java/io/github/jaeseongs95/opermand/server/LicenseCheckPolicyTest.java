@@ -10,20 +10,24 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 /**
- * Verifies AGPL-3.0-or-later dependency license policy rules in {@code java/gradle/license-check.gradle.kts}
+ * Verifies AGPL-3.0-or-later dependency license policy rules in
+ * {@code java/build-logic/src/main/java/io/github/jaeseongs95/opermand/build/LicenseCheckPlugin.java}
  * so incompatible licenses (EPL-1.0, EPL-2.0, CDDL-1.0) and substring MIT false positives are not accepted.
  */
 class LicenseCheckPolicyTest {
+
+    private static final String PLUGIN_SOURCE =
+        "java/build-logic/src/main/java/io/github/jaeseongs95/opermand/build/LicenseCheckPlugin.java";
 
     @Test
     @DisplayName("license check excludes incompatible EPL/CDDL from allowlist, uses word-boundary MIT matching, and embeds negative self-checks")
     void licenseCheckEnforcesAgplCompatibilityAndWordBoundaries() throws IOException {
         Path repoRoot = findRepoRoot();
-        String script = Files.readString(repoRoot.resolve("java/gradle/license-check.gradle.kts"), StandardCharsets.UTF_8);
+        String script = Files.readString(repoRoot.resolve(PLUGIN_SOURCE), StandardCharsets.UTF_8);
 
-        assertThat(script).contains("val allowedLicenses = setOf(");
-        int allowStart = script.indexOf("val allowedLicenses = setOf(");
-        int allowEnd = script.indexOf(')', allowStart);
+        assertThat(script).contains("ALLOWED_LICENSES = Set.of(");
+        int allowStart = script.indexOf("ALLOWED_LICENSES = Set.of(");
+        int allowEnd = script.indexOf(");", allowStart);
         String allowBlock = script.substring(allowStart, allowEnd + 1);
         assertThat(allowBlock)
             .doesNotContain("EPL-1.0")
@@ -43,7 +47,7 @@ class LicenseCheckPolicyTest {
     private static Path findRepoRoot() {
         Path current = Path.of("").toAbsolutePath().normalize();
         while (current != null) {
-            if (Files.isRegularFile(current.resolve("java/gradle/license-check.gradle.kts"))) {
+            if (Files.isRegularFile(current.resolve(PLUGIN_SOURCE))) {
                 return current;
             }
             current = current.getParent();

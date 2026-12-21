@@ -36,6 +36,9 @@
          <trusted-key id="147B691A19097624902F4EA9689CBE64F4BC997F" group="org.mockito"/>
          <trusted-key id="19BEAB2D799C020F17C69126B16698A4ADF4D638" group="org.checkerframework" name="checker-qual" version="3.55.1"/>
          <trusted-key id="1D04A424F505394DBED15D451D0690E353BE126D" group="net.minidev"/>
+         <trusted-key id="21D09437979F5953FFEEA59C2753A900612D3FF1" group="jakarta.validation" name="jakarta.validation-api" version="3.1.1"/>
+         <trusted-key id="2518174F4111F02779592A6F9757D7E7E06DD2AC" group="io.prometheus"/>
+         <trusted-key id="27FDF761A8BE4E584DFF13581E48D52D1924F9A7" group="io.modelcontextprotocol.sdk"/>
          <trusted-key id="28118C070CB22A0175A2E8D43D12CA2AC19F3181">
             <trusting group="^com[.]fasterxml($|([.].*))" regex="true"/>
             <trusting group="^tools[.]jackson($|([.].*))" regex="true"/>
@@ -48,9 +51,15 @@
             <trusting group="commons-logging"/>
             <trusting group="org.apache.commons"/>
          </trusted-key>
+         <trusted-key id="2FC53E6B1F681184F4CCD637F5C81DE10A0B8ECC">
+            <trusting group="org.snakeyaml"/>
+            <trusting group="org.yaml"/>
+         </trusted-key>
          <trusted-key id="34441E504A937F43EB0DAEF96A65176A0FB1CD0B" group="org.apache.groovy" name="groovy-bom"/>
+         <trusted-key id="3E61D8C230332482009D7F0EDB901B24CAD38BC4" group="io.swagger.core.v3"/>
          <trusted-key id="3F05DDA9F317301E927136D417A27CE7A60FF5F0" group="io.opentelemetry" name="opentelemetry-bom"/>
          <trusted-key id="41CD49B4EF5876F9E9F691DABAC30622339994C4" group="org.jspecify" name="jspecify" version="1.0.1"/>
+         <trusted-key id="41D266DB4427983A1A4AFB0C3684155E9365C30E" group="com.jayway.jsonpath" name="json-path" version="2.10.0"/>
          <trusted-key id="475F3B8E59E6E63AA78067482C7B12F2A511E325" group="org.slf4j"/>
          <trusted-key id="48B086A7D843CFA258E83286928FBF39003C0425">
             <trusting group="io.micrometer"/>
@@ -58,6 +67,7 @@
             <trusting group="io.spring.gradle"/>
             <trusting group="^org[.]springframework($|([.].*))" regex="true"/>
          </trusted-key>
+         <trusted-key id="50A628FFAF58480736B1079FD1031D14464180E0" group="org.reactivestreams" name="reactive-streams" version="1.0.4"/>
          <trusted-key id="5719E50EAC5A4B1DD390B72C2A742740E08E7F8D" group="org.antlr"/>
          <trusted-key id="594ABF33ED102DF53F83CE43CFBB963ECC4F9C3A" group="org.apache.sshd"/>
          <trusted-key id="59A8E169739301FD48139CA00E325BECB6962A24" group="jakarta.annotation" name="jakarta.annotation-api" version="3.0.0"/>
@@ -74,14 +84,21 @@
          <trusted-key id="7616EB882DAF57A11477AAF559A252FB1199D873" group="com.google.code.findbugs" name="jsr305" version="3.0.2"/>
          <trusted-key id="7B121B76A7ED6CE6E60AD51784E913A8E3A748C0" group="org.bouncycastle" name="bcprov-jdk18on"/>
          <trusted-key id="7D74704AD39E48A682208C66745E7E8D7B0D6949" group="com.knuddels" name="jtokkit" version="1.1.0"/>
+         <trusted-key id="80F6D6B0D90C6747753344CAB5A9E81B565E89E0" group="org.tomlj" name="tomlj" version="1.0.0"/>
          <trusted-key id="82F0964816AD7319CB0CCCF93EFD9D223D715E9A" group="com.nimbusds"/>
          <trusted-key id="84789D24DF77A32433CE1F079EB80E92EB2135B1" group="org.apache" name="apache"/>
          <trusted-key id="86C0144909739E0EE3D1B545305F296EAC47556B" group="org.postgresql" name="postgresql" version="42.7.15"/>
          <trusted-key id="9A762C93B8C54128A3FC73B8CED3EF3DDAF4D9AB" group="com.microsoft.playwright"/>
+         <trusted-key id="9FD4D17461AB800C21F3A09F2E2105ABFDBAC0EB" group="io.xpipe" name="vernacular" version="1.21"/>
+         <trusted-key id="A413F67D71BEEC23ADD0CE0ACB43338E060CF9FA" group="org.jacoco"/>
          <trusted-key id="A5BD02B93E7A40482EB1D66A5F69AD087600B22C" group="org.ow2.asm"/>
          <trusted-key id="A7892505CF1A58076453E52D7999BEFBA1039E8B" group="net.bytebuddy"/>
+         <trusted-key id="A9C5DF4D22E99998D9875A5110C01C5A2F6059E7" group="org.apache.tomcat.embed"/>
          <trusted-key id="AA70C7C433D501636392EC02153E7A3C2B4E5118" group="org.eclipse.ee4j" name="project"/>
-         <trusted-key id="AEB1E1AEC035C66FA39589D13EFC46EE83C40224" group="com.networknt" name="json-schema-validator" version="3.0.6"/>
+         <trusted-key id="AEB1E1AEC035C66FA39589D13EFC46EE83C40224">
+            <trusting group="com.networknt" name="json-schema-validator" version="3.0.6"/>
+            <trusting group="com.networknt" name="json-schema-validator" version="3.0.8"/>
+         </trusted-key>
          <trusted-key id="B18679A17A21DE79FF9DE8B0636D10E7975B6E6F" group="com.ethlo.time" name="itu" version="1.14.0"/>
          <trusted-key id="BE685132AFD2740D9095F9040CC0B712FEE75827" group="org.assertj"/>
          <trusted-key id="C1CBA75EC9BD0BAF8061935459E05CE618187ED4" group="org.xerial" name="sqlite-jdbc" version="3.53.4.0"/>
@@ -89,17 +106,24 @@
          <trusted-key id="C7BE5BCC9FEC15518CFDA882B0F3710FA64900E7" group="com.google.code.gson"/>
          <trusted-key id="CC57399D74CD7E4768ED6FA4CA62973FBF0451C0" group="com.vaadin.external.google" name="android-json" version="0.0.20131108.vaadin1"/>
          <trusted-key id="CF6FCDD747FD9C32304B180B58BD11D32974088F" group="com.h2database" name="h2" version="2.4.240"/>
+         <trusted-key id="D54A395B5CF3F86EB45F6E426B1B008864323B92" group="org.antlr"/>
          <trusted-key id="DB467D22A2666D061FDD120DB5BD4591883D638C" group="com.tngtech.archunit" name="archunit" version="1.5.1"/>
+         <trusted-key id="E113159331A1F87BFC2A93D0960D2E8635A91268" group="org.hdrhistogram" name="HdrHistogram" version="2.2.2"/>
          <trusted-key id="E38B70EEE47BC2C621D7F090502001558D63CB9A" group="io.prometheus"/>
          <trusted-key id="E3A9F95079E84CE201F7CF60BEDE11EAF1164480" group="org.hamcrest" name="hamcrest" version="3.0"/>
          <trusted-key id="E7DC75FC24FB3C8DFE8086AD3D5839A2262CBBFB" group="org.jetbrains.kotlinx"/>
+         <trusted-key id="E85AED155021AF8A6C6B7A4A7C7D8456294423BA" group="org.objenesis"/>
          <trusted-key id="EAFC1F3B2FCED6AFD046C7D5734AEF3D43509290" group="org.osgi"/>
          <trusted-key id="EE0CA873074092F806F59B65D364ABAA39A47320" group="com.google.errorprone"/>
          <trusted-key id="F3A90E6B10E809F851AB4FC54CC08E7F47C3EC76" group="com.zaxxer" name="HikariCP" version="7.0.2"/>
          <trusted-key id="F3FF33E96F18AA62DD580F9651FBF517CE6D6B80" group="gradle" name="gradle"/>
-         <trusted-key id="F4DD59C90148BDC52BEB90A4530AA5F25C25011F" group="commons-logging"/>
+         <trusted-key id="F4DD59C90148BDC52BEB90A4530AA5F25C25011F">
+            <trusting group="commons-logging"/>
+            <trusting group="org.apache.commons" name="commons-parent" version="97"/>
+         </trusted-key>
          <trusted-key id="FA7929F83AD44C4590F6CC6815C71C0A4E0B8EDD" group="net.java.dev.jna"/>
          <trusted-key id="FBE9E7D58BCFE0A77E6B185B6995601D9B0B88DB" group="com.github.victools"/>
+         <trusted-key id="FC411CD3CB7DCB0ABC9801058118B3BCDB1A5000" group="jakarta.xml.bind"/>
          <trusted-key id="FF6E2C001948C5F2F38B0CC385911F425EC61B51">
             <trusting group="org.apiguardian"/>
             <trusting group="org.opentest4j"/>
@@ -208,6 +232,11 @@
             <sha256 value="a413c74fe45c32b9ea7e8c418c84864aad8acb00776894abd66c96d372016fae" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="com.fasterxml.jackson" name="jackson-base" version="2.21.9">
+         <artifact name="jackson-base-2.21.9.pom">
+            <sha256 value="a9db3cfce044a5997acdb59fe474354188c1a44a5a04fe02966838beeab4529e" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="com.fasterxml.jackson" name="jackson-bom" version="2.19.1">
          <artifact name="jackson-bom-2.19.1.pom">
             <sha256 value="ba6d68eeab3a1cc13a77a8ade2197ff9a32aa1cffeac72847d49badd82e1b9ce" origin="Generated by Gradle"/>
@@ -216,6 +245,11 @@
       <component group="com.fasterxml.jackson" name="jackson-bom" version="2.21.8">
          <artifact name="jackson-bom-2.21.8.pom">
             <sha256 value="972da60a83c46d0384950d87314282741f25591307eaedbb75e0891dc362caf3" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson" name="jackson-bom" version="2.21.9">
+         <artifact name="jackson-bom-2.21.9.pom">
+            <sha256 value="14eb9f06ee487cf18aa81cbc560cab494c56dd14ef17a210ab72f80cf939ee51" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="com.fasterxml.jackson" name="jackson-parent" version="2.19.2">
@@ -242,6 +276,17 @@
             <sha256 value="71cac5392151e2a528cc9a09179f0a334179f05c52f8e596cf58ddf12bb27f2b" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="com.fasterxml.jackson.core" name="jackson-annotations" version="2.22">
+         <artifact name="jackson-annotations-2.22.jar">
+            <sha256 value="21ddb598807d3a51a876704eb979d9296e1c6a6f47ab1826ff88c6d6a127a2d0" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-annotations-2.22.module">
+            <sha256 value="3d22704448e98dfd578c5df5646dd0a98aec04080b08a3245cf8beb8a25dcb5d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-annotations-2.22.pom">
+            <sha256 value="38c3ba52a0eade3e3eacc5b13499d56e1038ccbad8ec4bb79426dc21432b46d0" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="com.fasterxml.jackson.core" name="jackson-core" version="2.21.8">
          <artifact name="jackson-core-2.21.8-sources.jar">
             <sha256 value="64184ca2a88a36e2d4e72c4a2d1e68c493e16c1e23352c1047637670e766ad9a" origin="Verified against MavenCentral:sha256"/>
@@ -256,6 +301,14 @@
             <sha256 value="3e1300a682103539653a213aa6878afbd1b2a183fde98437382ab247b7e96894" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="com.fasterxml.jackson.core" name="jackson-core" version="2.21.9">
+         <artifact name="jackson-core-2.21.9.jar">
+            <sha256 value="755ce7fe06e54a8d61ce52f91d39324da17a854ff8debbb0c553912a8c304a00" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-core-2.21.9.module">
+            <sha256 value="89ff35f7f504b7604bde5e7ab6ccab3fe8595524e39a084f71a06f56bb0c7c22" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="com.fasterxml.jackson.core" name="jackson-databind" version="2.21.8">
          <artifact name="jackson-databind-2.21.8-sources.jar">
             <sha256 value="0e32c2b17b5e2798e099fea70d28268b3cd83b2a420789b3334078b2bf42c792" origin="Verified against MavenCentral:sha256"/>
@@ -268,6 +321,17 @@
          </artifact>
          <artifact name="jackson-databind-2.21.8.pom">
             <sha256 value="b18728bc9bb5d8c0c1c016889ae0f3cdc1ba5a580811c6708efcfbbe93dbbf27" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="com.fasterxml.jackson.core" name="jackson-databind" version="2.21.9">
+         <artifact name="jackson-databind-2.21.9.jar">
+            <sha256 value="ab80cc1fca4635a0bfc2406b0abe147cf2407f94fbba9d2d1e04827c96721904" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-databind-2.21.9.module">
+            <sha256 value="2e3a756e84ebc4e8941d384e5b99185bf6cc7f29f406e7b2decb024cf5b3a720" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-databind-2.21.9-sources.jar">
+            <sha256 value="8a65eaf72f866925b2d9d72f8f738373e09b4ba3321391429570add11512e2ca" origin="Verified against Maven Central"/>
          </artifact>
       </component>
       <component group="com.github.stephenc.jcip" name="jcip-annotations" version="1.0-1">
@@ -473,6 +537,14 @@
             <sha256 value="bb89513afe9c222316dd3c80f70914cde2d5cf6ea7e018d9291192e88520bf9f" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="com.networknt" name="json-schema-validator" version="3.0.8">
+         <artifact name="json-schema-validator-3.0.8.jar">
+            <sha256 value="d3f4c61ba35c3543bdf1ab42462bf89721542f4adea5b092ee7b430dfd467181" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="json-schema-validator-3.0.8.pom">
+            <sha256 value="49771cfe401dba1c7348aad0db5a7c827a736227211f066a1a46f8fa983f1930" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="com.nimbusds" name="content-type" version="2.3">
          <artifact name="content-type-2.3-sources.jar">
             <sha256 value="9a154c802659594d8745a0e364bd2e6b418e010268467cd222354445dd77d626" origin="Verified against MavenCentral:sha1"/>
@@ -519,6 +591,7 @@
       </component>
       <component group="com.querydsl" name="querydsl-bom" version="5.1.0">
          <artifact name="querydsl-bom-5.1.0.pom">
+            <pgp value="57312C37B064EE0FDAB0130490D5CE79E1DE6A2C"/>
             <sha256 value="8853dce132c9ece4c295c7f4d4f3c2832eee0d7d44930870c0666fa72043ca56" origin="Generated by Gradle" reason="A key couldn't be downloaded"/>
          </artifact>
       </component>
@@ -627,6 +700,11 @@
             <sha256 value="76c0cb0a4e711d67226408e59caf29b91fb5f39043a6d98e5e6a5c0349b7aa0c" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="io.micrometer" name="micrometer-bom" version="1.17.4">
+         <artifact name="micrometer-bom-1.17.4.pom">
+            <sha256 value="07780c4720371eb233c7e68d3af4eec3bf3332d3abb26770c3d9fe5b9add687b" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="io.micrometer" name="micrometer-commons" version="1.17.3">
          <artifact name="micrometer-commons-1.17.3-sources.jar">
             <sha256 value="fcdecb32f29dcb2b1fceb152062df80fc4d80ac3e0a01d0d1d5fb1b7946f841f" origin="Verified against MavenCentral:sha256"/>
@@ -636,6 +714,14 @@
          </artifact>
          <artifact name="micrometer-commons-1.17.3.pom">
             <sha256 value="ac5b3fc4856603d0981e6d2b31437fdbd430d738769ae89b0b96a84646ae981c" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="io.micrometer" name="micrometer-commons" version="1.17.4">
+         <artifact name="micrometer-commons-1.17.4.jar">
+            <sha256 value="1fc6d95259fce6c7a6add90aaf33a26761b8bc8f1207d5f3701b819ad32eb27b" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="micrometer-commons-1.17.4.pom">
+            <sha256 value="c13e808008962f166b9d59a0518867863c1fa803269ba3a364ceb2c793c18cc7" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="io.micrometer" name="micrometer-core" version="1.17.3">
@@ -649,6 +735,14 @@
             <sha256 value="6895b581c7b06c43f4d804f8b005610d5b1e8b082c7657d4807cd86b74b52c15" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="io.micrometer" name="micrometer-core" version="1.17.4">
+         <artifact name="micrometer-core-1.17.4.jar">
+            <sha256 value="338775be98591ea3ef830260397eb5eedaecb3bbb577921456ce326b6b5885a3" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="micrometer-core-1.17.4.pom">
+            <sha256 value="85eb15e0134dd209e0d2d85c0153dd70139d6d4a07a58aaec71e8e220aa85e30" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="io.micrometer" name="micrometer-jakarta9" version="1.17.3">
          <artifact name="micrometer-jakarta9-1.17.3-sources.jar">
             <sha256 value="1e128e4885e2abd530d6b95420ac895159f28e0f1b65781236eac0323535a2f3" origin="Verified against MavenCentral:sha256"/>
@@ -658,6 +752,14 @@
          </artifact>
          <artifact name="micrometer-jakarta9-1.17.3.pom">
             <sha256 value="f109f032f9955c22f78d067292455b6f99fddf0eda7beea3780620d5502cc278" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="io.micrometer" name="micrometer-jakarta9" version="1.17.4">
+         <artifact name="micrometer-jakarta9-1.17.4.jar">
+            <sha256 value="ba87e02490694d508fca965c6a64d99148d132bd1f4d932f2db493ef72a71af1" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="micrometer-jakarta9-1.17.4.pom">
+            <sha256 value="71a8377662707423596dda2edd6730d349a5187274be9819fa6fb8588d60df95" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="io.micrometer" name="micrometer-observation" version="1.17.3">
@@ -671,9 +773,22 @@
             <sha256 value="79ce67ecc6d9e3b0c4c339d88302ab0eeb2a9d387ec2395c61a6fa3cf2fbf040" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="io.micrometer" name="micrometer-observation" version="1.17.4">
+         <artifact name="micrometer-observation-1.17.4.jar">
+            <sha256 value="fe8e64d39212ee41699d7878c1b5aababd97484891be6bbc4cb02c4da0d02851" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="micrometer-observation-1.17.4.pom">
+            <sha256 value="9fc9a6f2c215ca1dc3cfebab7fb4fbeabf1e0696c3be536e41067f8bf79879dd" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="io.micrometer" name="micrometer-tracing-bom" version="1.7.3">
          <artifact name="micrometer-tracing-bom-1.7.3.pom">
             <sha256 value="f2bd41e2040b4f74795195fadded0384c5454015d64e8be16991b89c32c6d28f" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="io.micrometer" name="micrometer-tracing-bom" version="1.7.4">
+         <artifact name="micrometer-tracing-bom-1.7.4.pom">
+            <sha256 value="79099319615552e872b32739ee5ced7e7c44bc221f11fabea32b3fd79ba70c2a" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="io.modelcontextprotocol.sdk" name="mcp" version="2.1.0">
@@ -687,6 +802,17 @@
             <sha256 value="9c0e4f6fd6a1689640d512a684a7dcafe8776bc41408fe4c27ceaef18cb1a6da" origin="Generated by Gradle" reason="A key couldn't be downloaded"/>
          </artifact>
       </component>
+      <component group="io.modelcontextprotocol.sdk" name="mcp" version="2.1.1">
+         <artifact name="mcp-2.1.1.jar">
+            <sha256 value="d473c2c1aca4416e4a52624be82ffb7e34eb1c4c8b83fde3817ca2533bf170b5" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="mcp-2.1.1.pom">
+            <sha256 value="34953c3e3a7f4021a240f7c45a2557cd4ce43b86a0b7a2da6bd33d529e2bcadb" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="mcp-2.1.1-sources.jar">
+            <sha256 value="f26d23efbd5367c16d4abff0d0495b63d0b9cf6db36fc99b0d888f51f8d53cb3" origin="Verified against Maven Central"/>
+         </artifact>
+      </component>
       <component group="io.modelcontextprotocol.sdk" name="mcp-core" version="2.1.0">
          <artifact name="mcp-core-2.1.0-sources.jar">
             <sha256 value="58666eee50391eeb137fdc8164170cbaa049fdbcbb05a0779dc97d503fa6723d" origin="Verified against MavenCentral:sha256"/>
@@ -696,6 +822,17 @@
          </artifact>
          <artifact name="mcp-core-2.1.0.pom">
             <sha256 value="e5824b3443ba98cb9c519b4996e813251335702d10bde7cf5dc619d1d3107700" origin="Generated by Gradle" reason="A key couldn't be downloaded"/>
+         </artifact>
+      </component>
+      <component group="io.modelcontextprotocol.sdk" name="mcp-core" version="2.1.1">
+         <artifact name="mcp-core-2.1.1.jar">
+            <sha256 value="49a29dbe1b3a5c9b89f55380eba23e7809dfead93e3de8b023c4809b92412504" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="mcp-core-2.1.1.pom">
+            <sha256 value="a7cc856fcef3fe1bd400e439e2ef629ad5d6dee239eff11166b36d3606023d51" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="mcp-core-2.1.1-sources.jar">
+            <sha256 value="c6778c59b137e0ed32f859ff2c28a70e8d68a9d488eb551909393474ace42637" origin="Verified against Maven Central"/>
          </artifact>
       </component>
       <component group="io.modelcontextprotocol.sdk" name="mcp-json-jackson3" version="2.1.0">
@@ -709,10 +846,27 @@
             <sha256 value="08256ccc414997e7ad86be92bb08f3ba90ed00392e89e5b3c616142ff825be8e" origin="Generated by Gradle" reason="A key couldn't be downloaded"/>
          </artifact>
       </component>
+      <component group="io.modelcontextprotocol.sdk" name="mcp-json-jackson3" version="2.1.1">
+         <artifact name="mcp-json-jackson3-2.1.1.jar">
+            <sha256 value="3c034b89a131d0bc1cb33f05381de9e89235bad12711c51495230b7d148a20b8" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="mcp-json-jackson3-2.1.1.pom">
+            <sha256 value="28f2a9a8e31716371e22b9100affeeb7cf76c0cf95bea699248ea1f15a3f47dc" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="mcp-json-jackson3-2.1.1-sources.jar">
+            <sha256 value="7b478ee6e31bd705d411075678c030d236342c1a72327e564e83ccfd368f66f6" origin="Verified against Maven Central"/>
+         </artifact>
+      </component>
       <component group="io.netty" name="netty-bom" version="4.2.20.Final">
          <artifact name="netty-bom-4.2.20.Final.pom">
             <pgp value="0D35D3F60078655126908E8AF3D1600878E85A3D"/>
             <sha256 value="1d2ea914bf72747378b8a67846bc6a09c27d5f99643ed10fcfa6543e1c28eb2c" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="io.netty" name="netty-bom" version="4.2.22.Final">
+         <artifact name="netty-bom-4.2.22.Final.pom">
+            <pgp value="0D35D3F60078655126908E8AF3D1600878E85A3D"/>
+            <sha256 value="2f535f3f583926505b8e47c8e1548f91ebabb4c5ff33ffb64c681fcf5a94e460" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="io.opentelemetry" name="opentelemetry-bom" version="1.49.0">
@@ -731,12 +885,28 @@
             <sha256 value="d854f79a86be682184cf1d7f721fa74483dc7234a8434172ccf843036a344f98" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="io.projectreactor" name="reactor-bom" version="2025.0.10">
+         <artifact name="reactor-bom-2025.0.10.pom">
+            <sha256 value="87028e72e395a2bf99452db16fe2ac752f3de91462a66ae0ed9a743c73d55734" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="io.projectreactor" name="reactor-bom" version="2025.0.9">
          <artifact name="reactor-bom-2025.0.9.module">
             <sha256 value="8a6657b3fd9304ad0a8a0e826ab6810a905e92b81ce84cf84ef215522b69c357" origin="Generated by Gradle"/>
          </artifact>
          <artifact name="reactor-bom-2025.0.9.pom">
             <sha256 value="088aaf7ff0c0cc9bd4a440462496f0603364f337d9f9a7e0e0e322b5dc678ded" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="io.projectreactor" name="reactor-core" version="3.8.10">
+         <artifact name="reactor-core-3.8.10.jar">
+            <sha256 value="91e6d978003faed4e0ecb7ffaf1bdb118fe3a5384a21164dc6d68d7fb5c78686" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="reactor-core-3.8.10.module">
+            <sha256 value="d8147397cc9efebd8822ee8bdd2ff4eb34f7eb0c0d2142b7abe94c7d2c753c92" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="reactor-core-3.8.10.pom">
+            <sha256 value="e1cd64fe24723a702f103f20a799126a782c7989f7ad19201a96462508e295df" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="io.projectreactor" name="reactor-core" version="3.8.9">
@@ -1218,9 +1388,25 @@
             <sha256 value="035b3e6057d26535cac74e5333403a797460ebef0b9313b844826140ed36de67" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.apache.logging.log4j" name="log4j-api" version="2.25.6">
+         <artifact name="log4j-api-2.25.6.jar">
+            <sha256 value="601f1c52f6a0faf547917a70f488f7207cd18f201f3592b267bea42da7424a54" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="log4j-api-2.25.6.module">
+            <sha256 value="045aa61487b179a9116b560d4d6c8b579ac8861bf50b5a753446a7241514bcba" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="log4j-api-2.25.6.pom">
+            <sha256 value="1f94d519233af82c803e6dfb56ed21c1478b01055dd94c17991521712b7a5764" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.apache.logging.log4j" name="log4j-bom" version="2.25.5">
          <artifact name="log4j-bom-2.25.5.pom">
             <sha256 value="5b56489b405c305a2918eea9a4ac00fd26093d5535d1e7ee2f564ac35b4b5fa0" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.apache.logging.log4j" name="log4j-bom" version="2.25.6">
+         <artifact name="log4j-bom-2.25.6.pom">
+            <sha256 value="65ee93c0cba8d38bffc5bfbbb2ffb42457ec2ff10767bb7ef5798c2ce4b4a9a8" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.apache.logging.log4j" name="log4j-to-slf4j" version="2.25.5">
@@ -1235,6 +1421,17 @@
          </artifact>
          <artifact name="log4j-to-slf4j-2.25.5.pom">
             <sha256 value="3baf24b64811bfc634adf68b1872166f4a696d04ad48e380a7a7e0a8c9818d5a" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.apache.logging.log4j" name="log4j-to-slf4j" version="2.25.6">
+         <artifact name="log4j-to-slf4j-2.25.6.jar">
+            <sha256 value="b5d7cdc6dc84f08827bc39feb959256362b363ddffc96711e11ff286607dc51c" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="log4j-to-slf4j-2.25.6.module">
+            <sha256 value="3aff9bd90c504ce5eb6879c946c39a48555a2ce9334969432dbf01da406797bb" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="log4j-to-slf4j-2.25.6.pom">
+            <sha256 value="d7caad25cb672115940d3bb2b18488044c9ae83a2c798bfe4e64abb0ab484cd0" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.apache.pulsar" name="pulsar-bom" version="4.2.5">
@@ -1292,6 +1489,17 @@
             <sha256 value="bbabe2c23f5c254f7793bc3257382aa1bcaf2b08029babe63afd19b3c2453edb" origin="Generated by Gradle" reason="A key couldn't be downloaded"/>
          </artifact>
       </component>
+      <component group="org.apache.tomcat.embed" name="tomcat-embed-core" version="11.0.30">
+         <artifact name="tomcat-embed-core-11.0.30.jar">
+            <sha256 value="0743278a16033d44e83f70dd26f5a7cfad2d8d7f6068c76cfc3201c89a1323a9" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="tomcat-embed-core-11.0.30.pom">
+            <sha256 value="269f9cd438030e6edd76a4b4f9fa7a9a16d7af9fd207b3e5b065788a464d6ecf" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="tomcat-embed-core-11.0.30-sources.jar">
+            <sha256 value="a36be12ca70d2aec6f83c798f3ab02efc7ddce40a14a0829e4f1394e136f63c3" origin="Verified against Maven Central"/>
+         </artifact>
+      </component>
       <component group="org.apache.tomcat.embed" name="tomcat-embed-el" version="11.0.27">
          <artifact name="tomcat-embed-el-11.0.27.pom">
             <sha256 value="d278f37f85457665d695197124cf7c2c29c28caedebebc99e9be99689f950945" origin="Generated by Gradle" reason="A key couldn't be downloaded"/>
@@ -1308,6 +1516,17 @@
             <sha256 value="9873acc78476e8a9bcf7a1cbb40206f872fb63bd97f88e63de2eb03f4aa7b7b7" origin="Generated by Gradle" reason="A key couldn't be downloaded"/>
          </artifact>
       </component>
+      <component group="org.apache.tomcat.embed" name="tomcat-embed-el" version="11.0.30">
+         <artifact name="tomcat-embed-el-11.0.30.jar">
+            <sha256 value="86efcb8abd3a2aba0abafc8cf970fe83a4cbaa74ea81d80e5a55b32a38046396" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="tomcat-embed-el-11.0.30.pom">
+            <sha256 value="fa989000d1e15902c9298e3932d7a7320556cfcecf9b35e7799705698f172dcd" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="tomcat-embed-el-11.0.30-sources.jar">
+            <sha256 value="a70c2fa41df8a1abb6f0affa43825621679ddc42e457848d423115d8215a7374" origin="Verified against Maven Central"/>
+         </artifact>
+      </component>
       <component group="org.apache.tomcat.embed" name="tomcat-embed-websocket" version="11.0.29">
          <artifact name="tomcat-embed-websocket-11.0.29-sources.jar">
             <sha256 value="945d7008c205c5d33cbc43b1c91eeb82565d2134d1c9598c9669db5b898d1cc7" origin="Verified against MavenCentral:sha256"/>
@@ -1317,6 +1536,17 @@
          </artifact>
          <artifact name="tomcat-embed-websocket-11.0.29.pom">
             <sha256 value="1ea5e9406f073147969411498befd894f751e56ffa282c859faeef987f8e612b" origin="Generated by Gradle" reason="A key couldn't be downloaded"/>
+         </artifact>
+      </component>
+      <component group="org.apache.tomcat.embed" name="tomcat-embed-websocket" version="11.0.30">
+         <artifact name="tomcat-embed-websocket-11.0.30.jar">
+            <sha256 value="0c3ec8f4da2fb0235c9d95b2043f08e6966233cb1bc93264fe58a685e37ef0e9" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="tomcat-embed-websocket-11.0.30.pom">
+            <sha256 value="1ccbbc73683a6b0d122bf717adb727be78a799c37f9ebb1b6f66370aca4005dd" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="tomcat-embed-websocket-11.0.30-sources.jar">
+            <sha256 value="c843d2979f3ddfcf86fe325de00cb57feed681bb32c04585ca834ba49f0513a3" origin="Verified against Maven Central"/>
          </artifact>
       </component>
       <component group="org.apiguardian" name="apiguardian-api" version="1.1.2">
@@ -1415,9 +1645,19 @@
             <sha256 value="b2f3532462ddeaf30189686e4ab622f229f41d0023eafee66ebd9c620f3591db" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.eclipse.jetty" name="jetty-bom" version="12.1.16">
+         <artifact name="jetty-bom-12.1.16.pom">
+            <sha256 value="d8918b17ce8ea6ff55131696d12affbaf32d2bf58f146c1fce43b9f0d500764a" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.eclipse.jetty.ee11" name="jetty-ee11-bom" version="12.1.15">
          <artifact name="jetty-ee11-bom-12.1.15.pom">
             <sha256 value="08316929e3b2b6c6d5ba32b7e18d93784eb5f597847b0a9b232e3880c8b82eb1" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.eclipse.jetty.ee11" name="jetty-ee11-bom" version="12.1.16">
+         <artifact name="jetty-ee11-bom-12.1.16.pom">
+            <sha256 value="f130beb0cff5af3b5e66c363210288ba811e7a50781dfeda5da47db86d5df045" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.glassfish.jersey" name="jersey-bom" version="4.0.3">
@@ -1589,6 +1829,12 @@
          <artifact name="jmolecules-bom-2025.0.2.pom">
             <pgp value="7BC4E55593A4E7E5F991BE0E9EB72C54FB72F2A7"/>
             <sha256 value="d7da56e612ad9180b0e7fbafef913e99969421833292475bcc24d9b7bf4ad872" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.jooq" name="jooq-bom" version="3.21.10">
+         <artifact name="jooq-bom-3.21.10.pom">
+            <pgp value="7C7271B83AAE727A2941690666F8E4860BF74983"/>
+            <sha256 value="2476bccc091aa3f4a0a3d2cb96f50c174d4b69950a17cd87ee2c9e0a263fd7a0" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.jooq" name="jooq-bom" version="3.21.9">
@@ -2153,6 +2399,17 @@
             <sha256 value="19db54019d84f0af973d3a90ff9634b5340bbf7a2e0a7c1c205a7d19deae6eda" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework" name="spring-aop" version="7.0.12">
+         <artifact name="spring-aop-7.0.12.jar">
+            <sha256 value="1a0278668b6668ca949c942e840b981eb0db6516e7d6f6497ba2fc518be71d92" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-aop-7.0.12.module">
+            <sha256 value="d916af85bd3e1b409f08bec4d936e4d59d73ba3ce91cb132f59a4fd713d40997" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-aop-7.0.12.pom">
+            <sha256 value="8cd45396b6f36e7776266427dc2ed9006a6e8c7784da5bdf30170aaf14de9d13" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework" name="spring-beans" version="7.0.11">
          <artifact name="spring-beans-7.0.11-sources.jar">
             <sha256 value="27799a0c92be6897c11b5a66d0e0484cddb2a6034078a619de6ad20b7e1d8b27" origin="Verified against MavenCentral:sha256"/>
@@ -2165,6 +2422,17 @@
          </artifact>
          <artifact name="spring-beans-7.0.11.pom">
             <sha256 value="6217d31ae27d15525b18c33aaa17e1e0723ca2c07cd6e66df41aa670d61f943e" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework" name="spring-beans" version="7.0.12">
+         <artifact name="spring-beans-7.0.12.jar">
+            <sha256 value="41941fd5b9c496ebfb7592bd6e03a127584efe705e5f596e43c1291c1240bbba" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-beans-7.0.12.module">
+            <sha256 value="c9ed47f3eb20fe6361f04d481edb1ecfbe22f6092e0821c5821fe0e4ddfe63b2" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-beans-7.0.12.pom">
+            <sha256 value="d0b2fd42f30d28a774f0ae2db9c6f09022e06f3754db97fbe644eb68274625d1" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework" name="spring-context" version="7.0.11">
@@ -2181,6 +2449,17 @@
             <sha256 value="f59272ff2b10dac4e024731b3f2c9d9afcaba3cb1f8955780ba0cd7d2ab69f12" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework" name="spring-context" version="7.0.12">
+         <artifact name="spring-context-7.0.12.jar">
+            <sha256 value="5697d1ce7fbe6b8477a634dc823152c585982e9e89ee5b42092781d4456437dd" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-context-7.0.12.module">
+            <sha256 value="2e209d7b59052d4807284ae07447134199ae622f53d9bcda26dbcedec4fe6e97" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-context-7.0.12.pom">
+            <sha256 value="26cc620b179b928b99d488518ca9df5309045bb6ecd5bb8da654f6bbd631e464" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework" name="spring-core" version="7.0.11">
          <artifact name="spring-core-7.0.11-sources.jar">
             <sha256 value="352c28bdd6c486277bf325599d5ff12a653390f386effb3c8f9cdafa547961e1" origin="Verified against MavenCentral:sha256"/>
@@ -2195,6 +2474,17 @@
             <sha256 value="2464c9b171b63bbd57565f414a349dbb81e4716d4e9ddd934cf19df9b00658c5" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework" name="spring-core" version="7.0.12">
+         <artifact name="spring-core-7.0.12.jar">
+            <sha256 value="b3e8b293e671feac44cafc19453efc3ddc67d2f69ac98a2a4345f2c573d8e2ec" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-core-7.0.12.module">
+            <sha256 value="4aa11a6228606dc5bf6e6a1a421fd1def835698bb8cb7e1f5086784bb4206cb2" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-core-7.0.12.pom">
+            <sha256 value="c2419474dd059f6d419b206da12bee4ba1094d3a88c2b00cfc145ab82e6f172a" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework" name="spring-expression" version="7.0.11">
          <artifact name="spring-expression-7.0.11-sources.jar">
             <sha256 value="599a607000ffa0e280af54c034309696e90c39f63383b7d2be93430af3095065" origin="Verified against MavenCentral:sha256"/>
@@ -2207,6 +2497,17 @@
          </artifact>
          <artifact name="spring-expression-7.0.11.pom">
             <sha256 value="266c1aea6675aaea6606417a62447687dcb1caff430286c4ab2fef5cfe2f5224" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework" name="spring-expression" version="7.0.12">
+         <artifact name="spring-expression-7.0.12.jar">
+            <sha256 value="a267c8e919147b561d3fcfa9a8ba8cf2a155ac8e0516b9580788c5a57263c5ac" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-expression-7.0.12.module">
+            <sha256 value="a427c2031ce46033d9bb2eeec1c39d55f5fb1c4f56b55c09efca1be4cdc98232" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-expression-7.0.12.pom">
+            <sha256 value="7511ed7992acc4ace0765f03f7f2c1513b35527889d9ac489f6e5c7610f1c658" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework" name="spring-framework-bom" version="5.3.39">
@@ -2225,6 +2526,11 @@
             <sha256 value="d608bad41ef063f28e5db36b3923b507dd5e7be5dfd7ad8beafb0f15f1479ae5" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework" name="spring-framework-bom" version="7.0.12">
+         <artifact name="spring-framework-bom-7.0.12.pom">
+            <sha256 value="1ac3980f7cc51c5a1aa1575f8d6777f5214a30241366832e76773ab04cfaf599" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework" name="spring-jdbc" version="7.0.11">
          <artifact name="spring-jdbc-7.0.11-sources.jar">
             <sha256 value="7073ea2000224e981af003ad55e1549b09d9d48705d4f6660c7201ca4da17dee" origin="Verified against MavenCentral:sha256"/>
@@ -2237,6 +2543,17 @@
          </artifact>
          <artifact name="spring-jdbc-7.0.11.pom">
             <sha256 value="c66e8640e24be844f07095177ab66f9cb7080d90a3a2629720ed882c52ef8373" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework" name="spring-jdbc" version="7.0.12">
+         <artifact name="spring-jdbc-7.0.12.jar">
+            <sha256 value="05c7ed86645214d64857729838e9c331b32cf49d71a702d0e31fbda5e04e376f" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-jdbc-7.0.12.module">
+            <sha256 value="afb53c3dd63e47cff8cc88214854c850f195b1d6db2523c107678ded11612739" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-jdbc-7.0.12.pom">
+            <sha256 value="142b5300e5c3a35315399eee18171a8d437061d4504f650f135f38b13e6bc443" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework" name="spring-messaging" version="7.0.11">
@@ -2253,6 +2570,17 @@
             <sha256 value="44cd49f703d81e7134ca3264db18bbfe263899e311db6e2f8c87988d7cff2741" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework" name="spring-messaging" version="7.0.12">
+         <artifact name="spring-messaging-7.0.12.jar">
+            <sha256 value="e382a714b5c191df94eb9b9ecaf38725ba520e8b60ff85c3b0f68a47eb83aba9" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-messaging-7.0.12.module">
+            <sha256 value="b4099112f5f032ce9541c8e39cfd8f9c777d4f97e2eef124efeff40806b533c2" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-messaging-7.0.12.pom">
+            <sha256 value="465944a442d327a826543cf4b717027492156b5379be8cf8e4bec505ee076378" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework" name="spring-test" version="7.0.11">
          <artifact name="spring-test-7.0.11-sources.jar">
             <sha256 value="bc908646636f25c90bc5e449596350d1a47c476e892b4126fc91dac86e7ed912" origin="Verified against MavenCentral:sha256"/>
@@ -2265,6 +2593,14 @@
          </artifact>
          <artifact name="spring-test-7.0.11.pom">
             <sha256 value="d58d3ec90a485dcbda8f9425a72883bcf23745b98e5bda7290ce589d0279a814" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework" name="spring-test" version="7.0.12">
+         <artifact name="spring-test-7.0.12.jar">
+            <sha256 value="76ce5c307d088537b7e7e3104a368a877d4d8f4840eb2fd3abcbf13f95a2fb3c" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-test-7.0.12.module">
+            <sha256 value="22b6ddd479fdb2d18793f2c8fad3a1c3d9b5c58f8518ecd0919bd8e523427dc7" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework" name="spring-tx" version="7.0.11">
@@ -2281,6 +2617,17 @@
             <sha256 value="b99a64c9cd2cb1e73b4842ae0b4184de3988a6c14f6d102f95ebb70673dfda0c" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework" name="spring-tx" version="7.0.12">
+         <artifact name="spring-tx-7.0.12.jar">
+            <sha256 value="306ed18e1bcad44343d45edc01191209f4efc30ec272ebd004f186a4ab6c1f90" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-tx-7.0.12.module">
+            <sha256 value="882a659e3c1f02f2912e285268015af40fdb7eb2efc8916c7f089fda748ba131" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-tx-7.0.12.pom">
+            <sha256 value="fc87151e4387abbfa17e62ec2e05496590b25b7131254c0f2f96b641a51d2f65" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework" name="spring-web" version="7.0.11">
          <artifact name="spring-web-7.0.11-sources.jar">
             <sha256 value="b064d204c46b08edff23a64b3ba110dd450063c5f06d5d16db837b18be16b28d" origin="Verified against MavenCentral:sha256"/>
@@ -2293,6 +2640,17 @@
          </artifact>
          <artifact name="spring-web-7.0.11.pom">
             <sha256 value="697bde8c66f9784239cba7a5222f6c59537a634d3a2e585879f1e04f97513712" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework" name="spring-web" version="7.0.12">
+         <artifact name="spring-web-7.0.12.jar">
+            <sha256 value="9515099502f25beae577ccb1dc59cb52e98ad728679d5a403c63b6f735a7085a" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-web-7.0.12.module">
+            <sha256 value="41ae6132afc14ae573e00347bc434b9ea1fc2c62e7a9532c7a18f122f4bd3cc9" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-web-7.0.12.pom">
+            <sha256 value="71e6cd727d9aecd14386cff70deda4f448c03d717e2e1be659d1cb6014d23b43" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework" name="spring-webmvc" version="7.0.11">
@@ -2309,6 +2667,17 @@
             <sha256 value="e80ba3591c59c4b131fb5f8b2dfb41dfea083c1256b41fb469dd3c5fdbac3545" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework" name="spring-webmvc" version="7.0.12">
+         <artifact name="spring-webmvc-7.0.12.jar">
+            <sha256 value="1dbd085b0107fcecfd03ca2328d42683ddc1111627748ea819594a8c9eeef369" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-webmvc-7.0.12.module">
+            <sha256 value="d851621ac3c675cb9dd49f5f8282da823033f117d506ed230a1fd07f487ab61c" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-webmvc-7.0.12.pom">
+            <sha256 value="f64b006d997c9614b9a8c45efe3a14b996956393d061e5f4b0a25c512d2d91cf" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.ai" name="mcp-spring-webmvc" version="2.0.3">
          <artifact name="mcp-spring-webmvc-2.0.3-sources.jar">
             <sha256 value="939ce2f2fdb4d0f8ec9309b389144771b0953d3803acfe0ebec09983a16833e5" origin="Verified against MavenCentral:sha256"/>
@@ -2318,6 +2687,14 @@
          </artifact>
          <artifact name="mcp-spring-webmvc-2.0.3.pom">
             <sha256 value="c57217210ff4283c7825fc830bab71afeed5adab7c5365b8661de8ef0053bea3" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.ai" name="mcp-spring-webmvc" version="2.0.4">
+         <artifact name="mcp-spring-webmvc-2.0.4.jar">
+            <sha256 value="764985715118629eb0b3b6259e36175fc6d04b2a93e32cea769edcc2093c4096" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="mcp-spring-webmvc-2.0.4.pom">
+            <sha256 value="754bd5cd8f7c1f5c9443bd55f3e6bf2532a465686e31f687e992de986d63c053" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.ai" name="spring-ai-autoconfigure-mcp-server-common" version="2.0.3">
@@ -2331,6 +2708,14 @@
             <sha256 value="0d9f84beca6d408b6a371a12bd10ad1e7f71cdf680377e727b09900cefa183a5" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.ai" name="spring-ai-autoconfigure-mcp-server-common" version="2.0.4">
+         <artifact name="spring-ai-autoconfigure-mcp-server-common-2.0.4.jar">
+            <sha256 value="292e930d093fce5db4c6d7c940ed6a746c95c3b92744261a71e6d0ab8f26edea" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-ai-autoconfigure-mcp-server-common-2.0.4.pom">
+            <sha256 value="e245e3c139180609ba7c8dcbc6c26b3c7890546e44010aa93fd5fce288baf36b" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.ai" name="spring-ai-autoconfigure-mcp-server-webmvc" version="2.0.3">
          <artifact name="spring-ai-autoconfigure-mcp-server-webmvc-2.0.3-sources.jar">
             <sha256 value="69263832ea1f46b27153a3d45fef1f910c8461f8c426d6af5146aaecda73df91" origin="Verified against MavenCentral:sha256"/>
@@ -2342,9 +2727,22 @@
             <sha256 value="3d440633933de331085c4706e0300762fd124fdd0b31cb779499ce34b629e2db" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.ai" name="spring-ai-autoconfigure-mcp-server-webmvc" version="2.0.4">
+         <artifact name="spring-ai-autoconfigure-mcp-server-webmvc-2.0.4.jar">
+            <sha256 value="75a4448d8f86818be5ce644dae971fdb6779965c7128b0ce6f314b16a6cceb6b" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-ai-autoconfigure-mcp-server-webmvc-2.0.4.pom">
+            <sha256 value="9669ad86fa6c5a143ecf2b4866eb3cbf9e0de4892fb8ec0357241cab35c23a18" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.ai" name="spring-ai-bom" version="2.0.3">
          <artifact name="spring-ai-bom-2.0.3.pom">
             <sha256 value="7bca72031bb328922b27c5325b9711367bb09898f664a9d21031757c8e3c1e8e" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.ai" name="spring-ai-bom" version="2.0.4">
+         <artifact name="spring-ai-bom-2.0.4.pom">
+            <sha256 value="90bd14ad9e5e8d399870ffc7c775f4042dd471390d8e163f4e34bddd1821e7ff" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.ai" name="spring-ai-commons" version="2.0.3">
@@ -2358,6 +2756,14 @@
             <sha256 value="c2e6a67258e65a5dc8b8d8db5734c52401fe4809bd8cad016e258311e0d962de" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.ai" name="spring-ai-commons" version="2.0.4">
+         <artifact name="spring-ai-commons-2.0.4.jar">
+            <sha256 value="763a4fc92f6c67a3b9a9391bdb95b3d6d2cdf93172782733fa7509884b1e4b19" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-ai-commons-2.0.4.pom">
+            <sha256 value="15d5080b108c1031732b1b3301ee8c147906bc7cb9ad34aa1a4afbf91544e064" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.ai" name="spring-ai-mcp" version="2.0.3">
          <artifact name="spring-ai-mcp-2.0.3-sources.jar">
             <sha256 value="fb3ad9321ea4feb8789fb4ac9936f597669ce306205d9ca0cb768eb6199e5785" origin="Verified against MavenCentral:sha256"/>
@@ -2367,6 +2773,14 @@
          </artifact>
          <artifact name="spring-ai-mcp-2.0.3.pom">
             <sha256 value="e08859b4c71fe1178ead06839f2df4cb8a33ad5aed3fed698660adaf5d9052e5" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.ai" name="spring-ai-mcp" version="2.0.4">
+         <artifact name="spring-ai-mcp-2.0.4.jar">
+            <sha256 value="076856ae96915de9461e0e948c2f8deb030506835f7d136d9585961104cb416f" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-ai-mcp-2.0.4.pom">
+            <sha256 value="e531e43f4e41f92405b37f96530ce8387165cebe678498c2536b2d9a7a8b75c4" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.ai" name="spring-ai-mcp-annotations" version="2.0.3">
@@ -2380,6 +2794,14 @@
             <sha256 value="b5d947ec4f179ed00a6e06a8132aefd24e36a86e396acada26d280e5b1e98aa4" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.ai" name="spring-ai-mcp-annotations" version="2.0.4">
+         <artifact name="spring-ai-mcp-annotations-2.0.4.jar">
+            <sha256 value="fecc41de32a28ba3cf1ee237f1cbbd46959f522ec0280c4e71d6341ec2531c3f" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-ai-mcp-annotations-2.0.4.pom">
+            <sha256 value="4b6bc356ff2a416790b23daa463baeb0040ef52c10c5615a1f041d962e40bcbe" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.ai" name="spring-ai-model" version="2.0.3">
          <artifact name="spring-ai-model-2.0.3-sources.jar">
             <sha256 value="da449192fbdc9aec4de6d95bef14f6adf31efe2144f6eb1285f9cb2cafc487c8" origin="Verified against MavenCentral:sha256"/>
@@ -2391,12 +2813,28 @@
             <sha256 value="69b577500c098b9e82493879d2f51190cdfae7b3e7bdead45e457aadfecfda78" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.ai" name="spring-ai-model" version="2.0.4">
+         <artifact name="spring-ai-model-2.0.4.jar">
+            <sha256 value="4bd4283d36fdca65b106010106e514133f40959db7913b9c0a313324d2c9ad3d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-ai-model-2.0.4.pom">
+            <sha256 value="240b55ab725c48a1858898e2e521ed21e907b17b6add6bbcfd567ed542c0cd31" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.ai" name="spring-ai-starter-mcp-server-webmvc" version="2.0.3">
          <artifact name="spring-ai-starter-mcp-server-webmvc-2.0.3.jar">
             <sha256 value="c4c38939bfb9a0783175ad95bb2f0813aa46f554c29a7d44c74aa2cf6d9678dd" origin="Generated by Gradle"/>
          </artifact>
          <artifact name="spring-ai-starter-mcp-server-webmvc-2.0.3.pom">
             <sha256 value="14927addd766f3315b5d76991b33b30223ae3531368dedcc8f3ec4054ed7406d" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.ai" name="spring-ai-starter-mcp-server-webmvc" version="2.0.4">
+         <artifact name="spring-ai-starter-mcp-server-webmvc-2.0.4.jar">
+            <sha256 value="57fc21e6d0d74cbb13f2a3248c0ade1389f0c9bc0840fa2c5f5dd9677c437777" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-ai-starter-mcp-server-webmvc-2.0.4.pom">
+            <sha256 value="077dbc737fed58a3de26ee9231924b79aa03ba980a346ad126e97eda4714a4d1" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.ai" name="spring-ai-template-st" version="2.0.3">
@@ -2410,6 +2848,14 @@
             <sha256 value="43c58754552f2d4c1802873a0b3d83fa0691b10ee5e9f18f770d65385420e97d" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.ai" name="spring-ai-template-st" version="2.0.4">
+         <artifact name="spring-ai-template-st-2.0.4.jar">
+            <sha256 value="c7bd8c0465d346555ec6b3a5a17098a8d6508ade31a3585c097c41b241c46c57" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-ai-template-st-2.0.4.pom">
+            <sha256 value="75379733353ccf0c54bfb57c0dd4b8846c60728eef2a1c20371d92ad8f676f7c" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.amqp" name="spring-amqp-bom" version="4.1.3">
          <artifact name="spring-amqp-bom-4.1.3.module">
             <sha256 value="b27c075637d85b0d1b221ddd077c95d702a866d2e1e2d06761b092b6190c4c87" origin="Generated by Gradle"/>
@@ -2418,14 +2864,29 @@
             <sha256 value="a03e3883ca69208a018ddb1d61b7d040bfb7a15df6ae5f2c7a4ab411cf470cad" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.amqp" name="spring-amqp-bom" version="4.1.4">
+         <artifact name="spring-amqp-bom-4.1.4.pom">
+            <sha256 value="fc59ddeaa66d33c0a1d3052a6690ceb58053f8de678f230693e0fad6616028af" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.batch" name="spring-batch-bom" version="6.0.6">
          <artifact name="spring-batch-bom-6.0.6.pom">
             <sha256 value="6af7a850e283fec951ebba9db4b5275cf1c3b3841e36b54831e90ae29ab16880" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.batch" name="spring-batch-bom" version="6.0.7">
+         <artifact name="spring-batch-bom-6.0.7.pom">
+            <sha256 value="c32eddf25ec4b6520fd2d33c80f8e9e8511fe6299fa204a247d359c0c839340a" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="org.springframework.boot.gradle.plugin" version="4.1.3">
          <artifact name="org.springframework.boot.gradle.plugin-4.1.3.pom">
             <sha256 value="9eaa927f1bde60b53324b34269f2cfd449e15cde245fb4552681079d551fd15c" origin="Generated by Gradle" reason="Artifact is not signed"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="org.springframework.boot.gradle.plugin" version="4.1.4">
+         <artifact name="org.springframework.boot.gradle.plugin-4.1.4.pom">
+            <sha256 value="10e6f7ffc6435a25cf4a77c694e8ab8a5c808d8e79631dcd2577e9b22e097296" origin="Generated by Gradle" reason="Artifact is not signed"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot" version="4.1.3">
@@ -2442,6 +2903,17 @@
             <sha256 value="4ef9ebe88a0a80178253d4c83c6150bdb90b56a1f1576194151fc8a4dd6a0622" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot" version="4.1.4">
+         <artifact name="spring-boot-4.1.4.jar">
+            <sha256 value="28c9bafe94e6d85199456a823627694769f99e265d15062a70a31434571e60c7" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-4.1.4.module">
+            <sha256 value="69c3b63acffb58f5e31cae94ff7d94362dbc5dbdde796b3b78e1fdb5db2775d8" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-4.1.4.pom">
+            <sha256 value="ac2f44a4b16c023509cee0bde3da7b4dd9d1d54d940493c3ab7343c02a88c92f" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-actuator" version="4.1.3">
          <artifact name="spring-boot-actuator-4.1.3-sources.jar">
             <sha256 value="ff9983f297bcca0e6d0ca3c0b7cd7a29cb50d9b1e3661aa4ce5cc3f0b650319f" origin="Verified against MavenCentral:sha256"/>
@@ -2454,6 +2926,17 @@
          </artifact>
          <artifact name="spring-boot-actuator-4.1.3.pom">
             <sha256 value="8ee70d307b8836b56772ae625984c334f2bd751a2efca76f8eb390139da04f3e" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-actuator" version="4.1.4">
+         <artifact name="spring-boot-actuator-4.1.4.jar">
+            <sha256 value="3762cbf4b8fd134c46aa4b2562ef299cd77230339845f3d56d545b05a8a1b444" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-actuator-4.1.4.module">
+            <sha256 value="becb47f6b5277aed8095452a953d04adaefd8bcd2593115bae4a51de928ac6a7" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-actuator-4.1.4.pom">
+            <sha256 value="2edca1f3e1ba0fc9ab34885d58b7043c9860fd6c5c448a4fe978d9d21e88a027" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-actuator-autoconfigure" version="4.1.3">
@@ -2470,6 +2953,17 @@
             <sha256 value="d0b7081a86f1b5c55fcdffdedb40c5f1d6c3033641134952c0ddcf37581ac64e" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-actuator-autoconfigure" version="4.1.4">
+         <artifact name="spring-boot-actuator-autoconfigure-4.1.4.jar">
+            <sha256 value="b913a3d16bb4ca9f16af7988a258136f803fec709a253fe149d578716b2b7748" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-actuator-autoconfigure-4.1.4.module">
+            <sha256 value="16b0f21fbbdae69462dd90275b6e58932bbf5805d60b22e66fe5a91eb6b48212" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-actuator-autoconfigure-4.1.4.pom">
+            <sha256 value="4ef62ad407a90aba9f7ad01123b4e707bde8f9b9026155784ddda168868ef77d" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-autoconfigure" version="4.1.3">
          <artifact name="spring-boot-autoconfigure-4.1.3-sources.jar">
             <sha256 value="e0ea29b47e38cf7c09602cb30adf2f2e701f4c661b496959decbe4a3bbdb8d06" origin="Verified against MavenCentral:sha256"/>
@@ -2482,6 +2976,17 @@
          </artifact>
          <artifact name="spring-boot-autoconfigure-4.1.3.pom">
             <sha256 value="2f69f2944b78294af8efdf3fd65246147394c568f945b288e6436978434ec3c3" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-autoconfigure" version="4.1.4">
+         <artifact name="spring-boot-autoconfigure-4.1.4.jar">
+            <sha256 value="5751040ef2575439da0e05cacc936535a89c507ce44c1b2b5fff06694db1dca8" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-autoconfigure-4.1.4.module">
+            <sha256 value="9bcfa44a74fd2431ddd5f8dd7bcf8dfc492df828a34c75c2c484fe0a38127923" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-autoconfigure-4.1.4.pom">
+            <sha256 value="b5b4ed8f36b21a6dd3d44b5d62327f733fd17be8f38e3c058f4a4014bd72373c" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-buildpack-platform" version="4.1.3">
@@ -2498,6 +3003,14 @@
             <sha256 value="ca2572f85a72ca4af968094db9c3b5e37e0c530ee816d5d4b8d6c70d1a44de78" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-buildpack-platform" version="4.1.4">
+         <artifact name="spring-boot-buildpack-platform-4.1.4.jar">
+            <sha256 value="a10d755765eb423db9da33b9fdb5089016f86122e1ab21985c28c3c82110e851" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-buildpack-platform-4.1.4.module">
+            <sha256 value="30f27c1f3c319ae31cdb2abd235df9aee5db3f226a6038cc2eb7ce0b7e031864" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-data-commons" version="4.1.3">
          <artifact name="spring-boot-data-commons-4.1.3-sources.jar">
             <sha256 value="69a43e665147083a1bb21802ea52aaed0275bcbe2143be76fea5e9e1c5c5c211" origin="Verified against MavenCentral:sha256"/>
@@ -2510,6 +3023,17 @@
          </artifact>
          <artifact name="spring-boot-data-commons-4.1.3.pom">
             <sha256 value="0264fa7d10d46a2091e9383c592ef00884dd95629e65054cc43fd7ca511a5014" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-data-commons" version="4.1.4">
+         <artifact name="spring-boot-data-commons-4.1.4.jar">
+            <sha256 value="c88c8ade55928052e873880e4bb84b284e1c5f8088f2061b4df578277c16ed1e" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-data-commons-4.1.4.module">
+            <sha256 value="e7e369397a1effbef0b0e3f7f725e6a0656e283c861c2d620f43c7363127d7d3" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-data-commons-4.1.4.pom">
+            <sha256 value="dc925a357287e1a3e51ce4ee33c330433c9aec9e76c22a170688fbe5966a18b1" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-data-jdbc" version="4.1.3">
@@ -2526,6 +3050,17 @@
             <sha256 value="343790bca9d2b11f1fec2f74e0393352a68ddf0946b5b1fb20be49ce2010253f" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-data-jdbc" version="4.1.4">
+         <artifact name="spring-boot-data-jdbc-4.1.4.jar">
+            <sha256 value="d2d17f250109a7134d6e74f7c0ba2c6aa6ead5b8fdcfac074af4290274c95b9c" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-data-jdbc-4.1.4.module">
+            <sha256 value="281a22fc6f2706118165cfa7580323a39656dc18709dc3d8f6c3b6978aa4b657" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-data-jdbc-4.1.4.pom">
+            <sha256 value="6f9deffe8fde22d0b030a2e4b053e15a1fd6f15a4ced8b664a4cc4c8a309e02a" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-data-jdbc-test" version="4.1.3">
          <artifact name="spring-boot-data-jdbc-test-4.1.3-sources.jar">
             <sha256 value="c78b10cd6912ade4a4fd582e3a5de1a78e4a0f787253eef1526a771f8745118c" origin="Verified against MavenCentral:sha256"/>
@@ -2540,9 +3075,22 @@
             <sha256 value="039eb5ee43e8c9a9321f83803c47c5193942cb0424a13c0298d03881be934c55" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-data-jdbc-test" version="4.1.4">
+         <artifact name="spring-boot-data-jdbc-test-4.1.4.jar">
+            <sha256 value="cf8d5ba49c4c66635305d05e36661c6a8e1ed188cdb11920cf6321a5a62a7e90" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-data-jdbc-test-4.1.4.module">
+            <sha256 value="251abbf95769d826d248a6c16b4826734d6fbbf2eece3c31b3966650b8e6863a" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-dependencies" version="4.1.3">
          <artifact name="spring-boot-dependencies-4.1.3.pom">
             <sha256 value="c2c8bccdf047702931d9efd52f3f3983ff356afa8a37a30b72858cd6731bbfa0" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-dependencies" version="4.1.4">
+         <artifact name="spring-boot-dependencies-4.1.4.pom">
+            <sha256 value="a6f8b3c48f6d138fe937dd80dc26c7a3ba4a407619553aef77d1fafa67f7eb8c" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-gradle-plugin" version="4.1.3">
@@ -2559,6 +3107,14 @@
             <sha256 value="359a69ade82af996422cb67882240f328adf4aefd804e43800652da4df214064" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-gradle-plugin" version="4.1.4">
+         <artifact name="spring-boot-gradle-plugin-4.1.4.jar">
+            <sha256 value="631e6f683bed6664e17ed56699322690098b7e4b6456657cb1649422a27a7d5b" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-gradle-plugin-4.1.4.module">
+            <sha256 value="f6eef094ac17a472b6ec6af2d13d1a4ceaafacc7a3907094504333b0efb548d1" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-health" version="4.1.3">
          <artifact name="spring-boot-health-4.1.3-sources.jar">
             <sha256 value="c0dd16ae7b5ab3a07948e9c4fe7161ac1e58de3cd4a50f12549f8d074cb393ab" origin="Verified against MavenCentral:sha256"/>
@@ -2571,6 +3127,17 @@
          </artifact>
          <artifact name="spring-boot-health-4.1.3.pom">
             <sha256 value="2c5901edaf549778704b2b4f147dcc7b1238a523e0c42fe1829a9f60215f94df" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-health" version="4.1.4">
+         <artifact name="spring-boot-health-4.1.4.jar">
+            <sha256 value="d218ad8302661dbbf501a8faf7d787a74d4cbeb19f1de5c9bd3196427944281a" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-health-4.1.4.module">
+            <sha256 value="603fd7770ba3af40101c9fbdef28bfd7d1b47dbaa29b80e608fc16d980c7ec62" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-health-4.1.4.pom">
+            <sha256 value="4c2c62e05179614f5c584a6a490f2472ac2444d51f0ddc2159789b8b7f150f4a" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-http-converter" version="4.1.3">
@@ -2587,6 +3154,17 @@
             <sha256 value="bf3349924120481c202caa37cf03000e8b6f53f2ec2980f759e9037fca7dba32" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-http-converter" version="4.1.4">
+         <artifact name="spring-boot-http-converter-4.1.4.jar">
+            <sha256 value="d7c5de6c6fa85dadf8c9fb9e367cab887187f9c2ad9e54800fc42faf91906f06" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-http-converter-4.1.4.module">
+            <sha256 value="4a4419a6ad14e85ca364c581b55a476514f44a2d49c2ea6a04a53ac015964266" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-http-converter-4.1.4.pom">
+            <sha256 value="fe88d0258ab66f2bcd89d5d3b1fa24c69bf0bba7000a908b70aec14b580f02fe" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-jackson" version="4.1.3">
          <artifact name="spring-boot-jackson-4.1.3-sources.jar">
             <sha256 value="49de21d3595f3b3222a262dcdaf5731b6437aafcf382b076539926dfc18c2412" origin="Verified against MavenCentral:sha256"/>
@@ -2599,6 +3177,17 @@
          </artifact>
          <artifact name="spring-boot-jackson-4.1.3.pom">
             <sha256 value="2059656238fd753b27b85555d552f0d621edf4c21e646f4c3507fcbac7be4f1c" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-jackson" version="4.1.4">
+         <artifact name="spring-boot-jackson-4.1.4.jar">
+            <sha256 value="e13b04bcf0b292d9a873a1f9593edb88157ebadacc95c094daefada50a5032a1" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-jackson-4.1.4.module">
+            <sha256 value="207ecb56c1fe47bd41ef67fd705a448395454aa014a346e914163f6f62dff099" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-jackson-4.1.4.pom">
+            <sha256 value="34ae92d7eaabaf1b0163e488e1ad427b9efe30e3c4a322ab1ecc04d0f95fedb7" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-jdbc" version="4.1.3">
@@ -2615,6 +3204,17 @@
             <sha256 value="5ce514371a0617e64af2c137373b779ea0fb9d1ec739004ca8de933cba72fd7f" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-jdbc" version="4.1.4">
+         <artifact name="spring-boot-jdbc-4.1.4.jar">
+            <sha256 value="ecf327d7fa3621c98847764f70a3b735295d0c1a9f46dc8118784300eaa9ce5a" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-jdbc-4.1.4.module">
+            <sha256 value="eba576a46881c8ef0917581efdd3ca75848402d2d3643406cff5f8c53cc8009d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-jdbc-4.1.4.pom">
+            <sha256 value="de5a14388579a55b6284f10f6bfac1a0017353957145f968e3c541c28b048fd0" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-jdbc-test" version="4.1.3">
          <artifact name="spring-boot-jdbc-test-4.1.3-sources.jar">
             <sha256 value="0c40cc3c6fc6e7889f24140fcc0137d96a9734d718907759acd0e42d3b9e3823" origin="Verified against MavenCentral:sha256"/>
@@ -2627,6 +3227,14 @@
          </artifact>
          <artifact name="spring-boot-jdbc-test-4.1.3.pom">
             <sha256 value="def37123662774a23e500e6ed7e75116649aeb4fffd794518d6dbbd9ec076d63" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-jdbc-test" version="4.1.4">
+         <artifact name="spring-boot-jdbc-test-4.1.4.jar">
+            <sha256 value="519a3ec6f61363d7b8923d81c0014542ae43dd00acbb1e385931a05e3efe1ee6" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-jdbc-test-4.1.4.module">
+            <sha256 value="b70f83d5b9dce9d7027c98ad74546bfce59245796fde55f8614bc18ee6395bfa" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-loader-tools" version="4.1.3">
@@ -2643,6 +3251,14 @@
             <sha256 value="39137260170f66aca4eb084fa2675c0150599866b3effc459ab3d37a7976a981" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-loader-tools" version="4.1.4">
+         <artifact name="spring-boot-loader-tools-4.1.4.jar">
+            <sha256 value="03a88ee445489edcede4032f6743c77714822c9eef6321711cad704e13ef45e0" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-loader-tools-4.1.4.module">
+            <sha256 value="386574c7978329f64cd0b56bc5b87788e275b78148cb996c766239b189d3e929" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-micrometer-metrics" version="4.1.3">
          <artifact name="spring-boot-micrometer-metrics-4.1.3-sources.jar">
             <sha256 value="ada1d8e90f199d2500a99162d47c4de9b3db150f2d8a36f8c5e1ffd4dc8bee7c" origin="Verified against MavenCentral:sha256"/>
@@ -2655,6 +3271,17 @@
          </artifact>
          <artifact name="spring-boot-micrometer-metrics-4.1.3.pom">
             <sha256 value="aa2d389d2310a63df62160b3b1835a145f7f8952a0f379170d4be936a5376ce6" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-micrometer-metrics" version="4.1.4">
+         <artifact name="spring-boot-micrometer-metrics-4.1.4.jar">
+            <sha256 value="55e6cfe7740cd0698a4c2fa61217b765f5bc62b3650bc3a49a5d55cc64518457" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-micrometer-metrics-4.1.4.module">
+            <sha256 value="945474a6ef9a5c576dc01e0d855523c66dc469d70b754723b5168bff6953733d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-micrometer-metrics-4.1.4.pom">
+            <sha256 value="253f5d9ffea86f5a1b4bcd214113386a16ba0a5a1b30f6c63217bd7e45f25478" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-micrometer-observation" version="4.1.3">
@@ -2671,6 +3298,17 @@
             <sha256 value="87bb2410862c79dd74d4a30da47fedd616c56010910ee85e0e6af3ef8e3fa4f4" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-micrometer-observation" version="4.1.4">
+         <artifact name="spring-boot-micrometer-observation-4.1.4.jar">
+            <sha256 value="40f051ba0e6a1a19026ecae25f4440a834ec32b598ef34ee091627b5deb3ba53" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-micrometer-observation-4.1.4.module">
+            <sha256 value="d457b431405d2185fa4ffe888aefa5d4bb5c940cd8ebf53835e64959787c419d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-micrometer-observation-4.1.4.pom">
+            <sha256 value="a8464b0185b9c702771e9e1c4b6da1bb2f9b53b3b020d93ad94ffa99ab227480" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-persistence" version="4.1.3">
          <artifact name="spring-boot-persistence-4.1.3-sources.jar">
             <sha256 value="e399443c7735ac09321e4cffcb0a9d77603fadd50fed320c827425aca4d93b7d" origin="Verified against MavenCentral:sha256"/>
@@ -2683,6 +3321,17 @@
          </artifact>
          <artifact name="spring-boot-persistence-4.1.3.pom">
             <sha256 value="64d4a7d408d31864a756815916458e9160f9f2dc369544db61152cf2cddec4e1" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-persistence" version="4.1.4">
+         <artifact name="spring-boot-persistence-4.1.4.jar">
+            <sha256 value="4e7841425e4b4374565392229dfc306a87dc7bc4c67dc3e2ebbdff65ca83096d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-persistence-4.1.4.module">
+            <sha256 value="b11d6612e6cac76e42063c3d1052cc5a4921bae7d1bbd119d43ca45319a27540" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-persistence-4.1.4.pom">
+            <sha256 value="ce3f801fc20f31888aa5428e2d8c633d421809a645eea2bbd3e85c066e21a993" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-security" version="4.1.3">
@@ -2699,6 +3348,17 @@
             <sha256 value="6e12f36b178428db7667cfa0e81a85306d647886b43d9440e0c16bd73d18da19" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-security" version="4.1.4">
+         <artifact name="spring-boot-security-4.1.4.jar">
+            <sha256 value="c7b72ee83b0cc0cd474a5453eaaae107d4115d7261af0a575f07d81f0a125aee" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-security-4.1.4.module">
+            <sha256 value="1ac9360e2a01cd59d28328810bee698d6cf50babb841a01a71bc99782297ae4d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-security-4.1.4.pom">
+            <sha256 value="42221db344f6148bf437eebbeea516d91d2ab79fc7852aea8078624afa6fb999" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-security-oauth2-client" version="4.1.3">
          <artifact name="spring-boot-security-oauth2-client-4.1.3-sources.jar">
             <sha256 value="2fd4286de2639cb630d86dade1afd9ecde11faa9a2607b1fad21139f572c2420" origin="Verified against MavenCentral:sha256"/>
@@ -2711,6 +3371,17 @@
          </artifact>
          <artifact name="spring-boot-security-oauth2-client-4.1.3.pom">
             <sha256 value="ead4c56a6b50d75d418817a9e34b45611bda07171e6aa4f7105393b1225d96bd" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-security-oauth2-client" version="4.1.4">
+         <artifact name="spring-boot-security-oauth2-client-4.1.4.jar">
+            <sha256 value="6716fc3399571664f782353628376f3d7eadaf5d5dd50d6d05e3233c05269599" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-security-oauth2-client-4.1.4.module">
+            <sha256 value="877c0c6e6508731821bd8dfd7182a17707fae4eb892b5c8da90ccca70dc78624" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-security-oauth2-client-4.1.4.pom">
+            <sha256 value="4a261273eb03e89c1f7c91dd361f2fa34765a992d042510afa33ebc66a11034a" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-servlet" version="4.1.3">
@@ -2727,6 +3398,17 @@
             <sha256 value="bb78f31a3cc1c4e3520d864a0ca8e23382cf7d59399a03af3fe6d0d42cb7a4a0" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-servlet" version="4.1.4">
+         <artifact name="spring-boot-servlet-4.1.4.jar">
+            <sha256 value="f8ca894a513ace8f530aeee479529e09e24d90b1d37cf1daf3d9f47a19588a58" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-servlet-4.1.4.module">
+            <sha256 value="17f5f8f5c01aaae7044e07463bfd0f112b1d3125e384834aae3ca1649dc60dfa" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-servlet-4.1.4.pom">
+            <sha256 value="835ecdd138e8eb80af0d7de475129b23a9b64d3278cde1403a0039bb51ac0e37" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-sql" version="4.1.3">
          <artifact name="spring-boot-sql-4.1.3-sources.jar">
             <sha256 value="7abcad9c6be6036812f74f57634774f99ba87b9c3c5406c177299f80c2ffa498" origin="Verified against MavenCentral:sha256"/>
@@ -2739,6 +3421,17 @@
          </artifact>
          <artifact name="spring-boot-sql-4.1.3.pom">
             <sha256 value="1a57a9180aad10a5999ed9f36fa2db57851be4ea71df297be3e92df24e5dd0d5" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-sql" version="4.1.4">
+         <artifact name="spring-boot-sql-4.1.4.jar">
+            <sha256 value="f11a442f9a576f5b43b2bfd3ad8a0721d3ca5943890d6c61c141f100b6e40c99" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-sql-4.1.4.module">
+            <sha256 value="fbba3de527e220e346e88c873ac6605a547f7fb635bcd69b39f9abf8789f3dd9" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-sql-4.1.4.pom">
+            <sha256 value="4bc706cbef33feb58b0133dd472cd13b42bee6bfc68a8a7091127167a3d9b5ae" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-starter" version="4.1.3">
@@ -2755,6 +3448,17 @@
             <sha256 value="46a5cc61650e408e450ea31349df4b51c53d1fa0980467072858d633b6ff5c64" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-starter" version="4.1.4">
+         <artifact name="spring-boot-starter-4.1.4.jar">
+            <sha256 value="cc66c63e30934a47d32c5f0df437077f6139e8d17394f00c4822752ba927bf91" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-4.1.4.module">
+            <sha256 value="acd8e60a6f8a0a987621beff29242fe1c850af7c5e386d6b3b0bd07d687e034a" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-4.1.4.pom">
+            <sha256 value="c3d56549c7485de101d6a3680ee47f3f528062ef10d656cf49f972e816c069bf" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-starter-actuator" version="4.1.3">
          <artifact name="spring-boot-starter-actuator-4.1.3-sources.jar">
             <sha256 value="067b7b9a0f1fcb3ed9f30c8ec8b1526978f82a76073e55c044a0e860a7f25b3e" origin="Verified against MavenCentral:sha256"/>
@@ -2767,6 +3471,17 @@
          </artifact>
          <artifact name="spring-boot-starter-actuator-4.1.3.pom">
             <sha256 value="f120f3104759ac2a7f7f12d8846fefa61b6117e4afd2c8e49efd6c0eb59727b2" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-actuator" version="4.1.4">
+         <artifact name="spring-boot-starter-actuator-4.1.4.jar">
+            <sha256 value="fcf78cc282eb099feb320aac3224293bed422c7ac8a54cbfedbfb19c57992d3b" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-actuator-4.1.4.module">
+            <sha256 value="bf19b1728be6abec1685d7c5e369c5dec365f1afcbdc60193bc0d048633e16ce" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-actuator-4.1.4.pom">
+            <sha256 value="7b8435a30e25652f751cf3418c1e2ae3760f02f107b69062a78214ff8f59aa56" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-starter-data-jdbc" version="4.1.3">
@@ -2783,6 +3498,17 @@
             <sha256 value="12ce87836892daffca7fed1ebed48548fb901c6f2ebabc0e489f4ca4acb2dc81" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-data-jdbc" version="4.1.4">
+         <artifact name="spring-boot-starter-data-jdbc-4.1.4.jar">
+            <sha256 value="928ef4dde03312d0b70413c55ead00504bc1666648114a33d96f0ce46f50866e" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-data-jdbc-4.1.4.module">
+            <sha256 value="68dd0b922152800c011cdaa93f96d448bf399cba682579eb67436215701bf301" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-data-jdbc-4.1.4.pom">
+            <sha256 value="28d7def9e4f9920751b42fe6e028d69f46de0ec9c514081ca3f720a22bad46d0" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-starter-jackson" version="4.1.3">
          <artifact name="spring-boot-starter-jackson-4.1.3-sources.jar">
             <sha256 value="d7d402ea0433c023123f914232a316ac2b8e7cdb83a2e9ba7ce7cc1cbf902eef" origin="Verified against MavenCentral:sha256"/>
@@ -2795,6 +3521,17 @@
          </artifact>
          <artifact name="spring-boot-starter-jackson-4.1.3.pom">
             <sha256 value="da2e554186d94c0d241ef603d054556355b47bbebb71a03d8fada78b5f3998bf" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-jackson" version="4.1.4">
+         <artifact name="spring-boot-starter-jackson-4.1.4.jar">
+            <sha256 value="dca49b515fdb59a25094a90e6ee5422394eb3df17017978a81127fd04690ac33" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-jackson-4.1.4.module">
+            <sha256 value="377f0413ff80c5275ba60aea7081032922aa6bc93255e80a9ce2625f586ccfbf" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-jackson-4.1.4.pom">
+            <sha256 value="c503825e6da9e5a7970a11e1bc9790949df50f37cfaa37386aeb9a6c1e9ae268" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-starter-jdbc" version="4.1.3">
@@ -2811,6 +3548,17 @@
             <sha256 value="a7bbb8ce55bbb085a138ee5f6dd84a661c84ac7bf6f718802f23811071ce70ed" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-jdbc" version="4.1.4">
+         <artifact name="spring-boot-starter-jdbc-4.1.4.jar">
+            <sha256 value="bc86b5c87059069afd703b683e6319b39ff0929fd7c3920b16e2a8e9bb7ae161" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-jdbc-4.1.4.module">
+            <sha256 value="c0db725443ac11b577eafcb1d81889f2ebd492a899110d768ed43f7d1740439c" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-jdbc-4.1.4.pom">
+            <sha256 value="2c15453a9a41c729502d3a37cd42e3fe1359967ea0539be0ad801775a26b00f7" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-starter-json" version="4.1.3">
          <artifact name="spring-boot-starter-json-4.1.3-sources.jar">
             <sha256 value="05024ce661c60d7cb1ba2399113c1e2b992cb0eadc7f269075a898918a35feb0" origin="Verified against MavenCentral:sha256"/>
@@ -2823,6 +3571,17 @@
          </artifact>
          <artifact name="spring-boot-starter-json-4.1.3.pom">
             <sha256 value="4478b9dda9d9cce4d9eda806d0bd597dcc83ba5ea10fbdefe7b8afe7aeb5ee41" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-json" version="4.1.4">
+         <artifact name="spring-boot-starter-json-4.1.4.jar">
+            <sha256 value="a77ad17886dd176b4d082e3b42a40aa1ac9cd2c6b14414f67a1e79fad35e85fc" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-json-4.1.4.module">
+            <sha256 value="1189fed6cb808ae0d4d50ec23dff1626defc909da14ac9f14f5d195114479586" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-json-4.1.4.pom">
+            <sha256 value="822c5b5fea02d9594950fb7a91c2c6cf0b7d1d3f9a5b9242a7145cc7cdb5bd90" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-starter-logging" version="4.1.3">
@@ -2839,6 +3598,17 @@
             <sha256 value="358993fd27f5f972517baabaa29d527c286b9dd71eba426d20536f9501957412" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-logging" version="4.1.4">
+         <artifact name="spring-boot-starter-logging-4.1.4.jar">
+            <sha256 value="9260117518fa1ad3d280d8db83d12ff992e12e87d75d1d02f6ed6f546528b4ad" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-logging-4.1.4.module">
+            <sha256 value="dad930c2648199858e70e3159bb705881e6ba2e8152d251b3d626ad418ee02f7" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-logging-4.1.4.pom">
+            <sha256 value="023a671073f84ce3cdf01f9f102b5b2bfaeeaf35dc31562139402aa52e414dc1" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-starter-micrometer-metrics" version="4.1.3">
          <artifact name="spring-boot-starter-micrometer-metrics-4.1.3-sources.jar">
             <sha256 value="a6b88395b32e02642005df8ec8339f6ba8a0eaa47ca59d24be9483f190fda387" origin="Verified against MavenCentral:sha256"/>
@@ -2851,6 +3621,17 @@
          </artifact>
          <artifact name="spring-boot-starter-micrometer-metrics-4.1.3.pom">
             <sha256 value="22a59ad14cc9fda20e9500277ba71e21bb7e72ef6395577803055d7284bbf2e5" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-micrometer-metrics" version="4.1.4">
+         <artifact name="spring-boot-starter-micrometer-metrics-4.1.4.jar">
+            <sha256 value="6db67b3fb4a663d9c8fd0f8bb7b4c6ed5230caca2249f0295c26181b52d6b451" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-micrometer-metrics-4.1.4.module">
+            <sha256 value="2c9505062f3c8939edb5665c99b7cb188365cbbc204f7cd90e738b691cc86b6f" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-micrometer-metrics-4.1.4.pom">
+            <sha256 value="580620262def10656b4cc26264e3c800af607878d8a5dfe0cb5c336e4a4178ea" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-starter-oauth2-client" version="4.1.3">
@@ -2867,6 +3648,17 @@
             <sha256 value="6d20767f355775a6d0ef97cc3b7bab4aa00e2a48a4045dc0e81c18eb7785d767" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-oauth2-client" version="4.1.4">
+         <artifact name="spring-boot-starter-oauth2-client-4.1.4.jar">
+            <sha256 value="ecf3b168f84d9d79532b8586af385b305962dcc944f112a4fc9af0b9070b6b5e" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-oauth2-client-4.1.4.module">
+            <sha256 value="6cc08098733bdbc5c98404b1802625b20def2b5d35f4f138a86ccdbf6e858dc1" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-oauth2-client-4.1.4.pom">
+            <sha256 value="c53bbbc43208fd58528204ef52462dd404649be3cc615f405d2ff74ce3b6347e" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-starter-security" version="4.1.3">
          <artifact name="spring-boot-starter-security-4.1.3-sources.jar">
             <sha256 value="5e3803cce8c71459155132e07a3f7157dc24743d118efead8c02fa553dcd5319" origin="Verified against MavenCentral:sha256"/>
@@ -2879,6 +3671,17 @@
          </artifact>
          <artifact name="spring-boot-starter-security-4.1.3.pom">
             <sha256 value="cc75908bf7bf07618d577e1b180c3e923ce996e151dc003bcedad1da6b426939" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-security" version="4.1.4">
+         <artifact name="spring-boot-starter-security-4.1.4.jar">
+            <sha256 value="c277c543f8da5bd8f9da8362bbc21fb9622e4da57c58a39adeb3eddfbde995ae" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-security-4.1.4.module">
+            <sha256 value="f3c9fe3ac3dd0f7445ecc03e403d0b12d6744a3c48b74c55c3f797b33456ffe0" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-security-4.1.4.pom">
+            <sha256 value="5219d60d4ff56ece95c91f11d3420657614d07bf8ee7e0c6030c922f0a526598" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-starter-test" version="4.1.3">
@@ -2895,6 +3698,14 @@
             <sha256 value="02eaa7d1e46b8c1a317c699821d1c07f6d11c6a386f67e7c6ee0ac0de27ccfbb" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-test" version="4.1.4">
+         <artifact name="spring-boot-starter-test-4.1.4.jar">
+            <sha256 value="3b2cd8ee70256bcf1d8ba709be71fee2b3d7668783c263a797477fef5dff65c3" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-test-4.1.4.module">
+            <sha256 value="6d4b8238d82e6b714845d22c1161dfbb4d43df14af18172795cd99647b87a546" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-starter-tomcat" version="4.1.3">
          <artifact name="spring-boot-starter-tomcat-4.1.3-sources.jar">
             <sha256 value="8254541e29dbccbcc7751ab0f3b467d35280e3acb43ff135e1321f300d443b84" origin="Verified against MavenCentral:sha256"/>
@@ -2907,6 +3718,17 @@
          </artifact>
          <artifact name="spring-boot-starter-tomcat-4.1.3.pom">
             <sha256 value="959bd2f4df608a625ebc49ab256482f9ff8ca99862eef79b10d579d9c26fe949" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-tomcat" version="4.1.4">
+         <artifact name="spring-boot-starter-tomcat-4.1.4.jar">
+            <sha256 value="143742f878752d895fa390402295df43632ad243a1b4bcf836059a26034477d7" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-tomcat-4.1.4.module">
+            <sha256 value="55c3be0d6a30480c3a769244426baaec9df50831205388495873b9f52e206363" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-tomcat-4.1.4.pom">
+            <sha256 value="d16841d16735c7a3b6e6bbbed0b3d36839cd949ece61bd360752beafdd47a29a" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-starter-tomcat-runtime" version="4.1.3">
@@ -2923,6 +3745,17 @@
             <sha256 value="81ddb4062baac782452f7b5df45c605f1ebf324393a91c06349979000ee730b6" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-tomcat-runtime" version="4.1.4">
+         <artifact name="spring-boot-starter-tomcat-runtime-4.1.4.jar">
+            <sha256 value="2a50928d9bc5f58e9030c64d437d8172dfc9b60094ab5b970e125b84224a45dc" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-tomcat-runtime-4.1.4.module">
+            <sha256 value="4bca3c4ea0969629e7c04deb41216036145fe539127dd7cf8c89cdf3900e033c" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-tomcat-runtime-4.1.4.pom">
+            <sha256 value="5949a12bc14b7dd3d9183da7d7ea55f2570892149322b5b02b19ca8058abcf1a" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-starter-validation" version="4.1.3">
          <artifact name="spring-boot-starter-validation-4.1.3-sources.jar">
             <sha256 value="eed1a21edafac5789e3c3142690bac8e16b2257ce49984d278f2100ff84b7305" origin="Verified against MavenCentral:sha256"/>
@@ -2935,6 +3768,17 @@
          </artifact>
          <artifact name="spring-boot-starter-validation-4.1.3.pom">
             <sha256 value="542c3ee64eb525363b4d89fe864ba1c5d91e5b46f2b5979fd90ddc37f8a6d131" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-validation" version="4.1.4">
+         <artifact name="spring-boot-starter-validation-4.1.4.jar">
+            <sha256 value="3526ac8a3f8aec7ea00db21a7c9054f571a3ddc4c700404fd7f2c1fb1a88d081" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-validation-4.1.4.module">
+            <sha256 value="252372f7ad67bfbb0ee8fae6dba124ea2b8537654413394b2ac9178b6bca6e5a" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-validation-4.1.4.pom">
+            <sha256 value="881b2c3619ad19c61f03746004049e247275ad11b7109d9a861990ca235c78fe" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-starter-web" version="4.1.3">
@@ -2951,6 +3795,17 @@
             <sha256 value="c034c836662a739ec877c2b5066533f016882b9f331e7055e9019520c0ffa2b5" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-web" version="4.1.4">
+         <artifact name="spring-boot-starter-web-4.1.4.jar">
+            <sha256 value="670f3474aab31414955c813a9e31105cadef42bcdaea6788575d77f8b28673a5" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-web-4.1.4.module">
+            <sha256 value="db6aa89d48c4234ac911898da5b695313d105c494e40d709748e41d22f8acbfa" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-web-4.1.4.pom">
+            <sha256 value="1c77e4c162117f7ceefb6812ca4eb67f8ff54c9c845cff92437d3225a2bb319a" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-starter-webmvc" version="4.1.3">
          <artifact name="spring-boot-starter-webmvc-4.1.3-sources.jar">
             <sha256 value="4aebde07f1ce6b0fb542da202b7f1b9bcbbd8e0f6bdef8b0f1e8e217fb07629a" origin="Verified against MavenCentral:sha256"/>
@@ -2963,6 +3818,17 @@
          </artifact>
          <artifact name="spring-boot-starter-webmvc-4.1.3.pom">
             <sha256 value="73b93c151bdf3727fc2d17774fd4c2b71463c028ed773515d57118c1da05106b" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-starter-webmvc" version="4.1.4">
+         <artifact name="spring-boot-starter-webmvc-4.1.4.jar">
+            <sha256 value="376364e1bc37514c16f9c3b81184d56c2f32ded77e779056d899df241556d3ff" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-webmvc-4.1.4.module">
+            <sha256 value="3f1cb1b60a906eae04b6e909dae3ee320f87b3990f3d202fe0bd660203c41639" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-starter-webmvc-4.1.4.pom">
+            <sha256 value="d592cd43d7106434deeb8d43fce47c1465d9b3a847c36f59e3d02b1cdc255898" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-test" version="4.1.3">
@@ -2979,6 +3845,14 @@
             <sha256 value="5cfce25523a9d0debad571b5701253ba788bc871c489c9f02d2b78598840f544" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-test" version="4.1.4">
+         <artifact name="spring-boot-test-4.1.4.jar">
+            <sha256 value="39bf7d1fde72a38e7b5ca519e824f7c19334a40114cb1c6d1c65800745c6ac9d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-test-4.1.4.module">
+            <sha256 value="1c7edb8e1a5c934a22530fff1eead818630f3237e258c9c08d6b740fccafc2c0" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-test-autoconfigure" version="4.1.3">
          <artifact name="spring-boot-test-autoconfigure-4.1.3-sources.jar">
             <sha256 value="844657515e7b6415a47bea78a1bfc1c2657285147778b7c104f53de45a3e0ee7" origin="Verified against MavenCentral:sha256"/>
@@ -2991,6 +3865,14 @@
          </artifact>
          <artifact name="spring-boot-test-autoconfigure-4.1.3.pom">
             <sha256 value="2b29ff1d26fc5eb0d31db5e7244ab965f5a22b23ee62ed6801818fe30a42d902" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-test-autoconfigure" version="4.1.4">
+         <artifact name="spring-boot-test-autoconfigure-4.1.4.jar">
+            <sha256 value="256bf892be291c0b20be3d5483a45598f19e7c3decaa9648dd39adcce7d44cca" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-test-autoconfigure-4.1.4.module">
+            <sha256 value="d7b95bccfac5f6e1548d322cf380c551c3e72aa43de731ab66653f9dff236c44" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-tomcat" version="4.1.3">
@@ -3007,6 +3889,17 @@
             <sha256 value="607420e68a04a1421c3bfcdbd225c4433058760e06e7a5460a7abb191a0d04be" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-tomcat" version="4.1.4">
+         <artifact name="spring-boot-tomcat-4.1.4.jar">
+            <sha256 value="b6622d1e408e4147607a35d2a394993cc37446f87e6299ec75a5bd2fa8d7a594" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-tomcat-4.1.4.module">
+            <sha256 value="7ca21592e3dae8644dc07b9b8735f526b55d62eec536eb7bfeb3c140c82a4283" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-tomcat-4.1.4.pom">
+            <sha256 value="e7fa9db7a7b94c05c61fafdf7f17870cf6ef9cb705ca71a216cfca6785400d00" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-transaction" version="4.1.3">
          <artifact name="spring-boot-transaction-4.1.3-sources.jar">
             <sha256 value="8b115d169c54510dec737d77f77f0fd9d7650e52df2fe71af56203c6960f66d7" origin="Verified against MavenCentral:sha256"/>
@@ -3019,6 +3912,17 @@
          </artifact>
          <artifact name="spring-boot-transaction-4.1.3.pom">
             <sha256 value="13cf5080589193535f4ff9ff677e5840153ef48e8f3b4d4cef8ba86681ce2bce" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-transaction" version="4.1.4">
+         <artifact name="spring-boot-transaction-4.1.4.jar">
+            <sha256 value="d77479bd52c5f25e833b55216572c16c236a89e7f3e5053ab55a648bd370d2b0" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-transaction-4.1.4.module">
+            <sha256 value="60f29408fa4088351bbb9077557376d40ceeb772fd7982352d9af14f90d874c7" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-transaction-4.1.4.pom">
+            <sha256 value="f4da3bb6564e0fc7c8af932c0373e556808d969fef3cd846e60e12f3b0bf9b94" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-validation" version="4.1.3">
@@ -3035,6 +3939,17 @@
             <sha256 value="cf4f1f406e4ef2a8930e20d518f367c1ae1c3a77186988b735ad85229db8be73" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-validation" version="4.1.4">
+         <artifact name="spring-boot-validation-4.1.4.jar">
+            <sha256 value="b4b856e93712619eb1b7435e8af29e20f15a411cf715569dae0fc31be6e8bac2" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-validation-4.1.4.module">
+            <sha256 value="90cd9d4ddfca211790902b855a01e21f62dafeb490ef0f61c2c7b2cc4b0310e8" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-validation-4.1.4.pom">
+            <sha256 value="6b400596fefb8bb32c63f5ccd2175e036147e201bdfa9907380a3f658bffa062" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.boot" name="spring-boot-web-server" version="4.1.3">
          <artifact name="spring-boot-web-server-4.1.3-sources.jar">
             <sha256 value="855595573c934e81ab8c0300e635ff2afc3f0a4f05efb08415b6662343ec57ae" origin="Verified against MavenCentral:sha256"/>
@@ -3047,6 +3962,17 @@
          </artifact>
          <artifact name="spring-boot-web-server-4.1.3.pom">
             <sha256 value="40e7dfa4ba700fe945a237bbf7c98cd01386c1369ed4f7dbe256d7b7f50b849f" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.boot" name="spring-boot-web-server" version="4.1.4">
+         <artifact name="spring-boot-web-server-4.1.4.jar">
+            <sha256 value="4110c08806f28cd6b72895899300f44edea8527f5cd06a67423d861522511111" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-web-server-4.1.4.module">
+            <sha256 value="d29b1b80eb775a764a2e867bfc952e1036e9d04ff30bde38e471690e9876092d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-web-server-4.1.4.pom">
+            <sha256 value="16177dfd4d7b05dff3778f4ab2b26bb5d8cbbb6353c8247e922eb7aee0f4caaa" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.boot" name="spring-boot-webmvc" version="4.1.3">
@@ -3063,9 +3989,25 @@
             <sha256 value="943129eb29f4ee2d0ece19e87754adaa8d4629dec53d63a98f402a7b2af278e3" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.boot" name="spring-boot-webmvc" version="4.1.4">
+         <artifact name="spring-boot-webmvc-4.1.4.jar">
+            <sha256 value="1944827136575d1fe5af2bbc9441f44e47013ca2c40d40d0413ae098f56ad454" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-webmvc-4.1.4.module">
+            <sha256 value="ddb5a3edf9180ebe2ac1f067a89d4717328b9c55d7e8356c7b417284c6b6ff41" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-boot-webmvc-4.1.4.pom">
+            <sha256 value="0f7b176c08acdbac31a4a49acf0483a2c9681e1490bd706a1e8593434d92f3ca" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.data" name="spring-data-bom" version="2026.0.3">
          <artifact name="spring-data-bom-2026.0.3.pom">
             <sha256 value="4c9a4e776ba3059eef6280a5ba7fae3bb0c31f14415acf720b1023f6c86554b0" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.data" name="spring-data-bom" version="2026.0.4">
+         <artifact name="spring-data-bom-2026.0.4.pom">
+            <sha256 value="bae1c90912f539fb17ce663aeb9ac6c0d656df2a89fb826bff7fe91dfcea58b1" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.data" name="spring-data-commons" version="4.1.3">
@@ -3079,6 +4021,14 @@
             <sha256 value="795022b2342729b313ae470468b0eba23e092907c17ad5fd1fd0dc2b12e37ed4" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.data" name="spring-data-commons" version="4.1.4">
+         <artifact name="spring-data-commons-4.1.4.jar">
+            <sha256 value="51c68bd437ea14c98fd1cad7c40fae1afe0c8dff8a14e241760f0a8313584c61" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-data-commons-4.1.4.pom">
+            <sha256 value="edcf89835ec317ef1e46db9df252d5335c62db5d0d0476221dc3824bfdad909e" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.data" name="spring-data-jdbc" version="4.1.3">
          <artifact name="spring-data-jdbc-4.1.3-sources.jar">
             <sha256 value="1f2d2fd468728198bb99d727c391a2ed59f015168f8e57d2f88327b75b18eb20" origin="Verified against MavenCentral:sha256"/>
@@ -3088,6 +4038,14 @@
          </artifact>
          <artifact name="spring-data-jdbc-4.1.3.pom">
             <sha256 value="b4aa3cfc88cc8d4e486fc6a0b221fd80a9be7d169421d8d1bb692a8c1376e4e9" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.data" name="spring-data-jdbc" version="4.1.4">
+         <artifact name="spring-data-jdbc-4.1.4.jar">
+            <sha256 value="66fcb0474c156f2a7f3e795e7e9248d230637a9ae3eed0f9ade05f1ff62b42e0" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-data-jdbc-4.1.4.pom">
+            <sha256 value="c10528b75344a2ba059feb3faac46b6fec0803115cfc064c338bf0c729dfd888" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.data" name="spring-data-relational" version="4.1.3">
@@ -3101,9 +4059,22 @@
             <sha256 value="6c7150f8cbcbec279dc18ce783826c77ef7b2a4f4cdc568d32f87e7ade1722f1" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.data" name="spring-data-relational" version="4.1.4">
+         <artifact name="spring-data-relational-4.1.4.jar">
+            <sha256 value="5b468c7b8f214c9965349a6635a525b738d37860de7e18046a85d1537c0f0af0" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-data-relational-4.1.4.pom">
+            <sha256 value="c879b9781be3cdd0f2a6da2a1868321bc8359c86a748029035ce6a0ff401f3e5" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.data" name="spring-data-relational-parent" version="4.1.3">
          <artifact name="spring-data-relational-parent-4.1.3.pom">
             <sha256 value="64aa94b35dce219044426d69077412912349a51e020c0b1befaf38ef59f268ba" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.data" name="spring-data-relational-parent" version="4.1.4">
+         <artifact name="spring-data-relational-parent-4.1.4.pom">
+            <sha256 value="b885267c5ce64bbcf7dc7274c86ad0ed4b19c9fce61ebe98168aa2d0c99838a9" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.data.build" name="spring-data-build" version="4.1.3">
@@ -3111,9 +4082,19 @@
             <sha256 value="e9fdeeb6f5624a9a3ea708a7ba769174df54a23f5fd120ea89eea1e87bedd3fe" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.data.build" name="spring-data-build" version="4.1.4">
+         <artifact name="spring-data-build-4.1.4.pom">
+            <sha256 value="e1d7d614fa90e0e9960493bcac66b41cf0d273da19e756c776977fe756ac0b8d" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.data.build" name="spring-data-parent" version="4.1.3">
          <artifact name="spring-data-parent-4.1.3.pom">
             <sha256 value="109d762cc05b6c0063a089aa1a2542ac440caff7f0baf580eafd72daa431f378" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.data.build" name="spring-data-parent" version="4.1.4">
+         <artifact name="spring-data-parent-4.1.4.pom">
+            <sha256 value="c091813ef9b3a5a7df36624d0d6f9ddefef6495f0c45647198c4ad7d9cd48a90" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.integration" name="spring-integration-bom" version="7.1.3">
@@ -3122,6 +4103,11 @@
          </artifact>
          <artifact name="spring-integration-bom-7.1.3.pom">
             <sha256 value="5045eea277ea4d2af15b42222aab73952ecccb24a7c494d987f80bf498276b58" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.integration" name="spring-integration-bom" version="7.1.4">
+         <artifact name="spring-integration-bom-7.1.4.pom">
+            <sha256 value="e6290bd6ba888039c92dd4213e48a2077865bc83b1a86de22df8fce778b7f2de" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.pulsar" name="spring-pulsar-bom" version="2.0.8">
@@ -3145,6 +4131,11 @@
             <sha256 value="0ec783ac5be4733cc1f2adf76d39587a4189edf53d1107cccd24cc43c1993761" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.security" name="spring-security-bom" version="7.1.4">
+         <artifact name="spring-security-bom-7.1.4.pom">
+            <sha256 value="f78552d867cb3bbcf8331f03c5237b596dfc5833eb8854910df8658fa5221813" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.security" name="spring-security-config" version="7.1.3">
          <artifact name="spring-security-config-7.1.3-sources.jar">
             <sha256 value="af854920eac1de09adfc1f45b8a708f7fdfeb5f59e7c68a832dc77b95ffd2168" origin="Verified against MavenCentral:sha256"/>
@@ -3157,6 +4148,17 @@
          </artifact>
          <artifact name="spring-security-config-7.1.3.pom">
             <sha256 value="9b424d8da59e9ecd1e5bc5102bd5ea60b6ffe98763a4c356385c2d6e977663fe" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.security" name="spring-security-config" version="7.1.4">
+         <artifact name="spring-security-config-7.1.4.jar">
+            <sha256 value="58fe0a922eb6b9a5f1d24bcfb09012dccc1db7388668abb4ed9167f3e50de75b" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-config-7.1.4.module">
+            <sha256 value="f357acf72a2531d0079b87deeb4938cf8f8d0bdf822461e474c7b009eeec1b71" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-config-7.1.4.pom">
+            <sha256 value="ee48ba5321c05a0db154f51e35de96195e40387188101a49cc1f3c77e2911645" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.security" name="spring-security-core" version="7.1.3">
@@ -3173,6 +4175,17 @@
             <sha256 value="e2d4a1be6b748222d37a20210c05819865f11b8071a3c732ef5e8aea997861de" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.security" name="spring-security-core" version="7.1.4">
+         <artifact name="spring-security-core-7.1.4.jar">
+            <sha256 value="b78d4d1c5906cc75f28c1cb3a6c8244b65874222a677e0720f29276cafde2e2e" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-core-7.1.4.module">
+            <sha256 value="0f6e6468a3547d36233d3b902f4ebb4c52d5d0d3f4b84c61500566041689ed1d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-core-7.1.4.pom">
+            <sha256 value="819a7b13499c54807aa764df6e3e4502a08b0c68b68028e4308ba4fdcc2ad7e1" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.security" name="spring-security-crypto" version="7.1.3">
          <artifact name="spring-security-crypto-7.1.3-sources.jar">
             <sha256 value="e9d1f0b1dc8ab1c6b167b424dc35df999e6f06ed8355210359329c09040a6970" origin="Verified against MavenCentral:sha256"/>
@@ -3185,6 +4198,17 @@
          </artifact>
          <artifact name="spring-security-crypto-7.1.3.pom">
             <sha256 value="3c5133654e06269ba629dcfc7e441ac5308be4d8ed5f2d6dfed3ab95ce679524" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.security" name="spring-security-crypto" version="7.1.4">
+         <artifact name="spring-security-crypto-7.1.4.jar">
+            <sha256 value="0927882aadae5056721a56f260a460598883c150b29aaf4172ddd367170f18d3" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-crypto-7.1.4.module">
+            <sha256 value="5755956de1ae20ac46e6268384e08b153e288b3dc9bfe0586ef06e33a9443e64" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-crypto-7.1.4.pom">
+            <sha256 value="0d43fc16fc9ba33d19ee1b37217dd0e1d231f23d90f22ded46d4c089776fa0dd" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.security" name="spring-security-oauth2-client" version="7.1.3">
@@ -3201,6 +4225,17 @@
             <sha256 value="ae31d96f76f48c62fbcb8ccb6ee4497db9685169694bd5a7df7d2110838ae852" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.security" name="spring-security-oauth2-client" version="7.1.4">
+         <artifact name="spring-security-oauth2-client-7.1.4.jar">
+            <sha256 value="83c82f1ac8efffbb0c76fd4f89039e366421a74ad674a8318b24c09fc5cca24d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-oauth2-client-7.1.4.module">
+            <sha256 value="93152401f8fce2b5842c079a54a34aeeda56bfc4630b4a2d3f4cbf6a4d3b409d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-oauth2-client-7.1.4.pom">
+            <sha256 value="6ed861059283bc9051c29abf0dcdb11812cd4f77d3bb2de830caf88875078c4c" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.security" name="spring-security-oauth2-core" version="7.1.3">
          <artifact name="spring-security-oauth2-core-7.1.3-sources.jar">
             <sha256 value="d69defe429caca8b4ae75ff8174033a7cb25239cb9989c70d6e1d83408a24bba" origin="Verified against MavenCentral:sha256"/>
@@ -3213,6 +4248,17 @@
          </artifact>
          <artifact name="spring-security-oauth2-core-7.1.3.pom">
             <sha256 value="f104136e33564c4e77572623802a15afa84c04eec8032a8f622a21474ef41c0f" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.security" name="spring-security-oauth2-core" version="7.1.4">
+         <artifact name="spring-security-oauth2-core-7.1.4.jar">
+            <sha256 value="79ff7a7148c2fd0b0cafab6ca9e076fdbfa1dac4f432a9c3fe1a9eff0f699f9b" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-oauth2-core-7.1.4.module">
+            <sha256 value="e4c46e2fc66dd0d3bb22a1fa8ff6f7c8c96103bb7179c9c0a8c771e9a424eb07" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-oauth2-core-7.1.4.pom">
+            <sha256 value="d5919b067a7181129c12d08b19aa4e9205acc417ef74fbab84223a5d5e85ffff" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.springframework.security" name="spring-security-oauth2-jose" version="7.1.3">
@@ -3229,6 +4275,17 @@
             <sha256 value="731f4c58f16e2560d5f27de9a31802d09c3569eb52fa4088be70d2d3ddda4d95" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.security" name="spring-security-oauth2-jose" version="7.1.4">
+         <artifact name="spring-security-oauth2-jose-7.1.4.jar">
+            <sha256 value="e9d532470d1ac2cd17aafad7721323b810d844dc5f93117a98b159c34f9725bf" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-oauth2-jose-7.1.4.module">
+            <sha256 value="5dfd407f5cdac1f6e4076e604c5c5faf8e0f68758803eb5cf2d9adab949cc270" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-oauth2-jose-7.1.4.pom">
+            <sha256 value="c5841a17c6a68f48142ce0d26af9e697e970d4aa48c83be35a54bbcadd04a5c3" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.security" name="spring-security-web" version="7.1.3">
          <artifact name="spring-security-web-7.1.3-sources.jar">
             <sha256 value="51c30f6d286457be64112dddec5cdb71fe3c7f0ff209962caca0e675d9910f0e" origin="Verified against MavenCentral:sha256"/>
@@ -3243,6 +4300,17 @@
             <sha256 value="c388c5695d8d857ec7a073536d69d53681dd3d196d1d1bfab06a58637087875b" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="org.springframework.security" name="spring-security-web" version="7.1.4">
+         <artifact name="spring-security-web-7.1.4.jar">
+            <sha256 value="9fd41da6bb2da054df2ff229932f4cd827f1266f4c82f117d55c600511d424e9" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-web-7.1.4.module">
+            <sha256 value="619d5849e981da77259a8c1a611af7e05e741cad3587b4621d2d28cf509595ba" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="spring-security-web-7.1.4.pom">
+            <sha256 value="3ab000bb2fd4c7cf1937f9c2fd2891f2f7986e50919c18a8052900a12177c95f" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="org.springframework.session" name="spring-session-bom" version="4.1.2">
          <artifact name="spring-session-bom-4.1.2.module">
             <sha256 value="13999ef89850a7b53f7c0f1c458997aea42c28b3026e5b38a920fc6a5ccdf1ad" origin="Generated by Gradle"/>
@@ -3254,6 +4322,11 @@
       <component group="org.springframework.ws" name="spring-ws-bom" version="5.0.4">
          <artifact name="spring-ws-bom-5.0.4.pom">
             <sha256 value="686f7aa57f46f11ee231e4c8f0a0714a891756bc013936a92ae7d58bbda2f00d" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="org.springframework.ws" name="spring-ws-bom" version="5.0.5">
+         <artifact name="spring-ws-bom-5.0.5.pom">
+            <sha256 value="679341515d0082cbac3fec0c9fa3ed999660a9aa1120a643e27a9d94f0930d48" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="org.testcontainers" name="testcontainers-bom" version="1.21.3">
@@ -3322,6 +4395,16 @@
             <sha256 value="282090b4c492ac40162d73d5a7181e9476d40e9b50bc690b171dab745b8ce278" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="tools.jackson" name="jackson-base" version="3.1.9">
+         <artifact name="jackson-base-3.1.9.pom">
+            <sha256 value="02cd30f5c608be33f91d1d9f5aba0b4f8fe64a2a71de75208c85a8226e82285b" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="tools.jackson" name="jackson-base" version="3.2.1">
+         <artifact name="jackson-base-3.2.1.pom">
+            <sha256 value="0b0406e39eb815ae61542e9422d7754d2105439adca6a32166aed73a26ea07f3" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="tools.jackson" name="jackson-bom" version="3.0.3">
          <artifact name="jackson-bom-3.0.3.pom">
             <sha256 value="84e3ce4ea5c56d7bea8861fe1c439ac9a19dd54a9a3de9b8a0884bf0bbc750f2" origin="Generated by Gradle"/>
@@ -3330,6 +4413,16 @@
       <component group="tools.jackson" name="jackson-bom" version="3.1.8">
          <artifact name="jackson-bom-3.1.8.pom">
             <sha256 value="7d30fd957d415689e8684c887a742d11236d5166813ac87302dffa4787ea81c8" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="tools.jackson" name="jackson-bom" version="3.1.9">
+         <artifact name="jackson-bom-3.1.9.pom">
+            <sha256 value="a5faffad416b0a27d223df3cddb52d856c07557928ba745c2f9397158fd61739" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="tools.jackson" name="jackson-bom" version="3.2.1">
+         <artifact name="jackson-bom-3.2.1.pom">
+            <sha256 value="65e3edbe23705040cf52ae9c5d9f16bfe680f59781b7ed1d4e2c1f3a52e1ab8f" origin="Generated by Gradle"/>
          </artifact>
       </component>
       <component group="tools.jackson.core" name="jackson-core" version="3.1.8">
@@ -3346,6 +4439,28 @@
             <sha256 value="885c40a7c4dce4cdf01db37fb26c167cdbe1d484595c76e486185b265bb944d7" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="tools.jackson.core" name="jackson-core" version="3.1.9">
+         <artifact name="jackson-core-3.1.9.jar">
+            <sha256 value="dc6e0d853415795ada57874748af9bbe48ac20d402f8d327368569fa1732ddb6" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-core-3.1.9.module">
+            <sha256 value="078bc55a1bb505b242a7baaee72638851d783e0c77f49727e25f20fad030e33a" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-core-3.1.9.pom">
+            <sha256 value="6bf0164c77460a30906a01eb8c6b096061f91f02f11e7a9146dec20281fe9964" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="tools.jackson.core" name="jackson-core" version="3.2.1">
+         <artifact name="jackson-core-3.2.1.jar">
+            <sha256 value="2688aaa60b207403287e16a71fb5644bf2f9cfc464cc601ae95c6c86a5af1f94" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-core-3.2.1.module">
+            <sha256 value="2331ed689badcc3b13910691421369c45dcf83ee4795fa232d18d7923705f8f1" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-core-3.2.1.pom">
+            <sha256 value="f927d4f4d318643eb8fc201636d6abda994fc1225f55d9dac17b7273adf789aa" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="tools.jackson.core" name="jackson-databind" version="3.1.8">
          <artifact name="jackson-databind-3.1.8-sources.jar">
             <sha256 value="94cd821d1a8e11fb4a922050678acfbe9ff822c6bcb3ddf72519687ee8964ceb" origin="Verified against MavenCentral:sha256"/>
@@ -3358,6 +4473,31 @@
          </artifact>
          <artifact name="jackson-databind-3.1.8.pom">
             <sha256 value="7bd811df071f16dc84d9e6767efa69fa4d2c17feb174c3d80b8f67ab779619e6" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="tools.jackson.core" name="jackson-databind" version="3.1.9">
+         <artifact name="jackson-databind-3.1.9.jar">
+            <sha256 value="925583a256e5be730f9b58b86c76f63ab25f26e1a43ff52544de60418653a229" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-databind-3.1.9.module">
+            <sha256 value="dab7c5832717e35e3d2b6c2a8af7b4efaad953f588aa2a18225585a000744c1e" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-databind-3.1.9.pom">
+            <sha256 value="7751be38d40988b999a7dfb590350fd529f3684394c878526d078aa0855dbd9d" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="tools.jackson.core" name="jackson-databind" version="3.2.1">
+         <artifact name="jackson-databind-3.2.1.jar">
+            <sha256 value="8d005c5626b1839e2eea6bd33a437287e7a24d54e1bb3746b8f861193262b519" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-databind-3.2.1.module">
+            <sha256 value="e7ea76503cd880878649869b813ed9e5b11f1db184b62498124657e69f10da44" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-databind-3.2.1.pom">
+            <sha256 value="b50ec5330e84fb64ba53bc260b65b0e0bf26bc0f06a2daa33c6f778d40f7f9ae" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-databind-3.2.1-sources.jar">
+            <sha256 value="e6455e24b0621c5f9def55101fdb1e0599fbadce11389f9b51e478d5a664d4e5" origin="Verified against Maven Central"/>
          </artifact>
       </component>
       <component group="tools.jackson.dataformat" name="jackson-dataformat-toml" version="3.1.8">
@@ -3374,6 +4514,28 @@
             <sha256 value="0ce349a6e58fc422ff9b9f94d8be3eca17e76cdad4d8d5d9a449e9488f15cb8b" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="tools.jackson.dataformat" name="jackson-dataformat-toml" version="3.1.9">
+         <artifact name="jackson-dataformat-toml-3.1.9.jar">
+            <sha256 value="5b3e39d8500cc533a3f54f5432f00f5ca7b24602e8e73d8c10d28426b3548a7d" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-dataformat-toml-3.1.9.module">
+            <sha256 value="3bf4e8ed2deebc3d08f1fa9dcc3e342be3e67bfb2d6a0d5dcf568ada8463fb85" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-dataformat-toml-3.1.9.pom">
+            <sha256 value="20beba18c59e4ab4a3423a0c5744497bc344af41a0e379c014e7a5d3aedded69" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="tools.jackson.dataformat" name="jackson-dataformat-toml" version="3.2.1">
+         <artifact name="jackson-dataformat-toml-3.2.1.jar">
+            <sha256 value="18829c4cac6e9aae8ebff68f3f483508f72cf666fd6928aa10253bae59ba8215" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-dataformat-toml-3.2.1.module">
+            <sha256 value="a6d5fb5ad44221c01787fd02a049da17edd29b261f8972fb0c315b4dfbca49f4" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-dataformat-toml-3.2.1.pom">
+            <sha256 value="6cb186ab614a7c90d93346a7819fcebcc3bba7f4eebbbd20ec5ae3c2046ec84c" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
       <component group="tools.jackson.dataformat" name="jackson-dataformat-yaml" version="3.1.8">
          <artifact name="jackson-dataformat-yaml-3.1.8-sources.jar">
             <sha256 value="2d05f503d4bac82b416524f640ca9862fd943a13de30b094d4caa3469a8200d7" origin="Verified against MavenCentral:sha256"/>
@@ -3388,9 +4550,33 @@
             <sha256 value="39dd557970e3233843c222e4e46bfb7484f0f5fc250a20ae75317c22deb1cdfe" origin="Generated by Gradle"/>
          </artifact>
       </component>
+      <component group="tools.jackson.dataformat" name="jackson-dataformat-yaml" version="3.2.1">
+         <artifact name="jackson-dataformat-yaml-3.2.1.jar">
+            <sha256 value="b6a748ca9aab640f647079b6bfa53f16a5b65b815a19581c4afe0601e754854e" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-dataformat-yaml-3.2.1.module">
+            <sha256 value="cf587c0aa89b57654b6e0055d7b6e076405196927440024f2e69a0070a85c6a7" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-dataformat-yaml-3.2.1.pom">
+            <sha256 value="5d1b5ed385a40708e47ebf9c8e631c13f1f42b72293f775edd2a0e31dc8aa3d8" origin="Generated by Gradle"/>
+         </artifact>
+         <artifact name="jackson-dataformat-yaml-3.2.1-sources.jar">
+            <sha256 value="c64757ea5e5deb9913c652adefeb9474e5926dda4ddd70463bdc971449474129" origin="Verified against Maven Central"/>
+         </artifact>
+      </component>
       <component group="tools.jackson.dataformat" name="jackson-dataformats-text" version="3.1.8">
          <artifact name="jackson-dataformats-text-3.1.8.pom">
             <sha256 value="c390932913f28c120689b3443672426648b7327ad17546cfc0674fb0f4cba03d" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="tools.jackson.dataformat" name="jackson-dataformats-text" version="3.1.9">
+         <artifact name="jackson-dataformats-text-3.1.9.pom">
+            <sha256 value="b64b19429280177f05435dcaff5b31d69acb859598e8542c8f151732567dcaee" origin="Generated by Gradle"/>
+         </artifact>
+      </component>
+      <component group="tools.jackson.dataformat" name="jackson-dataformats-text" version="3.2.1">
+         <artifact name="jackson-dataformats-text-3.2.1.pom">
+            <sha256 value="821f2779afd9ba4416ed5cdc7b5ce6c461df9875282e0f6c475164c1d3f3ae55" origin="Generated by Gradle"/>
          </artifact>
       </component>
    </components>

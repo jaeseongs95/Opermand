@@ -1,4 +1,5 @@
 pluginManagement {
+    includeBuild("build-logic")
     // The one place that states the BOM versions (gradle/bom-versions.properties); build files read the same properties for BOM imports.
     val bomVersions = java.util.Properties().apply {
         settings.settingsDir.resolve("gradle/bom-versions.properties").bufferedReader(Charsets.UTF_8).use { load(it) }

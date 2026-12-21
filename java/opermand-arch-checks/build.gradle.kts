@@ -18,7 +18,7 @@ val vernacularVersion: String = Regex("""io\.xpipe:vernacular:([\w.\-]+)""")
 val springAiVersion = property("springAiVersion")
 
 dependencies {
-    // Bytecode rules. Not in the Spring Boot BOM (spring-boot-dependencies-4.1.2.pom has no com.tngtech entry), so the version is pinned here: 1.5.1 is the
+    // Bytecode rules. Not in the Spring Boot BOM (spring-boot-dependencies-4.1.4.pom has no com.tngtech entry), so the version is pinned here: 1.5.1 is the
     // newest release on Maven Central (maven-metadata.xml, 2026-11-12) and lists Java 25 class files as supported since 1.4.1 (ArchUnit release notes, 1.4.1).
     testImplementation("com.tngtech.archunit:archunit:1.5.1")
     // The rule fixtures are classes that break a rule on purpose; they need the types the rules name (@Value, the two Jackson generations).
@@ -39,8 +39,13 @@ dependencies {
 }
 
 tasks.named<Test>("test") {
-    // Compiled classes of the product modules are read by ArchUnit; sources and build files are read as text.
-    productModules.forEach { dependsOn(":$it:classes") }
+    val nonMainSourceSets = listOf("test", "testFixtures", "uiPlaywright", "realOpenSsh", "externalDbmsTest")
+    val nonMainClassesTasks = nonMainSourceSets.map { "${it}Classes" }.toSet()
+    // Compiled classes of the product modules (main and non-main source sets) are read by ArchUnit; sources and build files are read as text.
+    productModules.forEach { mod ->
+        dependsOn(":$mod:classes")
+        dependsOn(project(":$mod").tasks.matching { it.name in nonMainClassesTasks })
+    }
     inputs.files(fileTree(rootDir) {
         include(
             "opermand-*/src/main/**",
@@ -58,4 +63,10 @@ tasks.named<Test>("test") {
     systemProperty("portal.arch.root", rootDir.absolutePath)
     systemProperty("portal.arch.modules", productModules.joinToString(","))
     systemProperty("portal.arch.classes", productModules.joinToString(",") { project(":$it").layout.buildDirectory.dir("classes/java/main").get().asFile.absolutePath })
+    systemProperty(
+        "portal.arch.nonMainClasses",
+        productModules.flatMap { mod ->
+            nonMainSourceSets.map { ss -> project(":$mod").layout.buildDirectory.dir("classes/java/$ss").get().asFile.absolutePath }
+        }.joinToString(",")
+    )
 }

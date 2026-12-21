@@ -4,6 +4,7 @@
 plugins {
     jacoco
     id("org.sonarqube") version "7.5.0.8588"
+    id("opermand.license-check")
 }
 
 // A Gradle service a build script takes by injection, for the work a task does when it runs (FileSystemOperations: the isolated test folders are emptied before a test run).
@@ -168,9 +169,9 @@ subprojects {
         "implementation"(platform("org.springframework.boot:spring-boot-dependencies:$springBootVersion"))
         "testImplementation"(platform("org.springframework.boot:spring-boot-dependencies:$springBootVersion"))
         constraints {
-            "implementation"("org.apache.tomcat.embed:tomcat-embed-core:11.0.29")
-            "implementation"("org.apache.tomcat.embed:tomcat-embed-el:11.0.29")
-            "implementation"("org.apache.tomcat.embed:tomcat-embed-websocket:11.0.29")
+            "implementation"("org.apache.tomcat.embed:tomcat-embed-core:11.0.30")
+            "implementation"("org.apache.tomcat.embed:tomcat-embed-el:11.0.30")
+            "implementation"("org.apache.tomcat.embed:tomcat-embed-websocket:11.0.30")
             "implementation"("ch.qos.logback:logback-classic:1.6.8")
             "implementation"("ch.qos.logback:logback-core:1.6.8")
             "implementation"("net.minidev:json-smart:2.6.1")
@@ -309,5 +310,3 @@ tasks.named("sonar") {
     dependsOn(subprojects.map { it.tasks.named("testClasses") })
     mustRunAfter(jacocoRootReport)
 }
-
-apply(from = "gradle/license-check.gradle.kts")
