@@ -868,6 +868,7 @@ class VernacularRfbClientTest {
 
         // 3. Post-init KeyEvent write SocketTimeoutException -> mapped to DESKTOP_TIMEOUT (not DESKTOP_START_TIMEOUT) and preserved across subsequent EOF
         EmbeddedRfbServer faultServer = new EmbeddedRfbServer(8, 6, false, false, false, false);
+        boolean faultServerClosed = false;
         try {
             faultServer.start();
             AtomicReference<IOException> keyWriteFault = new AtomicReference<>();
@@ -883,13 +884,16 @@ class VernacularRfbClientTest {
                     .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
                         .isEqualTo(DesktopErrorCode.DESKTOP_TIMEOUT));
                 faultServer.close();
+                faultServerClosed = true;
                 assertThatThrownBy(() -> client.observe(Duration.ofSeconds(1)))
                     .isInstanceOf(DesktopFailureException.class)
                     .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
                         .isEqualTo(DesktopErrorCode.DESKTOP_TIMEOUT));
             }
         } finally {
-            faultServer.close();
+            if (!faultServerClosed) {
+                faultServer.close();
+            }
         }
 
         // 4. Server disconnects while key is held and client.close() has not been called -> releaseHeldInputs returns false

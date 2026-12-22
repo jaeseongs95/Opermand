@@ -91,6 +91,8 @@ class DesktopSessionCoordinatorTest {
     private static final Instant T0 = Instant.parse("2026-11-30T10:00:00Z");
     private static final String OWNER_1 = "admin:1111";
     private static final String OWNER_2 = "admin:2222";
+    private static final int MODE_0755 = 0x1ED;
+    private static final int MODE_1777 = 0x3FF;
 
     private final Digester digester = new Sha256Digester();
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
@@ -240,7 +242,7 @@ class DesktopSessionCoordinatorTest {
         X11PreflightCheck failingPreflight = new X11PreflightCheck(
             tmpDir,
             classifier,
-            path -> new X11PreflightCheck.ModeResult.PosixMode(0755)
+            path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_0755)
         );
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
@@ -259,7 +261,7 @@ class DesktopSessionCoordinatorTest {
 
         // Passing preflight + ManagedXvncEndpointResolver succeeds and opens session
         X11PreflightCheck passingPreflight = new X11PreflightCheck(
-            tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)
+            tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)
         );
         DesktopSessionCoordinator xvncCoordinator = new DesktopSessionCoordinator(
             leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
@@ -299,7 +301,7 @@ class DesktopSessionCoordinatorTest {
         OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, clock);
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             leaseService, targetSource, forwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
-            registry, new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
+            registry, new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
             classifier, digester, clock, testSettings(tmpDir)
         );
 
@@ -347,7 +349,7 @@ class DesktopSessionCoordinatorTest {
         AtomicReference<FakeRfbClient> clientRef = new AtomicReference<>(new FakeRfbClient(classifier));
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             leaseService, targetSource, forwarder, (h, p, o, c) -> clientRef.get(),
-            registry, new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
+            registry, new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
             classifier, digester, clock, testSettings(tmpDir)
         );
 
@@ -1762,7 +1764,7 @@ class DesktopSessionCoordinatorTest {
         DesktopSessionCoordinator defaultXvncCoord = new DesktopSessionCoordinator(
             leaseService, id -> new TargetLookup.Found(xvnc), okForwarder, (h, p, o, c) -> new FakeRfbClient(classifier),
             new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
+            new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
             classifier, digester, clock, testSettings(tmpDir)
         );
         assertThatThrownBy(() -> defaultXvncCoord.open(OWNER_1, xvnc.target().id(), xvnc.revision(), new RequestKey("op-default-xvnc-0001")))
@@ -2316,7 +2318,7 @@ class DesktopSessionCoordinatorTest {
 
         // Failing local X11 preflight (0755) is skipped because performsRemoteX11Preflight() is true.
         X11PreflightCheck failingLocalPreflight = new X11PreflightCheck(
-            tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(0755)
+            tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_0755)
         );
         DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
             leaseService,
@@ -4350,41 +4352,233 @@ class DesktopSessionCoordinatorTest {
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_BINDING));
 
         coordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-closeall-leader-1"));
-        ExecutorService exec = Executors.newFixedThreadPool(2);
-        try {
-            Future<List<TeardownReceipt>> leader = exec.submit(coordinator::closeAll);
-            assertThat(leaderEnteredClose.await(5, TimeUnit.SECONDS)).isTrue();
-            AtomicReference<Thread> followerThread = new AtomicReference<>();
-            AtomicBoolean leaderDoneWhenFollowerReturned = new AtomicBoolean();
-            Future<List<TeardownReceipt>> follower = exec.submit(() -> {
-                followerThread.set(Thread.currentThread());
-                List<TeardownReceipt> res = coordinator.closeAll();
-                leaderDoneWhenFollowerReturned.set(leaderFinishedClose.get());
-                return res;
-            });
-            awaitThreadState(followerThread, Thread.State.TIMED_WAITING);
-            assertThat(follower.isDone()).isFalse();
-            allowLeaderClose.countDown();
-            leader.get(5, TimeUnit.SECONDS);
-            follower.get(5, TimeUnit.SECONDS);
-            assertThat(leaderDoneWhenFollowerReturned.get()).isTrue();
-            assertThat(coordinator.activeSessionCount()).isZero();
-        } finally {
-            allowLeaderClose.countDown();
-            exec.shutdownNow();
+        try (ExecutorService exec = Executors.newFixedThreadPool(2)) {
+            try {
+                Future<List<TeardownReceipt>> leader = exec.submit(coordinator::closeAll);
+                assertThat(leaderEnteredClose.await(5, TimeUnit.SECONDS)).isTrue();
+                AtomicReference<Thread> followerThread = new AtomicReference<>();
+                AtomicBoolean leaderDoneWhenFollowerReturned = new AtomicBoolean();
+                Future<List<TeardownReceipt>> follower = exec.submit(() -> {
+                    followerThread.set(Thread.currentThread());
+                    List<TeardownReceipt> res = coordinator.closeAll();
+                    leaderDoneWhenFollowerReturned.set(leaderFinishedClose.get());
+                    return res;
+                });
+                awaitThreadState(followerThread, Thread.State.TIMED_WAITING);
+                assertThat(follower.isDone()).isFalse();
+                allowLeaderClose.countDown();
+                leader.get(5, TimeUnit.SECONDS);
+                follower.get(5, TimeUnit.SECONDS);
+                assertThat(leaderDoneWhenFollowerReturned.get()).isTrue();
+                assertThat(coordinator.activeSessionCount()).isZero();
+            } finally {
+                allowLeaderClose.countDown();
+                exec.shutdownNow();
+            }
         }
 
-        // Error during releaseHeldInputs must still remove the session from active maps in disposeLocked's finally block.
+        // Error during releaseHeldInputs must still close client, tear down forwards, release endpoint, and remove active session maps.
         InMemoryLeaseStore errStore = new InMemoryLeaseStore();
+        OwnedForwardRegistry errRegistry = new OwnedForwardRegistry(classifier, clock);
+        AtomicInteger errClientCloses = new AtomicInteger();
+        AtomicInteger errFwdReleases = new AtomicInteger();
+        AtomicInteger errEndpointReleases = new AtomicInteger();
+        ResolvedTarget xvncTarget = resolvedXvncTarget("xvnc-error-cleanup", Toggle.ON);
+        TargetSource xvncSource = id -> id.equals(xvncTarget.target().id()) ? new TargetLookup.Found(xvncTarget) : new TargetLookup.NotRegistered(id);
+        RemoteForwarder errForwarder = (req, ctrl) -> {
+            ctrl.guard().beforeDispatch();
+            return new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override public int localPort() { return 45921; }
+                @Override public CleanupState release() {
+                    errFwdReleases.incrementAndGet();
+                    return CleanupState.COMPLETE;
+                }
+            });
+        };
+        RfbClientFactory errFactory = (h, p, o, c) -> {
+            FakeRfbClient delegate = new FakeRfbClient(classifier);
+            return new RfbClientPort() {
+                @Override public DesktopFrame observe(Duration timeout) { return delegate.observe(timeout); }
+                @Override public void sendInput(DesktopActions actions) { delegate.sendInput(actions); }
+                @Override public DesktopReadiness readState(Instant observedAt) { return delegate.readState(observedAt); }
+                @Override public boolean isClosed() { return delegate.isClosed(); }
+                @Override public boolean releaseHeldInputs() {
+                    throw new AssertionError("simulated fatal error during releaseHeldInputs");
+                }
+                @Override public void close() {
+                    errClientCloses.incrementAndGet();
+                    delegate.close();
+                }
+            };
+        };
+        DesktopSessionCoordinator.ManagedXvncEndpointResolver errResolver = new DesktopSessionCoordinator.ManagedXvncEndpointResolver() {
+            @Override public boolean performsRemoteX11Preflight() { return true; }
+            @Override public int resolveLoopbackRfbPort(Target t, String sid, CancelSource cs) { return 5921; }
+            @Override public void releaseEndpoint(Target t, DesktopSessionCoordinator.ManagedXvncEndpoint ep) {
+                errEndpointReleases.incrementAndGet();
+            }
+        };
         DesktopSessionCoordinator errCoordinator = new DesktopSessionCoordinator(
-            new DesktopLeaseService(errStore, digester, clock), targetSource, forwarder, factory,
-            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
-            classifier, digester, clock, testSettings(tmpDir)
+            new DesktopLeaseService(errStore, digester, clock), xvncSource, errForwarder, errFactory,
+            errRegistry, new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir), errResolver
         );
         throwErrorOnRelease.set(true);
-        DesktopSessionSnapshot snap = errCoordinator.open(OWNER_1, target.target().id(), target.revision(), new RequestKey("op-error-cleanup-01"));
+        DesktopSessionSnapshot snap = errCoordinator.open(OWNER_1, xvncTarget.target().id(), xvncTarget.revision(), new RequestKey("op-error-cleanup-01"));
         assertThatThrownBy(() -> errCoordinator.close(OWNER_1, snap.sessionId(), snap.epoch()))
             .isInstanceOf(AssertionError.class);
         assertThat(errCoordinator.activeSessionCount()).isZero();
+        assertThat(errClientCloses.get()).isEqualTo(1);
+        assertThat(errFwdReleases.get()).isEqualTo(1);
+        assertThat(errRegistry.activeForwardCount(snap.sessionId())).isZero();
+        assertThat(errEndpointReleases.get()).isEqualTo(1);
+    }
+
+    @Test
+    @org.junit.jupiter.api.Timeout(10)
+    @DisplayName("closeAll propagates leader failure to concurrent followers and isolates teardown across remaining sessions")
+    void closeAllPropagatesLeaderFailureToFollowersAndIsolatesSessionCleanup(@TempDir Path tmpDir) throws Exception {
+        MutableClock clock = new MutableClock();
+        ResolvedTarget target1 = resolvedRfbTarget("closeall-fail-1", 5901, Toggle.ON);
+        ResolvedTarget target2 = resolvedRfbTarget("closeall-fail-2", 5902, Toggle.ON);
+        TargetSource targetSource = id -> {
+            if (id.equals(target1.target().id())) {
+                return new TargetLookup.Found(target1);
+            }
+            if (id.equals(target2.target().id())) {
+                return new TargetLookup.Found(target2);
+            }
+            return new TargetLookup.NotRegistered(id);
+        };
+        DesktopLeaseService leaseService = new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock);
+        OwnedForwardRegistry registry = new OwnedForwardRegistry(classifier, clock);
+        AtomicInteger fwdReleases = new AtomicInteger();
+        RemoteForwarder forwarder = (req, ctrl) -> {
+            ctrl.guard().beforeDispatch();
+            return new ForwardOpenResult.Opened(new ForwardHandle() {
+                @Override public int localPort() { return 46000 + req.port() % 10; }
+                @Override public CleanupState release() {
+                    fwdReleases.incrementAndGet();
+                    return CleanupState.COMPLETE;
+                }
+            });
+        };
+        CountDownLatch leaderEnteredRelease = new CountDownLatch(1);
+        CountDownLatch allowLeaderFail = new CountDownLatch(1);
+        AtomicInteger clientCloses = new AtomicInteger();
+        AtomicInteger createdClients = new AtomicInteger();
+        RfbClientFactory factory = (h, p, o, c) -> {
+            boolean failThisClient = createdClients.incrementAndGet() == 1;
+            FakeRfbClient delegate = new FakeRfbClient(classifier);
+            return new RfbClientPort() {
+                @Override public DesktopFrame observe(Duration timeout) { return delegate.observe(timeout); }
+                @Override public void sendInput(DesktopActions actions) { delegate.sendInput(actions); }
+                @Override public DesktopReadiness readState(Instant observedAt) { return delegate.readState(observedAt); }
+                @Override public boolean isClosed() { return delegate.isClosed(); }
+                @Override public boolean releaseHeldInputs() {
+                    if (failThisClient) {
+                        leaderEnteredRelease.countDown();
+                        awaitLatch(allowLeaderFail);
+                        throw new AssertionError("leader teardown fatal error");
+                    }
+                    return delegate.releaseHeldInputs();
+                }
+                @Override public void close() {
+                    clientCloses.incrementAndGet();
+                    delegate.close();
+                }
+            };
+        };
+        DesktopRuntimeSettings settings = new DesktopRuntimeSettings(
+            Duration.ofMinutes(15), Duration.ofMinutes(2), Duration.ofSeconds(5),
+            Duration.ofSeconds(5), Duration.ofSeconds(2), 4, 2, 4_194_304, true, tmpDir
+        );
+        DesktopSessionCoordinator coordinator = new DesktopSessionCoordinator(
+            leaseService, targetSource, forwarder, factory,
+            registry, new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, settings
+        );
+        DesktopSessionSnapshot s1 = coordinator.open(OWNER_1, target1.target().id(), target1.revision(), new RequestKey("op-closeall-fail-001"));
+        DesktopSessionSnapshot s2 = coordinator.open(OWNER_1, target2.target().id(), target2.revision(), new RequestKey("op-closeall-fail-002"));
+
+        try (ExecutorService exec = Executors.newFixedThreadPool(2)) {
+            try {
+                Future<List<TeardownReceipt>> leader = exec.submit(coordinator::closeAll);
+                assertThat(leaderEnteredRelease.await(5, TimeUnit.SECONDS)).isTrue();
+                AtomicReference<Thread> followerThread = new AtomicReference<>();
+                Future<List<TeardownReceipt>> follower = exec.submit(() -> {
+                    followerThread.set(Thread.currentThread());
+                    return coordinator.closeAll();
+                });
+                awaitThreadState(followerThread, Thread.State.TIMED_WAITING);
+                assertThat(follower.isDone()).isFalse();
+
+                allowLeaderFail.countDown();
+                assertThatThrownBy(() -> leader.get(5, TimeUnit.SECONDS))
+                    .isInstanceOf(java.util.concurrent.ExecutionException.class)
+                    .hasCauseInstanceOf(AssertionError.class)
+                    .hasRootCauseMessage("leader teardown fatal error");
+                assertThatThrownBy(() -> follower.get(5, TimeUnit.SECONDS))
+                    .isInstanceOf(java.util.concurrent.ExecutionException.class)
+                    .hasCauseInstanceOf(AssertionError.class)
+                    .hasRootCauseMessage("leader teardown fatal error");
+            } finally {
+                allowLeaderFail.countDown();
+                exec.shutdownNow();
+            }
+        }
+        assertThat(coordinator.activeSessionCount()).isZero();
+        assertThat(clientCloses.get()).isEqualTo(2);
+        assertThat(fwdReleases.get()).isEqualTo(2);
+        assertThat(registry.activeForwardCount(s1.sessionId())).isZero();
+        assertThat(registry.activeForwardCount(s2.sessionId())).isZero();
+    }
+
+    @Test
+    @DisplayName("closeAll wait timeout clamps large connectTimeout values without long overflow")
+    void closeAllWaitTimeoutDoesNotOverflowOnLargeConnectTimeout(@TempDir Path tmpDir) {
+        MutableClock clock = new MutableClock();
+        TargetSource targetSource = TargetLookup.NotRegistered::new;
+        DesktopLeaseService leaseService = new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock);
+        X11PreflightCheck preflight = new X11PreflightCheck(tmpDir, classifier);
+
+        DesktopRuntimeSettings nearOverflow = new DesktopRuntimeSettings(
+            Duration.ofMinutes(15), Duration.ofMinutes(2), Duration.ofMillis(Long.MAX_VALUE / 2 + 10L),
+            Duration.ofSeconds(5), Duration.ofSeconds(2), 2, 1, 4_194_304, true, tmpDir
+        );
+        DesktopRuntimeSettings extremeOverflow = new DesktopRuntimeSettings(
+            Duration.ofMinutes(15), Duration.ofMinutes(2), Duration.ofSeconds(Long.MAX_VALUE),
+            Duration.ofSeconds(5), Duration.ofSeconds(2), 2, 1, 4_194_304, true, tmpDir
+        );
+        DesktopRuntimeSettings smallConnect = new DesktopRuntimeSettings(
+            Duration.ofMinutes(15), Duration.ofMinutes(2), Duration.ofSeconds(1),
+            Duration.ofSeconds(5), Duration.ofSeconds(2), 2, 1, 4_194_304, true, tmpDir
+        );
+        DesktopRuntimeSettings midConnect = new DesktopRuntimeSettings(
+            Duration.ofMinutes(15), Duration.ofMinutes(2), Duration.ofSeconds(20),
+            Duration.ofSeconds(5), Duration.ofSeconds(2), 2, 1, 4_194_304, true, tmpDir
+        );
+
+        DesktopSessionCoordinator c1 = new DesktopSessionCoordinator(
+            leaseService, targetSource, simpleForwarder(45001), (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), preflight, classifier, digester, clock, nearOverflow
+        );
+        DesktopSessionCoordinator c2 = new DesktopSessionCoordinator(
+            leaseService, targetSource, simpleForwarder(45001), (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), preflight, classifier, digester, clock, extremeOverflow
+        );
+        DesktopSessionCoordinator c3 = new DesktopSessionCoordinator(
+            leaseService, targetSource, simpleForwarder(45001), (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), preflight, classifier, digester, clock, smallConnect
+        );
+        DesktopSessionCoordinator c4 = new DesktopSessionCoordinator(
+            leaseService, targetSource, simpleForwarder(45001), (h, p, o, c) -> new FakeRfbClient(classifier),
+            new OwnedForwardRegistry(classifier, clock), preflight, classifier, digester, clock, midConnect
+        );
+
+        assertThat(c1.closeAllWaitTimeoutNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(120_000L));
+        assertThat(c2.closeAllWaitTimeoutNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(120_000L));
+        assertThat(c3.closeAllWaitTimeoutNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(30_000L));
+        assertThat(c4.closeAllWaitTimeoutNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(40_000L));
     }
 }

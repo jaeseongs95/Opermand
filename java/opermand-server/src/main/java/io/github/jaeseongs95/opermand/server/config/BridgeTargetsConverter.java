@@ -5,6 +5,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationPropertiesBinding;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.stereotype.Component;
@@ -47,7 +48,7 @@ public class BridgeTargetsConverter implements Converter<String, ConfiguredTarge
         .build();
 
     @Override
-    public ConfiguredTargetList convert(String source) {
+    public ConfiguredTargetList convert(@Nullable String source) {
         if (source == null || source.isBlank()) {
             return ConfiguredTargetList.EMPTY;
         }

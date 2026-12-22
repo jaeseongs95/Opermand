@@ -79,9 +79,18 @@ public final class DesktopSessionCoordinator {
     private final Map<String, DesktopLeaseState> retiredSessions = new LinkedHashMap<>();
     private final ThreadLocal<Integer> preReserveDepth = new ThreadLocal<>();
     private int inFlightPreReserveOpens;
-    private boolean closeAllInProgress;
-    private Thread closeAllOwner;
+    private CloseAllAttempt activeCloseAll;
     private volatile boolean shuttingDown;
+
+    private static final class CloseAllAttempt {
+        final Thread owner;
+        boolean finished;
+        Throwable failure;
+
+        CloseAllAttempt(Thread owner) {
+            this.owner = owner;
+        }
+    }
     // Package-private test seam used to pause deterministically between the shuttingDown check and slot insertion.
     volatile Runnable beforeReservePutForTest;
 
@@ -160,7 +169,7 @@ public final class DesktopSessionCoordinator {
             digester,
             clock,
             settings,
-            (target, sessionId, cancel) -> {
+            (_, _, _) -> {
                 throw new DesktopFailureException(
                     classifier.classify(DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, false, ExecutionAttempt.NOT_ATTEMPTED, "")
                 );
@@ -629,56 +638,102 @@ public final class DesktopSessionCoordinator {
     public List<TeardownReceipt> closeAll() {
         int selfDepth = currentPreReserveDepth();
         List<LiveDesktopSession> all;
+        CloseAllAttempt attempt;
         admissionLock.lock();
         try {
             shuttingDown = true;
-            if (closeAllInProgress) {
-                if (closeAllOwner == Thread.currentThread()) {
+            if (activeCloseAll != null) {
+                CloseAllAttempt ongoing = activeCloseAll;
+                if (ongoing.owner == Thread.currentThread()) {
                     return List.of();
                 }
-                awaitConditionBoundedLocked(closeAllFinished, () -> closeAllInProgress, "closeAll drain");
+                awaitConditionBoundedLocked(closeAllFinished, () -> !ongoing.finished, "closeAll drain");
+                if (ongoing.failure != null) {
+                    throw rethrowCloseAllFailure(ongoing.failure);
+                }
                 return List.of();
             }
-            closeAllInProgress = true;
-            closeAllOwner = Thread.currentThread();
+            attempt = new CloseAllAttempt(Thread.currentThread());
+            activeCloseAll = attempt;
             try {
                 awaitConditionBoundedLocked(preReserveDrained, () -> inFlightPreReserveOpens > selfDepth, "pre-reserve open drain");
                 all = List.copyOf(sessions.values());
             } catch (RuntimeException | Error ex) {
-                closeAllInProgress = false;
-                closeAllOwner = null;
+                attempt.finished = true;
+                attempt.failure = ex;
+                if (activeCloseAll == attempt) {
+                    activeCloseAll = null;
+                }
                 closeAllFinished.signalAll();
                 throw ex;
             }
         } finally {
             admissionLock.unlock();
         }
+        Throwable failure = null;
+        List<TeardownReceipt> receipts = new ArrayList<>();
         try {
-            List<TeardownReceipt> receipts = closeSessions(all);
-            receipts.addAll(forwardRegistry.teardownAll());
-            endpointLifecycle.shutdown();
-            return List.copyOf(receipts);
+            failure = closeSessionsIsolated(all, receipts);
+            try {
+                receipts.addAll(forwardRegistry.teardownAll());
+            } catch (RuntimeException | Error ex) {
+                failure = recordOrSuppress(failure, ex);
+            }
+            try {
+                endpointLifecycle.shutdown();
+            } catch (RuntimeException | Error ex) {
+                failure = recordOrSuppress(failure, ex);
+            }
+            if (failure == null) {
+                return List.copyOf(receipts);
+            }
+        } catch (RuntimeException | Error ex) {
+            failure = recordOrSuppress(failure, ex);
         } finally {
             admissionLock.lock();
             try {
-                closeAllInProgress = false;
-                closeAllOwner = null;
+                attempt.finished = true;
+                attempt.failure = failure;
+                if (activeCloseAll == attempt) {
+                    activeCloseAll = null;
+                }
                 closeAllFinished.signalAll();
             } finally {
                 admissionLock.unlock();
             }
         }
+        throw rethrowCloseAllFailure(failure);
     }
 
     private List<TeardownReceipt> closeSessions(List<LiveDesktopSession> targets) {
         List<TeardownReceipt> receipts = new ArrayList<>(targets.size());
-        for (LiveDesktopSession session : targets) {
-            synchronized (session.ioLock) {
-                receipts.add(disposeLocked(session, true, false, false));
-            }
-            leaseSync.closeQuietly(session.sessionId, session.epoch);
+        Throwable failure = closeSessionsIsolated(targets, receipts);
+        if (failure != null) {
+            throw rethrowCloseAllFailure(failure);
         }
         return receipts;
+    }
+
+    private Throwable closeSessionsIsolated(
+        List<LiveDesktopSession> targets,
+        List<TeardownReceipt> receipts
+    ) {
+        Throwable failure = null;
+        for (LiveDesktopSession session : targets) {
+            try {
+                synchronized (session.ioLock) {
+                    receipts.add(disposeLocked(session, true, false, false));
+                }
+            } catch (RuntimeException | Error ex) {
+                failure = recordOrSuppress(failure, ex);
+            }
+            try {
+                leaseSync.closeQuietly(session.sessionId, session.epoch);
+            } catch (RuntimeException | Error ex) {
+                failure = recordOrSuppress(failure, ex);
+            }
+        }
+        return failure;
     }
 
     private void awaitConditionBoundedLocked(Condition condition, BooleanSupplier stillWaiting, String phase) {
@@ -703,9 +758,15 @@ public final class DesktopSessionCoordinator {
         }
     }
 
-    private long closeAllWaitTimeoutNanos() {
-        long connectMs = Math.max(0L, settings.connectTimeout().toMillis());
-        long waitMs = Math.min(120_000L, Math.max(30_000L, connectMs * 2L));
+    long closeAllWaitTimeoutNanos() {
+        long connectMs;
+        try {
+            connectMs = Math.max(0L, settings.connectTimeout().toMillis());
+        } catch (ArithmeticException overflow) {
+            connectMs = Long.MAX_VALUE;
+        }
+        long doubledMs = connectMs > 60_000L ? 120_000L : connectMs * 2L;
+        long waitMs = Math.clamp(doubledMs, 30_000L, 120_000L);
         return TimeUnit.MILLISECONDS.toNanos(waitMs);
     }
 
@@ -1046,22 +1107,40 @@ public final class DesktopSessionCoordinator {
         session.cancelSource.cancel();
         boolean releaseSent = false;
         TeardownReceipt receipt = new TeardownReceipt(TeardownStatus.FAILED, false, false, 0, 0, "teardown_error", "teardown aborted");
+        Throwable primary = null;
         try {
-            if (attemptInputRelease && session.client != null) {
-                try {
-                    releaseSent = session.client.releaseHeldInputs();
-                } catch (RuntimeException ex) {
-                    LOG.debug("Failed to release held desktop inputs during close of session {}", session.sessionId, ex);
+            try {
+                if (attemptInputRelease && session.client != null) {
+                    try {
+                        releaseSent = session.client.releaseHeldInputs();
+                    } catch (RuntimeException ex) {
+                        LOG.debug("Failed to release held desktop inputs during close of session {}", session.sessionId, ex);
+                    }
                 }
-            }
-            closeQuietly(session.client);
-            receipt = forwardRegistry.teardownSession(session.sessionId, releaseSent);
-            ManagedXvncEndpoint endpoint = session.managedEndpoint;
-            if (endpoint != null && session.backend == DesktopLeaseBackend.XVNC) {
-                if (asyncEndpointRelease) {
-                    endpointLifecycle.releaseEndpointAsync(session.target, session.targetRevision, endpoint, session.sessionId);
-                } else {
-                    endpointLifecycle.releaseEndpointSync(session.target, session.targetRevision, endpoint, session.sessionId);
+            } catch (RuntimeException | Error ex) {
+                primary = ex;
+            } finally {
+                try {
+                    closeQuietly(session.client);
+                } catch (RuntimeException | Error ex) {
+                    primary = recordOrSuppress(primary, ex);
+                }
+                try {
+                    receipt = forwardRegistry.teardownSession(session.sessionId, releaseSent);
+                } catch (RuntimeException | Error ex) {
+                    primary = recordOrSuppress(primary, ex);
+                }
+                try {
+                    ManagedXvncEndpoint endpoint = session.managedEndpoint;
+                    if (endpoint != null && session.backend == DesktopLeaseBackend.XVNC) {
+                        if (asyncEndpointRelease) {
+                            endpointLifecycle.releaseEndpointAsync(session.target, session.targetRevision, endpoint, session.sessionId);
+                        } else {
+                            endpointLifecycle.releaseEndpointSync(session.target, session.targetRevision, endpoint, session.sessionId);
+                        }
+                    }
+                } catch (RuntimeException | Error ex) {
+                    primary = recordOrSuppress(primary, ex);
                 }
             }
         } finally {
@@ -1078,10 +1157,37 @@ public final class DesktopSessionCoordinator {
                 admissionLock.unlock();
             }
             if (!session.openInFlight) {
-                forwardRegistry.forgetSession(session.sessionId);
+                try {
+                    forwardRegistry.forgetSession(session.sessionId);
+                } catch (RuntimeException | Error ex) {
+                    primary = recordOrSuppress(primary, ex);
+                }
             }
         }
+        if (primary != null) {
+            throw rethrowCloseAllFailure(primary);
+        }
         return receipt;
+    }
+
+    private static Throwable recordOrSuppress(Throwable primary, Throwable next) {
+        if (primary == null) {
+            return next;
+        }
+        if (primary != next) {
+            primary.addSuppressed(next);
+        }
+        return primary;
+    }
+
+    private static RuntimeException rethrowCloseAllFailure(Throwable failure) {
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        if (failure instanceof RuntimeException runtime) {
+            throw runtime;
+        }
+        throw new IllegalStateException("Concurrent closeAll() failed", failure);
     }
 
     private void drainLateForwardsIfAny(String sessionId) {

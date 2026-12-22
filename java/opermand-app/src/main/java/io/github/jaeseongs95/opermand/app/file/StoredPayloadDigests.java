@@ -53,13 +53,25 @@ final class StoredPayloadDigests {
                     throw new IOException("Payload channel returned 0 bytes before reaching end-of-stream");
                 }
                 buffer.flip();
-                int take = (int) Math.min(buffer.remaining(), remaining);
+                if (buffer.remaining() > remaining) {
+                    throw new IOException("Stored payload exceeds declared size (" + record.spec().sizeBytes() + " bytes)");
+                }
+                int take = buffer.remaining();
                 whole.update(buffer.array(), 0, take);
                 remaining -= take;
                 buffer.clear();
             }
             if (remaining != 0) {
                 throw new IOException("Unexpected EOF reading stored payload bytes (" + remaining + " bytes remaining)");
+            }
+            buffer.clear();
+            buffer.limit(1);
+            int extra = read.channel().read(buffer);
+            if (extra > 0) {
+                throw new IOException("Stored payload exceeds declared size (" + record.spec().sizeBytes() + " bytes)");
+            }
+            if (extra == 0) {
+                throw new IOException("Payload channel returned 0 bytes while verifying end-of-stream");
             }
         } catch (IOException e) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, e);

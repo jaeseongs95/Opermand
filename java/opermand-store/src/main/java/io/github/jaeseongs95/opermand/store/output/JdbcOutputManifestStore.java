@@ -227,10 +227,10 @@ public class JdbcOutputManifestStore implements OutputManifestStore {
         for (int start = 0; start < idsPart.size(); start += BATCH_CHUNK_SIZE) {
             List<String> slice = idsPart.subList(start, Math.min(start + BATCH_CHUNK_SIZE, idsPart.size()));
             for (CommandOutputFormatRow fmt : formats.findByOutputIdIn(slice)) {
-                formatsByOutput.computeIfAbsent(fmt.outputId(), k -> new ArrayList<>()).add(fmt);
+                formatsByOutput.computeIfAbsent(fmt.outputId(), _ -> new ArrayList<>()).add(fmt);
             }
             for (CommandOutputPageRow page : pages.findByOutputIdInOrderByOutputIdAscFormatAscPageNoAsc(slice)) {
-                pagesByOutput.computeIfAbsent(page.outputId(), k -> new ArrayList<>()).add(page);
+                pagesByOutput.computeIfAbsent(page.outputId(), _ -> new ArrayList<>()).add(page);
             }
         }
         List<OutputManifest> result = new ArrayList<>(rows.size());

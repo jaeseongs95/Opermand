@@ -67,7 +67,11 @@ class FileArtifactPayloadStoreEdgeTest {
         assertRefused(() -> store.append(ID, 0L, new byte[] {9}), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
         assertRefused(() -> store.truncate(ID, 0L), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
         assertRefused(() -> store.length(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
-        assertRefused(() -> store.open(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+        assertRefused(() -> {
+            try (var opened = store.open(ID)) {
+                throw new AssertionError("expected open() to fail, got " + opened);
+            }
+        }, ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
         assertThat(store.rawFileSize(ID)).isEqualTo(4L);
 
         // tryLock returning null during append translates to ARTIFACT_BUSY
@@ -93,7 +97,11 @@ class FileArtifactPayloadStoreEdgeTest {
              FileLock lock = holder.lock(0L, 4L, false)) {
             assertThat(lock.isValid()).isTrue();
             assertRefused(() -> store.length(ID), ArtifactErrorCode.ARTIFACT_BUSY);
-            assertRefused(() -> store.open(ID), ArtifactErrorCode.ARTIFACT_BUSY);
+            assertRefused(() -> {
+                try (var opened = store.open(ID)) {
+                    throw new AssertionError("expected open() to fail, got " + opened);
+                }
+            }, ArtifactErrorCode.ARTIFACT_BUSY);
         }
 
         // Without an active data-region lock, read/write IOExceptions map to ARTIFACT_STORAGE_IO_ERROR
@@ -101,7 +109,11 @@ class FileArtifactPayloadStoreEdgeTest {
             ChunkedAeadCodec plainCodec = throwingReadCodec(ring, new IOException(msg));
             FileArtifactPayloadStore unlockedStore = new FileArtifactPayloadStore(roots, TestStorage.rules(), plainCodec);
             assertRefused(() -> unlockedStore.length(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
-            assertRefused(() -> unlockedStore.open(ID), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+            assertRefused(() -> {
+                try (var opened = unlockedStore.open(ID)) {
+                    throw new AssertionError("expected open() to fail, got " + opened);
+                }
+            }, ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
             assertRefused(() -> unlockedStore.append(ID, 0L, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
             assertRefused(() -> unlockedStore.truncate(ID, 0L), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
         }
@@ -163,7 +175,11 @@ class FileArtifactPayloadStoreEdgeTest {
 
             assertRefusedUnsafeLink(() -> store.truncate(ID, 0L));
             assertRefusedUnsafeLink(() -> store.length(ID));
-            assertRefusedUnsafeLink(() -> store.open(ID));
+            assertRefusedUnsafeLink(() -> {
+                try (var opened = store.open(ID)) {
+                    throw new AssertionError("expected open() to fail, got " + opened);
+                }
+            });
             assertRefusedUnsafeLink(() -> store.rawFileSize(ID));
             assertRefusedUnsafeLink(() -> store.append(ID, 0L, new byte[] {9}));
             assertThat(Files.readAllBytes(externalFile)).containsExactly(1, 2, 3, 4);
@@ -185,7 +201,11 @@ class FileArtifactPayloadStoreEdgeTest {
         try {
             assertRefusedUnsafeLink(() -> store.truncate(ID, 0L));
             assertRefusedUnsafeLink(() -> store.length(ID));
-            assertRefusedUnsafeLink(() -> store.open(ID));
+            assertRefusedUnsafeLink(() -> {
+                try (var opened = store.open(ID)) {
+                    throw new AssertionError("expected open() to fail, got " + opened);
+                }
+            });
             assertRefusedUnsafeLink(() -> store.rawFileSize(ID));
             assertRefusedUnsafeLink(() -> store.append(ID, 0L, new byte[] {9}));
             assertThat(Files.readAllBytes(external)).containsExactly(1, 2, 3, 4);

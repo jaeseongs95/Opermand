@@ -104,29 +104,25 @@ class OperationMapper {
             prepared.require(AttachmentRole.DISPLAY_CONTEXT).metadata().id().value());
     }
 
+    private record BindingColumns(String targetId, String revision) {
+    }
+
+    private static BindingColumns bindingColumns(FileBinding binding) {
+        return switch (binding) {
+            case FileBinding.Unbound _ -> new BindingColumns(null, null);
+            case FileBinding.Bound bound -> new BindingColumns(bound.binding().targetId().value(), bound.binding().targetRevision().hex());
+        };
+    }
+
     OperationUploadRow uploadRow(OperationId id, UploadInput input) {
-        String targetId = switch (input.binding()) {
-            case FileBinding.Unbound _ -> null;
-            case FileBinding.Bound bound -> bound.binding().targetId().value();
-        };
-        String revision = switch (input.binding()) {
-            case FileBinding.Unbound _ -> null;
-            case FileBinding.Bound bound -> bound.binding().targetRevision().hex();
-        };
+        BindingColumns cols = bindingColumns(input.binding());
         return new OperationUploadRow(id.value(), input.artifactId().value(), input.remotePath().value(), input.fileName().value(), input.sizeBytes(), input.sha256().hex(),
-            input.overwrite(), input.elevation(), targetId, revision, input.protocol());
+            input.overwrite(), input.elevation(), cols.targetId(), cols.revision(), input.protocol());
     }
 
     OperationDownloadRow downloadRow(OperationId id, DownloadInput input, PreparedOperationAttachments prepared) {
-        String targetId = switch (input.binding()) {
-            case FileBinding.Unbound _ -> null;
-            case FileBinding.Bound bound -> bound.binding().targetId().value();
-        };
-        String revision = switch (input.binding()) {
-            case FileBinding.Unbound _ -> null;
-            case FileBinding.Bound bound -> bound.binding().targetRevision().hex();
-        };
-        return new OperationDownloadRow(id.value(), input.remotePath().value(), input.elevation(), targetId, revision,
+        BindingColumns cols = bindingColumns(input.binding());
+        return new OperationDownloadRow(id.value(), input.remotePath().value(), input.elevation(), cols.targetId(), cols.revision(),
             prepared.require(AttachmentRole.CALLER_CONTEXT).metadata().id().value(),
             prepared.require(AttachmentRole.DISPLAY_CONTEXT).metadata().id().value());
     }

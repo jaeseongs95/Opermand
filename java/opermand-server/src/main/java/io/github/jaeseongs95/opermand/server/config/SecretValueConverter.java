@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.server.config;
 
+import org.jspecify.annotations.Nullable;
 import org.springframework.boot.context.properties.ConfigurationPropertiesBinding;
 import org.springframework.core.convert.converter.Converter;
 import org.springframework.stereotype.Component;
@@ -14,7 +15,7 @@ import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 public class SecretValueConverter implements Converter<String, SecretValue> {
 
     @Override
-    public SecretValue convert(String source) {
+    public @Nullable SecretValue convert(@Nullable String source) {
         if (source == null || source.isEmpty()) {
             return null;
         }

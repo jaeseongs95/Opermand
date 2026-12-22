@@ -169,7 +169,7 @@ class BridgeTargetsConverterTest {
               }
             ]
             """);
-        assertThat(Objects.requireNonNull(parsed).targets().get(0).desktop())
+        assertThat(Objects.requireNonNull(parsed).targets().getFirst().desktop())
             .isEqualTo(new DesktopSettings.AttachedRfb(Toggle.ON, 5901, new DesktopGeometry(1280, 720)));
         assertThat(parsed.targets().get(1).desktop())
             .isEqualTo(new DesktopSettings.ManagedXvnc(Toggle.OFF, new DesktopGeometry(1920, 1080)));
@@ -232,8 +232,8 @@ class BridgeTargetsConverterTest {
               }
             ]
             """);
-        assertThat(Objects.requireNonNull(parsed).targets().get(0).allowedRoot()).isEqualTo(Setting.given(new PosixRemotePath("/srv/app")));
-        assertThat(parsed.targets().get(0).desktop()).isEqualTo(new DesktopSettings.NoDesktop());
+        assertThat(Objects.requireNonNull(parsed).targets().getFirst().allowedRoot()).isEqualTo(Setting.given(new PosixRemotePath("/srv/app")));
+        assertThat(parsed.targets().getFirst().desktop()).isEqualTo(new DesktopSettings.NoDesktop());
         assertThat(parsed.targets().get(1).allowedRoot()).isEqualTo(Setting.unset());
         assertThat(parsed.targets().get(1).desktop()).isEqualTo(new DesktopSettings.NoDesktop());
         assertThat(parsed.targets().get(2).desktop())
@@ -246,7 +246,7 @@ class BridgeTargetsConverterTest {
             "[{\"id\":\"w\",\"readProfile\":\"ro\",\"writeProfile\":\"rw\",\"os\":\"windows\",\"allowedRoot\":\"/srv\"}]"
         )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("allowedRoot");
 
-        // Missing/blank backend requires enabled to be false with all other fields unset
+        // Missing/blank backend expects enabled to be false with all other fields unset
         for (String badDesktop : java.util.List.of(
             "{\"enabled\":true}",
             "{\"enabled\":false,\"port\":5900}",

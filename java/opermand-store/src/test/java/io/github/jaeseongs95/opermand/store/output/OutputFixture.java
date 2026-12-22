@@ -10,7 +10,6 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import io.github.jaeseongs95.opermand.app.output.OutputBinding;
 import io.github.jaeseongs95.opermand.app.output.OutputTarget;
-import io.github.jaeseongs95.opermand.app.storage.DiskSpace;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
@@ -20,8 +19,6 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
  * NOT NULL columns of V1 only. The test double of the journal is not needed here: the output store never reads the operation.
  */
 final class OutputFixture {
-
-    static final DiskSpace UNLIMITED_DISK = new DiskSpace(Long.MAX_VALUE);
 
     /** The column holds the UTC date and time of the moment, whatever zone the JVM of the run is in. */
     private static final LocalDateTime CREATED = LocalDateTime.ofInstant(Instant.parse("2026-11-12T00:00:00Z"), ZoneOffset.UTC);

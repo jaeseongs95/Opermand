@@ -22,7 +22,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CyclicBarrier;
@@ -503,42 +502,50 @@ class PostgresExternalDbmsTest {
 
     private void verifyAdminSessionStoreOnPostgres18(JdbcClient appClient, JdbcTemplate appJdbc, UtcTimestamps timestamps, TransactionTemplate tx) {
         JdbcAdminSessionStore sessions = new JdbcAdminSessionStore(appClient, appJdbc, timestamps);
-        // Seed policy inside a transaction and verify savePolicy survives concurrent duplicate via Savepoint.
-        sessions.savePolicy(120, "pg-seed", FIXED_NOW);
-        AtomicBoolean spoofedEmptyUpdate = new AtomicBoolean(false);
-        JdbcClient racingSessionClient = delegatingClient(appClient, (sql, inner) -> {
-            if (sql.contains("UPDATE admin_session_policy") && spoofedEmptyUpdate.compareAndSet(false, true)) {
-                return zeroUpdateSpec(inner);
+        // Real two-connection 23505 race inside an active PG18 transaction: table starts empty so Connection 1's real
+        // UPDATE affects 0 rows, Connection 2 commits row id=1 just before Connection 1 prepares INSERT, and Connection 1
+        // recovers via Savepoint rollback + release + UPDATE without poisoning the outer transaction (no 25P02).
+        appJdbc.update("DELETE FROM admin_session_policy");
+        AtomicBoolean peerInserted = new AtomicBoolean(false);
+        org.springframework.jdbc.core.JdbcOperations raceOps = new JdbcTemplate(appDataSource) {
+            @Override
+            public <T> T execute(org.springframework.jdbc.core.@NonNull ConnectionCallback<T> action) {
+                return super.execute((org.springframework.jdbc.core.ConnectionCallback<T>) conn -> action.doInConnection(interceptingConnection(conn, sql -> {
+                    if (sql.contains("INSERT INTO admin_session_policy") && peerInserted.compareAndSet(false, true)) {
+                        try (Connection peer = openConnection(isolatedJdbcUrl, appUser, appPassword);
+                             PreparedStatement ps = peer.prepareStatement(
+                                 "INSERT INTO admin_session_policy (id, ttl_minutes, updated_by, updated_at) VALUES (1, 120, 'pg-peer', ?)"
+                             )) {
+                            ps.setObject(1, timestamps.write(FIXED_NOW));
+                            ps.executeUpdate();
+                        } catch (SQLException ex) {
+                            throw new IllegalStateException("External peer policy insert failed", ex);
+                        }
+                    }
+                })));
             }
-            return null;
-        });
-        JdbcAdminSessionStore racingSessions = new JdbcAdminSessionStore(racingSessionClient, appJdbc, timestamps);
+        };
+        JdbcAdminSessionStore racingSessions = new JdbcAdminSessionStore(appClient, raceOps, timestamps);
         AdminSessionPolicy updated = tx.execute(_ -> {
             AdminSessionPolicy res = racingSessions.savePolicy(240, "pg-race", FIXED_NOW.plusSeconds(10));
             assertThat(appJdbc.queryForObject("SELECT COUNT(*) FROM admin_session_policy", Long.class)).isEqualTo(1L);
             return res;
         });
-        assertThat(spoofedEmptyUpdate).isTrue();
+        assertThat(peerInserted).isTrue();
         assertThat(updated).isNotNull();
         assertThat(updated.ttlMinutes()).isEqualTo(240);
+        assertThat(updated.updatedBy()).isEqualTo("pg-race");
 
         // Non-duplicate PG18 error (22021 invalid UTF-8 NUL byte) inside savePolicy must roll back savepoint without poisoning outer tx (no 25P02).
-        AtomicBoolean spoofedEmptyForBadInsert = new AtomicBoolean(false);
-        JdbcClient badInsertClient = delegatingClient(appClient, (sql, inner) -> {
-            if (sql.contains("UPDATE admin_session_policy") && spoofedEmptyForBadInsert.compareAndSet(false, true)) {
-                return zeroUpdateSpec(inner);
-            }
-            return null;
-        });
-        JdbcAdminSessionStore badInsertSessions = new JdbcAdminSessionStore(badInsertClient, appJdbc, timestamps);
+        appJdbc.update("DELETE FROM admin_session_policy");
         Long countAfterBadSave = tx.execute(_ -> {
-            assertThatThrownBy(() -> badInsertSessions.savePolicy(180, "bad\0by", FIXED_NOW.plusSeconds(20)))
+            assertThatThrownBy(() -> sessions.savePolicy(180, "bad\0by", FIXED_NOW.plusSeconds(20)))
                 .isInstanceOf(DataAccessException.class)
                 .satisfies(ex -> assertThat(extractSqlState(ex)).isEqualTo("22021"));
             return appJdbc.queryForObject("SELECT COUNT(*) FROM admin_session_policy", Long.class);
         });
-        assertThat(spoofedEmptyForBadInsert).isTrue();
-        assertThat(countAfterBadSave).isEqualTo(1L);
+        assertThat(countAfterBadSave).isZero();
+        sessions.savePolicy(120, "pg-seed", FIXED_NOW);
 
         String familyId = UUID.randomUUID().toString();
         String tokenHash = "e".repeat(64);
@@ -610,16 +617,74 @@ class PostgresExternalDbmsTest {
         assertThat(injected).isTrue();
         assertThat(followUpCount).isEqualTo(2L);
 
-        // 3. Non-duplicate PG18 error (22021 NUL byte) in record() and closeOpen() inside an active tx must NOT poison the tx (no 25P02).
-        Long countAfterBadStreak = tx.execute(_ -> {
+        // 3. Defense-in-depth: NUL bytes and unpaired surrogates are sanitized in bound() so PG18 audit records are never lost.
+        String sanitizedSubject = tx.execute(_ -> {
             streaks.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.56", "bad\0subject", FIXED_NOW.plusSeconds(2));
-            streaks.closeOpen(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "bad\0source", FIXED_NOW.plusSeconds(3));
+            streaks.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.57", "lone\uD83Dhigh", FIXED_NOW.plusSeconds(2));
+            return appJdbc.queryForObject(
+                "SELECT subject_key FROM audit_refusal_streak WHERE source_key = '10.0.0.56'",
+                String.class
+            );
+        });
+        assertThat(sanitizedSubject).isEqualTo("bad\uFFFDsubject");
+        assertThat(appJdbc.queryForObject(
+            "SELECT subject_key FROM audit_refusal_streak WHERE source_key = '10.0.0.57'",
+            String.class
+        )).isEqualTo("lone\uFFFDhigh");
+
+        // 4. Genuine server-side PG18 22021 error (bypassing bound()) inside record() and closeOpen() must NOT poison outer tx (no 25P02).
+        org.springframework.jdbc.core.JdbcOperations rawNulOps = new JdbcTemplate(appDataSource) {
+            @Override
+            public <T> T execute(org.springframework.jdbc.core.@NonNull ConnectionCallback<T> action) {
+                return super.execute((org.springframework.jdbc.core.ConnectionCallback<T>) conn -> action.doInConnection(injectingRawNulConnection(conn)));
+            }
+        };
+        JdbcRefusalStreakLog failingPgStreaks = new JdbcRefusalStreakLog(appClient, rawNulOps, timestamps);
+        Long countAfterBadStreak = tx.execute(_ -> {
+            failingPgStreaks.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.58", "trigger-raw-nul", FIXED_NOW.plusSeconds(3));
+            failingPgStreaks.closeOpen(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.58", FIXED_NOW.plusSeconds(4));
             return appJdbc.queryForObject(
                 "SELECT attempt_count FROM audit_refusal_streak WHERE source_key = '10.0.0.55' AND subject_key = 'tx-owner'",
                 Long.class
             );
         });
         assertThat(countAfterBadStreak).isEqualTo(2L);
+    }
+
+    private static Connection injectingRawNulConnection(Connection delegate) {
+        return (Connection) java.lang.reflect.Proxy.newProxyInstance(
+            Connection.class.getClassLoader(),
+            new Class<?>[] {Connection.class},
+            (_, method, args) -> {
+                Object result;
+                try {
+                    result = method.invoke(delegate, args);
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    throw ex.getTargetException();
+                }
+                if ("prepareStatement".equals(method.getName()) && result instanceof PreparedStatement ps
+                    && args != null && args.length >= 1 && args[0] instanceof String sql
+                    && (sql.contains("SET attempt_count") || sql.contains("SET state = 'DONE'"))) {
+                    return java.lang.reflect.Proxy.newProxyInstance(
+                        PreparedStatement.class.getClassLoader(),
+                        new Class<?>[] {PreparedStatement.class},
+                        (_, psMethod, psArgs) -> {
+                            Object[] nextArgs = psArgs;
+                            if ("setString".equals(psMethod.getName()) && psArgs != null && psArgs.length == 2
+                                && psArgs[1] instanceof String s && (s.equals("trigger-raw-nul") || s.equals("10.0.0.58"))) {
+                                nextArgs = new Object[] {psArgs[0], "raw\0nul"};
+                            }
+                            try {
+                                return psMethod.invoke(ps, nextArgs);
+                            } catch (java.lang.reflect.InvocationTargetException ex) {
+                                throw ex.getTargetException();
+                            }
+                        }
+                    );
+                }
+                return result;
+            }
+        );
     }
 
     private static Connection interceptingConnection(Connection delegate, java.util.function.Consumer<String> onPrepare) {
@@ -635,42 +700,6 @@ class PostgresExternalDbmsTest {
                 } catch (java.lang.reflect.InvocationTargetException ex) {
                     throw ex.getTargetException();
                 }
-            }
-        );
-    }
-
-    private static JdbcClient delegatingClient(
-        JdbcClient delegate,
-        java.util.function.BiFunction<String, JdbcClient.StatementSpec, JdbcClient.StatementSpec> interceptor
-    ) {
-        return (JdbcClient) java.lang.reflect.Proxy.newProxyInstance(
-            JdbcClient.class.getClassLoader(),
-            new Class<?>[] {JdbcClient.class},
-            (_, method, args) -> {
-                if ("sql".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof String sql) {
-                    JdbcClient.StatementSpec inner = delegate.sql(sql);
-                    JdbcClient.StatementSpec override = interceptor.apply(sql, inner);
-                    return Objects.requireNonNullElse(override, inner);
-                }
-                try {
-                    return method.invoke(delegate, args);
-                } catch (java.lang.reflect.InvocationTargetException ex) {
-                    throw ex.getTargetException();
-                }
-            }
-        );
-    }
-
-    private static JdbcClient.StatementSpec zeroUpdateSpec(JdbcClient.StatementSpec inner) {
-        return (JdbcClient.StatementSpec) java.lang.reflect.Proxy.newProxyInstance(
-            JdbcClient.StatementSpec.class.getClassLoader(),
-            new Class<?>[] {JdbcClient.StatementSpec.class},
-            (proxy, method, args) -> {
-                if ("update".equals(method.getName())) {
-                    return 0;
-                }
-                Object result = method.invoke(inner, args);
-                return result == inner ? proxy : result;
             }
         );
     }

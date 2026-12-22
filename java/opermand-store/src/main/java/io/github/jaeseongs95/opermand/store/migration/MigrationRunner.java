@@ -605,7 +605,7 @@ final class MigrationRunner {
             if (created.kind() == ObjectKind.INDEX) {
                 dropSql = SqlBuilder.generateDropIndexStatement(database, created.tableName(), created.name());
             } else {
-                dropSql = "DROP TABLE " + created.name();
+                dropSql = "DROP TABLE " + SqlBuilder.requireSafeSqlIdentifier(created.name());
             }
             try (Statement statement = connection.createStatement()) {
                 statement.execute(dropSql);

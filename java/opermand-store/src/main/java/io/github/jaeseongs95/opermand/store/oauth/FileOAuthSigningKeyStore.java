@@ -148,12 +148,7 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
             System.arraycopy(x509B64, 0, payload, pkcs8B64.length + 1, x509B64.length);
             payload[payload.length - 1] = '\n';
             try (FileChannel channel = privateStorages.open(temp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                ByteBuffer buf = ByteBuffer.wrap(payload);
-                while (buf.hasRemaining()) {
-                    if (channel.write(buf) <= 0) {
-                        throw new IOException("File channel write made no progress");
-                    }
-                }
+                PrivateFileVault.writeFully(channel, payload);
                 channel.force(true);
             }
             PrivateFileVault.requireNotLinkOrReparse(temp);

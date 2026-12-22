@@ -44,6 +44,7 @@ public final class OAuthAdminService {
     private final TransactionTemplate readTx;
     private final Clock clock;
     private final SecureRandom random;
+    private final Object policyLock = new Object();
 
     public OAuthAdminService(
         OAuthServerRuntime runtime,
@@ -73,7 +74,7 @@ public final class OAuthAdminService {
     }
 
     public List<ClientRow> listClients() {
-        List<ClientRow> rows = readTx.execute(status -> repository.listClients());
+        List<ClientRow> rows = readTx.execute(_ -> repository.listClients());
         return rows == null ? List.of() : rows;
     }
 
@@ -161,7 +162,7 @@ public final class OAuthAdminService {
 
     public List<TokenFamilyRow> listActiveConnections() {
         Instant now = clock.instant();
-        List<TokenFamilyRow> rows = readTx.execute(status -> repository.listActiveTokenFamilies(now));
+        List<TokenFamilyRow> rows = readTx.execute(_ -> repository.listActiveTokenFamilies(now));
         return rows == null ? List.of() : rows;
     }
 
@@ -192,8 +193,11 @@ public final class OAuthAdminService {
             null,
             buildPolicyUpdateAuditNote(next, updatedBy)
         );
-        boolean persistedToEnv = policyPersistence != null && policyPersistence.persistPolicy(next);
-        policyHolder.update(next);
+        boolean persistedToEnv;
+        synchronized (policyLock) {
+            persistedToEnv = policyPersistence != null && policyPersistence.persistPolicy(next);
+            policyHolder.update(next);
+        }
         appendAuditSafely(auditEvent);
         return persistedToEnv;
     }

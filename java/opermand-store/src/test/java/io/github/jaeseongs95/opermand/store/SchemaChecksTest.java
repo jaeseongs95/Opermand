@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -48,6 +49,14 @@ class SchemaChecksTest {
     private static final String ATT = "f".repeat(48);
     private static final String HEX = "0".repeat(64);
     private static final String STAMP = "TIMESTAMP '2026-11-12 00:00:00'";
+    private static final Pattern SAFE_IDENTIFIER = Pattern.compile("^[a-z][a-z0-9_]*$");
+
+    private static String requireSafeIdentifier(String identifier) {
+        if (identifier == null || !SAFE_IDENTIFIER.matcher(identifier).matches()) {
+            throw new IllegalArgumentException("Unsafe SQL identifier in schema test: " + identifier);
+        }
+        return identifier;
+    }
 
     private final JdbcTemplate jdbc;
     private final TestSavepoints savepoints;
@@ -129,6 +138,10 @@ class SchemaChecksTest {
 
     /** One enum column of the fixture: the table and the column. */
     record Column(String table, String column) {
+        Column {
+            requireSafeIdentifier(table);
+            requireSafeIdentifier(column);
+        }
     }
 
     static Stream<Column> enumColumns() {
@@ -169,8 +182,10 @@ class SchemaChecksTest {
     @MethodSource("enumColumns")
     @DisplayName("S2-DB-02: a value that is in no list is refused by the CHECK of every enum column, and the value of the fixture is accepted")
     void everyEnumColumnRefusesAnUnknownValue(Column column) {
-        assertThat(jdbc.update("UPDATE " + column.table() + " SET " + column.column() + " = " + column.column())).isGreaterThanOrEqualTo(1);
-        assertThatThrownBy(() -> inSavepoint("UPDATE " + column.table() + " SET " + column.column() + " = 'X'")).as(column.toString())
+        String table = requireSafeIdentifier(column.table());
+        String col = requireSafeIdentifier(column.column());
+        assertThat(jdbc.update("UPDATE " + table + " SET " + col + " = " + col)).isGreaterThanOrEqualTo(1);
+        assertThatThrownBy(() -> inSavepoint("UPDATE " + table + " SET " + col + " = 'X'")).as(column.toString())
             .isInstanceOf(DataIntegrityViolationException.class);
     }
 
@@ -395,10 +410,12 @@ class SchemaChecksTest {
     }
 
     private void acceptAll(String table, String column, List<String> values) {
+        String safeTable = requireSafeIdentifier(table);
+        String safeColumn = requireSafeIdentifier(column);
         for (String value : values) {
             // The row is read back after the change, so that the statement exercises the CHECK constraint, not a statement that matched no row.
-            assertThat(jdbc.update("UPDATE " + table + " SET " + column + " = ?", value)).as(table + "." + column + " = " + value).isGreaterThanOrEqualTo(1);
+            assertThat(jdbc.update("UPDATE " + safeTable + " SET " + safeColumn + " = ?", value)).as(safeTable + "." + safeColumn + " = " + value).isGreaterThanOrEqualTo(1);
         }
-        jdbc.update("UPDATE " + table + " SET " + column + " = " + column);
+        jdbc.update("UPDATE " + safeTable + " SET " + safeColumn + " = " + safeColumn);
     }
 }

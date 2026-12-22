@@ -66,6 +66,7 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 
 class DesktopAdminHandlerTest {
 
+    private static final int MODE_1777 = 0x3FF;
     private static final Instant T0 = Instant.parse("2026-11-30T10:00:00Z");
 
     private final JsonMapper jsonMapper = JsonMapper.builder().build();
@@ -375,7 +376,7 @@ class DesktopAdminHandlerTest {
         return new DesktopSessionCoordinator(
             leaseService, targetSource, forwarder, (h, p, o, c) -> fakeClient,
             new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
+            new X11PreflightCheck(tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)),
             classifier, digester, clock, settings
         );
     }

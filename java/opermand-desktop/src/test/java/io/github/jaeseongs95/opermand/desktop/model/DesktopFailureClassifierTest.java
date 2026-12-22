@@ -55,7 +55,9 @@ class DesktopFailureClassifierTest {
         assertThat(classifier.sanitizeDetail("io.github.jaeseongs95.InternalType")).isEmpty();
         assertThat(classifier.sanitizeDetail("java.lang.Thread")).isEmpty();
         assertThat(classifier.sanitizeDetail("Safe\u0007\u007f detail\nsecond line")).isEqualTo("Safe detail");
+        assertThat(classifier.sanitizeDetail("A\u202EB\u0085C\u200BD\u2028E\u2029F\uD800G")).isEqualTo("ABCDEFG");
         assertThat(classifier.sanitizeDetail("a".repeat(250))).hasSize(200);
+        assertThat(classifier.sanitizeDetail("x".repeat(199) + "\uD83D\uDE00")).hasSize(199);
 
         DesktopFailure xvncClassified = classifier.classify(
             DesktopErrorCode.DESKTOP_BACKEND_UNAVAILABLE, false, ExecutionAttempt.NOT_ATTEMPTED,
@@ -71,7 +73,7 @@ class DesktopFailureClassifierTest {
         DesktopFrame frame = new DesktopFrame(10, 20, 1L, src);
         src[0] = 99;
         assertThat(frame.pngBytes()).containsExactly(1, 2, 3);
-        assertThat(frame.equals("not-a-frame")).isFalse();
+        assertThat(frame).isNotEqualTo("not-a-frame");
         assertThat(frame).isNotEqualTo(new DesktopFrame(11, 20, 1L, new byte[] {1, 2, 3}));
         assertThat(frame).isNotEqualTo(new DesktopFrame(10, 21, 1L, new byte[] {1, 2, 3}));
         assertThat(frame).isNotEqualTo(new DesktopFrame(10, 20, 2L, new byte[] {1, 2, 3}));

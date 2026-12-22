@@ -62,7 +62,10 @@ class KeychainCoverageTest {
             assertThat(interrupted.lookup("svc", "acct")).isInstanceOf(KeychainLookupResult.Unavailable.class);
             assertThat(Thread.currentThread().isInterrupted()).isTrue();
         } finally {
-            Thread.interrupted();
+            if (Thread.interrupted()) {
+                // Ensure test worker thread exits with a cleared interrupt status.
+                assertThat(Thread.currentThread().isInterrupted()).isFalse();
+            }
         }
     }
 

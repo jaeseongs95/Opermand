@@ -19,6 +19,7 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthOwnerIdFormat;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
@@ -105,7 +106,7 @@ public final class OAuthAccessTokenCodec {
         }
     }
 
-    private record DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, String signaturePart) {
+    private record DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, byte[] signatureBytes) {
     }
 
     public String sign(AccessTokenIssueRequest req) {
@@ -208,8 +209,8 @@ public final class OAuthAccessTokenCodec {
             if (header == null || payload == null) {
                 return Optional.empty();
             }
-            decodeCanonicalBase64Url(parts[2]);
-            return Optional.of(new DecodedJwt(header, payload, parts[0] + "." + parts[1], parts[2]));
+            byte[] signatureBytes = decodeCanonicalBase64Url(parts[2]);
+            return Optional.of(new DecodedJwt(header, payload, parts[0] + "." + parts[1], signatureBytes));
         } catch (JacksonException | IllegalArgumentException e) {
             return Optional.empty();
         }
@@ -243,7 +244,7 @@ public final class OAuthAccessTokenCodec {
             Signature verifier = Signature.getInstance(JCA_ED25519);
             verifier.initVerify(key.publicKey());
             verifier.update(decoded.signingInput().getBytes(StandardCharsets.US_ASCII));
-            if (!verifier.verify(B64_URL_DEC.decode(decoded.signaturePart()))) {
+            if (!verifier.verify(decoded.signatureBytes())) {
                 return new VerifyResult.Invalid("invalid_signature");
             }
             return null;
@@ -295,6 +296,9 @@ public final class OAuthAccessTokenCodec {
         String scopeRaw = asString(payload.get("scope"));
         if (sub == null || fam == null || clientId == null || jti == null) {
             return new VerifyResult.Invalid("missing_claims");
+        }
+        if (Utf8Text.hasInvalidOrHiddenCharacters(jti) || new Utf8Text(jti).hasOuterWhitespace()) {
+            return new VerifyResult.Invalid("invalid_claim_shape");
         }
         try {
             OwnerId ownerId = OAuthOwnerIdFormat.parse(sub);

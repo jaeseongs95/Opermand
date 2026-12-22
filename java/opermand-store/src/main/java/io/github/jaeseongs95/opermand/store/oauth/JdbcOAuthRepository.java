@@ -193,7 +193,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         return Objects.requireNonNull(jdbc.execute(
             FIND_VERIFY_ONLY_KEYS_READY_TO_RETIRE_SQL,
             new MapSqlParameterSource("before", timestamps.write(retireRequestedBefore)),
-            readLimited(limit, (rs, i) -> new OAuthKeyId(rs.getString("key_id")))
+            readLimited(limit, (rs, _) -> new OAuthKeyId(rs.getString("key_id")))
         ));
     }
 
@@ -658,7 +658,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         return Objects.requireNonNull(jdbc.execute(
             FIND_PRUNABLE_REFRESH_TOKEN_HASHES_SQL,
             new MapSqlParameterSource("cutoff", timestamps.write(cutoff)),
-            readLimited(limit, (rs, i) -> rs.getString(1))
+            readLimited(limit, (rs, _) -> rs.getString(1))
         ));
     }
 
@@ -678,7 +678,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         return Objects.requireNonNull(jdbc.execute(
             FIND_PRUNABLE_TOKEN_FAMILY_IDS_SQL,
             new MapSqlParameterSource("cutoff", timestamps.write(cutoff)),
-            readLimited(limit, (rs, i) -> rs.getString(1))
+            readLimited(limit, (rs, _) -> rs.getString(1))
         ));
     }
 
@@ -698,7 +698,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         return Objects.requireNonNull(jdbc.execute(
             FIND_PRUNABLE_AUTH_CODE_IDS_SQL,
             new MapSqlParameterSource("cutoff", timestamps.write(cutoff)),
-            readLimited(limit, (rs, i) -> rs.getString(1))
+            readLimited(limit, (rs, _) -> rs.getString(1))
         ));
     }
 
@@ -718,7 +718,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
         return Objects.requireNonNull(jdbc.execute(
             FIND_PRUNABLE_UNUSED_DCR_CLIENT_IDS_SQL,
             new MapSqlParameterSource("before", timestamps.write(revokedBefore)),
-            readLimited(limit, (rs, i) -> rs.getString(1))
+            readLimited(limit, (rs, _) -> rs.getString(1))
         ));
     }
 
@@ -729,7 +729,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
             new MapSqlParameterSource()
                 .addValue("before", timestamps.write(createdBefore))
                 .addValue("now", timestamps.write(now)),
-            readLimited(limit, (rs, i) -> rs.getString(1))
+            readLimited(limit, (rs, _) -> rs.getString(1))
         ));
     }
 

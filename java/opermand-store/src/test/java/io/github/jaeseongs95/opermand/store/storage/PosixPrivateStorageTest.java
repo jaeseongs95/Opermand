@@ -82,7 +82,7 @@ class PosixPrivateStorageTest {
     @Test
     @DisplayName("a file store that ignores the mode of a new folder: every folder that the call created is removed and the answer is UnsafeStorageException")
     void aNewFolderWithWideRightsIsRemoved() {
-        PosixPrivateStorage ignoringModes = new PosixPrivateStorage(path -> WIDE);
+        PosixPrivateStorage ignoringModes = new PosixPrivateStorage(_ -> WIDE);
         Path folder = directory.resolve("outer").resolve("inner");
 
         assertThatThrownBy(() -> ignoringModes.createFolder(folder)).isInstanceOf(UnsafeStorageException.class).hasMessageContaining("ignored the mode")
@@ -105,10 +105,14 @@ class PosixPrivateStorageTest {
     @Test
     @DisplayName("a file store that ignores the mode of a new file: the file is closed and removed, and the answer is UnsafeStorageException")
     void aNewFileWithWideRightsIsRemoved() {
-        PosixPrivateStorage ignoringModes = new PosixPrivateStorage(path -> WIDE);
+        PosixPrivateStorage ignoringModes = new PosixPrivateStorage(_ -> WIDE);
         Path file = directory.resolve("payload.part");
 
-        assertThatThrownBy(() -> ignoringModes.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))).isInstanceOf(UnsafeStorageException.class)
+        assertThatThrownBy(() -> {
+            try (FileChannel opened = ignoringModes.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                throw new AssertionError("expected open() to fail" + ", got " + opened);
+            }
+        }).isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("ignored the mode");
 
         assertThat(file).doesNotExist();
@@ -120,7 +124,7 @@ class PosixPrivateStorageTest {
         Path child = directory.resolve("child");
         // The read-back is the test's value (wide rights); it also puts a file in the new folder, so that the removal that follows fails.
         // A folder that is not empty cannot be removed by any account, root included; taking the parent's write right away would not stop root.
-        PosixPrivateStorage ignoringModes = new PosixPrivateStorage(path -> {
+        PosixPrivateStorage ignoringModes = new PosixPrivateStorage(_ -> {
             Files.createFile(child.resolve("kept"));
             return WIDE;
         });
@@ -134,7 +138,7 @@ class PosixPrivateStorageTest {
     @Test
     @DisplayName("a mode that cannot be read back is not shown to be private: what the call created is removed and the cause is kept")
     void aModeThatCannotBeReadIsRefused() {
-        PosixPrivateStorage unreadable = new PosixPrivateStorage(path -> {
+        PosixPrivateStorage unreadable = new PosixPrivateStorage(_ -> {
             throw new IOException("no permissions to read");
         });
         Path folder = directory.resolve("outer");

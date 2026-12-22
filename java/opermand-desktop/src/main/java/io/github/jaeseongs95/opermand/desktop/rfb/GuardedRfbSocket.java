@@ -20,8 +20,9 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 
 /**
  * Inspects and constrains the RFB wire protocol prior to delegating bytes to the Vernacular client,
- * rejecting disallowed or unsupported security types, unknown messages or encodings, oversized handshake headers,
- * clipboard payloads, or rectangles (including resize pseudo-encodings exceeding {@code maxPixels}) before memory allocation occurs.
+ * rejecting disallowed or unsupported security types, unknown messages, and unknown encodings.
+ * It also rejects oversized handshake headers, clipboard payloads, and rectangles (including resize
+ * pseudo-encodings exceeding {@code maxPixels}) before memory allocation occurs.
  */
 final class GuardedRfbSocket extends Socket {
 
@@ -379,7 +380,10 @@ final class GuardedRfbSocket extends Socket {
                     yield true;
                 }
                 case SERVER_MESSAGE -> readServerMessage();
-                case FB_RECT_HEADER -> readFramebufferRectHeader();
+                case FB_RECT_HEADER -> {
+                    readFramebufferRectHeader();
+                    yield true;
+                }
                 case HEXTILE_TILE -> {
                     readHextileTile();
                     yield true;
@@ -590,7 +594,7 @@ final class GuardedRfbSocket extends Socket {
             };
         }
 
-        private boolean readFramebufferRectHeader() throws IOException {
+        private void readFramebufferRectHeader() throws IOException {
             byte[] header = readExact(12);
             int width = readUnsignedShortBigEndian(header, 4);
             int height = readUnsignedShortBigEndian(header, 6);
@@ -599,14 +603,13 @@ final class GuardedRfbSocket extends Socket {
             Phase afterRect = remainingRectangles > 0 ? Phase.FB_RECT_HEADER : Phase.SERVER_MESSAGE;
             long pixels = (long) width * (long) height;
 
-            return switch (encoding) {
+            switch (encoding) {
                 case ENC_DESKTOP_SIZE -> {
                     if (width <= 0 || height <= 0 || pixels > maxPixels) {
                         throw frameLimitExceeded("RFB DesktopSize dimensions exceed allowed maxPixels");
                     }
                     stage(header);
                     phase = afterRect;
-                    yield true;
                 }
                 case ENC_EXTENDED_DESKTOP_SIZE -> {
                     if (width <= 0 || height <= 0 || pixels > maxPixels) {
@@ -619,7 +622,6 @@ final class GuardedRfbSocket extends Socket {
                     combined[12] = countByte[0];
                     stage(combined);
                     enterStream(3L + 16L * numScreens, afterRect);
-                    yield true;
                 }
                 case ENC_RAW -> {
                     if (pixels > maxPixels) {
@@ -627,7 +629,6 @@ final class GuardedRfbSocket extends Socket {
                     }
                     stage(header);
                     enterStream(pixels * bytesPerPixel, afterRect);
-                    yield true;
                 }
                 case ENC_COPYRECT -> {
                     if (pixels > maxPixels) {
@@ -635,7 +636,6 @@ final class GuardedRfbSocket extends Socket {
                     }
                     stage(header);
                     enterStream(4L, afterRect);
-                    yield true;
                 }
                 case ENC_RRE -> {
                     if (pixels > maxPixels) {
@@ -652,7 +652,6 @@ final class GuardedRfbSocket extends Socket {
                     stage(combined);
                     int bpp = bytesPerPixel;
                     enterStream(bpp + (long) numSubrects * (bpp + 8L), afterRect);
-                    yield true;
                 }
                 case ENC_HEXTILE -> {
                     if (pixels > maxPixels) {
@@ -671,7 +670,6 @@ final class GuardedRfbSocket extends Socket {
                         hextileAfterRect = afterRect;
                         phase = Phase.HEXTILE_TILE;
                     }
-                    yield true;
                 }
                 case ENC_ZLIB -> {
                     if (pixels > maxPixels) {
@@ -687,7 +685,6 @@ final class GuardedRfbSocket extends Socket {
                     System.arraycopy(lenBytes, 0, combined, 12, 4);
                     stage(combined);
                     enterStream(compressedLen, afterRect);
-                    yield true;
                 }
                 case ENC_CURSOR -> {
                     if (pixels > maxPixels) {
@@ -700,10 +697,9 @@ final class GuardedRfbSocket extends Socket {
                     } else {
                         phase = afterRect;
                     }
-                    yield true;
                 }
                 default -> throw unsupportedEncoding("Unsupported RFB rectangle encoding: " + encoding);
-            };
+            }
         }
 
         private void readHextileTile() throws IOException {
@@ -844,83 +840,88 @@ final class GuardedRfbSocket extends Socket {
             Objects.checkFromIndexSize(off, len, b.length);
             int idx = off;
             int remaining = len;
-            while (remaining > 0 && outPhase != OutPhase.UNTRACKED) {
-                switch (outPhase) {
-                    case CLIENT_BANNER -> {
-                        int take = Math.min(BANNER_LENGTH - clientBannerPos, remaining);
-                        System.arraycopy(b, idx, clientBannerBuf, clientBannerPos, take);
-                        clientBannerPos += take;
-                        idx += take;
-                        remaining -= take;
-                        if (clientBannerPos == BANNER_LENGTH) {
-                            clientMinorVersion = parseMinorVersion(clientBannerBuf);
-                            outPhase = OutPhase.UNTRACKED;
-                        }
-                    }
-                    case AWAIT_SECURITY_CHOICE -> {
-                        int choice = b[idx] & 0xFF;
-                        idx++;
-                        remaining--;
-                        outPhase = OutPhase.UNTRACKED;
-                        guardedIn.onClientSecurityChoice(awaitingMinor, choice);
-                    }
-                    case VNC_AUTH_RESPONSE -> {
-                        int take = Math.min(remainingFixedOutBytes, remaining);
-                        remainingFixedOutBytes -= take;
-                        idx += take;
-                        remaining -= take;
-                        if (remainingFixedOutBytes == 0) {
-                            outPhase = OutPhase.CLIENT_INIT;
-                        }
-                    }
-                    case CLIENT_INIT -> {
-                        idx++;
-                        remaining--;
-                        outPhase = OutPhase.CLIENT_MESSAGE_HEADER;
-                        currentClientMsgType = -1;
-                        clientMsgHeaderPos = 0;
-                        clientMsgHeaderTarget = 0;
-                    }
-                    case CLIENT_MESSAGE_HEADER -> {
-                        if (currentClientMsgType < 0) {
-                            currentClientMsgType = b[idx] & 0xFF;
-                            clientMsgHeaderBuf[0] = b[idx];
-                            clientMsgHeaderPos = 1;
-                            idx++;
-                            remaining--;
-                            clientMsgHeaderTarget = clientMessageHeaderLength(currentClientMsgType);
-                            if (clientMsgHeaderTarget < 0) {
-                                outPhase = OutPhase.UNTRACKED;
-                                break;
-                            }
-                        }
-                        int take = Math.min(clientMsgHeaderTarget - clientMsgHeaderPos, remaining);
-                        if (take > 0) {
-                            System.arraycopy(b, idx, clientMsgHeaderBuf, clientMsgHeaderPos, take);
-                            clientMsgHeaderPos += take;
+            int nextBpp;
+            try {
+                while (remaining > 0 && outPhase != OutPhase.UNTRACKED) {
+                    switch (outPhase) {
+                        case CLIENT_BANNER -> {
+                            int take = Math.min(BANNER_LENGTH - clientBannerPos, remaining);
+                            System.arraycopy(b, idx, clientBannerBuf, clientBannerPos, take);
+                            clientBannerPos += take;
                             idx += take;
                             remaining -= take;
+                            if (clientBannerPos == BANNER_LENGTH) {
+                                clientMinorVersion = parseMinorVersion(clientBannerBuf);
+                                outPhase = OutPhase.UNTRACKED;
+                            }
                         }
-                        if (clientMsgHeaderPos == clientMsgHeaderTarget) {
-                            finishClientMessageHeader();
+                        case AWAIT_SECURITY_CHOICE -> {
+                            int choice = b[idx] & 0xFF;
+                            idx++;
+                            remaining--;
+                            outPhase = OutPhase.UNTRACKED;
+                            guardedIn.onClientSecurityChoice(awaitingMinor, choice);
                         }
+                        case VNC_AUTH_RESPONSE -> {
+                            int take = Math.min(remainingFixedOutBytes, remaining);
+                            remainingFixedOutBytes -= take;
+                            idx += take;
+                            remaining -= take;
+                            if (remainingFixedOutBytes == 0) {
+                                outPhase = OutPhase.CLIENT_INIT;
+                            }
+                        }
+                        case CLIENT_INIT -> {
+                            idx++;
+                            remaining--;
+                            outPhase = OutPhase.CLIENT_MESSAGE_HEADER;
+                            currentClientMsgType = -1;
+                            clientMsgHeaderPos = 0;
+                            clientMsgHeaderTarget = 0;
+                        }
+                        case CLIENT_MESSAGE_HEADER -> {
+                            if (currentClientMsgType < 0) {
+                                currentClientMsgType = b[idx] & 0xFF;
+                                clientMsgHeaderBuf[0] = b[idx];
+                                clientMsgHeaderPos = 1;
+                                idx++;
+                                remaining--;
+                                clientMsgHeaderTarget = clientMessageHeaderLength(currentClientMsgType);
+                                if (clientMsgHeaderTarget < 0) {
+                                    outPhase = OutPhase.UNTRACKED;
+                                    break;
+                                }
+                            }
+                            int take = Math.min(clientMsgHeaderTarget - clientMsgHeaderPos, remaining);
+                            if (take > 0) {
+                                System.arraycopy(b, idx, clientMsgHeaderBuf, clientMsgHeaderPos, take);
+                                clientMsgHeaderPos += take;
+                                idx += take;
+                                remaining -= take;
+                            }
+                            if (clientMsgHeaderPos == clientMsgHeaderTarget) {
+                                finishClientMessageHeader();
+                            }
+                        }
+                        case CLIENT_MESSAGE_BODY -> {
+                            int take = (int) Math.min(remainingClientBodyBytes, remaining);
+                            remainingClientBodyBytes -= take;
+                            idx += take;
+                            remaining -= take;
+                            if (remainingClientBodyBytes == 0L) {
+                                resetClientMessage();
+                            }
+                        }
+                        case UNTRACKED -> remaining = 0;
                     }
-                    case CLIENT_MESSAGE_BODY -> {
-                        int take = (int) Math.min(remainingClientBodyBytes, remaining);
-                        remainingClientBodyBytes -= take;
-                        idx += take;
-                        remaining -= take;
-                        if (remainingClientBodyBytes == 0L) {
-                            resetClientMessage();
-                        }
-                    }
-                    case UNTRACKED -> remaining = 0;
                 }
-            }
-            int nextBpp = pendingSetPixelFormatBpp;
-            raw.write(b, off, len);
-            if (nextBpp >= 0) {
+                nextBpp = pendingSetPixelFormatBpp;
                 pendingSetPixelFormatBpp = -1;
+                raw.write(b, off, len);
+            } finally {
+                pendingSetPixelFormatBpp = -1;
+            }
+            if (nextBpp >= 0) {
                 updateBytesPerPixel(nextBpp);
             }
         }

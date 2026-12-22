@@ -157,6 +157,55 @@ class WindowsCredReadKeychainTest {
             .isEqualTo("한글비밀번호");
         assertThat(WindowsCredReadKeychain.decodeCredentialBlob("한글비밀UTF8".getBytes(StandardCharsets.UTF_8)))
             .isEqualTo("한글비밀UTF8");
+        byte[] bomValid = new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, 'o', 'k', '!'};
+        assertThat(WindowsCredReadKeychain.decodeCredentialBlob(bomValid)).isEqualTo("ok!");
+        assertThat(WindowsCredReadKeychain.decodeCredentialBlob("한".getBytes(StandardCharsets.UTF_8))).isEqualTo("한");
+        assertThat(WindowsCredReadKeychain.decodeCredentialBlob(new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF})).isEmpty();
+    }
+
+    @Test
+    @DisplayName("decodeCredentialBlob and lookup fail closed on malformed UTF-8 BOM and odd-length blobs")
+    void rejectsMalformedUtf8BomAndOddLengthBlobs() throws Throwable {
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, (byte) 0xC3, 0x28}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-8");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, (byte) 0x80}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-8");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0xC3, 0x28, 0x41}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-8");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0x80}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-8");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0xE2, (byte) 0x82, 0x41}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-8");
+
+        java.util.concurrent.atomic.AtomicInteger freeCount = new java.util.concurrent.atomic.AtomicInteger();
+        try (Arena arena = Arena.ofConfined()) {
+            byte[] badBomBlob = new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF, (byte) 0xC3, 0x28};
+            MemorySegment blobSeg = arena.allocate(badBomBlob.length);
+            blobSeg.copyFrom(MemorySegment.ofArray(badBomBlob));
+            MemorySegment cred = arena.allocate(CREDENTIAL_W_LAYOUT);
+            TYPE.set(cred, 0L, CRED_TYPE_GENERIC);
+            BLOB_SIZE.set(cred, 0L, badBomBlob.length);
+            BLOB.set(cred, 0L, blobSeg);
+            MethodHandle readStub = MethodHandles.lookup().findStatic(
+                WindowsCredReadKeychainTest.class,
+                "returnStubCredential",
+                MethodType.methodType(int.class, MemorySegment.class, MemorySegment.class, MemorySegment.class, int.class, int.class, MemorySegment.class)
+            ).bindTo(cred);
+            MethodHandle freeStub = MethodHandles.lookup().findStatic(
+                WindowsCredReadKeychainTest.class,
+                "countStubFree",
+                MethodType.methodType(void.class, java.util.concurrent.atomic.AtomicInteger.class, MemorySegment.class)
+            ).bindTo(freeCount);
+
+            WindowsCredReadKeychain kc = new WindowsCredReadKeychain(readStub, freeStub);
+            assertThat(kc.lookup("svc", "acct")).isInstanceOf(KeychainLookupResult.Unavailable.class);
+            assertThat(freeCount.get()).isEqualTo(1);
+        }
     }
 
     @Test
@@ -228,5 +277,16 @@ class WindowsCredReadKeychainTest {
         MemorySegment state, MemorySegment target, int type, int flags, MemorySegment outCred
     ) {
         throw new IllegalStateException("simulated-runtime-fault");
+    }
+
+    private static int returnStubCredential(
+        MemorySegment toWrite, MemorySegment state, MemorySegment target, int type, int flags, MemorySegment outCred
+    ) {
+        outCred.set(ValueLayout.ADDRESS, 0L, toWrite);
+        return 1;
+    }
+
+    private static void countStubFree(java.util.concurrent.atomic.AtomicInteger counter, MemorySegment ptr) {
+        counter.incrementAndGet();
     }
 }

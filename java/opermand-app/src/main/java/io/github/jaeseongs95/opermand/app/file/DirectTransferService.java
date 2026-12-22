@@ -524,7 +524,7 @@ public class DirectTransferService {
                 }
                 int n = read.channel().read(buffer);
                 if (n < 0) {
-                    break;
+                    throw new IOException("Unexpected EOF reading stored payload bytes (" + remaining + " bytes remaining)");
                 }
                 if (n == 0) {
                     throw new IOException("Payload channel returned 0 bytes before reaching end-of-stream");
@@ -544,7 +544,15 @@ public class DirectTransferService {
             return;
         }
         if (channel instanceof SeekableByteChannel seekable) {
+            long size = seekable.size();
+            if (size < bytesToSkip) {
+                throw new IOException("Unexpected EOF while skipping stored payload (" + (bytesToSkip - size) + " bytes short)");
+            }
             seekable.position(bytesToSkip);
+            long actualPosition = seekable.position();
+            if (actualPosition != bytesToSkip) {
+                throw new IOException("Unexpected EOF while seeking stored payload (expected offset " + bytesToSkip + ", got " + actualPosition + ")");
+            }
             return;
         }
         ByteBuffer scratch = ByteBuffer.allocate((int) Math.min(16384L, bytesToSkip));
@@ -556,7 +564,7 @@ public class DirectTransferService {
             }
             int read = channel.read(scratch);
             if (read < 0) {
-                break;
+                throw new IOException("Unexpected EOF while skipping stored payload (" + remaining + " bytes remaining)");
             }
             if (read == 0) {
                 throw new IOException("Payload channel returned 0 bytes while skipping before end-of-stream");

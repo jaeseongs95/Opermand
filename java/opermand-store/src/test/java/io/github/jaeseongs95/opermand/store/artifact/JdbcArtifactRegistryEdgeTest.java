@@ -51,8 +51,6 @@ class JdbcArtifactRegistryEdgeTest {
     private static final DiskCheck AMPLE_DISK = DiskCheck.measure(() -> new DiskSpace(100_000_000L));
     private static final DiskCheck LOW_DISK = DiskCheck.measure(() -> new DiskSpace(10L));
 
-    private final ArtifactFixtures fixtures = new ArtifactFixtures();
-
     @Test
     @DisplayName("Validates reserve, append, and appendIdempotent size/state/digest/expiry edge cases")
     void validatesReserveAppendAndAppendIdempotentBoundaries() {

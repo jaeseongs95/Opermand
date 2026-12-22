@@ -398,6 +398,16 @@ class DirectTransferServiceTest {
             .extracting(e -> ((RequestRefusedException) e).code())
             .isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
 
+        // Extra bytes beyond declared size fail closed both in a single read and across subsequent reads
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel("abcdef".getBytes(StandardCharsets.UTF_8), 16), 6L));
+        assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR));
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel("abcdef".getBytes(StandardCharsets.UTF_8), 5), 6L));
+        assertThatThrownBy(() -> service.finishUpload(ART_ID, OWNER))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR));
+
         // readRange and skipFully reject zero-progress read() == 0 instead of returning truncated empty pages
         Operation completedDownload = completedDownloadOperation();
         ArtifactRecord downloadReady = downloadArtifact(ArtifactState.READY, 10L, new ContentDigest.Sealed(DIGEST));
@@ -460,6 +470,7 @@ class DirectTransferServiceTest {
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
         assertThatThrownBy(() -> {
             try (DirectTransferService.VerifiedDownload _ = service.requireVerifiedDownload(OP_ID)) {
+                org.assertj.core.api.Assertions.fail("Expected RequestRefusedException");
             }
         })
             .isInstanceOf(RequestRefusedException.class)
@@ -477,6 +488,7 @@ class DirectTransferServiceTest {
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
         assertThatThrownBy(() -> {
             try (DirectTransferService.VerifiedDownload _ = service.requireVerifiedDownload(OP_ID)) {
+                org.assertj.core.api.Assertions.fail("Expected RequestRefusedException");
             }
         })
             .isInstanceOf(RequestRefusedException.class)
@@ -491,6 +503,7 @@ class DirectTransferServiceTest {
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
         assertThatThrownBy(() -> {
             try (DirectTransferService.VerifiedDownload _ = service.requireVerifiedDownload(OP_ID)) {
+                org.assertj.core.api.Assertions.fail("Expected RequestRefusedException");
             }
         })
             .isInstanceOf(RequestRefusedException.class)
@@ -522,10 +535,32 @@ class DirectTransferServiceTest {
         ArtifactPage nonSeekablePage = service.readDownloadPage(OP_ID, 17000L, 100);
         assertThat(nonSeekablePage.bytes()).isEqualTo(100);
 
-        // Non-seekable early EOF during skip and during read
+        // Non-seekable early EOF during skip and during read fails closed instead of returning empty/short pages with eof=false
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel("abc".getBytes(StandardCharsets.UTF_8), 2), big.length));
-        ArtifactPage shortAfterSkip = service.readDownloadPage(OP_ID, 100L, 50);
-        assertThat(shortAfterSkip.bytes()).isZero();
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 100L, 50))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE));
+
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel("abc".getBytes(StandardCharsets.UTF_8), 2), 10L));
+        when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(readyTen));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 10))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE));
+
+        // SeekableByteChannel early EOF during skip and read fails closed instead of looping with eof=false
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new InMemorySeekableChannel("abc".getBytes(StandardCharsets.UTF_8)), 3L));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 5L, 5))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE));
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new InMemorySeekableChannel("abc".getBytes(StandardCharsets.UTF_8)), 3L));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 10))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE));
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new InMemorySeekableChannel("abc".getBytes(StandardCharsets.UTF_8), 10L), 10L));
+        assertThatThrownBy(() -> service.readDownloadPage(OP_ID, 0L, 10))
+            .isInstanceOfSatisfying(RequestRefusedException.class,
+                ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_READ_UNAVAILABLE));
+        when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(readyBig));
 
         // Read IO failure
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(failingReadChannel(), big.length));
@@ -546,8 +581,8 @@ class DirectTransferServiceTest {
             new ArtifactDestination.Assigned(REMOTE_PATH, TARGET_ID, TARGET.revision(), BindingKind.BOUND),
             OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST);
         java.util.concurrent.atomic.AtomicReference<ArtifactRecord> persisted = new java.util.concurrent.atomic.AtomicReference<>();
-        when(registry.findTransferByKey(OWNER, duplicateKey)).thenAnswer(inv -> Optional.ofNullable(persisted.get()));
-        when(registry.reserve(any(), any(), any())).thenAnswer(inv -> {
+        when(registry.findTransferByKey(OWNER, duplicateKey)).thenAnswer(_ -> Optional.ofNullable(persisted.get()));
+        when(registry.reserve(any(), any(), any())).thenAnswer(_ -> {
             ArtifactId aid = new ArtifactId(String.format("%048x", 1L));
             ArtifactRecord rec = new ArtifactRecord(aid, specWithKey, ArtifactState.STAGING, 0, 0,
                 new ContentDigest.Sealed(DIGEST), new ArtifactSubmission.NotSubmitted(),
@@ -583,8 +618,8 @@ class DirectTransferServiceTest {
             OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(15), DIGEST);
         java.util.concurrent.CyclicBarrier barrier = new java.util.concurrent.CyclicBarrier(2);
         java.util.concurrent.atomic.AtomicReference<ArtifactRecord> persisted = new java.util.concurrent.atomic.AtomicReference<>();
-        when(registry.findTransferByKey(OWNER, duplicateKey)).thenAnswer(inv -> Optional.ofNullable(persisted.get()));
-        when(registry.reserve(any(), any(), any())).thenAnswer(inv -> {
+        when(registry.findTransferByKey(OWNER, duplicateKey)).thenAnswer(_ -> Optional.ofNullable(persisted.get()));
+        when(registry.reserve(any(), any(), any())).thenAnswer(_ -> {
             barrier.await(5, java.util.concurrent.TimeUnit.SECONDS);
             ArtifactId aid = new ArtifactId(String.format("%048x", 1L));
             ArtifactRecord rec = new ArtifactRecord(aid, specWithKey, ArtifactState.STAGING, 0, 0,
@@ -761,12 +796,13 @@ class DirectTransferServiceTest {
 
         org.mockito.Mockito.clearInvocations(payloads);
         assertThatThrownBy(() -> {
-            try (DirectTransferService.VerifiedDownload _ = service.requireVerifiedDownload(OP_ID, (art, sha) -> false)) {
+            try (DirectTransferService.VerifiedDownload _ = service.requireVerifiedDownload(OP_ID, (_, _) -> false)) {
+                org.assertj.core.api.Assertions.fail("Expected RequestRefusedException");
             }
         })
             .isInstanceOfSatisfying(RequestRefusedException.class,
                 ex -> assertThat(ex.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY));
-        org.mockito.Mockito.verify(payloads, org.mockito.Mockito.never()).open(any());
+        org.mockito.Mockito.verifyNoInteractions(payloads);
     }
 
     private ArtifactRecord transferUploadRecord(ArtifactState state, long size, long received, int chunks,
@@ -896,11 +932,17 @@ class DirectTransferServiceTest {
 
     private static final class InMemorySeekableChannel implements SeekableByteChannel {
         private final byte[] data;
+        private final long reportedSize;
         private long pos;
         private boolean open = true;
 
         InMemorySeekableChannel(byte[] data) {
+            this(data, data.length);
+        }
+
+        InMemorySeekableChannel(byte[] data, long reportedSize) {
             this.data = data;
+            this.reportedSize = reportedSize;
         }
 
         @Override
@@ -932,7 +974,7 @@ class DirectTransferServiceTest {
 
         @Override
         public long size() {
-            return data.length;
+            return reportedSize;
         }
 
         @Override

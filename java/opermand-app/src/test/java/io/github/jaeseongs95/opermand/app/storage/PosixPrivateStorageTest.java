@@ -58,7 +58,7 @@ class PosixPrivateStorageTest {
     @DisplayName("createFolder creates missing parent hierarchy with owner-only POSIX mode and skips existing ancestors")
     void createFolderCreatesMissingParentsWithOwnerOnlyMode(@TempDir Path root) throws IOException {
         SimulatedPosixFs fs = new SimulatedPosixFs();
-        PosixPrivateStorage storage = new PosixPrivateStorage(path -> DIR_OWNER_ONLY);
+        PosixPrivateStorage storage = new PosixPrivateStorage(_ -> DIR_OWNER_ONLY);
 
         Path target = fs.wrap(root.resolve("a").resolve("b").resolve("c"));
         storage.createFolder(target);
@@ -87,7 +87,7 @@ class PosixPrivateStorageTest {
             throw new AccessDeniedException(realDeniedDir.toString());
         });
 
-        PosixPrivateStorage storage = new PosixPrivateStorage(path -> DIR_OWNER_ONLY);
+        PosixPrivateStorage storage = new PosixPrivateStorage(_ -> DIR_OWNER_ONLY);
         storage.createFolder(fs.wrap(realExistingDir.resolve("child")));
         storage.createFolder(fs.wrap(realDeniedDir.resolve("child")));
 
@@ -109,7 +109,7 @@ class PosixPrivateStorageTest {
             throw new AccessDeniedException(deniedMissing.toString());
         });
 
-        PosixPrivateStorage storage = new PosixPrivateStorage(path -> DIR_OWNER_ONLY);
+        PosixPrivateStorage storage = new PosixPrivateStorage(_ -> DIR_OWNER_ONLY);
 
         assertThatThrownBy(() -> storage.createFolder(fs.wrap(regularFile)))
             .isInstanceOf(FileAlreadyExistsException.class);
@@ -143,7 +143,7 @@ class PosixPrivateStorageTest {
         SimulatedPosixFs fs = new SimulatedPosixFs();
         Path target = root.resolve("unremovable");
         fs.failDeletePaths.add(target.toAbsolutePath());
-        PosixPrivateStorage storage = new PosixPrivateStorage(path -> {
+        PosixPrivateStorage storage = new PosixPrivateStorage(_ -> {
             throw new IOException("stat failed");
         });
 
@@ -164,13 +164,14 @@ class PosixPrivateStorageTest {
         SimulatedPosixFs fs = new SimulatedPosixFs();
         Path existing = Files.writeString(root.resolve("existing.dat"), "hello");
         AtomicBoolean readerCalled = new AtomicBoolean(false);
-        PosixPrivateStorage storage = new PosixPrivateStorage(path -> {
+        PosixPrivateStorage storage = new PosixPrivateStorage(_ -> {
             readerCalled.set(true);
             return FILE_OWNER_ONLY;
         });
 
         assertThatThrownBy(() -> {
             try (FileChannel _ = storage.open(fs.wrap(existing), Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE))) {
+                org.assertj.core.api.Assertions.fail("Expected IllegalArgumentException");
             }
         })
             .isInstanceOf(IllegalArgumentException.class)
@@ -187,7 +188,7 @@ class PosixPrivateStorageTest {
     void openCreateNewSucceedsWithOwnerOnlyMode(@TempDir Path root) throws IOException {
         SimulatedPosixFs fs = new SimulatedPosixFs();
         Path file = root.resolve("secret.bin");
-        PosixPrivateStorage storage = new PosixPrivateStorage(path -> FILE_OWNER_ONLY);
+        PosixPrivateStorage storage = new PosixPrivateStorage(_ -> FILE_OWNER_ONLY);
 
         try (FileChannel channel = storage.open(fs.wrap(file), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
             assertThat(channel.write(ByteBuffer.wrap(new byte[] {1, 2, 3}))).isEqualTo(3);
@@ -202,11 +203,12 @@ class PosixPrivateStorageTest {
     void openCreateNewCleansUpAndRecordsSuppressedCloseFailure(@TempDir Path root) {
         SimulatedPosixFs fs = new SimulatedPosixFs();
         Path wideFile = root.resolve("wide.bin");
-        PosixPrivateStorage storage = new PosixPrivateStorage(path -> Set.of(
+        PosixPrivateStorage storage = new PosixPrivateStorage(_ -> Set.of(
             PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OTHERS_READ));
 
         assertThatThrownBy(() -> {
             try (FileChannel _ = storage.open(fs.wrap(wideFile), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                org.assertj.core.api.Assertions.fail("Expected UnsafeStorageException");
             }
         })
             .isInstanceOf(UnsafeStorageException.class)
@@ -216,12 +218,13 @@ class PosixPrivateStorageTest {
 
         Path closeFailsFile = root.resolve("close-fails.bin");
         fs.failClosePaths.add(closeFailsFile.toAbsolutePath());
-        PosixPrivateStorage runtimeFailureStorage = new PosixPrivateStorage(path -> {
+        PosixPrivateStorage runtimeFailureStorage = new PosixPrivateStorage(_ -> {
             throw new SecurityException("denied");
         });
 
         assertThatThrownBy(() -> {
             try (FileChannel _ = runtimeFailureStorage.open(fs.wrap(closeFailsFile), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                org.assertj.core.api.Assertions.fail("Expected UnsafeStorageException");
             }
         })
             .isInstanceOf(UnsafeStorageException.class)
@@ -230,6 +233,26 @@ class PosixPrivateStorageTest {
                 assertThat(ex.getSuppressed()).hasSize(1);
                 assertThat(ex.getSuppressed()[0]).isInstanceOf(IOException.class).hasMessage("close failed");
             });
+    }
+
+    @Test
+    @DisplayName("verifyOwnerOnly falls back to absolute parent when given a single-segment path whose getParent is null")
+    void verifyOwnerOnlyHandlesNullParentPath(@TempDir Path root) throws IOException {
+        SimulatedPosixFs fs = new SimulatedPosixFs();
+        Path realKey = Files.writeString(root.resolve("single-segment.key"), "k");
+        Path nullParentPath = fs.wrapWithoutParent(realKey);
+        java.util.concurrent.atomic.AtomicReference<Path> seenProbe = new java.util.concurrent.atomic.AtomicReference<>();
+        PosixPrivateStorage storage = new PosixPrivateStorage(
+            _ -> FILE_OWNER_ONLY,
+            _ -> 1000,
+            probeDir -> {
+                seenProbe.set(java.util.Objects.requireNonNull(probeDir, "probeDir was null!"));
+                return 1000;
+            }
+        );
+
+        storage.verifyOwnerOnly(nullParentPath);
+        assertThat(seenProbe.get().toString()).isEqualTo(realKey.toAbsolutePath().getParent().toString());
     }
 
     @FunctionalInterface
@@ -248,7 +271,11 @@ class PosixPrivateStorageTest {
         private final SimulatedFileSystem fileSystem = new SimulatedFileSystem(provider);
 
         Path wrap(Path real) {
-            return new SimulatedPath(fileSystem, real);
+            return new SimulatedPath(fileSystem, real, false);
+        }
+
+        Path wrapWithoutParent(Path real) {
+            return new SimulatedPath(fileSystem, real, true);
         }
 
         private static Path unwrap(Path path) {
@@ -485,9 +512,13 @@ class PosixPrivateStorageTest {
         }
     }
 
-    private record SimulatedPath(SimulatedFileSystem fs, Path delegate) implements Path {
+    private record SimulatedPath(SimulatedFileSystem fs, Path delegate, boolean hideParent) implements Path {
+        private SimulatedPath(SimulatedFileSystem fs, Path delegate) {
+            this(fs, delegate, false);
+        }
+
         private Path wrapOrNull(Path p) {
-            return p == null ? null : new SimulatedPath(fs, p);
+            return p == null ? null : new SimulatedPath(fs, p, false);
         }
 
         @Override
@@ -512,7 +543,7 @@ class PosixPrivateStorageTest {
 
         @Override
         public Path getParent() {
-            return wrapOrNull(delegate.getParent());
+            return hideParent ? null : wrapOrNull(delegate.getParent());
         }
 
         @Override

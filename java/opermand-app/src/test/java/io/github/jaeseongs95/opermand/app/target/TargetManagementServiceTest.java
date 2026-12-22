@@ -277,10 +277,10 @@ class TargetManagementServiceTest {
 
         TargetManagementService svc = new TargetManagementService(
             registry, store, secretStore,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             _ -> {},
             _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
-            ev -> {
+            _ -> {
                 if (failAudit.get()) {
                     throw new IllegalStateException("simulated tx abort");
                 }
@@ -341,12 +341,12 @@ class TargetManagementServiceTest {
 
         TargetManagementService svc = new TargetManagementService(
             registry, store, secretStore,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             evicted::add,
             alias -> failReadProbe.get() && alias.value().endsWith("_ro")
                 ? new SshConnectionTester.ConnectionTestResult.Unreachable("AUTHENTICATION_FAILED", "read denied")
                 : new SshConnectionTester.ConnectionTestResult.Reachable(7L),
-            ev -> {
+            _ -> {
                 if (failAudit.get()) {
                     throw new IllegalStateException("abort update");
                 }
@@ -530,8 +530,8 @@ class TargetManagementServiceTest {
 
         // Null secretStore rejects stored secret write with SECRET_ERROR
         TargetManagementService noVaultSvc = new TargetManagementService(
-            registry, store, null, id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
-            _ -> {}, alias -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
+            registry, store, null, _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> {}, _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             _ -> {}, new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
         );
         assertThatThrownBy(() -> noVaultSvc.attach(directAttach(7L, "nv1", "h.internal", null, SecretValue.of("pw")), "o"))
@@ -1045,7 +1045,7 @@ class TargetManagementServiceTest {
         List<ProfileAlias> evicted = new ArrayList<>();
         TargetManagementService svc = new TargetManagementService(
             registry, store, throwingDeleteSecrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             evicted::add,
             _ -> new SshConnectionTester.ConnectionTestResult.Reachable(5L),
             _ -> {},
@@ -1493,7 +1493,7 @@ class TargetManagementServiceTest {
             new LiveTargetRegistry(seed, new Sha256Digester()),
             store,
             secrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             alias -> {
                 if (failEvict.get()) {
                     throw new IllegalStateException("evict boom for " + alias.value());
@@ -1564,7 +1564,7 @@ class TargetManagementServiceTest {
             new LiveTargetRegistry(seed, new Sha256Digester()),
             postCommitDroppingAttachStore,
             secrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             _ -> {},
             _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             audits::add,
@@ -1608,7 +1608,7 @@ class TargetManagementServiceTest {
             new LiveTargetRegistry(seed, new Sha256Digester()),
             postCommitDroppingUpdateStore,
             secrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             _ -> {},
             _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             audits::add,
@@ -1663,7 +1663,7 @@ class TargetManagementServiceTest {
             new LiveTargetRegistry(seed, new Sha256Digester()),
             publishFailingAttachStore,
             secrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             _ -> {},
             _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             audits::add,
@@ -1714,7 +1714,7 @@ class TargetManagementServiceTest {
             new LiveTargetRegistry(seed, new Sha256Digester()),
             publishFailingUpdateStore,
             secrets,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             _ -> {},
             _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             audits::add,
@@ -1785,7 +1785,7 @@ class TargetManagementServiceTest {
         List<AuditEvent> audits = new ArrayList<>();
         TargetManagementService svc = new TargetManagementService(
             registry, store, secretStore,
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             _ -> {},
             _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             audits::add,
@@ -1841,6 +1841,84 @@ class TargetManagementServiceTest {
     }
 
     @Test
+    @DisplayName("rejects non-canonical SHA256_PIN trailing bits and never reuses seeded vN credential revisions")
+    void rejectsNonCanonicalPinAndAdvancesPastSeededCredentialRevision() {
+        String alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        int lastIdx = alphabet.indexOf(PIN.charAt(PIN.length() - 1));
+        String nonCanonicalPin = PIN.substring(0, PIN.length() - 1) + alphabet.charAt(lastIdx ^ 1);
+
+        ManagedProfileRecord ro = new ManagedProfileRecord(
+            new ProfileAlias("seed_ro"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("seed.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord rw = new ManagedProfileRecord(
+            new ProfileAlias("seed_rw"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("seed.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord ro2 = new ManagedProfileRecord(
+            new ProfileAlias("seed_ro2"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("seed2.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_ONLY, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        ManagedProfileRecord rw2 = new ManagedProfileRecord(
+            new ProfileAlias("seed_rw2"), null, TargetOrigin.BOOTSTRAP,
+            new ConnectionProfile("seed2.internal", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.AGENT, Setting.unset(), Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        io.github.jaeseongs95.opermand.domain.target.Target seededTarget = new io.github.jaeseongs95.opermand.domain.target.Target(
+            new TargetId("seeded"),
+            io.github.jaeseongs95.opermand.domain.target.TargetDisplayName.of("Seeded"),
+            new ProfileAlias("seed_ro"), new ProfileAlias("seed_rw"), new ProfileAlias("v3"),
+            io.github.jaeseongs95.opermand.domain.target.Toggle.ON, TargetOs.LINUX,
+            io.github.jaeseongs95.opermand.domain.target.WindowsRuntime.none(),
+            Setting.unset(), new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.CapacityOverride.Inherited(),
+            new io.github.jaeseongs95.opermand.domain.target.DesktopSettings.NoDesktop(),
+            Setting.unset()
+        );
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(
+            1L, NOW, List.of(ro, rw, ro2, rw2), List.of(new ManagedTargetRecord(seededTarget, TargetOrigin.BOOTSTRAP, NOW))
+        );
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        TargetManagementService svc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()), store, new MemorySecretStore(),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> {},
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L), _ -> {},
+            new InMemoryTxManager(store), new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        svc.run();
+
+        assertThatThrownBy(() -> svc.attach(new TargetManagementPort.AttachTargetCommand(
+            1L, "badpin", "Bad Pin", TargetOs.LINUX, true, ProfileMode.DIRECT,
+            "10.0.0.10", 22, "ops", nonCanonicalPin, null, AuthMethod.AGENT,
+            null, "/srv", false, null, false, null, null, null,
+            null, null, "/srv", null, null, null, 10, 4
+        ), "owner"))
+            .isInstanceOfSatisfying(TargetManagementException.class,
+                ex -> assertThat(ex.error()).isEqualTo(TargetManagementError.INVALID_CONFIG));
+
+        var first = svc.update(new TargetId("seeded"), new TargetManagementPort.UpdateTargetCommand(
+            1L, "Seeded", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null, "seed_ro2", "seed_rw2", null, null, null, null, null, null
+        ), "owner");
+        assertThat(first.target().credentialRevision()).isEqualTo("v4");
+
+        var second = svc.update(new TargetId("seeded"), new TargetManagementPort.UpdateTargetCommand(
+            2L, "Seeded", TargetOs.LINUX, true, ProfileMode.EXISTING_PROFILES,
+            null, 22, null, null, null, null, null, null, false, null, false,
+            null, null, null, null, null, null, "seed_ro", "seed_rw", null, null, null, null, null, null
+        ), "owner");
+        assertThat(second.target().credentialRevision()).isEqualTo("v5");
+    }
+
+    @Test
     @DisplayName("rejects control and hidden Unicode across every target string field before blank checks")
     void rejectsHiddenUnicodeMatrixAcrossAllStringFields() {
         ManagedProfileRecord ro = new ManagedProfileRecord(
@@ -1860,7 +1938,7 @@ class TargetManagementServiceTest {
         InMemoryTargetStore store = new InMemoryTargetStore();
         TargetManagementService svc = new TargetManagementService(
             registry, store, new MemorySecretStore(),
-            id -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0),
             _ -> {},
             _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L),
             _ -> {},

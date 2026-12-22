@@ -10,8 +10,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.config.BeanDefinition;
 import org.springframework.beans.factory.config.BeanFactoryPostProcessor;
@@ -112,8 +110,6 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
     KeychainConfiguration.class
 })
 public class SettingsAssembly {
-
-    private static final Logger LOG = LoggerFactory.getLogger(SettingsAssembly.class);
 
     @Bean
     @ConditionalOnMissingBean

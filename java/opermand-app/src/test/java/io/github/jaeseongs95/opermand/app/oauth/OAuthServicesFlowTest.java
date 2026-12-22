@@ -771,7 +771,7 @@ class OAuthServicesFlowTest {
     }
 
     @Test
-    void offRefusesTokensUnlocksAddressesAndOnRevalidatesThem(@TempDir Path keyDir) throws Exception {
+    void offRefusesTokensUnlocksAddressesAndOnRevalidatesThem(@TempDir Path keyDir) {
         AtomicReference<OAuthServerSettings.Snapshot> saved = new AtomicReference<>();
         OAuthControlService control = controlService(saved);
         assertThatThrownBy(() -> control.updateUrls("https://other.example/mcp", AUTH_URL, PUBLIC_URL, "owner"))
@@ -1618,6 +1618,125 @@ class OAuthServicesFlowTest {
         } finally {
             failAudit.set(false);
         }
+    }
+
+    @Test
+    void controlBatchActionsIsolateAuditFailuresAndKeyAdminRejectsInvalidActors() throws Exception {
+        // 1. revokeAllConnections, clearPendingConsents, cleanupUnusedDcrClients isolate AuditFailedException and DataAccessException
+        String dcrId = ((DcrResult.Registered) tokenService.registerDcrClient("Audit Iso App", List.of("http://127.0.0.1/cb"), "none")).clientId();
+        String verifier = OAuthTokens.randomOpaqueToken(new SecureRandom(), 32);
+        assertThat(exchange(dcrId, approvedCode(dcrId, verifier), verifier)).isInstanceOf(TokenExchangeResult.Issued.class);
+        String unusedDcrId = ((DcrResult.Registered) tokenService.registerDcrClient("Unused Iso App", List.of("http://127.0.0.1/cb"), "none")).clientId();
+        String challenge = pkceChallenge(OAuthTokens.randomOpaqueToken(new SecureRandom(), 32));
+        consentService.createHandoff(new AuthorizeRequest(
+            unusedDcrId, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "st"
+        ));
+
+        OAuthControlService control = controlService(new AtomicReference<>());
+        failAudit.set(true);
+        try {
+            assertThat(control.clearPendingConsents("owner")).isEqualTo(1);
+            assertThat(control.cleanupUnusedDcrClients("owner")).isEqualTo(1);
+            assertThat(control.revokeAllConnections("incident", "owner")).isEqualTo(1);
+        } finally {
+            failAudit.set(false);
+        }
+
+        OAuthControlService dbAuditFailControl = new OAuthControlService(
+            runtime, repo, bootstrapService, pruneService, singleProvider(_ -> { }),
+            _ -> { throw new org.springframework.dao.TransientDataAccessResourceException("audit db down"); }, txManager
+        );
+        consentService.createHandoff(new AuthorizeRequest(
+            dcrId, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "st2"
+        ));
+        assertThat(dbAuditFailControl.clearPendingConsents("owner")).isEqualTo(1);
+        assertThat(dbAuditFailControl.revokeAllConnections("incident2", "owner")).isZero();
+
+        // 2. OAuthKeyAdminService rejects hidden/control actor strings before mutating keys or recording audit notes
+        SigningKeyRow activeKey = keyAdminService.listKeys().stream()
+            .filter(k -> k.state() == OAuthKeyState.ACTIVE).findFirst().orElseThrow();
+        int auditsBefore = auditEvents.size();
+        int keysBefore = keyAdminService.listKeys().size();
+        for (String badActor : List.of("owner\n\u202Eforged", "owner\0bad", "owner\u200Bbad", "owner\uD800bad")) {
+            assertThatThrownBy(() -> keyAdminService.retireKey(activeKey.keyId(), badActor))
+                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> keyAdminService.forceRetireKey(activeKey.keyId(), badActor))
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThat(auditEvents).hasSize(auditsBefore);
+        assertThat(keyAdminService.listKeys()).hasSize(keysBefore);
+    }
+
+    @Test
+    void concurrentUpdateRuntimePolicySerializesPersistenceAndMemory() throws Exception {
+        OAuthRuntimePolicy policyOne = OAuthRuntimePolicy.defaults().withDcrRedirectHosts(List.of("one.example"));
+        OAuthRuntimePolicy policyTwo = OAuthRuntimePolicy.defaults().withDcrRedirectHosts(List.of("two.example"));
+        AtomicReference<OAuthRuntimePolicy> envState = new AtomicReference<>(OAuthRuntimePolicy.defaults());
+        AtomicInteger inFlight = new AtomicInteger();
+        AtomicInteger maxInFlight = new AtomicInteger();
+        CountDownLatch t1EnteredPersist = new CountDownLatch(1);
+        CountDownLatch releaseT1 = new CountDownLatch(1);
+        AtomicBoolean failPersist = new AtomicBoolean(false);
+
+        OAuthAdminService serializedAdmin = new OAuthAdminService(
+            runtime, repo, singleProvider(next -> {
+                if (failPersist.get()) {
+                    throw new IllegalStateException("env write failed");
+                }
+                int active = inFlight.incrementAndGet();
+                maxInFlight.accumulateAndGet(active, Math::max);
+                try {
+                    if (next.equals(policyOne)) {
+                        t1EnteredPersist.countDown();
+                        try {
+                            assertThat(releaseT1.await(5, TimeUnit.SECONDS)).isTrue();
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                            throw new IllegalStateException(ie);
+                        }
+                    }
+                    envState.set(next);
+                    return true;
+                } finally {
+                    inFlight.decrementAndGet();
+                }
+            }), auditEvents::add, txManager
+        );
+
+        try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
+            AtomicReference<Thread> t2Thread = new AtomicReference<>();
+            CountDownLatch t2Starting = new CountDownLatch(1);
+            Future<Boolean> f1 = pool.submit(() -> serializedAdmin.updateRuntimePolicy(policyOne, "owner"));
+            assertThat(t1EnteredPersist.await(5, TimeUnit.SECONDS)).isTrue();
+            Future<Boolean> f2 = pool.submit(() -> {
+                t2Thread.set(Thread.currentThread());
+                t2Starting.countDown();
+                return serializedAdmin.updateRuntimePolicy(policyTwo, "owner");
+            });
+            assertThat(t2Starting.await(5, TimeUnit.SECONDS)).isTrue();
+            long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+            while (t2Thread.get().getState() != Thread.State.BLOCKED && System.nanoTime() < deadlineNanos) {
+                Thread.onSpinWait();
+            }
+            assertThat(t2Thread.get().getState()).isEqualTo(Thread.State.BLOCKED);
+            assertThat(maxInFlight.get()).isEqualTo(1);
+            releaseT1.countDown();
+            assertThat(f1.get(5, TimeUnit.SECONDS)).isTrue();
+            assertThat(f2.get(5, TimeUnit.SECONDS)).isTrue();
+        }
+        assertThat(maxInFlight.get()).isEqualTo(1);
+        assertThat(policyHolder.current()).isEqualTo(policyTwo);
+        assertThat(envState.get()).isEqualTo(policyTwo);
+
+        OAuthRuntimePolicy beforeFailure = policyHolder.current();
+        failPersist.set(true);
+        assertThatThrownBy(() -> serializedAdmin.updateRuntimePolicy(policyOne, "owner"))
+            .isInstanceOf(IllegalStateException.class);
+        assertThat(policyHolder.current()).isEqualTo(beforeFailure);
+        failPersist.set(false);
+        assertThat(serializedAdmin.updateRuntimePolicy(policyOne, "owner")).isTrue();
+        assertThat(policyHolder.current()).isEqualTo(policyOne);
+        assertThat(envState.get()).isEqualTo(policyOne);
     }
 
     @Test

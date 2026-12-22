@@ -178,9 +178,9 @@ class OutputStoreEdgeCasesTest {
         Files.delete(quarantineFile);
 
         // Quarantine with a failing mover triggers IOException
-        OutputFiles failingMoverFiles = new OutputFiles(roots, TestStorage.rules(), (src, dst, opts) -> {
+        OutputFiles failingMoverFiles = new OutputFiles(roots, TestStorage.rules(), (_, _, _) -> {
             throw new IOException("move failed");
-        }, d -> { });
+        }, _ -> { });
         assertOutputFailed(() -> failingMoverFiles.quarantine(targetFile));
 
         // PrivateStorages throwing UnsafeStorageException or IOException
@@ -189,20 +189,32 @@ class OutputStoreEdgeCasesTest {
         OutputFiles unsafeFiles = new OutputFiles(new StorageRoots(dir.resolve("a1"), dir.resolve("o1")), unsafeStorages);
         assertOutputFailed(unsafeFiles::directory);
         assertOutputFailed(unsafeFiles::usableBytes);
-        assertOutputFailed(() -> unsafeFiles.openAppend(dir.resolve("o1").resolve("f")));
+        assertOutputFailed(() -> {
+            try (var opened = unsafeFiles.openAppend(dir.resolve("o1").resolve("f"))) {
+                throw new AssertionError("expected openAppend() to fail" + ", got " + opened);
+            }
+        });
 
         PrivateStorages ioStorages = Mockito.mock(PrivateStorages.class);
         Mockito.doThrow(new IOException("disk error")).when(ioStorages).createFolder(Mockito.any());
         OutputFiles ioFiles = new OutputFiles(new StorageRoots(dir.resolve("a2"), dir.resolve("o2")), ioStorages);
         assertOutputFailed(ioFiles::directory);
         assertOutputFailed(ioFiles::usableBytes);
-        assertOutputFailed(() -> ioFiles.openFresh(dir.resolve("o2").resolve("f")));
+        assertOutputFailed(() -> {
+            try (var opened = ioFiles.openFresh(dir.resolve("o2").resolve("f"))) {
+                throw new AssertionError("expected openFresh() to fail" + ", got " + opened);
+            }
+        });
 
         // openRead / sizeOf / storedIds IOException paths when PrivateStorages.requireRegularFile allows a non-existent path
         PrivateStorages permissive = Mockito.mock(PrivateStorages.class);
         Path nonExistent = dir.resolve("does-not-exist-file");
         OutputFiles permissiveFiles = new OutputFiles(new StorageRoots(dir.resolve("a3"), nonExistent), permissive);
-        assertOutputFailed(() -> permissiveFiles.openRead(nonExistent));
+        assertOutputFailed(() -> {
+            try (var opened = permissiveFiles.openRead(nonExistent)) {
+                throw new AssertionError("expected openRead() to fail" + ", got " + opened);
+            }
+        });
         assertOutputFailed(() -> permissiveFiles.sizeOf(nonExistent));
         assertOutputFailed(permissiveFiles::storedIds);
     }
@@ -221,7 +233,11 @@ class OutputStoreEdgeCasesTest {
         // 1. Corrupted spool causes append() and openStream() to fail closed
         Files.write(files.path(OUT_ID, PayloadKind.STREAM), new byte[] {1, 2, 3, 4});
         assertOutputFailed(() -> store.append(OUT_ID, new StreamFrame(StreamKind.STDOUT, new byte[] {5})));
-        assertOutputFailed(() -> store.openStream(OUT_ID));
+        assertOutputFailed(() -> {
+            try (var opened = store.openStream(OUT_ID)) {
+                throw new AssertionError("expected openStream() to fail" + ", got " + opened);
+            }
+        });
         Files.delete(files.path(OUT_ID, PayloadKind.STREAM));
 
         // 2. Finish succeeds even when spool cannot be removed (spool is a non-empty directory)
@@ -240,21 +256,41 @@ class OutputStoreEdgeCasesTest {
         // 4. openFormat rejects span exceeding maxOutputBytes, wrong page digest count, wrong page digest, and wrong whole-rendering sha256
         FormatSpan jsonSpan = formats.spans().get(OutputFormat.JSON);
         FormatSpan tooBigSpan = new FormatSpan(0L, limits.maxOutputBytes() + 1L, jsonSpan.sha256(), jsonSpan.pageDigests());
-        assertOutputFailed(() -> store.openFormat(OUT_ID, OutputFormat.JSON, tooBigSpan));
+        assertOutputFailed(() -> {
+            try (var opened = store.openFormat(OUT_ID, OutputFormat.JSON, tooBigSpan)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        });
 
         FormatSpan wrongPageCount = new FormatSpan(jsonSpan.offsetBytes(), jsonSpan.sizeBytes(), jsonSpan.sha256(), List.of());
-        assertOutputFailed(() -> store.openFormat(OUT_ID, OutputFormat.JSON, wrongPageCount));
+        assertOutputFailed(() -> {
+            try (var opened = store.openFormat(OUT_ID, OutputFormat.JSON, wrongPageCount)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        });
 
         Digest wrongDigest = digester.digest("wrong".getBytes(StandardCharsets.UTF_8));
         FormatSpan wrongPageDigest = new FormatSpan(jsonSpan.offsetBytes(), jsonSpan.sizeBytes(), jsonSpan.sha256(), List.of(wrongDigest));
-        assertOutputFailed(() -> store.openFormat(OUT_ID, OutputFormat.JSON, wrongPageDigest));
+        assertOutputFailed(() -> {
+            try (var opened = store.openFormat(OUT_ID, OutputFormat.JSON, wrongPageDigest)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        });
 
         FormatSpan wrongTotalDigest = new FormatSpan(jsonSpan.offsetBytes(), jsonSpan.sizeBytes(), wrongDigest, jsonSpan.pageDigests());
-        assertOutputFailed(() -> store.openFormat(OUT_ID, OutputFormat.JSON, wrongTotalDigest));
+        assertOutputFailed(() -> {
+            try (var opened = store.openFormat(OUT_ID, OutputFormat.JSON, wrongTotalDigest)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        });
 
         // 5. Corrupted .out file triggers damaged() in openFormat and preserves the corruption cause
         Files.write(files.path(OUT_ID, PayloadKind.OUT), new byte[] {9, 9, 9, 9});
-        assertThatThrownBy(() -> store.openFormat(OUT_ID, OutputFormat.JSON, jsonSpan))
+        assertThatThrownBy(() -> {
+            try (var opened = store.openFormat(OUT_ID, OutputFormat.JSON, jsonSpan)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        })
             .isInstanceOfSatisfying(RequestRefusedException.class, e -> {
                 assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
                 assertThat(e.getCause()).isInstanceOf(CorruptedEncryptedPayloadException.class);
@@ -280,7 +316,11 @@ class OutputStoreEdgeCasesTest {
         FileOutputPayloadStore failingStore = new FileOutputPayloadStore(files, digester, limits, failingCodec);
         OutputId id2 = new OutputId("e".repeat(48));
         assertOutputFailed(() -> failingStore.finish(id2, json, text));
-        assertOutputFailed(() -> failingStore.openFormat(OUT_ID, OutputFormat.JSON, jsonSpan));
+        assertOutputFailed(() -> {
+            try (var opened = failingStore.openFormat(OUT_ID, OutputFormat.JSON, jsonSpan)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        });
         assertOutputFailed(() -> failingStore.retainedBytes(OUT_ID));
 
         // 7. streamDigest rejects spool larger than maxOutputBytes and premature EOF

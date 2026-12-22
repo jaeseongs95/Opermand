@@ -271,10 +271,10 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
             return new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16LE);
         }
         if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB && (bytes[2] & 0xFF) == 0xBF) {
-            return new String(bytes, 3, bytes.length - 3, StandardCharsets.UTF_8);
+            return decodeUtf8Strict(bytes, 3, bytes.length - 3);
         }
         if ((bytes.length & 1) != 0) {
-            return new String(bytes, StandardCharsets.UTF_8);
+            return decodeUtf8Strict(bytes, 0, bytes.length);
         }
         boolean hasNul = false;
         boolean allAscii = true;
@@ -293,15 +293,29 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
             return new String(bytes, StandardCharsets.UTF_8);
         }
         // Even-length non-ASCII without 0x00 bytes: distinguish UTF-8 vs UTF-16LE (e.g., Hangul U+AC00–D7AF).
+        try {
+            return tryDecodeUtf8Strict(bytes, 0, bytes.length);
+        } catch (CharacterCodingException notUtf8) {
+            return new String(bytes, StandardCharsets.UTF_16LE);
+        }
+    }
+
+    private static String decodeUtf8Strict(byte[] bytes, int offset, int length) {
+        try {
+            return tryDecodeUtf8Strict(bytes, offset, length);
+        } catch (CharacterCodingException ex) {
+            throw new IllegalArgumentException("Windows Credential blob is not valid UTF-8", ex);
+        }
+    }
+
+    private static String tryDecodeUtf8Strict(byte[] bytes, int offset, int length) throws CharacterCodingException {
         CharsetDecoder strictUtf8 = StandardCharsets.UTF_8.newDecoder()
             .onMalformedInput(CodingErrorAction.REPORT)
             .onUnmappableCharacter(CodingErrorAction.REPORT);
         CharBuffer decoded = null;
         try {
-            decoded = strictUtf8.decode(ByteBuffer.wrap(bytes));
+            decoded = strictUtf8.decode(ByteBuffer.wrap(bytes, offset, length));
             return decoded.toString();
-        } catch (CharacterCodingException notUtf8) {
-            return new String(bytes, StandardCharsets.UTF_16LE);
         } finally {
             if (decoded != null && decoded.hasArray()) {
                 Arrays.fill(decoded.array(), '\0');

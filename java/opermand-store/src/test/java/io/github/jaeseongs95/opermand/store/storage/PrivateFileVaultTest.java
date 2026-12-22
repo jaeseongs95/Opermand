@@ -51,11 +51,11 @@ class PrivateFileVaultTest {
 
         PrivateFileVault failingMove = new PrivateFileVault(
             TestStorage.rules(),
-            (src, dst, opts) -> {
+            (_, _, _) -> {
                 throw new IOException("disk full");
             },
-            d -> { },
-            ms -> { }
+            _ -> { },
+            _ -> { }
         );
         assertThatThrownBy(() -> failingMove.writePrivateTempAndReplace(bucket, "p2", target, "world".getBytes(StandardCharsets.UTF_8), new SecureRandom()))
             .isInstanceOf(IOException.class);
@@ -84,10 +84,10 @@ class PrivateFileVaultTest {
                 }
                 Files.move(s, t, StandardCopyOption.REPLACE_EXISTING);
             },
-            d -> {
+            _ -> {
                 throw new UnsupportedOperationException("overlayfs");
             },
-            ms -> { }
+            _ -> { }
         );
 
         vault.moveReplacingWithSync(src, dst);
@@ -118,6 +118,23 @@ class PrivateFileVaultTest {
                 ex -> assertThat(ex.reasonKind()).isEqualTo(UnsafeStorageException.Reason.NOT_REGULAR_FILE));
         assertThat(vault.deleteIfExists(q1)).isTrue();
         assertThat(vault.deleteIfExists(q1)).isFalse();
+
+        // Exhausting all 10,000 quarantine attempts fails cleanly with IOException
+        Path stuck = Files.writeString(dir.resolve("stuck"), "bytes", StandardCharsets.UTF_8);
+        AtomicInteger attempts = new AtomicInteger();
+        PrivateFileVault alwaysColliding = new PrivateFileVault(
+            TestStorage.rules(),
+            (_, dst, _) -> {
+                attempts.incrementAndGet();
+                throw new FileAlreadyExistsException(dst.toString());
+            },
+            _ -> { },
+            _ -> { }
+        );
+        assertThatThrownBy(() -> alwaysColliding.quarantineUnique(stuck, qDir, "busy"))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("10000");
+        assertThat(attempts.get()).isEqualTo(10_000);
     }
 
     @Test
@@ -165,7 +182,7 @@ class PrivateFileVaultTest {
 
         // writePrivateTempAndReplace / writePrivateTempCreateNew sync target's parent directory rather than temp directory
         List<Path> syncedDirs = new ArrayList<>();
-        PrivateFileVault syncRecordingVault = new PrivateFileVault(rules, Files::move, syncedDirs::add, ms -> { });
+        PrivateFileVault syncRecordingVault = new PrivateFileVault(rules, Files::move, syncedDirs::add, _ -> { });
         Path tempDir = dir.resolve("tmp-stage");
         Path targetDir = Files.createDirectories(dir.resolve("target-stage"));
         syncRecordingVault.writePrivateTempAndReplace(tempDir, "r", targetDir.resolve("a.bin"), new byte[] {1}, new SecureRandom());
@@ -202,7 +219,11 @@ class PrivateFileVaultTest {
         assertThatThrownBy(() -> noRules.createPrivateFolderIo(dir.resolve("blocked-dir")))
             .isInstanceOf(IOException.class)
             .hasCauseInstanceOf(UnsafeStorageException.class);
-        assertThatThrownBy(() -> noRules.openPrivateIo(dir.resolve("blocked-file"), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)))
+        assertThatThrownBy(() -> {
+            try (FileChannel opened = noRules.openPrivateIo(dir.resolve("blocked-file"), Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                throw new AssertionError("Expected IOException for unruled storage" + ", got " + opened);
+            }
+        })
             .isInstanceOf(IOException.class)
             .hasCauseInstanceOf(UnsafeStorageException.class);
 
@@ -221,7 +242,7 @@ class PrivateFileVaultTest {
             .hasCauseInstanceOf(UnsafeStorageException.class);
 
         List<Long> delays = new ArrayList<>();
-        PrivateFileVault retrying = new PrivateFileVault(TestStorage.rules(), Files::move, d -> { }, delays::add);
+        PrivateFileVault retrying = new PrivateFileVault(TestStorage.rules(), Files::move, _ -> { }, delays::add);
         assertThatThrownBy(() -> retrying.moveWithTransientRetry(() -> {
             throw new AccessDeniedException("locked");
         })).isInstanceOf(AccessDeniedException.class);
@@ -355,7 +376,9 @@ class PrivateFileVaultTest {
             "/tmp/CON   ",
             "\\??\\C:\\temp\\opermand",
             "C:\\temp\\CONIN$",
-            "/tmp/CONOUT$.txt"
+            "/tmp/CONOUT$.txt",
+            "/tmp/safe\0name",
+            "C:\\temp\\a\0b"
         )) {
             assertThat(PrivateFileVault.isUncOrDevicePath(unsafeRaw)).as("raw=%s", unsafeRaw).isTrue();
             assertThatThrownBy(() -> PrivateFileVault.requireLocalPath(unsafeRaw))
@@ -397,12 +420,16 @@ class PrivateFileVaultTest {
         try {
             assertThatThrownBy(() -> vault.requireRegularFile(linkedDir.resolve("payload")))
                 .isInstanceOf(UnsafeStorageException.class);
-            assertThatThrownBy(() -> vault.openPrivate(
-                linkedDir,
-                linkedDir.resolve("payload"),
-                Set.of(StandardOpenOption.WRITE),
-                Set.of(StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
-            )).isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> {
+                try (FileChannel opened = vault.openPrivate(
+                    linkedDir,
+                    linkedDir.resolve("payload"),
+                    Set.of(StandardOpenOption.WRITE),
+                    Set.of(StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
+                )) {
+                    throw new AssertionError("Expected UnsafeStorageException for linked dir" + ", got " + opened);
+                }
+            }).isInstanceOf(UnsafeStorageException.class);
             assertThat(Files.readString(externalFile, StandardCharsets.UTF_8)).isEqualTo("original");
         } finally {
             Files.deleteIfExists(linkedDir);
@@ -420,12 +447,16 @@ class PrivateFileVaultTest {
         try {
             assertThatThrownBy(() -> vault.requireRegularFile(symlink))
                 .isInstanceOf(UnsafeStorageException.class);
-            assertThatThrownBy(() -> vault.openPrivate(
-                folder,
-                symlink,
-                Set.of(StandardOpenOption.WRITE),
-                Set.of(StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
-            )).isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> {
+                try (FileChannel opened = vault.openPrivate(
+                    folder,
+                    symlink,
+                    Set.of(StandardOpenOption.WRITE),
+                    Set.of(StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING)
+                )) {
+                    throw new AssertionError("Expected UnsafeStorageException for symlink" + ", got " + opened);
+                }
+            }).isInstanceOf(UnsafeStorageException.class);
             assertThat(Files.readString(external, StandardCharsets.UTF_8)).isEqualTo("keep-me");
         } finally {
             Files.deleteIfExists(symlink);
@@ -523,26 +554,30 @@ class PrivateFileVaultTest {
             }
         }));
         PrivateFileVault failingOpenVault = new PrivateFileVault(failingOpenRules);
-        assertThatThrownBy(() -> failingOpenVault.openPrivate(
-            existingDir,
-            existingDir.resolve("never-created.bin"),
-            Set.of(StandardOpenOption.WRITE),
-            Set.of(StandardOpenOption.WRITE)
-        )).isInstanceOf(IOException.class).hasMessage("simulated open failure");
+        assertThatThrownBy(() -> {
+            try (FileChannel opened = failingOpenVault.openPrivate(
+                existingDir,
+                existingDir.resolve("never-created.bin"),
+                Set.of(StandardOpenOption.WRITE),
+                Set.of(StandardOpenOption.WRITE)
+            )) {
+                throw new AssertionError("Expected simulated open failure" + ", got " + opened);
+            }
+        }).isInstanceOf(IOException.class).hasMessage("simulated open failure");
 
         // 3. Temp cleanup failure during writePrivateTempAndReplace and writePrivateTempCreateNew does not mask primary IOException
         List<Path> blockedTemps = new ArrayList<>();
         PrivateFileVault failingCleanupVault = new PrivateFileVault(
             TestStorage.rules(),
-            (src, dst, opts) -> {
+            (src, _, _) -> {
                 Files.delete(src);
                 Files.createDirectory(src);
                 Files.writeString(src.resolve("blocker"), "keep", StandardCharsets.UTF_8);
                 blockedTemps.add(src);
                 throw new IOException("simulated move failure");
             },
-            d -> { },
-            ms -> { }
+            _ -> { },
+            _ -> { }
         );
         try {
             assertThatThrownBy(() -> failingCleanupVault.writePrivateTempAndReplace(

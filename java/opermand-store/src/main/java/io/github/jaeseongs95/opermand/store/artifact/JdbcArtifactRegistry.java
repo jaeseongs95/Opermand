@@ -111,37 +111,13 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
 
     @Override
     public ArtifactRecord append(ArtifactId id, int chunkNo, ChunkDigest chunk) {
-        Objects.requireNonNull(chunk, "chunk");
-        ArtifactRow row = require(id);
-        if (row.state() != ArtifactState.STAGING) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
-        }
-        if (chunk.sizeBytes() > limits.chunkBytes()) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_CHUNK);
-        }
-        if (chunkNo != row.chunkCount()) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
-        }
-        if (row.receivedBytes() + chunk.sizeBytes() > row.sizeBytes()) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
-        }
-        long next = takeLock(row, ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
-        aggregates.insert(mapper.toChunkRow(id, chunkNo, chunk));
-        ArtifactRow updated = row.withChunk(chunk.sizeBytes(), next);
-        aggregates.update(updated);
-        return mapper.toRecord(updated);
+        ArtifactRow row = requireStagingForChunk(id, chunk);
+        return appendNewChunk(id, row, chunkNo, chunk, null);
     }
 
     @Override
     public ArtifactRecord appendIdempotent(ArtifactId id, int chunkNo, ChunkDigest chunk, Instant nextExpiresAt) {
-        Objects.requireNonNull(chunk, "chunk");
-        ArtifactRow row = require(id);
-        if (row.state() != ArtifactState.STAGING) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
-        }
-        if (chunk.sizeBytes() > limits.chunkBytes()) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_CHUNK);
-        }
+        ArtifactRow row = requireStagingForChunk(id, chunk);
         if (chunkNo < row.chunkCount()) {
             ArtifactChunkRow existing = chunks.findOne(id.value(), chunkNo)
                 .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT));
@@ -156,6 +132,22 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
             }
             return mapper.toRecord(row);
         }
+        return appendNewChunk(id, row, chunkNo, chunk, nextExpiresAt);
+    }
+
+    private ArtifactRow requireStagingForChunk(ArtifactId id, ChunkDigest chunk) {
+        Objects.requireNonNull(chunk, "chunk");
+        ArtifactRow row = require(id);
+        if (row.state() != ArtifactState.STAGING) {
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
+        }
+        if (chunk.sizeBytes() > limits.chunkBytes()) {
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INVALID_CHUNK);
+        }
+        return row;
+    }
+
+    private ArtifactRecord appendNewChunk(ArtifactId id, ArtifactRow row, int chunkNo, ChunkDigest chunk, Instant nextExpiresAt) {
         if (chunkNo != row.chunkCount()) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
         }
@@ -164,7 +156,9 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         }
         long next = takeLock(row, ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
         aggregates.insert(mapper.toChunkRow(id, chunkNo, chunk));
-        ArtifactRow updated = row.withChunk(chunk.sizeBytes(), nextExpiresAt, next);
+        ArtifactRow updated = nextExpiresAt == null
+            ? row.withChunk(chunk.sizeBytes(), next)
+            : row.withChunk(chunk.sizeBytes(), nextExpiresAt, next);
         aggregates.update(updated);
         return mapper.toRecord(updated);
     }
@@ -173,14 +167,9 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
     public ArtifactRecord markReady(ArtifactId id, Digest sha256) {
         Objects.requireNonNull(sha256, "sha256");
         ArtifactRow row = require(id);
-        if (row.state() == ArtifactState.READY) {
-            if (Objects.equals(row.sha256(), sha256.hex())) {
-                return mapper.toRecord(row);
-            }
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_HASH_MISMATCH);
-        }
-        if (row.state() != ArtifactState.STAGING) {
-            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
+        ArtifactRecord already = checkReadyOrStaging(row, sha256);
+        if (already != null) {
+            return already;
         }
         if (row.receivedBytes() != row.sizeBytes()) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INCOMPLETE);
@@ -201,6 +190,20 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         if (row.direction() != ArtifactDirection.DOWNLOAD) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
         }
+        ArtifactRecord already = checkReadyOrStaging(row, sha256);
+        if (already != null) {
+            return already;
+        }
+        ArtifactRow updated = row.downloaded(sha256.hex(), takeLock(row, ArtifactErrorCode.ARTIFACT_CHANGED));
+        long delta = Math.max(1L, row.receivedBytes()) - Math.max(1L, row.sizeBytes());
+        if (delta != 0L) {
+            budgets.adjust(SCOPE, delta, 0L);
+        }
+        aggregates.update(updated);
+        return mapper.toRecord(updated);
+    }
+
+    private ArtifactRecord checkReadyOrStaging(ArtifactRow row, Digest sha256) {
         if (row.state() == ArtifactState.READY) {
             if (Objects.equals(row.sha256(), sha256.hex())) {
                 return mapper.toRecord(row);
@@ -210,13 +213,7 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         if (row.state() != ArtifactState.STAGING) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
         }
-        ArtifactRow updated = row.downloaded(sha256.hex(), takeLock(row, ArtifactErrorCode.ARTIFACT_CHANGED));
-        long delta = Math.max(1L, row.receivedBytes()) - Math.max(1L, row.sizeBytes());
-        if (delta != 0L) {
-            budgets.adjust(SCOPE, delta, 0L);
-        }
-        aggregates.update(updated);
-        return mapper.toRecord(updated);
+        return null;
     }
 
     @Override

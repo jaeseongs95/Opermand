@@ -68,12 +68,59 @@ class WellKnownSidLookupTest {
             "the file store of the test folder has no acl view (it is a posix store)");
         String expected = TestStorage.resolveWellKnownSid("S-1-1-0");
         // Bypass cache and force the real subprocess to emit a diagnostic line on stderr.
-        String isolated = TestStorage.resolveWellKnownSidUncachedWithStderrProbe("S-1-1-0");
-        assertThat(isolated)
+        TestStorage.SidLookupProbeResult probe = TestStorage.resolveWellKnownSidUncachedWithStderrProbeResult("S-1-1-0");
+        assertThat(probe.stderr()).contains("noise-on-stderr");
+        assertThat(probe.stdout())
             .isEqualTo(expected)
             .doesNotContain("noise-on-stderr")
             .doesNotContain("\n")
             .doesNotContain("\r")
             .isNotBlank();
+    }
+
+    @Test
+    @DisplayName("TestStorage.readStreamUtf8 bounds retained output to 64 KiB and marks truncation")
+    void readStreamUtf8BoundsLargeStreams() {
+        byte[] large = new byte[70 * 1024];
+        java.util.Arrays.fill(large, (byte) 'x');
+        String read = TestStorage.readStreamUtf8(new java.io.ByteArrayInputStream(large));
+        assertThat(read).contains("truncated after 65536 bytes");
+        assertThat(read.length()).isLessThan(66 * 1024);
+    }
+
+    @Test
+    @DisplayName("TestStorage junction helper rejects unset SystemRoot, relative/unsafe SystemRoot, all cmd/batch metacharacters, and walks up existing ancestors")
+    void junctionHelperRejectsUnsafeSystemRootAndMetacharacters(@TempDir Path dir) throws IOException {
+        assertThatThrownBy(() -> TestStorage.resolveCmdExecutable(null))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("SystemRoot");
+        assertThatThrownBy(() -> TestStorage.resolveCmdExecutable("   "))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("SystemRoot");
+        assertThatThrownBy(() -> TestStorage.resolveCmdExecutable("Windows"))
+            .isInstanceOf(IOException.class)
+            .hasMessageContaining("absolute");
+        assertThatThrownBy(() -> TestStorage.resolveCmdExecutable("C:\\bad&root"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThat(TestStorage.fileStoreOfExistingAncestor(dir.resolve("missing").resolve("deep").resolve("target")))
+            .isNotNull();
+
+        assertThatThrownBy(() -> TestStorage.createNtfsJunction(dir.resolve("bad&link"), dir))
+            .isInstanceOf(IllegalArgumentException.class);
+        Path safeTarget = dir.resolve("target");
+        for (String bad : List.of("a&b", "a|b", "a^b", "a<b", "a>b", "a%b", "a!b", "a\"b", "a(b", "a)b", "a;b", "a,b", "a=b", "a\tb", "a\rb", "a\nb", "a\0b", "a\u001Fb", "a\u007Fb")) {
+            Path wrapped = (Path) java.lang.reflect.Proxy.newProxyInstance(
+                Path.class.getClassLoader(),
+                new Class<?>[] {Path.class},
+                (p, method, _) -> switch (method.getName()) {
+                    case "toAbsolutePath", "normalize" -> p;
+                    case "toString" -> "C:\\tmp\\" + bad;
+                    default -> throw new AssertionError("Unexpected Path call: " + method.getName());
+                }
+            );
+            assertThatThrownBy(() -> TestStorage.createNtfsJunction(wrapped, safeTarget))
+                .as("metacharacter input %s", bad)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
     }
 }

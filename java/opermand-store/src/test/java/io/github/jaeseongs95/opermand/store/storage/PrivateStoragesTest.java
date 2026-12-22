@@ -72,7 +72,11 @@ class PrivateStoragesTest {
 
         assertThatThrownBy(() -> storages.ruleFor(directory)).isInstanceOf(UnsafeStorageException.class).hasMessageContaining("neither");
         assertThatThrownBy(() -> storages.createFolder(folder)).isInstanceOf(UnsafeStorageException.class);
-        assertThatThrownBy(() -> storages.open(file, Set.of(java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE)))
+        assertThatThrownBy(() -> {
+            try (FileChannel opened = storages.open(file, Set.of(java.nio.file.StandardOpenOption.CREATE_NEW, java.nio.file.StandardOpenOption.WRITE))) {
+                throw new AssertionError("expected open() to fail" + ", got " + opened);
+            }
+        })
             .isInstanceOf(UnsafeStorageException.class);
         assertThatThrownBy(() -> new PrivateStorages(List.of()).ruleFor(directory)).as("no rule at all is the same refusal, not an empty list of checks")
             .isInstanceOf(UnsafeStorageException.class);
@@ -101,12 +105,20 @@ class PrivateStoragesTest {
         PrivateStorages storages = TestStorage.rules();
         Path file = directory.resolve("payload.part");
 
-        assertThatThrownBy(() -> storages.open(file, Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE))).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> {
+            try (FileChannel opened = storages.open(file, Set.of(StandardOpenOption.CREATE, StandardOpenOption.WRITE))) {
+                throw new AssertionError("expected open() to fail" + ", got " + opened);
+            }
+        }).isInstanceOf(IllegalArgumentException.class);
         assertThat(file).doesNotExist();
 
         Files.writeString(file, "kept");
         TestStorage.openUp(file);
-        assertThatThrownBy(() -> storages.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))).isInstanceOf(FileAlreadyExistsException.class);
+        assertThatThrownBy(() -> {
+            try (FileChannel opened = storages.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                throw new AssertionError("expected open() to fail" + ", got " + opened);
+            }
+        }).isInstanceOf(FileAlreadyExistsException.class);
 
         assertThat(Files.readString(file)).isEqualTo("kept");
         assertThatThrownBy(() -> TestStorage.assertOwnerOnly(file)).as("the rights that others have are not taken away, as nobody created the file").isInstanceOf(AssertionError.class);

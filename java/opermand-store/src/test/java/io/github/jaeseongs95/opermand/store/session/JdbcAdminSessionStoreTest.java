@@ -205,8 +205,7 @@ class JdbcAdminSessionStoreTest {
     @Test
     @DisplayName("savePolicy survives DuplicateKeyException inside an active transaction via Savepoint under PgAbortedTransactionDataSource and enforces V19 token FK")
     void savePolicyUsesSavepointInsideTransactionAndTokenForeignKeyEnforced(
-        @org.springframework.beans.factory.annotation.Autowired org.springframework.transaction.PlatformTransactionManager txManager,
-        @org.springframework.beans.factory.annotation.Autowired javax.sql.DataSource rawDataSource
+        @org.springframework.beans.factory.annotation.Autowired org.springframework.transaction.PlatformTransactionManager txManager
     ) {
         org.springframework.transaction.support.TransactionTemplate tx = new org.springframework.transaction.support.TransactionTemplate(txManager);
         Instant t0 = Instant.parse("2026-12-02T03:00:00Z");
@@ -217,7 +216,7 @@ class JdbcAdminSessionStoreTest {
 
         JdbcClient simulatedRaceClient = new SimulatedEmptyPolicyUpdateJdbcClient(jdbcClient);
         JdbcAdminSessionStore store = new JdbcAdminSessionStore(simulatedRaceClient, jdbc, timestamps);
-        AdminSessionPolicy updated = tx.execute(status -> {
+        AdminSessionPolicy updated = tx.execute(_ -> {
             AdminSessionPolicy res = store.savePolicy(360, "race-winner", t0.plusSeconds(10));
             // Follow-up read/write in same TX must NOT fail with PostgreSQL 25P02 aborted transaction
             assertThat(store.readPolicy()).isPresent();
@@ -261,7 +260,7 @@ class JdbcAdminSessionStoreTest {
 
         // 1. Fresh insert inside transaction takes savepoint and releases it cleanly
         JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, jdbc, timestamps);
-        AdminSessionPolicy createdInTx = tx.execute(status -> {
+        AdminSessionPolicy createdInTx = tx.execute(_ -> {
             AdminSessionPolicy policy = store.savePolicy(180, "tx-owner", t0);
             assertThat(store.readPolicy()).contains(policy);
             return policy;
@@ -272,7 +271,7 @@ class JdbcAdminSessionStoreTest {
         // 2. Fresh insert inside transaction when JDBC driver throws SQLFeatureNotSupportedException on releaseSavepoint
         jdbc.update("DELETE FROM admin_session_policy");
         JdbcAdminSessionStore unsupportedReleaseStore = new JdbcAdminSessionStore(jdbcClient, withUnsupportedSavepointRelease(jdbc), timestamps);
-        AdminSessionPolicy createdWithUnsupportedRelease = tx.execute(status -> unsupportedReleaseStore.savePolicy(300, "driver-compat", t0.plusSeconds(10)));
+        AdminSessionPolicy createdWithUnsupportedRelease = tx.execute(_ -> unsupportedReleaseStore.savePolicy(300, "driver-compat", t0.plusSeconds(10)));
         assertThat(createdWithUnsupportedRelease).isNotNull();
         assertThat(createdWithUnsupportedRelease.ttlMinutes()).isEqualTo(300);
         assertThat(store.readPolicy()).contains(createdWithUnsupportedRelease);
@@ -288,7 +287,7 @@ class JdbcAdminSessionStoreTest {
         return (JdbcOperations) java.lang.reflect.Proxy.newProxyInstance(
             JdbcOperations.class.getClassLoader(),
             new Class<?>[] {JdbcOperations.class},
-            (proxy, method, args) -> {
+            (_, method, args) -> {
                 if ("execute".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof ConnectionCallback<?> callback) {
                     return delegate.execute((ConnectionCallback<Object>) conn -> callback.doInConnection(unsupportedSavepointReleaseConnection(conn)));
                 }
@@ -305,7 +304,7 @@ class JdbcAdminSessionStoreTest {
         return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
             java.sql.Connection.class.getClassLoader(),
             new Class<?>[] {java.sql.Connection.class},
-            (proxy, method, args) -> {
+            (_, method, args) -> {
                 if ("releaseSavepoint".equals(method.getName())) {
                     throw new java.sql.SQLFeatureNotSupportedException("Simulated driver without releaseSavepoint");
                 }

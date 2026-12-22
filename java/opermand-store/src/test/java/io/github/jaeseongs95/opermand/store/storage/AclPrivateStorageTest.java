@@ -181,7 +181,11 @@ class AclPrivateStorageTest {
         try {
             Path file = parent.resolve("payload.part");
 
-            assertThatThrownBy(() -> rule.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))).isInstanceOf(UnsafeStorageException.class);
+            assertThatThrownBy(() -> {
+                try (FileChannel opened = rule.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                    throw new AssertionError("expected open() to fail" + ", got " + opened);
+                }
+            }).isInstanceOf(UnsafeStorageException.class);
 
             assertThat(Files.exists(file, LinkOption.NOFOLLOW_LINKS)).isFalse();
         } finally {
@@ -203,7 +207,11 @@ class AclPrivateStorageTest {
             assertThat(Files.exists(outer, LinkOption.NOFOLLOW_LINKS)).as("the folder that could not be removed stays").isTrue();
 
             Path file = parent.resolve("payload.part");
-            assertThatThrownBy(() -> rule.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))).isInstanceOfSatisfying(UnsafeStorageException.class,
+            assertThatThrownBy(() -> {
+                try (FileChannel opened = rule.open(file, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
+                    throw new AssertionError("expected open() to fail" + ", got " + opened);
+                }
+            }).isInstanceOfSatisfying(UnsafeStorageException.class,
                 e -> assertThat(e).hasMessageContaining(file.toString()).hasMessageContaining("could not be removed again"));
             assertThat(Files.exists(file, LinkOption.NOFOLLOW_LINKS)).isTrue();
         } finally {

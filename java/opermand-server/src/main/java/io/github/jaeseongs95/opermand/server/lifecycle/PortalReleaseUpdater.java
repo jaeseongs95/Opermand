@@ -8,7 +8,10 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.ByteBuffer;
 import java.nio.channels.FileChannel;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.FileSystemNotFoundException;
@@ -442,7 +445,15 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
                 }
                 out.write(buf, 0, read);
             }
-            return out.toString(StandardCharsets.UTF_8);
+            try {
+                return StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(CodingErrorAction.REPORT)
+                    .decode(ByteBuffer.wrap(out.toByteArray()))
+                    .toString();
+            } catch (CharacterCodingException ex) {
+                throw new AdminApiException(HttpStatus.UNPROCESSABLE_CONTENT, SelfUpdateReason.RELEASE_CHECKSUMS_INVALID.code(), ex);
+            }
         }
     }
 
@@ -639,12 +650,11 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         try {
             PrivateFileVault vault = PrivateFileVault.defaultVault();
             PrivateFileVault.requireNoLinkOrReparseInChain(targetJar);
-            if (!Files.isSymbolicLink(targetJar)) {
-                vault.requireRegularNonLink(backupJar);
-                atomicReplace(backupJar, targetJar);
-                restored = true;
-                LOG.warn("Rolled back failed self-update from '{}' to '{}'", backupJar, targetJar);
-            }
+            vault.requireRegularNonLink(targetJar);
+            vault.requireRegularNonLink(backupJar);
+            atomicReplace(backupJar, targetJar);
+            restored = true;
+            LOG.warn("Rolled back failed self-update from '{}' to '{}'", backupJar, targetJar);
         } catch (IOException | UnsafeStorageException rollbackEx) {
             LOG.error("Failed to restore backup JAR '{}' to '{}'", backupJar, targetJar, rollbackEx);
         } finally {

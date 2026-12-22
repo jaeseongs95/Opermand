@@ -63,7 +63,7 @@ class ArtifactStartupCheckEdgeTest {
 
     @Test
     @DisplayName("Classifies length(), open(), and channel read failures into ArtifactStoreCorruptedException or rethrows non-corruption refusals")
-    void classifiesLengthOpenAndReadErrors() {
+    void classifiesLengthOpenAndReadErrors() throws IOException {
         ArtifactRegistry registry = Mockito.mock(ArtifactRegistry.class);
         ArtifactPayloadStore payloads = Mockito.mock(ArtifactPayloadStore.class);
         QuarantineNotice notice = Mockito.mock(QuarantineNotice.class);
@@ -93,27 +93,39 @@ class ArtifactStartupCheckEdgeTest {
         Mockito.reset(payloads);
         Mockito.when(payloads.stored()).thenReturn(Set.of(ID));
         Mockito.when(payloads.length(ID)).thenReturn(4L);
-        Mockito.doThrow(new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, corrupted)).when(payloads).open(ID);
+        try (PayloadRead ignored = Mockito.doThrow(new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR, corrupted)).when(payloads).open(ID)) {
+            assertThat(ignored).isNull();
+        }
         assertCorrupted(check, Reason.CHUNK_MISMATCH);
 
         // 4. open() fails with plain RequestRefusedException -> rethrown unchanged
-        Mockito.doThrow(plainRefusal).when(payloads).open(ID);
+        try (PayloadRead ignored = Mockito.doThrow(plainRefusal).when(payloads).open(ID)) {
+            assertThat(ignored).isNull();
+        }
         assertThatThrownBy(check::reconcile).isSameAs(plainRefusal);
 
         // 5. channel reaches EOF early before chunk size -> PAYLOAD_SHORTER
-        Mockito.doReturn(new PayloadRead(Channels.newChannel(new ByteArrayInputStream(new byte[] {1, 2})), 4L)).when(payloads).open(ID);
+        try (PayloadRead ignored = Mockito.doReturn(new PayloadRead(Channels.newChannel(new ByteArrayInputStream(new byte[] {1, 2})), 4L)).when(payloads).open(ID)) {
+            assertThat(ignored).isNull();
+        }
         assertCorrupted(check, Reason.PAYLOAD_SHORTER);
 
         // 6. channel returns wrong bytes for chunk digest -> CHUNK_MISMATCH
-        Mockito.doReturn(new PayloadRead(Channels.newChannel(new ByteArrayInputStream(new byte[] {9, 9, 9, 9})), 4L)).when(payloads).open(ID);
+        try (PayloadRead ignored = Mockito.doReturn(new PayloadRead(Channels.newChannel(new ByteArrayInputStream(new byte[] {9, 9, 9, 9})), 4L)).when(payloads).open(ID)) {
+            assertThat(ignored).isNull();
+        }
         assertCorrupted(check, Reason.CHUNK_MISMATCH);
 
         // 7. channel read throws IOException with CorruptedEncryptedPayloadException cause -> CHUNK_MISMATCH
-        Mockito.doReturn(new PayloadRead(failingChannel(new IOException("gcm fail", corrupted)), 4L)).when(payloads).open(ID);
+        try (PayloadRead ignored = Mockito.doReturn(new PayloadRead(failingChannel(new IOException("gcm fail", corrupted)), 4L)).when(payloads).open(ID)) {
+            assertThat(ignored).isNull();
+        }
         assertCorrupted(check, Reason.CHUNK_MISMATCH);
 
         // 8. channel read throws plain IOException -> PAYLOAD_UNREADABLE
-        Mockito.doReturn(new PayloadRead(failingChannel(new IOException("disk read error")), 4L)).when(payloads).open(ID);
+        try (PayloadRead ignored = Mockito.doReturn(new PayloadRead(failingChannel(new IOException("disk read error")), 4L)).when(payloads).open(ID)) {
+            assertThat(ignored).isNull();
+        }
         assertCorrupted(check, Reason.PAYLOAD_UNREADABLE);
     }
 

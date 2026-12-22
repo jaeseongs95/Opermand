@@ -163,7 +163,7 @@ public class StagedFileService {
         Objects.requireNonNull(owner, "owner");
         Objects.requireNonNull(fileName, "fileName");
         RequestKey key = requestKey(operationKey);
-        ArtifactRecord existing = readTx.execute(status -> {
+        ArtifactRecord existing = readTx.execute(_ -> {
             requireOpen();
             return registry.findStagedByKey(owner, key.value()).orElse(null);
         });
@@ -203,10 +203,10 @@ public class StagedFileService {
         DiskCheck disk = DiskCheck.measure(payloads::usable);
         ArtifactReservation reservation;
         try {
-            reservation = Objects.requireNonNull(writeTx.execute(status -> registry.reserve(spec, clock.instant(), disk)), "reservation");
+            reservation = Objects.requireNonNull(writeTx.execute(_ -> registry.reserve(spec, clock.instant(), disk)), "reservation");
         } catch (RequestRefusedException conflict) {
             if (conflict.code() == RequestErrorCode.OPERATION_KEY_CONFLICT) {
-                ArtifactRecord winner = readTx.execute(status -> registry.findStagedByKey(owner, key.value()).orElse(null));
+                ArtifactRecord winner = readTx.execute(_ -> registry.findStagedByKey(owner, key.value()).orElse(null));
                 if (winner != null) {
                     return sameBegin(winner, fileName, sizeBytes, expectedSha256);
                 }
@@ -227,7 +227,7 @@ public class StagedFileService {
         Objects.requireNonNull(bytes, "bytes");
         Objects.requireNonNull(claimed, "claimed");
         Digest actual = payloadDigests.validateChunkAndDigest(sequence, bytes, claimed);
-        ArtifactRecord record = Objects.requireNonNull(readTx.execute(status -> {
+        ArtifactRecord record = Objects.requireNonNull(readTx.execute(_ -> {
             requireOpen();
             return owned(owner, uuid);
         }), "record");
@@ -237,11 +237,11 @@ public class StagedFileService {
         requireNotExpired(record, ArtifactErrorCode.ARTIFACT_EXPIRED);
         ChunkDigest chunk = new ChunkDigest(bytes.length, actual);
         if (sequence < record.chunkCount()) {
-            List<ChunkDigest> priorChunks = readTx.execute(status -> registry.chunks(record.id()));
+            List<ChunkDigest> priorChunks = readTx.execute(_ -> registry.chunks(record.id()));
             if (priorChunks == null || sequence >= priorChunks.size() || !priorChunks.get(sequence).equals(chunk)) {
                 throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
             }
-            writeTx.executeWithoutResult(status -> registry.appendIdempotent(record.id(), sequence, chunk, clock.instant().plus(times.upload())));
+            writeTx.executeWithoutResult(_ -> registry.appendIdempotent(record.id(), sequence, chunk, clock.instant().plus(times.upload())));
             return;
         }
         if (sequence != record.chunkCount()) {
@@ -253,7 +253,7 @@ public class StagedFileService {
         long previousBytes = record.receivedBytes();
         payloads.append(record.id(), previousBytes, bytes);
         try {
-            writeTx.executeWithoutResult(status -> registry.appendIdempotent(record.id(), sequence, chunk, clock.instant().plus(times.upload())));
+            writeTx.executeWithoutResult(_ -> registry.appendIdempotent(record.id(), sequence, chunk, clock.instant().plus(times.upload())));
         } catch (RuntimeException ex) {
             try {
                 if (previousBytes == 0L) {
@@ -270,7 +270,7 @@ public class StagedFileService {
 
     /** Ends the upload: every byte must be there; the whole file is hashed outside any transaction and marked {@code READY} in a short write transaction. */
     public ArtifactRecord complete(OwnerId owner, ArtifactUuid uuid) {
-        ArtifactRecord record = Objects.requireNonNull(readTx.execute(status -> {
+        ArtifactRecord record = Objects.requireNonNull(readTx.execute(_ -> {
             requireOpen();
             return owned(owner, uuid);
         }), "record");
@@ -282,12 +282,12 @@ public class StagedFileService {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_INCOMPLETE);
         }
         Digest wholeDigest = payloadDigests.hashStoredBytes(payloads, record);
-        return Objects.requireNonNull(writeTx.execute(status -> registry.markReady(record.id(), wholeDigest)), "ready");
+        return Objects.requireNonNull(writeTx.execute(_ -> registry.markReady(record.id(), wholeDigest)), "ready");
     }
 
     /** The staged file and the actions made on it. */
     public StagedFileView stat(OwnerId owner, ArtifactUuid uuid) {
-        return Objects.requireNonNull(readTx.execute(status -> {
+        return Objects.requireNonNull(readTx.execute(_ -> {
             ArtifactRecord record = owned(owner, uuid);
             return new StagedFileView(record, registry.actions(record.id()));
         }), "view");
@@ -298,7 +298,7 @@ public class StagedFileService {
      */
     public StagedFileView stat(OwnerId owner, ArtifactUuid uuid, String operationKey) {
         RequestKey key = requestKey(operationKey);
-        return Objects.requireNonNull(writeTx.execute(status -> {
+        return Objects.requireNonNull(writeTx.execute(_ -> {
             ArtifactRecord record = owned(owner, uuid);
             List<StagedAction> actions = registry.actions(record.id());
             if (auditLog != null) {
@@ -330,7 +330,7 @@ public class StagedFileService {
 
     private ArtifactRecord removeInternal(OwnerId owner, ArtifactUuid uuid, RequestKey operationKey) {
         Digest removeDigest = operationKey == null ? null : new CanonicalForm().field("uuid", uuid.text()).field("action", "REMOVE").digest(digester);
-        ArtifactRecord prepared = Objects.requireNonNull(writeTx.execute(status -> {
+        ArtifactRecord prepared = Objects.requireNonNull(writeTx.execute(_ -> {
             requireOpen();
             ArtifactRecord record = owned(owner, uuid);
             if (operationKey != null) {
@@ -373,7 +373,7 @@ public class StagedFileService {
             return prepared;
         }
         payloads.delete(prepared.id());
-        return Objects.requireNonNull(writeTx.execute(status -> {
+        return Objects.requireNonNull(writeTx.execute(_ -> {
             ArtifactRecord completed = registry.completeConsume(prepared.id(), ConsumeReason.REMOVED);
             if (operationKey != null && stagedRemoves != null) {
                 stagedRemoves.markSettled(prepared.id(), operationKey.value(), clock.instant());
@@ -400,7 +400,7 @@ public class StagedFileService {
         RequestKey key = requestKey(request.operationKey());
         record PlaceLookup(ArtifactRecord source, StagedAction earlier) {
         }
-        PlaceLookup lookup = Objects.requireNonNull(readTx.execute(status -> {
+        PlaceLookup lookup = Objects.requireNonNull(readTx.execute(_ -> {
             requireOpen();
             ArtifactRecord source = owned(request.owner(), request.uuid());
             if (stagedRemoves != null && stagedRemoves.find(source.id(), key.value()).isPresent()) {
@@ -435,12 +435,12 @@ public class StagedFileService {
     }
 
     private Optional<Operation> acceptedBy(StagedAction action) {
-        Operation found = readTx.execute(status -> journal.findByRequestKey(action.requestKey()).orElse(null));
+        Operation found = readTx.execute(_ -> journal.findByRequestKey(action.requestKey()).orElse(null));
         return Optional.ofNullable(found).filter(operation -> operation.id().equals(action.requestId()));
     }
 
     private void adopt(StagedAction reserved, Operation accepted) {
-        writeTx.executeWithoutResult(status -> {
+        writeTx.executeWithoutResult(_ -> {
             if (accepted.input() instanceof UploadInput input) {
                 registry.submit(input.artifactId(), accepted.id());
             }
@@ -454,7 +454,7 @@ public class StagedFileService {
             StagedActionState.RESERVED, request.target().target().id(), request.target().revision(), request.remotePath(), request.overwrite(), request.elevation());
         try {
             // Serialize concurrent actions on the same staged file via the artifact row lock in the database (no JVM locks, Principles 4.4).
-            writeTx.executeWithoutResult(status -> {
+            writeTx.executeWithoutResult(_ -> {
                 registry.lockForAction(source.id());
                 requireNoOpenDoubt(source, request.kind());
                 registry.addAction(reserved);
@@ -464,7 +464,7 @@ public class StagedFileService {
                 throw e;
             }
             // The write transaction rolled back cleanly (PostgreSQL-safe, no 25P02): read the winning action in a fresh read-only transaction.
-            StagedAction earlier = readTx.execute(status -> registry.actions(source.id()).stream()
+            StagedAction earlier = readTx.execute(_ -> registry.actions(source.id()).stream()
                 .filter(action -> action.operationKey().equals(key.value())).findFirst().orElse(null));
             if (earlier != null) {
                 return answerEarlier(earlier, inputDigest);
@@ -517,7 +517,7 @@ public class StagedFileService {
             if (!admitted.equals(reserved.requestId())) {
                 throw new RequestRefusedException(RequestErrorCode.OPERATION_KEY_CONFLICT);
             }
-            writeTx.executeWithoutResult(status -> {
+            writeTx.executeWithoutResult(_ -> {
                 registry.submit(copy.id(), admitted);
                 registry.updateAction(reserved.artifactId(), reserved.operationKey(), StagedActionState.SUBMITTED);
             });
@@ -560,14 +560,14 @@ public class StagedFileService {
     /** Ends a reserved action that no operation will ever answer to. A failure is logged: the action stays reserved and the start-up check refuses it. */
     private void refuse(StagedAction reserved) {
         try {
-            writeTx.executeWithoutResult(status -> registry.updateAction(reserved.artifactId(), reserved.operationKey(), StagedActionState.REFUSED));
+            writeTx.executeWithoutResult(_ -> registry.updateAction(reserved.artifactId(), reserved.operationKey(), StagedActionState.REFUSED));
         } catch (RuntimeException e) {
             LOG.warn("The action {} of a staged file could not be refused; the start-up check refuses it", reserved.operationKey(), e);
         }
     }
 
     public int recoverReservations() {
-        List<StagedAction> reservedActions = Objects.requireNonNull(readTx.execute(status -> {
+        List<StagedAction> reservedActions = Objects.requireNonNull(readTx.execute(_ -> {
             List<StagedAction> found = new java.util.ArrayList<>();
             for (ArtifactRecord record : registry.holding()) {
                 if (!(record.spec().origin() instanceof ArtifactOrigin.Staged)) {
@@ -588,7 +588,7 @@ public class StagedFileService {
                 if (accepted.isPresent()) {
                     adopt(action, accepted.orElseThrow());
                 } else {
-                    writeTx.executeWithoutResult(status -> registry.updateAction(action.artifactId(), action.operationKey(), StagedActionState.REFUSED));
+                    writeTx.executeWithoutResult(_ -> registry.updateAction(action.artifactId(), action.operationKey(), StagedActionState.REFUSED));
                 }
                 settled++;
             } catch (RuntimeException e) {
@@ -611,7 +611,7 @@ public class StagedFileService {
         Objects.requireNonNull(evidence, "evidence");
         record ActionTarget(ArtifactRecord record, StagedAction action) {
         }
-        ActionTarget target = Objects.requireNonNull(readTx.execute(status -> {
+        ActionTarget target = Objects.requireNonNull(readTx.execute(_ -> {
             ArtifactRecord record = owned(owner, uuid);
             StagedAction action = registry.actions(record.id()).stream().filter(candidate -> candidate.operationKey().equals(operationKey)).findFirst()
                 .orElseThrow(() -> new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND));
@@ -626,7 +626,7 @@ public class StagedFileService {
         Objects.requireNonNull(evidence, "evidence");
         record ActionTarget(ArtifactRecord record, StagedAction action) {
         }
-        ActionTarget found = readTx.execute(status -> registry.actionOf(operation)
+        ActionTarget found = readTx.execute(_ -> registry.actionOf(operation)
             .flatMap(action -> registry.find(action.artifactId()).map(record -> new ActionTarget(record, action))).orElse(null));
         if (found != null) {
             settle(found.record(), found.action(), state, evidence);
@@ -639,16 +639,16 @@ public class StagedFileService {
         }
         if (action.kind() == StagedActionKind.MOVE && state == OperationState.COMPLETED && publishedThisFile(record, evidence)) {
             if (record.state() == ArtifactState.READY) {
-                writeTx.executeWithoutResult(status -> registry.beginConsume(record.id(), ConsumeReason.MOVED));
+                writeTx.executeWithoutResult(_ -> registry.beginConsume(record.id(), ConsumeReason.MOVED));
             }
             payloads.delete(record.id());
-            writeTx.executeWithoutResult(status -> {
+            writeTx.executeWithoutResult(_ -> {
                 registry.completeConsume(record.id(), ConsumeReason.MOVED);
                 registry.updateAction(record.id(), action.operationKey(), StagedActionState.SETTLED);
             });
             return;
         }
-        writeTx.executeWithoutResult(status -> registry.updateAction(record.id(), action.operationKey(), StagedActionState.SETTLED));
+        writeTx.executeWithoutResult(_ -> registry.updateAction(record.id(), action.operationKey(), StagedActionState.SETTLED));
     }
 
     private boolean publishedThisFile(ArtifactRecord record, CompletionEvidence evidence) {
@@ -730,9 +730,9 @@ public class StagedFileService {
     /** Removes a copy that no operation will ever use. A failure is logged: the row is {@code DELETING} and the start-up check finishes the removal. */
     private void discard(ArtifactId id) {
         try {
-            writeTx.executeWithoutResult(status -> registry.beginDelete(id));
+            writeTx.executeWithoutResult(_ -> registry.beginDelete(id));
             payloads.delete(id);
-            writeTx.executeWithoutResult(status -> registry.release(id, ReleaseReason.REFUSED));
+            writeTx.executeWithoutResult(_ -> registry.release(id, ReleaseReason.REFUSED));
         } catch (RuntimeException e) {
             LOG.warn("The copy {} of a staged file could not be discarded; the start-up check removes it", id.value(), e);
         }

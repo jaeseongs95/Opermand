@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.store.target;
 
 import java.sql.PreparedStatement;
 import java.sql.SQLException;
-import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Savepoint;
 import java.sql.Types;
 import java.time.Instant;
@@ -46,6 +45,7 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import io.github.jaeseongs95.opermand.store.JdbcSavepoints;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 
 /**
@@ -58,10 +58,9 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
     }
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcManagedTargetStore.class);
+    private static final JdbcSavepoints SAVEPOINTS = new JdbcSavepoints(LOG);
     private static final int BATCH_SIZE = 200;
-    private static final int MAX_CAUSE_DEPTH = 16;
     private static final int MAX_UPSERT_ATTEMPTS = 8;
-    private static final String UNIQUE_VIOLATION_SQL_STATE = "23505";
 
     private static final String INSERT_PROFILE_PS_SQL = """
         INSERT INTO managed_profile (
@@ -105,7 +104,7 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
     @Override
     public ManagedTargetSnapshot loadAll() {
         StateRow state = jdbc.sql("SELECT version, updated_at FROM managed_target_state WHERE id = 1")
-            .query((rs, rowNum) -> new StateRow(
+            .query((rs, _) -> new StateRow(
                 rs.getLong("version"),
                 timestamps.read(rs.getObject("updated_at", LocalDateTime.class))
             ))
@@ -118,7 +117,7 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
             FROM managed_profile
             ORDER BY alias
             """)
-            .query((rs, rowNum) -> {
+            .query((rs, _) -> {
                 String alias = rs.getString("alias");
                 String ownerTargetId = rs.getString("owner_target_id");
                 String trustedHostKey = rs.getString("trusted_host_key");
@@ -161,7 +160,7 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
             FROM managed_target
             ORDER BY id
             """)
-            .query((rs, rowNum) -> {
+            .query((rs, _) -> {
                 TargetOs os = TargetOs.valueOf(rs.getString("os"));
                 String posixPython = rs.getString("posix_python");
                 String allowedRoot = rs.getString("allowed_root");
@@ -269,16 +268,79 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
         throw new IllegalStateException("Concurrent modification prevented upserting profile " + profile.alias().value());
     }
 
-    private int updateProfile(ManagedProfileRecord profile) {
-        ConnectionProfile conn = profile.connection();
-        String ownerTargetId = profile.ownerTargetId() != null ? profile.ownerTargetId().value() : null;
-        String pinned = conn.pinnedHostKey() instanceof Setting.Given<String>(String g) ? g : null;
-        String via = conn.via() instanceof Setting.Given<ProfileAlias>(ProfileAlias g) ? g.value() : null;
-        String keyRef = conn.keyRef() instanceof Setting.Given<String>(String g) ? g : null;
-        String workdir = conn.workdir() instanceof Setting.Given<String>(String g) ? g : null;
-        String keychain = profile.keychainEntry() instanceof Setting.Given<String>(String g) ? g : null;
+    private record ProfileColumns(
+        String alias,
+        String ownerTargetId,
+        String origin,
+        String host,
+        int port,
+        String username,
+        String pinnedHostKey,
+        String viaAlias,
+        String authMethod,
+        String keyRef,
+        String keychainEntry,
+        String workdir,
+        String accessMode,
+        String ttyMode,
+        int certFlag,
+        String keySecretId,
+        String passwordSecretId,
+        String passphraseSecretId,
+        LocalDateTime updatedAt
+    ) {
+    }
 
-        return jdbc.sql("""
+    private ProfileColumns toProfileColumns(ManagedProfileRecord profile) {
+        ConnectionProfile conn = profile.connection();
+        return new ProfileColumns(
+            profile.alias().value(),
+            profile.ownerTargetId() != null ? profile.ownerTargetId().value() : null,
+            profile.origin().name(),
+            conn.host(),
+            conn.port(),
+            conn.user(),
+            conn.pinnedHostKey() instanceof Setting.Given<String>(String g) ? g : null,
+            conn.via() instanceof Setting.Given<ProfileAlias>(ProfileAlias g) ? g.value() : null,
+            conn.auth().name(),
+            conn.keyRef() instanceof Setting.Given<String>(String g) ? g : null,
+            profile.keychainEntry() instanceof Setting.Given<String>(String g) ? g : null,
+            conn.workdir() instanceof Setting.Given<String>(String g) ? g : null,
+            conn.access().name(),
+            conn.tty().name(),
+            profile.cert() ? 1 : 0,
+            profile.keySecretId(),
+            profile.passwordSecretId(),
+            profile.passphraseSecretId(),
+            timestamps.write(profile.updatedAt())
+        );
+    }
+
+    private JdbcClient.StatementSpec bindProfileNamed(JdbcClient.StatementSpec spec, ProfileColumns cols) {
+        return spec
+            .param("alias", cols.alias(), Types.VARCHAR)
+            .param("ownerTargetId", cols.ownerTargetId(), Types.VARCHAR)
+            .param("origin", cols.origin(), Types.VARCHAR)
+            .param("host", cols.host(), Types.VARCHAR)
+            .param("port", cols.port(), Types.INTEGER)
+            .param("username", cols.username(), Types.VARCHAR)
+            .param("trustedHostKey", cols.pinnedHostKey(), Types.VARCHAR)
+            .param("viaAlias", cols.viaAlias(), Types.VARCHAR)
+            .param("authMethod", cols.authMethod(), Types.VARCHAR)
+            .param("keyRef", cols.keyRef(), Types.VARCHAR)
+            .param("keychainEntry", cols.keychainEntry(), Types.VARCHAR)
+            .param("workdir", cols.workdir(), Types.VARCHAR)
+            .param("accessMode", cols.accessMode(), Types.VARCHAR)
+            .param("ttyMode", cols.ttyMode(), Types.VARCHAR)
+            .param("certFlag", cols.certFlag(), Types.SMALLINT)
+            .param("keySecretId", cols.keySecretId(), Types.CHAR)
+            .param("passwordSecretId", cols.passwordSecretId(), Types.CHAR)
+            .param("passphraseSecretId", cols.passphraseSecretId(), Types.CHAR)
+            .param("updatedAt", cols.updatedAt(), Types.TIMESTAMP);
+    }
+
+    private int updateProfile(ManagedProfileRecord profile) {
+        return bindProfileNamed(jdbc.sql("""
             UPDATE managed_profile
             SET owner_target_id = :ownerTargetId,
                 origin = :origin,
@@ -299,42 +361,15 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                 passphrase_secret_id = :passphraseSecretId,
                 updated_at = :updatedAt
             WHERE alias = :alias
-            """)
-            .param("alias", profile.alias().value(), Types.VARCHAR)
-            .param("ownerTargetId", ownerTargetId, Types.VARCHAR)
-            .param("origin", profile.origin().name(), Types.VARCHAR)
-            .param("host", conn.host(), Types.VARCHAR)
-            .param("port", conn.port(), Types.INTEGER)
-            .param("username", conn.user(), Types.VARCHAR)
-            .param("trustedHostKey", pinned, Types.VARCHAR)
-            .param("viaAlias", via, Types.VARCHAR)
-            .param("authMethod", conn.auth().name(), Types.VARCHAR)
-            .param("keyRef", keyRef, Types.VARCHAR)
-            .param("keychainEntry", keychain, Types.VARCHAR)
-            .param("workdir", workdir, Types.VARCHAR)
-            .param("accessMode", conn.access().name(), Types.VARCHAR)
-            .param("ttyMode", conn.tty().name(), Types.VARCHAR)
-            .param("certFlag", profile.cert() ? 1 : 0, Types.SMALLINT)
-            .param("keySecretId", profile.keySecretId(), Types.CHAR)
-            .param("passwordSecretId", profile.passwordSecretId(), Types.CHAR)
-            .param("passphraseSecretId", profile.passphraseSecretId(), Types.CHAR)
-            .param("updatedAt", timestamps.write(profile.updatedAt()), Types.TIMESTAMP)
-            .update();
+            """), toProfileColumns(profile)).update();
     }
 
     private boolean tryInsertProfile(ManagedProfileRecord profile) {
         if (jdbcOperations != null) {
             return tryInsertWithSavepoint(INSERT_PROFILE_PS_SQL, ps -> bindProfileInsert(ps, profile, timestamps));
         }
-        ConnectionProfile conn = profile.connection();
-        String ownerTargetId = profile.ownerTargetId() != null ? profile.ownerTargetId().value() : null;
-        String pinned = conn.pinnedHostKey() instanceof Setting.Given<String>(String g) ? g : null;
-        String via = conn.via() instanceof Setting.Given<ProfileAlias>(ProfileAlias g) ? g.value() : null;
-        String keyRef = conn.keyRef() instanceof Setting.Given<String>(String g) ? g : null;
-        String workdir = conn.workdir() instanceof Setting.Given<String>(String g) ? g : null;
-        String keychain = profile.keychainEntry() instanceof Setting.Given<String>(String g) ? g : null;
         try {
-            jdbc.sql("""
+            bindProfileNamed(jdbc.sql("""
                 INSERT INTO managed_profile (
                     alias, owner_target_id, origin, host, port, username, trusted_host_key, via_alias,
                     auth_method, key_ref, keychain_entry, workdir, access_mode, tty_mode, cert_flag,
@@ -344,32 +379,12 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                     :authMethod, :keyRef, :keychainEntry, :workdir, :accessMode, :ttyMode, :certFlag,
                     :keySecretId, :passwordSecretId, :passphraseSecretId, :updatedAt
                 )
-                """)
-                .param("alias", profile.alias().value(), Types.VARCHAR)
-                .param("ownerTargetId", ownerTargetId, Types.VARCHAR)
-                .param("origin", profile.origin().name(), Types.VARCHAR)
-                .param("host", conn.host(), Types.VARCHAR)
-                .param("port", conn.port(), Types.INTEGER)
-                .param("username", conn.user(), Types.VARCHAR)
-                .param("trustedHostKey", pinned, Types.VARCHAR)
-                .param("viaAlias", via, Types.VARCHAR)
-                .param("authMethod", conn.auth().name(), Types.VARCHAR)
-                .param("keyRef", keyRef, Types.VARCHAR)
-                .param("keychainEntry", keychain, Types.VARCHAR)
-                .param("workdir", workdir, Types.VARCHAR)
-                .param("accessMode", conn.access().name(), Types.VARCHAR)
-                .param("ttyMode", conn.tty().name(), Types.VARCHAR)
-                .param("certFlag", profile.cert() ? 1 : 0, Types.SMALLINT)
-                .param("keySecretId", profile.keySecretId(), Types.CHAR)
-                .param("passwordSecretId", profile.passwordSecretId(), Types.CHAR)
-                .param("passphraseSecretId", profile.passphraseSecretId(), Types.CHAR)
-                .param("updatedAt", timestamps.write(profile.updatedAt()), Types.TIMESTAMP)
-                .update();
+                """), toProfileColumns(profile)).update();
             return true;
         } catch (DuplicateKeyException concurrent) {
             return false;
         } catch (DataIntegrityViolationException ex) {
-            if (hasUniqueViolationSqlState(ex)) {
+            if (SAVEPOINTS.hasUniqueViolationSqlState(ex)) {
                 return false;
             }
             throw ex;
@@ -387,17 +402,75 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
         throw new IllegalStateException("Concurrent modification prevented upserting target " + targetRecord.target().id().value());
     }
 
-    private int updateTarget(ManagedTargetRecord targetRecord) {
-        Target t = targetRecord.target();
-        String posixPython = t.posixPython() instanceof Setting.Given<PosixPythonExecutable>(PosixPythonExecutable g) ? g.value() : null;
-        String allowedRoot = t.allowedRoot() instanceof Setting.Given<PosixRemotePath>(PosixRemotePath g) ? g.value() : null;
-        String windowsWorkdir = t.windows().workdir() instanceof Setting.Given<WindowsDirectory>(WindowsDirectory g) ? g.value() : null;
-        String windowsPython = t.windows().python() instanceof Setting.Given<WindowsPythonExecutable>(WindowsPythonExecutable g) ? g.value() : null;
-        Integer queueCap = t.queueCapacity() instanceof CapacityOverride.Explicit(Capacity ex) ? ex.value() : null;
-        Integer maxConc = t.maxConcurrency() instanceof CapacityOverride.Explicit(Capacity ex) ? ex.value() : null;
-        DesktopColumns desktop = toDesktopColumns(t.desktop());
+    private record TargetColumns(
+        String id,
+        String displayName,
+        String origin,
+        String readProfile,
+        String writeProfile,
+        String credentialRevision,
+        int enabledFlag,
+        String os,
+        String posixPython,
+        String allowedRoot,
+        String windowsWorkdir,
+        String windowsPython,
+        Integer queueCapacity,
+        Integer maxConcurrency,
+        DesktopColumns desktop,
+        LocalDateTime updatedAt
+    ) {
+    }
 
-        return jdbc.sql("""
+    private TargetColumns toTargetColumns(ManagedTargetRecord targetRecord) {
+        Target t = targetRecord.target();
+        return new TargetColumns(
+            t.id().value(),
+            t.displayName().value(),
+            targetRecord.origin().name(),
+            t.readProfile().value(),
+            t.writeProfile().value(),
+            t.credentialRevision().value(),
+            t.isEnabled() ? 1 : 0,
+            t.os().name(),
+            t.posixPython() instanceof Setting.Given<PosixPythonExecutable>(PosixPythonExecutable g) ? g.value() : null,
+            t.allowedRoot() instanceof Setting.Given<PosixRemotePath>(PosixRemotePath g) ? g.value() : null,
+            t.windows().workdir() instanceof Setting.Given<WindowsDirectory>(WindowsDirectory g) ? g.value() : null,
+            t.windows().python() instanceof Setting.Given<WindowsPythonExecutable>(WindowsPythonExecutable g) ? g.value() : null,
+            t.queueCapacity() instanceof CapacityOverride.Explicit(Capacity ex) ? ex.value() : null,
+            t.maxConcurrency() instanceof CapacityOverride.Explicit(Capacity ex) ? ex.value() : null,
+            toDesktopColumns(t.desktop()),
+            timestamps.write(targetRecord.updatedAt())
+        );
+    }
+
+    private JdbcClient.StatementSpec bindTargetNamed(JdbcClient.StatementSpec spec, TargetColumns cols) {
+        return spec
+            .param("id", cols.id(), Types.VARCHAR)
+            .param("displayName", cols.displayName(), Types.VARCHAR)
+            .param("origin", cols.origin(), Types.VARCHAR)
+            .param("readProfile", cols.readProfile(), Types.VARCHAR)
+            .param("writeProfile", cols.writeProfile(), Types.VARCHAR)
+            .param("credentialRevision", cols.credentialRevision(), Types.VARCHAR)
+            .param("enabledFlag", cols.enabledFlag(), Types.SMALLINT)
+            .param("os", cols.os(), Types.VARCHAR)
+            .param("posixPython", cols.posixPython(), Types.VARCHAR)
+            .param("allowedRoot", cols.allowedRoot(), Types.VARCHAR)
+            .param("windowsWorkdir", cols.windowsWorkdir(), Types.VARCHAR)
+            .param("windowsPython", cols.windowsPython(), Types.VARCHAR)
+            .param("queueCapacity", cols.queueCapacity(), Types.INTEGER)
+            .param("maxConcurrency", cols.maxConcurrency(), Types.INTEGER)
+            .param("desktopBackend", cols.desktop().backend(), Types.VARCHAR)
+            .param("desktopEnabled", cols.desktop().enabled() ? 1 : 0, Types.SMALLINT)
+            .param("desktopPort", cols.desktop().port(), Types.INTEGER)
+            .param("desktopWidth", cols.desktop().width(), Types.INTEGER)
+            .param("desktopHeight", cols.desktop().height(), Types.INTEGER)
+            .param("desktopCredRef", cols.desktop().credentialRef(), Types.VARCHAR)
+            .param("updatedAt", cols.updatedAt(), Types.TIMESTAMP);
+    }
+
+    private int updateTarget(ManagedTargetRecord targetRecord) {
+        return bindTargetNamed(jdbc.sql("""
             UPDATE managed_target
             SET display_name = :displayName,
                 origin = :origin,
@@ -420,45 +493,15 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                 desktop_credential_ref = :desktopCredRef,
                 updated_at = :updatedAt
             WHERE id = :id
-            """)
-            .param("id", t.id().value(), Types.VARCHAR)
-            .param("displayName", t.displayName().value(), Types.VARCHAR)
-            .param("origin", targetRecord.origin().name(), Types.VARCHAR)
-            .param("readProfile", t.readProfile().value(), Types.VARCHAR)
-            .param("writeProfile", t.writeProfile().value(), Types.VARCHAR)
-            .param("credentialRevision", t.credentialRevision().value(), Types.VARCHAR)
-            .param("enabledFlag", t.isEnabled() ? 1 : 0, Types.SMALLINT)
-            .param("os", t.os().name(), Types.VARCHAR)
-            .param("posixPython", posixPython, Types.VARCHAR)
-            .param("allowedRoot", allowedRoot, Types.VARCHAR)
-            .param("windowsWorkdir", windowsWorkdir, Types.VARCHAR)
-            .param("windowsPython", windowsPython, Types.VARCHAR)
-            .param("queueCapacity", queueCap, Types.INTEGER)
-            .param("maxConcurrency", maxConc, Types.INTEGER)
-            .param("desktopBackend", desktop.backend(), Types.VARCHAR)
-            .param("desktopEnabled", desktop.enabled() ? 1 : 0, Types.SMALLINT)
-            .param("desktopPort", desktop.port(), Types.INTEGER)
-            .param("desktopWidth", desktop.width(), Types.INTEGER)
-            .param("desktopHeight", desktop.height(), Types.INTEGER)
-            .param("desktopCredRef", desktop.credentialRef(), Types.VARCHAR)
-            .param("updatedAt", timestamps.write(targetRecord.updatedAt()), Types.TIMESTAMP)
-            .update();
+            """), toTargetColumns(targetRecord)).update();
     }
 
     private boolean tryInsertTarget(ManagedTargetRecord targetRecord) {
         if (jdbcOperations != null) {
             return tryInsertWithSavepoint(INSERT_TARGET_PS_SQL, ps -> bindTargetInsert(ps, targetRecord, timestamps));
         }
-        Target t = targetRecord.target();
-        String posixPython = t.posixPython() instanceof Setting.Given<PosixPythonExecutable>(PosixPythonExecutable g) ? g.value() : null;
-        String allowedRoot = t.allowedRoot() instanceof Setting.Given<PosixRemotePath>(PosixRemotePath g) ? g.value() : null;
-        String windowsWorkdir = t.windows().workdir() instanceof Setting.Given<WindowsDirectory>(WindowsDirectory g) ? g.value() : null;
-        String windowsPython = t.windows().python() instanceof Setting.Given<WindowsPythonExecutable>(WindowsPythonExecutable g) ? g.value() : null;
-        Integer queueCap = t.queueCapacity() instanceof CapacityOverride.Explicit(Capacity ex) ? ex.value() : null;
-        Integer maxConc = t.maxConcurrency() instanceof CapacityOverride.Explicit(Capacity ex) ? ex.value() : null;
-        DesktopColumns desktop = toDesktopColumns(t.desktop());
         try {
-            jdbc.sql("""
+            bindTargetNamed(jdbc.sql("""
                 INSERT INTO managed_target (
                     id, display_name, origin, read_profile, write_profile, credential_revision, enabled_flag,
                     os, posix_python, allowed_root, windows_workdir, windows_python, queue_capacity, max_concurrency,
@@ -470,34 +513,12 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                     :desktopBackend, :desktopEnabled, :desktopPort, :desktopWidth, :desktopHeight, :desktopCredRef,
                     :updatedAt
                 )
-                """)
-                .param("id", t.id().value(), Types.VARCHAR)
-                .param("displayName", t.displayName().value(), Types.VARCHAR)
-                .param("origin", targetRecord.origin().name(), Types.VARCHAR)
-                .param("readProfile", t.readProfile().value(), Types.VARCHAR)
-                .param("writeProfile", t.writeProfile().value(), Types.VARCHAR)
-                .param("credentialRevision", t.credentialRevision().value(), Types.VARCHAR)
-                .param("enabledFlag", t.isEnabled() ? 1 : 0, Types.SMALLINT)
-                .param("os", t.os().name(), Types.VARCHAR)
-                .param("posixPython", posixPython, Types.VARCHAR)
-                .param("allowedRoot", allowedRoot, Types.VARCHAR)
-                .param("windowsWorkdir", windowsWorkdir, Types.VARCHAR)
-                .param("windowsPython", windowsPython, Types.VARCHAR)
-                .param("queueCapacity", queueCap, Types.INTEGER)
-                .param("maxConcurrency", maxConc, Types.INTEGER)
-                .param("desktopBackend", desktop.backend(), Types.VARCHAR)
-                .param("desktopEnabled", desktop.enabled() ? 1 : 0, Types.SMALLINT)
-                .param("desktopPort", desktop.port(), Types.INTEGER)
-                .param("desktopWidth", desktop.width(), Types.INTEGER)
-                .param("desktopHeight", desktop.height(), Types.INTEGER)
-                .param("desktopCredRef", desktop.credentialRef(), Types.VARCHAR)
-                .param("updatedAt", timestamps.write(targetRecord.updatedAt()), Types.TIMESTAMP)
-                .update();
+                """), toTargetColumns(targetRecord)).update();
             return true;
         } catch (DuplicateKeyException concurrent) {
             return false;
         } catch (DataIntegrityViolationException ex) {
-            if (hasUniqueViolationSqlState(ex)) {
+            if (SAVEPOINTS.hasUniqueViolationSqlState(ex)) {
                 return false;
             }
             throw ex;
@@ -515,53 +536,18 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
             try (PreparedStatement ps = conn.prepareStatement(sql)) {
                 binder.bind(ps);
                 ps.executeUpdate();
-                if (savepoint != null) {
-                    releaseSavepointQuietly(conn, savepoint);
-                }
+                SAVEPOINTS.releaseIfPresent(conn, savepoint);
                 return Boolean.TRUE;
             } catch (SQLException ex) {
-                if (UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
-                    if (savepoint != null) {
-                        conn.rollback(savepoint);
-                        releaseSavepointQuietly(conn, savepoint);
-                    }
+                if (JdbcSavepoints.UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
+                    SAVEPOINTS.rollbackAndRelease(conn, savepoint);
                     return Boolean.FALSE;
                 }
-                if (savepoint != null) {
-                    try {
-                        conn.rollback(savepoint);
-                    } catch (SQLException rollbackEx) {
-                        ex.addSuppressed(rollbackEx);
-                    }
-                    try {
-                        releaseSavepointQuietly(conn, savepoint);
-                    } catch (SQLException releaseEx) {
-                        ex.addSuppressed(releaseEx);
-                    }
-                }
+                SAVEPOINTS.rollbackAndReleaseOnError(conn, savepoint, ex);
                 throw ex;
             }
         });
         return Boolean.TRUE.equals(inserted);
-    }
-
-    private static void releaseSavepointQuietly(java.sql.Connection conn, Savepoint savepoint) throws SQLException {
-        try {
-            conn.releaseSavepoint(savepoint);
-        } catch (SQLFeatureNotSupportedException ex) {
-            LOG.debug("Savepoint release is unsupported by JDBC driver; commit cleans up");
-        }
-    }
-
-    private static boolean hasUniqueViolationSqlState(Throwable ex) {
-        Throwable current = ex;
-        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
-            if (current instanceof SQLException sqlEx && UNIQUE_VIOLATION_SQL_STATE.equals(sqlEx.getSQLState())) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
     }
 
     private static void bindProfileInsert(PreparedStatement ps, ManagedProfileRecord profile, UtcTimestamps timestamps) throws SQLException {

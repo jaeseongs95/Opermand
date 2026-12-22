@@ -116,7 +116,7 @@ class SqlBuilderDdlTranslationTest {
         String withTrivia = """
                   -- leading line comment
                   /* leading * block comment */
-                  ALTER TABLE events ADD COLUMN occurred_at TIMESTAMP(6) NOT NULL \s\
+                  ALTER TABLE events ADD COLUMN occurred_at TIMESTAMP(6) NOT NULL  \
                 """;
 
         assertThat(SqlBuilder.translateMigrationDdl(Database.ORACLE, withTrivia))

@@ -484,7 +484,7 @@ class ManagedTargetStoreAndSecretTest {
             .isEqualTo(new TargetSecretStore.SecretResolution.Found(SecretValue.of("fallback-pass")));
 
         // 3. Move failure cleans up temp file
-        FileTargetSecretStore failingStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, dst, opts) -> {
+        FileTargetSecretStore failingStore = new FileTargetSecretStore(roots, keyring, storages, random, (_, _, _) -> {
             throw new IOException("simulated move failure");
         });
         assertThatThrownBy(() -> failingStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("fail-pass")))
@@ -653,7 +653,7 @@ class ManagedTargetStoreAndSecretTest {
         ProfileAlias alias = new ProfileAlias("prod_rw");
         List<Path> blockedDirs = new ArrayList<>();
 
-        FileTargetSecretStore failingCleanupStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, dst, opts) -> {
+        FileTargetSecretStore failingCleanupStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, _, _) -> {
             Files.delete(src);
             Files.createDirectory(src);
             Files.writeString(src.resolve("blocker"), "keep");
@@ -671,7 +671,7 @@ class ManagedTargetStoreAndSecretTest {
                     assertThat(thrown.getSuppressed()[0]).isInstanceOf(DirectoryNotEmptyException.class);
                 });
 
-            FileTargetSecretStore runtimeFailingCleanupStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, dst, opts) -> {
+            FileTargetSecretStore runtimeFailingCleanupStore = new FileTargetSecretStore(roots, keyring, storages, random, (src, _, _) -> {
                 Files.delete(src);
                 Files.createDirectory(src);
                 Files.writeString(src.resolve("blocker"), "keep");
@@ -853,7 +853,7 @@ class ManagedTargetStoreAndSecretTest {
             .isInstanceOf(TargetSecretStore.SecretResolution.Missing.class);
 
         // 5. UnsafeStorageException during moveReplacingWithSync is translated to UncheckedIOException and temp file is cleaned up
-        FileTargetSecretStore unsafeMoveStore = new FileTargetSecretStore(retryRoots, keyring, storages, random, (src, dst, opts) -> {
+        FileTargetSecretStore unsafeMoveStore = new FileTargetSecretStore(retryRoots, keyring, storages, random, (_, dst, _) -> {
             throw new UnsafeStorageException(dst.toString(), UnsafeStorageException.Reason.LINK_OR_REPARSE, "simulated link race during move");
         });
         assertThatThrownBy(() -> unsafeMoveStore.store(alias, TargetSecretKind.PASSWORD, SecretValue.of("blocked-by-move-safety")))

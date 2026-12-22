@@ -184,6 +184,13 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
             return new CommandOutput(process.exitValue(), stdout.text(), false, stdout.truncated());
         } finally {
             process.destroyForcibly();
+            if (process.isAlive()) {
+                try {
+                    process.waitFor(2L, TimeUnit.SECONDS);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                }
+            }
         }
     }
 

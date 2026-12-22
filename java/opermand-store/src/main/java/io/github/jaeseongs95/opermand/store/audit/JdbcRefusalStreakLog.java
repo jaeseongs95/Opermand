@@ -4,7 +4,6 @@ import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Savepoint;
 import java.sql.Types;
 import java.time.Duration;
@@ -23,6 +22,7 @@ import org.springframework.jdbc.core.simple.JdbcClient;
 
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog;
+import io.github.jaeseongs95.opermand.store.JdbcSavepoints;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 
 /**
@@ -39,10 +39,9 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
     private static final int MAX_SOURCE_CHARS = 64;
     private static final int MAX_SUBJECT_CHARS = 255;
     private static final int MAX_RACE_RETRIES = 32;
-    private static final int MAX_CAUSE_DEPTH = 16;
-    private static final String UNIQUE_VIOLATION_SQL_STATE = "23505";
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcRefusalStreakLog.class);
+    private static final JdbcSavepoints SAVEPOINTS = new JdbcSavepoints(LOG);
 
     private static final String EXTEND_OPEN_SQL = """
         UPDATE audit_refusal_streak
@@ -192,7 +191,7 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
             insertOrExtendOnRace(kind, effectiveSource, boundedSubject, now, cutoff);
         } catch (DataAccessException ex) {
             LOG.warn("Failed to record refusal streak for kind={} source={} error={} sqlState={}",
-                kind, boundedSource, ex.getClass().getSimpleName(), extractSqlState(ex));
+                kind, SAVEPOINTS.sanitizeForLog(boundedSource), ex.getClass().getSimpleName(), SAVEPOINTS.extractSqlState(ex));
         }
     }
 
@@ -217,12 +216,10 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
                         ps.setString(1, kind.name());
                         ps.setString(2, boundedSource);
                         ps.executeUpdate();
-                        if (outer != null) {
-                            releaseSavepointQuietly(conn, outer);
-                        }
+                        SAVEPOINTS.releaseIfPresent(conn, outer);
                         return null;
                     } catch (SQLException ex) {
-                        rollbackAndReleaseOnError(conn, outer, ex);
+                        SAVEPOINTS.rollbackAndReleaseOnError(conn, outer, ex);
                         throw ex;
                     }
                 });
@@ -234,7 +231,7 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
                 .update();
         } catch (DataAccessException ex) {
             LOG.warn("Failed to close open refusal streak for kind={} source={} error={} sqlState={}",
-                kind, boundedSource, ex.getClass().getSimpleName(), extractSqlState(ex));
+                kind, SAVEPOINTS.sanitizeForLog(boundedSource), ex.getClass().getSimpleName(), SAVEPOINTS.extractSqlState(ex));
         }
     }
 
@@ -250,19 +247,19 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
             Savepoint outer = conn.getAutoCommit() ? null : conn.setSavepoint();
             try {
                 if (tryExtendOpen(conn, kind, boundedSource, boundedSubject, now, cutoff)) {
-                    releaseSavepointIfPresent(conn, outer);
+                    SAVEPOINTS.releaseIfPresent(conn, outer);
                     return null;
                 }
                 String effectiveSource = chooseEffectiveSource(conn, boundedSource, at);
                 if (!effectiveSource.equals(boundedSource) && tryExtendOpen(conn, kind, effectiveSource, boundedSubject, now, cutoff)) {
-                    releaseSavepointIfPresent(conn, outer);
+                    SAVEPOINTS.releaseIfPresent(conn, outer);
                     return null;
                 }
                 insertOrExtendOnRace(conn, kind, effectiveSource, boundedSubject, now, cutoff);
-                releaseSavepointIfPresent(conn, outer);
+                SAVEPOINTS.releaseIfPresent(conn, outer);
                 return null;
             } catch (SQLException ex) {
-                rollbackAndReleaseOnError(conn, outer, ex);
+                SAVEPOINTS.rollbackAndReleaseOnError(conn, outer, ex);
                 throw ex;
             }
         });
@@ -342,7 +339,8 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
                 return;
             }
         }
-        LOG.warn("Exhausted {} race retries recording refusal streak for kind={} source={}", MAX_RACE_RETRIES, kind, sourceKey);
+        LOG.warn("Exhausted {} savepoint-guarded race retries recording refusal streak for kind={} source={}",
+            MAX_RACE_RETRIES, kind, SAVEPOINTS.sanitizeForLog(sourceKey));
     }
 
     private static boolean tryInsertStreakOnConnection(
@@ -362,17 +360,14 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
             ps.setObject(5, at, Types.TIMESTAMP);
             ps.setObject(6, at, Types.TIMESTAMP);
             ps.executeUpdate();
-            releaseSavepointIfPresent(conn, savepoint);
+            SAVEPOINTS.releaseIfPresent(conn, savepoint);
             return true;
         } catch (SQLException ex) {
-            if (UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
-                if (savepoint != null) {
-                    conn.rollback(savepoint);
-                    releaseSavepointQuietly(conn, savepoint);
-                }
+            if (JdbcSavepoints.UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
+                SAVEPOINTS.rollbackAndRelease(conn, savepoint);
                 return false;
             }
-            rollbackAndReleaseOnError(conn, savepoint, ex);
+            SAVEPOINTS.rollbackAndReleaseOnError(conn, savepoint, ex);
             throw ex;
         }
     }
@@ -425,7 +420,8 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
                 return;
             }
         }
-        LOG.warn("Exhausted {} race retries recording refusal streak for kind={} source={}", MAX_RACE_RETRIES, kind, sourceKey);
+        LOG.warn("Exhausted {} race retries recording refusal streak for kind={} source={}",
+            MAX_RACE_RETRIES, kind, SAVEPOINTS.sanitizeForLog(sourceKey));
     }
 
     private boolean tryInsertStreak(RefusalStreakKind kind, String sourceKey, String subjectKey, long streakNo, LocalDateTime at) {
@@ -441,66 +437,40 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
         } catch (DuplicateKeyException race) {
             return false;
         } catch (DataIntegrityViolationException ex) {
-            if (isUniqueViolation(ex)) {
+            if (SAVEPOINTS.hasUniqueViolationSqlState(ex)) {
                 return false;
             }
             throw ex;
         }
     }
 
-    private static void releaseSavepointIfPresent(Connection conn, Savepoint savepoint) throws SQLException {
-        if (savepoint != null) {
-            releaseSavepointQuietly(conn, savepoint);
-        }
-    }
-
-    private static void rollbackAndReleaseOnError(Connection conn, Savepoint savepoint, SQLException primary) {
-        if (savepoint == null) {
-            return;
-        }
-        try {
-            conn.rollback(savepoint);
-        } catch (SQLException rollbackEx) {
-            primary.addSuppressed(rollbackEx);
-        }
-        try {
-            releaseSavepointQuietly(conn, savepoint);
-        } catch (SQLException releaseEx) {
-            primary.addSuppressed(releaseEx);
-        }
-    }
-
-    private static void releaseSavepointQuietly(Connection conn, Savepoint savepoint) throws SQLException {
-        try {
-            conn.releaseSavepoint(savepoint);
-        } catch (SQLFeatureNotSupportedException ex) {
-            LOG.debug("Savepoint release is unsupported by JDBC driver; commit cleans up");
-        }
-    }
-
-    private static boolean isUniqueViolation(Throwable ex) {
-        return UNIQUE_VIOLATION_SQL_STATE.equals(extractSqlState(ex));
-    }
-
-    private static String extractSqlState(Throwable ex) {
-        Throwable current = ex;
-        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
-            if (current instanceof SQLException sqlEx && sqlEx.getSQLState() != null) {
-                return sqlEx.getSQLState();
-            }
-            current = current.getCause();
-        }
-        return "unknown";
-    }
-
     private static String bound(String value, int maxLength) {
-        if (value.length() <= maxLength) {
-            return value;
+        StringBuilder out = new StringBuilder(Math.min(value.length(), maxLength));
+        int i = 0;
+        while (i < value.length() && out.length() < maxLength) {
+            char ch = value.charAt(i);
+            if (ch == '\0') {
+                out.append('\uFFFD');
+                i++;
+            } else if (Character.isHighSurrogate(ch)) {
+                if (i + 1 < value.length() && Character.isLowSurrogate(value.charAt(i + 1))) {
+                    if (out.length() + 2 > maxLength) {
+                        break;
+                    }
+                    out.append(ch).append(value.charAt(i + 1));
+                    i += 2;
+                } else {
+                    out.append('\uFFFD');
+                    i++;
+                }
+            } else if (Character.isLowSurrogate(ch)) {
+                out.append('\uFFFD');
+                i++;
+            } else {
+                out.append(ch);
+                i++;
+            }
         }
-        int end = maxLength;
-        if (end > 0 && Character.isHighSurrogate(value.charAt(end - 1)) && Character.isLowSurrogate(value.charAt(end))) {
-            end--;
-        }
-        return value.substring(0, end);
+        return out.toString();
     }
 }

@@ -101,6 +101,7 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 
 class RemoteManagedXvncEndpointResolverTest {
 
+    private static final int MODE_1777 = 0x3FF;
     private static final Instant T0 = Instant.parse("2026-12-01T10:00:00Z");
 
     private final Digester digester = new Sha256Digester();
@@ -371,7 +372,7 @@ class RemoteManagedXvncEndpointResolverTest {
             .withBean(RemoteForwarder.class, () -> forwarder)
             .withBean(RfbClientFactory.class, () -> rfbFactory)
             .withBean(X11PreflightCheck.class, () -> new X11PreflightCheck(
-                tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)))
+                tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)))
             .withBean(Digester.class, () -> digester)
             .withBean(Clock.class, () -> clock)
             .withBean(JsonMapper.class, () -> jsonMapper)
@@ -414,7 +415,7 @@ class RemoteManagedXvncEndpointResolverTest {
             .withBean(RemoteForwarder.class, () -> forwarder)
             .withBean(RfbClientFactory.class, () -> capturingRfb)
             .withBean(X11PreflightCheck.class, () -> new X11PreflightCheck(
-                tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)))
+                tmpDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)))
             .withBean(Digester.class, () -> digester)
             .withBean(Clock.class, () -> clock)
             .withBean(JsonMapper.class, () -> jsonMapper)

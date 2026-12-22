@@ -519,11 +519,17 @@ class AdminUiPlaywrightTest {
                         assertThat(noOverflow).as("no horizontal overflow on %s at %dx%d", route, vp[0], vp[1]).isTrue();
                         if (vp[0] == 1280 && "/bridge".equals(route)) {
                             page.setViewportSize(1280, 500);
+                            assertThat(page.locator(".env-sticky-bar").count())
+                                .as(".env-sticky-bar must exist on /bridge at 1280x500")
+                                .isGreaterThan(0);
+                            assertThat(page.locator(".env-control").count())
+                                .as(".env-control elements must exist on /bridge at 1280x500")
+                                .isGreaterThan(0);
                             Boolean focusClearOfStickyBar = (Boolean) page.evaluate("""
                                 () => {
                                   const sticky = document.querySelector('.env-sticky-bar');
                                   const controls = Array.from(document.querySelectorAll('.env-control'));
-                                  if (!sticky || controls.length === 0) return true;
+                                  if (!sticky || controls.length === 0) return false;
                                   const target = controls[controls.length - 1];
                                   target.focus();
                                   target.scrollIntoView({ block: 'nearest' });
@@ -955,13 +961,22 @@ class AdminUiPlaywrightTest {
                 assertThat(stepUpVerifyBtn.isVisible()).isTrue();
                 for (int[] mobileVp : new int[][]{{320, 640}, {360, 640}}) {
                     page.setViewportSize(mobileVp[0], mobileVp[1]);
+                    assertThat(page.locator(".toast-region").count())
+                        .as(".toast-region must exist while verifying overlap at %dx%d", mobileVp[0], mobileVp[1])
+                        .isGreaterThan(0);
+                    assertThat(page.locator(".card-feedback .step-up-prompt").count())
+                        .as(".step-up-prompt must exist while verifying overlap at %dx%d", mobileVp[0], mobileVp[1])
+                        .isGreaterThan(0);
+                    assertThat(page.locator(".toast-region .toast").count())
+                        .as("active .toast must exist while verifying overlap at %dx%d", mobileVp[0], mobileVp[1])
+                        .isGreaterThan(0);
                     Boolean toastClearOfStepUp = (Boolean) page.evaluate("""
                         () => {
                           const region = document.querySelector('.toast-region');
                           const prompt = document.querySelector('.card-feedback .step-up-prompt');
-                          if (!region || !prompt) return true;
+                          if (!region || !prompt) return false;
                           const toasts = Array.from(region.querySelectorAll('.toast'));
-                          if (toasts.length === 0) return true;
+                          if (toasts.length === 0) return false;
                           const overlaps = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
                           const regionRect = region.getBoundingClientRect();
                           const input = prompt.querySelector("input[type='password']");

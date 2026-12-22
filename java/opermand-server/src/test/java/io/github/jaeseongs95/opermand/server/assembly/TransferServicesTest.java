@@ -180,7 +180,7 @@ class TransferServicesTest {
     @DisplayName("S3-SF-11 / design 4.6: an explicit permission mode on a target that cannot set it is refused with TARGET_CAPABILITY_UNSUPPORTED before anything is sent; the default publication skips the step")
     void permissionBitsAreRefusedOnWindowsAndSkippedByDefault() {
         byte[] bytes = bytes(100, 1);
-        UploadJob explicit = windowsJob(bytes, new FilePermission.Explicit(new FileMode(0640)), Elevation.NONE);
+        UploadJob explicit = windowsJob(bytes, new FilePermission.Explicit(new FileMode(0x1A0)), Elevation.NONE);
 
         assertThatThrownBy(() -> uploads.upload(explicit, CONTROL)).isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(RequestErrorCode.TARGET_CAPABILITY_UNSUPPORTED));
@@ -198,10 +198,10 @@ class TransferServicesTest {
     void anExplicitModeIsAppliedAfterThePublication() {
         byte[] bytes = bytes(100, 2);
 
-        ExecutionOutcome applied = uploads.upload(uploadJob(readyUpload(bytes), bytes, new FilePermission.Explicit(new FileMode(0640)), Elevation.NONE, targets.linux()), CONTROL);
+        ExecutionOutcome applied = uploads.upload(uploadJob(readyUpload(bytes), bytes, new FilePermission.Explicit(new FileMode(0x1A0)), Elevation.NONE, targets.linux()), CONTROL);
         assertThat(applied.verdict()).isEqualTo(OperationState.COMPLETED);
         assertThat(remote.permissions).hasSize(1);
-        assertThat(remote.permissions.getFirst().mode()).isEqualTo(new FileMode(0640));
+        assertThat(remote.permissions.getFirst().mode()).isEqualTo(new FileMode(0x1A0));
 
         for (PermissionResult deterministicFailure : new PermissionResult[] {
             new PermissionResult.Refused(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.SftpStatus(3)),
@@ -212,7 +212,7 @@ class TransferServicesTest {
             jdbc.update("DELETE FROM artifact");
             jdbc.update("UPDATE storage_budget SET charged_bytes = 0, item_count = 0 WHERE scope = 'ARTIFACT'");
             remote.permissionAnswer = deterministicFailure;
-            ExecutionOutcome outcome = uploads.upload(uploadJob(readyUpload(bytes), bytes, new FilePermission.Explicit(new FileMode(0640)), Elevation.NONE, targets.linux()),
+            ExecutionOutcome outcome = uploads.upload(uploadJob(readyUpload(bytes), bytes, new FilePermission.Explicit(new FileMode(0x1A0)), Elevation.NONE, targets.linux()),
                 CONTROL);
             assertThat(outcome.verdict()).as("deterministic permission failure (%s) settles as FAILED, not UNKNOWN", deterministicFailure).isEqualTo(OperationState.FAILED);
         }
@@ -221,7 +221,7 @@ class TransferServicesTest {
         jdbc.update("DELETE FROM artifact");
         jdbc.update("UPDATE storage_budget SET charged_bytes = 0, item_count = 0 WHERE scope = 'ARTIFACT'");
         remote.permissionAnswer = new PermissionResult.Unconfirmed(new UnconfirmedCause.TransportLost());
-        ExecutionOutcome unconfirmed = uploads.upload(uploadJob(readyUpload(bytes), bytes, new FilePermission.Explicit(new FileMode(0640)), Elevation.NONE, targets.linux()),
+        ExecutionOutcome unconfirmed = uploads.upload(uploadJob(readyUpload(bytes), bytes, new FilePermission.Explicit(new FileMode(0x1A0)), Elevation.NONE, targets.linux()),
             CONTROL);
         assertThat(unconfirmed.verdict()).as("only Unconfirmed settles as UNKNOWN").isEqualTo(OperationState.UNKNOWN);
     }

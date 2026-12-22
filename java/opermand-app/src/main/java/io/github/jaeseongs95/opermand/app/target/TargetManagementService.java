@@ -124,7 +124,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     public ManagedTargetSnapshot ensureInitialized() {
         mutationLock.lock();
         try {
-            ManagedTargetSnapshot snapshot = transactions.execute(status -> {
+            ManagedTargetSnapshot snapshot = transactions.execute(_ -> {
                 if (!store.isInitialized()) {
                     Instant now = clock.instant();
                     ManagedTargetSnapshot seeded = new ManagedTargetSnapshot(
@@ -578,7 +578,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     }
 
     private ManagedTargetSnapshot persistMutation(long expectedVersion, Instant now, Runnable insideTx) {
-        ManagedTargetSnapshot result = transactions.execute(status -> {
+        ManagedTargetSnapshot result = transactions.execute(_ -> {
             if (!store.advanceVersion(expectedVersion, now)) {
                 throw new TargetManagementException(
                     TargetManagementError.REVISION_CONFLICT,
@@ -1073,11 +1073,35 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     }
 
     private static ProfileAlias nextCredentialRevision(ProfileAlias existing, long nextCatalogVersion) {
-        String candidate = "v" + Math.max(2L, nextCatalogVersion);
-        if (candidate.equals(existing.value())) {
-            candidate = "v" + (nextCatalogVersion + 1L);
+        long floor = Math.max(2L, nextCatalogVersion);
+        long existingVersion = parseRevisionNumber(existing.value());
+        long nextVersion = existingVersion >= floor && existingVersion < Long.MAX_VALUE
+            ? existingVersion + 1L
+            : floor;
+        if (existingVersion == Long.MAX_VALUE) {
+            String fallback = "v" + floor + "-r";
+            return new ProfileAlias(fallback.equals(existing.value()) ? fallback + "2" : fallback);
         }
-        return new ProfileAlias(candidate);
+        return new ProfileAlias("v" + nextVersion);
+    }
+
+    private static long parseRevisionNumber(String value) {
+        if (value == null || value.length() < 2 || value.charAt(0) != 'v') {
+            return 0L;
+        }
+        long parsed = 0L;
+        for (int i = 1; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c < '0' || c > '9') {
+                return 0L;
+            }
+            int digit = c - '0';
+            if (parsed > (Long.MAX_VALUE - digit) / 10L) {
+                return Long.MAX_VALUE;
+            }
+            parsed = parsed * 10L + digit;
+        }
+        return parsed;
     }
 
     private static DesktopSettings adjustDesktopForOs(DesktopSettings existing, TargetOs nextOs) {
@@ -1322,9 +1346,13 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
             throw invalidConfig("trustedHostKey must be formatted as SHA256:<43-char base64 digest without padding>");
         }
         try {
-            byte[] digest = Base64.getDecoder().decode(pin.substring("SHA256:".length()));
+            String b64 = pin.substring("SHA256:".length());
+            byte[] digest = Base64.getDecoder().decode(b64);
             if (digest.length != 32) {
                 throw invalidConfig("trustedHostKey must decode to a 32-byte SHA-256 fingerprint");
+            }
+            if (!Base64.getEncoder().withoutPadding().encodeToString(digest).equals(b64)) {
+                throw invalidConfig("trustedHostKey must use canonical unpadded Base64 encoding");
             }
         } catch (IllegalArgumentException ex) {
             throw invalidConfig("trustedHostKey contains invalid Base64", ex);

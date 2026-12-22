@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.app.remote;
 
 import java.util.Objects;
 import java.util.concurrent.CompletionStage;
-import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * The owner's request to stop a remote request. The adapter never polls it: it reads {@link #requested()} at its checkpoints and subscribes to
@@ -26,16 +25,11 @@ public interface CancelToken {
     /**
      * Registers a listener invoked when cancellation is requested, or immediately if already cancelled.
      * Closing the returned {@link Registration} detaches the listener so reused tokens do not retain completed waiters.
+     * The default implementation attaches at most one completion callback per token instance; implementations may override
+     * this method to avoid attaching any {@link CompletionStage} callback when unnecessary.
      */
     default Registration onCancel(Runnable listener) {
         Objects.requireNonNull(listener, "listener");
-        AtomicReference<Runnable> ref = new AtomicReference<>(listener);
-        whenRequested().thenRun(() -> {
-            Runnable action = ref.getAndSet(null);
-            if (action != null) {
-                action.run();
-            }
-        });
-        return () -> ref.set(null);
+        return DefaultCancelRegistry.INSTANCE.register(this, listener);
     }
 }

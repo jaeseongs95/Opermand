@@ -859,7 +859,7 @@ class PortalReleaseUpdaterTest {
             assertThat(Thread.interrupted()).isTrue();
         } finally {
             if (Thread.interrupted()) {
-                LOG.debug("Cleared leftover interrupt flag");
+                LOG.debug("Cleared leftover interrupt flag after download interruption test");
             }
         }
 
@@ -1098,7 +1098,7 @@ class PortalReleaseUpdaterTest {
             assertThat(Thread.interrupted()).isTrue();
         } finally {
             if (Thread.interrupted()) {
-                LOG.debug("Cleared leftover interrupt flag");
+                LOG.debug("Cleared leftover interrupt flag after cause preservation test");
             }
         }
 

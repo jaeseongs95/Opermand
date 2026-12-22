@@ -312,7 +312,7 @@ class StagedFileServiceTest {
         when(registry.markReady(ART_ID, DIGESTER.digest(new byte[0]))).thenReturn(zeroReady);
 
         assertThat(service.complete(OWNER, ART_UUID)).isSameAs(zeroReady);
-        verify(payloads, never()).open(any());
+        org.mockito.Mockito.verifyNoInteractions(payloads);
 
         ArtifactRecord fiveByte = stagedRecord(OWNER, ArtifactState.STAGING, 5L, 5L, 1, new ContentDigest.Pending(),
             new ConsumeState.NotConsumed(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600), null);
@@ -360,6 +360,46 @@ class StagedFileServiceTest {
             }
         };
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(failingChannel, 5L));
+        assertThatThrownBy(() -> service.complete(OWNER, ART_UUID))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(Channels.newChannel(new ByteArrayInputStream("123456".getBytes(StandardCharsets.UTF_8))), 6L));
+        assertThatThrownBy(() -> service.complete(OWNER, ART_UUID))
+            .isInstanceOf(RequestRefusedException.class)
+            .extracting(e -> ((RequestRefusedException) e).code())
+            .isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+
+        ReadableByteChannel fiveThenOneChannel = new ReadableByteChannel() {
+            private int calls;
+            private final byte[] data = "123456".getBytes(StandardCharsets.UTF_8);
+
+            @Override
+            public int read(ByteBuffer dst) {
+                if (calls == 0) {
+                    calls++;
+                    dst.put(data, 0, 5);
+                    return 5;
+                }
+                if (calls == 1) {
+                    calls++;
+                    dst.put(data[5]);
+                    return 1;
+                }
+                return -1;
+            }
+
+            @Override
+            public boolean isOpen() {
+                return true;
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(fiveThenOneChannel, 6L));
         assertThatThrownBy(() -> service.complete(OWNER, ART_UUID))
             .isInstanceOf(RequestRefusedException.class)
             .extracting(e -> ((RequestRefusedException) e).code())

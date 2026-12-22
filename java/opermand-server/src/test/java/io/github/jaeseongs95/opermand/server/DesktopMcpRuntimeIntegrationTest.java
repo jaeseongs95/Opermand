@@ -179,7 +179,7 @@ class DesktopMcpRuntimeIntegrationTest {
             }),
             (h, p, o, c) -> fakeRfb,
             new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(tempDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
+            new X11PreflightCheck(tempDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(0x3FF)),
             classifier, digester, clock, settings,
             (target, sessionId, cancel) -> 5912
         );
@@ -362,7 +362,7 @@ class DesktopMcpRuntimeIntegrationTest {
             }),
             (h, p, o, c) -> fakeRfb,
             new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(settings.preflightTmpDir(), classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
+            new X11PreflightCheck(settings.preflightTmpDir(), classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(0x3FF)),
             classifier, digester, clock, settings
         );
     }

@@ -156,7 +156,7 @@ class ServerCoreCoverageTest {
             }),
             (h, p, o, c) -> fakeRfb,
             new OwnedForwardRegistry(classifier, clock),
-            new X11PreflightCheck(tempDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(01777)),
+            new X11PreflightCheck(tempDir, classifier, path -> new X11PreflightCheck.ModeResult.PosixMode(0x3FF)),
             classifier, digester, clock, settings
         );
 
@@ -409,6 +409,8 @@ class ServerCoreCoverageTest {
             "C:\\temp\\CON",
             "C:\\data\\\0bad",
             "C:\\bad<dir",
+            "C:\\bad\u007Fdir",
+            "C:\\bad:colon",
             "\0"
         )) {
             MockEnvironment unsafeEnv = new MockEnvironment().withProperty("BRIDGE_DATA_DIR", unsafeDataDir);

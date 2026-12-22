@@ -167,6 +167,18 @@ class JdbcRefusalStreakLogTest {
         );
         assertThat(stored).hasSize(254);
         assertThat(Character.isHighSurrogate(stored.charAt(stored.length() - 1))).isFalse();
+
+        // NUL bytes and unpaired high/low surrogates are replaced with U+FFFD so PostgreSQL 22021 never drops audit records.
+        log.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.100", "bad\0subj\uD83Dmid\uDE00end", T0);
+        String sanitized = jdbc.queryForObject(
+            "SELECT subject_key FROM audit_refusal_streak WHERE source_key = '10.0.0.100'",
+            String.class
+        );
+        assertThat(sanitized).isEqualTo("bad\uFFFDsubj\uFFFDmid\uFFFDend");
+
+        // CR/LF control characters in source keys are sanitized before WARN logging.
+        assertThat(new io.github.jaeseongs95.opermand.store.JdbcSavepoints(org.slf4j.LoggerFactory.getLogger(JdbcRefusalStreakLogTest.class)).sanitizeForLog("10.0.0.1\r\nFAKE\0LOG\u007F"))
+            .isEqualTo("10.0.0.1??FAKE?LOG?");
     }
 
     @Test
@@ -211,7 +223,7 @@ class JdbcRefusalStreakLogTest {
                         java.sql.Connection proxyConn = (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
                             java.sql.Connection.class.getClassLoader(),
                             new Class<?>[] { java.sql.Connection.class },
-                            (proxy, method, args) -> {
+                            (_, method, args) -> {
                                 if ("prepareStatement".equals(method.getName())
                                     && args != null
                                     && args.length > 0

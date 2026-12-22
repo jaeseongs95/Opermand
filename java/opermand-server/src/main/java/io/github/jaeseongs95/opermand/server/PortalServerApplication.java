@@ -149,11 +149,21 @@ public final class PortalServerApplication {
     private static boolean hasInvalidDataDirChars(String path) {
         for (int i = 0; i < path.length(); i++) {
             char c = path.charAt(i);
-            if (c < 0x20 || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*') {
+            if (c < 0x20 || c == 0x7F || c == '<' || c == '>' || c == '"' || c == '|' || c == '?' || c == '*'
+                || (c == ':' && !isWindowsDriveColon(path, i))) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean isWindowsDriveColon(String path, int index) {
+        if (index != 1 || path.length() < 3) {
+            return false;
+        }
+        char drive = path.charAt(0);
+        char sep = path.charAt(2);
+        return ((drive >= 'A' && drive <= 'Z') || (drive >= 'a' && drive <= 'z')) && (sep == '\\' || sep == '/');
     }
 
     static boolean hasWindowsServiceFlag(String[] args) {

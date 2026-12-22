@@ -294,12 +294,7 @@ public class FileTargetSecretStore implements TargetSecretStore {
             random.nextBytes(suffix);
             tmp = realRoot.resolve(".tmp-" + HexFormat.of().formatHex(suffix));
             try (FileChannel ch = storages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                ByteBuffer buf = ByteBuffer.wrap(envelope);
-                while (buf.hasRemaining()) {
-                    if (ch.write(buf) <= 0) {
-                        throw new IOException("File channel write made no progress");
-                    }
-                }
+                PrivateFileVault.writeFully(ch, envelope);
                 ch.force(true);
             }
             Path dest = realRoot.resolve(secretId + ".enc");

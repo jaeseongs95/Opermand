@@ -71,6 +71,15 @@ class TestAclAndLinkFixturesTest {
     }
 
     @Test
+    @DisplayName("existingAncestor walks past a missing path beneath an existing directory")
+    void existingAncestorHandlesMissingChild(@TempDir Path tempDir) {
+        Path missing = tempDir.resolve("no-such-dir");
+        assertThat(Files.exists(missing)).isFalse();
+        assertThat(TestAclAndLinkFixtures.existingAncestor(missing))
+            .isEqualTo(tempDir.toAbsolutePath().normalize());
+    }
+
+    @Test
     @DisplayName("existingAncestor walks up missing child directories to an existing ancestor")
     void existingAncestorHandlesMissingTargets(@TempDir Path tempDir) {
         Path missingDeep = tempDir.resolve("missing").resolve("nested").resolve("leaf");

@@ -180,7 +180,14 @@ public final class PosixPrivateStorage implements PrivateStorage {
             throw new UnsafeStorageException(file.toString(),
                 "private file permissions " + PosixFilePermissions.toString(permissions) + " are not restricted to owner read/write (0600 or 0400)");
         }
-        verifyProcessOwnsPath(file, file.getParent(), "private file");
+        Path probeDir = file.getParent();
+        if (probeDir == null) {
+            probeDir = file.toAbsolutePath().getParent();
+        }
+        if (probeDir == null) {
+            probeDir = file.toAbsolutePath();
+        }
+        verifyProcessOwnsPath(file, probeDir, "private file");
     }
 
     /** Enforces strict owner-only permissions (0700 or narrower, no group/other bits) and process-owner UID match on existing private directories. */

@@ -109,6 +109,9 @@ public final class PrivateFileVault {
         if (rawPath == null || rawPath.isEmpty()) {
             return false;
         }
+        if (rawPath.indexOf('\0') >= 0) {
+            return true;
+        }
         String p = rawPath.trim();
         if (p.isEmpty()) {
             return false;
@@ -501,41 +504,7 @@ public final class PrivateFileVault {
      * cleaning up the temp file if anything fails before move succeeds.
      */
     public void writePrivateTempAndReplace(Path directory, String tempPrefix, Path target, byte[] bytes, SecureRandom random) throws IOException {
-        Objects.requireNonNull(bytes, "bytes");
-        Objects.requireNonNull(random, "random");
-        Path safeDir = ensureDirectory(directory);
-        Path safeTarget = validateNoLinkOrReparseInChain(target);
-        byte[] suffix = new byte[8];
-        random.nextBytes(suffix);
-        Path tmp = safeDir.resolve(".tmp-" + tempPrefix + "-" + HexFormat.of().formatHex(suffix));
-        boolean moved = false;
-        Throwable primary = null;
-        try {
-            try (FileChannel channel = storages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
-                writeFully(channel, bytes);
-                channel.force(true);
-            }
-            moveWithTransientRetry(() -> mover.move(tmp, safeTarget, StandardCopyOption.REPLACE_EXISTING));
-            moved = true;
-            Path targetParent = safeTarget.getParent();
-            if (targetParent != null) {
-                syncDirectoryBestEffort(targetParent);
-            }
-        } catch (Throwable failure) {
-            primary = failure;
-            throw failure;
-        } finally {
-            if (!moved) {
-                try {
-                    Files.deleteIfExists(tmp);
-                } catch (IOException ex) {
-                    if (primary != null) {
-                        primary.addSuppressed(ex);
-                    }
-                    LOG.debug("Best-effort temp file cleanup failed: {}", tmp.getFileName(), ex);
-                }
-            }
-        }
+        writePrivateTempAndMove(directory, tempPrefix, target, bytes, random, StandardCopyOption.REPLACE_EXISTING);
     }
 
     /**
@@ -544,6 +513,17 @@ public final class PrivateFileVault {
      * if {@code target} already exists.
      */
     public void writePrivateTempCreateNew(Path directory, String tempPrefix, Path target, byte[] bytes, SecureRandom random) throws IOException {
+        writePrivateTempAndMove(directory, tempPrefix, target, bytes, random);
+    }
+
+    private void writePrivateTempAndMove(
+        Path directory,
+        String tempPrefix,
+        Path target,
+        byte[] bytes,
+        SecureRandom random,
+        CopyOption... moveOptions
+    ) throws IOException {
         Objects.requireNonNull(bytes, "bytes");
         Objects.requireNonNull(random, "random");
         Path safeDir = ensureDirectory(directory);
@@ -551,33 +531,24 @@ public final class PrivateFileVault {
         byte[] suffix = new byte[8];
         random.nextBytes(suffix);
         Path tmp = safeDir.resolve(".tmp-" + tempPrefix + "-" + HexFormat.of().formatHex(suffix));
-        boolean moved = false;
-        Throwable primary = null;
         try {
             try (FileChannel channel = storages.open(tmp, Set.of(StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE))) {
                 writeFully(channel, bytes);
                 channel.force(true);
             }
-            moveWithTransientRetry(() -> mover.move(tmp, safeTarget));
-            moved = true;
-            Path targetParent = safeTarget.getParent();
-            if (targetParent != null) {
-                syncDirectoryBestEffort(targetParent);
-            }
+            moveWithTransientRetry(() -> mover.move(tmp, safeTarget, moveOptions));
         } catch (Throwable failure) {
-            primary = failure;
-            throw failure;
-        } finally {
-            if (!moved) {
-                try {
-                    Files.deleteIfExists(tmp);
-                } catch (IOException ex) {
-                    if (primary != null) {
-                        primary.addSuppressed(ex);
-                    }
-                    LOG.debug("Best-effort temp file cleanup failed: {}", tmp.getFileName(), ex);
-                }
+            try {
+                Files.deleteIfExists(tmp);
+            } catch (IOException ex) {
+                failure.addSuppressed(ex);
+                LOG.debug("Best-effort temp file cleanup failed: {}", tmp.getFileName(), ex);
             }
+            throw failure;
+        }
+        Path targetParent = safeTarget.getParent();
+        if (targetParent != null) {
+            syncDirectoryBestEffort(targetParent);
         }
     }
 
@@ -736,7 +707,8 @@ public final class PrivateFileVault {
         }
     }
 
-    private static void writeFully(FileChannel channel, byte[] bytes) throws IOException {
+    /** Writes all bytes of {@code bytes} to {@code channel}, failing if a write makes no progress. */
+    public static void writeFully(FileChannel channel, byte[] bytes) throws IOException {
         ByteBuffer buffer = ByteBuffer.wrap(bytes);
         while (buffer.hasRemaining()) {
             if (channel.write(buffer) <= 0) {

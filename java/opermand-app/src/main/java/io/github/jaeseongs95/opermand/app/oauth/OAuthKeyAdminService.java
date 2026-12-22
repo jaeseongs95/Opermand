@@ -60,7 +60,7 @@ public final class OAuthKeyAdminService {
     }
 
     public List<SigningKeyRow> listKeys() {
-        List<SigningKeyRow> rows = tx.execute(status -> repository.listSigningKeys());
+        List<SigningKeyRow> rows = tx.execute(_ -> repository.listSigningKeys());
         return rows == null ? List.of() : rows;
     }
 
@@ -70,8 +70,9 @@ public final class OAuthKeyAdminService {
      */
     public SigningKeyRow retireKey(OAuthKeyId keyId, String actor) {
         Objects.requireNonNull(keyId, "keyId");
+        OAuthAdminService.requireValidActor(actor, "actor");
         Path keyDir = requireKeyDirectory();
-        SigningKeyRow existing = tx.execute(status -> repository.findSigningKey(keyId).orElse(null));
+        SigningKeyRow existing = tx.execute(_ -> repository.findSigningKey(keyId).orElse(null));
         if (existing == null || existing.state() != OAuthKeyState.ACTIVE) {
             throw new IllegalArgumentException("Signing key is not ACTIVE: " + keyId.value());
         }
@@ -80,7 +81,7 @@ public final class OAuthKeyAdminService {
         Instant now = clock.instant();
         List<SigningKeyRow> updatedRows;
         try {
-            updatedRows = tx.execute(status -> {
+            updatedRows = tx.execute(_ -> {
                 int changed = repository.markSigningKeyVerifyOnly(keyId, now);
                 if (changed != 1) {
                     throw new IllegalStateException("Concurrent state change while retiring key " + keyId.value());
@@ -109,8 +110,9 @@ public final class OAuthKeyAdminService {
      */
     public SigningKeyRow forceRetireKey(OAuthKeyId keyId, String actor) {
         Objects.requireNonNull(keyId, "keyId");
+        OAuthAdminService.requireValidActor(actor, "actor");
         Path keyDir = requireKeyDirectory();
-        SigningKeyRow existing = tx.execute(status -> repository.findSigningKey(keyId).orElse(null));
+        SigningKeyRow existing = tx.execute(_ -> repository.findSigningKey(keyId).orElse(null));
         if (existing == null || existing.state() == OAuthKeyState.RETIRED) {
             throw new IllegalArgumentException("Signing key is missing or already RETIRED: " + keyId.value());
         }
@@ -120,7 +122,7 @@ public final class OAuthKeyAdminService {
         Instant now = clock.instant();
         ForceRetireOutcome outcome;
         try {
-            outcome = tx.execute(status -> executeForceRetireTransaction(keyId, replacement, now));
+            outcome = tx.execute(_ -> executeForceRetireTransaction(keyId, replacement, now));
         } catch (RuntimeException e) {
             if (replacement != null) {
                 deleteKeyFileSafely(keyDir, replacement.keyId());

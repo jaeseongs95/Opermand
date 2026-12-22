@@ -36,11 +36,13 @@ import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import org.springframework.core.type.AnnotatedTypeMetadata;
 import org.springframework.scheduling.TaskScheduler;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import org.springframework.security.oauth2.client.registration.ClientRegistrations;
 import org.springframework.security.oauth2.client.registration.InMemoryClientRegistrationRepository;
 
+import io.github.jaeseongs95.opermand.app.session.AdminSessionPruneService;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
 import io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore;
 import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
@@ -158,9 +160,12 @@ public class AdminWebConfiguration {
     public AdminPersistentSessionService adminPersistentSessionService(
         WebSecuritySettings settings,
         AdminSessionStore store,
-        Clock clock
+        Clock clock,
+        ObjectProvider<PlatformTransactionManager> transactionManagerProvider
     ) {
-        return new AdminPersistentSessionService(settings, store, clock);
+        PlatformTransactionManager txManager = transactionManagerProvider.getIfAvailable();
+        AdminSessionPruneService pruneService = txManager != null ? new AdminSessionPruneService(store, txManager) : null;
+        return new AdminPersistentSessionService(settings, store, clock, pruneService);
     }
 
     @Bean

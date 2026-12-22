@@ -119,7 +119,11 @@ class FileArtifactPayloadStoreTest {
         ArtifactId id = ids.next();
 
         assertRefused(() -> store.length(id), ArtifactErrorCode.ARTIFACT_NOT_FOUND);
-        assertRefused(() -> store.open(id), ArtifactErrorCode.ARTIFACT_NOT_FOUND);
+        assertRefused(() -> {
+            try (PayloadRead opened = store.open(id)) {
+                throw new AssertionError("expected open() to fail" + ", got " + opened);
+            }
+        }, ArtifactErrorCode.ARTIFACT_NOT_FOUND);
         assertRefused(() -> store.truncate(id, 0), ArtifactErrorCode.ARTIFACT_NOT_FOUND);
         assertRefused(() -> store.quarantine(id), ArtifactErrorCode.ARTIFACT_NOT_FOUND);
         assertRefused(() -> store.append(id, 5, new byte[] {1}), ArtifactErrorCode.ARTIFACT_CHUNK_CONFLICT);
@@ -242,7 +246,11 @@ class FileArtifactPayloadStoreTest {
         Files.createDirectory(artifacts.resolve(folderId.value()));
 
         assertRefused(store::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
-        assertRefused(() -> store.open(folderId), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        assertRefused(() -> {
+            try (PayloadRead opened = store.open(folderId)) {
+                throw new AssertionError("expected open() to fail" + ", got " + opened);
+            }
+        }, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> store.length(folderId), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> store.append(folderId, 0, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
         assertRefused(() -> store.truncate(folderId, 0), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
@@ -412,7 +420,7 @@ class FileArtifactPayloadStoreTest {
                     throw new java.nio.file.AccessDeniedException(src.toString(), dst.toString(), "transient scanner lock");
                 }
                 Files.move(src, dst);
-            }, ms -> { });
+            }, _ -> { });
         ArtifactId id = ids.next();
         store.append(id, 0, new byte[] {7, 8, 9});
 
@@ -482,7 +490,11 @@ class FileArtifactPayloadStoreTest {
         Path file = dir.resolve("artifacts").resolve(id.value());
         Files.write(file, new byte[] {0, 1, 2});
         assertRefused(() -> store.length(id), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
-        assertRefused(() -> store.open(id), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+        assertRefused(() -> {
+            try (PayloadRead opened = store.open(id)) {
+                throw new AssertionError("expected open() to fail" + ", got " + opened);
+            }
+        }, ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
         assertRefused(() -> store.append(id, 0, new byte[] {1}), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
         assertRefused(() -> store.truncate(id, 0), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
 
@@ -504,15 +516,15 @@ class FileArtifactPayloadStoreTest {
                 throw new java.nio.file.AccessDeniedException(src.toString());
             }
             Files.move(src, dst);
-        }, ms -> { });
+        }, _ -> { });
         ArtifactId retryId = ids.next();
         retryingStore.append(retryId, 0, new byte[] {5, 6});
         retryingStore.quarantine(retryId);
         assertThat(attempts.get()).isEqualTo(3);
 
-        FileArtifactPayloadStore alwaysDenied = new FileArtifactPayloadStore(roots, TestStorage.rules(), codec, (src, dst) -> {
+        FileArtifactPayloadStore alwaysDenied = new FileArtifactPayloadStore(roots, TestStorage.rules(), codec, (src, _) -> {
             throw new java.nio.file.AccessDeniedException(src.toString());
-        }, ms -> { });
+        }, _ -> { });
         ArtifactId failId = ids.next();
         alwaysDenied.append(failId, 0, new byte[] {7, 8});
         assertRefused(() -> alwaysDenied.quarantine(failId), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
@@ -537,7 +549,11 @@ class FileArtifactPayloadStoreTest {
         TestStorage.createNtfsJunction(cleanDir.resolve("artifacts").resolve(jId.value()), outside);
 
         assertRefused(cleanStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
-        assertRefused(() -> cleanStore.open(jId), ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
+        assertRefused(() -> {
+            try (PayloadRead opened = cleanStore.open(jId)) {
+                throw new AssertionError("expected open() to fail" + ", got " + opened);
+            }
+        }, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
     }
 
     @Test

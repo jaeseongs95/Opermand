@@ -91,6 +91,42 @@ class OAuthBoundaryCoverageTest {
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/a%2Eb", OAuthRegistrationKind.MANUAL))
             .isInstanceOf(IllegalArgumentException.class);
+        for (String badEncoded : List.of(
+            "https://a.example/a/%3b/cb",
+            "https://a.example/a%3Bb/cb",
+            "https://a.example/a%00b/cb",
+            "https://a.example/a%0Ab/cb",
+            "https://a.example/a%7Fb/cb",
+            "https://a.example/a%252fb/cb",
+            "https://a.example/a%252Fb/cb",
+            "https://a.example/a%255cb/cb",
+            "https://a.example/a%252eb/cb",
+            "https://a.example/a%253bb/cb",
+            "https://a.example/a%2500b/cb",
+            "https://a.example/a%25%32%66b/cb",
+            "https://a.example/a" + "%25".repeat(17) + "2fb/cb",
+            "http://127.0.0.1:/cb",
+            "https://a.example:/cb",
+            "http://[::1]:/cb",
+            "http://127.0.0.1:080/cb",
+            "http://127.0.0.1:0123/cb",
+            "http://127.0.0.1:00001/cb",
+            "https://a.example:0443/cb",
+            "http://[::1]:0123/cb"
+        )) {
+            assertThatThrownBy(() -> policy.validateRedirectUriForRegistration(badEncoded, OAuthRegistrationKind.MANUAL))
+                .as("rejected URI: %s", badEncoded)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        assertThatThrownBy(() -> OAuthUriPolicy.validateConfiguredUrls("https://a.example:/mcp", "https://admin.example/oauth/authorize", "https://a.example:/mcp", true, true))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> OAuthUriPolicy.validateConfiguredUrls("https://a.example:0443/mcp", "https://admin.example/oauth/authorize", "https://a.example:0443/mcp", true, true))
+            .isInstanceOf(IllegalArgumentException.class);
+        policy.validateRedirectUriForRegistration("https://a.example/app/a%20b", OAuthRegistrationKind.MANUAL);
+        policy.validateRedirectUriForRegistration("https://a.example/app/100%25done", OAuthRegistrationKind.MANUAL);
+        policy.validateRedirectUriForRegistration("https://a.example/app/%c3%a9", OAuthRegistrationKind.MANUAL);
+        policy.validateRedirectUriForRegistration("http://127.0.0.1:1/cb", OAuthRegistrationKind.DCR);
+        policy.validateRedirectUriForRegistration("http://127.0.0.1:65535/cb", OAuthRegistrationKind.DCR);
         assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/*", OAuthRegistrationKind.MANUAL))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> policy.validateRedirectUriForRegistration("https://a.example/app?q=1/*", OAuthRegistrationKind.MANUAL))
@@ -178,6 +214,24 @@ class OAuthBoundaryCoverageTest {
         assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/a%2fb", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
         assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/a%5cb", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
         assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/a%2eb", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
+        for (String badTail : List.of(
+            "https://a.example/app/a%3Bb",
+            "https://a.example/app/a%00b",
+            "https://a.example/app/a%252fb",
+            "https://a.example/app/a%255cb",
+            "https://a.example/app/a%252eb",
+            "https://a.example/app/a%253bb",
+            "https://a.example/app/a%25%32%66b"
+        )) {
+            assertThat(policy.matchesRegisteredRedirectUri(badTail, wildcardList, OAuthRegistrationKind.MANUAL))
+                .as("rejected wildcard tail: %s", badTail)
+                .isFalse();
+        }
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/100%25done", wildcardList, OAuthRegistrationKind.MANUAL)).isTrue();
+        assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/%c3%a9", wildcardList, OAuthRegistrationKind.MANUAL)).isTrue();
+        assertThat(policy.matchesRegisteredRedirectUri("http://127.0.0.1:/cb", loopbackList, OAuthRegistrationKind.DCR)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("http://127.0.0.1:0123/cb", loopbackList, OAuthRegistrationKind.DCR)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("http://127.0.0.1:080/cb", loopbackList, OAuthRegistrationKind.DCR)).isFalse();
         assertThat(policy.matchesRegisteredRedirectUri("http://127.0.0.1:9000", List.of("http://127.0.0.1"), OAuthRegistrationKind.DCR)).isTrue();
         assertThat(policy.matchesRegisteredRedirectUri("http://remote.example:9000/cb", List.of("http://remote.example/cb"), OAuthRegistrationKind.MANUAL)).isFalse();
         assertThat(policy.normalizeResourceUrl("https://mcp.example")).isEqualTo("https://mcp.example");
@@ -1524,6 +1578,35 @@ class OAuthBoundaryCoverageTest {
         String nonCanonicalJwt = validJwt.substring(0, validJwt.length() - 1) + alphabet.charAt(lastIdx ^ 1);
         assertThat(codec.verify(nonCanonicalJwt, ring, "https://mcp.example", "https://mcp.example/mcp", T0, true))
             .isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
+
+        // Signed JWT whose jti contains hidden Unicode or outer whitespace must be rejected in both verify paths
+        Base64.Encoder b64 = Base64.getUrlEncoder().withoutPadding();
+        for (String badJti : List.of("jti\u200Bhidden", "jti\u202Ebidi", " jti-leading", "jti-trailing ")) {
+            Map<String, Object> header = Map.of("alg", "EdDSA", "typ", "at+jwt", "kid", kid.value());
+            Map<String, Object> payload = Map.of(
+                "iss", "https://mcp.example",
+                "aud", "https://mcp.example/mcp",
+                "sub", "oauth:alice",
+                "jti", badJti,
+                "fam", familyId.value(),
+                "client_id", clientId.value(),
+                "scope", "mcp:tools",
+                "iat", T0.getEpochSecond(),
+                "nbf", T0.getEpochSecond(),
+                "exp", T0.plusSeconds(300).getEpochSecond()
+            );
+            String signingInput = b64.encodeToString(tools.jackson.databind.json.JsonMapper.shared().writeValueAsBytes(header))
+                + "."
+                + b64.encodeToString(tools.jackson.databind.json.JsonMapper.shared().writeValueAsBytes(payload));
+            java.security.Signature sig = java.security.Signature.getInstance("Ed25519");
+            sig.initSign(activeKey.privateKey());
+            sig.update(signingInput.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+            String forged = signingInput + "." + b64.encodeToString(sig.sign());
+            assertThat(codec.verify(forged, ring, "https://mcp.example", "https://mcp.example/mcp", T0, true))
+                .isEqualTo(new OAuthAccessTokenCodec.VerifyResult.Invalid("invalid_claim_shape"));
+            assertThat(codec.verifyClaimsIgnoringExpiry(forged, ring, "https://mcp.example", "https://mcp.example/mcp", T0))
+                .isEmpty();
+        }
     }
 
     private static LoadedSigningKey toLoadedKeyQuietly(OAuthKeyId id) {

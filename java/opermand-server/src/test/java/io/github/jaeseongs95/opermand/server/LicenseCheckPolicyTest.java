@@ -42,6 +42,13 @@ class LicenseCheckPolicyTest {
         assertThat(script).contains("Limited Proprietary License");
         assertThat(script).contains("Permitted Distribution Terms");
         assertThat(script).contains("Submitted Contributor Agreement");
+        assertThat(script).contains("Apache 2.0 Incompatible Proprietary License");
+        assertThat(script).contains("MIT-style custom proprietary");
+        assertThat(script).contains("GPL v3.0 without classpath (see FAQ on classpath)");
+        assertThat(script).contains("not-really-apache-2.0");
+        assertThat(script).contains("lgpl-2.0.html#sec3.0");
+        assertThat(script).contains("migrated-from-2.0-to-2.1");
+        assertThat(script).contains("CheckDependencyLicensesTask");
     }
 
     private static Path findRepoRoot() {

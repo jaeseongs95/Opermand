@@ -84,7 +84,7 @@ class MigrationRunnerEdgeTest {
             DataSource racingSchemaDs = interceptExecute(real, sql -> {
                 if (sql.equals("CREATE SCHEMA " + Migrations.SCHEMA) && injectedSchemaRace.compareAndSet(false, true)) {
                     try (Connection peer = real.getConnection(); Statement s = peer.createStatement()) {
-                        s.execute(sql);
+                        s.execute("CREATE SCHEMA " + Migrations.SCHEMA);
                     }
                     throw new SQLException("Simulated concurrent schema creation");
                 }
@@ -282,7 +282,7 @@ class MigrationRunnerEdgeTest {
 
         assertThat(a).isEqualTo(b).hasSameHashCodeAs(b);
         assertThat(a).isNotEqualTo(c);
-        assertThat(a.equals("other")).isFalse();
+        assertThat(a).isNotEqualTo("other");
         assertThat(a.toString()).contains("V1__a.sql");
     }
 
@@ -304,7 +304,7 @@ class MigrationRunnerEdgeTest {
     }
 
     private DataSource interceptExecuteAndRollback(DataSource delegate, SqlHook beforeExecute, java.util.function.BooleanSupplier failRollback) {
-        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (p, m, args) -> {
+        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (_, m, args) -> {
             Object res = invoke(delegate, m, args);
             if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
                 return wrapConnection(conn, beforeExecute, null, failRollback);
@@ -314,7 +314,7 @@ class MigrationRunnerEdgeTest {
     }
 
     private DataSource interceptPrepare(DataSource delegate, SqlHook beforePrepare) {
-        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (p, m, args) -> {
+        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (_, m, args) -> {
             Object res = invoke(delegate, m, args);
             if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
                 return wrapConnection(conn, null, beforePrepare, () -> false);
@@ -324,13 +324,13 @@ class MigrationRunnerEdgeTest {
     }
 
     private DataSource asPostgreSql(DataSource delegate, SqlHook onExecute) {
-        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (p, m, args) -> {
+        return (DataSource) Proxy.newProxyInstance(DataSource.class.getClassLoader(), new Class<?>[] {DataSource.class}, (_, m, args) -> {
             Object res = invoke(delegate, m, args);
             if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
-                return Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (cp, cm, cargs) -> {
+                return Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (_, cm, cargs) -> {
                     Object cres = invoke(conn, cm, cargs);
                     if ("getMetaData".equals(cm.getName()) && cres instanceof DatabaseMetaData meta) {
-                        return Proxy.newProxyInstance(DatabaseMetaData.class.getClassLoader(), new Class<?>[] {DatabaseMetaData.class}, (mp, mm, margs) -> {
+                        return Proxy.newProxyInstance(DatabaseMetaData.class.getClassLoader(), new Class<?>[] {DatabaseMetaData.class}, (_, mm, margs) -> {
                             if ("getDatabaseProductName".equals(mm.getName())) {
                                 return "PostgreSQL";
                             }
@@ -338,7 +338,7 @@ class MigrationRunnerEdgeTest {
                         });
                     }
                     if ("createStatement".equals(cm.getName()) && cres instanceof Statement stmt) {
-                        return Proxy.newProxyInstance(Statement.class.getClassLoader(), new Class<?>[] {Statement.class}, (sp, sm, sargs) -> {
+                        return Proxy.newProxyInstance(Statement.class.getClassLoader(), new Class<?>[] {Statement.class}, (_, sm, sargs) -> {
                             if ("execute".equals(sm.getName()) && sargs != null && sargs.length >= 1 && sargs[0] instanceof String sql) {
                                 onExecute.before(sql);
                             }
@@ -353,7 +353,7 @@ class MigrationRunnerEdgeTest {
     }
 
     private Connection wrapConnection(Connection conn, SqlHook beforeExecute, SqlHook beforePrepare, java.util.function.BooleanSupplier failRollback) {
-        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (p, m, args) -> {
+        return (Connection) Proxy.newProxyInstance(Connection.class.getClassLoader(), new Class<?>[] {Connection.class}, (_, m, args) -> {
             if ("rollback".equals(m.getName()) && failRollback.getAsBoolean()) {
                 throw new SQLException("Simulated rollback failure");
             }
@@ -362,7 +362,7 @@ class MigrationRunnerEdgeTest {
             }
             Object res = invoke(conn, m, args);
             if ("createStatement".equals(m.getName()) && beforeExecute != null && res instanceof Statement stmt) {
-                return Proxy.newProxyInstance(Statement.class.getClassLoader(), new Class<?>[] {Statement.class}, (sp, sm, sargs) -> {
+                return Proxy.newProxyInstance(Statement.class.getClassLoader(), new Class<?>[] {Statement.class}, (_, sm, sargs) -> {
                     if ("execute".equals(sm.getName()) && sargs != null && sargs.length >= 1 && sargs[0] instanceof String sql) {
                         beforeExecute.before(sql);
                     }

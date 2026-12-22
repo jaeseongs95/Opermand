@@ -51,7 +51,6 @@ class AdminRoutesContractTest {
     private static final String ADMIN_ORIGIN = "https://admin.opermand.test";
     private static final String BROWSER_USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36";
     private static final String HEX48 = "a".repeat(48);
-    private static final String HEX32 = "b".repeat(32);
     private static final String UUID_V4 = "11111111-2222-4333-8444-555555555555";
     private static final String DEVICE_ID = "AAAAAAAAAAAAAAAAAAAAAA";
     private static final JsonMapper MAPPER = JsonMapper.builder().build();

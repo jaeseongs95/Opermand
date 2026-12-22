@@ -33,6 +33,7 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
 
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -141,11 +142,11 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         io.github.jaeseongs95.opermand.store.storage.PrivateFileVault failingVault =
             new io.github.jaeseongs95.opermand.store.storage.PrivateFileVault(
                 TestStorage.rules(),
-                (src, dst, opts) -> {
+                (_, _, _) -> {
                     throw new IOException("simulated move failure");
                 },
-                p -> { },
-                ms -> { });
+                _ -> { },
+                _ -> { });
         AttachmentKeyring persistFailVaultRing = new AttachmentKeyring(dir.resolve("persist-vault.keys"),
             TestStorage.rules(), failingVault, new SecureRandom(), CLOCK);
         assertThatThrownBy(persistFailVaultRing::activeKey).isInstanceOf(UncheckedIOException.class);
@@ -395,8 +396,8 @@ class Pat1EnvelopeAndKeyringEdgeTest {
                     winnerId.set(keyId);
                     Files.move(src, dst, opts);
                 },
-                p -> { },
-                ms -> { });
+                _ -> { },
+                _ -> { });
         AttachmentKeyring loserRing = new AttachmentKeyring(raceKeyFile, TestStorage.rules(), racingVault, new SecureRandom(), CLOCK);
         AttachmentKeyring.KeyEntry loadedAfterRace = loserRing.activeKey();
         assertThat(loadedAfterRace.keyId()).isEqualTo(winnerId.get());
@@ -455,7 +456,7 @@ class Pat1EnvelopeAndKeyringEdgeTest {
     }
 
     private record FixedProvider<T>(T value) implements ObjectProvider<T> {
-        @Override public @NonNull T getObject(@NonNull Object... args) { return value; }
+        @Override public @NonNull T getObject(@Nullable Object @NonNull ... args) { return value; }
         @Override public T getIfAvailable() { return value; }
         @Override public T getIfUnique() { return value; }
         @Override public @NonNull T getObject() { return value; }

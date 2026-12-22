@@ -77,6 +77,84 @@ class ExecutionSupportTest {
     }
 
     @Test
+    @DisplayName("default CancelToken.onCancel bounds CompletableFuture dependents, detaches closed listeners, and fires active ones once")
+    void defaultOnCancelBoundsDependentsAndDetachesListeners() {
+        CompletableFuture<Void> shared = new CompletableFuture<>();
+        java.util.concurrent.atomic.AtomicBoolean flag = new java.util.concurrent.atomic.AtomicBoolean();
+        CancelToken custom = new CancelToken() {
+            @Override
+            public boolean requested() {
+                return flag.get();
+            }
+
+            @Override
+            public java.util.concurrent.CompletionStage<Void> whenRequested() {
+                return shared;
+            }
+        };
+
+        for (int i = 0; i < 5000; i++) {
+            try (CancelToken.Registration reg = custom.onCancel(() -> { })) {
+                assertThat(reg).isNotNull();
+            }
+        }
+        assertThat(shared.getNumberOfDependents()).isEqualTo(1);
+
+        AtomicInteger closedFired = new AtomicInteger();
+        AtomicInteger activeFired = new AtomicInteger();
+        CancelToken.Registration removed = custom.onCancel(closedFired::incrementAndGet);
+        CancelToken.Registration active = custom.onCancel(activeFired::incrementAndGet);
+        removed.close();
+
+        flag.set(true);
+        shared.complete(null);
+        active.close();
+
+        assertThat(closedFired).hasValue(0);
+        assertThat(activeFired).hasValue(1);
+        assertThat(shared.getNumberOfDependents()).isZero();
+
+        AtomicInteger lateFired = new AtomicInteger();
+        custom.onCancel(lateFired::incrementAndGet).close();
+        assertThat(lateFired).hasValue(1);
+        assertThat(shared.getNumberOfDependents()).isZero();
+
+        // Suppressed exception aggregation when two active listeners throw on completion
+        List<Runnable> syncCallbacks = new ArrayList<>();
+        CancelToken failingCustom = new CancelToken() {
+            @Override
+            public boolean requested() {
+                return false;
+            }
+
+            @Override
+            public java.util.concurrent.CompletionStage<Void> whenRequested() {
+                CompletableFuture<Void> hook = new CompletableFuture<>() {
+                    @Override
+                    public CompletableFuture<Void> thenRun(Runnable action) {
+                        syncCallbacks.add(action);
+                        return this;
+                    }
+                };
+                return hook;
+            }
+        };
+        AtomicInteger thirdFired = new AtomicInteger();
+        try (
+            CancelToken.Registration _ = failingCustom.onCancel(() -> { throw new IllegalStateException("first"); });
+            CancelToken.Registration _ = failingCustom.onCancel(() -> { throw new IllegalStateException("second"); });
+            CancelToken.Registration _ = failingCustom.onCancel(thirdFired::incrementAndGet)
+        ) {
+            assertThat(syncCallbacks).hasSize(1);
+            assertThatThrownBy(() -> syncCallbacks.getFirst().run())
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessage("first")
+                .satisfies(ex -> assertThat(ex.getSuppressed()).hasSize(1));
+        }
+        assertThat(thirdFired).hasValue(1);
+    }
+
+    @Test
     @DisplayName("S3-SS-09 the guard of the execution control is called by the adapter and its refusal is an exception that passes")
     void theGuardRefusesByException() {
         AtomicInteger calls = new AtomicInteger();

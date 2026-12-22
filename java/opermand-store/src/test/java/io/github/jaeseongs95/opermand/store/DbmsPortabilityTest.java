@@ -88,11 +88,24 @@ class DbmsPortabilityTest {
         String[] folding = jdbc.execute((ConnectionCallback<String[]>) connection -> {
             var metadata = connection.getMetaData();
             String quote = metadata.getIdentifierQuoteString();
+            if (!quote.equals("\"") && !quote.equals("`") && !quote.isBlank()) {
+                throw new IllegalStateException("Unexpected JDBC identifier quote string: " + quote);
+            }
+            String q = quote.isBlank() ? "" : quote;
             String table = metadata.storesUpperCaseIdentifiers() ? "OPERATION" : "operation";
             String column = metadata.storesUpperCaseIdentifiers() ? "REQUEST_KEY" : "request_key";
-            return new String[] {quote + table + quote, quote + column + quote};
+            return new String[] {q + table + q, q + column + q};
         });
-        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + folding[0] + " WHERE " + folding[1] + " = 'request-key-000001'", Long.class)).isEqualTo(1L);
+        assertThat(folding).isNotNull().hasSize(2);
+        String foldedTable = switch (folding[0]) {
+            case "OPERATION", "\"OPERATION\"", "`OPERATION`", "operation", "\"operation\"", "`operation`" -> folding[0];
+            default -> throw new IllegalStateException("Unexpected folded table identifier: " + folding[0]);
+        };
+        String foldedColumn = switch (folding[1]) {
+            case "REQUEST_KEY", "\"REQUEST_KEY\"", "`REQUEST_KEY`", "request_key", "\"request_key\"", "`request_key`" -> folding[1];
+            default -> throw new IllegalStateException("Unexpected folded column identifier: " + folding[1]);
+        };
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + foldedTable + " WHERE " + foldedColumn + " = 'request-key-000001'", Long.class)).isEqualTo(1L);
 
         // The statements of Spring Data JDBC (quoting is off, IdentifierQuoting): insert, select by id, select by criteria, update, count, delete.
         OperationRow second = row(OP_B, "request-key-000002", Instant.parse("2026-11-12T01:00:00Z"), Instant.parse("2026-11-12T01:00:00Z"));

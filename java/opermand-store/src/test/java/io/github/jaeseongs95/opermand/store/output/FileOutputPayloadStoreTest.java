@@ -179,13 +179,21 @@ class FileOutputPayloadStoreTest {
         byte[] damagedJson = original.clone();
         damagedJson[128] = (byte) (damagedJson[128] ^ 1);
         Files.write(out, damagedJson);
-        assertThatThrownBy(() -> store.openFormat(id, OutputFormat.JSON, span)).isInstanceOfSatisfying(RequestRefusedException.class,
+        assertThatThrownBy(() -> {
+            try (var opened = store.openFormat(id, OutputFormat.JSON, span)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        }).isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
 
         byte[] damagedText = original.clone();
         damagedText[damagedText.length - 1] = (byte) (damagedText[damagedText.length - 1] ^ 1);
         Files.write(out, damagedText);
-        assertThatThrownBy(() -> store.openFormat(id, OutputFormat.TEXT, textSpan)).isInstanceOfSatisfying(RequestRefusedException.class,
+        assertThatThrownBy(() -> {
+            try (var opened = store.openFormat(id, OutputFormat.TEXT, textSpan)) {
+                throw new AssertionError("expected openFormat() to fail" + ", got " + opened);
+            }
+        }).isInstanceOfSatisfying(RequestRefusedException.class,
             e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
 
         Files.write(out, original);
@@ -290,7 +298,11 @@ class FileOutputPayloadStoreTest {
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
             assertThatThrownBy(linkedFiles::storedIds).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
-            assertThatThrownBy(() -> linkedFiles.openRead(linkedRoot.resolve(id.value() + "00"))).isInstanceOfSatisfying(RequestRefusedException.class,
+            assertThatThrownBy(() -> {
+                try (var opened = linkedFiles.openRead(linkedRoot.resolve(id.value() + "00"))) {
+                    throw new AssertionError("expected openRead() to fail" + ", got " + opened);
+                }
+            }).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
             assertThatThrownBy(() -> linkedFiles.sizeOf(linkedRoot.resolve(id.value() + "00"))).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
@@ -312,11 +324,19 @@ class FileOutputPayloadStoreTest {
         try {
             assertThatThrownBy(() -> files.requireRegular(symlink)).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
-            assertThatThrownBy(() -> files.openRead(symlink)).isInstanceOfSatisfying(RequestRefusedException.class,
+            assertThatThrownBy(() -> {
+                try (var opened = files.openRead(symlink)) {
+                    throw new AssertionError("expected openRead() to fail" + ", got " + opened);
+                }
+            }).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
             assertThatThrownBy(() -> files.sizeOf(symlink)).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
-            assertThatThrownBy(() -> files.openFresh(symlink)).isInstanceOfSatisfying(RequestRefusedException.class,
+            assertThatThrownBy(() -> {
+                try (var opened = files.openFresh(symlink)) {
+                    throw new AssertionError("expected openFresh() to fail" + ", got " + opened);
+                }
+            }).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
             assertThatThrownBy(files::storedIds).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
@@ -336,7 +356,11 @@ class FileOutputPayloadStoreTest {
         store.finish(finished, utf8("{}"), utf8("x"));
 
         for (OutputId id : List.of(never, finished)) {
-            assertThatThrownBy(() -> store.openStream(id)).isInstanceOfSatisfying(RequestRefusedException.class,
+            assertThatThrownBy(() -> {
+                try (var opened = store.openStream(id)) {
+                    throw new AssertionError("expected openStream() to fail" + ", got " + opened);
+                }
+            }).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
             assertThatThrownBy(() -> store.streamDigest(id)).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
@@ -355,7 +379,7 @@ class FileOutputPayloadStoreTest {
             }
             assertThat(options).containsExactly(StandardCopyOption.REPLACE_EXISTING);
             Files.move(src, dst, options);
-        }, dir -> { });
+        }, _ -> { });
         Path part = folder.resolve("a".repeat(48) + "02");
         Path target = folder.resolve("a".repeat(48) + "00");
         Files.writeString(target, "stale");
@@ -375,7 +399,7 @@ class FileOutputPayloadStoreTest {
             new RuntimeExceptionOrIo(new IOException("EINVAL: directory fsync unsupported"), null),
             new RuntimeExceptionOrIo(null, new UnsupportedOperationException("no dir fsync")))) {
             Path sub = Files.createTempDirectory(folder, "sync-");
-            OutputFiles files = new OutputFiles(new StorageRoots(sub, sub), TestStorage.rules(), Files::move, dir -> {
+            OutputFiles files = new OutputFiles(new StorageRoots(sub, sub), TestStorage.rules(), Files::move, _ -> {
                 if (failure.io != null) {
                     throw failure.io;
                 }
@@ -401,7 +425,7 @@ class FileOutputPayloadStoreTest {
                 throw new java.nio.file.AccessDeniedException(src.toString(), dst.toString(), "transient scanner lock");
             }
             Files.move(src, dst, options);
-        }, dir -> { });
+        }, _ -> { });
         Path part = folder.resolve("c".repeat(48) + "02");
         Path target = folder.resolve("c".repeat(48) + "00");
         Files.writeString(part, "recovered");
@@ -412,10 +436,10 @@ class FileOutputPayloadStoreTest {
         assertThat(Files.readString(target)).isEqualTo("recovered");
 
         AtomicInteger alwaysDeniedCalls = new AtomicInteger();
-        OutputFiles alwaysDenied = new OutputFiles(new StorageRoots(folder, folder), TestStorage.rules(), (src, dst, options) -> {
+        OutputFiles alwaysDenied = new OutputFiles(new StorageRoots(folder, folder), TestStorage.rules(), (src, dst, _) -> {
             alwaysDeniedCalls.incrementAndGet();
             throw new java.nio.file.AccessDeniedException(src.toString(), dst.toString(), "permanent lock");
-        }, dir -> { });
+        }, _ -> { });
         Path stuckPart = folder.resolve("d".repeat(48) + "02");
         Path stuckTarget = folder.resolve("d".repeat(48) + "00");
         Files.writeString(stuckPart, "stuck");
@@ -432,9 +456,9 @@ class FileOutputPayloadStoreTest {
         OutputLimits limits = new OutputLimits(Duration.ofHours(1), 4096, 32768, 1000, 0L);
         SecureRandom random = new SecureRandom();
         AttachmentKeyring keyring = new AttachmentKeyring(roots.keyring().resolve(AttachmentKeyring.DEFAULT_FILE_NAME), TestStorage.rules(), random, Clock.systemUTC());
-        OutputFiles failingFiles = new OutputFiles(roots, TestStorage.rules(), (src, dst, opts) -> {
+        OutputFiles failingFiles = new OutputFiles(roots, TestStorage.rules(), (_, _, _) -> {
             throw new IOException("simulated move failure");
-        }, dir -> { });
+        }, _ -> { });
         FileOutputPayloadStore payloadStore = new FileOutputPayloadStore(failingFiles, new Sha256Digester(), limits, new ChunkedAeadCodec(keyring, random));
         OutputId outputId = id("e");
 

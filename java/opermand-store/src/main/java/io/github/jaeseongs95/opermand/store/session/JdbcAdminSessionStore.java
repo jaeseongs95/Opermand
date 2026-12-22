@@ -3,7 +3,6 @@ package io.github.jaeseongs95.opermand.store.session;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
-import java.sql.SQLFeatureNotSupportedException;
 import java.sql.Savepoint;
 import java.sql.Types;
 import java.time.Instant;
@@ -25,6 +24,7 @@ import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionToken;
+import io.github.jaeseongs95.opermand.store.JdbcSavepoints;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 
 /**
@@ -34,9 +34,8 @@ import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 public class JdbcAdminSessionStore implements AdminSessionStore {
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcAdminSessionStore.class);
+    private static final JdbcSavepoints SAVEPOINTS = new JdbcSavepoints(LOG);
     private static final int POLICY_ROW_ID = 1;
-    private static final int MAX_CAUSE_DEPTH = 16;
-    private static final String UNIQUE_VIOLATION_SQL_STATE = "23505";
 
     private static final String READ_POLICY_SQL = """
         SELECT ttl_minutes, updated_by, updated_at
@@ -202,16 +201,23 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
     public synchronized AdminSessionPolicy savePolicy(int ttlMinutes, String updatedBy, Instant updatedAt) {
         AdminSessionPolicy.validateTtlMinutes(ttlMinutes);
         Objects.requireNonNull(updatedAt, "updatedAt");
-        int updated = jdbc.sql(UPDATE_POLICY_SQL)
-            .param("id", POLICY_ROW_ID)
-            .param("ttlMinutes", ttlMinutes)
-            .param("updatedBy", updatedBy)
-            .param("updatedAt", timestamps.write(updatedAt))
-            .update();
-        if (updated == 0) {
-            LocalDateTime updatedAtTs = timestamps.write(updatedAt);
-            if (jdbcOperations != null) {
-                jdbcOperations.execute((ConnectionCallback<Void>) conn -> {
+        LocalDateTime updatedAtTs = timestamps.write(updatedAt);
+        if (jdbcOperations != null) {
+            jdbcOperations.execute((ConnectionCallback<Void>) conn -> {
+                int updated;
+                Savepoint updateSp = conn.getAutoCommit() ? null : conn.setSavepoint();
+                try (PreparedStatement update = conn.prepareStatement(UPDATE_POLICY_PS_SQL)) {
+                    update.setInt(1, ttlMinutes);
+                    update.setString(2, updatedBy);
+                    update.setObject(3, updatedAtTs, Types.TIMESTAMP);
+                    update.setInt(4, POLICY_ROW_ID);
+                    updated = update.executeUpdate();
+                    SAVEPOINTS.releaseIfPresent(conn, updateSp);
+                } catch (SQLException ex) {
+                    SAVEPOINTS.rollbackAndReleaseOnError(conn, updateSp, ex);
+                    throw ex;
+                }
+                if (updated == 0) {
                     Savepoint savepoint = conn.getAutoCommit() ? null : conn.setSavepoint();
                     try (PreparedStatement insert = conn.prepareStatement(INSERT_POLICY_PS_SQL)) {
                         insert.setInt(1, POLICY_ROW_ID);
@@ -219,30 +225,38 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
                         insert.setString(3, updatedBy);
                         insert.setObject(4, updatedAtTs, Types.TIMESTAMP);
                         insert.executeUpdate();
-                        if (savepoint != null) {
-                            releaseSavepointQuietly(conn, savepoint);
-                        }
+                        SAVEPOINTS.releaseIfPresent(conn, savepoint);
                     } catch (SQLException ex) {
-                        if (UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
-                            if (savepoint != null) {
-                                conn.rollback(savepoint);
-                                releaseSavepointQuietly(conn, savepoint);
-                            }
+                        if (JdbcSavepoints.UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
+                            SAVEPOINTS.rollbackAndRelease(conn, savepoint);
+                            Savepoint retrySp = conn.getAutoCommit() ? null : conn.setSavepoint();
                             try (PreparedStatement update = conn.prepareStatement(UPDATE_POLICY_PS_SQL)) {
                                 update.setInt(1, ttlMinutes);
                                 update.setString(2, updatedBy);
                                 update.setObject(3, updatedAtTs, Types.TIMESTAMP);
                                 update.setInt(4, POLICY_ROW_ID);
                                 update.executeUpdate();
+                                SAVEPOINTS.releaseIfPresent(conn, retrySp);
+                            } catch (SQLException retryEx) {
+                                SAVEPOINTS.rollbackAndReleaseOnError(conn, retrySp, retryEx);
+                                throw retryEx;
                             }
                         } else {
-                            rollbackAndReleaseOnError(conn, savepoint, ex);
+                            SAVEPOINTS.rollbackAndReleaseOnError(conn, savepoint, ex);
                             throw ex;
                         }
                     }
-                    return null;
-                });
-            } else {
+                }
+                return null;
+            });
+        } else {
+            int updated = jdbc.sql(UPDATE_POLICY_SQL)
+                .param("id", POLICY_ROW_ID)
+                .param("ttlMinutes", ttlMinutes)
+                .param("updatedBy", updatedBy)
+                .param("updatedAt", updatedAtTs)
+                .update();
+            if (updated == 0) {
                 try {
                     jdbc.sql(INSERT_POLICY_SQL)
                         .param("id", POLICY_ROW_ID)
@@ -253,7 +267,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
                 } catch (DuplicateKeyException concurrent) {
                     updatePolicyWithJdbcClient(ttlMinutes, updatedBy, updatedAtTs);
                 } catch (DataIntegrityViolationException ex) {
-                    if (hasUniqueViolationSqlState(ex)) {
+                    if (SAVEPOINTS.hasUniqueViolationSqlState(ex)) {
                         updatePolicyWithJdbcClient(ttlMinutes, updatedBy, updatedAtTs);
                     } else {
                         throw ex;
@@ -271,41 +285,6 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
             .param("updatedBy", updatedBy)
             .param("updatedAt", updatedAtTs)
             .update();
-    }
-
-    private static void rollbackAndReleaseOnError(java.sql.Connection conn, Savepoint savepoint, SQLException primary) {
-        if (savepoint == null) {
-            return;
-        }
-        try {
-            conn.rollback(savepoint);
-        } catch (SQLException rollbackEx) {
-            primary.addSuppressed(rollbackEx);
-        }
-        try {
-            releaseSavepointQuietly(conn, savepoint);
-        } catch (SQLException releaseEx) {
-            primary.addSuppressed(releaseEx);
-        }
-    }
-
-    private static boolean hasUniqueViolationSqlState(Throwable ex) {
-        Throwable current = ex;
-        for (int depth = 0; current != null && depth < MAX_CAUSE_DEPTH; depth++) {
-            if (current instanceof SQLException sqlEx && UNIQUE_VIOLATION_SQL_STATE.equals(sqlEx.getSQLState())) {
-                return true;
-            }
-            current = current.getCause();
-        }
-        return false;
-    }
-
-    private static void releaseSavepointQuietly(java.sql.Connection conn, Savepoint savepoint) throws SQLException {
-        try {
-            conn.releaseSavepoint(savepoint);
-        } catch (SQLFeatureNotSupportedException ex) {
-            LOG.debug("Savepoint release is unsupported by JDBC driver; commit cleans up", ex);
-        }
     }
 
     @Override

@@ -733,7 +733,9 @@ class GuardedRfbSocketTest {
             out.writeByte(0);
             out.writeShort(1);
             writeOriginRectHeader(out, 2, 2, 0);
-            out.write(new byte[16]);
+            byte[] pixels = new byte[16];
+            java.util.Arrays.fill(pixels, 4, 16, (byte) 0x7F);
+            out.write(pixels);
         });
         AtomicBoolean failWrite = new AtomicBoolean(true);
         Socket failingWriteSocket = new Socket() {
@@ -768,7 +770,10 @@ class GuardedRfbSocketTest {
             assertThatThrownBy(() -> guarded.getOutputStream().write(setPixelFormat8bpp))
                 .isInstanceOf(IOException.class)
                 .hasMessageContaining("simulated write failure");
-            // Subsequent RAW 2x2 must still expect 16 bytes (32bpp), not 4 bytes (8bpp).
+            // Subsequent unrelated write that succeeds must NOT commit stale pendingSetPixelFormatBpp=8.
+            failWrite.set(false);
+            guarded.getOutputStream().write(new byte[]{2, 0, 0, 0});
+            // Subsequent RAW 2x2 must still expect 16 bytes (32bpp), not 4 bytes (8bpp) + 0x7F msgType.
             byte[] frame = readFully(guarded.getInputStream(), 4 + 12 + 16);
             assertThat(frame).hasSize(32);
             assertThat(guarded.getInputStream().read()).isEqualTo(-1);

@@ -139,6 +139,8 @@ public final class OAuthUriPolicy {
         return matchesSingleSegmentTail(prefixUri.getRawPath(), candidateUri.getRawPath());
     }
 
+    private static final int MAX_PERCENT_DECODE_PASSES = 16;
+
     private static boolean matchesSingleSegmentTail(String fixedPrefix, String rawCandPath) {
         if (fixedPrefix == null || fixedPrefix.isEmpty() || "/".equals(fixedPrefix) || rawCandPath == null) {
             return false;
@@ -148,12 +150,10 @@ public final class OAuthUriPolicy {
             return false;
         }
         String tail = rawCandPath.substring(expectedStart.length());
-        if (tail.isEmpty() || tail.contains("/") || tail.contains("\\") || tail.contains(";")
-            || ".".equals(tail) || "..".equals(tail)) {
+        if (tail.isEmpty() || tail.contains("/") || ".".equals(tail) || "..".equals(tail)) {
             return false;
         }
-        String lowerTail = tail.toLowerCase(Locale.ROOT);
-        return !lowerTail.contains("%2f") && !lowerTail.contains("%5c") && !lowerTail.contains("%2e");
+        return !hasUnsafePathSegments(tail);
     }
 
     /**
@@ -392,18 +392,91 @@ public final class OAuthUriPolicy {
         if (rawPath == null || rawPath.isEmpty()) {
             return false;
         }
-        String lower = rawPath.toLowerCase(Locale.ROOT);
+        String current = rawPath;
+        for (int pass = 0; pass <= MAX_PERCENT_DECODE_PASSES; pass++) {
+            if (containsUnsafePathForm(current)) {
+                return true;
+            }
+            if (current.indexOf('%') < 0) {
+                return false;
+            }
+            String decoded = decodeAsciiPercentEscapesOnce(current);
+            if (decoded.equals(current)) {
+                return false;
+            }
+            current = decoded;
+        }
+        return true;
+    }
+
+    private static boolean containsUnsafePathForm(String value) {
+        String lower = value.toLowerCase(Locale.ROOT);
         if (lower.contains("\\") || lower.contains("//") || lower.contains(";")
-            || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%2e")) {
+            || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%2e") || lower.contains("%3b")
+            || containsControlOrEncodedControl(lower)) {
             return true;
         }
-        String[] segments = rawPath.split("/", -1);
+        String[] segments = value.split("/", -1);
         for (String seg : segments) {
             if (".".equals(seg) || "..".equals(seg)) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean containsControlOrEncodedControl(String lower) {
+        for (int i = 0; i < lower.length(); i++) {
+            char c = lower.charAt(i);
+            if (c <= 0x1F || c == 0x7F) {
+                return true;
+            }
+            if (c == '%' && i + 2 < lower.length()) {
+                int hi = hexDigit(lower.charAt(i + 1));
+                int lo = hexDigit(lower.charAt(i + 2));
+                if (hi >= 0 && lo >= 0) {
+                    int decoded = (hi << 4) | lo;
+                    if (decoded <= 0x1F || decoded == 0x7F) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static String decodeAsciiPercentEscapesOnce(String value) {
+        StringBuilder sb = null;
+        int len = value.length();
+        int i = 0;
+        while (i < len) {
+            char c = value.charAt(i);
+            if (c == '%' && i + 2 < len) {
+                int hi = hexDigit(value.charAt(i + 1));
+                int lo = hexDigit(value.charAt(i + 2));
+                if (hi >= 0 && lo >= 0) {
+                    int decoded = (hi << 4) | lo;
+                    if (decoded <= 0x7F) {
+                        if (sb == null) {
+                            sb = new StringBuilder(len);
+                            sb.append(value, 0, i);
+                        }
+                        sb.append((char) decoded);
+                        i += 3;
+                        continue;
+                    }
+                }
+            }
+            if (sb != null) {
+                sb.append(c);
+            }
+            i++;
+        }
+        return sb == null ? value : sb.toString();
+    }
+
+    private static int hexDigit(char c) {
+        return c < 128 ? Character.digit(c, 16) : -1;
     }
 
     private static void rejectInvalidOrHidden(String raw, String label) {
@@ -432,6 +505,7 @@ public final class OAuthUriPolicy {
             if (!uri.isAbsolute() || uri.isOpaque()) {
                 throw new IllegalArgumentException("URI must be absolute and hierarchical");
             }
+            validateRawAuthorityPort(uri.getRawAuthority());
             int port = uri.getPort();
             if (port != -1 && (port < 1 || port > 65535)) {
                 throw new IllegalArgumentException("URI port must be between 1 and 65535");
@@ -440,6 +514,41 @@ public final class OAuthUriPolicy {
         } catch (URISyntaxException e) {
             throw new IllegalArgumentException("Malformed URI: " + e.getMessage(), e);
         }
+    }
+
+    private static void validateRawAuthorityPort(String rawAuthority) {
+        String portText = extractRawPort(rawAuthority);
+        if (portText == null) {
+            return;
+        }
+        if (portText.isEmpty()) {
+            throw new IllegalArgumentException("URI port must not be empty");
+        }
+        if (portText.charAt(0) == '0') {
+            throw new IllegalArgumentException("URI port must not have leading zeros");
+        }
+        for (int i = 0; i < portText.length(); i++) {
+            char c = portText.charAt(i);
+            if (c < '0' || c > '9') {
+                throw new IllegalArgumentException("URI port must contain only ASCII digits");
+            }
+        }
+    }
+
+    private static String extractRawPort(String rawAuthority) {
+        if (rawAuthority == null || rawAuthority.isEmpty()) {
+            return null;
+        }
+        int at = rawAuthority.lastIndexOf('@');
+        String hostPort = at >= 0 ? rawAuthority.substring(at + 1) : rawAuthority;
+        if (hostPort.startsWith("[")) {
+            int close = hostPort.indexOf(']');
+            return (close >= 0 && close + 1 < hostPort.length() && hostPort.charAt(close + 1) == ':')
+                ? hostPort.substring(close + 2)
+                : null;
+        }
+        int colon = hostPort.indexOf(':');
+        return colon >= 0 ? hostPort.substring(colon + 1) : null;
     }
 
     private static Optional<URI> tryParseStrictUri(String raw) {

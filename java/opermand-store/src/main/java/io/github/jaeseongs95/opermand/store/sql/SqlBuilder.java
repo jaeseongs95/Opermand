@@ -216,11 +216,68 @@ public class SqlBuilder {
         return SqlDataType.TIMESTAMP.forDatabase(database);
     }
 
+    /** Validates a single or schema-qualified SQL identifier (unquoted or balanced double-quoted with {@code ""} escapes). */
+    public static String requireSafeSqlIdentifier(String identifier) {
+        if (identifier == null || identifier.isEmpty()) {
+            throw new IllegalArgumentException("SQL identifier must not be empty");
+        }
+        int i = 0;
+        int len = identifier.length();
+        while (i < len) {
+            if (identifier.charAt(i) == '"') {
+                i++;
+                int contentStart = i;
+                boolean closed = false;
+                while (i < len) {
+                    char ch = identifier.charAt(i);
+                    if (ch < 0x20 || ch == 0x7F) {
+                        throw new IllegalArgumentException("Unsafe control character in SQL identifier");
+                    }
+                    if (ch == '"') {
+                        if (i + 1 < len && identifier.charAt(i + 1) == '"') {
+                            i += 2;
+                            continue;
+                        }
+                        closed = true;
+                        i++;
+                        break;
+                    }
+                    i++;
+                }
+                if (!closed || i - 1 == contentStart) {
+                    throw new IllegalArgumentException("Malformed quoted SQL identifier: " + identifier);
+                }
+            } else {
+                int start = i;
+                while (i < len && identifier.charAt(i) != '.') {
+                    char ch = identifier.charAt(i);
+                    boolean validStart = (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch == '_';
+                    boolean validPart = validStart || (ch >= '0' && ch <= '9');
+                    if (i == start ? !validStart : !validPart) {
+                        throw new IllegalArgumentException("Unsafe SQL identifier: " + identifier);
+                    }
+                    i++;
+                }
+                if (i == start) {
+                    throw new IllegalArgumentException("Empty segment in SQL identifier: " + identifier);
+                }
+            }
+            if (i < len) {
+                if (identifier.charAt(i) != '.' || i + 1 == len) {
+                    throw new IllegalArgumentException("Malformed qualified SQL identifier: " + identifier);
+                }
+                i++;
+            }
+        }
+        return identifier;
+    }
+
     /** DDL statement to drop an index created during non-transactional migration compensation. */
     public static String generateDropIndexStatement(Database database, String tableName, String indexName) {
+        String safeIndex = requireSafeSqlIdentifier(indexName);
         return switch (database) {
-            case MARIADB, MYSQL -> "DROP INDEX " + indexName + " ON " + tableName;
-            case H2, POSTGRESQL, ORACLE, DB2, SQLSERVER -> "DROP INDEX " + indexName;
+            case MARIADB, MYSQL -> "DROP INDEX " + safeIndex + " ON " + requireSafeSqlIdentifier(tableName);
+            case H2, POSTGRESQL, ORACLE, DB2, SQLSERVER -> "DROP INDEX " + safeIndex;
         };
     }
 

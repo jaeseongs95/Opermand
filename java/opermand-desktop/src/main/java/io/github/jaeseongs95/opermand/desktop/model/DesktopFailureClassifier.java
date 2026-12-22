@@ -4,6 +4,7 @@ import java.util.Objects;
 
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
  * Classifies desktop runtime, X11 preflight, tunnel, expiration, and start-timeout failures into
@@ -110,10 +111,15 @@ public final class DesktopFailureClassifier {
             return "";
         }
         StringBuilder cleaned = new StringBuilder(Math.min(firstLine.length(), 200));
-        for (int i = 0; i < firstLine.length() && cleaned.length() < 200; i++) {
-            char ch = firstLine.charAt(i);
-            if (ch >= 0x20 && ch != 0x7f) {
-                cleaned.append(ch);
+        for (int i = 0; i < firstLine.length() && cleaned.length() < 200; ) {
+            int cp = firstLine.codePointAt(i);
+            int charCount = Character.charCount(cp);
+            i += charCount;
+            if (!Utf8Text.isHiddenCodePoint(cp) && Character.getType(cp) != Character.SURROGATE) {
+                if (cleaned.length() + charCount > 200) {
+                    break;
+                }
+                cleaned.appendCodePoint(cp);
             }
         }
         return cleaned.toString().trim();

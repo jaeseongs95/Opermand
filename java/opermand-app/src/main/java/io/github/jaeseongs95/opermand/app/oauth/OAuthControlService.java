@@ -138,7 +138,7 @@ public final class OAuthControlService {
         OAuthServerSettings.Snapshot snap = settings.snapshot();
         OAuthRuntimePolicy policy = policyHolder.current();
         Instant now = clock.instant();
-        long[] counts = readTx.execute(status -> new long[] {
+        long[] counts = readTx.execute(_ -> new long[] {
             repository.countPendingHandoffs(now),
             repository.countActiveDcrClients(),
             repository.listActiveTokenFamilies(now).size()
@@ -185,7 +185,7 @@ public final class OAuthControlService {
             }
             boolean persisted = persist(next);
             settings.publish(next);
-            appendStateChangedAuditSafely(
+            appendAuditSafely(AuditAction.OAUTH_STATE_CHANGED, SUBJECT_STATE,
                 "OAuth operating state changed from " + from + " to " + target + " by " + changedBy + savedWhere(persisted));
             LOG.info("OAuth operating state changed from {} to {}", from, target);
             return new ChangeResult(status(), true, persisted);
@@ -214,7 +214,7 @@ public final class OAuthControlService {
             }
             boolean persisted = persist(next);
             settings.publish(next);
-            appendStateChangedAuditSafely(
+            appendAuditSafely(AuditAction.OAUTH_STATE_CHANGED, SUBJECT_STATE,
                 "OAuth addresses changed by " + changedBy
                     + " (public=" + next.publicUrl()
                     + ", authorization=" + next.authorizationUrl()
@@ -228,7 +228,7 @@ public final class OAuthControlService {
         OAuthAdminService.requireValidActor(revokedBy, "revokedBy");
         String cleanReason = requireValidReason(reason);
         Instant now = clock.instant();
-        RevokeAllCounts counts = tx.execute(status -> {
+        RevokeAllCounts counts = tx.execute(_ -> {
             // Sweep in forward causal order (pending handoffs -> unconsumed auth codes -> token families)
             // so concurrent approve or token-exchange transactions cannot advance past the kill-switch under READ COMMITTED.
             int pending = repository.denyAllPendingHandoffs(now, revokedBy);
@@ -237,7 +237,7 @@ public final class OAuthControlService {
             return new RevokeAllCounts(families, codes, pending);
         });
         RevokeAllCounts resolved = counts == null ? new RevokeAllCounts(0, 0, 0) : counts;
-        appendAudit(AuditAction.OAUTH_ALL_GRANTS_REVOKED, SUBJECT_CONNECTIONS,
+        appendAuditSafely(AuditAction.OAUTH_ALL_GRANTS_REVOKED, SUBJECT_CONNECTIONS,
             "Owner " + revokedBy + " disconnected all " + resolved.families() + " OAuth connections (invalidated "
                 + resolved.codes() + " authorization codes, cleared " + resolved.pendingConsents() + " pending consents). Reason: " + cleanReason);
         return resolved.families();
@@ -247,9 +247,9 @@ public final class OAuthControlService {
     public int clearPendingConsents(String clearedBy) {
         OAuthAdminService.requireValidActor(clearedBy, "clearedBy");
         Instant now = clock.instant();
-        Integer cleared = tx.execute(status -> repository.denyAllPendingHandoffs(now, clearedBy));
+        Integer cleared = tx.execute(_ -> repository.denyAllPendingHandoffs(now, clearedBy));
         int count = cleared == null ? 0 : cleared;
-        appendAudit(AuditAction.OAUTH_PENDING_CONSENTS_CLEARED, SUBJECT_PENDING_CONSENTS,
+        appendAuditSafely(AuditAction.OAUTH_PENDING_CONSENTS_CLEARED, SUBJECT_PENDING_CONSENTS,
             "Owner " + clearedBy + " cleared " + count + " pending OAuth consents");
         return count;
     }
@@ -258,7 +258,7 @@ public final class OAuthControlService {
     public int cleanupUnusedDcrClients(String cleanedBy) {
         OAuthAdminService.requireValidActor(cleanedBy, "cleanedBy");
         int count = pruneService.revokeNeverUsedDcrClients(clock.instant(), cleanedBy);
-        appendAudit(AuditAction.OAUTH_UNUSED_DCR_CLEANED, SUBJECT_DCR_CLIENTS,
+        appendAuditSafely(AuditAction.OAUTH_UNUSED_DCR_CLEANED, SUBJECT_DCR_CLIENTS,
             "Owner " + cleanedBy + " revoked " + count + " never-used dynamically registered OAuth clients");
         return count;
     }
@@ -313,15 +313,11 @@ public final class OAuthControlService {
         return persisted ? " (saved to the env file)" : " (applied in memory only)";
     }
 
-    private void appendAudit(AuditAction action, String subjectId, String note) {
-        auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(subjectId), AuditActorKind.OWNER, null, AuditEvent.truncateNote(note)));
-    }
-
-    private void appendStateChangedAuditSafely(String note) {
+    private void appendAuditSafely(AuditAction action, String subjectId, String note) {
         try {
-            appendAudit(AuditAction.OAUTH_STATE_CHANGED, SUBJECT_STATE, note);
+            auditLog.append(new AuditEvent(action, new AuditSubject.OAuthSubject(subjectId), AuditActorKind.OWNER, null, AuditEvent.truncateNote(note)));
         } catch (AuditFailedException | DataAccessException e) {
-            LOG.warn("Failed to record OAuth control audit event {} for {}", AuditAction.OAUTH_STATE_CHANGED, SUBJECT_STATE, e);
+            LOG.warn("Failed to record OAuth control audit event {} for {}", action, subjectId, e);
         }
     }
 }

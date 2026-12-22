@@ -61,7 +61,7 @@ public record BridgeProperties(
 
     public static final int MIN_TOKEN_LENGTH = 16;
 
-    private static final Pattern ORIGIN_PATTERN = Pattern.compile("^https://(?:\\[[0-9a-f:]+\\]|[a-z0-9._-]+)(?::[1-9][0-9]{0,4})?$");
+    private static final Pattern ORIGIN_PATTERN = Pattern.compile("^https://(?:\\[[0-9a-f:]+]|[a-z0-9._-]+)(?::[1-9][0-9]{0,4})?$");
     private static final Pattern VAULT_MOUNT_PATTERN = Pattern.compile("^[A-Za-z0-9._-]+$");
     private static final Pattern AGENT_ID_PATTERN = Pattern.compile("^[A-Za-z0-9._-]{1,64}$");
     private static final int MAX_ORIGIN_BYTES = 4096;
