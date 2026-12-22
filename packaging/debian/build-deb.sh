@@ -12,7 +12,7 @@ if [ -f "$GRADLE_PROPS" ]; then
         VERSION="$PARSED_VERSION"
     fi
 fi
-if ! printf '%s\n' "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'; then
+if ! sh "$REPO_ROOT/packaging/release/validate-semver.sh" "$VERSION"; then
     echo "Error: invalid SemVer version '$VERSION' in $GRADLE_PROPS" >&2
     exit 1
 fi

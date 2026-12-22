@@ -8,7 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
-## [4.5.4] - 2026-12-20
+## [4.5.4] - 2026-12-22
 
 > Detailed EN/KO release notes for `v4.5.4` are available in [docs/releases/v4.5.4.md](docs/releases/v4.5.4.md) ([한국어](docs/releases/v4.5.4.ko.md)).
 
@@ -18,7 +18,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ### Changed
 - **Concurrency, Storage & Lifecycle Reliability**: Separated target post-commit cleanup from database transactions, serialized OAuth signing-key ring updates, added striped JVM + OS file locking and atomic reloads to the attachment keyring, batched large SQL lookup queries, capped retained environment-file backups, ensured Windows services complete asynchronous shutdown reliably, added O(1) bounded inbox compaction in `opermand-client`, and aligned `4.5.4` packaging and bilingual documentation.
-- **Build, Wiring & Runtime Boundaries**: Upgraded to Gradle `9.9.4` and Bouncy Castle `1.87`, added opt-in PostgreSQL 18 Docker verification (`:opermand-store:externalDbmsTest`; product JARs and default `./gradlew check` remain H2-only), adopted explicit Spring bean wiring with stricter UTF-8/startup/shutdown/scheduling bounds, and renamed templated Windows remote scripts to `.ps1.tmpl` with strict UTF-8 decoding and stream/process disposal.
+- **Build, Wiring & Runtime Boundaries**: Upgraded to Gradle `9.9.4`, Spring Boot `4.1.4`, Spring AI `2.0.4`, Jackson `2.23.1` / `3.3.1`, H2 `2.6.260`, Objenesis `3.6` (test), Tomcat `11.0.30`, and Bouncy Castle `1.87`, and excluded the unused `android-json` transitive dependency; migrated dependency license checks to the parallel-safe `opermand.license-check` convention plugin (`java/build-logic`, per-subproject collection + root aggregation); added opt-in PostgreSQL 18 Docker verification (`:opermand-store:externalDbmsTest`; product JARs and default `./gradlew check` remain H2-only); adopted explicit Spring bean wiring with stricter UTF-8/startup/shutdown/scheduling bounds and cross-platform data-directory colon validation; and renamed templated Windows remote scripts to `.ps1.tmpl` with strict UTF-8 decoding and stream/process disposal.
 
 ### Fixed
 - **Admin Console, MCP Card & Operational Edge Cases**: Completed frozen enum contracts and prototype-safe lookups in Admin Console scripts, fixed MCP card job-switch resets and upload progress retention across re-renders, guarded OAuth polling/step-up button states and device revocation handling, improved unknown CLI flag and interrupted child-process cleanup, prevented orphan signing keys on bootstrap races, and refined migration recovery and self-update redirect diagnostics.

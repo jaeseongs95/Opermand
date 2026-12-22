@@ -32,6 +32,12 @@ sudo dnf install build/packages/opermand-*.rpm
 sudo SHA256_EXPECTED="<64-char-sha256>" bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
 ```
 
+On systems with restricted `sudoers` policies that disallow inline environment assignments without `SETENV`, pass the variable through `env` instead:
+
+```bash
+sudo env SHA256_EXPECTED="<64-char-sha256>" bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
+```
+
 To run pre-flight verification only, set `DRY_RUN=true`:
 
 ```bash

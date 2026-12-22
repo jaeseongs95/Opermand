@@ -8,7 +8,7 @@
 
 ## [미발행]
 
-## [4.5.4] - 2026-12-20
+## [4.5.4] - 2026-12-22
 
 > `v4.5.4` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.5.4.ko.md](docs/releases/v4.5.4.ko.md)([English](docs/releases/v4.5.4.md))에서 확인할 수 있습니다.
 
@@ -18,7 +18,7 @@
 
 ### 변경사항
 - **동시성·저장소 및 수명주기 신뢰성**: 대상 관리 커밋 후 정리를 데이터베이스 트랜잭션 경계와 분리하고 OAuth 서명 키링 갱신을 직렬화했으며, 첨부 키링의 JVM 스트라이프·OS 파일 잠금과 원자적 재적재, 대량 SQL 조회 배치 분할, 환경 파일 백업 보관 상한, Windows 서비스 비동기 종료 완료 보장, `opermand-client`의 O(1) 상한 인박스 압축 및 `4.5.4` 패키징·영한 문서 동기화를 반영했습니다.
-- **빌드·배선 및 런타임 경계**: Gradle `9.9.4`와 Bouncy Castle `1.87`로 갱신하고 선택적 PostgreSQL 18 Docker 검증(`:opermand-store:externalDbmsTest`; 제품 JAR 및 기본 `./gradlew check`는 H2 전용)을 추가했으며, 명시적 Spring 빈 배선과 엄격한 UTF-8·기동·종료·스케줄 경계 및 Windows 원격 템플릿 `.ps1.tmpl` 전환(엄격 UTF-8 디코딩 및 스트림·프로세스 해제)을 반영했습니다.
+- **빌드·배선 및 런타임 경계**: Gradle `9.9.4`, Spring Boot `4.1.4`, Spring AI `2.0.4`, Jackson `2.23.1` / `3.3.1`, H2 `2.6.260`, Objenesis `3.6`(테스트), Tomcat `11.0.30`, Bouncy Castle `1.87`로 갱신하고 미사용 전이 의존성 `android-json`을 제외했습니다. 의존성 라이선스 검사를 병렬 안전 `opermand.license-check` 컨벤션 플러그인(`java/build-logic`, 서브프로젝트별 수집·루트 집계)으로 이전하고, 선택적 PostgreSQL 18 Docker 검증(`:opermand-store:externalDbmsTest`; 제품 JAR 및 기본 `./gradlew check`는 H2 전용)을 추가했으며, 명시적 Spring 빈 배선과 엄격한 UTF-8·기동·종료·스케줄 경계, OS 중립 데이터 디렉터리 콜론 검증 및 Windows 원격 템플릿 `.ps1.tmpl` 전환(엄격 UTF-8 디코딩 및 스트림·프로세스 해제)을 반영했습니다.
 
 ### 버그 수정
 - **관리자 콘솔·MCP 카드 및 운영 경계 수정**: 관리자 콘솔 스크립트의 동결 열거형 계약과 프로토타입 안전 조회를 완료하고, MCP 카드 작업 전환 초기화·재렌더링 중 업로드 진행 보존, OAuth 폴링·재인증 버튼 상태 보호 및 장치 해지 계약 처리, 미지원 CLI 플래그·인터럽트 자식 프로세스 정리, 초기 기동 경합 고아 키 방지 및 마이그레이션 복구·자가 업데이트 리다이렉트 진단을 개선했습니다.

@@ -13,6 +13,29 @@ case "$NEXUS_MIRROR_URL" in
     exit 1
     ;;
 esac
+if [[ "$NEXUS_MIRROR_URL" == *[[:space:][:cntrl:]]* ]]; then
+  echo "Error: NEXUS_MIRROR_URL must not contain whitespace or control characters" >&2
+  exit 1
+fi
+mirror_authority="${NEXUS_MIRROR_URL#https://}"
+mirror_authority="${mirror_authority%%/*}"
+mirror_authority="${mirror_authority%%\?*}"
+mirror_authority="${mirror_authority%%#*}"
+if [[ "$mirror_authority" == *@* ]]; then
+  echo "Error: NEXUS_MIRROR_URL must not contain userinfo" >&2
+  exit 1
+fi
+mirror_host="$mirror_authority"
+if [[ "$mirror_host" == \[*\]* ]]; then
+  mirror_host="${mirror_host#\[}"
+  mirror_host="${mirror_host%%\]*}"
+else
+  mirror_host="${mirror_host%%:*}"
+fi
+if [ -z "$mirror_host" ]; then
+  echo "Error: NEXUS_MIRROR_URL must include a non-empty host" >&2
+  exit 1
+fi
 
 gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
 mkdir -p "$gradle_home/init.d"
@@ -20,12 +43,19 @@ cat <<'EOF' > "$gradle_home/init.d/nexus-mirror.gradle.kts"
 import org.gradle.api.artifacts.dsl.RepositoryHandler
 import org.gradle.api.artifacts.repositories.MavenArtifactRepository
 
-val baseUrl = (System.getenv("NEXUS_MIRROR_URL") ?: "").trim().trimEnd('/')
+val baseUrl = (System.getenv("NEXUS_MIRROR_URL") ?: "").trimEnd('/')
 val nexusUser = (System.getenv("NEXUS_MIRROR_USER") ?: "").trim()
 val nexusPassword = (System.getenv("NEXUS_MIRROR_PASSWORD") ?: "").trim()
 
 if (baseUrl.isNotEmpty() && nexusUser.isNotEmpty() && nexusPassword.isNotEmpty()) {
     require(baseUrl.startsWith("https://")) { "NEXUS_MIRROR_URL must use https://" }
+    require(baseUrl.none { it.isWhitespace() || it.code < 0x20 || it.code == 0x7F }) {
+        "NEXUS_MIRROR_URL must not contain whitespace or control characters"
+    }
+    val mirrorUri = java.net.URI(baseUrl)
+    require(!mirrorUri.host.isNullOrBlank() && mirrorUri.rawUserInfo == null) {
+        "NEXUS_MIRROR_URL must include a non-empty host without userinfo"
+    }
     val mavenMirrorUrl = "$baseUrl/repository/maven-public/"
     val gradlePluginsMirrorUrl = "$baseUrl/repository/gradle-plugins/"
 

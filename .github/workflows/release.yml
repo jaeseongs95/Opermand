@@ -53,7 +53,7 @@ jobs:
           node --test packaging/release/*.test.mjs
 
           PROJECT_VERSION=$(sed -n 's/^version=//p' java/gradle.properties | head -n 1 | tr -d '\r')
-          if ! printf '%s\n' "$PROJECT_VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'; then
+          if ! sh packaging/release/validate-semver.sh "$PROJECT_VERSION"; then
             echo "Invalid version in java/gradle.properties: $PROJECT_VERSION" >&2
             exit 1
           fi
@@ -343,7 +343,7 @@ jobs:
           github_sha = os.environ["GITHUB_SHA"]
           release_tag = os.environ["RELEASE_TAG"]
 
-          if not re.fullmatch(r"v\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?", release_tag):
+          if not re.fullmatch(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z][0-9A-Za-z]*|[0-9A-Za-z]+(?:-[0-9A-Za-z]+)+)(?:\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z][0-9A-Za-z]*|[0-9A-Za-z]+(?:-[0-9A-Za-z]+)+))*)?", release_tag):
               raise SystemExit(f"Invalid RELEASE_TAG: {release_tag}")
           if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", gh_repo):
               raise SystemExit(f"Invalid GH_REPO: {gh_repo}")

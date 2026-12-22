@@ -32,6 +32,12 @@ sudo dnf install build/packages/opermand-*.rpm
 sudo SHA256_EXPECTED="<64자리-sha256>" bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
 ```
 
+`SETENV` 권한이 없는 제한된 `sudoers` 환경에서는 인라인 환경 변수 지정이 거부될 수 있으므로 `env` 명령을 통해 전달합니다.
+
+```bash
+sudo env SHA256_EXPECTED="<64자리-sha256>" bash packaging/linux/install-server.sh java/opermand-server/build/libs/opermand-server.jar
+```
+
 사전 검증만 실행하려면 `DRY_RUN=true`를 지정합니다.
 
 ```bash

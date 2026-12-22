@@ -12,9 +12,17 @@ if [ -f "$GRADLE_PROPS" ]; then
         VERSION="$PARSED_VERSION"
     fi
 fi
-if ! printf '%s\n' "$VERSION" | grep -Eq '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?$'; then
+if ! sh "$REPO_ROOT/packaging/release/validate-semver.sh" "$VERSION"; then
     echo "Error: invalid SemVer version '$VERSION' in $GRADLE_PROPS" >&2
     exit 1
+fi
+
+RPM_VERSION="${VERSION%%-*}"
+RPM_RELEASE="1"
+if [ "$RPM_VERSION" != "$VERSION" ]; then
+    PRERELEASE="${VERSION#*-}"
+    RPM_PRERELEASE=$(printf '%s' "$PRERELEASE" | tr '-' '.')
+    RPM_RELEASE="0.1.$RPM_PRERELEASE"
 fi
 
 OUT_DIR="${1:-$REPO_ROOT/build/packages}"
@@ -68,7 +76,8 @@ install -m 0644 "$SCRIPT_DIR/opermand.spec" "$RPM_TOPDIR/SPECS/opermand.spec"
 
 rpmbuild -bb \
     --define "_topdir $RPM_TOPDIR" \
-    --define "_opermand_version $VERSION" \
+    --define "_opermand_version $RPM_VERSION" \
+    --define "_opermand_release $RPM_RELEASE" \
     "$RPM_TOPDIR/SPECS/opermand.spec"
 
 mkdir -p "$OUT_DIR"

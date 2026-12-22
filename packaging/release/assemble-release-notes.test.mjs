@@ -78,7 +78,15 @@ test('assembles real v4.5.4, v4.5.3, v4.5.2, v4.5.1, and v4.5.0 repository relea
 test('validateTag and validateRepo enforce strict formats and reject traversal or injection', () => {
     assert.equal(validateTag('v4.5.2'), 'v4.5.2');
     assert.equal(validateTag('v4.6.0-rc.1'), 'v4.6.0-rc.1');
-    for (const badTag of ['', '4.5.2', 'v4.5', 'v04.5.2', 'v4.5.2/../x', '--draft', 'v4.5.2;id', 'v4.5.2..1']) {
+    assert.equal(validateTag('v4.5.4-alpha-beta.1'), 'v4.5.4-alpha-beta.1');
+    assert.equal(validateTag('v4.5.4-0A.is.legal'), 'v4.5.4-0A.is.legal');
+    for (const badTag of [
+        '', '4.5.2', 'v4.5', 'v04.5.2', 'v4.05.2', 'v4.5.02',
+        'v4.5.2/../x', '--draft', 'v4.5.2;id', 'v4.5.2..1',
+        'v4.5.4-', 'v4.5.4-01', 'v4.5.4-..', 'v4.5.4-a..b',
+        'v4.5.4-.', 'v4.5.4--', 'v4.5.4-a-', 'v4.5.4--a',
+        'v1.0.0-alpha.01', 'v4.5.4+build.1', 'v4.5.4\nevil'
+    ]) {
         assert.throws(() => validateTag(badTag), /Invalid release tag/);
     }
 

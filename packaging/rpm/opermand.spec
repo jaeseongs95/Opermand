@@ -1,8 +1,9 @@
 %global _opermand_version %{!?_opermand_version:4.5.4}%{?_opermand_version}
+%global _opermand_release %{!?_opermand_release:1}%{?_opermand_release}
 
 Name:           opermand
 Version:        %{_opermand_version}
-Release:        1%{?dist}
+Release:        %{_opermand_release}%{?dist}
 Summary:        Audited SSH command, file transfer, and OS desktop control MCP server
 
 License:        AGPL-3.0-or-later
@@ -102,11 +103,11 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
-* Sun Dec 20 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.4-1
+* Tue Dec 22 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.4-1
 - Harden shell command-line grammar fail-closed analysis, Windows denylist normalization, OAuth browser origin and cookie scoping, strict JSON integer/array validation, and non-link filesystem chain verification across server, storage, migration, and client components.
 - Isolate post-commit target secret cleanup, serialize OAuth signing-key keyring updates and cross-process attachment keyring locking, ensure asynchronous shutdown completion for Windows services, and prevent bearer credential echoing in client diagnostics.
 - Stabilize Admin Console UI state transitions and frozen enum contracts, add O(1) bounded client completion inbox compaction, and synchronize packaging and bilingual release documentation for 4.5.4.
-- Upgrade to Gradle 9.9.4 and Bouncy Castle 1.87, add opt-in PostgreSQL 18 Docker integration verification, transition server wiring to explicit beans with stricter runtime bounds, make opermand-client fail closed without POSIX/ACL support, keep mobile inline card feedback within viewport, and harden SFTP cancel close-packet handling.
+- Upgrade to Gradle 9.9.4, Spring Boot 4.1.4, Spring AI 2.0.4, Jackson 2.23.1 / 3.3.1, H2 2.6.260, Objenesis 3.6 (test), Tomcat 11.0.30, and Bouncy Castle 1.87; exclude unused android-json transitive dependency; migrate dependency license verification to the parallel-safe opermand.license-check convention plugin; add opt-in PostgreSQL 18 Docker integration verification; transition server wiring to explicit beans with stricter runtime bounds and cross-platform data-directory colon validation; make opermand-client fail closed without POSIX/ACL support; keep mobile inline card feedback within viewport; and harden SFTP cancel close-packet and stream-init handling.
 
 * Mon Dec 14 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.3-1
 - Harden OAuth token parsing, dynamic client registration rate limiting, revocation auditing, and non-link filesystem open guards across server, storage, migration, and client components; align Bouncy Castle provider to 1.86 across all subprojects.

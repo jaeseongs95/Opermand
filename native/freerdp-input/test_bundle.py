@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """TEST-only artifact packaging regression; never compiles or installs FreeRDP."""
 import importlib.util
+import errno
 import json
 from pathlib import Path
 import tarfile
@@ -49,7 +50,9 @@ class BundleModes(unittest.TestCase):
             (source/'target').write_text('public fixture')
             try:
                 (source/'link').symlink_to('target')
-            except OSError:
+            except OSError as exc:
+                if getattr(exc, 'winerror', None) != 1314 and exc.errno not in (errno.EPERM, errno.ENOSYS, errno.ENOTSUP):
+                    raise
                 import _winapi
                 real_dir = base/'real-target'
                 real_dir.mkdir()

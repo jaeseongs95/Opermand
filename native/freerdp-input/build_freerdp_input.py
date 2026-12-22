@@ -30,7 +30,7 @@ def write_bundle(destination, runtime, notices):
         for p in root.rglob('*'):
             if p.is_symlink() or (hasattr(p, 'is_junction') and p.is_junction()):
                 raise RuntimeError('non-regular entry in private bundle')
-    modes = {item['path']: item['mode'] for item in json.loads((runtime / 'manifest.json').read_text())['files']}
+    modes = {item['path']: item['mode'] for item in json.loads((runtime / 'manifest.json').read_text(encoding='utf-8'))['files']}
 
     def metadata(member):
         if member.isdir():
@@ -136,11 +136,11 @@ def main():
             shutil.copyfile(lib, target)
             target.chmod(0o644)
     run([executable, '/opermand-input-capabilities'], 'capabilities.json', 10, env={'PATH': '/usr/bin:/bin', 'HOME': '/nonexistent'})
-    capabilities = json.loads((out / 'capabilities.json').read_text())
+    capabilities = json.loads((out / 'capabilities.json').read_text(encoding='utf-8'))
     if capabilities != {'protocol': 'opermand-native-input/1', 'upstreamCommit': PIN, 'patchDigest': digest}:
         raise RuntimeError('capability mismatch')
     run(['ldd', executable], 'ldd.txt', 10)
-    linked = (out / 'ldd.txt').read_text()
+    linked = (out / 'ldd.txt').read_text(encoding='utf-8')
     if 'not found' in linked:
         raise RuntimeError('missing runtime library')
     for name in ('libfreerdp3.so.3', 'libfreerdp-client3.so.3', 'libwinpr3.so.3'):
@@ -172,7 +172,7 @@ def main():
         'executable': 'bin/xfreerdp3',
         'files': files,
     }
-    (runtime / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
+    (runtime / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n', encoding='utf-8')
     notices = out / 'source'
     notices.mkdir()
     shutil.copyfile(out / 'freerdp-input.patch', notices / 'freerdp-input.patch')
@@ -194,7 +194,8 @@ def main():
             },
             indent=2,
         )
-        + '\n'
+        + '\n',
+        encoding='utf-8',
     )
     shutil.copyfile(build / 'CMakeCache.txt', notices / 'CMakeCache.txt')
     run(['cc', '--version'], 'compiler.txt', 10)
