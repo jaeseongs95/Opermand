@@ -2,8 +2,12 @@ package io.github.jaeseongs95.opermand.web.security;
 
 import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.CharacterCodingException;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 
 import jakarta.servlet.FilterChain;
@@ -13,6 +17,7 @@ import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
 import org.jspecify.annotations.NonNull;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
@@ -28,6 +33,8 @@ import org.springframework.web.filter.OncePerRequestFilter;
 public class TokenLoginFilter extends OncePerRequestFilter {
 
     public static final String LOGIN_PATH = "/login/token";
+    private static final int MAX_LOGIN_BODY_BYTES = 4_096;
+    private static final int MAX_LOGIN_TOKEN_LENGTH = 2_048;
 
     private final WebSecuritySettings settings;
     private final AdminRequestPolicy requestPolicy;
@@ -94,16 +101,21 @@ public class TokenLoginFilter extends OncePerRequestFilter {
         }
         String query = request.getQueryString();
         if (query != null && !query.isEmpty()) {
-            refusalRecorder.recordTokenMismatch(source);
-            long retryAfter = loginThrottle.recordFailure(throttleKey);
-            if (retryAfter > 0) {
-                securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, retryAfter);
-            } else {
-                securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
-            }
+            recordFailureAndReject(response, source, throttleKey);
             return;
         }
-        String presentedToken = request.getParameter("token");
+        if (!AdminRequestPolicy.hasAllowedContentEncoding(request)
+            || !AdminRequestPolicy.hasMediaType(request, MediaType.APPLICATION_FORM_URLENCODED_VALUE, false)) {
+            recordFailureAndReject(response, source, throttleKey);
+            return;
+        }
+        String presentedToken;
+        try {
+            presentedToken = readLoginToken(request);
+        } catch (IllegalArgumentException | McpSecurityConfiguration.MalformedFormBodyException | IOException ex) {
+            recordFailureAndReject(response, source, throttleKey);
+            return;
+        }
         if (settings.matchesAdminToken(presentedToken)) {
             HttpSession existing = request.getSession(false);
             String previousId = existing != null ? existing.getId() : null;
@@ -132,12 +144,73 @@ public class TokenLoginFilter extends OncePerRequestFilter {
             return;
         }
 
+        recordFailureAndReject(response, source, throttleKey);
+    }
+
+    private void recordFailureAndReject(HttpServletResponse response, SourceAddressKey source, SourceAddressKey throttleKey) throws IOException {
         refusalRecorder.recordTokenMismatch(source);
         long retryAfter = loginThrottle.recordFailure(throttleKey);
         if (retryAfter > 0) {
             securityRefusal.write(response, WebLayerErrorCode.LOGIN_THROTTLED, retryAfter);
         } else {
             securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);
+        }
+    }
+
+    private static String readLoginToken(HttpServletRequest request) throws IOException {
+        byte[] raw = readBoundedBody(request);
+        if (raw.length > 0) {
+            String decoded;
+            try {
+                decoded = AdminRequestPolicy.decodeUtf8Strict(raw);
+            } catch (CharacterCodingException ex) {
+                throw new IllegalArgumentException("Invalid UTF-8 in login form body", ex);
+            }
+            Map<String, List<String>> parsed = McpSecurityConfiguration.parseStrictQueryParameters(decoded);
+            if (parsed.isEmpty()) {
+                return null;
+            }
+            if (parsed.size() != 1 || !parsed.containsKey("token")) {
+                throw new IllegalArgumentException("Unexpected login form parameters");
+            }
+            List<String> values = parsed.get("token");
+            if (values == null || values.size() != 1 || values.getFirst().length() > MAX_LOGIN_TOKEN_LENGTH) {
+                throw new IllegalArgumentException("Invalid token parameter");
+            }
+            return values.getFirst();
+        }
+        Map<String, String[]> params = request.getParameterMap();
+        if (params == null || params.isEmpty()) {
+            return null;
+        }
+        if (params.size() != 1 || !params.containsKey("token")) {
+            throw new IllegalArgumentException("Unexpected login form parameters");
+        }
+        String[] values = params.get("token");
+        if (values == null || values.length != 1 || values[0] == null || values[0].length() > MAX_LOGIN_TOKEN_LENGTH) {
+            throw new IllegalArgumentException("Invalid token parameter");
+        }
+        return values[0];
+    }
+
+    private static byte[] readBoundedBody(HttpServletRequest request) throws IOException {
+        long contentLength = request.getContentLengthLong();
+        if (contentLength > MAX_LOGIN_BODY_BYTES) {
+            throw new IllegalArgumentException("Login form body exceeds limit");
+        }
+        try (InputStream in = request.getInputStream()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream(256);
+            byte[] buf = new byte[512];
+            int total = 0;
+            int read;
+            while ((read = in.read(buf)) >= 0) {
+                total += read;
+                if (total > MAX_LOGIN_BODY_BYTES) {
+                    throw new IllegalArgumentException("Login form body exceeds limit");
+                }
+                out.write(buf, 0, read);
+            }
+            return out.toByteArray();
         }
     }
 

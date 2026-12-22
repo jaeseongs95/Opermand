@@ -1004,3 +1004,32 @@ test('isSafeHttpOrRelativeUrl allows safe http/https and single-slash relative U
     assert.equal(isSafeHttpOrRelativeUrl(bad), false, `expected unsafe URL rejection for ${String(bad)}`);
   }
 });
+
+test('FakeElement supports removeAttribute hidden/id reset, classList mutations, and #id selectors', () => {
+  const container = new FakeElement('div');
+  const form = new FakeElement('form');
+  form.setAttribute('id', 'target-manage-form');
+  form.className = 'card';
+  form.setAttribute('hidden', '');
+  assert.equal(form.hidden, true);
+  form.removeAttribute('hidden');
+  assert.equal(form.hidden, false);
+
+  assert.equal(form.classList.toggle('is-dirty'), true);
+  assert.equal(form.classList.contains('is-dirty'), true);
+  assert.equal(form.classList.toggle('is-dirty', true), true);
+  assert.equal(form.classList.toggle('is-dirty', false), false);
+  form.classList.add('alpha', 'beta');
+  form.classList.remove('alpha');
+  assert.equal(form.classList.contains('alpha'), false);
+  assert.equal(form.classList.contains('beta'), true);
+
+  container.append(form);
+  assert.equal(container.querySelector('#target-manage-form'), form);
+  assert.equal(container.querySelector('form#target-manage-form.card.beta'), form);
+  assert.equal(container.querySelector('#missing-form'), null);
+
+  form.removeAttribute('id');
+  assert.equal(form.id, '');
+  assert.equal(container.querySelector('#target-manage-form'), null);
+});

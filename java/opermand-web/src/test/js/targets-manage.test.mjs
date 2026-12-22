@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
+import { assertAbortsOnRouteLeave } from './helpers/test-fixtures.mjs';
 
 class FakeElement extends BaseFakeElement {
   append(...nodes) {
@@ -383,29 +384,7 @@ test('target refresh button locks while fetching, preserves open edit form state
 });
 
 test('renderManagedTargetsPanel propagates route AbortSignal and aborts in-flight inventory fetch on route leave', async () => {
-  let capturedSignal = null;
-  const routeController = new AbortController();
-  globalThis.fetch = async (url, opts = {}) => {
-    capturedSignal = opts.signal;
-    return new Promise((_, reject) => {
-      opts.signal.addEventListener('abort', () => {
-        const err = new Error('aborted');
-        err.name = 'AbortError';
-        reject(err);
-      });
-    });
-  };
-  const container = new FakeElement('div');
-  const pending = renderManagedTargetsPanel(container, {
-    isStale: () => routeController.signal.aborted,
-    signal: routeController.signal,
-  });
-  await new Promise(r => setTimeout(r, 5));
-  assert.ok(capturedSignal && !capturedSignal.aborted);
-  routeController.abort();
-  await pending;
-  assert.equal(capturedSignal.aborted, true);
-  assert.equal(container.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
+  await assertAbortsOnRouteLeave('targets-manage', renderManagedTargetsPanel);
 });
 
 test('validateTargetFormInput and buildAttachPayload cover remaining host, port, user, capacity, and existing-profile branches', () => {

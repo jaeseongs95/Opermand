@@ -305,7 +305,7 @@ class McpSecurityConfigurationTest {
         assertThat(crossResp.getStatus()).isEqualTo(403);
         assertThat(crossResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
 
-        MockHttpServletRequest sameOriginWithToken = mcpPostRequest("127.0.0.1:39124", "Bearer " + MCP_TOKEN);
+        MockHttpServletRequest sameOriginWithToken = mcpPostRequest();
         sameOriginWithToken.addHeader("Sec-Fetch-Site", "same-origin");
         MockHttpServletResponse okResp = new MockHttpServletResponse();
         MockFilterChain okChain = new MockFilterChain();
@@ -313,7 +313,7 @@ class McpSecurityConfigurationTest {
         assertThat(okResp.getStatus()).isEqualTo(200);
         assertThat(okChain.getRequest()).isNotNull();
 
-        MockHttpServletRequest dualOriginWithToken = mcpPostRequest("127.0.0.1:39124", "Bearer " + MCP_TOKEN);
+        MockHttpServletRequest dualOriginWithToken = mcpPostRequest();
         dualOriginWithToken.addHeader(HttpHeaders.ORIGIN, ADMIN_ORIGIN);
         dualOriginWithToken.addHeader(HttpHeaders.ORIGIN, "https://evil.example");
         MockHttpServletResponse dualOriginResp = new MockHttpServletResponse();
@@ -323,7 +323,7 @@ class McpSecurityConfigurationTest {
         assertThat(dualOriginResp.getStatus()).isEqualTo(403);
         assertThat(dualOriginResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
 
-        MockHttpServletRequest commaOriginWithToken = mcpPostRequest("127.0.0.1:39124", "Bearer " + MCP_TOKEN);
+        MockHttpServletRequest commaOriginWithToken = mcpPostRequest();
         commaOriginWithToken.addHeader(HttpHeaders.ORIGIN, ADMIN_ORIGIN + ", https://evil.example");
         MockHttpServletResponse commaOriginResp = new MockHttpServletResponse();
         MockFilterChain commaOriginChain = new MockFilterChain();
@@ -332,7 +332,7 @@ class McpSecurityConfigurationTest {
         assertThat(commaOriginResp.getStatus()).isEqualTo(403);
         assertThat(commaOriginResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
 
-        MockHttpServletRequest dualSecFetch = mcpPostRequest("127.0.0.1:39124", "Bearer " + MCP_TOKEN);
+        MockHttpServletRequest dualSecFetch = mcpPostRequest();
         dualSecFetch.addHeader("Sec-Fetch-Site", "same-origin");
         dualSecFetch.addHeader("Sec-Fetch-Site", "cross-site");
         MockHttpServletResponse dualSecFetchResp = new MockHttpServletResponse();
@@ -941,7 +941,7 @@ class McpSecurityConfigurationTest {
     @Test
     @DisplayName("OAuthEndpointCsrfFilter rejects Sec-Fetch-Site cross-site without Origin, extractHostOnly rejects control chars before trim, and malformed OAuth query params return RFC 6749 invalid_request")
     void oauthCsrfHostControlAndMalformedQueryDefenses() throws Exception {
-        List<Filter> oauthFilters = enabledOAuthFilters(ADMIN_ORIGIN);
+        List<Filter> oauthFilters = enabledOAuthFilters();
         Filter hostFilter = oauthFilters.get(0);
         Filter csrfFilter = oauthFilters.get(1);
         Filter bodyFilter = oauthFilters.get(2);
@@ -1042,44 +1042,82 @@ class McpSecurityConfigurationTest {
         mcpGzip.addHeader(HttpHeaders.CONTENT_TYPE, "application/json");
         mcpGzip.setContent("{}".getBytes(StandardCharsets.UTF_8));
         MockHttpServletResponse mcpGzipResp = new MockHttpServletResponse();
-        bodyFilter.doFilter(mcpGzip, mcpGzipResp, new MockFilterChain());
+        MockFilterChain mcpGzipChain = new MockFilterChain();
+        bodyFilter.doFilter(mcpGzip, mcpGzipResp, mcpGzipChain);
+        assertThat(mcpGzipChain.getRequest()).isNull();
         assertThat(mcpGzipResp.getStatus()).isEqualTo(415);
         assertThat(mcpGzipResp.getContentAsString()).isEqualTo("{\"code\":\"UNSUPPORTED_MEDIA_TYPE\"}");
+        assertRefusalNoCacheHeaders(mcpGzipResp);
 
         // 4. Duplicate Content-Type header (via wrapper since MockHttpServletRequest.addHeader overwrites Content-Type),
-        // non-UTF-8 charset, and arbitrary extra params -> 415
-        MockHttpServletRequest dupCtBase = new MockHttpServletRequest("POST", "/oauth/token");
-        dupCtBase.setServletPath("/oauth/token");
-        dupCtBase.setContentType("application/x-www-form-urlencoded");
-        dupCtBase.setContent("grant_type=refresh_token".getBytes(StandardCharsets.UTF_8));
-        HttpServletRequest dupCt = new jakarta.servlet.http.HttpServletRequestWrapper(dupCtBase) {
-            @Override
-            public java.util.Enumeration<String> getHeaders(String name) {
-                if (HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(name)) {
-                    return java.util.Collections.enumeration(List.of("application/x-www-form-urlencoded", "text/plain"));
+        // non-UTF-8 charset, and arbitrary extra params -> 415 on both /oauth/token and /mcp
+        for (String[] dupCase : List.of(
+            new String[] {"/oauth/token", "application/x-www-form-urlencoded", "text/plain", "grant_type=refresh_token", "{\"error\":\"invalid_request\"}"},
+            new String[] {"/oauth/token", "application/x-www-form-urlencoded", "application/x-www-form-urlencoded", "grant_type=refresh_token", "{\"error\":\"invalid_request\"}"},
+            new String[] {"/mcp", "application/json", "text/plain", "{}", "{\"code\":\"UNSUPPORTED_MEDIA_TYPE\"}"},
+            new String[] {"/mcp", "application/json", "application/json", "{}", "{\"code\":\"UNSUPPORTED_MEDIA_TYPE\"}"}
+        )) {
+            MockHttpServletRequest dupCtBase = new MockHttpServletRequest("POST", dupCase[0]);
+            dupCtBase.setServletPath(dupCase[0]);
+            dupCtBase.setContentType(dupCase[1]);
+            dupCtBase.setContent(dupCase[3].getBytes(StandardCharsets.UTF_8));
+            List<String> values = List.of(dupCase[1], dupCase[2]);
+            HttpServletRequest dupCt = new HttpServletRequestWrapper(dupCtBase) {
+                @Override
+                public Enumeration<String> getHeaders(String name) {
+                    if (HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(name)) {
+                        return Collections.enumeration(values);
+                    }
+                    return super.getHeaders(name);
                 }
-                return super.getHeaders(name);
-            }
-        };
-        MockHttpServletResponse dupCtResp = new MockHttpServletResponse();
-        bodyFilter.doFilter(dupCt, dupCtResp, new MockFilterChain());
-        assertThat(dupCtResp.getStatus()).isEqualTo(415);
+            };
+            assertThat(Collections.list(dupCt.getHeaders(HttpHeaders.CONTENT_TYPE))).hasSize(2);
+            MockHttpServletResponse dupCtResp = new MockHttpServletResponse();
+            MockFilterChain dupCtChain = new MockFilterChain();
+            bodyFilter.doFilter(dupCt, dupCtResp, dupCtChain);
+            assertThat(dupCtChain.getRequest()).as("dupCt %s %s", dupCase[0], values).isNull();
+            assertThat(dupCtResp.getStatus()).as("dupCt %s %s", dupCase[0], values).isEqualTo(415);
+            assertThat(dupCtResp.getContentAsString()).isEqualTo(dupCase[4]);
+            assertRefusalNoCacheHeaders(dupCtResp);
+        }
 
         for (String badCt : List.of(
             "application/x-www-form-urlencoded; charset=iso-8859-1",
             "application/x-www-form-urlencoded; foo=bar",
+            "application/x-www-form-urlencoded; charset=utf-8; foo=bar",
             "application/json; charset=iso-8859-1",
-            "application/json; foo=bar"
+            "application/json; foo=bar",
+            "application/json; charset=utf-8; foo=bar"
         )) {
-            String path = badCt.startsWith("application/json") ? "/mcp" : "/oauth/token";
+            boolean isJson = badCt.startsWith("application/json");
+            String path = isJson ? "/mcp" : "/oauth/token";
             MockHttpServletRequest badCtReq = new MockHttpServletRequest("POST", path);
             badCtReq.setServletPath(path);
             badCtReq.addHeader(HttpHeaders.CONTENT_TYPE, badCt);
-            badCtReq.setContent("a=1".getBytes(StandardCharsets.UTF_8));
+            badCtReq.setContent((isJson ? "{}" : "a=1").getBytes(StandardCharsets.UTF_8));
             MockHttpServletResponse badCtResp = new MockHttpServletResponse();
-            bodyFilter.doFilter(badCtReq, badCtResp, new MockFilterChain());
+            MockFilterChain badCtChain = new MockFilterChain();
+            bodyFilter.doFilter(badCtReq, badCtResp, badCtChain);
+            assertThat(badCtChain.getRequest()).as("badCt=%s", badCt).isNull();
             assertThat(badCtResp.getStatus()).as("badCt=%s", badCt).isEqualTo(415);
+            assertThat(badCtResp.getContentAsString())
+                .isEqualTo(isJson ? "{\"code\":\"UNSUPPORTED_MEDIA_TYPE\"}" : "{\"error\":\"invalid_request\"}");
+            assertRefusalNoCacheHeaders(badCtResp);
         }
+
+        // 4b. /mcp oversized query string is also rejected uniformly with 400 INVALID_REQUEST
+        MockHttpServletRequest mcpHugeQuery = new MockHttpServletRequest("POST", "/mcp");
+        mcpHugeQuery.setServletPath("/mcp");
+        mcpHugeQuery.setContentType("application/json");
+        mcpHugeQuery.setQueryString("a=" + "x".repeat(500_000));
+        mcpHugeQuery.setContent("{}".getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse mcpHugeQueryResp = new MockHttpServletResponse();
+        MockFilterChain mcpHugeQueryChain = new MockFilterChain();
+        bodyFilter.doFilter(mcpHugeQuery, mcpHugeQueryResp, mcpHugeQueryChain);
+        assertThat(mcpHugeQueryChain.getRequest()).isNull();
+        assertThat(mcpHugeQueryResp.getStatus()).isEqualTo(400);
+        assertThat(mcpHugeQueryResp.getContentAsString()).isEqualTo("{\"code\":\"INVALID_REQUEST\"}");
+        assertRefusalNoCacheHeaders(mcpHugeQueryResp);
 
         // 5. MalformedFormBodyException thrown inside downstream filterChain is translated to 400 (never 500)
         MockHttpServletRequest downstreamReq = new MockHttpServletRequest("POST", "/oauth/token");
@@ -1090,9 +1128,10 @@ class McpSecurityConfigurationTest {
         bodyFilter.doFilter(downstreamReq, downstreamResp, (_, _) -> McpSecurityConfiguration.parseStrictQueryParameters("a=%GG"));
         assertThat(downstreamResp.getStatus()).isEqualTo(400);
         assertThat(downstreamResp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
+        assertRefusalNoCacheHeaders(downstreamResp);
 
         // 6. Bracketed non-IPv6, zone-ID IPv6, forbidden ?/#/; chars, and padded Host headers -> 403
-        Filter hostFilter = enabledOAuthFilters(ADMIN_ORIGIN).getFirst();
+        Filter hostFilter = enabledOAuthFilters().getFirst();
         for (String badHost : List.of(
             "[localhost]",
             "[127.0.0.1]",
@@ -1106,43 +1145,40 @@ class McpSecurityConfigurationTest {
             hostReq.setServletPath("/oauth/token");
             hostReq.addHeader(HttpHeaders.HOST, badHost);
             MockHttpServletResponse hostResp = new MockHttpServletResponse();
-            hostFilter.doFilter(hostReq, hostResp, new MockFilterChain());
+            MockFilterChain hostChain = new MockFilterChain();
+            hostFilter.doFilter(hostReq, hostResp, hostChain);
+            assertThat(hostChain.getRequest()).as("host=%s", badHost).isNull();
             assertThat(hostResp.getStatus()).as("host=%s", badHost).isEqualTo(403);
+            assertThat(hostResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
+            assertThat(hostResp.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+            assertThat(hostResp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
         }
     }
 
-    private static MockHttpServletRequest mcpPostRequest(String host, String authorization) {
+    private static void assertRefusalNoCacheHeaders(MockHttpServletResponse response) {
+        assertThat(response.getHeader(HttpHeaders.CACHE_CONTROL)).isEqualTo("no-store");
+        assertThat(response.getHeader(HttpHeaders.PRAGMA)).isEqualTo("no-cache");
+        assertThat(response.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
+    }
+
+    private static MockHttpServletRequest mcpPostRequest() {
         MockHttpServletRequest req = new MockHttpServletRequest("POST", "/mcp");
         req.setServletPath("/mcp");
         req.setRemoteAddr("127.0.0.1");
-        req.addHeader(HttpHeaders.HOST, host);
-        req.addHeader(HttpHeaders.AUTHORIZATION, authorization);
+        req.addHeader(HttpHeaders.HOST, "127.0.0.1:39124");
+        req.addHeader(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN);
         return req;
     }
 
-    private static List<Filter> enabledOAuthFilters(String adminOrigin) {
+    private static List<Filter> enabledOAuthFilters() {
         WebSecuritySettings settings = new WebSecuritySettings(
             AdminAuthMode.TOKEN,
             SecretValue.of(MCP_TOKEN),
             SecretValue.of(ADMIN_TOKEN),
-            adminOrigin,
+            ADMIN_ORIGIN,
             "", "", null, "", null, "", "", false
         );
-        OAuthServerSettings enabledOAuth =
-            new OAuthServerSettings(
-                true,
-                false,
-                "https://mcp.opermand.test",
-                "https://admin.opermand.test",
-                "https://mcp.opermand.test",
-                null
-            );
-        ObjectProvider<OAuthServerSettings> oauthProvider = new ObjectProvider<>() {
-            @Override
-            public @NonNull OAuthServerSettings getIfAvailable(@NonNull Supplier<OAuthServerSettings> defaultSupplier) {
-                return enabledOAuth;
-            }
-        };
+        ObjectProvider<OAuthServerSettings> oauthProvider = enabledOAuthProvider();
         ObjectProvider<OAuthServerSettings.RuntimePolicyHolder> policyProvider = new ObjectProvider<>() {
             @Override
             public OAuthServerSettings.@Nullable RuntimePolicyHolder getIfAvailable() {
@@ -1152,6 +1188,23 @@ class McpSecurityConfigurationTest {
         return new McpSecurityConfiguration()
             .oauthEndpointsSecurityFilterChain(settings, oauthProvider, policyProvider)
             .getFilters();
+    }
+
+    private static ObjectProvider<OAuthServerSettings> enabledOAuthProvider() {
+        OAuthServerSettings enabledOAuth = new OAuthServerSettings(
+            true,
+            false,
+            "https://mcp.opermand.test",
+            "https://admin.opermand.test",
+            "https://mcp.opermand.test",
+            null
+        );
+        return new ObjectProvider<>() {
+            @Override
+            public @NonNull OAuthServerSettings getIfAvailable(@NonNull Supplier<OAuthServerSettings> defaultSupplier) {
+                return enabledOAuth;
+            }
+        };
     }
 
     private static HttpServletRequest streamingPostRequest(

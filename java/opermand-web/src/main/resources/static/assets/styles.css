@@ -892,7 +892,8 @@ tbody tr:hover {
 }
 
 .card-feedback {
-  scroll-margin-block: 16px;
+  scroll-margin-block-start: 100px;
+  scroll-margin-block-end: 24px;
 }
 
 .card-feedback:not(:empty) {
@@ -1642,18 +1643,26 @@ html:has(.env-sticky-bar) {
 }
 
 .toast-region {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
+  position: sticky;
+  top: 8px;
   z-index: 300;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-width: min(380px, calc(100vw - 24px));
+  width: 100%;
+  max-width: 100%;
   pointer-events: none;
 }
 
+.toast-region:empty {
+  display: none;
+}
+
 .toast {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
   pointer-events: auto;
   padding: 10px 14px;
   border-radius: 9px;
@@ -1665,6 +1674,28 @@ html:has(.env-sticky-bar) {
   font-weight: 600;
   word-break: keep-all;
   overflow-wrap: anywhere;
+}
+
+.toast-dismiss {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  min-height: 28px;
+  padding: 0 6px;
+  border-radius: 6px;
+  border: 1px solid currentColor;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.toast-dismiss:hover {
+  opacity: 0.8;
 }
 
 .toast.success {
@@ -1797,6 +1828,7 @@ html:has(.env-sticky-bar) {
 
   .responsive-table tbody td {
     display: flex;
+    flex-wrap: wrap;
     justify-content: space-between;
     align-items: flex-start;
     gap: 10px;
@@ -1813,6 +1845,15 @@ html:has(.env-sticky-bar) {
     font-size: 12px;
     font-weight: 700;
     color: var(--muted);
+  }
+
+  .responsive-table tbody td .pill {
+    white-space: normal;
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+    border-radius: 12px;
+    text-align: left;
   }
 
   .responsive-table tbody td code {
@@ -1887,12 +1928,26 @@ html:has(.env-sticky-bar) {
     flex: 1 1 calc(50% - 4px);
   }
 
+  .inline-check,
+  a.link.small-link,
+  .link-btn.small-link,
+  #source-offer-link {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
+
+  .toast-dismiss {
+    min-width: 44px;
+    min-height: 44px;
+  }
+
   .toast-region {
-    position: static;
-    inset: auto;
+    position: sticky;
+    top: 8px;
     width: 100%;
     max-width: none;
-    pointer-events: auto;
+    pointer-events: none;
   }
 
   .toast-region:empty {

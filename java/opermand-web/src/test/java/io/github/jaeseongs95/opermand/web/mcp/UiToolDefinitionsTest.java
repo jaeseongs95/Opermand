@@ -823,12 +823,12 @@ class UiToolDefinitionsTest {
                     return new PolicySnapshot(expectedRevision + 1, next);
                 }
             };
-            AuditGate auditGate = new AuditGate(event -> { });
+            AuditGate auditGate = new AuditGate(_ -> { });
             OutcomeAudit outcomeAudit = new OutcomeAudit(auditGate, journal, CLOCK);
             SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
             OperationWrites writes = new OperationWrites(
                 journal,
-                new OperationEvents(ev -> { }),
+                new OperationEvents(_ -> { }),
                 new TerminalNotifier(null) {
                     @Override
                     public void ended(Operation op) {
@@ -874,7 +874,7 @@ class UiToolDefinitionsTest {
             OperationViewPresenter presenter = new OperationViewPresenter(
                 configuredTargets,
                 targetSource,
-                (tid, op) -> new PathPolicyDecision.NotApplicable(),
+                (_, _) -> new PathPolicyDecision.NotApplicable(),
                 artifactRegistry,
                 outputManifests,
                 outputPayloads,

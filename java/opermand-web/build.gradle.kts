@@ -1,6 +1,8 @@
 // Web adapter: the MCP server (Spring AI, Streamable HTTP), the admin MVC API, the MCP Apps card resources. Spring Security, the device tokens and the
 // static admin UI arrive with the web module's own step (plan step 4); a security starter on the classpath now would lock /mcp behind a generated password
 // before any authentication design exists.
+import java.util.concurrent.TimeUnit
+
 val springAiVersion = property("springAiVersion")
 
 dependencies {
@@ -87,8 +89,15 @@ val jsTest = tasks.register<Exec>("jsTest") {
     val testFiles = fileTree("src/test/js") { include("*.mjs") }.files.sortedBy { it.name }
     doFirst {
         val nodeCheck = ProcessBuilder("node", "-v").redirectErrorStream(true).start()
-        val versionOut = nodeCheck.inputStream.bufferedReader().readText().trim()
-        nodeCheck.waitFor()
+        val versionOut = nodeCheck.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
+        if (!nodeCheck.waitFor(10, TimeUnit.SECONDS)) {
+            nodeCheck.destroyForcibly()
+            throw GradleException("Timed out checking Node.js version via 'node -v'")
+        }
+        val exitCode = nodeCheck.exitValue()
+        if (exitCode != 0) {
+            throw GradleException("Failed to check Node.js version via 'node -v' (exit=$exitCode): $versionOut")
+        }
         val major = Regex("^v(\\d+)").find(versionOut)?.groupValues?.get(1)?.toIntOrNull() ?: 0
         if (major >= 20) {
             jsLcovFile.parentFile.mkdirs()

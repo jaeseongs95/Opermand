@@ -14,7 +14,6 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import jakarta.servlet.http.HttpServletRequest;
 import org.jspecify.annotations.NonNull;
-import org.jspecify.annotations.Nullable;
 import org.springframework.http.CacheControl;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
@@ -111,7 +110,7 @@ public final class OAuthTokenController {
     )
     public ResponseEntity<Object> token(
         HttpServletRequest request,
-        @RequestParam(required = false) @Nullable MultiValueMap<@NonNull String, @NonNull String> form
+        @RequestParam(required = false) MultiValueMap<@NonNull String, @NonNull String> form
     ) {
         AuthenticatedClient auth = authenticateThrottledClient(request, form);
         if (auth.error() != null) {
@@ -156,7 +155,7 @@ public final class OAuthTokenController {
     )
     public ResponseEntity<Object> revoke(
         HttpServletRequest request,
-        @RequestParam(required = false) @Nullable MultiValueMap<@NonNull String, @NonNull String> form
+        @RequestParam(required = false) MultiValueMap<@NonNull String, @NonNull String> form
     ) {
         AuthenticatedClient auth = authenticateThrottledClient(request, form);
         if (auth.error() != null) {
@@ -419,6 +418,9 @@ public final class OAuthTokenController {
         }
         try {
             byte[] decoded = Base64.getDecoder().decode(encoded);
+            if (!Base64.getEncoder().encodeToString(decoded).equals(encoded)) {
+                return Optional.empty();
+            }
             String pair = decodeStrictUtf8(decoded).orElse(null);
             if (pair == null) {
                 return Optional.empty();

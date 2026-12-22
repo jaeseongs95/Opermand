@@ -43,7 +43,7 @@ class OptionalAdminControllersTest {
     @DisplayName("DesktopAdminController derives ownerId server-side, rejects caller ownerId, and forwards actions")
     void desktopControllerValidatesAndForwards() throws Exception {
         AdminRequestHelper helper = minimalHelper();
-        DesktopAdminPort stubPort = (action, payload, derivedOwnerId) ->
+        DesktopAdminPort stubPort = (action, _, derivedOwnerId) ->
             new DesktopAdminPort.DesktopActionView(action, "sess-1", 1L, "open", "default", "rev", 1000L, derivedOwnerId);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new DesktopAdminController(stubPort, digester, helper))
             .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
@@ -269,7 +269,7 @@ class OptionalAdminControllersTest {
                     return false;
                 }
             },
-            event -> { },
+            _ -> { },
             digester,
             java.time.Clock.systemUTC(),
             new java.security.SecureRandom()

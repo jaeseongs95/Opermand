@@ -168,8 +168,12 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         OAuth2UserService<OidcUserRequest, OidcUser> delegate = customOidcUserService.getIfAvailable(OidcUserService::new);
         OAuth2UserService<OidcUserRequest, OidcUser> ownerEnforcingUserService = request -> {
             OidcUser loaded = delegate.loadUser(request);
-            String issuer = loaded.getIdToken() != null && loaded.getIdToken().getIssuer() != null
-                ? loaded.getIdToken().getIssuer().toString()
+            if (loaded == null) {
+                throw new OwnerSubjectRejectedException("", "");
+            }
+            var idToken = loaded.getIdToken();
+            String issuer = idToken.getIssuer() != null
+                ? idToken.getIssuer().toString()
                 : "";
             String subject = loaded.getSubject();
             if (!ownerSubjectPolicy.isAllowedOwner(issuer, subject)) {
@@ -177,7 +181,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
             }
             return new DefaultOidcUser(
                 List.of(new SimpleGrantedAuthority(BearerTokenAuthenticationProvider.ROLE_OWNER)),
-                loaded.getIdToken(),
+                idToken,
                 loaded.getUserInfo(),
                 "sub"
             );
@@ -211,10 +215,9 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
             if (oidcUser.getSubject() != null && !oidcUser.getSubject().isBlank()) {
                 subject = oidcUser.getSubject().trim();
             }
-            if (oidcUser.getIdToken() != null) {
-                claimedAuthTime = oidcUser.getIdToken().getAuthenticatedAt();
-                issuedAt = oidcUser.getIdToken().getIssuedAt();
-            }
+            var idToken = oidcUser.getIdToken();
+            claimedAuthTime = idToken.getAuthenticatedAt();
+            issuedAt = idToken.getIssuedAt();
         }
 
         Instant now = sessionAdapter.now();

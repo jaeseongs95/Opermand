@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.web.admin;
 
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import jakarta.servlet.http.HttpServletRequest;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnBean;
@@ -44,6 +45,7 @@ import io.github.jaeseongs95.opermand.web.security.WebLayerErrorCode;
 public class TargetManagementAdminController {
 
     private static final int MAX_BODY_BYTES = 65_536;
+    private static final Pattern POSITIVE_DECIMAL = Pattern.compile("^[1-9][0-9]{0,18}$");
 
     private static final Set<String> ATTACH_OPTIONAL_KEYS = Set.of(
         "displayName", "enabled", "profileMode",
@@ -157,6 +159,9 @@ public class TargetManagementAdminController {
         helper.requireStepUp(request, authentication);
 
         TargetId targetId = parsePathTargetId(id);
+        if (expectedVersionRaw == null || !POSITIVE_DECIMAL.matcher(expectedVersionRaw).matches()) {
+            throw invalidConfig("expectedVersion must be a positive integer");
+        }
         long expectedVersion;
         try {
             expectedVersion = Long.parseLong(expectedVersionRaw);

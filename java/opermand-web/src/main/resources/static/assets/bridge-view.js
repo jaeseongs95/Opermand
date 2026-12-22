@@ -199,6 +199,10 @@ export async function renderBridgeView(
     poller.start(opts);
   }
 
+  /**
+   * @param {{ key?: string, value?: string, secret?: boolean, configured?: boolean, editable?: boolean }} entry
+   * @param {any} meta
+   */
   function buildControl(entry, meta) {
     const original = entry.secret ? '' : (entry.value ?? '');
     if (meta.kind === ENV_FIELD_KIND.BOOL) {
@@ -245,6 +249,7 @@ export async function renderBridgeView(
 
       const inputs = new Map();
       const groupedEntries = new Map(ENV_GROUP_ORDER.map(g => [g.id, []]));
+      /** @type {Array<{ key: string, value?: string, secret?: boolean, configured?: boolean, editable?: boolean }>} */
       const readonlyEntries = [];
 
       for (const entry of state.entries ?? []) {

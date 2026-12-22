@@ -71,7 +71,7 @@ class TargetManagementAdminControllerTest {
                 @Override public List<DeviceTokenSummary> listAll() { return List.of(); }
                 @Override public boolean appendRevocationIfAbsent(DeviceTokenId id, Instant revokedAt, String revokedBy) { return false; }
             },
-            ev -> {},
+            _ -> {},
             new Sha256Digester(),
             Clock.systemUTC(),
             new java.security.SecureRandom()
@@ -309,6 +309,21 @@ class TargetManagementAdminControllerTest {
         mvc.perform(delete("/api/targets/manage/n1").param("expectedVersion", "not-a-long").principal(sessionAuth).session(freshSession))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_TARGET_CONFIG"));
+
+        for (String badVersion : List.of("+1", "-1", "0", "01", "9999999999999999999")) {
+            mvc.perform(delete("/api/targets/manage/n1").param("expectedVersion", badVersion).principal(sessionAuth).session(freshSession))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_TARGET_CONFIG"));
+        }
+
+        for (String dupJson : List.of(
+            "{\"expectedVersion\":1,\"expectedVersion\":2,\"targetId\":\"n1\",\"os\":\"linux\"}",
+            "{\"expectedVersion\":1,\"\\u0065xpectedVersion\":2,\"targetId\":\"n1\",\"os\":\"linux\"}"
+        )) {
+            mvc.perform(post("/api/targets/manage").principal(sessionAuth).session(freshSession).contentType(MediaType.APPLICATION_JSON).content(dupJson))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.code").value("INVALID_JSON"));
+        }
     }
 
     @Test

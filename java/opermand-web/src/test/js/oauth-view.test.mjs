@@ -195,9 +195,8 @@ test('renderOAuthView mutually locks approve/deny buttons during consent submiss
         expiresAt: '2026-12-09T01:00:00Z',
       });
     }
-    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
-    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
-    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    const common = commonOAuthGetResponse(url, method);
+    if (common) return common;
     if (url === '/api/oauth/consent/current' && method === 'POST') {
       consentCalls += 1;
       return await new Promise(resolve => { resolveConsentPost = resolve; });
@@ -260,9 +259,8 @@ test('renderOAuthView sends consentId, labels DCR name as unverified, names host
         expiresAt: '2026-12-09T01:00:00Z',
       });
     }
-    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
-    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
-    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    const common = commonOAuthGetResponse(url, method);
+    if (common) return common;
     if (url === '/api/oauth/consent/current' && method === 'POST') {
       postedBodies.push(JSON.parse(opts.body));
       return jsonResponse({ code: 'OAUTH_CONSENT_CHANGED', detail: 'changed' }, 409);
@@ -339,9 +337,8 @@ test('renderOAuthView step-up reauth automatically retries consent POST without 
         expiresAt: '2026-12-09T01:00:00Z',
       });
     }
-    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
-    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
-    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    const common = commonOAuthGetResponse(url, method);
+    if (common) return common;
     if (url === '/api/session' && method === 'GET') return jsonResponse({ authenticated: true, mode: 'token' });
     if (url === '/api/session/reauth' && method === 'POST') {
       reauthCount += 1;
@@ -815,6 +812,17 @@ test('renderOAuthView control card switches mode, locks URLs while on, needs a r
   assert.match(forcedCard.allText(), /forced off/);
 });
 
+function commonOAuthGetResponse(url, method, { control = null, policy = null, consent = null } = {}) {
+  if (method !== 'GET') return null;
+  if (url === '/api/oauth/control' && control) return jsonResponse(control);
+  if (url === '/api/oauth/policy' && policy) return jsonResponse(policy);
+  if (url === '/api/oauth/consent/current' && consent) return jsonResponse(consent);
+  if (url === '/api/oauth/clients') return jsonResponse({ clients: [] });
+  if (url === '/api/oauth/connections') return jsonResponse({ connections: [] });
+  if (url === '/api/oauth/keys') return jsonResponse({ keys: [] });
+  return null;
+}
+
 /**
  * @param {{ adminOAuthEnabled?: boolean, onControl?: (() => void) | null }} [options]
  */
@@ -996,9 +1004,8 @@ test('renderOAuthView covers capacity cleanup actions, control notices, unmapped
     if (url === '/api/oauth/control' && method === 'GET') return jsonResponse(controlState);
     if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
     if (url === '/api/oauth/consent/current' && method === 'GET') return jsonResponse({ pending: false });
-    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
-    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
-    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    const common = commonOAuthGetResponse(url, method);
+    if (common) return common;
     if (url === '/api/oauth/control/pending-consents/clear' && method === 'POST') {
       if (failPendingClear) return jsonResponse({ code: 'INTERNAL_ERROR', message: 'unexpected backend error' }, 500);
       controlState = { ...controlState, capacity: { ...controlState.capacity, pendingConsents: 0 } };
@@ -1129,9 +1136,8 @@ test('renderOAuthView mode switch step-up Verify & Retry succeeds even when curr
     if (url === '/api/oauth/control' && method === 'GET') return jsonResponse(control);
     if (url === '/api/oauth/policy' && method === 'GET') return jsonResponse(basePolicy(true));
     if (url === '/api/oauth/consent/current' && method === 'GET') return jsonResponse({ pending: false });
-    if (url === '/api/oauth/clients' && method === 'GET') return jsonResponse({ clients: [] });
-    if (url === '/api/oauth/connections' && method === 'GET') return jsonResponse({ connections: [] });
-    if (url === '/api/oauth/keys' && method === 'GET') return jsonResponse({ keys: [] });
+    const common = commonOAuthGetResponse(url, method);
+    if (common) return common;
     if (url === '/api/session' && method === 'GET') return jsonResponse({ authenticated: true, mode: 'token' });
     if (url === '/api/session/reauth' && method === 'POST') {
       reauthCalls += 1;

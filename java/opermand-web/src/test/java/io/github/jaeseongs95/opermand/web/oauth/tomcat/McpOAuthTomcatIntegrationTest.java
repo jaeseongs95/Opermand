@@ -192,7 +192,7 @@ class McpOAuthTomcatIntegrationTest {
             InMemoryOAuthRepository repo,
             PlatformTransactionManager tx
         ) {
-            return new OAuthConsentService(runtime, repo, event -> {}, tx);
+            return new OAuthConsentService(runtime, repo, _ -> {}, tx);
         }
 
         @Bean
@@ -202,7 +202,7 @@ class McpOAuthTomcatIntegrationTest {
             JsonMapper jsonMapper,
             PlatformTransactionManager tx
         ) {
-            return new OAuthTokenService(runtime, repo, new OAuthAccessTokenCodec(jsonMapper), event -> {}, tx);
+            return new OAuthTokenService(runtime, repo, new OAuthAccessTokenCodec(jsonMapper), _ -> {}, tx);
         }
 
         @Bean
@@ -211,7 +211,7 @@ class McpOAuthTomcatIntegrationTest {
             InMemoryOAuthRepository repo,
             PlatformTransactionManager tx
         ) {
-            return new OAuthAdminService(runtime, repo, null, event -> {}, tx);
+            return new OAuthAdminService(runtime, repo, null, _ -> {}, tx);
         }
 
         @Bean
@@ -593,7 +593,7 @@ class McpOAuthTomcatIntegrationTest {
         ConsentDecisionResult decision = consentService.decideConsent(rawHandoff, consentId, true, "oauth:tomcat-e2e", "owner");
         assertThat(decision).isInstanceOf(ConsentDecisionResult.Redirect.class);
         String redirectUrl = ((ConsentDecisionResult.Redirect) decision).redirectUrl();
-        return extractQueryParam(redirectUrl, "code");
+        return extractCodeParam(redirectUrl);
     }
 
     private static String pkceS256(String verifier) throws Exception {
@@ -601,15 +601,15 @@ class McpOAuthTomcatIntegrationTest {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
     }
 
-    private static String extractQueryParam(String url, String name) {
+    private static String extractCodeParam(String url) {
         String query = URI.create(url).getRawQuery();
         for (String pair : query.split("&")) {
             String[] parts = pair.split("=", 2);
-            if (parts.length == 2 && name.equals(parts[0])) {
+            if (parts.length == 2 && "code".equals(parts[0])) {
                 return parts[1];
             }
         }
-        throw new IllegalStateException("Missing query param " + name + " in " + url);
+        throw new IllegalStateException("Missing query param code in " + url);
     }
 
     private static String formEncode(Map<String, String> fields) {

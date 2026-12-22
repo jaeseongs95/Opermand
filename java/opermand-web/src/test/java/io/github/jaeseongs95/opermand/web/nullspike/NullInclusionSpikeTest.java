@@ -53,7 +53,7 @@ class NullInclusionSpikeTest {
             Plain plain = new Plain("x", null);
             return List.of(SyncToolSpecification.builder()
                 .tool(McpSchema.Tool.builder("plain", mcpJson, "{\"type\":\"object\",\"properties\":{},\"additionalProperties\":false}").description("A record with a null.").build())
-                .callHandler((exchange, request) -> McpSchema.CallToolResult.builder().structuredContent(plain).addTextContent(jsonMapper.writeValueAsString(plain)).build())
+                .callHandler((_, _) -> McpSchema.CallToolResult.builder().structuredContent(plain).addTextContent(jsonMapper.writeValueAsString(plain)).build())
                 .build());
         }
     }
@@ -93,7 +93,7 @@ class NullInclusionSpikeTest {
                 }
             })
             .body(json.writeValueAsString(message))
-            .exchange((request, response) -> new Reply(response.getHeaders().getFirst("Mcp-Session-Id"),
+            .exchange((_, response) -> new Reply(response.getHeaders().getFirst("Mcp-Session-Id"),
                 new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8), response.getHeaders().getContentType()), true);
     }
 

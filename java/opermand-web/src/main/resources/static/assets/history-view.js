@@ -38,8 +38,17 @@ function previewSummary(op) {
   return '—';
 }
 
-export async function renderHistoryView(root, { navigate, registerCleanup, isStale = () => false, signal = undefined } = {}) {
-  const statusSlot = el('div', { 'aria-live': 'polite' });
+/**
+ * @param {any} root
+ * @param {{
+ *   navigate?: ((path: string) => void) | null,
+ *   registerCleanup?: (fn: () => void) => void,
+ *   isStale?: () => boolean,
+ *   signal?: AbortSignal,
+ * }} [options]
+ */
+export async function renderHistoryView(root, { navigate = null, registerCleanup, isStale = () => false, signal = undefined } = {}) {
+  const statusSlot = el('div');
   const metricsSlot = el('div', { className: 'metrics-row' });
   const resultsSlot = el('div', {}, createLoadingState());
   const detailSlot = el('div');
@@ -357,9 +366,9 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
 
   /**
    * @param {string} [cursor]
-   * @param {{ onSuccess?: (() => void) | null }} [options]
+   * @param {{ onSuccess?: (() => void) | null, preserveResults?: boolean }} [options]
    */
-  async function loadHistory(cursor = '', { onSuccess = null } = {}) {
+  async function loadHistory(cursor = '', { onSuccess = null, preserveResults = false } = {}) {
     const seq = ++historySeq;
     historyAbort?.controller.abort();
     const linked = createLinkedAbortController(signal);
@@ -383,7 +392,9 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
     if (cursor) params.set('cursor', cursor);
     const qs = params.toString();
 
-    resultsSlot.replaceChildren(createLoadingState());
+    if (!preserveResults) {
+      resultsSlot.replaceChildren(createLoadingState());
+    }
 
     try {
       const page = await apiRequest(`/api/history${qs ? `?${qs}` : ''}`, { signal: linked.signal });
@@ -397,6 +408,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
           const nextStack = cursorStack.slice(0, -1);
           const prevCursor = cursorStack.at(-1) ?? '';
           void runLocked(prevBtn, () => loadHistory(prevCursor, {
+            preserveResults: true,
             onSuccess: () => {
               cursorStack = nextStack;
               currentCursor = prevCursor;
@@ -412,6 +424,7 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
           const nextCursor = page.nextCursor;
           const nextStack = [...cursorStack, currentCursor];
           void runLocked(nextBtn, () => loadHistory(nextCursor, {
+            preserveResults: true,
             onSuccess: () => {
               cursorStack = nextStack;
               currentCursor = nextCursor;
@@ -468,7 +481,11 @@ export async function renderHistoryView(root, { navigate, registerCleanup, isSta
       resultsSlot.replaceChildren(...(paginationBar ? [wrap, paginationBar] : [wrap]));
     } catch (err) {
       if (!isAbortError(err) && !isStale() && seq === historySeq) {
-        resultsSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
+        if (preserveResults) {
+          statusSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
+        } else {
+          resultsSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
+        }
       }
     } finally {
       linked.dispose();

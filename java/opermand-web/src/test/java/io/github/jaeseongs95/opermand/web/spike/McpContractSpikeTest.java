@@ -216,7 +216,7 @@ class McpContractSpikeTest {
                 }
             })
             .body(json.writeValueAsString(message))
-            .exchange((request, response) -> new Reply(response.getStatusCode().value(), response.getHeaders(),
+            .exchange((_, response) -> new Reply(response.getStatusCode().value(), response.getHeaders(),
                 new String(response.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
     }
 

@@ -210,7 +210,7 @@ class OperationViewPresenterTest {
             case "winoff" -> new TargetLookup.Found(resolve(winRdpOff));
             default -> new TargetLookup.NotRegistered(id);
         };
-        FilePathPolicy pathPolicy = (targetId, op) -> switch (targetId.value()) {
+        FilePathPolicy pathPolicy = (targetId, _) -> switch (targetId.value()) {
             case "default" -> new PathPolicyDecision.Enforce(new PosixRemotePath("/srv/work"));
             case "xvnc" -> new PathPolicyDecision.Bypass();
             case "none" -> new PathPolicyDecision.NotApplicable();
@@ -264,7 +264,7 @@ class OperationViewPresenterTest {
         // 1. UPLOAD with Completed(OwnerConfirmed) reconciliation + denied decision diagnostic
         FileBinding binding = FileBinding.of("default", REV.hex());
         UploadInput uploadInput = new UploadInput(ART_ID, new PosixRemotePath("/tmp/up.bin"), new FileName("up.bin"), 10L, SHA, OverwriteMode.REPLACE, Elevation.NONE, binding, UploadProtocol.MCP_JSON_V1);
-        Operation uploadOp = restoreOp(OP_ID, VALID_KEY, OperationKind.UPLOAD, uploadInput, OperationState.COMPLETED,
+        Operation uploadOp = restoreOp(OP_ID, OperationKind.UPLOAD, uploadInput, OperationState.COMPLETED,
             ApprovalMode.AUTOMATIC, new DecisionRecord.Decided(DecisionKind.DENY, DecisionReason.POLICY_DENIED, ReviewReason.NONE, 1L),
             new Deadline.None(),
             new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
@@ -287,7 +287,7 @@ class OperationViewPresenterTest {
             new ConsumeState.NotConsumed(), 1L, NOW, NOW.plusSeconds(300)
         );
         artifacts.byOperation.put(OP_ID, dlArt);
-        Operation dlOp = restoreOp(OP_ID, VALID_KEY, OperationKind.DOWNLOAD, dlInput, OperationState.COMPLETED,
+        Operation dlOp = restoreOp(OP_ID, OperationKind.DOWNLOAD, dlInput, OperationState.COMPLETED,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
             new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.NOT_DISPATCHED, Reconciliation.NOT_REQUIRED, NOW),
             AuditState.NONE, new ReconciledAs(new ReconciliationEvidence.NeverRan(), NOW));
@@ -327,7 +327,7 @@ class OperationViewPresenterTest {
             boolean unknown = outcome.reconciliation() == Reconciliation.REQUIRED;
             OutcomeCertainty cert = unknown ? OutcomeCertainty.UNKNOWN : OutcomeCertainty.EXITED;
             OperationState opState = unknown ? OperationState.UNKNOWN : OperationState.FAILED;
-            Operation cmdOp = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, cmdInput, opState,
+            Operation cmdOp = restoreOp(OP_ID, OperationKind.COMMAND, cmdInput, opState,
                 ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
                 new Settlement.Settled(new RecordedResult.Executed(outcome), cert, outcome.reconciliation(), NOW),
                 AuditState.NONE, null);
@@ -337,7 +337,7 @@ class OperationViewPresenterTest {
         }
 
         // Refused settlement diagnostic
-        Operation refusedOp = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, cmdInput, OperationState.FAILED,
+        Operation refusedOp = restoreOp(OP_ID, OperationKind.COMMAND, cmdInput, OperationState.FAILED,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
             new Settlement.Settled(
                 new RecordedResult.Refused(DispatchFailure.refused(DispatchReason.POLICY_DENIED, DispatchStage.POLICY_GUARD)),
@@ -375,7 +375,7 @@ class OperationViewPresenterTest {
         OperationViewPresenter presenter = presenter(List.of(), TargetLookup.NotRegistered::new, null,
             new StubArtifactRegistry(), outputs, payloads, new StubJournal(), null, null);
 
-        Operation cmdOp = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
+        Operation cmdOp = restoreOp(OP_ID, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
             OperationState.COMPLETED, ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
             new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
 
@@ -516,7 +516,7 @@ class OperationViewPresenterTest {
             };
             ApprovalMode mode = (opState == OperationState.PENDING || opState == OperationState.DENIED || opState == OperationState.EXPIRED)
                 ? ApprovalMode.NOT_DECIDED : ApprovalMode.OWNER;
-            Operation op = restoreOp(id, VALID_KEY, OperationKind.COMMAND, new CommandInput(new CommandText("echo"), EMPTY_TEXT, EMPTY_TEXT),
+            Operation op = restoreOp(id, OperationKind.COMMAND, new CommandInput(new CommandText("echo"), EMPTY_TEXT, EMPTY_TEXT),
                 opState, mode, new DecisionRecord.NoDecision(), new Deadline.None(), st, AuditState.NONE, null);
             journal.ops.put(id, op);
             actions.add(new StagedAction(ART_ID, "key_admitted_" + idx + "_abcd", new RequestKey("req_admitted_" + idx + "_abcd"), SHA, id,
@@ -595,7 +595,7 @@ class OperationViewPresenterTest {
             artifacts, outputs, payloads, new StubJournal(), null, null);
 
         CommandInput dummyCmd = new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT);
-        Operation unsettledCmd = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, dummyCmd, OperationState.RUNNING,
+        Operation unsettledCmd = restoreOp(OP_ID, OperationKind.COMMAND, dummyCmd, OperationState.RUNNING,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
             new Settlement.Unsettled(), AuditState.FAILED, null);
         AdminOperationView cmdUnsettledView = p.presentAdminOperationView(unsettledCmd, false, null);
@@ -604,7 +604,7 @@ class OperationViewPresenterTest {
         assertThat(cmdOpData.operationKey()).isEqualTo(VALID_KEY);
         assertThat(cmdOpData.auditFailure()).isTrue();
 
-        Operation verifiedCmd = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, dummyCmd, OperationState.COMPLETED,
+        Operation verifiedCmd = restoreOp(OP_ID, OperationKind.COMMAND, dummyCmd, OperationState.COMPLETED,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
             new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             AuditState.NONE,
@@ -615,7 +615,7 @@ class OperationViewPresenterTest {
             ApprovalMode mode = (st == OperationState.DENIED || st == OperationState.EXPIRED) ? ApprovalMode.NOT_DECIDED : ApprovalMode.OWNER;
             OutcomeCertainty cert = st == OperationState.UNKNOWN ? OutcomeCertainty.UNKNOWN : OutcomeCertainty.EXITED;
             Reconciliation rec = st == OperationState.UNKNOWN ? Reconciliation.REQUIRED : Reconciliation.NOT_REQUIRED;
-            Operation op = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
+            Operation op = restoreOp(OP_ID, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
                 st, mode, new DecisionRecord.NoDecision(), new Deadline.None(),
                 new Settlement.Settled(new RecordedResult.NoResult(), cert, rec, NOW),
                 AuditState.NONE, null);
@@ -626,14 +626,14 @@ class OperationViewPresenterTest {
         OutputBinding outBinding = new OutputBinding(OP_ID, new OutputTarget.Bound(new TargetId("default"), REV));
         outputs.byOperation.put(OP_ID, new OutputManifest(OUT_ID, outBinding, OutputState.READY, NOW.plusSeconds(60),
             0L, 0L, new OutputFormats(Map.of()), new StreamInfo.NoStream(), 1L));
-        Operation cmdOp = restoreOp(OP_ID, VALID_KEY, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
+        Operation cmdOp = restoreOp(OP_ID, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
             OperationState.COMPLETED, ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
             new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
         assertThat(p.presentOperation(cmdOp, false, null).output().sha256()).isNull();
 
         FileBinding binding = FileBinding.of("default", REV.hex());
         DownloadInput dlInput = new DownloadInput(new PosixRemotePath("/tmp/dl.bin"), Elevation.NONE, binding, EMPTY_TEXT, EMPTY_TEXT);
-        Operation dlOp = restoreOp(OP_ID, VALID_KEY, OperationKind.DOWNLOAD, dlInput, OperationState.COMPLETED,
+        Operation dlOp = restoreOp(OP_ID, OperationKind.DOWNLOAD, dlInput, OperationState.COMPLETED,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
             new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
         ArtifactSpec unsealedSpec = new ArtifactSpec(ArtifactDirection.DOWNLOAD, new FileName("dl.bin"), 10L, new ArtifactOrigin.Transfer(),
@@ -787,7 +787,6 @@ class OperationViewPresenterTest {
 
     private static Operation restoreOp(
         OperationId id,
-        String requestKey,
         OperationKind kind,
         OperationInput input,
         OperationState state,
@@ -802,7 +801,7 @@ class OperationViewPresenterTest {
             ? new CancellationRequest.RequestedAt(NOW)
             : new CancellationRequest.NotRequested();
         return Operation.restore(new OperationSnapshot(
-            id, new RequestKey(requestKey), OWNER, new TargetId("default"), REV, kind, input, SHA,
+            id, new RequestKey(VALID_KEY), OWNER, new TargetId("default"), REV, kind, input, SHA,
             NOW, expiry, new ConflictKey.None(), state, 1L, NOW, approvalMode, decision, settlement,
             RecoveryReason.NONE, cancel, WRITE_PROFILE, audit, reconciledAs
         ));
@@ -826,7 +825,7 @@ class OperationViewPresenterTest {
         DesktopLeaseBackend backend
     ) {
         ConfiguredTargets ct = () -> targets;
-        FilePathPolicy effectivePolicy = pathPolicy != null ? pathPolicy : (tid, op) -> new PathPolicyDecision.NotApplicable();
+        FilePathPolicy effectivePolicy = pathPolicy != null ? pathPolicy : (_, _) -> new PathPolicyDecision.NotApplicable();
         return new OperationViewPresenter(ct, source, effectivePolicy, artifacts, outputs, payloads, journal, clock,
             fixedProvider(sec), fixedProvider(backend));
     }

@@ -316,7 +316,7 @@ class OidcAdminAuthMethodTest {
                 new OidcUserInfo(Map.of("sub", OWNER_SUB)),
                 "sub"
             );
-            OAuth2UserService<OidcUserRequest, OidcUser> customUserService = req -> noIssuerUser;
+            OAuth2UserService<OidcUserRequest, OidcUser> customUserService = _ -> noIssuerUser;
             RecordingStreakLog streakLog = new RecordingStreakLog();
 
             try (AnnotationConfigWebApplicationContext ctx = new AnnotationConfigWebApplicationContext()) {
@@ -386,7 +386,7 @@ class OidcAdminAuthMethodTest {
 
                 // Exhaust the OIDC throttle bucket for attacker IP arriving through loopback reverse proxy.
                 for (int i = 0; i < LoginThrottle.FAILURE_THRESHOLD; i++) {
-                    StartSession start = startOidcFlow(mvc, nonceHolder, "127.0.0.1", attackerIp);
+                    StartSession start = startOidcFlow(mvc, nonceHolder, attackerIp);
                     mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
                             .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
                             .session(start.session())
@@ -419,7 +419,7 @@ class OidcAdminAuthMethodTest {
 
                 // Owner IP behind the same loopback proxy is NOT throttled and logs in cleanly.
                 subjectHolder.set(OWNER_SUB);
-                StartSession ownerStart = startOidcFlow(mvc, nonceHolder, "127.0.0.1", ownerIp);
+                StartSession ownerStart = startOidcFlow(mvc, nonceHolder, ownerIp);
                 MvcResult ownerCallback = mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
                         .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
                         .session(ownerStart.session())
@@ -479,7 +479,7 @@ class OidcAdminAuthMethodTest {
                 // Rotate spoofed X-Forwarded-For headers on 127.0.0.1; with trustProxy=false all failures share the direct peer bucket.
                 for (int i = 0; i < LoginThrottle.FAILURE_THRESHOLD; i++) {
                     String spoofedIp = "203.0.113." + (i + 1);
-                    StartSession start = startOidcFlow(mvc, nonceHolder, "127.0.0.1", spoofedIp);
+                    StartSession start = startOidcFlow(mvc, nonceHolder, spoofedIp);
                     mvc.perform(get(OidcAdminAuthMethod.CALLBACK_PATH)
                             .servletPath(OidcAdminAuthMethod.CALLBACK_PATH)
                             .session(start.session())
@@ -757,7 +757,7 @@ class OidcAdminAuthMethodTest {
         OAuthRepository stubOAuthRepo = (OAuthRepository) Proxy.newProxyInstance(
             OAuthRepository.class.getClassLoader(),
             new Class<?>[] {OAuthRepository.class},
-            (proxy, method, args) -> {
+            (_, method, args) -> {
                 if ("existsUnconsumedHandoff".equals(method.getName())) {
                     return expectedHash.equals(args[0]);
                 }
@@ -785,7 +785,7 @@ class OidcAdminAuthMethodTest {
             @Override public void commit(@NonNull TransactionStatus status) {}
             @Override public void rollback(@NonNull TransactionStatus status) {}
         };
-        OAuthConsentService consentService = new OAuthConsentService(oauthRuntime, stubOAuthRepo, event -> {}, noopTx);
+        OAuthConsentService consentService = new OAuthConsentService(oauthRuntime, stubOAuthRepo, _ -> {}, noopTx);
 
         HttpServer idpServer = startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder);
         try {
@@ -873,18 +873,7 @@ class OidcAdminAuthMethodTest {
         AtomicReference<String> subjectHolder,
         AtomicReference<String> nonceHolder
     ) throws Exception {
-        return startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder, null);
-    }
-
-    private static HttpServer startStubIdp(
-        String jwksJson,
-        RSAKey rsaKey,
-        AtomicReference<String> issuerHolder,
-        AtomicReference<String> subjectHolder,
-        AtomicReference<String> nonceHolder,
-        AtomicReference<Instant> authTimeHolder
-    ) throws Exception {
-        return startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder, authTimeHolder, null);
+        return startStubIdp(jwksJson, rsaKey, issuerHolder, subjectHolder, nonceHolder, null, null);
     }
 
     private static HttpServer startStubIdp(
@@ -949,10 +938,9 @@ class OidcAdminAuthMethodTest {
     private static StartSession startOidcFlow(
         MockMvc mvc,
         AtomicReference<String> nonceHolder,
-        String remoteAddr,
         String forwardedFor
     ) throws Exception {
-        return startOidcFlow(mvc, nonceHolder, remoteAddr, forwardedFor, false);
+        return startOidcFlow(mvc, nonceHolder, "127.0.0.1", forwardedFor, false);
     }
 
     private static StartSession startOidcFlow(
@@ -996,8 +984,8 @@ class OidcAdminAuthMethodTest {
     private static <T> ObjectProvider<T> emptyProvider() {
         return new ObjectProvider<>() {
             @Override
-            public T getObject() {
-                return null;
+            public @NonNull T getObject() {
+                throw new org.springframework.beans.factory.NoSuchBeanDefinitionException("No bean available");
             }
 
             @Override
@@ -1134,7 +1122,7 @@ class OidcAdminAuthMethodTest {
                         return false;
                     }
                 },
-                event -> {
+                _ -> {
                 },
                 digester,
                 clock,

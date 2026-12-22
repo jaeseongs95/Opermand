@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
+import { assertAbortsOnRouteLeave } from './helpers/test-fixtures.mjs';
 
 class FakeElement extends BaseFakeElement {
   removeAttribute(k) {
@@ -248,28 +249,5 @@ test('renderUpdatesView detects version rollback after restart downtime and surf
 });
 
 test('renderUpdatesView propagates route AbortSignal and cancels in-flight version fetch on route leave', async () => {
-  let capturedSignal = null;
-  const routeController = new AbortController();
-  globalThis.fetch = async (url, opts = {}) => {
-    capturedSignal = opts.signal;
-    return new Promise((_, reject) => {
-      opts.signal.addEventListener('abort', () => {
-        const err = new Error('aborted');
-        err.name = 'AbortError';
-        reject(err);
-      });
-    });
-  };
-  const root = new FakeElement('div');
-  const pending = renderUpdatesView(root, {
-    registerCleanup: () => {},
-    isStale: () => routeController.signal.aborted,
-    signal: routeController.signal,
-  });
-  await new Promise(r => setTimeout(r, 5));
-  assert.ok(capturedSignal && !capturedSignal.aborted);
-  routeController.abort();
-  await pending;
-  assert.equal(capturedSignal.aborted, true);
-  assert.equal(root.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
+  await assertAbortsOnRouteLeave('updates', renderUpdatesView);
 });

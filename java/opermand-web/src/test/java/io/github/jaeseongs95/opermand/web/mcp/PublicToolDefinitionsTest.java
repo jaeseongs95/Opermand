@@ -617,7 +617,7 @@ class PublicToolDefinitionsTest {
         assertThat(f1.pngBytes()).containsExactly(samplePng);
         assertThat(f1).isEqualTo(new DesktopMcpPort.ObservedFrame(frameData, samplePng));
         assertThat(f1.hashCode()).isEqualTo(new DesktopMcpPort.ObservedFrame(frameData, samplePng).hashCode());
-        assertThat(f1.equals("other")).isFalse();
+        assertThat(f1).isNotEqualTo("other");
         assertThat(f1).isNotEqualTo(new DesktopMcpPort.ObservedFrame(frameData, new byte[] {1, 2}));
         FrameData otherFrame = new FrameData(
             sessionUuid, 1L, "default", revHex,
@@ -956,12 +956,12 @@ class PublicToolDefinitionsTest {
                     return new PolicySnapshot(expectedRevision + 1, next);
                 }
             };
-            AuditGate auditGate = new AuditGate(event -> { });
+            AuditGate auditGate = new AuditGate(_ -> { });
             OutcomeAudit outcomeAudit = new OutcomeAudit(auditGate, journal, CLOCK);
             SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
             OperationWrites writes = new OperationWrites(
                 journal,
-                new OperationEvents(ev -> { }),
+                new OperationEvents(_ -> { }),
                 new TerminalNotifier(null) {
                     @Override
                     public void ended(Operation op) {
@@ -1066,7 +1066,7 @@ class PublicToolDefinitionsTest {
                 }
             };
             OperationViewPresenter presenter = new OperationViewPresenter(
-                configuredTargets, targetSource, (tid, op) -> new PathPolicyDecision.NotApplicable(),
+                configuredTargets, targetSource, (_, _) -> new PathPolicyDecision.NotApplicable(),
                 artifactRegistry, new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK,
                 fixedProvider(null), fixedProvider(configuredBackend)
             );
@@ -1529,7 +1529,7 @@ class PublicToolDefinitionsTest {
 
         @Override
         public void addAction(StagedAction action) {
-            actionLists.computeIfAbsent(action.artifactId(), k -> new ArrayList<>()).add(action);
+            actionLists.computeIfAbsent(action.artifactId(), _ -> new ArrayList<>()).add(action);
         }
 
         @Override

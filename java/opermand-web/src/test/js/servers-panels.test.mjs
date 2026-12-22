@@ -34,6 +34,31 @@ function jsonResponse(obj, status = 200) {
   };
 }
 
+function desktopBaseResponse(url, targetId = 'desk-1') {
+  if (url === '/api/targets') {
+    return jsonResponse({ targets: [{ id: targetId, os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
+  }
+  if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
+  if (url === '/api/capacity') return jsonResponse({ targets: [] });
+  if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+  return null;
+}
+
+async function mountDesktopPanel(isStale = () => false) {
+  const root = new FakeElement('div');
+  let cleanupFn = null;
+  await renderServersView(root, {
+    registerCleanup: fn => { cleanupFn = fn; },
+    isStale,
+    initialTab: 'desktop',
+  });
+  const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
+  const targetSelect = deskPanel.queryAll(n => n.tagName === 'SELECT')[0];
+  const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
+  const statusBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Check status')[0];
+  return { root, deskPanel, targetSelect, openBtn, statusBtn, cleanupFn };
+}
+
 test('desktop authentication sends credential and sas actions cleanly and rejects unlock or empty credentials', async () => {
   const authCalls = [];
   const requestedUrls = [];
@@ -191,26 +216,28 @@ test('desktop panel handles OWNER_REAUTH_REQUIRED on open and authenticate witho
   const root = new FakeElement('div');
   await renderServersView(root, { isStale: () => false, session: { mode: 'token', authenticated: true } });
 
+  const { submitStepUp } = (() => ({
+    submitStepUp: async (panel, expectedMsg) => {
+      const box = panel.queryAll(n => n.className.includes('step-up-prompt'))[0];
+      assert.ok(box, expectedMsg);
+      box.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0].value = 'admin-secret';
+      await box.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0].click();
+      await new Promise(r => setTimeout(r, 20));
+    },
+  }))();
+
   // Open desktop -> 403 OWNER_REAUTH_REQUIRED -> Step-Up -> retries /api/desktop/open
   const openBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
   await openBtn.click();
   await new Promise(r => setTimeout(r, 20));
   const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
-  let stepUpBox = deskPanel.queryAll(n => n.className.includes('step-up-prompt'))[0];
-  assert.ok(stepUpBox, 'Expected Step-Up prompt on desktop open');
-  stepUpBox.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0].value = 'admin-secret';
-  await stepUpBox.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0].click();
-  await new Promise(r => setTimeout(r, 20));
+  await submitStepUp(deskPanel, 'Expected Step-Up prompt on desktop open');
 
   // Send SAS -> 403 OWNER_REAUTH_REQUIRED -> Step-Up -> retries /api/desktop/authenticate
   const sasBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Send Ctrl+Alt+Del')[0];
   await sasBtn.click();
   await new Promise(r => setTimeout(r, 20));
-  stepUpBox = deskPanel.queryAll(n => n.className.includes('step-up-prompt'))[0];
-  assert.ok(stepUpBox, 'Expected Step-Up prompt on desktop authenticate');
-  stepUpBox.queryAll(n => n.tagName === 'INPUT' && n.type === 'password')[0].value = 'admin-secret';
-  await stepUpBox.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Verify & Retry')[0].click();
-  await new Promise(r => setTimeout(r, 20));
+  await submitStepUp(deskPanel, 'Expected Step-Up prompt on desktop authenticate');
 
   assert.equal(postedUrls.filter(u => u === '/api/desktop/open').length, 2);
   assert.equal(postedUrls.filter(u => u === '/api/desktop/authenticate').length, 2);
@@ -239,12 +266,8 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
 
   try {
     globalThis.fetch = async (url, opts = {}) => {
-      if (url === '/api/targets') {
-        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
-      }
-      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
-      if (url === '/api/capacity') return jsonResponse({ targets: [] });
-      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      const base = desktopBaseResponse(url);
+      if (base) return base;
       if (url === '/api/desktop/open') {
         return jsonResponse({ sessionId: 's-live', epoch: 3, state: 'active', detail: 'ready' });
       }
@@ -269,17 +292,8 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
       return jsonResponse({}, 404);
     };
 
-    const root = new FakeElement('div');
-    await renderServersView(root, {
-      registerCleanup: fn => { cleanupFn = fn; },
-      isStale: () => false,
-      initialTab: 'desktop',
-    });
-
-    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
-    const targetSelect = deskPanel.queryAll(n => n.tagName === 'SELECT')[0];
-    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
-    const statusBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Check status')[0];
+    const { deskPanel, targetSelect, openBtn, statusBtn, cleanupFn: mountedCleanup } = await mountDesktopPanel(() => false);
+    cleanupFn = mountedCleanup;
     const observeBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh frame')[0];
     const closeBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Close session')[0];
     const escBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Esc')[0];
@@ -470,12 +484,8 @@ test('desktop viewer unlocks controls and preserves panel on real HTTP 410/409/4
 
   try {
     globalThis.fetch = async url => {
-      if (url === '/api/targets') {
-        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
-      }
-      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
-      if (url === '/api/capacity') return jsonResponse({ targets: [] });
-      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      const base = desktopBaseResponse(url);
+      if (base) return base;
       if (url === '/api/desktop/open') {
         if (openMode === 'unregistered') {
           return jsonResponse({ status: 404, title: 'Not Found' }, 404);
@@ -489,12 +499,7 @@ test('desktop viewer unlocks controls and preserves panel on real HTTP 410/409/4
       return jsonResponse({}, 404);
     };
 
-    const root = new FakeElement('div');
-    await renderServersView(root, { isStale: () => false, initialTab: 'desktop' });
-    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
-    const targetSelect = deskPanel.queryAll(n => n.tagName === 'SELECT')[0];
-    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
-    const statusBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Check status')[0];
+    const { deskPanel, targetSelect, openBtn, statusBtn } = await mountDesktopPanel(() => false);
 
     for (const expected of terminalResponses) {
       await openBtn.click();
@@ -540,12 +545,8 @@ test('in-flight desktop request settling after route navigation never re-locks g
 
   try {
     globalThis.fetch = async url => {
-      if (url === '/api/targets') {
-        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
-      }
-      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
-      if (url === '/api/capacity') return jsonResponse({ targets: [] });
-      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      const base = desktopBaseResponse(url);
+      if (base) return base;
       if (url === '/api/desktop/open') {
         return jsonResponse({ sessionId: 's-race', epoch: 1, state: 'active', targetId: 'desk-1', detail: 'ready' });
       }
@@ -557,16 +558,8 @@ test('in-flight desktop request settling after route navigation never re-locks g
       return jsonResponse({}, 404);
     };
 
-    const root = new FakeElement('div');
-    await renderServersView(root, {
-      registerCleanup: fn => { cleanupFn = fn; },
-      isStale: () => stale,
-      initialTab: 'desktop',
-    });
-
-    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
-    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
-    const statusBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Check status')[0];
+    const { openBtn, statusBtn, cleanupFn: mountedCleanup } = await mountDesktopPanel(() => stale);
+    cleanupFn = mountedCleanup;
 
     await openBtn.click();
     await new Promise(r => setTimeout(r, 15));
@@ -591,12 +584,8 @@ test('in-flight desktop request settling after route navigation never re-locks g
     stale = false;
     let rejectPendingStatus = null;
     globalThis.fetch = async url => {
-      if (url === '/api/targets') {
-        return jsonResponse({ targets: [{ id: 'desk-1', os: 'linux', revision: 'r'.repeat(64), capabilities: { desktop: true } }] });
-      }
-      if (url === '/api/command-policy') return jsonResponse({ revision: 1, policy: { targets: [] } });
-      if (url === '/api/capacity') return jsonResponse({ targets: [] });
-      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ queued: 0, running: 0 });
+      const base = desktopBaseResponse(url);
+      if (base) return base;
       if (url === '/api/desktop/open') {
         return jsonResponse({ sessionId: 's-race-err', epoch: 1, state: 'active', targetId: 'desk-1', detail: 'ready' });
       }
@@ -771,16 +760,8 @@ test('in-flight /api/desktop/open resolving after route leave closes the newly c
       return jsonResponse({}, 404);
     };
 
-    const root = new FakeElement('div');
-    await renderServersView(root, {
-      registerCleanup: fn => { cleanupFn = fn; },
-      isStale: () => stale,
-      initialTab: 'desktop',
-    });
-
-    const deskPanel = root.queryAll(n => n.getAttribute('id') === 'servers-panel-desktop')[0];
-    const openBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Open session')[0];
-
+    const { openBtn, cleanupFn: mountedCleanup } = await mountDesktopPanel(() => stale);
+    cleanupFn = mountedCleanup;
     const openPromise = openBtn.click();
     await new Promise(r => setTimeout(r, 10));
     assert.ok(typeof resolveOpen === 'function', 'Expected /api/desktop/open to be in flight');
@@ -833,6 +814,7 @@ test('renderServersView propagates route AbortSignal to initial panel loads and 
 });
 
 test('renderServersView covers tab keyboard nav, capacity save & error, desktop pointer click/sendText/Shift+key, and panel load errors', async () => {
+  /** @type {Array<{ expectedVersion?: number, targets?: any[] }>} */
   const postedCapacity = [];
   const desktopInputs = [];
   let failCapacitySave = false;
@@ -901,7 +883,7 @@ test('renderServersView covers tab keyboard nav, capacity save & error, desktop 
   await new Promise(r => setTimeout(r, 20));
   assert.equal(postedCapacity.length, 1);
   assert.deepEqual(postedCapacity[0].targets, [{ targetId: 'desk-1', queueCapacity: 8, maxConcurrency: 2 }]);
-  assert.equal(/** @type {any} */ (postedCapacity[0]).expectedVersion, 2);
+  assert.equal(postedCapacity[0].expectedVersion, 2);
 
   failCapacitySave = true;
   await capForm.dispatch('submit');
@@ -960,4 +942,60 @@ test('renderServersView covers tab keyboard nav, capacity save & error, desktop 
   await renderServersView(errRoot, {});
   assert.ok(errRoot.fullText().includes('cap err'));
   assert.ok(errRoot.fullText().includes('pol err'));
+});
+
+test('desktop viewer rejects non-allowlisted image MIME types and clears frameImg src', async () => {
+  let observeMime = 'image/png';
+  globalThis.fetch = async url => {
+    const base = desktopBaseResponse(url);
+    if (base) return base;
+    if (url === '/api/desktop/open') {
+      return jsonResponse({ sessionId: 's-mime', epoch: 1, state: 'active', targetId: 'desk-1', detail: 'ready' });
+    }
+    if (url === '/api/desktop/observe') {
+      return jsonResponse({
+        sessionId: 's-mime',
+        epoch: 1,
+        state: 'active',
+        targetId: 'desk-1',
+        detail: JSON.stringify({
+          frameId: 'f-mime',
+          width: 800,
+          height: 600,
+          geometryRevision: 1,
+          nextInputSequence: 1,
+          mimeType: observeMime,
+          data: 'PHN2Zz48L3N2Zz4=',
+        }),
+      });
+    }
+    return jsonResponse({}, 404);
+  };
+  const { deskPanel, openBtn, cleanupFn } = await mountDesktopPanel(() => false);
+  const observeBtn = deskPanel.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh frame')[0];
+  const frameImg = deskPanel.queryAll(n => n.tagName === 'IMG')[0];
+  const canvasWrap = deskPanel.queryAll(n => n.className.includes('desktop-canvas-wrap'))[0];
+
+  await openBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  await observeBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(frameImg.hidden, false);
+  assert.equal(canvasWrap.hidden, false);
+  assert.match(String(frameImg.src || ''), /^data:image\/png;base64,/);
+
+  observeMime = 'image/svg+xml';
+  await observeBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(frameImg.hidden, true);
+  assert.equal(canvasWrap.hidden, true);
+  assert.equal(frameImg.getAttribute('src'), null);
+  assert.ok(deskPanel.queryAll(n => n.getAttribute('role') === 'alert').length >= 1);
+
+  observeMime = 'image/webp';
+  await observeBtn.click();
+  await new Promise(r => setTimeout(r, 15));
+  assert.equal(frameImg.hidden, false);
+  assert.match(String(frameImg.src || ''), /^data:image\/webp;base64,/);
+  cleanupFn?.();
 });

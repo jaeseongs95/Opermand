@@ -367,7 +367,7 @@ class AdminControllersCoverageTest {
         };
         MaintenanceService maintenanceService = new MaintenanceService(maintStore, queueView, CLOCK);
         AdminRequestHelper helper = newHelper(ct, source, new InMemoryDeviceStore());
-        ReleaseCheckPort releasePort = refresh -> new ReleaseCheckPort.ReleaseStatusView("3.0.1", "3.0.1", false, ReleaseCheckStatus.UP_TO_DATE, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli());
+        ReleaseCheckPort releasePort = _ -> new ReleaseCheckPort.ReleaseStatusView("3.0.1", "3.0.1", false, ReleaseCheckStatus.UP_TO_DATE, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli());
 
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new AdminSystemController(releasePort, capacityService, policyService, maintenanceService, queueView, helper))
             .setControllerAdvice(new AdminExceptionHandler(new ResultPresenter(new HttpStatusTable())))
@@ -383,22 +383,26 @@ class AdminControllersCoverageTest {
         mvc.perform(get("/api/version?refresh=1"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.status").value("up_to_date"));
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":false}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":true,\"expectedTag\":123}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":true,\"expectedTag\":\"  \"}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"acknowledged\":true,\"expectedTag\":\"v3.4.0\"}"))
             .andExpect(status().isServiceUnavailable())
             .andExpect(jsonPath("$.code").value("SELF_UPDATE_UNAVAILABLE"));
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"acknowledged\":true,\"expectedTag\":\"v3.4.0\"}"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
         // Capacity valid & invalid branches
         mvc.perform(get("/api/capacity")).andExpect(status().isOk()).andExpect(jsonPath("$.version").value(1));
@@ -464,13 +468,17 @@ class AdminControllersCoverageTest {
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
-        mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/command-policy").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
             .content("{\"policy\":{\"targets\":["
                 + "{\"targetId\":\"default\",\"targetConnection\":\"" + connHex + "\",\"profile\":\"rw\",\"os\":\"linux\","
                 + "\"commands\":[\"ls\"],\"deniedCommands\":[\"rm\"],\"automaticUploads\":true,\"automaticDownloads\":false,"
                 + "\"automaticSudo\":null,\"testServer\":false,\"sourceExecutionContract\":\"python-source-v1\"}"
                 + "]},\"expectedRevision\":0,\"reviewToken\":\"" + reviewToken + "\",\"acknowledged\":true}"))
             .andExpect(status().isOk()).andExpect(jsonPath("$.revision").value(1));
+        mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+            .content("{\"policy\":{\"targets\":[]},\"expectedRevision\":1,\"reviewToken\":\"" + reviewToken + "\",\"acknowledged\":true}"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
         // Policy with Windows rule, fallback target resolution, and null targets -> empty doc
         mvc.perform(post("/api/command-policy/review").contentType(MediaType.APPLICATION_JSON)
@@ -490,7 +498,7 @@ class AdminControllersCoverageTest {
             "{\"policy\":{},\"expectedRevision\":1,\"reviewToken\":123,\"acknowledged\":true}",
             "{\"policy\":{},\"expectedRevision\":1,\"reviewToken\":\"t\",\"acknowledged\":\"yes\"}"
         )) {
-            mvc.perform(post("/api/command-policy").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON).content(badSet))
+            mvc.perform(post("/api/command-policy").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content(badSet))
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
         }
@@ -676,8 +684,8 @@ class AdminControllersCoverageTest {
             "", "", null, "", SecretValue.of("ticket-signing-secret-1234"), "", "", false
         );
         UiTicketSigner ticketSigner = new UiTicketSigner(sec, CLOCK);
-        OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(), registry, new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK, emptyProvider(), emptyProvider());
-        AdminRequestHelper helper = new AdminRequestHelper(JSON, new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, DIGESTER, CLOCK, new java.security.SecureRandom()), new BrowserSessionAdapter(CLOCK), sec, ct, source);
+        OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(), registry, new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK, emptyProvider(), emptyProvider());
+        AdminRequestHelper helper = new AdminRequestHelper(JSON, new DeviceTokenService(new InMemoryDeviceStore(), _ -> { }, DIGESTER, CLOCK, new java.security.SecureRandom()), new BrowserSessionAdapter(CLOCK), sec, ct, source);
 
         DownloadCapabilityController downloadController = new DownloadCapabilityController(directTransfer, ticketSigner);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(
@@ -960,14 +968,14 @@ class AdminControllersCoverageTest {
         AtomicReference<Throwable> nextObserveFail = new AtomicReference<>();
         AtomicReference<java.util.function.Supplier<CompletionStage<io.github.jaeseongs95.opermand.app.event.WaitResult>>> nextAwaitAny = new AtomicReference<>();
         SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
-        OperationWrites writes = new OperationWrites(journal, new OperationEvents(e -> { }), new TerminalNotifier(null) {
+        OperationWrites writes = new OperationWrites(journal, new OperationEvents(_ -> { }), new TerminalNotifier(null) {
             @Override
             public void ended(Operation op) {
             }
         }, new ExpiryTimers(scheduler, null));
         OperationsService opsService = new OperationsService(
             journal, currentTargets, new ChangeWaiters(scheduler, ConcurrencyLimits.defaults(), CLOCK),
-            new RunningExecutions(), writes, new OutcomeAudit(new AuditGate(e -> { }), journal, CLOCK), CLOCK
+            new RunningExecutions(), writes, new OutcomeAudit(new AuditGate(_ -> { }), journal, CLOCK), CLOCK
         ) {
             @Override
             public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel) {
@@ -1015,7 +1023,7 @@ class AdminControllersCoverageTest {
         };
 
         InMemoryDeviceStore deviceStore = new InMemoryDeviceStore();
-        DeviceTokenService deviceService = new DeviceTokenService(deviceStore, e -> { }, DIGESTER, CLOCK, new java.security.SecureRandom());
+        DeviceTokenService deviceService = new DeviceTokenService(deviceStore, _ -> { }, DIGESTER, CLOCK, new java.security.SecureRandom());
         OperationQueueView queueView = new OperationQueueView() {
             @Override
             public StateCounts counts() {
@@ -1051,7 +1059,7 @@ class AdminControllersCoverageTest {
             AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
             "", "", null, "", SecretValue.of("ticket-signing-secret-1234"), "", "", false
         );
-        OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(), new InMemoryArtifactRegistry(), outputManifests, outputPayloads, journal, CLOCK, emptyProvider(), emptyProvider());
+        OperationViewPresenter presenter = new OperationViewPresenter(ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(), new InMemoryArtifactRegistry(), outputManifests, outputPayloads, journal, CLOCK, emptyProvider(), emptyProvider());
         AdminRequestHelper helper = new AdminRequestHelper(JSON, deviceService, new BrowserSessionAdapter(CLOCK), sec, ct, source);
 
         OperationAdminController opController = new OperationAdminController(queueView, journal, opsService, intake, sourcePlans, presenter, helper);
@@ -1611,7 +1619,7 @@ class AdminControllersCoverageTest {
         MaintenanceService maintenanceService = new MaintenanceService(maintStore, queueView, CLOCK);
         AdminRequestHelper helper = newHelper(ct, source, new InMemoryDeviceStore());
 
-        ReleaseCheckPort releasePort = refresh -> new ReleaseCheckPort.ReleaseStatusView(
+        ReleaseCheckPort releasePort = _ -> new ReleaseCheckPort.ReleaseStatusView(
             "4.3.5", "4.4.0", true, ReleaseCheckStatus.UPDATE_AVAILABLE, ReleaseCheckPort.DEFAULT_RELEASE_URL, null, NOW.toEpochMilli()
         );
         AtomicReference<String> lastRequestedTag = new AtomicReference<>("UNSET");
@@ -1652,27 +1660,27 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.selfUpdateReason").value("READY"));
 
         // Self-update rejects non-boolean acknowledged and >64 char expectedTag, accepts omitted/null/trimmed tag
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":\"yes\"}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":true,\"expectedTag\":\"v" + "1".repeat(64) + "\"}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
 
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":true}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.restartScheduled").value(true));
         assertThat(lastRequestedTag.get()).isNull();
 
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":true,\"expectedTag\":null}"))
             .andExpect(status().isOk());
         assertThat(lastRequestedTag.get()).isNull();
 
-        mvc.perform(post("/api/version/update").principal(ownerPrincipal).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/version/update").principal(ownerPrincipal).header(org.springframework.http.HttpHeaders.AUTHORIZATION, "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON)
                 .content("{\"acknowledged\":true,\"expectedTag\":\" v4.4.0 \"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.toVersion").value("v4.4.0"));
@@ -1753,8 +1761,9 @@ class AdminControllersCoverageTest {
         OperationId opPendingId = new OperationId("1".repeat(48));
         OperationId opDoneId = new OperationId("2".repeat(48));
         OperationId opStaleRevId = new OperationId("3".repeat(48));
+        CommandInput echoHiInput = new CommandInput(new CommandText("echo hi"), new Utf8Text(""), new Utf8Text(""));
         Operation opPending = operationInState(opPendingId.value(), "watch_pend_key_00001", defTarget, OperationKind.COMMAND,
-            new CommandInput(new CommandText("echo hi"), new Utf8Text(""), new Utf8Text("")), OperationState.PENDING);
+            echoHiInput, OperationState.PENDING);
         Operation opDone = operationInState(opDoneId.value(), "watch_done_key_00001", defTarget, OperationKind.COMMAND,
             new CommandInput(new CommandText("echo done"), new Utf8Text(""), new Utf8Text("")), OperationState.COMPLETED);
         Operation opStaleRev = Operation.restore(new OperationSnapshot(
@@ -1773,14 +1782,14 @@ class AdminControllersCoverageTest {
         AtomicReference<java.util.function.Supplier<CompletionStage<Observation>>> nextObserve = new AtomicReference<>();
         AtomicReference<java.util.function.Function<CancelToken, CompletionStage<WaitResult>>> nextAwaitAny = new AtomicReference<>();
         SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
-        OperationWrites writes = new OperationWrites(journal, new OperationEvents(e -> { }), new TerminalNotifier(null) {
+        OperationWrites writes = new OperationWrites(journal, new OperationEvents(_ -> { }), new TerminalNotifier(null) {
             @Override
             public void ended(Operation op) {
             }
         }, new ExpiryTimers(scheduler, null));
         OperationsService opsService = new OperationsService(
             journal, currentTargets, new ChangeWaiters(scheduler, ConcurrencyLimits.defaults(), CLOCK),
-            new RunningExecutions(), writes, new OutcomeAudit(new AuditGate(e -> { }), journal, CLOCK), CLOCK
+            new RunningExecutions(), writes, new OutcomeAudit(new AuditGate(_ -> { }), journal, CLOCK), CLOCK
         ) {
             @Override
             public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel) {
@@ -1816,13 +1825,13 @@ class AdminControllersCoverageTest {
                 return List.of(opPending);
             }
         };
-        DeviceTokenService deviceService = new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, DIGESTER, CLOCK, new java.security.SecureRandom());
+        DeviceTokenService deviceService = new DeviceTokenService(new InMemoryDeviceStore(), _ -> { }, DIGESTER, CLOCK, new java.security.SecureRandom());
         WebSecuritySettings sec = new WebSecuritySettings(
             AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
             "", "", null, "", null, "", "", false
         );
         OperationViewPresenter presenter = new OperationViewPresenter(
-            ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(), new InMemoryArtifactRegistry(),
+            ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(), new InMemoryArtifactRegistry(),
             new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(), journal, CLOCK, emptyProvider(), emptyProvider()
         );
         AdminRequestHelper helper = new AdminRequestHelper(JSON, deviceService, new BrowserSessionAdapter(CLOCK), sec, ct, source);
@@ -1932,7 +1941,7 @@ class AdminControllersCoverageTest {
         assertThat(controller.trackedWatchPrincipalCount()).isZero();
 
         // Non-expired OPERATION_OBSERVER_ABORTED wrapped in CompletionException propagates 409; null-cause CompletionException maps to 409
-        nextAwaitAny.set(cancel -> CompletableFuture.<Void>completedFuture(null).thenApply(ignored -> {
+        nextAwaitAny.set(_ -> CompletableFuture.<Void>completedFuture(null).thenApply(_ -> {
             throw new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED);
         }));
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth)
@@ -1942,7 +1951,7 @@ class AdminControllersCoverageTest {
             .andExpect(status().isConflict())
             .andExpect(jsonPath("$.code").value("OPERATION_OBSERVER_ABORTED"));
 
-        nextAwaitAny.set(cancel -> CompletableFuture.failedFuture(new CompletionException("no-cause", null)));
+        nextAwaitAny.set(_ -> CompletableFuture.failedFuture(new CompletionException("no-cause", null)));
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth)
                 .header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -1953,7 +1962,7 @@ class AdminControllersCoverageTest {
         // WaitResult.TimedOut when operation updated right at timeout boundary reports timedOut=false and CHANGED
         long baseVer = opPending.version();
         CompletableFuture<WaitResult> timedOutWithUpdate = new CompletableFuture<>();
-        nextAwaitAny.set(cancel -> timedOutWithUpdate);
+        nextAwaitAny.set(_ -> timedOutWithUpdate);
         MvcResult timedOutAsync = mvc.perform(post("/api/operations/watch").principal(ownerAuth)
                 .header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
@@ -1962,7 +1971,7 @@ class AdminControllersCoverageTest {
         assertThat(timedOutAsync.getRequest().isAsyncStarted()).isTrue();
         journal.put(Operation.restore(new OperationSnapshot(
             opPendingId, new RequestKey("watch_pend_key_00001"), new OwnerId("owner"), defTarget.target().id(), defTarget.revision(),
-            OperationKind.COMMAND, new CommandInput(new CommandText("echo hi"), new Utf8Text(""), new Utf8Text("")),
+            OperationKind.COMMAND, echoHiInput,
             SHA, NOW, new Deadline.None(), new ConflictKey.None(), OperationState.RUNNING, baseVer + 1L, NOW,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Settlement.Unsettled(),
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(),
@@ -1976,7 +1985,7 @@ class AdminControllersCoverageTest {
         journal.put(opPending);
 
         // Post-wait principal re-verification failure on watchBatch & observeById returns 401 OWNER_REAUTH_REQUIRED and releases slot
-        nextAwaitAny.set(cancel -> CompletableFuture.completedFuture(new WaitResult.TimedOut()));
+        nextAwaitAny.set(_ -> CompletableFuture.completedFuture(new WaitResult.TimedOut()));
         performAsync(mvc, post("/api/operations/watch").principal(ownerAuth)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + baseVer + "}],\"waitMs\":500}"))
@@ -1989,7 +1998,7 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
         // observeById unwraps CompletionException with PortalException cause and handles null-cause CompletionException
-        nextObserve.set(() -> CompletableFuture.<Void>completedFuture(null).thenApply(ignored -> {
+        nextObserve.set(() -> CompletableFuture.<Void>completedFuture(null).thenApply(_ -> {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
         }));
         performAsync(mvc, get("/api/" + opPendingId.value() + "?observe=1").principal(ownerAuth))
@@ -2003,7 +2012,7 @@ class AdminControllersCoverageTest {
         // Direct unit verification: watchBatch & observeById preserve original cause on OPERATION_OBSERVATION_FAILED AdminApiException
         byte[] watchPayload = ("{\"items\":[{\"id\":\"" + opPendingId.value() + "\",\"afterVersion\":" + baseVer + "}],\"waitMs\":500}").getBytes(StandardCharsets.UTF_8);
         IllegalStateException watchCause = new IllegalStateException("watch-boom-cause");
-        nextAwaitAny.set(cancel -> CompletableFuture.failedFuture(new CompletionException(watchCause)));
+        nextAwaitAny.set(_ -> CompletableFuture.failedFuture(new CompletionException(watchCause)));
         MockHttpServletRequest directWatchReq = new MockHttpServletRequest("POST", "/api/operations/watch");
         directWatchReq.setContentType("application/json");
         directWatchReq.setContent(watchPayload);
@@ -2026,7 +2035,7 @@ class AdminControllersCoverageTest {
             });
 
         // Synchronous RuntimeException during watchBatch releases principal watch slot
-        nextAwaitAny.set(cancel -> {
+        nextAwaitAny.set(_ -> {
             throw new IllegalStateException("sync-await-failure");
         });
         MockHttpServletRequest syncBoomReq = new MockHttpServletRequest("POST", "/api/operations/watch");
@@ -2088,7 +2097,7 @@ class AdminControllersCoverageTest {
 
         HistoryService historyService = new HistoryService(pagingQuery, source);
         OperationViewPresenter presenter = new OperationViewPresenter(
-            ct, source, (tid, op) -> new PathPolicyDecision.NotApplicable(),
+            ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(),
             new InMemoryArtifactRegistry(), new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(),
             journal, CLOCK, emptyProvider(), emptyProvider()
         );
@@ -2195,7 +2204,7 @@ class AdminControllersCoverageTest {
             AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
             "", "", null, "", null, "", "", false
         );
-        return new AdminRequestHelper(JSON, new DeviceTokenService(deviceStore, e -> { }, DIGESTER, CLOCK, new java.security.SecureRandom()), new BrowserSessionAdapter(CLOCK), sec, ct, source);
+        return new AdminRequestHelper(JSON, new DeviceTokenService(deviceStore, _ -> { }, DIGESTER, CLOCK, new java.security.SecureRandom()), new BrowserSessionAdapter(CLOCK), sec, ct, source);
     }
 
     private static OperationIntake newIntake(
@@ -2237,9 +2246,9 @@ class AdminControllersCoverageTest {
                 return new PolicySnapshot(expectedRevision + 1L, next);
             }
         };
-        AuditGate auditGate = new AuditGate(e -> { });
+        AuditGate auditGate = new AuditGate(_ -> { });
         SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
-        OperationWrites writes = new OperationWrites(journal, new OperationEvents(e -> { }), new TerminalNotifier(null) {
+        OperationWrites writes = new OperationWrites(journal, new OperationEvents(_ -> { }), new TerminalNotifier(null) {
             @Override
             public void ended(Operation op) {
             }

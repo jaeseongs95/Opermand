@@ -3,6 +3,9 @@ package io.github.jaeseongs95.opermand.web.mcp;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -46,7 +49,13 @@ public class CardResource {
             if (stream == null) {
                 throw new IllegalStateException("Missing classpath resource /mcp/card.html");
             }
-            return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(stream.readAllBytes()))
+                .toString();
+        } catch (CharacterCodingException ex) {
+            throw new IllegalStateException("Invalid UTF-8 in classpath resource /mcp/card.html", ex);
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed to load /mcp/card.html", ex);
         }
@@ -65,7 +74,7 @@ public class CardResource {
         McpSchema.Resource resource = McpSchema.Resource.builder(resourceUri, CARD_NAME)
             .mimeType(CARD_MIME_TYPE)
             .build();
-        return new SyncResourceSpecification(resource, (exchange, request) -> McpSchema.ReadResourceResult.builder(
+        return new SyncResourceSpecification(resource, (_, _) -> McpSchema.ReadResourceResult.builder(
             List.of(McpSchema.TextResourceContents.builder(resourceUri, CARD_HTML)
                 .mimeType(CARD_MIME_TYPE)
                 .meta(CARD_META)

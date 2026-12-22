@@ -1,7 +1,7 @@
 {
   "name": "ui-upload-begin",
   "description": "Owner UI only: reserve the selected upload with its ticket, size and SHA-256.",
-  "descriptionSha256": "dcea4c6e6295f5fb86fffa9ede9bb39af4af8469f38735bee75157e015f9ca7b",
+  "descriptionSha256": "20c89f29f7fc7d6462d87b72193f32092e82f502849fab8f79615cf5d9448269",
   "inputSchema": {
     "$schema": "http://json-schema.org/draft-07/schema#",
     "type": "object",

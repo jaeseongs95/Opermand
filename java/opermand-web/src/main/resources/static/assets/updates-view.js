@@ -15,6 +15,7 @@ import {
   createLoadingState,
   createReadinessPoller,
   el,
+  isSafeHttpOrRelativeUrl,
   makePageHeader,
   makeStatusPill,
   mountLiveStepUp,
@@ -23,15 +24,7 @@ import {
 } from './dom.js';
 import { formatDateTime, t } from './i18n.js';
 
-function isSafeReleaseUrl(url) {
-  if (typeof url !== 'string' || !url.trim()) return false;
-  try {
-    const parsed = new URL(url);
-    return parsed.protocol === 'https:' || parsed.protocol === 'http:';
-  } catch {
-    return false;
-  }
-}
+const isSafeReleaseUrl = url => typeof url === 'string' && !url.startsWith('/') && isSafeHttpOrRelativeUrl(url);
 
 function unsupportedReasonText(reason) {
   switch (reason) {
@@ -129,6 +122,18 @@ export async function renderUpdatesView(
     const linked = createLinkedAbortController(signal);
     loadAbort = linked;
     try {
+      /**
+       * @type {{
+       *   updateAvailable?: boolean,
+       *   latestVersion?: string,
+       *   currentVersion?: string,
+       *   status?: string,
+       *   selfUpdateSupported?: boolean,
+       *   selfUpdateReason?: string,
+       *   releaseUrl?: string,
+       *   checkedAt?: string,
+       * }}
+       */
       const v = await apiRequest(`/api/version${refresh ? '?refresh=1' : ''}`, { signal: linked.signal });
       if (isStale() || seq !== loadSeq) return;
       onVersionUpdated?.(v);
@@ -166,6 +171,7 @@ export async function renderUpdatesView(
             cancelBtn.disabled = true;
             feedbackSlot.replaceChildren(alertBox(ALERT_TONE.INFO, t('versionUpdating')));
             try {
+              /** @type {{ restartScheduled?: boolean, toVersion?: string, message?: string }} */
               const res = await apiRequest('/api/version/update', {
                 method: 'POST',
                 body: { acknowledged: true, expectedTag },

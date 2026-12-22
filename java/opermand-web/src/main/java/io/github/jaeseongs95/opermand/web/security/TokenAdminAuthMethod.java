@@ -30,18 +30,6 @@ public class TokenAdminAuthMethod implements AdminAuthMethod {
         LoginRefusalRecorder refusalRecorder,
         PreAuthSessionGuard preAuthSessionGuard,
         BrowserSessionAdapter sessionAdapter,
-        SecurityRefusal securityRefusal
-    ) {
-        this(settings, requestPolicy, loginThrottle, refusalRecorder, preAuthSessionGuard, sessionAdapter, securityRefusal, (AdminPersistentSessionService) null);
-    }
-
-    public TokenAdminAuthMethod(
-        WebSecuritySettings settings,
-        AdminRequestPolicy requestPolicy,
-        LoginThrottle loginThrottle,
-        LoginRefusalRecorder refusalRecorder,
-        PreAuthSessionGuard preAuthSessionGuard,
-        BrowserSessionAdapter sessionAdapter,
         SecurityRefusal securityRefusal,
         ObjectProvider<AdminPersistentSessionService> persistentSessionServiceProvider
     ) {

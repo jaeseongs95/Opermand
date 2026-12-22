@@ -126,6 +126,12 @@ class PortalReleaseCheckerTest {
             body.set("{\"tag_name\":\"v4.0.0\",\"draft\":false,\"prerelease\":true}");
             assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 
+            body.set("{\"tag_name\":\"v3.0.0\",\"tag_name\":\"v9.9.9\",\"draft\":false,\"prerelease\":false}");
+            assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
+
+            body.set("{\"tag_name\":\"v9.9.9\",\"draft\":false,\"prerelease\":false} {}");
+            assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
+
             body.set("{\"tag_name\":123,\"html_url\":456,\"published_at\":789}");
             assertThat(checker.check(true).status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
 
@@ -194,8 +200,13 @@ class PortalReleaseCheckerTest {
         }
 
         // Negative TTL rejected
-        assertThatThrownBy(() -> new PortalReleaseChecker(RestClient.create(), clock, "https://example.invalid", "3.0.0", Duration.ofSeconds(-1)))
-            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> {
+            try (PortalReleaseChecker ignored = new PortalReleaseChecker(
+                RestClient.create(), clock, "https://example.invalid", "3.0.0", Duration.ofSeconds(-1)
+            )) {
+                assertThat(ignored).isNotNull();
+            }
+        }).isInstanceOf(IllegalArgumentException.class);
 
         // Single-flight concurrency without holding monitor across network I/O + bounded timeout
         HttpServer slowServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -249,7 +260,7 @@ class PortalReleaseCheckerTest {
         java.util.concurrent.CountDownLatch allowLeaderFail = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicBoolean leaderReleased = new java.util.concurrent.atomic.AtomicBoolean();
         RestClient throwingClient = RestClient.builder()
-            .requestFactory((uri, method) -> {
+            .requestFactory((_, _) -> {
                 leaderEntered.countDown();
                 try {
                     leaderReleased.set(allowLeaderFail.await(5, java.util.concurrent.TimeUnit.SECONDS));
@@ -290,7 +301,7 @@ class PortalReleaseCheckerTest {
         java.util.concurrent.CountDownLatch releaseSecondLeader = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.atomic.AtomicBoolean secondLeaderReleased = new java.util.concurrent.atomic.AtomicBoolean();
         RestClient blockingClient = RestClient.builder()
-            .requestFactory((uri, method) -> {
+            .requestFactory((_, _) -> {
                 secondLeaderEntered.countDown();
                 try {
                     secondLeaderReleased.set(releaseSecondLeader.await(5, java.util.concurrent.TimeUnit.SECONDS));
@@ -313,13 +324,15 @@ class PortalReleaseCheckerTest {
                     assertThat(interruptedView.status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
                     assertThat(Thread.currentThread().isInterrupted()).isTrue();
                 } finally {
-                    Thread.interrupted();
+                    if (Thread.interrupted()) {
+                        assertThat(Thread.currentThread().isInterrupted()).isFalse();
+                    }
                 }
             } finally {
                 releaseSecondLeader.countDown();
-                holderFuture.handle((ok, err) -> null).get(5, java.util.concurrent.TimeUnit.SECONDS);
-                assertThat(secondLeaderReleased.get()).isTrue();
+                holderFuture.handle((_, _) -> null).get(5, java.util.concurrent.TimeUnit.SECONDS);
             }
+            assertThat(secondLeaderReleased.get()).isTrue();
         }
     }
 
@@ -385,7 +398,7 @@ class PortalReleaseCheckerTest {
 
             // 1. fetchLatest failure logs WARN with non-null ThrowableProxy (stack preserved)
             RestClient failingFetchClient = RestClient.builder()
-                .requestFactory((uri, method) -> {
+                .requestFactory((_, _) -> {
                     throw new java.io.IOException("simulated fetch network error");
                 })
                 .build();

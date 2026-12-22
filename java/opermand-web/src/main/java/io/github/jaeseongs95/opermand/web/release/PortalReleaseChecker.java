@@ -27,6 +27,7 @@ import tools.jackson.core.JacksonException;
 import tools.jackson.core.JsonParser;
 import tools.jackson.core.JsonToken;
 import tools.jackson.core.ObjectReadContext;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.json.JsonFactory;
 
 import io.github.jaeseongs95.opermand.web.admin.AdminApiConfiguration;
@@ -51,7 +52,9 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(5);
     private static final Duration READ_TIMEOUT = Duration.ofSeconds(8);
     private static final Logger LOG = LoggerFactory.getLogger(PortalReleaseChecker.class);
-    private static final JsonFactory JSON = new JsonFactory();
+    private static final JsonFactory JSON = JsonFactory.builder()
+        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+        .build();
 
     private final RestClient restClient;
     private final HttpClient ownedHttpClient;
@@ -185,7 +188,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
                 .uri(URI.create(releaseApiUrl))
                 .header(HttpHeaders.ACCEPT, "application/vnd.github+json")
                 .header(HttpHeaders.USER_AGENT, "Opermand/" + currentVersion)
-                .exchange((req, res) -> {
+                .exchange((_, res) -> {
                     if (!res.getStatusCode().is2xxSuccessful()) {
                         return null;
                     }
@@ -300,6 +303,9 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
                     case "prerelease" -> prerelease = token == JsonToken.VALUE_TRUE;
                     default -> parser.skipChildren();
                 }
+            }
+            if (parser.nextToken() != null) {
+                return null;
             }
         }
         if (tagName == null || tagName.isBlank()) {

@@ -134,7 +134,7 @@ export async function renderServersView(
   root,
   { registerCleanup = () => {}, isStale = () => false, signal = undefined, session = null, onSessionUpdated = null, initialTab = null } = {}
 ) {
-  const feedbackSlot = el('div', { 'aria-live': 'polite' });
+  const feedbackSlot = el('div');
   const targetsSlot = el('div', {}, createLoadingState());
 
   const targetsCard = el('section', {
@@ -208,6 +208,16 @@ export async function renderServersView(
     desktopCard
   );
 
+  /**
+   * @param {Array<{
+   *   id: string,
+   *   displayName?: string,
+   *   enabled?: boolean,
+   *   platform?: string,
+   *   revision?: string,
+   *   capabilities?: Record<string, boolean>,
+   * }>} targets
+   */
   function buildReadOnlyTargetsView(targets) {
     if (!targets.length) {
       return createEmptyState({ title: t('noneText') });
@@ -240,7 +250,7 @@ export async function renderServersView(
     let capacityVersion = cap.version;
     let metricsSeq = 0;
     let metricsAbort = null;
-    const capStatus = el('div', { 'aria-live': 'polite' });
+    const capStatus = el('div');
     const saveBtn = el('button', { type: 'submit', className: 'btn', textContent: t('saveCapacity') });
     const refreshLiveBtn = el('button', {
       type: 'button',
@@ -443,7 +453,7 @@ export async function renderServersView(
 
     const desktopHintId = 'desktop-canvas-hint';
     const targetSelect = el('select', { 'aria-label': t('desktopTargetLabel') });
-    const dStatus = el('div', { 'aria-live': 'polite' });
+    const dStatus = el('div');
     const frameMeta = el('p', { className: 'muted small-meta', textContent: t('desktopNoSessionHint') });
     const frameImg = el('img', { className: 'desktop-frame', alt: t('desktopPanelTitle'), hidden: true });
     const canvasWrap = el('div', {
@@ -590,9 +600,20 @@ export async function renderServersView(
           geo: detailObj.geometryRevision,
         });
         if (detailObj.data) {
-          frameImg.src = `data:${detailObj.mimeType || 'image/png'};base64,${detailObj.data}`;
-          frameImg.hidden = false;
-          canvasWrap.hidden = false;
+          const allowedDesktopImageMimes = new Set(['image/png', 'image/jpeg', 'image/webp']);
+          const rawMime = (detailObj.mimeType == null || detailObj.mimeType === '')
+            ? 'image/png'
+            : (typeof detailObj.mimeType === 'string' ? detailObj.mimeType.trim().toLowerCase() : '');
+          if (allowedDesktopImageMimes.has(rawMime)) {
+            frameImg.src = `data:${rawMime};base64,${detailObj.data}`;
+            frameImg.hidden = false;
+            canvasWrap.hidden = false;
+          } else {
+            frameImg.removeAttribute('src');
+            frameImg.hidden = true;
+            canvasWrap.hidden = true;
+            dStatus.replaceChildren(alertBox(ALERT_TONE.ERROR, t('requestFailed')));
+          }
         }
       } else if (lastFrame) {
         const plainDetail = res.detail && !res.detail.startsWith('{') ? res.detail : '';

@@ -1,5 +1,5 @@
 import { API_ERROR_CODE, RELEASE_CHECK_STATUS, apiRequest, getSessionSeq, probeSession, signOut } from './assets/api.js';
-import { ADMIN_AUTH_MODE, ALERT_TONE, clearToasts, createLoadingState, el, makeReloadButton, runLocked, showToast } from './assets/dom.js';
+import { isSafeHttpOrRelativeUrl, ADMIN_AUTH_MODE, ALERT_TONE, clearToasts, createLoadingState, el, makeReloadButton, runLocked, showToast } from './assets/dom.js';
 import {
   UI_LOCALE,
   UI_THEME,
@@ -75,6 +75,15 @@ function syncLangSelect(selectEl) {
   selectEl.setAttribute('aria-label', t('languageLabel', {}, activeLang));
 }
 
+/**
+ * @param {{
+ *   __error?: boolean,
+ *   updateAvailable?: boolean,
+ *   latestVersion?: string,
+ *   currentVersion?: string,
+ *   status?: string,
+ * } | null} ver
+ */
 function renderVersionBadge(ver) {
   const updatesLink = document.querySelector('.sidebar nav a[data-nav-path="/updates"]');
   if (!currentSession?.authenticated || !ver) {
@@ -264,6 +273,9 @@ function localizedAuthMode(mode, lang = getLang()) {
   return mode || '';
 }
 
+/**
+ * @param {any} session
+ */
 function updateChrome(session) {
   currentSession = session;
   if (session?.mode) {
@@ -271,7 +283,7 @@ function updateChrome(session) {
   }
   brandName.textContent = session?.bridgeDisplayName || 'Opermand';
   brandTarget.textContent = session?.targetDisplayName || '';
-  if (session?.sourceUrl) {
+  if (session?.sourceUrl && isSafeHttpOrRelativeUrl(session.sourceUrl)) {
     sourceOfferLink.href = session.sourceUrl;
   }
   const authed = Boolean(session?.authenticated);
@@ -394,6 +406,7 @@ async function renderCurrentRoute({ moveFocus = false } = {}) {
       hasError: search.has('error'),
       onAuthenticated: async () => {
         const authSeq = getSessionSeq();
+        /** @type {any} */
         const refreshed = await probeSession({ force: true });
         if (isStale() || authSeq !== getSessionSeq()) {
           return;

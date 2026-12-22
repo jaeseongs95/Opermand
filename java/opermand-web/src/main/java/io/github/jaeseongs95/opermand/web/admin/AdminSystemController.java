@@ -126,6 +126,7 @@ public class AdminSystemController {
             OperationErrorCode.OPERATION_TOO_LARGE.name(),
             AdminApiErrorCode.INVALID_JSON.wireCode()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         helper.requireExactOrAllowedKeys(
             body,
             Set.of("acknowledged"),
@@ -224,6 +225,7 @@ public class AdminSystemController {
             OperationErrorCode.OPERATION_TOO_LARGE.name(),
             AdminApiErrorCode.INVALID_JSON.wireCode()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         helper.requireExactOrAllowedKeys(
             body,
             Set.of("policy", "expectedRevision", "reviewToken", "acknowledged"),

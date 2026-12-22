@@ -32,6 +32,22 @@ globalThis.document = {
 const { setCsrfToken } = await import('../../main/resources/static/assets/api.js');
 const { renderWorkView } = await import('../../main/resources/static/assets/work-view.js');
 
+async function mountWorkRoot() {
+  const root = new FakeElement('div');
+  let cleanup;
+  await renderWorkView(root, { registerCleanup: fn => { cleanup = fn; }, isStale: () => false });
+  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  return { root, cleanup, approveBtn };
+}
+
+async function mountAutoRefreshWork() {
+  const mounted = await mountWorkRoot();
+  const autoCheck = mounted.root.queryAll(n => n.tagName === 'INPUT' && n.type === 'checkbox')[0];
+  autoCheck.checked = true;
+  autoCheck.dispatch('change');
+  return mounted;
+}
+
 function jsonResponse(obj, status = 200) {
   return {
     ok: status >= 200 && status < 300,
@@ -150,9 +166,7 @@ test('work view step-up prompt uses ?stepUp=1 inline inside card for OIDC mode',
     return jsonResponse({}, 404);
   };
 
-  const root = new FakeElement('div');
-  await renderWorkView(root, { registerCleanup: () => {}, isStale: () => false });
-  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  const { root, approveBtn } = await mountWorkRoot();
   await approveBtn.click();
   await new Promise(r => setTimeout(r, 15));
 
@@ -299,9 +313,7 @@ test('200 text/html proxy intercept on /approve triggers SESSION_RELOAD_REQUIRED
     return jsonResponse({}, 404);
   };
 
-  const root = new FakeElement('div');
-  await renderWorkView(root, { registerCleanup: () => {}, isStale: () => false });
-  const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
+  const { root, approveBtn } = await mountWorkRoot();
   await approveBtn.click();
   await new Promise(r => setTimeout(r, 15));
 
@@ -396,16 +408,10 @@ test('auto-refresh pauses while an inline card prompt is active so user input is
       return jsonResponse({}, 404);
     };
 
-    let cleanup;
-    const root = new FakeElement('div');
-    await renderWorkView(root, { registerCleanup: fn => { cleanup = fn; }, isStale: () => false });
-    const autoCheck = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'checkbox')[0];
-    autoCheck.checked = true;
-    autoCheck.dispatch('change');
+    const { root, cleanup, approveBtn } = await mountAutoRefreshWork();
     assert.ok(capturedIntervalFn, 'Expected auto-refresh interval to be registered');
 
     const countBeforeError = pendingFetchCount;
-    const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
     await approveBtn.click();
     await new Promise(r => setTimeout(r, 15));
 
@@ -462,15 +468,9 @@ test('auto-refresh pauses while a non-step-up inline decision error is visible u
       return jsonResponse({}, 404);
     };
 
-    let cleanup;
-    const root = new FakeElement('div');
-    await renderWorkView(root, { registerCleanup: fn => { cleanup = fn; }, isStale: () => false });
-    const autoCheck = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'checkbox')[0];
-    autoCheck.checked = true;
-    autoCheck.dispatch('change');
+    const { root, cleanup, approveBtn } = await mountAutoRefreshWork();
 
     const countBefore = pendingFetchCount;
-    const approveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
     await approveBtn.click();
     await new Promise(r => setTimeout(r, 15));
 

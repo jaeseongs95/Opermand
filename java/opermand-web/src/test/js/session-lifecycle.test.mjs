@@ -4,6 +4,16 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
+import { assertAbortsOnRouteLeave } from './helpers/test-fixtures.mjs';
+
+function commonAppGetResponse(url, version = '4.5.2') {
+  if (url === '/api/version') return jsonResponse({ currentVersion: version, status: 'up_to_date' });
+  if (url === '/api/targets') return jsonResponse({ targets: [] });
+  if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 0 });
+  if (url.startsWith('/api/pending')) return jsonResponse([]);
+  if (url === '/api/operations/reconciliation') return jsonResponse({ unknownCount: 0, budget: 32 });
+  return null;
+}
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const STATIC_ROOT = path.resolve(__dirname, '../../main/resources/static');
@@ -244,7 +254,7 @@ test('app lifecycle coalesces pageshow+visibilitychange, blocks stale probe afte
     resolveStaleProbe();
     await flush(20);
     assert.equal(globalThis.location.pathname, '/signed-out');
-    assert.equal(bodyEl.classList.contains('is-unauthenticated'), true, 'Stale probe must not re-authenticate signed-out chrome');
+    assert.equal(bodyEl.classList.contains('is-unauthenticated'), true, 'Stale probe must not re-authenticate signed out chrome');
     assert.equal(api.getCsrfToken(), null);
 
     // 3. bootstrap() receiving 200 text/html (SESSION_RELOAD_REQUIRED) renders Reload page CTA, never Token password login
@@ -289,8 +299,11 @@ test('styles.css mobile breakpoint enforces >= 44px touch targets for inline car
     assert.ok(mobileBlock.includes(selector), `Expected mobile 44px touch target selector ${selector} in styles.css`);
   }
   assert.match(mobileBlock, /min-height:\s*44px/);
-  assert.match(mobileBlock, /\.toast-region\s*\{[^}]*position:\s*static[^}]*inset:\s*auto[^}]*width:\s*100%/);
+  assert.match(mobileBlock, /\.toast-region\s*\{[^}]*position:\s*sticky[^}]*top:\s*8px[^}]*width:\s*100%/);
   assert.match(mobileBlock, /\.toast-region:empty\s*\{[^}]*display:\s*none/);
+  assert.match(css, /\.toast-region\s*\{[^}]*position:\s*sticky[^}]*top:\s*8px/);
+  assert.match(css, /\.toast-dismiss\s*\{/);
+  assert.match(mobileBlock, /\.toast-dismiss\s*\{[^}]*min-width:\s*44px[^}]*min-height:\s*44px/);
   assert.match(css, /\.toast\s*\{[^}]*overflow-wrap:\s*anywhere/);
   assert.match(css, /\.input-with-action\s+\.btn\s*\{[^}]*white-space:\s*nowrap/);
 
@@ -385,26 +398,7 @@ test('devices, sessions, and reconciliation views propagate route AbortSignal an
     ['sessions', renderSessionsView],
     ['reconciliation', renderReconciliationView],
   ]) {
-    let capturedSignal = null;
-    const ctrl = new AbortController();
-    globalThis.fetch = async (url, opts = {}) => {
-      capturedSignal = opts.signal;
-      return new Promise((_, reject) => {
-        opts.signal.addEventListener('abort', () => {
-          const err = new Error('aborted');
-          err.name = 'AbortError';
-          reject(err);
-        });
-      });
-    };
-    const root = new FakeElement('div');
-    const pending = renderFn(root, { isStale: () => ctrl.signal.aborted, signal: ctrl.signal });
-    await flush(5);
-    assert.ok(capturedSignal && !capturedSignal.aborted, `Expected active signal for ${label}`);
-    ctrl.abort();
-    await pending;
-    assert.equal(capturedSignal.aborted, true, `Expected aborted signal on route leave for ${label}`);
-    assert.equal(root.queryAll(n => n.getAttribute('role') === 'alert').length, 0, `No error alert after abort in ${label}`);
+    await assertAbortsOnRouteLeave(label, renderFn);
   }
 });
 
@@ -498,11 +492,8 @@ test('token login preserves ?tab=keys query string on /oauth and redirects /logi
         authenticated = true;
         return jsonResponse({ ok: true });
       }
-      if (url === '/api/version') return jsonResponse({ currentVersion: '4.5.2', status: 'up_to_date' });
-      if (url === '/api/targets') return jsonResponse({ targets: [] });
-      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 0 });
-      if (url.startsWith('/api/pending')) return jsonResponse([]);
-      if (url === '/api/operations/reconciliation') return jsonResponse({ unknownCount: 0, budget: 32 });
+      const common = commonAppGetResponse(url, '4.5.2');
+      if (common) return common;
       if (url === '/api/oauth/control') return jsonResponse(oauthControlStub);
       if (url === '/api/oauth/policy') return jsonResponse(oauthPolicyStub);
       if (url === '/api/oauth/consent/current') return jsonResponse({ pending: false });
@@ -826,11 +817,8 @@ test('visibilitychange session refresh probe logs a warning instead of silently 
         return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'vis-csrf' });
       }
       if (url === '/api/source-offer') return jsonResponse({ url: 'https://github.com/jaeseongs95/Opermand' });
-      if (url === '/api/version') return jsonResponse({ currentVersion: '4.5.2', status: 'up_to_date' });
-      if (url === '/api/targets') return jsonResponse({ targets: [] });
-      if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: 0 });
-      if (url.startsWith('/api/pending')) return jsonResponse([]);
-      if (url === '/api/operations/reconciliation') return jsonResponse({ unknownCount: 0, budget: 32 });
+      const common = commonAppGetResponse(url, '4.5.2');
+      if (common) return common;
       return jsonResponse({});
     };
 

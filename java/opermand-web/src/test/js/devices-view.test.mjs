@@ -155,7 +155,7 @@ test('renderDevicesView scrolls feedback into view and emits error toast on issu
   const root = new FakeElement('div');
   await renderDevicesView(root, { session: { mode: 'token', authenticated: true } });
 
-  const feedbackSlot = root.queryAll(n => n.getAttribute('aria-live') === 'polite')[0];
+  const feedbackSlot = root.queryAll(n => n.className === 'card-feedback')[0];
   assert.ok(feedbackSlot);
 
   // Issue error -> scroll + error toast

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeElement } from './helpers/fake-dom.mjs';
+import { assertAbortsOnRouteLeave } from './helpers/test-fixtures.mjs';
 
 
 globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
@@ -163,26 +164,7 @@ test('renderBridgeView submits edited settings with revision, sends acknowledged
   assert.ok(root.queryAll(n => n.getAttribute('role') === 'alert').some(a => a.textContent.includes('ENV_SAVE_FAILED')));
 
   // Route-leave AbortController aborts in-flight /api/environment load cleanly without rendering error alert
-  let capturedSignal = null;
-  const routeController = new AbortController();
-  globalThis.fetch = async (url, opts = {}) => {
-    capturedSignal = opts.signal;
-    return new Promise((_, reject) => {
-      opts.signal.addEventListener('abort', () => {
-        const err = new Error('aborted');
-        err.name = 'AbortError';
-        reject(err);
-      });
-    });
-  };
-  const abortRoot = new FakeElement('div');
-  const pending = renderBridgeView(abortRoot, { isStale: () => routeController.signal.aborted, signal: routeController.signal });
-  await new Promise(r => setTimeout(r, 5));
-  assert.ok(capturedSignal && !capturedSignal.aborted);
-  routeController.abort();
-  await pending;
-  assert.equal(capturedSignal.aborted, true);
-  assert.equal(abortRoot.queryAll(n => n.getAttribute('role') === 'alert').length, 0);
+  await assertAbortsOnRouteLeave('bridge', renderBridgeView);
 });
 
 test('renderBridgeView renders unit hints, bool/url/secret/custom controls, readonly tab, search filter, keyboard tabs, discard, and 404/500/restart states', async () => {
@@ -299,11 +281,12 @@ test('renderBridgeView renders unit hints, bool/url/secret/custom controls, read
     await tabs[0].dispatch('keydown', { key: 'ArrowRight' });
     assert.equal(tabs[1].getAttribute('aria-selected'), 'true');
     await tabs[0].dispatch('keydown', { key: 'ArrowLeft' });
-    assert.equal(tabs.at(-1)?.getAttribute('aria-selected'), 'true');
+    const lastTab = tabs[tabs.length - 1];
+    assert.equal(lastTab?.getAttribute('aria-selected'), 'true');
     await tabs[0].dispatch('keydown', { key: 'Home' });
     assert.equal(tabs[0].getAttribute('aria-selected'), 'true');
     await tabs[0].dispatch('keydown', { key: 'End' });
-    assert.equal(tabs.at(-1)?.getAttribute('aria-selected'), 'true');
+    assert.equal(lastTab?.getAttribute('aria-selected'), 'true');
 
     // 7. Restart with step-up retry -> restartRequested=true starts poller; cleanup stops it; error path shows alert
     const restartBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Restart service')[0];

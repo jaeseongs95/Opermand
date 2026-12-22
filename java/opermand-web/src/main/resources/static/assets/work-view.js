@@ -329,7 +329,9 @@ export async function renderWorkView(
         srcBtn.addEventListener('click', () => void runLocked(srcBtn, () => inspectSource(op.id, srcBtn)));
       }
 
-      const payloadText = op.command || op.remotePath || op.fileName || op.id;
+      /** @type {{ command?: string, remotePath?: string, fileName?: string, id?: string }} */
+      const payloadOp = op;
+      const payloadText = payloadOp.command || payloadOp.remotePath || payloadOp.fileName || payloadOp.id;
       list.append(el('article', { className: 'card nested-card' },
         el('div', { className: 'row' },
           el('strong', { textContent: `${formatOpKind(op.kind)} · ${op.targetId}` }),

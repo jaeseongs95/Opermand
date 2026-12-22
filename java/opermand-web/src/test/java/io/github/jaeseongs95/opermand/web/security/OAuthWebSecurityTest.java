@@ -24,6 +24,7 @@ import java.util.function.Supplier;
 
 import jakarta.servlet.Filter;
 import jakarta.servlet.http.Cookie;
+import jakarta.servlet.http.HttpServletRequestWrapper;
 import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.BeansException;
@@ -95,8 +96,12 @@ class OAuthWebSecurityTest {
 
     @Test
     void isOAuthEndpointPathMatchesOnlyOAuthEndpointsAndHandlesNullServletPath() {
-        MockHttpServletRequest nullPathReq = new MockHttpServletRequest("GET", "/");
-        nullPathReq.setServletPath(null);
+        HttpServletRequestWrapper nullPathReq = new HttpServletRequestWrapper(new MockHttpServletRequest("GET", "/")) {
+            @Override
+            public String getServletPath() {
+                return null;
+            }
+        };
         assertThat(McpSecurityConfiguration.isOAuthEndpointPath(nullPathReq)).isFalse();
 
         for (String match : List.of(
@@ -241,7 +246,7 @@ class OAuthWebSecurityTest {
         OAuthRepository stubRepo = (OAuthRepository) Proxy.newProxyInstance(
             OAuthRepository.class.getClassLoader(),
             new Class<?>[]{OAuthRepository.class},
-            (proxy, method, args) -> {
+            (_, method, _) -> {
                 if ("isTokenFamilyActive".equals(method.getName())) {
                     return familyActive.get();
                 }
@@ -279,7 +284,7 @@ class OAuthWebSecurityTest {
             FIXED_CLOCK,
             new SecureRandom()
         );
-        OAuthTokenService tokenService = new OAuthTokenService(runtime, stubRepo, codec, event -> {}, noopTx);
+        OAuthTokenService tokenService = new OAuthTokenService(runtime, stubRepo, codec, _ -> {}, noopTx);
         OAuthBearerAuthenticator authenticator = new OAuthBearerAuthenticator(
             enabledOAuth, keyRingHolder, codec, tokenService, uriPolicy, FIXED_CLOCK
         );
@@ -502,7 +507,7 @@ class OAuthWebSecurityTest {
         OAuthRepository stubRepo = (OAuthRepository) Proxy.newProxyInstance(
             OAuthRepository.class.getClassLoader(),
             new Class<?>[]{OAuthRepository.class},
-            (proxy, method, args) -> {
+            (_, method, args) -> {
                 if ("existsUnconsumedHandoff".equals(method.getName()) && args != null && args.length >= 1) {
                     return expectedHash.equals(args[0]);
                 }
@@ -536,7 +541,7 @@ class OAuthWebSecurityTest {
         OAuthConsentService consentService = new OAuthConsentService(
             consentRuntime,
             stubRepo,
-            event -> {},
+            _ -> {},
             noopTx
         );
 
@@ -589,7 +594,7 @@ class OAuthWebSecurityTest {
                 @Override public List<io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary> listAll() { return List.of(); }
                 @Override public boolean appendRevocationIfAbsent(io.github.jaeseongs95.opermand.domain.device.DeviceTokenId id, Instant revokedAt, String revokedBy) { return false; }
             },
-            event -> {},
+            _ -> {},
             new io.github.jaeseongs95.opermand.domain.id.Sha256Digester(),
             FIXED_CLOCK,
             new java.security.SecureRandom()

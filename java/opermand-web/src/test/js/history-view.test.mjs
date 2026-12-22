@@ -201,8 +201,9 @@ test('history view uses byte nextOffset for multibyte UTF-8 output and keeps pag
   await new Promise(r => setTimeout(r, 15));
 
   assert.deepEqual(outputOffsets, [0, 9]);
-  const outputText = /** @type {any} */ (root.queryAll(n => n.tagName === 'PRE').at(-1))?.textContent;
-  assert.equal(outputText, '가나다라마바');
+  const preNodes = root.queryAll(n => n.tagName === 'PRE');
+  const lastPre = preNodes[preNodes.length - 1];
+  assert.equal(lastPre?.textContent, '가나다라마바');
   cleanupFn?.();
 });
 
@@ -509,7 +510,7 @@ test('history-view blocks unsafe downloadUrl schemes and preserves page state wh
   const targetCell = root.queryAll(n => n.tagName === 'TD' && n.textContent === 'win-01')[0];
   assert.equal(targetCell.className, 'cell-target');
 
-  // Unsafe javascript: downloadUrl is blocked (no anchor rendered)
+  // Unsafe "javascript:" downloadUrl is blocked (no anchor rendered)
   const inspectBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Inspect')[0];
   await inspectBtn.click();
   await new Promise(r => setTimeout(r, 15));
@@ -518,12 +519,15 @@ test('history-view blocks unsafe downloadUrl schemes and preserves page state wh
   await new Promise(r => setTimeout(r, 15));
   assert.equal(root.queryAll(n => n.tagName === 'A' && n.href === 'javascript:alert(1)').length, 0);
 
-  // Failed pagination does not advance cursorStack / currentCursor
+  // Failed pagination does not advance cursorStack / currentCursor and preserves existing rows + pagination
   failNextPage = true;
   const nextBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Load next page')[0];
   await nextBtn.click();
   await new Promise(r => setTimeout(r, 15));
   assert.ok(root.queryAll(n => n.textContent.includes('page-2 unavailable')).length > 0);
+  assert.ok(root.queryAll(n => n.tagName === 'TD' && n.textContent === 'win-01').length === 1, 'Existing page-1 rows must remain visible after page-2 failure');
+  assert.ok(root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Load next page').length === 1, 'Pagination bar must remain visible after page-2 failure');
+  assert.equal(root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Previous page').length, 0, 'Cursor stack must not advance on page-2 failure');
   // Retrying page 1 -> page 2 succeeds with Previous page enabled only after success (page 2)
   failNextPage = false;
   const searchBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Search')[0];

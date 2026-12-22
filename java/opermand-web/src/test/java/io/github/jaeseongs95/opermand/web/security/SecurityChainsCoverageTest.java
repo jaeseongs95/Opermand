@@ -54,7 +54,6 @@ import org.springframework.test.web.servlet.MvcResult;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
-import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -182,7 +181,7 @@ class SecurityChainsCoverageTest {
         agentReq.addHeader(HttpHeaders.AUTHORIZATION, "Bearer claude-agent-secret-token-1");
         MockHttpServletResponse agentResp = new MockHttpServletResponse();
         final Object[] capturedPrincipal = new Object[1];
-        agentFilter.doFilter(agentReq, agentResp, (req, res) -> {
+        agentFilter.doFilter(agentReq, agentResp, (_, _) -> {
             Authentication auth = SecurityContextHolder.getContext().getAuthentication();
             capturedPrincipal[0] = auth != null ? auth.getPrincipal() : null;
         });
@@ -198,7 +197,7 @@ class SecurityChainsCoverageTest {
             ORIGIN, "", "", null, "", null, "", "", false
         );
         InMemoryDeviceStore store = new InMemoryDeviceStore();
-        DeviceTokenService devices = new DeviceTokenService(store, e -> { }, new Sha256Digester(), clock, new java.security.SecureRandom());
+        DeviceTokenService devices = new DeviceTokenService(store, _ -> { }, new Sha256Digester(), clock, new java.security.SecureRandom());
         LoginRefusalRecorder recorder = new LoginRefusalRecorder(new NoopStreakLog(), clock);
         BearerTokenAuthenticationProvider provider = new BearerTokenAuthenticationProvider(settings, devices, recorder);
 
@@ -362,6 +361,7 @@ class SecurityChainsCoverageTest {
                 .andExpect(jsonPath("$.code").value("ORIGIN_REJECTED"));
 
             MvcResult loginRes = mvc.perform(post(TokenLoginFilter.LOGIN_PATH).servletPath(TokenLoginFilter.LOGIN_PATH)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_FORM_URLENCODED)
                     .header(HttpHeaders.ORIGIN, ORIGIN)
                     .param("token", ADMIN_TOKEN))
                 .andExpect(status().isFound())
@@ -444,6 +444,7 @@ class SecurityChainsCoverageTest {
             mvc.perform(get("/assets/app.js").servletPath("/assets/app.js").session(expStatic))
                 .andExpect(status().isOk());
             mvc.perform(post(TokenLoginFilter.LOGIN_PATH).servletPath(TokenLoginFilter.LOGIN_PATH)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_FORM_URLENCODED)
                     .session(expLogin)
                     .header(HttpHeaders.ORIGIN, ORIGIN)
                     .param("token", ADMIN_TOKEN))
@@ -478,6 +479,7 @@ class SecurityChainsCoverageTest {
 
             // Step-up reauth refreshes stale auth time in browser session (idle <30m, step-up >15m)
             MvcResult reauthLogin = mvc.perform(post(TokenLoginFilter.LOGIN_PATH).servletPath(TokenLoginFilter.LOGIN_PATH)
+                    .contentType(org.springframework.http.MediaType.APPLICATION_FORM_URLENCODED)
                     .header(HttpHeaders.ORIGIN, ORIGIN)
                     .param("token", ADMIN_TOKEN))
                 .andExpect(status().isFound())
@@ -638,7 +640,7 @@ class SecurityChainsCoverageTest {
 
         @Bean
         DeviceTokenService deviceTokenService(DeviceTokenStore store, Digester digester, Clock testClock) {
-            return new DeviceTokenService(store, e -> { }, digester, testClock, new java.security.SecureRandom());
+            return new DeviceTokenService(store, _ -> { }, digester, testClock, new java.security.SecureRandom());
         }
 
         @Bean
@@ -659,13 +661,13 @@ class SecurityChainsCoverageTest {
     @RestController
     static class DummyProtectedController {
         @GetMapping({"/api/maintenance/status", "/api/capacity", "/api/targets", "/api/environment", "/api/source-offer", "/assets/app.js", "/downloads/{id}/{nonce}", "/login/oauth2/code/oidc"})
-        String okGet(@PathVariable(required = false) String id, @PathVariable(required = false) String nonce) {
-            return id == null && nonce == null ? "ok" : "ok";
+        String okGet() {
+            return "ok";
         }
 
         @PostMapping({"/api/capacity", "/api/{id:[a-f0-9]{48}}/approve"})
-        String okPost(@PathVariable(required = false) String id) {
-            return id == null ? "ok" : "ok";
+        String okPost() {
+            return "ok";
         }
 
         @PutMapping("/api/capacity")

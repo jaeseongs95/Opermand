@@ -99,8 +99,9 @@ test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-r
   assert.ok(reviewBtn);
   await reviewBtn.click();
   await new Promise(r => setTimeout(r, 15));
+  /** @type {any} */
   const ackCheck = root.queryAll(n => n.tagName === 'INPUT' && n.type === 'checkbox').at(-1);
-  /** @type {any} */ (ackCheck).checked = true;
+  ackCheck.checked = true;
   await ackCheck.dispatch('change');
 
   // Step 2: Submit form -> 403 OWNER_REAUTH_REQUIRED -> Step-Up -> auto-retry succeeds
@@ -122,7 +123,7 @@ test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-r
   forceError = true;
   await reviewBtn.click();
   await new Promise(r => setTimeout(r, 15));
-  /** @type {any} */ (ackCheck).checked = true;
+  ackCheck.checked = true;
   await ackCheck.dispatch('change');
   await form.dispatch('submit');
   await new Promise(r => setTimeout(r, 20));
@@ -251,6 +252,7 @@ test('renderCommandPolicyPanel covers visual edits, rule switching, cancel remov
   const textareas = root.queryAll(n => n.tagName === 'TEXTAREA');
   textareas[0].value = 'uptime\nid';
   await textareas[0].dispatch('input');
+  /** @type {any} */
   const jsonArea = textareas.at(-1);
   assert.ok(jsonArea.value.includes('"uptime"'));
   assert.ok(jsonArea.value.includes('"automaticUploads": true'));
@@ -270,13 +272,13 @@ test('renderCommandPolicyPanel covers visual edits, rule switching, cancel remov
     '{"targets":[{"targetId":42}]}',
     '{"targets":[{"targetId":"alpha","deniedCommands":[99]}]}',
   ]) {
-    /** @type {any} */ (jsonArea).value = bad;
+    jsonArea.value = bad;
     await applyBtn.click();
     assert.ok(root.queryAll(n => n.getAttribute('role') === 'alert').length === 1);
   }
 
   // Valid JSON apply updates draftDoc and visual form
-  /** @type {any} */ (jsonArea).value = JSON.stringify({ targets: [{ targetId: 'alpha', os: 'linux', commands: ['date'], deniedCommands: [] }] });
+  jsonArea.value = JSON.stringify({ targets: [{ targetId: 'alpha', os: 'linux', commands: ['date'], deniedCommands: [] }] });
   await applyBtn.click();
   assert.equal(root.queryAll(n => n.tagName === 'SELECT')[0].children.length, 1);
 

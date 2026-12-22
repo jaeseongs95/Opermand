@@ -448,20 +448,34 @@ class SessionProbeControllerTest {
         assertProblem(noStoreController.revokeSession(noStoreReq, new MockHttpServletResponse(), ownerAuth()), HttpStatus.SERVICE_UNAVAILABLE, "SESSION_STORE_UNAVAILABLE");
         assertProblem(noStoreController.revokeAllSessions(noStoreReq, new MockHttpServletResponse(), ownerAuth()), HttpStatus.SERVICE_UNAVAILABLE, "SESSION_STORE_UNAVAILABLE");
 
-        for (String badJson : List.of("", "[]", "{\"extra\":1}", "{\"ttlMinutes\":\"60\"}")) {
+        for (String badJson : List.of("", "[]")) {
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/policy");
             req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
             req.setContentType("application/json");
             req.setContent(badJson.getBytes(StandardCharsets.UTF_8));
-            assertThat(controller.updatePolicy(req, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertProblem(controller.updatePolicy(req, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        for (String badJson : List.of("{\"extra\":1}", "{\"ttlMinutes\":\"60\"}")) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/policy");
+            req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+            req.setContentType("application/json");
+            req.setContent(badJson.getBytes(StandardCharsets.UTF_8));
+            assertProblem(controller.updatePolicy(req, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
 
-        for (String badRevoke : List.of("", "[]", "{\"other\":\"1\"}", "{\"familyId\":\"  \"}", "{\"familyId\":\"" + "x".repeat(40) + "\"}")) {
+        for (String badRevoke : List.of("", "[]")) {
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/revoke");
             req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
             req.setContentType("application/json");
             req.setContent(badRevoke.getBytes(StandardCharsets.UTF_8));
-            assertThat(controller.revokeSession(req, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertProblem(controller.revokeSession(req, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        for (String badRevoke : List.of("{\"other\":\"1\"}", "{\"familyId\":\"  \"}", "{\"familyId\":\"" + "x".repeat(40) + "\"}")) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/revoke");
+            req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, updatedFam);
+            req.setContentType("application/json");
+            req.setContent(badRevoke.getBytes(StandardCharsets.UTF_8));
+            assertProblem(controller.revokeSession(req, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
 
         // Revoke current session clears session + cookie
@@ -518,12 +532,19 @@ class SessionProbeControllerTest {
         hugeReauth.setContent(oversized);
         assertProblem(controller.reauth(hugeReauth, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
 
-        for (String badReauth : List.of("[]", "{", "{\"token\":123}", "{\"other\":\"x\"}", "{\"token\":\"a\"} trailing")) {
+        for (String badReauth : List.of("[]", "{", "{\"token\":\"a\"} trailing")) {
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/reauth");
             req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
             req.setContentType("application/json");
             req.setContent(badReauth.getBytes(StandardCharsets.UTF_8));
-            assertThat(controller.reauth(req, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertProblem(controller.reauth(req, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        for (String badReauth : List.of("{\"token\":123}", "{\"other\":\"x\"}")) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/reauth");
+            req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
+            req.setContentType("application/json");
+            req.setContent(badReauth.getBytes(StandardCharsets.UTF_8));
+            assertProblem(controller.reauth(req, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
 
         // Principal identity + non-owner ROLE_VIEWER rejected
@@ -584,23 +605,39 @@ class SessionProbeControllerTest {
         for (String badPol : List.of(
             "{broken",
             "{\"ttlMinutes\":60} extra",
-            "{\"ttlMinutes\":60,\"ttlMinutes\":120}",
-            "{\"ttlMinutes\":9999999999999}",
-            "{}"
+            "{\"ttlMinutes\":60,\"ttlMinutes\":120}"
         )) {
             MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/policy");
             req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
             req.setContentType("application/json; charset=utf-8");
             req.setContent(badPol.getBytes(StandardCharsets.UTF_8));
-            assertThat(controller.updatePolicy(req, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertProblem(controller.updatePolicy(req, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_JSON");
         }
+        MockHttpServletRequest overflowPol = new MockHttpServletRequest("POST", "/api/session/policy");
+        overflowPol.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
+        overflowPol.setContentType("application/json; charset=utf-8");
+        overflowPol.setContent("{\"ttlMinutes\":9999999999999}".getBytes(StandardCharsets.UTF_8));
+        assertProblem(controller.updatePolicy(overflowPol, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
+        MockHttpServletRequest emptyObjPol = new MockHttpServletRequest("POST", "/api/session/policy");
+        emptyObjPol.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
+        emptyObjPol.setContentType("application/json; charset=utf-8");
+        emptyObjPol.setContent("{}".getBytes(StandardCharsets.UTF_8));
+        assertProblem(controller.updatePolicy(emptyObjPol, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         String sampleUuid = java.util.UUID.randomUUID().toString();
         for (String badRev : List.of(
             "{broken",
             "{\"familyId\":\"" + sampleUuid + "\"} extra",
             "{\"familyId\":\"" + sampleUuid + "\",\"familyId\":\"" + sampleUuid + "\"}",
+            "[]"
+        )) {
+            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/revoke");
+            req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
+            req.setContentType("application/json");
+            req.setContent(badRev.getBytes(StandardCharsets.UTF_8));
+            assertProblem(controller.revokeSession(req, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        for (String badRev : List.of(
             "{}",
-            "[]",
             "{\"familyId\":\"not-a-uuid\"}",
             "{\"familyId\":\"   \"}",
             "{\"familyId\":123}",
@@ -610,7 +647,7 @@ class SessionProbeControllerTest {
             req.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
             req.setContentType("application/json");
             req.setContent(badRev.getBytes(StandardCharsets.UTF_8));
-            assertThat(controller.revokeSession(req, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertProblem(controller.revokeSession(req, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
         // Oversized and empty bodies for policy, revoke, and reauth endpoints
         byte[] huge = ("{\"ttlMinutes\":60,\"pad\":\"" + "x".repeat(9_000) + "\"}").getBytes(StandardCharsets.UTF_8);
@@ -618,45 +655,52 @@ class SessionProbeControllerTest {
         hugePol.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
         hugePol.setContentType("application/json");
         hugePol.setContent(huge);
-        assertThat(controller.updatePolicy(hugePol, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.CONTENT_TOO_LARGE);
+        assertProblem(controller.updatePolicy(hugePol, ownerAuth()), HttpStatus.CONTENT_TOO_LARGE, "INVALID_OPERATION_INPUT");
 
         MockHttpServletRequest emptyPol = new MockHttpServletRequest("POST", "/api/session/policy");
         emptyPol.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
         emptyPol.setContentType("application/json");
         emptyPol.setContent(new byte[0]);
-        assertThat(controller.updatePolicy(emptyPol, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertProblem(controller.updatePolicy(emptyPol, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_JSON");
 
         MockHttpServletRequest arrPol = new MockHttpServletRequest("POST", "/api/session/policy");
         arrPol.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
         arrPol.setContentType("application/json");
         arrPol.setContent("[]".getBytes(StandardCharsets.UTF_8));
-        assertThat(controller.updatePolicy(arrPol, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertProblem(controller.updatePolicy(arrPol, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_JSON");
 
         MockHttpServletRequest hugeRev = new MockHttpServletRequest("POST", "/api/session/revoke");
         hugeRev.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
         hugeRev.setContentType("application/json");
         hugeRev.setContent(huge);
-        assertThat(controller.revokeSession(hugeRev, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.CONTENT_TOO_LARGE);
+        assertProblem(controller.revokeSession(hugeRev, new MockHttpServletResponse(), ownerAuth()), HttpStatus.CONTENT_TOO_LARGE, "INVALID_OPERATION_INPUT");
 
         MockHttpServletRequest emptyRev = new MockHttpServletRequest("POST", "/api/session/revoke");
         emptyRev.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
         emptyRev.setContentType("application/json");
         emptyRev.setContent(new byte[0]);
-        assertThat(controller.revokeSession(emptyRev, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertProblem(controller.revokeSession(emptyRev, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_JSON");
 
         // Reauth JSON body edge boundaries: oversized, non-object, trailing token, non-string token, unknown key, broken JSON
-        for (String badReauth : List.of("[]", "{\"token\":\"x\"} trailing", "{\"token\":123}", "{\"unknown\":\"x\"}", "{broken")) {
+        for (String badReauth : List.of("[]", "{\"token\":\"x\"} trailing", "{broken")) {
             MockHttpServletRequest reauthReq = new MockHttpServletRequest("POST", "/api/session/reauth");
             reauthReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
             reauthReq.setContentType("application/json");
             reauthReq.setContent(badReauth.getBytes(StandardCharsets.UTF_8));
-            assertThat(controller.reauth(reauthReq, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+            assertProblem(controller.reauth(reauthReq, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_JSON");
+        }
+        for (String badReauth : List.of("{\"token\":123}", "{\"unknown\":\"x\"}")) {
+            MockHttpServletRequest reauthReq = new MockHttpServletRequest("POST", "/api/session/reauth");
+            reauthReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
+            reauthReq.setContentType("application/json");
+            reauthReq.setContent(badReauth.getBytes(StandardCharsets.UTF_8));
+            assertProblem(controller.reauth(reauthReq, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
         MockHttpServletRequest oversizedReauth = new MockHttpServletRequest("POST", "/api/session/reauth");
         oversizedReauth.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, liveFam);
         oversizedReauth.setContentType("application/json");
         oversizedReauth.setContent(huge);
-        assertThat(controller.reauth(oversizedReauth, new MockHttpServletResponse(), ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertProblem(controller.reauth(oversizedReauth, new MockHttpServletResponse(), ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
 
         // SessionProbeResponse overload constructors preserve contract fields
         var r8 = new SessionProbeController.SessionProbeResponse("token", true, "Bridge", "prod", true, "csrf", true, 900L);
@@ -885,9 +929,7 @@ class SessionProbeControllerTest {
 
         MockHttpServletRequest famOnlyNoStoreGet = new MockHttpServletRequest("GET", "/api/session/policy");
         famOnlyNoStoreGet.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, fam1);
-        var noStoreBody = (SessionProbeController.SessionPolicyResponse) noStoreController.getPolicy(famOnlyNoStoreGet, ownerAuth()).getBody();
-        assertThat(noStoreBody).isNotNull();
-        assertThat(noStoreBody.effectiveExpiresAt()).isNull();
+        assertProblem(noStoreController.getPolicy(famOnlyNoStoreGet, ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
 
         // isStepUpFresh via HttpSession (no persistent family attribute): stale -> 403, fresh -> 200
         MockHttpServletRequest staleHttpPolicyPost = new MockHttpServletRequest("POST", "/api/session/policy");
@@ -1029,29 +1071,22 @@ class SessionProbeControllerTest {
         MockHttpSession session = new MockHttpSession();
         adapter.markAuthenticated(session, BASE_TIME);
 
-        // 1. Duplicate Content-Type header (via wrapper since MockHttpServletRequest.addHeader overwrites Content-Type) -> 415
-        MockHttpServletRequest dupCtBase = new MockHttpServletRequest("POST", "/api/session/reauth");
-        dupCtBase.setSession(session);
-        dupCtBase.setContentType("application/json");
-        dupCtBase.setContent(("{\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
-        jakarta.servlet.http.HttpServletRequest dupCt = new jakarta.servlet.http.HttpServletRequestWrapper(dupCtBase) {
-            @Override
-            public java.util.Enumeration<String> getHeaders(String name) {
-                if ("Content-Type".equalsIgnoreCase(name)) {
-                    return java.util.Collections.enumeration(List.of("application/json", "text/plain"));
-                }
-                return super.getHeaders(name);
-            }
-        };
-        assertProblem(controller.reauth(dupCt, ownerAuth()), HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+        // 1. Duplicate Content-Type header (via wrapper since MockHttpServletRequest.addHeader overwrites Content-Type) -> 415 across /reauth, /policy, /revoke
+        assertProblem(controller.reauth(withDuplicateContentType("/api/session/reauth", session, "{\"token\":\"" + ADMIN_TOKEN + "\"}"), ownerAuth()),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+        assertProblem(controller.updatePolicy(withDuplicateContentType("/api/session/policy", session, "{\"ttlMinutes\":120}"), ownerAuth()),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+        assertProblem(controller.revokeSession(withDuplicateContentType("/api/session/revoke", session, "{\"familyId\":\"00000000-0000-0000-0000-000000000001\"}"), new MockHttpServletResponse(), ownerAuth()),
+            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
 
-        // 2. Non-UTF-8 charset and arbitrary extra parameters -> 415
+        // 2. Non-UTF-8 charset and arbitrary extra parameters -> 415 across /reauth, /policy, /revoke
         for (String badCt : List.of("application/json; charset=iso-8859-1", "application/json; foo=bar", "application/json; charset=utf-8; foo=bar")) {
-            MockHttpServletRequest req = new MockHttpServletRequest("POST", "/api/session/reauth");
-            req.setSession(session);
-            req.addHeader("Content-Type", badCt);
-            req.setContent(("{\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
-            assertProblem(controller.reauth(req, ownerAuth()), HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+            assertProblem(controller.reauth(withContentType("/api/session/reauth", session, badCt, "{\"token\":\"" + ADMIN_TOKEN + "\"}"), ownerAuth()),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+            assertProblem(controller.updatePolicy(withContentType("/api/session/policy", session, badCt, "{\"ttlMinutes\":120}"), ownerAuth()),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+            assertProblem(controller.revokeSession(withContentType("/api/session/revoke", session, badCt, "{\"familyId\":\"00000000-0000-0000-0000-000000000001\"}"), new MockHttpServletResponse(), ownerAuth()),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
         }
 
         // 3. Invalid UTF-8 byte sequence (\xC3\x28) -> 400 INVALID_JSON on reauth, policy, revoke
@@ -1079,11 +1114,10 @@ class SessionProbeControllerTest {
         dupTokenReq.setSession(session);
         dupTokenReq.setContentType("application/json");
         dupTokenReq.setContent(("{\"token\":\"wrong\",\"token\":\"" + ADMIN_TOKEN + "\"}").getBytes(StandardCharsets.UTF_8));
-        assertThat(controller.reauth(dupTokenReq, ownerAuth()).getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertProblem(controller.reauth(dupTokenReq, ownerAuth()), HttpStatus.BAD_REQUEST, "INVALID_JSON");
 
         // 5. Non-canonical or whitespace-padded UUID rejected on revoke
         var fam = persistent.issueSession(new MockHttpServletRequest("POST", "/login/token"), new MockHttpServletResponse(), "owner", AdminAuthMode.TOKEN, BASE_TIME);
-        SessionProbeController persistentController = controller;
         for (String badFamilyId : List.of(
             "1-2-3-4-5",
             " " + fam.familyId() + " ",
@@ -1093,15 +1127,47 @@ class SessionProbeControllerTest {
             badUuidReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, fam);
             badUuidReq.setContentType("application/json");
             badUuidReq.setContent(("{\"familyId\":\"" + badFamilyId + "\"}").getBytes(StandardCharsets.UTF_8));
-            assertProblem(persistentController.revokeSession(badUuidReq, new MockHttpServletResponse(), ownerAuth()),
+            assertProblem(controller.revokeSession(badUuidReq, new MockHttpServletResponse(), ownerAuth()),
                 HttpStatus.BAD_REQUEST, "INVALID_OPERATION_INPUT");
         }
 
-        // 6. Revoked family attribute rejected by isOwnerSessionValid -> 401
+        // 6. Revoked family attribute rejected by isOwnerSessionValid -> 401 across GET/POST /policy, /revoke, /revoke-all
         persistent.revokeFamily(fam.familyId(), "owner");
         MockHttpServletRequest revokedReq = new MockHttpServletRequest("GET", "/api/session/policy");
         revokedReq.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, fam);
-        assertProblem(persistentController.getPolicy(revokedReq, ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        assertProblem(controller.getPolicy(revokedReq, ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        MockHttpServletRequest revokedPostPolicy = withContentType("/api/session/policy", null, "application/json", "{\"ttlMinutes\":120}");
+        revokedPostPolicy.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, fam);
+        assertProblem(controller.updatePolicy(revokedPostPolicy, ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        MockHttpServletRequest revokedRevoke = withContentType("/api/session/revoke", null, "application/json", "{\"familyId\":\"" + fam.familyId() + "\"}");
+        revokedRevoke.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, fam);
+        assertProblem(controller.revokeSession(revokedRevoke, new MockHttpServletResponse(), ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+        MockHttpServletRequest revokedRevokeAll = new MockHttpServletRequest("POST", "/api/session/revoke-all");
+        revokedRevokeAll.setAttribute(AdminPersistentSessionService.REQ_ATTR_SESSION, fam);
+        assertProblem(controller.revokeAllSessions(revokedRevokeAll, new MockHttpServletResponse(), ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
+    }
+
+    private static jakarta.servlet.http.HttpServletRequest withDuplicateContentType(String path, MockHttpSession session, String body) {
+        MockHttpServletRequest base = withContentType(path, session, "application/json", body);
+        return new jakarta.servlet.http.HttpServletRequestWrapper(base) {
+            @Override
+            public java.util.Enumeration<String> getHeaders(String name) {
+                if ("Content-Type".equalsIgnoreCase(name)) {
+                    return java.util.Collections.enumeration(List.of("application/json", "text/plain"));
+                }
+                return super.getHeaders(name);
+            }
+        };
+    }
+
+    private static MockHttpServletRequest withContentType(String path, MockHttpSession session, String contentType, String body) {
+        MockHttpServletRequest req = new MockHttpServletRequest("POST", path);
+        if (session != null) {
+            req.setSession(session);
+        }
+        req.addHeader("Content-Type", contentType);
+        req.setContent(body.getBytes(StandardCharsets.UTF_8));
+        return req;
     }
 
     private static void assertDualHostCookieDeletion(List<String> setCookieHeaders) {

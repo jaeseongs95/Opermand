@@ -323,7 +323,7 @@ class OAuthControllersMockMvcTest {
 
         String setCookieHeader = authRes.getResponse().getHeader(HttpHeaders.SET_COOKIE);
         assertThat(setCookieHeader).isNotNull();
-        String rawHandoff = extractCookieValue(setCookieHeader, OAuthHandoffCookie.HOST_COOKIE_NAME);
+        String rawHandoff = extractHostHandoffCookie(setCookieHeader);
         Cookie handoffCookie = new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, rawHandoff);
 
         // 4. Current consent view shows pending summary, including the consentId the decision must echo
@@ -404,7 +404,7 @@ class OAuthControllersMockMvcTest {
             .contains(io.github.jaeseongs95.opermand.app.audit.AuditAction.OAUTH_CONSENT_APPROVED);
 
         String redirectUrl = jsonMapper.readTree(approveRes.getResponse().getContentAsString()).path("redirectUrl").asString();
-        String code = extractQueryParam(redirectUrl, "code");
+        String code = extractCodeQueryParam(redirectUrl);
 
         // 7. Dual client auth (Basic + form client_secret) is rejected with 401 invalid_client
         String basicAuth = "Basic " + Base64.getEncoder().encodeToString((clientId + ":" + clientSecret).getBytes(StandardCharsets.UTF_8));
@@ -523,6 +523,54 @@ class OAuthControllersMockMvcTest {
                 .andExpect(status().isUnauthorized())
                 .andExpect(jsonPath("$.error").value("invalid_client"));
         }
+
+        // Non-canonical Base64 padding bits in Basic auth must be rejected with 401 invalid_client
+        // even though Base64.getDecoder() decodes them to the exact registered credentials.
+        String padClientId = "oc_pad_client_1";
+        String padSecret = "pad-secret-1";
+        repo.insertClient(new ClientRow(
+            new OAuthClientId(padClientId),
+            io.github.jaeseongs95.opermand.app.oauth.OAuthTokens.sha256Hex(padSecret),
+            "PadTest",
+            List.of("http://127.0.0.1/cb-pad"),
+            io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind.MANUAL,
+            io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod.CLIENT_SECRET_BASIC,
+            FIXED_CLOCK.instant(),
+            "owner",
+            null,
+            null,
+            null
+        ));
+        String rawPadCreds = padClientId + ":" + padSecret;
+        String canonicalB64 = Base64.getEncoder().encodeToString(rawPadCreds.getBytes(StandardCharsets.UTF_8));
+        assertThat(canonicalB64).endsWith("==");
+        String b64Alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+        int padIdx = canonicalB64.length() - 3;
+        String nonCanonicalB64 = canonicalB64.substring(0, padIdx)
+            + b64Alphabet.charAt(b64Alphabet.indexOf(canonicalB64.charAt(padIdx)) ^ 1)
+            + "==";
+        assertThat(Base64.getDecoder().decode(nonCanonicalB64))
+            .isEqualTo(rawPadCreds.getBytes(StandardCharsets.UTF_8));
+        mockMvc.perform(post("/oauth/token")
+                .with(req -> {
+                    req.setRemoteAddr("198.51.100.9");
+                    return req;
+                })
+                .header(HttpHeaders.AUTHORIZATION, "Basic " + canonicalB64)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("grant_type", "client_credentials"))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error").value("unsupported_grant_type"));
+        mockMvc.perform(post("/oauth/token")
+                .with(req -> {
+                    req.setRemoteAddr("198.51.100.9");
+                    return req;
+                })
+                .header(HttpHeaders.AUTHORIZATION, "Basic " + nonCanonicalB64)
+                .contentType(MediaType.APPLICATION_FORM_URLENCODED)
+                .param("grant_type", "client_credentials"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.error").value("invalid_client"));
 
         // 8d. Invalid consent decision string returns 400
         mockMvc.perform(post("/api/oauth/consent/current")
@@ -1076,15 +1124,15 @@ class OAuthControllersMockMvcTest {
         OAuthServerSettings disabledAdminSettings = new OAuthServerSettings(false, false, "", "", "", tempDir.resolve("disabled-keys"));
         OAuthServerRuntime disabledRuntime = new OAuthServerRuntime(disabledAdminSettings, policyHolder, keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom());
         PlatformTransactionManager tx = new NoopTxManager();
-        OAuthConsentService disabledConsent = new OAuthConsentService(disabledRuntime, repo, e -> {}, tx);
+        OAuthConsentService disabledConsent = new OAuthConsentService(disabledRuntime, repo, _ -> {}, tx);
         OAuthAuthorizeController disabledAuthorize = new OAuthAuthorizeController(disabledAdminSettings, disabledConsent, webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 1, 60));
         OAuthKeyBootstrapService bs = new OAuthKeyBootstrapService(disabledAdminSettings, keyStore, repo, keyRingHolder, tx, FIXED_CLOCK, new SecureRandom());
         OAuthAdminController disabledAdmin = new OAuthAdminController(
             disabledAdminSettings,
             policyHolder,
             disabledConsent,
-            new OAuthAdminService(disabledRuntime, repo, null, e -> {}, tx),
-            new OAuthKeyAdminService(disabledAdminSettings, keyStore, repo, bs, e -> {}, tx, FIXED_CLOCK),
+            new OAuthAdminService(disabledRuntime, repo, null, _ -> {}, tx),
+            new OAuthKeyAdminService(disabledAdminSettings, keyStore, repo, bs, _ -> {}, tx, FIXED_CLOCK),
             new AdminRequestHelper(
                 jsonMapper,
                 new DeviceTokenService(
@@ -1094,7 +1142,7 @@ class OAuthControllersMockMvcTest {
                         @Override public List<io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary> listAll() { return List.of(); }
                         @Override public boolean appendRevocationIfAbsent(io.github.jaeseongs95.opermand.domain.device.DeviceTokenId id, Instant revokedAt, String revokedBy) { return false; }
                     },
-                    e -> {},
+                    _ -> {},
                     new io.github.jaeseongs95.opermand.domain.id.Sha256Digester(),
                     FIXED_CLOCK,
                     new java.security.SecureRandom()
@@ -1120,10 +1168,10 @@ class OAuthControllersMockMvcTest {
         // Authorize & DCR rate-limit 429 verification with capacity=1
         OAuthServerRuntime enabledRuntime = new OAuthServerRuntime(settings, policyHolder, keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom());
         OAuthAuthorizeController tightAuthCtrl = new OAuthAuthorizeController(
-            settings, new OAuthConsentService(enabledRuntime, repo, e -> {}, tx), webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 1, 60)
+            settings, new OAuthConsentService(enabledRuntime, repo, _ -> {}, tx), webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 1, 60)
         );
         OAuthTokenController tightTokCtrl = new OAuthTokenController(
-            new OAuthTokenService(enabledRuntime, repo, new OAuthAccessTokenCodec(jsonMapper), e -> {}, tx),
+            new OAuthTokenService(enabledRuntime, repo, new OAuthAccessTokenCodec(jsonMapper), _ -> {}, tx),
             webSecuritySettings,
             new LoginThrottle(FIXED_CLOCK),
             new OAuthDcrRateLimiter(FIXED_CLOCK, 1, 60)
@@ -1141,7 +1189,7 @@ class OAuthControllersMockMvcTest {
         // Malformed JSON and type mismatches on /oauth/register without AdminExceptionHandler still return
         // standard OAuthErrorBody (invalid_client_metadata) and consume DCR rate limiter
         OAuthTokenController mcpOnlyTokCtrl = new OAuthTokenController(
-            new OAuthTokenService(enabledRuntime, repo, new OAuthAccessTokenCodec(jsonMapper), e -> {}, tx),
+            new OAuthTokenService(enabledRuntime, repo, new OAuthAccessTokenCodec(jsonMapper), _ -> {}, tx),
             webSecuritySettings,
             new LoginThrottle(FIXED_CLOCK),
             new OAuthDcrRateLimiter(FIXED_CLOCK, 2, 60)
@@ -1186,7 +1234,7 @@ class OAuthControllersMockMvcTest {
         repo.insertClient(validClient);
         saturatedRepo.insertClient(validClient);
         OAuthAuthorizeController saturatedCtrl = new OAuthAuthorizeController(
-            settings, new OAuthConsentService(enabledRuntime, saturatedRepo, e -> {}, tx), webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 30, 60)
+            settings, new OAuthConsentService(enabledRuntime, saturatedRepo, _ -> {}, tx), webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 30, 60)
         );
         MockMvc saturatedMvc = MockMvcBuilders.standaloneSetup(saturatedCtrl).build();
         String challenge503 = pkceS256("v".repeat(43));
@@ -1204,7 +1252,7 @@ class OAuthControllersMockMvcTest {
             "viewer-user", null, List.of(new SimpleGrantedAuthority("ROLE_VIEWER"))
         );
         MockMvc normalAuthMvc = MockMvcBuilders.standaloneSetup(
-            new OAuthAuthorizeController(settings, new OAuthConsentService(enabledRuntime, repo, e -> {}, tx), webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 30, 60))
+            new OAuthAuthorizeController(settings, new OAuthConsentService(enabledRuntime, repo, _ -> {}, tx), webSecuritySettings, new OAuthDcrRateLimiter(FIXED_CLOCK, 30, 60))
         ).build();
         normalAuthMvc.perform(get("/oauth/authorize")
                 .principal(viewerAuth)
@@ -1326,7 +1374,7 @@ class OAuthControllersMockMvcTest {
             .andReturn();
         String setCookie = authRes.getResponse().getHeader(HttpHeaders.SET_COOKIE);
         assertThat(setCookie).isNotNull();
-        String rawHandoff = extractCookieValue(setCookie, OAuthHandoffCookie.HOST_COOKIE_NAME);
+        String rawHandoff = extractHostHandoffCookie(setCookie);
         Cookie handoffCookie = new Cookie(OAuthHandoffCookie.HOST_COOKIE_NAME, rawHandoff);
 
         MvcResult consentView = mockMvc.perform(get("/api/oauth/consent/current")
@@ -1476,7 +1524,7 @@ class OAuthControllersMockMvcTest {
             new io.github.jaeseongs95.opermand.app.oauth.OAuthControlService(
                 noKeyRuntime, repo, noKeyBs,
                 new io.github.jaeseongs95.opermand.app.oauth.OAuthPruneService(repo, noKeySettings, keyStore, noKeyBs, tx, FIXED_CLOCK),
-                singleProvider(snap -> {
+                singleProvider(_ -> {
                     throw new IllegalStateException("disk full");
                 }),
                 auditEvents::add, tx
@@ -1630,8 +1678,8 @@ class OAuthControllersMockMvcTest {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(digest);
     }
 
-    private static String extractCookieValue(String setCookieHeader, String name) {
-        String prefix = name + "=";
+    private static String extractHostHandoffCookie(String setCookieHeader) {
+        String prefix = OAuthHandoffCookie.HOST_COOKIE_NAME + "=";
         int idx = setCookieHeader.indexOf(prefix);
         assertThat(idx).isGreaterThanOrEqualTo(0);
         int start = idx + prefix.length();
@@ -1639,15 +1687,15 @@ class OAuthControllersMockMvcTest {
         return end < 0 ? setCookieHeader.substring(start) : setCookieHeader.substring(start, end);
     }
 
-    private static String extractQueryParam(String url, String key) {
+    private static String extractCodeQueryParam(String url) {
         int q = url.indexOf('?');
         for (String pair : url.substring(q + 1).split("&")) {
             int eq = pair.indexOf('=');
-            if (eq > 0 && pair.substring(0, eq).equals(key)) {
+            if (eq > 0 && pair.substring(0, eq).equals("code")) {
                 return pair.substring(eq + 1);
             }
         }
-        throw new AssertionError("Missing query param " + key);
+        throw new AssertionError("Missing query param code");
     }
 
     private static <T> ObjectProvider<T> singleProvider(T value) {

@@ -90,7 +90,7 @@ class OAuthBearerAndCookieTest {
         OAuthServerRuntime runtime = new OAuthServerRuntime(
             enabledSettings, policyHolder, keyRing, uriPolicy, Clock.fixed(T0, ZoneOffset.UTC), new SecureRandom()
         );
-        AuditLog noopAudit = event -> {};
+        AuditLog noopAudit = _ -> {};
         OAuthTokenService tokenService = new OAuthTokenService(runtime, repo, codec, noopAudit, noopTxManager());
 
         OAuthBearerAuthenticator disabledAuth = new OAuthBearerAuthenticator(

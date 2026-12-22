@@ -126,7 +126,7 @@ public class AdminSecurityConfiguration {
         AdminRouteMatchers routes,
         AdminRequestPolicy requestPolicy,
         BrowserSessionSupport sessionSupport
-    ) throws Exception {
+    ) {
         AdminAuthMethod activeMethod = selectAuthMethod(authMethods, settings.authMode());
         BrowserSessionAdapter sessionAdapter = sessionSupport.sessionAdapter();
         PreAuthSessionGuard preAuthSessionGuard = sessionSupport.preAuthSessionGuard();
@@ -150,7 +150,7 @@ public class AdminSecurityConfiguration {
             .addFilterBefore(new PersistentSessionAuthenticationFilter(persistentSessionService, sessionAdapter, preAuthSessionGuard, routes, securityRefusal), CsrfFilter.class)
             .logout(logout -> logout
                 .logoutUrl("/logout")
-                .addLogoutHandler((req, res, auth) -> {
+                .addLogoutHandler((req, res, _) -> {
                     if (persistentSessionService != null) {
                         persistentSessionService.revokeCurrentSession(req, res);
                     } else {
@@ -159,7 +159,7 @@ public class AdminSecurityConfiguration {
                     }
                 })
                 .invalidateHttpSession(true)
-                .logoutSuccessHandler((req, res, auth) -> {
+                .logoutSuccessHandler((_, res, _) -> {
                     requestPolicy.applyStandardHeaders(res);
                     res.setStatus(HttpServletResponse.SC_FOUND);
                     res.setHeader(HttpHeaders.LOCATION, "/signed-out");
@@ -171,8 +171,8 @@ public class AdminSecurityConfiguration {
                 .anyRequest().hasRole("OWNER")
             )
             .exceptionHandling(eh -> eh
-                .authenticationEntryPoint((req, res, ex) -> securityRefusal.write(res, WebLayerErrorCode.UNAUTHENTICATED))
-                .accessDeniedHandler((req, res, ex) -> {
+                .authenticationEntryPoint((_, res, _) -> securityRefusal.write(res, WebLayerErrorCode.UNAUTHENTICATED))
+                .accessDeniedHandler((_, res, ex) -> {
                     if (ex instanceof CsrfException) {
                         securityRefusal.write(res, WebLayerErrorCode.CSRF_REJECTED);
                     } else {

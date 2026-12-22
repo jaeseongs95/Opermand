@@ -226,10 +226,12 @@ export async function renderManagedTargetsPanel(
   const feedbackSlot = el('div', { className: 'card-feedback' });
   const formSlot = el('div');
   const listSlot = el('div');
+  /** @type {{ version?: any, targets?: any[], profiles?: any[] } | null} */
   let inventory = null;
   let formMode = null; // null | 'new' | targetId
   let loadSeq = 0;
   let loadAbort = null;
+  /** @type {Map<string, { reachable?: boolean, latencyMs?: number, statusCode?: any, summary?: any }>} */
   const testResults = new Map();
 
   function showStepUpPrompt(retryFn, lockButtons = []) {
@@ -251,7 +253,7 @@ export async function renderManagedTargetsPanel(
     }
     const isEdit = Boolean(editingTarget);
     const profiles = inventory?.profiles ?? [];
-    const formErrorSlot = el('div', { 'aria-live': 'polite' });
+    const formErrorSlot = el('div');
 
     const idInput = el('input', {
       id: 'tm-id',
@@ -645,7 +647,7 @@ export async function renderManagedTargetsPanel(
     const grid = el('div', { className: 'target-manage-grid' });
     for (const tgt of targets) {
       const testState = testResults.get(tgt.id);
-      const testBadgeSlot = el('div', { className: 'target-test-slot', 'aria-live': 'polite' });
+      const testBadgeSlot = el('div', { className: 'target-test-slot' });
       if (testState) {
         testBadgeSlot.replaceChildren(alertBox(
           testState.reachable ? ALERT_TONE.SUCCESS : ALERT_TONE.ERROR,

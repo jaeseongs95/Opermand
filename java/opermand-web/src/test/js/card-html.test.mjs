@@ -55,9 +55,6 @@ function harness() {
       title: '',
       hidden: false,
       children: [],
-      appendChild(child) {
-        this.children.push(child);
-      },
       append(...kids) {
         this.children.push(...kids);
       },
@@ -135,15 +132,20 @@ function harness() {
   const card = initCard(fakeEnv);
   const onMessage = listeners.message?.[0];
   const onPageHide = listeners.pagehide?.[0];
+  const onPageShow = listeners.pageshow?.[0];
   assert.ok(typeof onMessage === 'function', 'window message listener must be registered');
   assert.ok(typeof onPageHide === 'function', 'window pagehide listener must be registered');
+  assert.ok(typeof onPageShow === 'function', 'window pageshow listener must be registered');
   return {
     onMessage,
     onPageHide,
+    onPageShow,
     dispose: card.dispose,
+    getPendingRpcPromises: card.getPendingRpcPromises,
     getListenerCounts: () => ({
       message: listeners.message?.length ?? 0,
       pagehide: listeners.pagehide?.length ?? 0,
+      pageshow: listeners.pageshow?.length ?? 0,
     }),
     parentWin,
     parentMessages,
@@ -673,13 +675,58 @@ test('card.html keeps live progress bar visible and updated across multi-chunk u
   assert.deepEqual(observedWidths, ['50%', '100%']);
 });
 
+function parseCssCustomProps(block) {
+  const vars = new Map();
+  for (const [, name, rawVal] of block.matchAll(/(--[A-Za-z0-9-]+)\s*:\s*([^;]+);/g)) {
+    const val = rawVal.trim();
+    const fallbackMatch = val.match(/var\(\s*--[A-Za-z0-9-]+\s*,\s*(#[0-9a-fA-F]{3,6})\s*\)/);
+    vars.set(name, fallbackMatch ? fallbackMatch[1] : val);
+  }
+  return vars;
+}
+
+function hexToLinearRgb(hex) {
+  const clean = String(hex).replace(/^#/, '');
+  const full = clean.length === 3 ? clean.split('').map(c => c + c).join('') : clean;
+  if (!/^[0-9a-fA-F]{6}$/.test(full)) {
+    throw new Error(`Unsupported color token value: ${hex}`);
+  }
+  return [0, 2, 4].map(i => {
+    const srgb = parseInt(full.slice(i, i + 2), 16) / 255;
+    return srgb <= 0.04045 ? srgb / 12.92 : ((srgb + 0.055) / 1.055) ** 2.4;
+  });
+}
+
+function contrastRatio(hexA, hexB) {
+  const lum = hex => {
+    const [r, g, b] = hexToLinearRgb(hex);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const [l1, l2] = [lum(hexA), lum(hexB)].sort((a, b) => b - a);
+  return (l1 + 0.05) / (l2 + 0.05);
+}
+
 test('card.html surfaces poll errors, blocks unsafe download URL schemes, surfaces open-link failures, and defines expired/reduced-motion CSS', async () => {
   assert.match(html, /\.status\[data-state="expired"]/);
   assert.match(html, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
-  assert.match(html, /--accent-btn-bg:\s*#2563eb/);
   assert.match(html, /word-break:\s*keep-all/);
   assert.match(html, /min-height:\s*44px/);
   assert.doesNotMatch(cardAppSource, /\bnode:vm\b|\beval\s*\(|\bnew\s+Function\b/);
+
+  const lightMatch = html.match(/:root\s*\{([^}]+)}/);
+  const darkMediaMatch = html.match(/:root:not\(\[data-theme="light"]\)\s*\{([^}]+)}/);
+  const darkAttrMatch = html.match(/:root\[data-theme="dark"]\s*\{([^}]+)}/);
+  assert.ok(lightMatch && darkMediaMatch && darkAttrMatch, 'card.html must define light, OS dark, and attribute dark token blocks');
+  for (const [label, vars] of [
+    ['light', parseCssCustomProps(lightMatch[1])],
+    ['dark-media', parseCssCustomProps(darkMediaMatch[1])],
+    ['dark-attr', parseCssCustomProps(darkAttrMatch[1])],
+  ]) {
+    assert.ok(contrastRatio(vars.get('--accent-btn-ink'), vars.get('--accent-btn-bg')) >= 4.5, `${label} primary button contrast >= 4.5`);
+    assert.ok(contrastRatio(vars.get('--accent-btn-ink'), vars.get('--accent-btn-hover')) >= 4.5, `${label} primary button hover contrast >= 4.5`);
+    assert.ok(contrastRatio(vars.get('--focus'), vars.get('--surface')) >= 3.0, `${label} focus vs surface contrast >= 3.0`);
+    assert.ok(contrastRatio(vars.get('--focus'), vars.get('--soft')) >= 3.0, `${label} focus vs soft contrast >= 3.0`);
+  }
 
   // 1. Poll error logs warning and shows error banner
   const pollH = harness();
@@ -700,7 +747,7 @@ test('card.html surfaces poll errors, blocks unsafe download URL schemes, surfac
   assert.equal(pollH.elements.get('message').hidden, false);
   assert.match(pollH.elements.get('message').className, /error/);
 
-  // 2. Unsafe javascript: downloadUrl is rejected before ui/open-link
+  // 2. Unsafe "javascript:" downloadUrl is rejected before ui/open-link
   const badUrlH = harness();
   badUrlH.onMessage({
     source: badUrlH.parentWin,
@@ -1070,11 +1117,14 @@ test('card.html clears active poll interval on pagehide and pins non-opaque pare
 });
 
 test('card.html rejects pending RPC cleanly on pagehide without leaving buttons disabled, unifies elevate/overwrite transfer switch, guards null maxBytes, separates light/dark --focus, and detaches listeners on dispose', async () => {
-  // 1. Separate light (--focus: #1d56d8) and dark (--focus: #82a7ff) focus ring tokens
-  assert.match(html, /--focus:\s*#1d56d8/);
-  assert.equal((html.match(/--focus:\s*#82a7ff/g) || []).length, 2, 'both dark mode blocks must preserve --focus: #82a7ff');
+  // 1. Light and dark focus ring tokens remain distinct and both dark blocks agree
+  const lightVars = parseCssCustomProps(html.match(/:root\s*\{([^}]+)}/)[1]);
+  const darkMediaVars = parseCssCustomProps(html.match(/:root:not\(\[data-theme="light"]\)\s*\{([^}]+)}/)[1]);
+  const darkAttrVars = parseCssCustomProps(html.match(/:root\[data-theme="dark"]\s*\{([^}]+)}/)[1]);
+  assert.equal(darkMediaVars.get('--focus'), darkAttrVars.get('--focus'), 'both dark mode blocks must define the same --focus token');
+  assert.notEqual(lightVars.get('--focus'), darkMediaVars.get('--focus'), 'light and dark --focus tokens must be tuned separately');
 
-  // 2. pagehide rejects in-flight RPC and re-enables button cleanly without flashing an error banner
+  // 2. pagehide rejects in-flight RPC promise directly with err.cancelled === true and re-enables button cleanly without flashing an error banner
   const h = harness();
   h.onMessage({
     source: h.parentWin,
@@ -1092,7 +1142,23 @@ test('card.html rejects pending RPC cleanly on pagehide without leaving buttons 
   const busyApproveBtn = h.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
   assert.equal(busyApproveBtn.disabled, true);
   assert.equal(busyApproveBtn.getAttribute('disabled'), 'disabled');
+  const pendingRpcPromises = h.getPendingRpcPromises();
+  assert.ok(pendingRpcPromises.length >= 1, 'Expected at least one pending RPC promise before pagehide');
+  const rpcSettleChecks = pendingRpcPromises.map(p =>
+    Promise.race([
+      p.then(
+        () => ({ status: 'resolved' }),
+        err => ({ status: 'rejected', cancelled: err?.cancelled === true })
+      ),
+      new Promise(resolve => setTimeout(() => resolve({ status: 'timeout' }), 100)),
+    ])
+  );
   h.onPageHide();
+  const rpcResults = await Promise.all(rpcSettleChecks);
+  assert.ok(
+    rpcResults.every(r => r.status === 'rejected' && r.cancelled === true),
+    `clearPendingRpc() must reject every pending RPC promise with cancelled=true, got ${JSON.stringify(rpcResults)}`
+  );
   await clickPromise;
   await new Promise(r => setTimeout(r, 10));
   const afterHideBtn = h.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve')[0];
@@ -1167,8 +1233,10 @@ test('card.html rejects pending RPC cleanly on pagehide without leaving buttons 
   });
   const inputElevate = tr.elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
   assert.notEqual(inputElevate, input1, 'elevate change must perform a full transfer context switch');
-  assert.equal(tr.elements.get('message').hidden, true, 'elevate context switch must clear stale banner');
-  // Changing overwrite triggers context switch
+  assert.equal(tr.elements.get('message').hidden, false, 'resetting a selected file on transfer switch must show neutral guidance');
+  assert.doesNotMatch(tr.elements.get('message').className, /error/, 'file reset notice must not use error styling');
+  assert.equal(tr.elements.get('message').textContent, 'Transfer options changed; please select the file again.');
+  // Changing overwrite with no file selected clears the banner silently
   tr.onMessage({
     source: tr.parentWin,
     data: {
@@ -1186,6 +1254,7 @@ test('card.html rejects pending RPC cleanly on pagehide without leaving buttons 
   });
   const inputOverwrite = tr.elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
   assert.notEqual(inputOverwrite, inputElevate, 'overwrite change must perform a full transfer context switch');
+  assert.equal(tr.elements.get('message').hidden, true, 'transfer switch without a selected file must leave banner hidden');
 
   // 4. Null/missing maxBytes fails closed before calling upload tools
   const nullMax = harness();
@@ -1212,8 +1281,122 @@ test('card.html rejects pending RPC cleanly on pagehide without leaving buttons 
   assert.match(nullMax.elements.get('message').className, /error/);
   assert.equal(nullMax.parentMessages.some(m => m.msg?.method === 'tools/call'), false);
 
-  // 5. dispose() removes both message and pagehide listeners
-  assert.deepEqual(nullMax.getListenerCounts(), { message: 1, pagehide: 1 });
+  // 5. dispose() removes message, pagehide, and pageshow listeners
+  assert.deepEqual(nullMax.getListenerCounts(), { message: 1, pagehide: 1, pageshow: 1 });
   nullMax.dispose();
-  assert.deepEqual(nullMax.getListenerCounts(), { message: 0, pagehide: 0 });
+  assert.deepEqual(nullMax.getListenerCounts(), { message: 0, pagehide: 0, pageshow: 0 });
+});
+
+test('card.html resumes active job polling on bfcache pageshow(persisted=true) and ignores non-persisted or terminal jobs', async () => {
+  const h = harness();
+  h.onMessage({
+    source: h.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: { structuredContent: { id: 'job-resume', kind: 'command', state: 'running', target: 'alpha' }, _meta: { sshApproval: {} } },
+    },
+  });
+  assert.equal(h.intervals.size, 1);
+
+  h.onPageHide();
+  assert.equal(h.intervals.size, 0, 'pagehide must stop polling');
+
+  h.onPageShow({ persisted: false });
+  assert.equal(h.intervals.size, 0, 'non-persisted pageshow must not restart polling');
+
+  h.onPageShow({ persisted: true });
+  assert.equal(h.intervals.size, 1, 'persisted pageshow must resume polling for active job');
+  const resumedTick = [...h.intervals.values()][0];
+  const tickPromise = resumedTick();
+  const pollCall = h.parentMessages.find(m => m.msg?.params?.name === 'show-approval');
+  assert.ok(pollCall, 'resumed poll tick must call show-approval');
+  h.onMessage({
+    source: h.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      id: pollCall.msg.id,
+      result: { structuredContent: { id: 'job-resume', kind: 'command', state: 'completed', target: 'alpha' }, _meta: { sshApproval: {} } },
+    },
+  });
+  await tickPromise;
+  assert.equal(h.intervals.size, 0, 'completed job must stop polling');
+
+  h.onPageHide();
+  h.onPageShow({ persisted: true });
+  assert.equal(h.intervals.size, 0, 'persisted pageshow must not poll completed jobs');
+  h.dispose();
+});
+
+test('card.html increments contextSeq on pagehide so late arrayBuffer resolution cannot start stale upload or unlock a new upload', async () => {
+  const h = harness();
+  h.onMessage({
+    source: h.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: {
+        structuredContent: {
+          uiEnabled: true,
+          maxBytes: 1024,
+          transfer: { direction: 'upload', target: 'alpha', remotePath: '/tmp/race.bin', elevate: false, overwrite: true },
+        },
+        _meta: { sshApproval: { bootstrapTicket: 'boot-race' } },
+      },
+    },
+  });
+
+  const deferreds = [];
+  const fileInput = h.elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
+  fileInput.files = [{
+    name: 'race.bin',
+    size: 4,
+    arrayBuffer() {
+      return new Promise(resolve => {
+        deferreds.push(() => resolve(new ArrayBuffer(4)));
+      });
+    },
+  }];
+
+  const uploadBtn1 = h.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File')[0];
+  const uploadPromise1 = uploadBtn1.trigger('click');
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(deferreds.length, 1);
+  assert.equal(h.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File')[0].disabled, true);
+  assert.equal(h.elements.get('controls').queryAll(n => n.className === 'progress-bar')[0].hidden, false);
+
+  h.onPageHide();
+  const uploadBtnAfterHide = h.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File')[0];
+  assert.equal(uploadBtnAfterHide.disabled, false, 'pagehide must re-enable upload button');
+  assert.equal(h.elements.get('controls').queryAll(n => n.className === 'progress-bar')[0].hidden, true, 'pagehide must reset upload progress visibility');
+  assert.equal(h.elements.get('controls').queryAll(n => n.className === 'progress-fill')[0].style.width, '0%');
+
+  const uploadPromise2 = uploadBtnAfterHide.trigger('click');
+  await new Promise(r => setTimeout(r, 10));
+  assert.equal(deferreds.length, 2);
+
+  // First (stale) arrayBuffer resolves while second upload is still awaiting its own arrayBuffer
+  deferreds[0]();
+  await uploadPromise1;
+  await new Promise(r => setTimeout(r, 20));
+  assert.equal(
+    h.parentMessages.some(m => m.msg?.params?.name === 'show-file-transfer' || m.msg?.params?.name === 'ui-upload-begin'),
+    false,
+    'cancelled pre-pagehide upload must never dispatch show-file-transfer or ui-upload-begin'
+  );
+  assert.equal(
+    h.elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File')[0].disabled,
+    true,
+    'stale upload completion must not unlock an active second upload'
+  );
+  assert.equal(
+    h.elements.get('controls').queryAll(n => n.className === 'progress-bar')[0].hidden,
+    false,
+    'stale upload finally block must not hide progress for an active second upload'
+  );
+
+  // Cleanly cancel the second upload via dispose() and resolve deferred[1]
+  h.dispose();
+  deferreds[1]();
+  await uploadPromise2;
 });

@@ -13,12 +13,17 @@ import java.time.ZoneOffset;
 import java.util.Map;
 
 import jakarta.servlet.http.Cookie;
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpHeaders;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.mock.web.MockHttpSession;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionStatus;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
@@ -153,14 +158,14 @@ class AdminPersistentSessionServiceTest {
 
         // Advance 20m, lower TTL to 15m -> f1 created at T0 is immediately expired!
         clock.advance(Duration.ofMinutes(20));
-        service.updatePolicy(15, "owner");
+        assertThat(service.updatePolicy(15, "owner").ttlMinutes()).isEqualTo(15);
         MockHttpServletRequest expiredByDownwardCap = reqWithUa(CHROME_WIN);
         expiredByDownwardCap.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, c1));
         assertThat(service.authenticate(expiredByDownwardCap, new MockHttpServletResponse()))
             .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
 
         // Raising TTL to 7 days NEVER extends f1 (f1.expiresAt was T0+1d; wait: createdAt+15m vs now, wait f1 original expiresAt was T0+24h, if policy raised back to 7d, effective is still <= f1.expiresAt = T0+24h)
-        service.updatePolicy(10_080, "owner");
+        assertThat(service.updatePolicy(10_080, "owner").ttlMinutes()).isEqualTo(10_080);
         assertThat(f1.effectiveExpiresAt(10_080)).isEqualTo(T0.plus(Duration.ofDays(1)));
 
         // Issue two live sessions under 7d policy, inspect overview, revoke one, then revoke-all
@@ -347,25 +352,7 @@ class AdminPersistentSessionServiceTest {
         MockHttpServletResponse casPastRes = new MockHttpServletResponse();
         AdminSessionFamily casPastFam = service.issueSession(reqWithUa(CHROME_WIN), casPastRes, "token-owner", AdminAuthMode.TOKEN, clock.instant());
         String casPastRaw = extractCookieValue(casPastRes);
-        var casExpiredStore = new io.github.jaeseongs95.opermand.app.session.AdminSessionStore() {
-            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy> readPolicy() { return store.readPolicy(); }
-            @Override public io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy savePolicy(int m, String b, Instant t) { return store.savePolicy(m, b, t); }
-            @Override public void insertFamily(AdminSessionFamily f) { store.insertFamily(f); }
-            @Override public void insertToken(io.github.jaeseongs95.opermand.app.session.AdminSessionToken t) { store.insertToken(t); }
-            @Override public java.util.Optional<AdminSessionFamily> findFamily(String id) { return store.findFamily(id); }
-            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionToken> findToken(String h) { return store.findToken(h); }
-            @Override public boolean markTokenRotated(String h, Instant at) {
-                store.markTokenRotated(h, at.minusSeconds(20));
-                return false;
-            }
-            @Override public boolean touchFamily(String id, Instant at) { return store.touchFamily(id, at); }
-            @Override public boolean updateAuthTime(String id, Instant a, Instant l) { return store.updateAuthTime(id, a, l); }
-            @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return store.revokeFamily(id, at, r); }
-            @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return store.revokeAllLive(at, r); }
-            @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
-            @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
-        };
-        AdminPersistentSessionService casExpiredService = new AdminPersistentSessionService(baseSettings, casExpiredStore, clock);
+        AdminPersistentSessionService casExpiredService = casExpiredService(baseSettings, store, clock);
         MockHttpServletRequest casExpiredReq = reqWithUa(CHROME_WIN);
         casExpiredReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, casPastRaw));
         assertThat(casExpiredService.authenticate(casExpiredReq, new MockHttpServletResponse()))
@@ -611,6 +598,100 @@ class AdminPersistentSessionServiceTest {
         blankFamReq.setSession(blankFamSession);
         assertThat(racingSvc.authenticate(blankFamReq, new MockHttpServletResponse()))
             .isEqualTo(AdminPersistentSessionService.AuthOutcome.ABSENT);
+    }
+
+    @Test
+    @DisplayName("maybePruneExpired executes store.pruneExpired inside PlatformTransactionManager transaction and rolls back on failure")
+    void pruneExpiredRunsInsideTransactionBoundaryWhenConfigured() {
+        MutableClock clock = new MutableClock();
+        InMemoryAdminSessionStore delegate = new InMemoryAdminSessionStore();
+        var events = new java.util.ArrayList<String>();
+        var failNextPrune = new java.util.concurrent.atomic.AtomicBoolean();
+        var inTx = new java.util.concurrent.atomic.AtomicBoolean();
+        PlatformTransactionManager txManager = new PlatformTransactionManager() {
+            @Override
+            public @NonNull TransactionStatus getTransaction(TransactionDefinition definition) {
+                inTx.set(true);
+                events.add("begin");
+                return new SimpleTransactionStatus();
+            }
+
+            @Override
+            public void commit(@NonNull TransactionStatus status) {
+                events.add("commit");
+                inTx.set(false);
+            }
+
+            @Override
+            public void rollback(@NonNull TransactionStatus status) {
+                events.add("rollback");
+                inTx.set(false);
+            }
+        };
+        io.github.jaeseongs95.opermand.app.session.AdminSessionStore observingStore = new io.github.jaeseongs95.opermand.app.session.AdminSessionStore() {
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy> readPolicy() { return delegate.readPolicy(); }
+            @Override public io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy savePolicy(int m, String b, Instant t) { return delegate.savePolicy(m, b, t); }
+            @Override public void insertFamily(AdminSessionFamily f) { delegate.insertFamily(f); }
+            @Override public void insertToken(io.github.jaeseongs95.opermand.app.session.AdminSessionToken t) { delegate.insertToken(t); }
+            @Override public java.util.Optional<AdminSessionFamily> findFamily(String id) { return delegate.findFamily(id); }
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionToken> findToken(String h) { return delegate.findToken(h); }
+            @Override public boolean markTokenRotated(String h, Instant at) { return delegate.markTokenRotated(h, at); }
+            @Override public boolean touchFamily(String id, Instant at) { return delegate.touchFamily(id, at); }
+            @Override public boolean updateAuthTime(String id, Instant a, Instant l) { return delegate.updateAuthTime(id, a, l); }
+            @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return delegate.revokeFamily(id, at, r); }
+            @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return delegate.revokeAllLive(at, r); }
+            @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return delegate.findLiveFamilies(now); }
+            @Override public int pruneExpired(Instant cutoff) {
+                events.add("prune:inTx=" + inTx.get());
+                if (failNextPrune.get()) {
+                    throw new IllegalStateException("simulated prune failure");
+                }
+                return delegate.pruneExpired(cutoff);
+            }
+        };
+        AdminPersistentSessionService txService = new AdminPersistentSessionService(
+            settings(), observingStore, clock,
+            new io.github.jaeseongs95.opermand.app.session.AdminSessionPruneService(observingStore, txManager)
+        );
+        for (int i = 0; i < 64; i++) {
+            txService.issueSession(reqWithUa(CHROME_WIN), new MockHttpServletResponse(), "token-owner", AdminAuthMode.TOKEN, clock.instant());
+        }
+        assertThat(events).containsExactly("begin", "prune:inTx=true", "commit");
+        events.clear();
+        failNextPrune.set(true);
+        for (int i = 0; i < 63; i++) {
+            txService.issueSession(reqWithUa(CHROME_WIN), new MockHttpServletResponse(), "token-owner", AdminAuthMode.TOKEN, clock.instant());
+        }
+        assertThatThrownBy(() ->
+            txService.issueSession(reqWithUa(CHROME_WIN), new MockHttpServletResponse(), "token-owner", AdminAuthMode.TOKEN, clock.instant())
+        ).isInstanceOf(IllegalStateException.class);
+        assertThat(events).containsExactly("begin", "prune:inTx=true", "rollback");
+    }
+
+    private static AdminPersistentSessionService casExpiredService(
+        WebSecuritySettings settings,
+        InMemoryAdminSessionStore store,
+        Clock clock
+    ) {
+        var casExpiredStore = new io.github.jaeseongs95.opermand.app.session.AdminSessionStore() {
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy> readPolicy() { return store.readPolicy(); }
+            @Override public io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy savePolicy(int m, String b, Instant t) { return store.savePolicy(m, b, t); }
+            @Override public void insertFamily(AdminSessionFamily f) { store.insertFamily(f); }
+            @Override public void insertToken(io.github.jaeseongs95.opermand.app.session.AdminSessionToken t) { store.insertToken(t); }
+            @Override public java.util.Optional<AdminSessionFamily> findFamily(String id) { return store.findFamily(id); }
+            @Override public java.util.Optional<io.github.jaeseongs95.opermand.app.session.AdminSessionToken> findToken(String h) { return store.findToken(h); }
+            @Override public boolean markTokenRotated(String h, Instant at) {
+                store.markTokenRotated(h, at.minusSeconds(20));
+                return false;
+            }
+            @Override public boolean touchFamily(String id, Instant at) { return store.touchFamily(id, at); }
+            @Override public boolean updateAuthTime(String id, Instant a, Instant l) { return store.updateAuthTime(id, a, l); }
+            @Override public boolean revokeFamily(String id, Instant at, AdminSessionRevocationReason r) { return store.revokeFamily(id, at, r); }
+            @Override public int revokeAllLive(Instant at, AdminSessionRevocationReason r) { return store.revokeAllLive(at, r); }
+            @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
+            @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
+        };
+        return new AdminPersistentSessionService(settings, casExpiredStore, clock);
     }
 
     private static AdminPersistentSessionService casGraceService(

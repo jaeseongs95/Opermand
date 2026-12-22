@@ -158,7 +158,7 @@ export async function renderHistoryView(root, options = {}) {
  * }} [options]
  */
 export async function renderDevicesView(root, { isStale = () => false, signal = undefined, session = null, onSessionUpdated = null } = {}) {
-  const feedbackSlot = el('div', { className: 'card-feedback', 'aria-live': 'polite' });
+  const feedbackSlot = el('div', { className: 'card-feedback' });
   const issuedSlot = el('div');
   const tableSlot = el('div', {}, createLoadingState());
   let loadSeq = 0;
@@ -338,7 +338,7 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
 }
 
 export async function renderReconciliationView(root, { onRefreshBanner, isStale = () => false, signal = undefined } = {}) {
-  const statusSlot = el('div', { 'aria-live': 'polite' });
+  const statusSlot = el('div');
   const summarySlot = el('div');
   const listSlot = el('div', {}, createLoadingState());
   let loadSeq = 0;

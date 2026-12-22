@@ -75,6 +75,11 @@ export const STEP_UP_REASON = Object.freeze({
 
 const ACTIVE_INSPECTOR_CLOSERS = new WeakMap();
 
+/**
+ * @param {string} tag
+ * @param {Record<string, any>} [attrs]
+ * @param {...any} children
+ */
 export function el(tag, attrs = {}, ...children) {
   const node = document.createElement(tag);
   for (const [key, value] of Object.entries(attrs)) {
@@ -180,18 +185,28 @@ export function showToast(message, kind = ALERT_TONE.INFO, durationMs = 2600) {
   if (!region || !message) {
     return;
   }
+  const closeBtn = el('button', {
+    type: 'button',
+    className: 'toast-dismiss',
+    'aria-label': t('closePanel'),
+    textContent: '×',
+  });
   const toast = el('div', {
     className: `toast ${kind}`,
     role: kind === ALERT_TONE.ERROR ? 'alert' : 'status',
     textContent: message,
+  }, closeBtn);
+  const timerId = globalThis.setTimeout(() => {
+    toast.remove();
+  }, durationMs);
+  closeBtn.addEventListener('click', () => {
+    globalThis.clearTimeout(timerId);
+    toast.remove();
   });
   region.append(toast);
   while (region.childElementCount > 4) {
     region.firstElementChild?.remove();
   }
-  globalThis.setTimeout(() => {
-    toast.remove();
-  }, durationMs);
 }
 
 export function statusClassForState(state) {
@@ -523,7 +538,7 @@ export function mountStepUpPrompt(feedbackSlot, {
     return;
   }
 
-  const inlineErrSlot = el('div', { className: 'step-up-error', 'aria-live': 'polite' });
+  const inlineErrSlot = el('div', { className: 'step-up-error' });
   const tokenInput = el('input', {
     type: 'password',
     placeholder: tr('stepUpTokenPlaceholder'),

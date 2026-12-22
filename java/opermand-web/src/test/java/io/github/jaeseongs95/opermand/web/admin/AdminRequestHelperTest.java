@@ -8,6 +8,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Collections;
 import java.util.Enumeration;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -88,7 +89,7 @@ class AdminRequestHelperTest {
     @DisplayName("requirePrincipal, ownerIdOf, and reverifyPrincipal validate OwnerToken, Device, and OwnerSession principals")
     void principalAndReverificationPaths() {
         InMemoryDeviceStore store = new InMemoryDeviceStore();
-        DeviceTokenService deviceService = new DeviceTokenService(store, event -> { }, digester, clock, new java.security.SecureRandom());
+        DeviceTokenService deviceService = new DeviceTokenService(store, _ -> { }, digester, clock, new java.security.SecureRandom());
         BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(clock);
         AdminRequestHelper helper = helperWith(List.of(), TargetLookup.NotRegistered::new, deviceService, sessionAdapter);
 
@@ -274,8 +275,9 @@ class AdminRequestHelperTest {
             TargetLookup.NotRegistered::new,
             (org.springframework.beans.factory.ObjectProvider<AdminPersistentSessionService>) null
         );
-        assertThat(helperNullProvider.reverifyPrincipal(persistentReq, sessAuth, "OWNER_REAUTH_REQUIRED"))
-            .isInstanceOf(AdminPrincipal.OwnerSession.class);
+        // Fail closed when a persistent session record is attached without an injected AdminPersistentSessionService.
+        assertAdminApiError(() -> helperNullProvider.reverifyPrincipal(persistentReq, sessAuth, "OWNER_REAUTH_REQUIRED"),
+            HttpStatus.UNAUTHORIZED, "OWNER_REAUTH_REQUIRED");
 
         OidcIdToken blankSubToken = OidcIdToken.withTokenValue("id-token-2")
             .claim("sub", "   ")
@@ -374,12 +376,28 @@ class AdminRequestHelperTest {
         assertAdminApiError(() -> helper.requireContentTypeAndEncoding(ctrlEnc, "application/json", true, "JSON_REQUIRED"),
             HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
 
-        // Duplicate Content-Type header, non-UTF-8 charset, and arbitrary extra params -> 415
-        MockHttpServletRequest dupCt = new MockHttpServletRequest();
-        dupCt.addHeader(HttpHeaders.CONTENT_TYPE, "application/json");
-        dupCt.addHeader(HttpHeaders.CONTENT_TYPE, "text/plain");
-        assertAdminApiError(() -> helper.requireContentTypeAndEncoding(dupCt, "application/json", false, "JSON_REQUIRED"),
-            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+        // Duplicate Content-Type headers via HttpServletRequestWrapper (MockHttpServletRequest.addHeader overwrites Content-Type) -> 415
+        for (List<String> dupValues : List.of(
+            List.of("application/json", "text/plain"),
+            List.of("application/json", "application/json")
+        )) {
+            MockHttpServletRequest dupBase = new MockHttpServletRequest();
+            dupBase.setContentType(dupValues.getFirst());
+            HttpServletRequest dupCt = new HttpServletRequestWrapper(dupBase) {
+                @Override
+                public Enumeration<String> getHeaders(String name) {
+                    if (HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(name)) {
+                        return Collections.enumeration(dupValues);
+                    }
+                    return super.getHeaders(name);
+                }
+            };
+            assertThat(Collections.list(dupCt.getHeaders(HttpHeaders.CONTENT_TYPE))).hasSize(2);
+            assertAdminApiError(() -> helper.requireContentTypeAndEncoding(dupCt, "application/json", false, "JSON_REQUIRED"),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+            assertAdminApiError(() -> helper.requireContentTypeAndEncoding(dupCt, "application/json", true, "JSON_REQUIRED"),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
+        }
 
         for (String badCt : List.of(
             "application/json; charset=iso-8859-1",
@@ -467,6 +485,24 @@ class AdminRequestHelperTest {
         assertAdminApiError(() -> helper.readJsonObject(jsonArray, 64, "TOO_BIG", "BAD_JSON"),
             HttpStatus.BAD_REQUEST, "BAD_JSON");
 
+        // Duplicate keys (top-level, nested, inner, unicode-escaped) and trailing tokens must fail closed
+        for (String duplicateOrTrailing : List.of(
+            "{\"a\":1,\"a\":2}",
+            "{\"changes\":{\"SAFE\":\"1\"},\"changes\":{\"BRIDGE_OAUTH_ENABLED\":\"true\"}}",
+            "{\"changes\":{\"BRIDGE_OAUTH_ENABLED\":\"true\",\"BRIDGE_OAUTH_ENABLED\":\"false\"}}",
+            "{\"expectedVersion\":1,\"\\u0065xpectedVersion\":2}",
+            "{\"a\":1} {}"
+        )) {
+            MockHttpServletRequest dupJsonReq = new MockHttpServletRequest();
+            dupJsonReq.setContent(duplicateOrTrailing.getBytes(StandardCharsets.UTF_8));
+            assertAdminApiError(() -> helper.readJsonObject(dupJsonReq, 256, "TOO_BIG", "BAD_JSON"),
+                HttpStatus.BAD_REQUEST, "BAD_JSON");
+            assertAdminApiError(() -> helper.parseJsonObject(duplicateOrTrailing, "BAD_JSON"),
+                HttpStatus.BAD_REQUEST, "BAD_JSON");
+        }
+        JsonNode escapedValid = helper.parseJsonObject("{\"\\u0061\":1}", "BAD_JSON");
+        assertThat(escapedValid.get("a").intValue()).isEqualTo(1);
+
         // parseWaitMs
         assertThat(helper.parseWaitMs(null, "BAD_WAIT")).isZero();
         assertThat(helper.parseWaitMs("0", "BAD_WAIT")).isZero();
@@ -532,7 +568,7 @@ class AdminRequestHelperTest {
     @DisplayName("requireStepUpIfHighRisk allows fresh sessions and low-risk ops but rejects stale browser sessions on high-risk ops")
     void enforcesStepUpWindowOnHighRiskApprovals() {
         InMemoryDeviceStore store = new InMemoryDeviceStore();
-        DeviceTokenService deviceService = new DeviceTokenService(store, e -> { }, digester, clock, new java.security.SecureRandom());
+        DeviceTokenService deviceService = new DeviceTokenService(store, _ -> { }, digester, clock, new java.security.SecureRandom());
         BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(clock);
         AdminRequestHelper helper = helperWith(List.of(), TargetLookup.NotRegistered::new, deviceService, sessionAdapter);
         io.github.jaeseongs95.opermand.domain.classify.VendorCommandClassifier classifier =
@@ -795,7 +831,7 @@ class AdminRequestHelperTest {
     }
 
     private AdminRequestHelper defaultHelper(List<Target> targets, TargetSource source) {
-        return helperWith(targets, source, new DeviceTokenService(new InMemoryDeviceStore(), e -> { }, digester, clock, new java.security.SecureRandom()), new BrowserSessionAdapter(clock));
+        return helperWith(targets, source, new DeviceTokenService(new InMemoryDeviceStore(), _ -> { }, digester, clock, new java.security.SecureRandom()), new BrowserSessionAdapter(clock));
     }
 
     private AdminRequestHelper helperWith(List<Target> targets, TargetSource source, DeviceTokenService devices, BrowserSessionAdapter sessionAdapter) {

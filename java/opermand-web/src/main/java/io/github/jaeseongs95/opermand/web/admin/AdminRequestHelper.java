@@ -18,6 +18,8 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.core.Authentication;
 import org.springframework.security.oauth2.core.oidc.user.OidcUser;
 import tools.jackson.core.JacksonException;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -112,7 +114,10 @@ public class AdminRequestHelper {
         TargetSource targetSource,
         AdminPersistentSessionService persistentSessionService
     ) {
-        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
+        this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper").rebuild()
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .build();
         this.deviceTokens = Objects.requireNonNull(deviceTokens, "deviceTokens");
         this.sessionAdapter = Objects.requireNonNull(sessionAdapter, "sessionAdapter");
         this.securitySettings = Objects.requireNonNull(securitySettings, "securitySettings");
@@ -192,7 +197,7 @@ public class AdminRequestHelper {
             case AdminPrincipal.OwnerSession ignored -> {
                 AdminSessionFamily rec = AdminPersistentSessionService.currentRecord(request).orElse(null);
                 if (rec != null) {
-                    yield persistentSessionService == null || persistentSessionService.isFamilyStillActive(rec);
+                    yield persistentSessionService != null && persistentSessionService.isFamilyStillActive(rec);
                 }
                 HttpSession session = request.getSession(false);
                 yield session != null && sessionAdapter.isAuthenticatedSession(session) && !sessionAdapter.isExpired(session);

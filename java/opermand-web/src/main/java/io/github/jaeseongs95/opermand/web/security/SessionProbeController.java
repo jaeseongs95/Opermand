@@ -534,7 +534,7 @@ public class SessionProbeController {
         }
         AdminSessionFamily rec = AdminPersistentSessionService.currentRecord(request).orElse(null);
         if (rec != null) {
-            return persistentSessionService == null || persistentSessionService.isFamilyStillActive(rec);
+            return persistentSessionService != null && persistentSessionService.isFamilyStillActive(rec);
         }
         HttpSession session = request.getSession(false);
         return session != null && sessionAdapter.isAuthenticatedSession(session) && !sessionAdapter.isExpired(session);
@@ -607,7 +607,10 @@ public class SessionProbeController {
                 }
                 String field = parser.currentName();
                 JsonToken valTok = parser.nextToken();
-                if (!"ttlMinutes".equals(field) || valTok != JsonToken.VALUE_NUMBER_INT || ttlMinutes != null) {
+                if ("ttlMinutes".equals(field) && ttlMinutes != null) {
+                    return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode());
+                }
+                if (!"ttlMinutes".equals(field) || valTok != JsonToken.VALUE_NUMBER_INT) {
                     return new ParsedPolicyBody.Error(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
                 }
                 ttlMinutes = parser.getLongValue();
@@ -838,26 +841,6 @@ public class SessionProbeController {
         ) {
             this(mode, authenticated, bridgeDisplayName, targetDisplayName, multiTarget, csrfToken, stepUpFresh, stepUpWindowSeconds,
                 idleTimeoutSeconds, maxLifetimeSeconds, sessionCreatedAt, sessionExpiresAt, null, null, null);
-        }
-
-        public SessionProbeResponse(
-            String mode,
-            boolean authenticated,
-            String bridgeDisplayName,
-            String targetDisplayName,
-            Boolean multiTarget,
-            String csrfToken,
-            Boolean stepUpFresh,
-            Long stepUpWindowSeconds,
-            Long idleTimeoutSeconds,
-            Long maxLifetimeSeconds,
-            String sessionCreatedAt,
-            String sessionExpiresAt,
-            Integer ttlMinutes,
-            String effectiveExpiresAt
-        ) {
-            this(mode, authenticated, bridgeDisplayName, targetDisplayName, multiTarget, csrfToken, stepUpFresh, stepUpWindowSeconds,
-                idleTimeoutSeconds, maxLifetimeSeconds, sessionCreatedAt, sessionExpiresAt, ttlMinutes, effectiveExpiresAt, null);
         }
     }
 

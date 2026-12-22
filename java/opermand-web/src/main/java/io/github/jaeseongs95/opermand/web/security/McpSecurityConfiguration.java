@@ -234,23 +234,11 @@ public class McpSecurityConfiguration {
     }
 
     private static boolean isAllowedHost(HttpServletRequest request, WebSecuritySettings settings, OAuthServerSettings oauthSettings) {
-        Enumeration<String> hostHeaders = request.getHeaders(HttpHeaders.HOST);
-        String host;
-        if (hostHeaders == null) {
-            String rawHost = request.getHeader(HttpHeaders.HOST);
-            host = rawHost != null ? extractHostOnly(rawHost) : normalizeHost(request.getServerName());
-        } else {
-            String rawHost = null;
-            int count = 0;
-            while (hostHeaders.hasMoreElements()) {
-                rawHost = hostHeaders.nextElement();
-                count++;
-                if (count > 1 || rawHost == null) {
-                    return false;
-                }
-            }
-            host = count == 0 ? normalizeHost(request.getServerName()) : extractHostOnly(rawHost);
-        }
+        String host = switch (AdminRequestPolicy.readHeaderValue(request, HttpHeaders.HOST)) {
+            case AdminRequestPolicy.HeaderValue.Absent ignored -> normalizeHost(request.getServerName());
+            case AdminRequestPolicy.HeaderValue.Duplicate ignored -> null;
+            case AdminRequestPolicy.HeaderValue.Single(String rawHost) -> extractHostOnly(rawHost);
+        };
         if (host == null || host.isEmpty()) {
             return false;
         }
@@ -291,24 +279,11 @@ public class McpSecurityConfiguration {
     }
 
     private static boolean isCrossSiteFetch(HttpServletRequest request) {
-        Enumeration<String> headers = request.getHeaders(HEADER_SEC_FETCH_SITE);
-        if (headers == null) {
-            String single = request.getHeader(HEADER_SEC_FETCH_SITE);
-            return single != null && !isAllowedSecFetchSiteValue(single);
-        }
-        String single = null;
-        int count = 0;
-        while (headers.hasMoreElements()) {
-            single = headers.nextElement();
-            count++;
-            if (count > 1) {
-                return true;
-            }
-        }
-        if (count == 0) {
-            return false;
-        }
-        return !isAllowedSecFetchSiteValue(single);
+        return switch (AdminRequestPolicy.readHeaderValue(request, HEADER_SEC_FETCH_SITE)) {
+            case AdminRequestPolicy.HeaderValue.Absent ignored -> false;
+            case AdminRequestPolicy.HeaderValue.Duplicate ignored -> true;
+            case AdminRequestPolicy.HeaderValue.Single(String value) -> !isAllowedSecFetchSiteValue(value);
+        };
     }
 
     /**
@@ -703,7 +678,7 @@ public class McpSecurityConfiguration {
         @Override
         protected void doFilterInternal(@NonNull HttpServletRequest request, @NonNull HttpServletResponse response, @NonNull FilterChain filterChain)
             throws ServletException, IOException {
-            if (isOAuthEndpointPath(request) && !isValidOAuthQueryString(request)) {
+            if (!isValidStrictQueryString(request)) {
                 sendMalformedFormBody(request, response);
                 return;
             }
@@ -760,7 +735,7 @@ public class McpSecurityConfiguration {
             };
         }
 
-        private static boolean isValidOAuthQueryString(HttpServletRequest request) {
+        private static boolean isValidStrictQueryString(HttpServletRequest request) {
             String rawQuery = request.getQueryString();
             if (rawQuery == null || rawQuery.isEmpty()) {
                 return true;

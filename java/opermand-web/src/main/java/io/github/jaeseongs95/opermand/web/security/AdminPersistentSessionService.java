@@ -30,6 +30,7 @@ import org.springframework.http.ResponseCookie;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionPolicy;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
+import io.github.jaeseongs95.opermand.app.session.AdminSessionPruneService;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionStore;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionToken;
 import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
@@ -60,6 +61,7 @@ public class AdminPersistentSessionService {
     private final WebSecuritySettings settings;
     private final AdminSessionStore store;
     private final Clock clock;
+    private final AdminSessionPruneService pruneService;
     private final SecureRandom random = new SecureRandom();
     private final AtomicLong opsCounter = new AtomicLong();
 
@@ -68,9 +70,19 @@ public class AdminPersistentSessionService {
         AdminSessionStore store,
         Clock clock
     ) {
+        this(settings, store, clock, null);
+    }
+
+    public AdminPersistentSessionService(
+        WebSecuritySettings settings,
+        AdminSessionStore store,
+        Clock clock,
+        AdminSessionPruneService pruneService
+    ) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.store = Objects.requireNonNull(store, "store");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.pruneService = pruneService;
     }
 
     /** Returns the active configurable policy (DB override when saved, otherwise configured default TTL in minutes). */
@@ -487,7 +499,11 @@ public class AdminPersistentSessionService {
 
     private void maybePruneExpired(Instant now) {
         if ((opsCounter.incrementAndGet() % PRUNE_CADENCE) == 0L) {
-            store.pruneExpired(now);
+            if (pruneService != null) {
+                pruneService.pruneExpired(now);
+            } else {
+                store.pruneExpired(now);
+            }
         }
     }
 

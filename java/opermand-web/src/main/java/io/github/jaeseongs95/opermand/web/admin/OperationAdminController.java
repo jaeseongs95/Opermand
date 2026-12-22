@@ -220,7 +220,7 @@ public class OperationAdminController {
             cancel.cancel();
             releaseSlot.run();
         });
-        deferred.onError(ex -> {
+        deferred.onError(_ -> {
             cancel.cancel();
             releaseSlot.run();
         });
@@ -391,7 +391,7 @@ public class OperationAdminController {
         CancelSource cancel = new CancelSource();
         DeferredResult<Envelope<OperationData>> deferred = new DeferredResult<>(waitMs + ASYNC_TIMEOUT_BUFFER_MS);
         deferred.onTimeout(cancel::cancel);
-        deferred.onError(ex -> cancel.cancel());
+        deferred.onError(_ -> cancel.cancel());
         deferred.onCompletion(cancel::cancel);
 
         operationsService.observe(id, Duration.ofMillis(waitMs), cancel).whenComplete((obs, failure) -> {

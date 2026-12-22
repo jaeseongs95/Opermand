@@ -37,8 +37,35 @@ export class FakeElement {
     this.scrolled = 0;
     /** @type {any[]} */
     this.scrollCalls = [];
-    /** @type {any} */
-    this.classList = { toggle: () => {} };
+    const getClasses = () => String(this.className || '').split(/\s+/).filter(Boolean);
+    const setClasses = classes => {
+      this.className = classes.join(' ');
+    };
+    this.classList = {
+      contains: cls => getClasses().includes(String(cls)),
+      add: (...names) => {
+        const classes = getClasses();
+        for (const raw of names) {
+          const name = String(raw);
+          if (name && !classes.includes(name)) classes.push(name);
+        }
+        setClasses(classes);
+      },
+      remove: (...names) => {
+        const drop = new Set(names.map(String));
+        setClasses(getClasses().filter(c => !drop.has(c)));
+      },
+      toggle: (cls, force) => {
+        const name = String(cls);
+        const classes = getClasses();
+        const has = classes.includes(name);
+        const shouldHave = force === undefined ? !has : Boolean(force);
+        if (shouldHave && !has) classes.push(name);
+        else if (!shouldHave && has) classes.splice(classes.indexOf(name), 1);
+        setClasses(classes);
+        return shouldHave;
+      },
+    };
   }
 
   get childElementCount() {
@@ -69,6 +96,8 @@ export class FakeElement {
 
   removeAttribute(k) {
     this.attributes.delete(k);
+    if (k === 'id') this.id = '';
+    if (k === 'hidden') this.hidden = false;
   }
 
   addEventListener(type, fn) {
@@ -147,19 +176,30 @@ export class FakeElement {
   }
 
   matchesSelector(selector) {
-    const attrMatch = selector.match(/^([a-z0-9-]*)\[([^=\]]+)(?:="([^"]*)")?]$/i);
-    if (attrMatch) {
-      const [, tag, attr, val] = attrMatch;
-      if (tag && this.tagName !== tag.toUpperCase()) return false;
-      const actual = this.getAttribute(attr);
-      return val === undefined ? actual !== null : actual === val;
+    let rest = String(selector).trim();
+    if (!rest) return false;
+    const attrMatches = [];
+    rest = rest.replace(/\[([^=\]]+)(?:="([^"]*)")?]/g, (_m, attr, val) => {
+      attrMatches.push({ attr: attr.trim(), val });
+      return '';
+    });
+    const idMatch = rest.match(/#([A-Za-z0-9_-]+)/);
+    const expectedId = idMatch ? idMatch[1] : null;
+    if (idMatch) {
+      rest = rest.replace(idMatch[0], '');
     }
-    const parts = selector.split('.');
+    const parts = rest.split('.');
     const tag = parts[0];
     const classes = parts.slice(1).filter(Boolean);
     if (tag && this.tagName !== tag.toUpperCase()) return false;
+    if (expectedId !== null && this.id !== expectedId) return false;
     const myClasses = String(this.className || '').split(/\s+/).filter(Boolean);
-    return classes.every(c => myClasses.includes(String(c)));
+    if (!classes.every(c => myClasses.includes(String(c)))) return false;
+    for (const { attr, val } of attrMatches) {
+      const actual = this.getAttribute(attr);
+      if (val === undefined ? actual === null : actual !== val) return false;
+    }
+    return true;
   }
 
   querySelector(selector) {

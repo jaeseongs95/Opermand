@@ -25,11 +25,11 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.domain.path.RemotePath;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
-import io.github.jaeseongs95.opermand.domain.target.Target;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter;
 import io.github.jaeseongs95.opermand.web.mcp.McpEnvelopeFormatter.UiResult;
 import io.github.jaeseongs95.opermand.web.mcp.McpTool;
 import io.github.jaeseongs95.opermand.web.presentation.ArtifactRefusedException;
+import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.security.CardTicketScope;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 
@@ -139,14 +139,10 @@ public final class UiUploadBeginMcpTool implements McpTool {
         if (targetName != null) {
             return new TargetId(targetName);
         }
-        List<Target> entries = configuredTargets.entries();
-        if (entries.size() == 1) {
-            return entries.getFirst().id();
+        String defaultId = OperationViewPresenter.resolveDefaultTargetId(configuredTargets.entries());
+        if (defaultId == null) {
+            throw new RequestRefusedException(RequestErrorCode.TARGET_UNAVAILABLE);
         }
-        return entries.stream()
-            .filter(t -> "default".equals(t.id().value()))
-            .findFirst()
-            .map(Target::id)
-            .orElseThrow(() -> new RequestRefusedException(RequestErrorCode.TARGET_UNAVAILABLE));
+        return new TargetId(defaultId);
     }
 }

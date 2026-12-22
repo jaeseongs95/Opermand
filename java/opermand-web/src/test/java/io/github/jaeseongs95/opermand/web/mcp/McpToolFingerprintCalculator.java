@@ -23,7 +23,6 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HexFormat;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -275,7 +274,7 @@ final class McpToolFingerprintCalculator {
         if (type.isEnum()) {
             sb.append("ENUM ").append(type.getName()).append('[');
             Object[] constants = type.getEnumConstants();
-            Method wireMethod = findPublicNoArgMethod(type, "wire");
+            Method wireMethod = findPublicWireMethod(type);
             if (constants != null) {
                 for (int i = 0; i < constants.length; i++) {
                     if (i > 0) {
@@ -386,9 +385,9 @@ final class McpToolFingerprintCalculator {
         }
     }
 
-    private static Method findPublicNoArgMethod(Class<?> type, String name) {
+    private static Method findPublicWireMethod(Class<?> type) {
         try {
-            Method m = type.getMethod(name);
+            Method m = type.getMethod("wire");
             return Modifier.isPublic(m.getModifiers()) && !Modifier.isStatic(m.getModifiers()) ? m : null;
         } catch (NoSuchMethodException ex) {
             return null;
@@ -444,14 +443,5 @@ final class McpToolFingerprintCalculator {
         String dtoContractSha256,
         String combinedSha256
     ) {
-        Map<String, Object> toOrderedMap() {
-            Map<String, Object> m = new LinkedHashMap<>();
-            m.put("className", className);
-            m.put("sourceSha256", sourceSha256);
-            m.put("schemaSha256", schemaSha256);
-            m.put("dtoContractSha256", dtoContractSha256);
-            m.put("combinedSha256", combinedSha256);
-            return m;
-        }
     }
 }

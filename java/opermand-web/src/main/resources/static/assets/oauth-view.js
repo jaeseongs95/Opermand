@@ -201,6 +201,22 @@ function makeBoundedNumberInput(minVal, maxVal, currentVal) {
 }
 
 function buildPolicyForm(ctx, policy) {
+  /**
+   * @type {{
+   *   minAccessTokenTtlSeconds?: number,
+   *   maxAccessTokenTtlSeconds?: number,
+   *   minRefreshTokenTtlSeconds?: number,
+   *   maxRefreshTokenTtlSeconds?: number,
+   *   minAuthCodeTtlSeconds?: number,
+   *   maxAuthCodeTtlSeconds?: number,
+   *   minHandoffTtlSeconds?: number,
+   *   maxHandoffTtlSeconds?: number,
+   *   minDcrMaxClients?: number,
+   *   maxDcrMaxClients?: number,
+   *   minPruneRetentionSeconds?: number,
+   *   maxPruneRetentionSeconds?: number,
+   * }}
+   */
   const b = policy.bounds || {};
   const accessInput = makeBoundedNumberInput(b.minAccessTokenTtlSeconds ?? 60, b.maxAccessTokenTtlSeconds ?? 86400, policy.accessTokenTtlSeconds);
   const refreshInput = makeBoundedNumberInput(b.minRefreshTokenTtlSeconds ?? 300, b.maxRefreshTokenTtlSeconds ?? 31536000, policy.refreshTokenTtlSeconds);
@@ -393,6 +409,15 @@ function buildUrlForm(ctx, control) {
 }
 
 function buildCapacitySection(ctx, control) {
+  /**
+   * @type {{
+   *   pendingConsents?: number,
+   *   pendingConsentLimit?: number,
+   *   pendingConsentPerClientLimit?: number,
+   *   dcrClients?: number,
+   *   dcrClientLimit?: number,
+   * }}
+   */
   const cap = control.capacity || {};
   const clearBtn = el('button', {
     type: 'button',

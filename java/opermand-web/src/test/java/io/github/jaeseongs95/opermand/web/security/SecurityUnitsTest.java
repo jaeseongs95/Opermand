@@ -502,12 +502,21 @@ class SecurityUnitsTest {
         MockHttpServletRequest oidcCbReq = new MockHttpServletRequest("GET", OidcAdminAuthMethod.CALLBACK_PATH);
         oidcCbReq.setServletPath(OidcAdminAuthMethod.CALLBACK_PATH);
         assertThat(routes.loginEndpoints().matches(oidcCbReq)).isTrue();
-        MockHttpServletRequest withPathInfo = new MockHttpServletRequest("GET", "/api/targets");
-        withPathInfo.setServletPath(null);
-        withPathInfo.setPathInfo("/api/targets");
+        MockHttpServletRequest withPathInfoBase = new MockHttpServletRequest("GET", "/api/targets");
+        withPathInfoBase.setPathInfo("/api/targets");
+        jakarta.servlet.http.HttpServletRequest withPathInfo = new jakarta.servlet.http.HttpServletRequestWrapper(withPathInfoBase) {
+            @Override
+            public String getServletPath() {
+                return null;
+            }
+        };
         assertThat(routes.pathOf(withPathInfo)).isEqualTo("/api/targets");
-        MockHttpServletRequest nullBoth = new MockHttpServletRequest();
-        nullBoth.setServletPath(null);
+        jakarta.servlet.http.HttpServletRequest nullBoth = new jakarta.servlet.http.HttpServletRequestWrapper(new MockHttpServletRequest()) {
+            @Override
+            public String getServletPath() {
+                return null;
+            }
+        };
         assertThat(routes.pathOf(nullBoth)).isEmpty();
 
         // AdminPrincipal, OwnerSubjectRejectedException, TokenLoginFilter edge paths
@@ -524,20 +533,47 @@ class SecurityUnitsTest {
             "https://admin.opermand.test", "", "", null, "", null, "", "", false
         );
         LoginThrottle filterThrottle = new LoginThrottle(clock);
-        io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog noopStreakLog = new io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog() {
+        java.util.List<String> recordedKeys = new java.util.ArrayList<>();
+        io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog recordingStreakLog = new io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog() {
             @Override
             public void record(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, String subjectKey, Instant at) {
+                recordedKeys.add(subjectKey);
             }
 
             @Override
             public void closeOpen(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, Instant at) {
             }
         };
+        LoginRefusalRecorder recorder = new LoginRefusalRecorder(recordingStreakLog, clock);
+        SourceAddressKey sampleSrc = SourceAddressKey.fromRemoteAddr("198.51.100.77");
+        recorder.recordOwnerMismatch(sampleSrc, "https://idp\u0000\r\n.example/\uD800", "sub\u0000\uDC00-\uD83D\uDE00");
+        String boundaryIssuer = "i".repeat(253 - "OWNER_MISMATCH:".length());
+        recorder.recordOwnerMismatch(sampleSrc, boundaryIssuer, "\uD83D\uDE00tail");
+        String fullBudgetIssuer = "i".repeat(254 - "OWNER_MISMATCH:".length());
+        recorder.recordOwnerMismatch(sampleSrc, fullBudgetIssuer, "\uD83D\uDE00tail");
+        recorder.recordOwnerMismatch(sampleSrc, "a".repeat(100_000), "b".repeat(100_000));
+        assertThat(recordedKeys).hasSize(4);
+        assertThat(recordedKeys.getFirst())
+            .doesNotContain("\u0000", "\r", "\n")
+            .contains("\uD83D\uDE00")
+            .satisfies(k -> assertThat(io.github.jaeseongs95.opermand.domain.text.Utf8Text.isWellFormed(k)).isTrue());
+        assertThat(recordedKeys.get(1))
+            .hasSize(254)
+            .doesNotContain("\uD83D\uDE00")
+            .satisfies(k -> assertThat(io.github.jaeseongs95.opermand.domain.text.Utf8Text.isWellFormed(k)).isTrue());
+        assertThat(recordedKeys.get(2))
+            .hasSize(255)
+            .endsWith("|")
+            .doesNotContain("\uD83D\uDE00")
+            .satisfies(k -> assertThat(io.github.jaeseongs95.opermand.domain.text.Utf8Text.isWellFormed(k)).isTrue());
+        assertThat(recordedKeys.get(3))
+            .hasSizeLessThanOrEqualTo(255)
+            .satisfies(k -> assertThat(io.github.jaeseongs95.opermand.domain.text.Utf8Text.isWellFormed(k)).isTrue());
         TokenLoginFilter filter = new TokenLoginFilter(
             tokenSettings,
             new AdminRequestPolicy(tokenSettings),
             filterThrottle,
-            new LoginRefusalRecorder(noopStreakLog, clock),
+            recorder,
             new PreAuthSessionGuard(),
             new BrowserSessionAdapter(clock),
             new SecurityRefusal(tools.jackson.databind.json.JsonMapper.builder().build())
@@ -556,6 +592,7 @@ class SecurityUnitsTest {
             badTok.setServletPath(TokenLoginFilter.LOGIN_PATH);
             badTok.setRemoteAddr("198.51.100.88");
             badTok.addHeader("Origin", "https://admin.opermand.test");
+            badTok.setContentType("application/x-www-form-urlencoded");
             badTok.setParameter("token", "wrong");
             org.springframework.mock.web.MockHttpServletResponse resp = new org.springframework.mock.web.MockHttpServletResponse();
             filter.doFilter(badTok, resp, new org.springframework.mock.web.MockFilterChain());
@@ -569,11 +606,56 @@ class SecurityUnitsTest {
         okLogin.setServletPath(TokenLoginFilter.LOGIN_PATH);
         okLogin.setRemoteAddr("198.51.100.89");
         okLogin.addHeader("Origin", "https://admin.opermand.test");
+        okLogin.setContentType("application/x-www-form-urlencoded");
         okLogin.setParameter("token", "admin-secret-token-1234");
         okLogin.setSession(new MockHttpSession());
         org.springframework.mock.web.MockHttpServletResponse okResp = new org.springframework.mock.web.MockHttpServletResponse();
         filter.doFilter(okLogin, okResp, new org.springframework.mock.web.MockFilterChain());
         assertThat(okResp.getStatus()).isEqualTo(302);
+
+        // Raw form body: wrong Content-Type, gzip Content-Encoding, oversize, invalid UTF-8, duplicate token, unexpected param -> 401
+        String validBody = "token=admin-secret-token-1234";
+        String[] rawCases = {
+            "text/plain", "", validBody,
+            "application/x-www-form-urlencoded", "gzip", validBody,
+            "application/x-www-form-urlencoded", "", "token=" + "x".repeat(5_000),
+            "application/x-www-form-urlencoded", "", "token=wrong&token=admin-secret-token-1234",
+            "application/x-www-form-urlencoded", "", "token=admin-secret-token-1234&extra=1"
+        };
+        for (int i = 0; i < rawCases.length; i += 3) {
+            MockHttpServletRequest rejected = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
+            rejected.setServletPath(TokenLoginFilter.LOGIN_PATH);
+            rejected.setRemoteAddr("198.51.100." + (100 + i));
+            rejected.addHeader("Origin", "https://admin.opermand.test");
+            rejected.setContentType(rawCases[i]);
+            if (!rawCases[i + 1].isEmpty()) {
+                rejected.addHeader("Content-Encoding", rawCases[i + 1]);
+            }
+            rejected.setContent(rawCases[i + 2].getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            org.springframework.mock.web.MockHttpServletResponse rejectedResp = new org.springframework.mock.web.MockHttpServletResponse();
+            filter.doFilter(rejected, rejectedResp, new org.springframework.mock.web.MockFilterChain());
+            assertThat(rejectedResp.getStatus()).as("case %d", i / 3).isEqualTo(401);
+        }
+        MockHttpServletRequest badUtf8Login = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
+        badUtf8Login.setServletPath(TokenLoginFilter.LOGIN_PATH);
+        badUtf8Login.setRemoteAddr("198.51.100.130");
+        badUtf8Login.addHeader("Origin", "https://admin.opermand.test");
+        badUtf8Login.setContentType("application/x-www-form-urlencoded");
+        badUtf8Login.setContent(new byte[] {'t', 'o', 'k', 'e', 'n', '=', (byte) 0xC3, (byte) 0x28});
+        org.springframework.mock.web.MockHttpServletResponse badUtf8Resp = new org.springframework.mock.web.MockHttpServletResponse();
+        filter.doFilter(badUtf8Login, badUtf8Resp, new org.springframework.mock.web.MockFilterChain());
+        assertThat(badUtf8Resp.getStatus()).isEqualTo(401);
+
+        // Valid raw form body succeeds with 302
+        MockHttpServletRequest rawOkLogin = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
+        rawOkLogin.setServletPath(TokenLoginFilter.LOGIN_PATH);
+        rawOkLogin.setRemoteAddr("198.51.100.131");
+        rawOkLogin.addHeader("Origin", "https://admin.opermand.test");
+        rawOkLogin.setContentType("application/x-www-form-urlencoded; charset=utf-8");
+        rawOkLogin.setContent(validBody.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        org.springframework.mock.web.MockHttpServletResponse rawOkResp = new org.springframework.mock.web.MockHttpServletResponse();
+        filter.doFilter(rawOkLogin, rawOkResp, new org.springframework.mock.web.MockFilterChain());
+        assertThat(rawOkResp.getStatus()).isEqualTo(302);
         org.springframework.security.core.context.SecurityContextHolder.clearContext();
     }
 

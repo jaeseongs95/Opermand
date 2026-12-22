@@ -156,19 +156,11 @@ public class AdminRequestPolicy {
 
     /** Returns {@code true} when {@code Content-Encoding} is absent or a single safe blank/{@code identity} value without control or hidden characters. */
     public static boolean hasAllowedContentEncoding(HttpServletRequest request) {
-        Enumeration<String> encodings = request.getHeaders(HttpHeaders.CONTENT_ENCODING);
-        if (encodings == null) {
-            return isAllowedContentEncoding(request.getHeader(HttpHeaders.CONTENT_ENCODING));
-        }
-        int count = 0;
-        while (encodings.hasMoreElements()) {
-            String contentEncoding = encodings.nextElement();
-            count++;
-            if (count > 1 || contentEncoding == null || !isAllowedContentEncoding(contentEncoding)) {
-                return false;
-            }
-        }
-        return true;
+        return switch (readHeaderValue(request, HttpHeaders.CONTENT_ENCODING)) {
+            case HeaderValue.Absent ignored -> true;
+            case HeaderValue.Duplicate ignored -> false;
+            case HeaderValue.Single(String value) -> isAllowedContentEncoding(value);
+        };
     }
 
     private static boolean isAllowedContentEncoding(String contentEncoding) {
