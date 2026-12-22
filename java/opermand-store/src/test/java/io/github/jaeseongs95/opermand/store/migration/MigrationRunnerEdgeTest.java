@@ -282,7 +282,7 @@ class MigrationRunnerEdgeTest {
 
         assertThat(a).isEqualTo(b).hasSameHashCodeAs(b);
         assertThat(a).isNotEqualTo(c);
-        assertThat(a).isNotEqualTo("other");
+        assertThat(a.equals("other")).isFalse();
         assertThat(a.toString()).contains("V1__a.sql");
     }
 

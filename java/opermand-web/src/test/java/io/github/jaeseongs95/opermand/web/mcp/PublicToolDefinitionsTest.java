@@ -617,7 +617,7 @@ class PublicToolDefinitionsTest {
         assertThat(f1.pngBytes()).containsExactly(samplePng);
         assertThat(f1).isEqualTo(new DesktopMcpPort.ObservedFrame(frameData, samplePng));
         assertThat(f1.hashCode()).isEqualTo(new DesktopMcpPort.ObservedFrame(frameData, samplePng).hashCode());
-        assertThat(f1).isNotEqualTo("other");
+        assertThat(f1.equals("other")).isFalse();
         assertThat(f1).isNotEqualTo(new DesktopMcpPort.ObservedFrame(frameData, new byte[] {1, 2}));
         FrameData otherFrame = new FrameData(
             sessionUuid, 1L, "default", revHex,

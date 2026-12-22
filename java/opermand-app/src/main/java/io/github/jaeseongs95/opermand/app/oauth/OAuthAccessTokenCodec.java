@@ -106,7 +106,18 @@ public final class OAuthAccessTokenCodec {
         }
     }
 
-    private record DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, byte[] signatureBytes) {
+    private static final class DecodedJwt {
+        final Map<String, Object> header;
+        final Map<String, Object> payload;
+        final String signingInput;
+        final byte[] signatureBytes;
+
+        DecodedJwt(Map<String, Object> header, Map<String, Object> payload, String signingInput, byte[] signatureBytes) {
+            this.header = header;
+            this.payload = payload;
+            this.signingInput = signingInput;
+            this.signatureBytes = signatureBytes;
+        }
     }
 
     public String sign(AccessTokenIssueRequest req) {
@@ -161,7 +172,7 @@ public final class OAuthAccessTokenCodec {
         if (sigError != null) {
             return sigError;
         }
-        return verifyPayloadClaims(decoded.payload(), expectedIssuer, expectedAudience, now, requireMcpToolsScope);
+        return verifyPayloadClaims(decoded.payload, expectedIssuer, expectedAudience, now, requireMcpToolsScope);
     }
 
     /**
@@ -179,18 +190,18 @@ public final class OAuthAccessTokenCodec {
         if (decoded == null || verifyHeaderAndSignature(decoded, keyRing) != null) {
             return Optional.empty();
         }
-        String iss = asString(decoded.payload().get("iss"));
-        String aud = asString(decoded.payload().get("aud"));
+        String iss = asString(decoded.payload.get("iss"));
+        String aud = asString(decoded.payload.get("aud"));
         if (!expectedIssuer.equals(iss) || !expectedAudience.equals(aud)) {
             return Optional.empty();
         }
-        Long expSec = asLong(decoded.payload().get("exp"));
-        Long nbfSec = asLong(decoded.payload().get("nbf"));
-        Long iatSec = asLong(decoded.payload().get("iat"));
+        Long expSec = asLong(decoded.payload.get("exp"));
+        Long nbfSec = asLong(decoded.payload.get("nbf"));
+        Long iatSec = asLong(decoded.payload.get("iat"));
         if (expSec == null || nbfSec == null || iatSec == null || now.getEpochSecond() < nbfSec - CLOCK_SKEW_SECONDS) {
             return Optional.empty();
         }
-        return parseSubjectClaims(decoded.payload(), iss, aud, iatSec, expSec, false) instanceof VerifyResult.Valid(AccessTokenClaims claims)
+        return parseSubjectClaims(decoded.payload, iss, aud, iatSec, expSec, false) instanceof VerifyResult.Valid(AccessTokenClaims claims)
             ? Optional.of(claims)
             : Optional.empty();
     }
@@ -228,7 +239,7 @@ public final class OAuthAccessTokenCodec {
     }
 
     private static VerifyResult verifyHeaderAndSignature(DecodedJwt decoded, OAuthKeyRingSnapshot keyRing) {
-        Map<String, Object> header = decoded.header();
+        Map<String, Object> header = decoded.header;
         if (!ALG_EDDSA.equals(header.get("alg")) || !TYP_AT_JWT.equals(header.get("typ"))) {
             return new VerifyResult.Invalid("invalid_header");
         }
@@ -243,8 +254,8 @@ public final class OAuthAccessTokenCodec {
         try {
             Signature verifier = Signature.getInstance(JCA_ED25519);
             verifier.initVerify(key.publicKey());
-            verifier.update(decoded.signingInput().getBytes(StandardCharsets.US_ASCII));
-            if (!verifier.verify(decoded.signatureBytes())) {
+            verifier.update(decoded.signingInput.getBytes(StandardCharsets.US_ASCII));
+            if (!verifier.verify(decoded.signatureBytes)) {
                 return new VerifyResult.Invalid("invalid_signature");
             }
             return null;
