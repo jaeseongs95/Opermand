@@ -1,1 +1,1 @@
-[Console]::Error.WriteLine($_.ToString());if($_.InvocationInfo -and $_.InvocationInfo.PositionMessage){[Console]::Error.WriteLine($_.InvocationInfo.PositionMessage)};
+[Console]::Error.WriteLine($_.ToString());if($pos=$_.InvocationInfo.PositionMessage){[Console]::Error.WriteLine($pos)};

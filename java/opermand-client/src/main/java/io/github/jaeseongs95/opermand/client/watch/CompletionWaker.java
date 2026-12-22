@@ -205,13 +205,11 @@ public final class CompletionWaker {
 
     private static Optional<Path> tryResolveBinary(String entry, String binaryName) {
         try {
+            SAFE_FS.validatePathSyntax(entry);
             Path entryPath = Path.of(entry);
             SAFE_FS.validatePathSyntax(entryPath);
             Path candidate = entryPath.resolve(binaryName).toAbsolutePath().normalize();
             SAFE_FS.validatePathSyntax(candidate);
-            if (!Files.exists(candidate, LinkOption.NOFOLLOW_LINKS)) {
-                return Optional.empty();
-            }
             return validateExecutableFile(candidate.toString());
         } catch (IllegalArgumentException | IllegalStateException ex) {
             return Optional.empty();

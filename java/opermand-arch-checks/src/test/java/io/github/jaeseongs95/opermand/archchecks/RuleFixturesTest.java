@@ -383,6 +383,75 @@ class RuleFixturesTest {
         assertThat(rules.stream().anyMatch(rule -> rule.allowEmptyShould(true).evaluate(importedScanIface).hasViolation()))
             .as("store interface @ComponentScan must be flagged")
             .isTrue();
+
+        String repoAnnFqcn = FIXTURES + ".di.store.SyntheticStoreRepoAnnotation";
+        byte[] repoAnnBytes = java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(repoAnnFqcn),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC
+                    | java.lang.classfile.ClassFile.ACC_INTERFACE
+                    | java.lang.classfile.ClassFile.ACC_ABSTRACT
+                    | java.lang.classfile.ClassFile.ACC_ANNOTATION)
+                .withSuperclass(java.lang.constant.ConstantDescs.CD_Object)
+                .withInterfaceSymbols(java.lang.constant.ClassDesc.of("java.lang.annotation.Annotation"))
+                .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                    java.lang.classfile.Annotation.of(java.lang.constant.ClassDesc.of("org.springframework.stereotype.Repository"))
+                ))
+        );
+        Path repoAnnFile = tempDir.resolve("SyntheticStoreRepoAnnotation.class");
+        Files.write(repoAnnFile, repoAnnBytes);
+        JavaClasses importedRepoAnn = new ClassFileImporter().importPath(repoAnnFile);
+        assertThat(rules.stream().anyMatch(rule -> rule.allowEmptyShould(true).evaluate(importedRepoAnn).hasViolation()))
+            .as("store annotation type (@interface) with @Repository must be flagged")
+            .isTrue();
+
+        for (String paramAnn : List.of(
+            "org.springframework.beans.factory.annotation.Autowired",
+            "jakarta.inject.Inject",
+            "javax.inject.Inject",
+            "jakarta.annotation.Resource",
+            "javax.annotation.Resource"
+        )) {
+            String methodParamSimple = "SyntheticMethodParam_" + paramAnn.replace('.', '_');
+            String methodParamFqcn = FIXTURES + ".di.app." + methodParamSimple;
+            byte[] methodParamBytes = java.lang.classfile.ClassFile.of().build(
+                java.lang.constant.ClassDesc.of(methodParamFqcn),
+                cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_FINAL)
+                    .withMethod("wire",
+                        java.lang.constant.MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_void, java.lang.constant.ConstantDescs.CD_Object),
+                        java.lang.classfile.ClassFile.ACC_PUBLIC,
+                        mb -> mb.with(java.lang.classfile.attribute.RuntimeVisibleParameterAnnotationsAttribute.of(
+                                List.of(List.of(java.lang.classfile.Annotation.of(java.lang.constant.ClassDesc.of(paramAnn))))))
+                            .withCode(java.lang.classfile.CodeBuilder::return_))
+            );
+            Path methodParamFile = tempDir.resolve(methodParamSimple + ".class");
+            Files.write(methodParamFile, methodParamBytes);
+            JavaClasses importedMethodParam = new ClassFileImporter().importPath(methodParamFile);
+            assertThat(rules.stream().anyMatch(rule -> rule.allowEmptyShould(true).evaluate(importedMethodParam).hasViolation()))
+                .as("method parameter annotation %s in app must be flagged", paramAnn)
+                .isTrue();
+
+            String ctorParamSimple = "SyntheticCtorParam_" + paramAnn.replace('.', '_');
+            String ctorParamFqcn = FIXTURES + ".di.store." + ctorParamSimple;
+            byte[] ctorParamBytes = java.lang.classfile.ClassFile.of().build(
+                java.lang.constant.ClassDesc.of(ctorParamFqcn),
+                cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_FINAL)
+                    .withMethod("<init>",
+                        java.lang.constant.MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_void, java.lang.constant.ConstantDescs.CD_Object),
+                        java.lang.classfile.ClassFile.ACC_PUBLIC,
+                        mb -> mb.with(java.lang.classfile.attribute.RuntimeVisibleParameterAnnotationsAttribute.of(
+                                List.of(List.of(java.lang.classfile.Annotation.of(java.lang.constant.ClassDesc.of(paramAnn))))))
+                            .withCode(code -> code.aload(0)
+                                .invokespecial(java.lang.constant.ConstantDescs.CD_Object, "<init>",
+                                    java.lang.constant.MethodTypeDesc.of(java.lang.constant.ConstantDescs.CD_void))
+                                .return_()))
+            );
+            Path ctorParamFile = tempDir.resolve(ctorParamSimple + ".class");
+            Files.write(ctorParamFile, ctorParamBytes);
+            JavaClasses importedCtorParam = new ClassFileImporter().importPath(ctorParamFile);
+            assertThat(rules.stream().anyMatch(rule -> rule.allowEmptyShould(true).evaluate(importedCtorParam).hasViolation()))
+                .as("constructor parameter annotation %s in store must be flagged", paramAnn)
+                .isTrue();
+        }
         for (String memberAnn : List.of(
             "jakarta.inject.Inject",
             "javax.inject.Inject",
@@ -497,6 +566,64 @@ class RuleFixturesTest {
             .toList();
         assertThat(chainedDetails)
             .anyMatch(d -> d.contains("PrivateFileVault") && d.contains("SyntheticLeakedStoreRepo"));
+
+        // Direct @Import(WebMvcAutoConfiguration.class) must be caught.
+        String directImportFqcn = serverPkg + ".DirectImportChildConfig";
+        Path directImportFile = tempDir.resolve("DirectImportChildConfig.class");
+        Files.write(directImportFile, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(directImportFqcn),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_FINAL)
+                .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                    java.lang.classfile.Annotation.of(
+                        java.lang.constant.ClassDesc.of("org.springframework.context.annotation.Import"),
+                        java.lang.classfile.AnnotationElement.of("value",
+                            java.lang.classfile.AnnotationValue.ofArray(
+                                java.lang.classfile.AnnotationValue.ofClass(
+                                    java.lang.constant.ClassDesc.of("org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration")))))
+                ))
+                .withField("leaked", java.lang.constant.ClassDesc.of(badStoreFqcn), java.lang.classfile.ClassFile.ACC_PRIVATE)
+        ));
+        JavaClasses directImportClasses = new ClassFileImporter().importPaths(storeFile, directImportFile);
+        assertThat(PortalRules.noStoreInWebChildContexts(PRODUCT_TABLE).stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(directImportClasses).hasViolation()))
+            .as("direct @Import(WebMvcAutoConfiguration.class) referencing opermand-store must be caught")
+            .isTrue();
+
+        // Indirect @Import(ChildWebAutoHelper.class) -> @Import(WebMvcAutoConfiguration.class) must be caught.
+        String helperFqcn = serverPkg + ".ChildWebAutoHelper";
+        String outerFqcn = serverPkg + ".OuterImportingWebHelper";
+        Path helperFile = tempDir.resolve("ChildWebAutoHelper.class");
+        Path outerFile = tempDir.resolve("OuterImportingWebHelper.class");
+        Files.write(helperFile, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(helperFqcn),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_FINAL)
+                .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                    java.lang.classfile.Annotation.of(
+                        java.lang.constant.ClassDesc.of("org.springframework.context.annotation.Import"),
+                        java.lang.classfile.AnnotationElement.of("value",
+                            java.lang.classfile.AnnotationValue.ofArray(
+                                java.lang.classfile.AnnotationValue.ofClass(
+                                    java.lang.constant.ClassDesc.of("org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration")))))
+                ))
+        ));
+        Files.write(outerFile, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(outerFqcn),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC | java.lang.classfile.ClassFile.ACC_FINAL)
+                .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                    java.lang.classfile.Annotation.of(
+                        java.lang.constant.ClassDesc.of("org.springframework.context.annotation.Import"),
+                        java.lang.classfile.AnnotationElement.of("value",
+                            java.lang.classfile.AnnotationValue.ofArray(
+                                java.lang.classfile.AnnotationValue.ofClass(
+                                    java.lang.constant.ClassDesc.of(helperFqcn)))))
+                ))
+                .withField("leaked", java.lang.constant.ClassDesc.of(badStoreFqcn), java.lang.classfile.ClassFile.ACC_PRIVATE)
+        ));
+        JavaClasses indirectImportClasses = new ClassFileImporter().importPaths(storeFile, helperFile, outerFile);
+        assertThat(PortalRules.noStoreInWebChildContexts(PRODUCT_TABLE).stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(indirectImportClasses).hasViolation()))
+            .as("indirect @Import(ChildWebAutoHelper.class) referencing opermand-store must be caught")
+            .isTrue();
     }
 
     @Test
@@ -555,21 +682,25 @@ class RuleFixturesTest {
         assertThat(PRODUCT_TABLE.mayUse().get("web")).doesNotContain("store", "ssh", "desktop");
         // Build files: a project dependency in the wrong direction, Lombok, add-opens and enable-preview are found; the allowed direction is not.
         Path wrong = directory.resolve("wrong.gradle.kts");
-        Files.writeString(wrong,
-            "val os = System.getProperty(\"os.name\")\n"
-                + "dependencies {\n"
-                + "  api(project(\":opermand-app\"))\n"
-                + "  implementation(project(':opermand-store'))\n"
-                + "  runtimeOnly(project(path = \":opermand-ssh\"))\n"
-                + "  api(projects.opermandWeb)\n"
-                + "  compileOnly(\"org.projectlombok:lombok\")\n"
-                + "}\n"
-                + "tasks { jvmArgs(\"--add-opens=a/b=ALL-UNNAMED\", \"--enable-preview\") }\n");
+        Files.writeString(wrong, """
+            val os = System.getProperty("os.name")
+            dependencies {
+              api(project(":opermand-app"))
+              implementation(project(':opermand-store'))
+              runtimeOnly(project(path = ":opermand-ssh"))
+              testImplementation(project(":opermand-store", configuration = "testFixtures"))
+              implementation(project(path = ":opermand-ssh", configuration = "default"))
+              implementation(project(configuration = "default", path = ":opermand-desktop"))
+              api(projects.opermandWeb)
+              compileOnly("org.projectlombok:lombok")
+            }
+            tasks { jvmArgs("--add-opens=a/b=ALL-UNNAMED", "--enable-preview") }
+            """);
         SourceRules sources = new SourceRules(PRODUCT_TABLE);
         assertThat(sources.scanBuildFile(wrong, "domain")).extracting(SourceRules.Violation::rule)
             .containsExactlyInAnyOrder(
                 RuleIds.OS,
-                RuleIds.DIR, RuleIds.DIR, RuleIds.DIR, RuleIds.DIR,
+                RuleIds.DIR, RuleIds.DIR, RuleIds.DIR, RuleIds.DIR, RuleIds.DIR, RuleIds.DIR, RuleIds.DIR,
                 RuleIds.LOMBOK, RuleIds.REFLECT, RuleIds.REFLECT);
         Path right = directory.resolve("right.gradle.kts");
         Files.writeString(right, "dependencies { api(project(\":opermand-domain\")); api(projects.opermandDomain) }\n");
@@ -579,10 +710,20 @@ class RuleFixturesTest {
         Files.createDirectories(source);
         Files.writeString(source.resolve("Os.java"), "package p;\nclass Os { String n = \"os.name\"; }\n");
         Files.writeString(source.resolve("OsConcat.java"), "package p;\nclass OsConcat { String n = \"os.\" + \"name\"; }\n");
+        Files.writeString(source.resolve("OsConcatComment.java"), "package p;\nclass OsConcatComment { String n = \"os.\" /*c*/ + \"name\"; }\n");
+        Files.writeString(source.resolve("OsMethodConcat.java"), "package p;\nclass OsMethodConcat { String n = \"os.\".concat(\"name\"); }\n");
+        Files.writeString(source.resolve("OsStringJoin.java"), "package p;\nclass OsStringJoin { String n = String.join(\".\", \"os\", \"name\"); }\n");
+        Files.writeString(source.resolve("OsTextBlock.java"), "package p;\nclass OsTextBlock { String n = \"\"\"\nos.name\"\"\"; }\n");
+        Files.writeString(source.resolve("OsCharArray.java"), "package p;\nclass OsCharArray { char[] n = new char[]{'o','s','.','n','a','m','e'}; }\n");
+        String longConcat = String.join(" + ", java.util.Collections.nCopies(260, "\"\"")) + " + \"os.\" + \"name\"";
+        Files.writeString(source.resolve("OsLongConcat.java"), "package p;\nclass OsLongConcat { String n = " + longConcat + "; }\n");
         Files.writeString(source.resolve("OsUnicode.java"), "package p;\nclass OsUnicode { String n = \"\\u006fs.name\"; }\n");
         Files.writeString(source.resolve("OsStdProp.java"), "package p;\nclass OsStdProp { String n = StandardSystemProperty.OS_NAME.value(); }\n");
+        Files.writeString(source.resolve("OsCommonsSysProps.java"), "package p;\nclass OsCommonsSysProps { String n = SystemProperties.getOsName(); }\n");
+        Files.writeString(source.resolve("OsMxBean.java"), "package p;\nclass OsMxBean { String n = ManagementFactory.getOperatingSystemMXBean().getName(); }\n");
         Files.writeString(source.resolve("OsGradle.java"), "package p;\nclass OsGradle { Object o = OperatingSystem.current(); }\n");
         Files.writeString(source.resolve("OsJna.java"), "package p;\nclass OsJna { boolean b = Platform.isWindows(); }\n");
+        Files.writeString(source.resolve("OsJnaType.java"), "package p;\nclass OsJnaType { int t = Platform.getOSType(); }\n");
         Files.writeString(source.resolve("L.java"), "package p;\nimport lombok.Getter;\nclass L { }\n");
         Files.writeString(source.resolve("Ok.java"), "package p;\nclass Ok { }\n");
         Files.writeString(source.resolve("Target.java"), "package p;\nclass Target { enum TargetOs { LINUX } TargetOs os; String n() { return os.name(); } }\n");
@@ -590,9 +731,16 @@ class RuleFixturesTest {
         Files.writeString(source.resolve("SwallowComment.java"), "package p;\nclass SwallowComment { void f() { try { Thread.yield(); } catch (RuntimeException e) { // ignored\n } } }\n");
         Files.writeString(source.resolve("SwallowSemi.java"), "package p;\nclass SwallowSemi { void f() { try { Thread.yield(); } catch (RuntimeException e) { ; } } }\n");
         Files.writeString(source.resolve("SwallowReturnNull.java"), "package p;\nclass SwallowReturnNull { Object f() { try { Thread.yield(); } catch (RuntimeException e) { return null; } return this; } }\n");
+        Files.writeString(source.resolve("SwallowReturnCommentNull.java"), "package p;\nclass SwallowReturnCommentNull { Object f() { try { Thread.yield(); } catch (RuntimeException e) { return /*c*/ null /*c*/; } return this; } }\n");
+        Files.writeString(source.resolve("SwallowReturnParenNull.java"), "package p;\nclass SwallowReturnParenNull { Object f() { try { Thread.yield(); } catch (RuntimeException e) { return (null); } return this; } }\n");
+        Files.writeString(source.resolve("SwallowNestedEmpty.java"), "package p;\nclass SwallowNestedEmpty { void f() { try { Thread.yield(); } catch (RuntimeException e) { { } } } }\n");
+        Files.writeString(source.resolve("SwallowAnnotatedCatch.java"), "package p;\nclass SwallowAnnotatedCatch { void f() { try { Thread.yield(); } catch (@Deprecated(\")\") final RuntimeException e) { } } }\n");
+        Files.writeString(source.resolve("CatchInStringOk.java"), "package p;\nclass CatchInStringOk { String s = \"catch (Exception e) {}\"; }\n");
+        Files.writeString(source.resolve("CatchInCommentOk.java"), "package p;\nclass CatchInCommentOk { // catch (Exception e) {}\n/* catch (Exception e) {} */\n}\n");
         Path testSource = directory.resolve("opermand-x/src/test/java/p");
         Files.createDirectories(testSource);
         Files.writeString(testSource.resolve("TestOsSniff.java"), "package p;\nclass TestOsSniff { String a = \"os.arch\"; }\n");
+        Files.writeString(testSource.resolve("TestSystemUtils.java"), "package p;\nimport org.apache.commons.lang3.SystemUtils;\nclass TestSystemUtils { Object h = SystemUtils.USER_HOME; }\n");
         Files.writeString(testSource.resolve("TestEnabledOnOs.java"), "package p;\n@EnabledOnOs(OS.WINDOWS)\nclass TestEnabledOnOs { }\n");
         Files.writeString(testSource.resolve("TestOtherOsEnum.java"), "package p;\nclass TestOtherOsEnum { Object o = OS.FREEBSD; }\n");
         Files.writeString(testSource.resolve("TestCleanFsUtils.java"), "package p;\nimport org.springframework.util.FileSystemUtils;\nclass TestCleanFsUtils { }\n");
@@ -601,8 +749,12 @@ class RuleFixturesTest {
         Files.writeString(externalDbmsSource.resolve("ExternalDbmsOsSniff.java"), "package p;\nclass ExternalDbmsOsSniff { String a = \"os.name\"; }\n");
         assertThat(sources.scanSources(directory.resolve("opermand-x"))).extracting(SourceRules.Violation::rule)
             .containsExactlyInAnyOrder(
-                RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS,
+                RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS,
+                RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS,
+                RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS,
+                RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS, RuleIds.OS,
                 RuleIds.LOMBOK,
+                RuleIds.SWALLOWED_CATCH, RuleIds.SWALLOWED_CATCH, RuleIds.SWALLOWED_CATCH, RuleIds.SWALLOWED_CATCH,
                 RuleIds.SWALLOWED_CATCH, RuleIds.SWALLOWED_CATCH, RuleIds.SWALLOWED_CATCH, RuleIds.SWALLOWED_CATCH);
     }
 

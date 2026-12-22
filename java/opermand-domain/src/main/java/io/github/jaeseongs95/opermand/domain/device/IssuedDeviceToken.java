@@ -23,7 +23,11 @@ public record IssuedDeviceToken(DeviceTokenId id, String name, Instant createdAt
             throw new IllegalArgumentException("Device token name must be 1.." + DeviceToken.MAX_NAME_CHARS + " visible characters");
         }
         name = trimmed;
-        if (!token.startsWith("pdt1." + id.value() + ".") || Utf8Text.hasInvalidOrHiddenCharacters(token)) {
+        String prefix = "pdt1." + id.value() + ".";
+        if (!token.startsWith(prefix) || token.length() <= prefix.length() || Utf8Text.hasInvalidOrHiddenCharacters(token)) {
+            throw new IllegalArgumentException("Issued token must match pdt1.<id>.<secret>");
+        }
+        if (new Utf8Text(token.substring(prefix.length())).isBlank()) {
             throw new IllegalArgumentException("Issued token must match pdt1.<id>.<secret>");
         }
     }

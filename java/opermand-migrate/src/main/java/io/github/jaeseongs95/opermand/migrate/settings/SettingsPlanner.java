@@ -37,6 +37,14 @@ public final class SettingsPlanner {
      */
     public SettingsPlan plan(Path envFile, Path out, Path dataDir) {
         List<Problem> problems = new ArrayList<>();
+        if (out == null || Utf8Text.hasInvalidOrHiddenCharacters(out.toString())) {
+            problems.add(new Problem("SETTINGS_OUT", "output file", "the --env-out path contains a forbidden control or hidden character"));
+            return new SettingsPlan(out, null, List.of(), List.of(), problems);
+        }
+        if (PrivateFileVault.isUncOrDevicePath(out)) {
+            problems.add(new Problem("SETTINGS_OUT", "output file", "the --env-out path must be a local path without UNC shares, drive-relative paths, or Windows device names"));
+            return new SettingsPlan(out, null, List.of(), List.of(), problems);
+        }
         byte[] bytes = read(envFile, problems);
         if (bytes == null) {
             return new SettingsPlan(out, null, List.of(), List.of(), problems);
@@ -71,6 +79,10 @@ public final class SettingsPlanner {
         parsed.duplicates().forEach(key -> notes.add("written more than once in the 2.x file, the last one is carried over (as 2.x read it): " + key));
         notes.addFirst("carried over unchanged (" + moved.size() + "): " + String.join(", ", moved));
         if (dataDir != null) {
+            if (Utf8Text.hasInvalidOrHiddenCharacters(dataDir.toString())) {
+                problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path contains a forbidden control or hidden character"));
+                return new SettingsPlan(out, null, List.of(), List.of(), problems);
+            }
             if (PrivateFileVault.isUncOrDevicePath(dataDir)) {
                 problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path must be a local path without UNC shares, drive-relative paths, or Windows device names"));
                 return new SettingsPlan(out, null, List.of(), List.of(), problems);
@@ -78,6 +90,10 @@ public final class SettingsPlanner {
             String normalizedDir = dataDir.toAbsolutePath().toString().replace('\\', '/');
             if (Utf8Text.hasInvalidOrHiddenCharacters(normalizedDir)) {
                 problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path contains a forbidden control or hidden character"));
+                return new SettingsPlan(out, null, List.of(), List.of(), problems);
+            }
+            if (new Utf8Text(normalizedDir).hasOuterWhitespace() || hasMatchingOuterQuotes(normalizedDir)) {
+                problems.add(new Problem("SETTINGS_TARGET", "target folder", "the --target path must not have leading/trailing whitespace or enclosing matching quotes"));
                 return new SettingsPlan(out, null, List.of(), List.of(), problems);
             }
             lines.add(SettingsContract.DATA_DIR + "=" + normalizedDir);
@@ -136,7 +152,19 @@ public final class SettingsPlanner {
             + " (the 3.0 server checks the profile names and keys when it starts)";
     }
 
+    private static boolean hasMatchingOuterQuotes(String value) {
+        if (value.length() < 2) {
+            return false;
+        }
+        char first = value.charAt(0);
+        return (first == '\'' || first == '"') && value.charAt(value.length() - 1) == first;
+    }
+
     private byte[] read(Path file, List<Problem> problems) {
+        if (file == null || Utf8Text.hasInvalidOrHiddenCharacters(file.toString())) {
+            problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file path contains a forbidden control or hidden character"));
+            return null;
+        }
         if (PrivateFileVault.isUncOrDevicePath(file)) {
             problems.add(new Problem("SETTINGS_FILE", "environment file", "the 2.x environment file path is an unsafe UNC, drive-relative, or Windows device path"));
             return null;

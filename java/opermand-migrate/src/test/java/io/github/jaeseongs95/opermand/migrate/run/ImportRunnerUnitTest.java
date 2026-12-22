@@ -238,12 +238,19 @@ class ImportRunnerUnitTest {
         }
     }
 
-    private static void verifyUnreadableOrLogBypass(ImportRunner runner, Path unreadable, MigrationReport report) {
+    private static void verifyUnreadableOrLogBypass(ImportRunner runner, Path unreadable, MigrationReport report) throws IOException {
         if (isDirectoryReadDenied(unreadable)) {
             runner.run(new DefaultApplicationArguments());
             assertThat(report.errorMessage()).contains("inspect existing attachments").contains("UncheckedIOException");
         } else {
             // Elevated account bypasses OS directory read denial; deterministic visitFileFailed coverage runs separately.
+            FileStore store = Files.getFileStore(unreadable);
+            if (store.supportsFileAttributeView("posix")) {
+                assertThat(Files.getPosixFilePermissions(unreadable)).isEmpty();
+            } else {
+                AclFileAttributeView aclView = Files.getFileAttributeView(unreadable, AclFileAttributeView.class);
+                assertThat(aclView.getAcl()).anyMatch(entry -> entry.type() == AclEntryType.DENY);
+            }
             LOG.warn("OS directory read denial bypassed by current principal on {}; deterministic test covers visitFileFailed", unreadable);
         }
     }

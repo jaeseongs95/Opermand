@@ -82,9 +82,10 @@ class DomainValueBoundaryTest {
         assertThat(alphaUpper.normalized()).isEqualTo("1.0.0-RC-1.aZ0");
 
         SemanticVersion release = SemanticVersion.parse("1.2.3").orElseThrow();
+        SemanticVersion sameRelease = SemanticVersion.parse("1.2.3").orElseThrow();
         SemanticVersion numPre = SemanticVersion.parse("1.2.3-1").orElseThrow();
         SemanticVersion strPre = SemanticVersion.parse("1.2.3-alpha").orElseThrow();
-        assertThat(release.compareTo(release)).isZero();
+        assertThat(release.compareTo(sameRelease)).isZero();
         assertThat(release.compareTo(numPre)).isPositive();
         assertThat(numPre.compareTo(release)).isNegative();
         assertThat(numPre.compareTo(strPre)).isNegative();
@@ -148,6 +149,10 @@ class DomainValueBoundaryTest {
         assertThatThrownBy(() -> new IssuedDeviceToken(id, "\u00A0\u3000", created, "pdt1." + id.value() + ".secret"))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new IssuedDeviceToken(id, "laptop", created, "pdt1." + id.value() + ".sec\u200Bret"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new IssuedDeviceToken(id, "laptop", created, "pdt1." + id.value() + "."))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> new IssuedDeviceToken(id, "laptop", created, "pdt1." + id.value() + ".   "))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary(id, "lap\u200Btop", created, null))
             .isInstanceOf(IllegalArgumentException.class);

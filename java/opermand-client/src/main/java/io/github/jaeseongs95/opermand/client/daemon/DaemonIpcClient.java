@@ -9,8 +9,11 @@ import java.net.StandardProtocolFamily;
 import java.net.UnixDomainSocketAddress;
 import java.nio.channels.SocketChannel;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -65,7 +68,14 @@ public final class DaemonIpcClient {
             fs.rejectSymlinkChain(stateDir);
             fs.rejectReparsePoint(stateDir, true);
             Path endpointFile = stateDir.resolve("daemon.endpoint");
-            if (!fs.isSafeRegularFile(endpointFile)) {
+            BasicFileAttributes endpointAttrs;
+            try {
+                endpointAttrs = Files.readAttributes(endpointFile, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            } catch (NoSuchFileException missing) {
+                return Optional.empty();
+            }
+            if (!endpointAttrs.isRegularFile() || endpointAttrs.isSymbolicLink() || endpointAttrs.isOther()) {
+                LOG.warn("Daemon IPC endpoint metadata rejected by safety check (not a regular file)");
                 return Optional.empty();
             }
             JsonNode endpoint = jsonMapper.readTree(fs.readBoundedUtf8File(endpointFile, MAX_ENDPOINT_FILE_BYTES));

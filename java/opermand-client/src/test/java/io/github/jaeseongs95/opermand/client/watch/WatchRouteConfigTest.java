@@ -131,20 +131,28 @@ class WatchRouteConfigTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Invalid tokenEnv");
         }
-        // Blank tokenEnv is treated as absent; padded tokenEnv is rejected strictly while exact scoped names succeed
+        // Blank tokenEnv is treated as absent; padded and non-allowlisted names are rejected strictly while exact allowlisted names succeed
         WatchRouteConfig.Route blankEnvRoute = new WatchRouteConfig.Route(
             "blank", "https://approve.example.test", null, "   ", null, List.of(), List.of()
         );
         assertThat(blankEnvRoute.tokenEnv()).isEqualTo("   ");
-        assertThatThrownBy(() -> new WatchRouteConfig.Route(
-            "padded", "https://approve.example.test", null, " OPERMAND_CUSTOM_ROUTE_TOKEN ", null, List.of(), List.of()
-        ))
-            .isInstanceOf(IllegalArgumentException.class)
-            .hasMessageContaining("Invalid tokenEnv");
+        for (String rejectedTokenEnv : List.of(
+            " OPERMAND_STAGING_ROUTE_TOKEN ",
+            "OPERMAND_CUSTOM_ROUTE_TOKEN",
+            "OPERMAND_MASTERKEY_ROUTE_TOKEN",
+            "MY_CUSTOM_AUTH_TOKEN"
+        )) {
+            assertThatThrownBy(() -> new WatchRouteConfig.Route(
+                "rejected", "https://approve.example.test", null, rejectedTokenEnv, null, List.of(), List.of()
+            ))
+                .as("new Route(%s)", rejectedTokenEnv)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Invalid tokenEnv");
+        }
         WatchRouteConfig.Route validEnvRoute = new WatchRouteConfig.Route(
-            "valid", "https://approve.example.test", null, "OPERMAND_CUSTOM_ROUTE_TOKEN", null, List.of(), List.of()
+            "valid", "https://approve.example.test", null, "OPERMAND_STAGING_ROUTE_TOKEN", null, List.of(), List.of()
         );
-        assertThat(validEnvRoute.tokenEnv()).isEqualTo("OPERMAND_CUSTOM_ROUTE_TOKEN");
+        assertThat(validEnvRoute.tokenEnv()).isEqualTo("OPERMAND_STAGING_ROUTE_TOKEN");
 
         // ClientCommand doctor & PostToolUse route selection
         Path fakeJar = tempDir.resolve("opermand-client.jar");

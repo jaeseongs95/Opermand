@@ -128,6 +128,17 @@ public final class ClientAutostartManager {
             throw new IllegalArgumentException("SystemRoot must be a rooted Windows path");
         }
         fs.validatePathSyntax(normalized);
+        if (normalized.length() > 3) {
+            for (String segment : normalized.substring(3).split("\\\\", -1)) {
+                if (segment.isEmpty()) {
+                    continue;
+                }
+                int lastCp = Character.codePointBefore(segment, segment.length());
+                if (lastCp == '.' || Character.isWhitespace(lastCp) || Character.isSpaceChar(lastCp)) {
+                    throw new IllegalArgumentException("SystemRoot segment must not end with a dot or whitespace");
+                }
+            }
+        }
         if (normalized.length() == 3) {
             return normalized + "System32\\reg.exe";
         }

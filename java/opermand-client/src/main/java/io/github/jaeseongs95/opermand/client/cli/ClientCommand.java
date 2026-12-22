@@ -487,9 +487,10 @@ public final class ClientCommand {
         if (slot == null) {
             return;
         }
-        FileLock lock = slot.lock();
-        try (FileChannel _ = slot.channel(); FileLock _ = lock != null && lock.isValid() ? lock : null) {
-            // Release valid lock before closing channel.
+        try (FileChannel _ = slot.channel(); FileLock lock = slot.lock()) {
+            if (lock != null && lock.isValid()) {
+                lock.release();
+            }
         } catch (IOException | RuntimeException ex) {
             writeError("WAITER_CLEANUP_FAILED", ex.getMessage());
         }
@@ -645,7 +646,9 @@ public final class ClientCommand {
                 args.add(endpoint.tokenEnv().trim());
             }
             if (endpoint.cloudflared() != null && !endpoint.cloudflared().isBlank()) {
-                Path safeCloudflared = CloudflareAccessHeaderProvider.validateCloudflaredBinary(Path.of(endpoint.cloudflared().trim()));
+                String cfRaw = endpoint.cloudflared().trim();
+                safeFs.validatePathSyntax(cfRaw);
+                Path safeCloudflared = CloudflareAccessHeaderProvider.validateCloudflaredBinary(Path.of(cfRaw));
                 args.add("--cloudflared");
                 args.add(safeCloudflared.toString());
             }
@@ -833,7 +836,7 @@ public final class ClientCommand {
         if (processArgs != null) {
             for (int i = 0; i + 1 < processArgs.length; i++) {
                 if ("-jar".equals(processArgs[i]) && processArgs[i + 1] != null && !processArgs[i + 1].isBlank()) {
-                    Path resolved = validateRegularJarCandidate(Path.of(processArgs[i + 1]));
+                    Path resolved = validateRegularJarCandidate(processArgs[i + 1]);
                     if (resolved != null) {
                         return resolved;
                     }
@@ -842,9 +845,25 @@ public final class ClientCommand {
         }
         String classpath = environment.getProperty("java.class.path");
         if (classpath != null && !classpath.isBlank() && classpath.trim().toLowerCase(Locale.ROOT).endsWith(".jar")) {
-            return validateRegularJarCandidate(Path.of(classpath.trim()));
+            return validateRegularJarCandidate(classpath.trim());
         }
         return null;
+    }
+
+    static Path validateRegularJarCandidate(String rawCandidate) {
+        if (rawCandidate == null || rawCandidate.isBlank()) {
+            return null;
+        }
+        try {
+            Path normalized = SHARED_SAFE_FS.validateSafePath(rawCandidate);
+            if (Files.isRegularFile(normalized, LinkOption.NOFOLLOW_LINKS)) {
+                return normalized;
+            }
+            return null;
+        } catch (IllegalArgumentException | UncheckedIOException ex) {
+            LOG.debug("Ignoring unsafe client JAR candidate", ex);
+            return null;
+        }
     }
 
     static Path validateRegularJarCandidate(Path candidate) {
@@ -887,8 +906,15 @@ public final class ClientCommand {
         if (javaHome == null || javaHome.isBlank()) {
             return null;
         }
-        Path javaExe = validateSafeExecutableFile(Path.of(javaHome, "bin", "java.exe").toString());
-        return javaExe != null ? javaExe : validateSafeExecutableFile(Path.of(javaHome, "bin", "java").toString());
+        String trimmedHome = javaHome.trim();
+        try {
+            SHARED_SAFE_FS.validatePathSyntax(trimmedHome);
+        } catch (IllegalArgumentException ex) {
+            LOG.debug("Ignoring unsafe java.home path", ex);
+            return null;
+        }
+        Path javaExe = validateSafeExecutableFile(Path.of(trimmedHome, "bin", "java.exe").toString());
+        return javaExe != null ? javaExe : validateSafeExecutableFile(Path.of(trimmedHome, "bin", "java").toString());
     }
 
     private Path resolveBackgroundJavaExecutable() {
@@ -1776,15 +1802,18 @@ public final class ClientCommand {
         }
         String localAppData = environment.getProperty("LOCALAPPDATA");
         if (localAppData != null && !localAppData.isBlank()) {
-            return safeFs.validateSafePath(Path.of(localAppData, "opermand-client", "completion-inbox.jsonl"));
+            safeFs.validatePathSyntax(localAppData);
+            return safeFs.validateSafePath(Path.of(localAppData.trim(), "opermand-client", "completion-inbox.jsonl"));
         }
         String xdgState = environment.getProperty("XDG_STATE_HOME");
         if (xdgState != null && !xdgState.isBlank()) {
-            return safeFs.validateSafePath(Path.of(xdgState, "opermand-client", "completion-inbox.jsonl"));
+            safeFs.validatePathSyntax(xdgState);
+            return safeFs.validateSafePath(Path.of(xdgState.trim(), "opermand-client", "completion-inbox.jsonl"));
         }
         String home = firstNonBlank(environment.getProperty("HOME"), environment.getProperty("USERPROFILE"));
         if (home != null) {
-            return safeFs.validateSafePath(Path.of(home, ".local", "state", "opermand-client", "completion-inbox.jsonl"));
+            safeFs.validatePathSyntax(home);
+            return safeFs.validateSafePath(Path.of(home.trim(), ".local", "state", "opermand-client", "completion-inbox.jsonl"));
         }
         throw new IllegalStateException("Unable to determine default completion inbox location; pass --inbox <path>");
     }

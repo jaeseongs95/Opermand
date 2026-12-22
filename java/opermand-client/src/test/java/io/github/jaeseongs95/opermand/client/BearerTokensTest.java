@@ -187,5 +187,8 @@ class BearerTokensTest {
         assertThat(BearerTokens.sanitizeExceptionMessage("line1\r\nline2\t\u0000end\u007F!"))
             .isEqualTo("line1  line2  end !")
             .doesNotContain("\r", "\n", "\t", "\u0000", "\u007F");
+        assertThat(BearerTokens.sanitizeExceptionMessage("a\u0085b\u2028c\u2029d\u200Be"))
+            .isEqualTo("a b c d e")
+            .doesNotContain("\u0085", "\u2028", "\u2029", "\u200B");
     }
 }

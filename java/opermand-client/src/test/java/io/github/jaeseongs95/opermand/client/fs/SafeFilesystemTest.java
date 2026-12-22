@@ -184,17 +184,26 @@ class SafeFilesystemTest {
     @Test
     @DisplayName("Enforces trailing-dot/space script extension guards, raw extended device prefix checks, ASCII drive letters, strict UTF-8, and mklink metacharacter validation")
     void pathSyntaxStrictUtf8AndJunctionPathValidation() {
-        for (String trailing : List.of("C:\\tmp\\evil.cmd.", "C:\\tmp\\evil.bat ", "C:\\tmp\\evil.ps1. ")) {
+        for (String trailing : List.of(
+            "C:\\tmp\\evil.cmd.", "C:\\tmp\\evil.bat ", "C:\\tmp\\evil.ps1. ",
+            "C:\\tmp\\evil.cmd\u00A0", "C:\\tmp\\evil.bat\u200B", "C:\\tmp\\evil.cmd\u202E", "C:\\tmp\\evil.cmd\u0009"
+        )) {
             assertThatThrownBy(() -> fs.rejectForbiddenScriptExtension(TestClientFsLinks.syntheticPath(trailing)))
                 .as("rejectForbiddenScriptExtension(%s)", trailing)
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Script wrapper");
         }
+        for (String superscriptDevice : List.of("COM\u00B9", "LPT\u00B9", "COM\u00B2.txt", "LPT\u00B3")) {
+            assertThatThrownBy(() -> fs.validatePathSyntax(TestClientFsLinks.syntheticPath("C:\\tmp\\" + superscriptDevice)))
+                .as("validatePathSyntax(%s)", superscriptDevice)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("Reserved Windows device name");
+        }
         assertThatThrownBy(() -> fs.validatePathSyntax("\\\\?\\C:\\foo"))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> fs.validatePathSyntax("\\\\.\\pipe\\foo"))
             .isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> fs.validatePathSyntax("\uAC00:\\Windows\\System32\\cmd.exe"))
+        assertThatThrownBy(() -> fs.validatePathSyntax("가:\\Windows\\System32\\cmd.exe"))
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> SafeFilesystem.decodeStrictUtf8(new byte[]{(byte) 0xFF, (byte) 0xFE}, "test"))
             .isInstanceOf(IllegalArgumentException.class);
@@ -202,8 +211,10 @@ class SafeFilesystemTest {
         for (String unsafeJunction : List.of(
             "C:\\tmp\\a&b", "C:\\tmp\\a|b", "C:\\tmp\\a^b", "C:\\tmp\\a%PATH%",
             "C:\\tmp\\a!b", "C:\\tmp\\a;b", "C:\\tmp\\a,b", "C:\\tmp\\a=b",
-            "C:\\tmp\\a<b", "C:\\tmp\\a>b", "C:\\tmp\\a\"b", "C:\\tmp\\a\nb",
-            "C:\\tmp\\a\u007Fb", "C:\\tmp\\a\u200Bb", "C:\\tmp\\a\u2028b", "-flag"
+            "C:\\tmp\\a<b", "C:\\tmp\\a>b", "C:\\tmp\\a\"b", "C:\\tmp\\a(b", "C:\\tmp\\a)b",
+            "C:\\tmp\\a\nb", "C:\\tmp\\a\rb", "C:\\tmp\\a\0b", "C:\\tmp\\a\u001Fb",
+            "C:\\tmp\\a\u007Fb", "C:\\tmp\\a\u200Bb", "C:\\tmp\\a\u2028b", "C:\\tmp\\a\u2029b",
+            "-flag", "\u2013flag", "\u2014flag", "\u2015flag"
         )) {
             assertThatThrownBy(() -> TestClientFsLinks.validateJunctionPath(TestClientFsLinks.syntheticPath(unsafeJunction), "link"))
                 .as("validateJunctionPath(%s)", unsafeJunction)

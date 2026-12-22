@@ -76,7 +76,7 @@ class TestMigrateFsLinksTest {
         return (Path) Proxy.newProxyInstance(
             Path.class.getClassLoader(),
             new Class<?>[]{Path.class},
-            (proxy, method, args) -> {
+            (_, method, _) -> {
                 if ("toString".equals(method.getName())) {
                     return value;
                 }

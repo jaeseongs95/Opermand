@@ -46,10 +46,6 @@ class MigrateUnknownTest {
 
     private final MigrationKit kit = new MigrationKit();
 
-    private static String id(int number) {
-        return String.format("%048x", number);
-    }
-
     private static List<LegacyJob> unknown(int from, int count) {
         List<LegacyJob> jobs = new ArrayList<>();
         for (int number = from; number < from + count; number++) {

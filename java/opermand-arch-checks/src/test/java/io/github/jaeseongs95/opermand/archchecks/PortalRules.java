@@ -6,6 +6,7 @@ import com.tngtech.archunit.core.domain.JavaAnnotation;
 import com.tngtech.archunit.core.domain.JavaCall;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaCodeUnit;
+import com.tngtech.archunit.core.domain.JavaConstructor;
 import com.tngtech.archunit.core.domain.JavaField;
 import com.tngtech.archunit.core.domain.JavaMethod;
 import com.tngtech.archunit.core.domain.JavaModifier;
@@ -935,7 +936,9 @@ final class PortalRules {
                 .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " (direct or meta) in domain/app/ssh/desktop/migrate"));
             boolean allowStoreInterfaces = springRepository.equals(ann);
             var storeClasses = allowStoreInterfaces
-                ? ArchRuleDefinition.noClasses().that().resideInAPackage(storePkg).and().areNotInterfaces()
+                ? ArchRuleDefinition.noClasses().that().resideInAPackage(storePkg)
+                    .and(DescribedPredicate.describe("are not plain interfaces (annotation types are forbidden)",
+                        c -> !c.isInterface() || c.isAnnotation()))
                 : ArchRuleDefinition.noClasses().that().resideInAPackage(storePkg);
             rules.add(storeClasses
                 .should().beAnnotatedWith(ann)
@@ -949,12 +952,12 @@ final class PortalRules {
             .that().resideInAnyPackage(pureModules)
             .should(injectionMembersCondition)
             .allowEmptyShould(true)
-            .as(RuleIds.EXPLICIT_WIRING + ": no declared or inherited @Autowired/@Inject/@Resource fields or methods in domain/app/ssh/desktop/migrate"));
+            .as(RuleIds.EXPLICIT_WIRING + ": no declared or inherited @Autowired/@Inject/@Resource fields, methods, or parameters in domain/app/ssh/desktop/migrate"));
         rules.add(ArchRuleDefinition.classes()
             .that().resideInAPackage(storePkg)
             .should(injectionMembersCondition)
             .allowEmptyShould(true)
-            .as(RuleIds.EXPLICIT_WIRING + ": no declared or inherited @Autowired/@Inject/@Resource fields or methods in store"));
+            .as(RuleIds.EXPLICIT_WIRING + ": no declared or inherited @Autowired/@Inject/@Resource fields, methods, or parameters in store"));
         for (String ann : forbiddenInjectionAnnotations) {
             String simple = ann.substring(ann.lastIndexOf('.') + 1);
             rules.add(ArchRuleDefinition.noConstructors()
@@ -992,7 +995,7 @@ final class PortalRules {
     }
 
     private static ArchCondition<JavaClass> noInjectionMembers(List<String> forbiddenInjectionAnnotations) {
-        return new ArchCondition<>("have no declared or inherited @Autowired/@Inject/@Resource members") {
+        return new ArchCondition<>("have no declared or inherited @Autowired/@Inject/@Resource members or parameters") {
             @Override
             public void check(JavaClass javaClass, ConditionEvents events) {
                 for (JavaField field : javaClass.getAllFields()) {
@@ -1013,6 +1016,24 @@ final class PortalRules {
                     if (matched != null) {
                         events.add(SimpleConditionEvent.violated(javaClass,
                             javaClass.getName() + " has method " + method.getFullName() + " annotated with @" + matched));
+                    }
+                    for (JavaParameter parameter : method.getParameters()) {
+                        String paramMatched = firstMatchingAnnotation(parameter, forbiddenInjectionAnnotations);
+                        if (paramMatched != null) {
+                            events.add(SimpleConditionEvent.violated(javaClass,
+                                javaClass.getName() + " has parameter " + parameter.getIndex()
+                                    + " of method " + method.getFullName() + " annotated with @" + paramMatched));
+                        }
+                    }
+                }
+                for (JavaConstructor constructor : javaClass.getConstructors()) {
+                    for (JavaParameter parameter : constructor.getParameters()) {
+                        String paramMatched = firstMatchingAnnotation(parameter, forbiddenInjectionAnnotations);
+                        if (paramMatched != null) {
+                            events.add(SimpleConditionEvent.violated(javaClass,
+                                javaClass.getName() + " has parameter " + parameter.getIndex()
+                                    + " of constructor " + constructor.getFullName() + " annotated with @" + paramMatched));
+                        }
                     }
                 }
             }
@@ -1045,9 +1066,14 @@ final class PortalRules {
         "org.springframework.boot.autoconfigure.security.servlet.ServletWebSecurityAutoConfiguration"
     );
 
+    private static final String IMPORT_ANNOTATION = "org.springframework.context.annotation.Import";
+    private static final String IMPORT_AUTO_CONFIG_ANNOTATION = "org.springframework.boot.autoconfigure.ImportAutoConfiguration";
+    private static final String ENABLE_AUTO_CONFIG_ANNOTATION = "org.springframework.boot.autoconfigure.EnableAutoConfiguration";
+
     /**
      * A-WEB-NO-STORE: web child configurations (classes in {@code server} named {@code *WebConfiguration} or importing
-     * servlet web auto-configurations) must never depend directly or transitively on {@code opermand-store}
+     * servlet web auto-configurations directly or transitively via {@code @Import}, {@code @ImportAutoConfiguration},
+     * or {@code @EnableAutoConfiguration}) must never depend directly or transitively on {@code opermand-store}
      * configurations or adapters. Traversal continues through allowed legacy store leaves so future outgoing edges
      * into {@code opermand-store} are still detected.
      */
@@ -1057,7 +1083,7 @@ final class PortalRules {
         List<String> projectPackages = table.mayUse().keySet().stream().map(table::packageOf).toList();
         DescribedPredicate<JavaClass> isWebChildConfig = DescribedPredicate.describe(
             "are web child configurations in " + serverPkg,
-            c -> isInPackageOrSubpackage(c.getPackageName(), serverPkg) && isWebChildConfiguration(c));
+            c -> isInPackageOrSubpackage(c.getPackageName(), serverPkg) && isWebChildConfiguration(c, projectPackages));
         ArchCondition<JavaClass> noDirectOrTransitiveStore = new ArchCondition<>("not depend directly or transitively on " + storePkg) {
             @Override
             public void check(JavaClass root, ConditionEvents events) {
@@ -1108,14 +1134,112 @@ final class PortalRules {
                 .as(RuleIds.WEB_NO_STORE + ": web child configurations never depend directly or transitively on opermand-store"));
     }
 
-    private static boolean isWebChildConfiguration(JavaClass candidate) {
+    private static boolean isWebChildConfiguration(JavaClass candidate, List<String> projectPackages) {
         if (candidate.getSimpleName().endsWith("WebConfiguration")) {
             return true;
         }
-        boolean importsAutoConfig = hasAnnotationOrMeta(candidate, "org.springframework.boot.autoconfigure.ImportAutoConfiguration")
-            || hasAnnotationOrMeta(candidate, "org.springframework.boot.autoconfigure.EnableAutoConfiguration");
-        return importsAutoConfig && candidate.getDirectDependenciesFromSelf().stream()
-            .anyMatch(dep -> SERVLET_WEB_AUTO_CONFIGS.contains(dep.getTargetClass().getName()));
+        Deque<JavaClass> queue = new ArrayDeque<>();
+        Set<String> visited = new HashSet<>();
+        queue.add(candidate);
+        visited.add(candidate.getName());
+        while (!queue.isEmpty()) {
+            JavaClass current = queue.poll();
+            List<JavaClass> explicitImports = collectImportedClasses(current, true);
+            List<JavaClass> metaImports = collectImportedClasses(current, false);
+            boolean hasImportOrAutoConfig = !explicitImports.isEmpty()
+                || !metaImports.isEmpty()
+                || hasAnnotationOrMeta(current, IMPORT_ANNOTATION)
+                || hasAnnotationOrMeta(current, IMPORT_AUTO_CONFIG_ANNOTATION)
+                || hasAnnotationOrMeta(current, ENABLE_AUTO_CONFIG_ANNOTATION);
+            if (!hasImportOrAutoConfig) {
+                continue;
+            }
+            for (JavaClass imported : explicitImports) {
+                if (SERVLET_WEB_AUTO_CONFIGS.contains(imported.getName())) {
+                    return true;
+                }
+                if (isTraversableConfigClass(imported, projectPackages) && visited.add(imported.getName())) {
+                    queue.add(imported);
+                }
+            }
+            for (JavaClass imported : metaImports) {
+                if (SERVLET_WEB_AUTO_CONFIGS.contains(imported.getName())) {
+                    return true;
+                }
+                if (isTraversableConfigClass(imported, projectPackages) && visited.add(imported.getName())) {
+                    queue.add(imported);
+                }
+            }
+            if (explicitImports.isEmpty()) {
+                for (Dependency dep : current.getDirectDependenciesFromSelf()) {
+                    JavaClass target = dep.getTargetClass();
+                    if (SERVLET_WEB_AUTO_CONFIGS.contains(target.getName())) {
+                        return true;
+                    }
+                    if (isTraversableConfigClass(target, projectPackages) && visited.add(target.getName())) {
+                        queue.add(target);
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean isTraversableConfigClass(JavaClass target, List<String> projectPackages) {
+        String name = target.getName();
+        return !name.startsWith("java.")
+            && !name.startsWith("javax.")
+            && isInAnyPackage(target.getPackageName(), projectPackages);
+    }
+
+    private static List<JavaClass> collectImportedClasses(JavaClass type, boolean directOnly) {
+        List<JavaClass> result = new ArrayList<>();
+        Set<String> visitedAnnotations = new HashSet<>();
+        for (JavaAnnotation<JavaClass> annotation : type.getAnnotations()) {
+            collectImportedClassesFromAnnotation(annotation, result, visitedAnnotations, directOnly, true);
+        }
+        return result;
+    }
+
+    private static void collectImportedClassesFromAnnotation(
+        JavaAnnotation<?> annotation,
+        List<JavaClass> result,
+        Set<String> visitedAnnotations,
+        boolean directOnly,
+        boolean isDirect
+    ) {
+        String annName = annotation.getRawType().getName();
+        if (isDirect == directOnly && (IMPORT_ANNOTATION.equals(annName) || IMPORT_AUTO_CONFIG_ANNOTATION.equals(annName))) {
+            appendClassProperty(annotation, "value", result);
+            if (IMPORT_AUTO_CONFIG_ANNOTATION.equals(annName)) {
+                appendClassProperty(annotation, "classes", result);
+            }
+        }
+        if (directOnly && isDirect) {
+            return;
+        }
+        if (visitedAnnotations.add(annName)) {
+            for (JavaAnnotation<JavaClass> meta : annotation.getRawType().getAnnotations()) {
+                collectImportedClassesFromAnnotation(meta, result, visitedAnnotations, directOnly, false);
+            }
+        }
+    }
+
+    private static void appendClassProperty(JavaAnnotation<?> annotation, String property, List<JavaClass> result) {
+        Optional<Object> raw = annotation.get(property);
+        if (raw.isEmpty()) {
+            return;
+        }
+        Object value = raw.get();
+        if (value instanceof JavaClass javaClass) {
+            result.add(javaClass);
+        } else if (value instanceof JavaClass[] array) {
+            for (JavaClass javaClass : array) {
+                if (javaClass != null) {
+                    result.add(javaClass);
+                }
+            }
+        }
     }
 
     private static String topLevelClassName(String name) {

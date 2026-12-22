@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.ssh.sftp;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.fail;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.remote.TransferFailureCause;
@@ -33,9 +34,11 @@ import org.apache.sshd.client.channel.ChannelSubsystem;
 import org.apache.sshd.client.config.hosts.HostConfigEntryResolver;
 import org.apache.sshd.client.future.OpenFuture;
 import org.apache.sshd.client.keyverifier.AcceptAllServerKeyVerifier;
+import org.apache.sshd.client.session.ClientConnectionService;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.client.session.ClientSessionImpl;
 import org.apache.sshd.client.session.SessionFactory;
+import org.apache.sshd.common.AttributeRepository;
 import org.apache.sshd.common.Closeable;
 import org.apache.sshd.common.SshConstants;
 import org.apache.sshd.common.channel.Channel;
@@ -50,6 +53,8 @@ import org.apache.sshd.common.io.IoSession;
 import org.apache.sshd.common.io.IoWriteFuture;
 import org.apache.sshd.common.session.Session;
 import org.apache.sshd.common.util.buffer.Buffer;
+import org.apache.sshd.common.util.threads.CloseableExecutorService;
+import org.apache.sshd.common.util.threads.ThreadUtils;
 import org.apache.sshd.server.Environment;
 import org.apache.sshd.server.ExitCallback;
 import org.apache.sshd.server.channel.ChannelSession;
@@ -64,6 +69,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 /**
@@ -74,6 +81,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 @Timeout(120)
 class SftpChannelLeakTest {
 
+    private static final Logger LOG = LoggerFactory.getLogger(SftpChannelLeakTest.class);
     private static final Duration WAIT = Duration.ofSeconds(30);
 
     @TempDir
@@ -126,7 +134,7 @@ class SftpChannelLeakTest {
             TransferWatch watch = new TransferWatch(scheduler, Clock.systemUTC(), Duration.ofSeconds(120), cancel);
             CompletableFuture<Void> release = server.holdChannelOpens();
             // The server has the request and holds it: the client is waiting for the answer when the cancel comes (an event, not a sleep).
-            CompletableFuture<Void> cancelled = server.channelOpenRequests().whenAtLeast(1).thenAccept(requests -> cancel.cancel());
+            CompletableFuture<Void> cancelled = server.channelOpenRequests().whenAtLeast(1).thenAccept(_ -> cancel.cancel());
             long started = System.nanoTime();
 
             assertThatThrownBy(() -> new SftpChannels().open(session, watch)).isInstanceOf(IOException.class);
@@ -226,7 +234,7 @@ class SftpChannelLeakTest {
                 // still preempted before calling channel.close(false): giveUp sees isOpened()==false and only cancels
                 // the OpenFuture, then DefaultSftpClient's catch block immediately calls channel.close(true).
                 assertThatThrownBy(() -> {
-                    try (SftpClient _ = GuardedSftpClient.whenOpening(
+                    try (SftpClient opened = GuardedSftpClient.whenOpening(
                         opening -> watch.interruptWith(() -> GuardedSftpClient.giveUp(
                             new GuardedSftpClient.Opening(opening.channel(), notYetOpenedView(opening.future())),
                             watch,
@@ -240,6 +248,7 @@ class SftpChannelLeakTest {
                             }
                         })
                     )) {
+                        fail("expected IOException during init, got %s", opened);
                     }
                 }).isInstanceOf(IOException.class);
 
@@ -367,13 +376,13 @@ class SftpChannelLeakTest {
             silentSession.addChannelListener(new ChannelListener() {
                 @Override
                 public void channelInitialized(Channel channel) {
-                    channel.addCloseFutureListener(future -> closed.complete(null));
+                    channel.addCloseFutureListener(_ -> closed.complete(null));
                 }
             });
             CancelSource cancel = new CancelSource();
             try (TransferWatch watch = new TransferWatch(scheduler, Clock.systemUTC(), Duration.ofSeconds(120), cancel)) {
                 assertThatThrownBy(() -> {
-                    try (SftpClient _ = GuardedSftpClient.whenOpening(
+                    try (SftpClient opened = GuardedSftpClient.whenOpening(
                         opening -> watch.interruptWith(() -> GuardedSftpClient.giveUp(opening, watch, Duration.ofMillis(250))),
                         () -> GuardedSftpClient.guarding(() -> new GuardedSftpClient(silentSession) {
                         @Override
@@ -435,6 +444,7 @@ class SftpChannelLeakTest {
                         }
                         })
                     )) {
+                        fail("expected IOException while async EOF stalled, got %s", opened);
                     }
                 }).isInstanceOf(IOException.class);
 
@@ -555,7 +565,7 @@ class SftpChannelLeakTest {
             try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
                 try {
                     assertThatThrownBy(() -> {
-                        try (SftpClient _ = GuardedSftpClient.guarding(() -> new GuardedSftpClient(recordingSession) {
+                        try (SftpClient opened = GuardedSftpClient.guarding(() -> new GuardedSftpClient(recordingSession) {
                     @Override
                     protected ChannelSubsystem createSftpChannelSubsystem(ClientSession s) {
                         GuardedSftpClient.NotedChannel ch = new NotedChannel() {
@@ -565,7 +575,7 @@ class SftpChannelLeakTest {
                                 Thread current = Thread.currentThread();
                                 if (current != initThreadRef.get()
                                     && !current.getName().startsWith("force-racer")
-                                    && isManagedClosing()
+                                    && holdsClosePacketLock()
                                     && pauseArmed.compareAndSet(true, false)) {
                                     inCloseDecision.countDown();
                                     try {
@@ -607,14 +617,19 @@ class SftpChannelLeakTest {
                                 forceThreadRef.set(Thread.currentThread());
                                 ch.forceCloseImmediately();
                             });
-                            long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(500);
+                            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                            boolean sawBlocked = false;
                             while (System.nanoTime() < deadline && forceReturned.getCount() > 0) {
                                 Thread ft = forceThreadRef.get();
                                 if (ft != null && ft.getState() == Thread.State.BLOCKED) {
+                                    sawBlocked = true;
                                     break;
                                 }
                                 Thread.onSpinWait();
                             }
+                            assertThat(sawBlocked)
+                                .as("force-racer must block on closePacketLock while graceful-racer holds the close decision")
+                                .isTrue();
                             releaseCloseDecision.countDown();
                             graceful.get(5, TimeUnit.SECONDS);
                             forced.get(5, TimeUnit.SECONDS);
@@ -625,6 +640,7 @@ class SftpChannelLeakTest {
                         throw new EOFException("race finished");
                     }
                         })) {
+                            fail("expected IOException after race, got %s", opened);
                         }
                     }).isInstanceOf(IOException.class);
                 } finally {
@@ -636,91 +652,126 @@ class SftpChannelLeakTest {
                 .as("no SSH_MSG_CHANNEL_CLOSE may be sent after forceCloseImmediately() completes")
                 .isZero();
             assertThat(probe.closePackets.get())
-                .as("forceCloseImmediately marks gracefulFuture closed before paused graceful close resumes")
-                .isZero();
+                .as("at most one SSH_MSG_CHANNEL_CLOSE may be sent when graceful close acquires closePacketLock before forceCloseImmediately")
+                .isLessThanOrEqualTo(1);
         }
     }
 
     @Test
-    @DisplayName("forceCloseImmediately closes asyncOut, asyncErr, and channel even when asyncIn.close(true) throws RuntimeException")
+    @DisplayName("forceCloseImmediately and direct close(true) tear down channel, streams, attributes, registration, and executor even when async stream close throws")
     void forceCloseImmediatelyIsolatesAsyncStreamRuntimeExceptions() throws Exception {
-        AtomicBoolean outClosed = new AtomicBoolean();
-        AtomicBoolean errClosed = new AtomicBoolean();
-        CompletableFuture<Void> channelClosed = new CompletableFuture<>();
-        IllegalStateException inBoom = new IllegalStateException("asyncIn close boom");
-        IllegalStateException outBoom = new IllegalStateException("asyncOut close boom");
-        SubsystemFactory silentSftp = silentSftpSubsystem(new CompletableFuture<>());
-        try (EmbeddedSshServer silentServer = EmbeddedSshServer.builder()
-                .password(TestSessions.USER, TestSessions.PASSWORD)
-                .customize(sshd -> sshd.setSubsystemFactories(List.of(silentSftp)))
-                .start();
-             ClientSession silentSession = client.open(silentServer, TestSessions.USER, TestSessions.PASSWORD)) {
-            SftpModuleProperties.SFTP_CHANNEL_OPEN_TIMEOUT.set(client.sshClient(), Duration.ofSeconds(20));
-            AtomicReference<GuardedSftpClient.NotedChannel> captured = new AtomicReference<>();
-            Runnable installStreams = () -> { };
-            AtomicReference<Runnable> installerRef = new AtomicReference<>(installStreams);
-            assertThatThrownBy(() -> {
-                try (SftpClient _ = GuardedSftpClient.guarding(() -> new GuardedSftpClient(silentSession) {
-                @Override
-                protected ChannelSubsystem createSftpChannelSubsystem(ClientSession s) {
-                    GuardedSftpClient.NotedChannel ch = new NotedChannel() {
-                        @Override
-                        protected ChannelAsyncOutputStream createAsyncInput(Session sess) {
-                            return new ChannelAsyncOutputStream(this, SshConstants.SSH_MSG_CHANNEL_DATA) {
-                                @Override
-                                protected void doCloseImmediately() {
-                                    throw inBoom;
-                                }
-                            };
-                        }
-
-                        void installFailingStreams() {
-                            this.asyncOut = new org.apache.sshd.common.channel.ChannelAsyncInputStream(this) {
-                                @Override
-                                protected void doCloseImmediately() {
-                                    outClosed.set(true);
-                                    throw outBoom;
-                                }
-                            };
-                            this.asyncErr = new org.apache.sshd.common.channel.ChannelAsyncInputStream(this) {
-                                @Override
-                                protected void doCloseImmediately() {
-                                    errClosed.set(true);
-                                    super.doCloseImmediately();
-                                }
-                            };
-                        }
-
-                        @Override
-                        void forceCloseImmediately() {
-                            if (this.asyncOut == null) {
-                                installFailingStreams();
+        AttributeRepository.AttributeKey<String> markerKey = new AttributeRepository.AttributeKey<>();
+        for (boolean directCloseTrue : new boolean[] {false, true}) {
+            AtomicBoolean outClosed = new AtomicBoolean();
+            AtomicBoolean errClosed = new AtomicBoolean();
+            AtomicBoolean inStreamClosed = new AtomicBoolean();
+            AtomicBoolean outStreamClosed = new AtomicBoolean();
+            AtomicBoolean errStreamClosed = new AtomicBoolean();
+            AtomicBoolean invertedInClosed = new AtomicBoolean();
+            CompletableFuture<Void> channelClosed = new CompletableFuture<>();
+            IllegalStateException inBoom = new IllegalStateException("asyncIn close boom");
+            IllegalStateException outBoom = new IllegalStateException("asyncOut close boom");
+            SubsystemFactory silentSftp = silentSftpSubsystem(new CompletableFuture<>());
+            try (CloseableExecutorService chanExecutor = ThreadUtils.newSingleThreadExecutor("sftp-leak-teardown");
+                 EmbeddedSshServer silentServer = EmbeddedSshServer.builder()
+                    .password(TestSessions.USER, TestSessions.PASSWORD)
+                    .customize(sshd -> sshd.setSubsystemFactories(List.of(silentSftp)))
+                    .start();
+                 ClientSession silentSession = client.open(silentServer, TestSessions.USER, TestSessions.PASSWORD)) {
+                SftpModuleProperties.SFTP_CHANNEL_OPEN_TIMEOUT.set(client.sshClient(), Duration.ofSeconds(20));
+                AtomicReference<GuardedSftpClient.NotedChannel> captured = new AtomicReference<>();
+                AtomicReference<Runnable> installStreamsRef = new AtomicReference<>(() -> { });
+                AtomicReference<Runnable> actionRef = new AtomicReference<>(() -> { });
+                assertThatThrownBy(() -> {
+                    try (SftpClient opened = GuardedSftpClient.guarding(() -> new GuardedSftpClient(silentSession) {
+                    @Override
+                    protected ChannelSubsystem createSftpChannelSubsystem(ClientSession s) {
+                        var ch = new NotedChannel() {
+                            @Override
+                            public CloseableExecutorService getExecutorService() {
+                                return chanExecutor;
                             }
-                            super.forceCloseImmediately();
-                        }
-                    };
-                    ch.addCloseFutureListener(_ -> channelClosed.complete(null));
-                    captured.set(ch);
-                    installerRef.set(ch::forceCloseImmediately);
-                    return ch;
-                }
 
-                @Override
-                protected Buffer waitForInitResponse(CompletableFuture<Buffer> reply, Duration initializationTimeout) throws IOException {
-                    GuardedSftpClient.NotedChannel ch = captured.get();
-                    assertThatThrownBy(installerRef.get()::run)
-                        .isSameAs(inBoom)
-                        .satisfies(ex -> assertThat(ex.getSuppressed()).contains(outBoom));
-                    assertThat(outClosed.get()).isTrue();
-                    assertThat(errClosed.get()).isTrue();
-                    assertThat(ch.isClosed()).isTrue();
-                    throw new EOFException("done");
-                }
-                })) {
-                }
-            }).isInstanceOf(IOException.class);
-            channelClosed.get(5, TimeUnit.SECONDS);
-            assertThat(channelClosed).isCompleted();
+                            @Override
+                            protected ChannelAsyncOutputStream createAsyncInput(Session sess) {
+                                return new ChannelAsyncOutputStream(this, SshConstants.SSH_MSG_CHANNEL_DATA) {
+                                    @Override
+                                    protected void doCloseImmediately() {
+                                        throw inBoom;
+                                    }
+                                };
+                            }
+
+                            void installFailingStreams() {
+                                this.setAttribute(markerKey, "attached");
+                                this.in = new InputStream() {
+                                    @Override public int read() { return -1; }
+                                    @Override public void close() { inStreamClosed.set(true); }
+                                };
+                                this.out = new OutputStream() {
+                                    @Override public void write(int b) { }
+                                    @Override public void close() { outStreamClosed.set(true); }
+                                };
+                                this.err = new OutputStream() {
+                                    @Override public void write(int b) { }
+                                    @Override public void close() { errStreamClosed.set(true); }
+                                };
+                                this.invertedIn = new OutputStream() {
+                                    @Override public void write(int b) { }
+                                    @Override public void close() { invertedInClosed.set(true); }
+                                };
+                                this.asyncOut = new org.apache.sshd.common.channel.ChannelAsyncInputStream(this) {
+                                    @Override
+                                    protected void doCloseImmediately() {
+                                        outClosed.set(true);
+                                        throw outBoom;
+                                    }
+                                };
+                                this.asyncErr = new org.apache.sshd.common.channel.ChannelAsyncInputStream(this) {
+                                    @Override
+                                    protected void doCloseImmediately() {
+                                        errClosed.set(true);
+                                        super.doCloseImmediately();
+                                    }
+                                };
+                            }
+                        };
+                        ch.addCloseFutureListener(_ -> channelClosed.complete(null));
+                        captured.set(ch);
+                        installStreamsRef.set(ch::installFailingStreams);
+                        actionRef.set(directCloseTrue ? () -> ch.close(true) : ch::forceCloseImmediately);
+                        return ch;
+                    }
+
+                    @Override
+                    protected Buffer waitForInitResponse(CompletableFuture<Buffer> reply, Duration initializationTimeout) throws IOException {
+                        GuardedSftpClient.NotedChannel ch = captured.get();
+                        installStreamsRef.get().run();
+                        assertThatThrownBy(actionRef.get()::run)
+                            .isSameAs(inBoom)
+                            .satisfies(ex -> assertThat(ex.getSuppressed()).contains(outBoom));
+                        assertThat(outClosed.get()).isTrue();
+                        assertThat(errClosed.get()).isTrue();
+                        assertThat(inStreamClosed.get()).as("in stream closed (direct=%s)", directCloseTrue).isTrue();
+                        assertThat(outStreamClosed.get()).as("out stream closed (direct=%s)", directCloseTrue).isTrue();
+                        assertThat(errStreamClosed.get()).as("err stream closed (direct=%s)", directCloseTrue).isTrue();
+                        assertThat(invertedInClosed.get()).as("invertedIn stream closed (direct=%s)", directCloseTrue).isTrue();
+                        assertThat(chanExecutor.isShutdown()).as("executor shut down (direct=%s)", directCloseTrue).isTrue();
+                        assertThat(silentSession.getService(ClientConnectionService.class).getChannels())
+                            .as("channel unregistered from connection service (direct=%s)", directCloseTrue)
+                            .doesNotContain(ch);
+                        assertThat(ch.getAttribute(markerKey)).as("attributes cleared (direct=%s)", directCloseTrue).isNull();
+                        assertThat(ch.getAttributesCount()).as("attribute map empty (direct=%s)", directCloseTrue).isZero();
+                        assertThat(ch.isClosed()).isTrue();
+                        throw new EOFException("done");
+                    }
+                    })) {
+                        fail("expected IOException after teardown check, got %s", opened);
+                    }
+                }).isInstanceOf(IOException.class);
+                channelClosed.get(5, TimeUnit.SECONDS);
+                assertThat(channelClosed).isCompleted();
+            }
         }
     }
 
@@ -756,7 +807,7 @@ class SftpChannelLeakTest {
                 try (TransferWatch watch = new TransferWatch(scheduler, Clock.systemUTC(), Duration.ofSeconds(120), cancel)) {
                     long started = System.nanoTime();
                     assertThatThrownBy(() -> {
-                        try (SftpClient _ = GuardedSftpClient.whenOpening(
+                        try (SftpClient opened = GuardedSftpClient.whenOpening(
                             opening -> watch.interruptWith(() -> GuardedSftpClient.giveUp(opening, watch, Duration.ofSeconds(5))),
                             () -> GuardedSftpClient.guarding(() -> new GuardedSftpClient(recordingSession) {
                                 @Override
@@ -766,6 +817,7 @@ class SftpChannelLeakTest {
                                 }
                             })
                         )) {
+                            fail("expected IOException on close write fault, got %s", opened);
                         }
                     }).isInstanceOf(IOException.class);
 
@@ -857,10 +909,13 @@ class SftpChannelLeakTest {
 
     private static Command sftpVersionCommand() {
         return new Command() {
+            private InputStream in;
             private OutputStream out;
+            private volatile boolean stopped;
 
             @Override
             public void setInputStream(InputStream in) {
+                this.in = in;
             }
 
             @Override
@@ -877,14 +932,34 @@ class SftpChannelLeakTest {
             }
 
             @Override
-            public void start(ChannelSession sessionChannel, Environment env) throws IOException {
-                // Minimal SSH_FXP_VERSION (version 3) reply so SFTP init completes without running a filesystem backend.
-                out.write(new byte[] {0, 0, 0, 5, 2, 0, 0, 0, 3});
-                out.flush();
+            public void start(ChannelSession sessionChannel, Environment env) {
+                Thread.ofVirtual().name("sftp-version-stub").start(() -> {
+                    try {
+                        // Wait for client SSH_FXP_INIT before replying with SSH_FXP_VERSION so DefaultSftpClient.process()
+                        // never observes VERSION before init() registers the expected request IDs.
+                        byte[] header = in.readNBytes(4);
+                        if (stopped || header.length < 4) {
+                            return;
+                        }
+                        int length = ((header[0] & 0xFF) << 24)
+                            | ((header[1] & 0xFF) << 16)
+                            | ((header[2] & 0xFF) << 8)
+                            | (header[3] & 0xFF);
+                        if (length <= 0 || length > 1024 || in.readNBytes(length).length < length || stopped) {
+                            return;
+                        }
+                        // Minimal SSH_FXP_VERSION (version 3) reply so SFTP init completes without running a filesystem backend.
+                        out.write(new byte[] {0, 0, 0, 5, 2, 0, 0, 0, 3});
+                        out.flush();
+                    } catch (IOException ex) {
+                        LOG.debug("Stub SFTP version responder stopped before handshake finished", ex);
+                    }
+                });
             }
 
             @Override
             public void destroy(ChannelSession sessionChannel) {
+                stopped = true;
             }
         };
     }
@@ -943,12 +1018,12 @@ class SftpChannelLeakTest {
             recordingSession.addChannelListener(new ChannelListener() {
                 @Override
                 public void channelInitialized(Channel channel) {
-                    channel.addCloseFutureListener(future -> closed.complete(null));
+                    channel.addCloseFutureListener(_ -> closed.complete(null));
                 }
             });
             CancelSource cancel = new CancelSource();
             try (TransferWatch watch = new TransferWatch(scheduler, Clock.systemUTC(), Duration.ofSeconds(120), cancel)) {
-                server.channelOpenRequests().whenAtLeast(1).thenAccept(requests -> cancel.cancel());
+                server.channelOpenRequests().whenAtLeast(1).thenAccept(_ -> cancel.cancel());
 
                 assertThatThrownBy(() -> new SftpChannels(Duration.ofMillis(300)).open(recordingSession, watch)).isInstanceOf(IOException.class);
 

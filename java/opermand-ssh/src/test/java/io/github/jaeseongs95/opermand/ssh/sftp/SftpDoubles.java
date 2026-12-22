@@ -391,7 +391,7 @@ final class SftpDoubles {
         }
 
         @Override
-        public int read(@NonNull byte[] bytes, int offset, int length) throws IOException {
+        public int read(byte @NonNull [] bytes, int offset, int length) throws IOException {
             int count = super.read(bytes, offset, length);
             if (count > 0 && !flipped) {
                 flipped = true;

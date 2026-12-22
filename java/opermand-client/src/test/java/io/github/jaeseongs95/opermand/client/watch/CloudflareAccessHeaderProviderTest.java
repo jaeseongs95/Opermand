@@ -106,7 +106,7 @@ class CloudflareAccessHeaderProviderTest {
         nextStdout.set("a".repeat(CloudflareAccessHeaderProvider.MAX_TOKEN_BYTES));
         assertThat(provider.apply(origin)).containsEntry("cf-access-token", "a".repeat(16_384));
 
-        for (String badCharTok : List.of("bad\u0085nel", "bad\u0080c1", "bad\u00E9nonascii", "bad\u200Bzwsp")) {
+        for (String badCharTok : List.of("bad\u0085nel", "bad\u0080c1", "badénonascii", "bad\u200Bzwsp")) {
             provider.invalidate(origin);
             nextStdout.set(badCharTok);
             assertThat(provider.apply(origin)).as("reject %s", badCharTok).doesNotContainKey("cf-access-token");

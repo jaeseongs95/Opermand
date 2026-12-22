@@ -61,8 +61,19 @@ final class OptionsParser {
             throw new UsageException("unexpected argument: " + arguments.getNonOptionArgs().getFirst() + " (options are written --name=value)");
         }
         for (String name : arguments.getOptionNames()) {
+            if (Utf8Text.hasInvalidOrHiddenCharacters(name)) {
+                throw new UsageException("option name contains a forbidden control or hidden character");
+            }
             if (!OPTIONS.contains(name) && !name.startsWith("spring.")) {
                 throw new UsageException("unknown option --" + name);
+            }
+            List<String> values = arguments.getOptionValues(name);
+            if (values != null) {
+                for (String value : values) {
+                    if (value != null && Utf8Text.hasInvalidOrHiddenCharacters(value)) {
+                        throw new UsageException("--" + name + " contains a forbidden control or hidden character");
+                    }
+                }
             }
         }
         return arguments;
@@ -78,6 +89,9 @@ final class OptionsParser {
         }
         if (PrivateFileVault.isUncOrDevicePath(text)) {
             throw new UsageException("--" + name + " must be a local path without UNC shares, drive-relative paths, or Windows device names");
+        }
+        if ("target".equals(name) && (text.indexOf(';') >= 0 || text.indexOf('\r') >= 0 || text.indexOf('\n') >= 0 || text.indexOf('\0') >= 0)) {
+            throw new UsageException("--target contains a prohibited delimiter or control character");
         }
         try {
             return Path.of(text).toAbsolutePath();

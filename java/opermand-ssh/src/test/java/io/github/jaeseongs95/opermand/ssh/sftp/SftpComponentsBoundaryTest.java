@@ -776,7 +776,7 @@ class SftpComponentsBoundaryTest {
                 }
                 case "read" -> {
                     if (((Long) a[1]) == 0) {
-                        System.arraycopy(data, 0, a[2], 0, data.length);
+                        System.arraycopy(data, 0, (byte[]) a[2], 0, data.length);
                         yield data.length;
                     }
                     yield -1;
@@ -800,7 +800,7 @@ class SftpComponentsBoundaryTest {
                     }
                     case "read" -> {
                         if (((Long) a[1]) == 0) {
-                            System.arraycopy(data, 0, a[2], 0, data.length);
+                            System.arraycopy(data, 0, (byte[]) a[2], 0, data.length);
                             yield data.length;
                         }
                         yield -1;
@@ -820,7 +820,7 @@ class SftpComponentsBoundaryTest {
                 case "open" -> dummyHandle((String) a[0]);
                 case "read" -> {
                     if (((Long) a[1]) == 0) {
-                        System.arraycopy(data, 0, a[2], 0, data.length);
+                        System.arraycopy(data, 0, (byte[]) a[2], 0, data.length);
                         yield data.length;
                     }
                     yield -1;
@@ -1101,7 +1101,7 @@ class SftpComponentsBoundaryTest {
                 case "open" -> dummyHandle((String) a[0]);
                 case "read" -> {
                     if (((Long) a[1]) == 0) {
-                        System.arraycopy(data, 0, a[2], 0, data.length);
+                        System.arraycopy(data, 0, (byte[]) a[2], 0, data.length);
                         yield data.length;
                     }
                     eofCancel.cancel();

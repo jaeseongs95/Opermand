@@ -465,7 +465,7 @@ public final class CompletionInbox {
         }
 
         @Override
-        public int read(@NonNull byte[] b, int off, int len) throws IOException {
+        public int read(byte @NonNull [] b, int off, int len) throws IOException {
             int n = super.read(b, off, len);
             if (n > 0) {
                 totalRead += n;

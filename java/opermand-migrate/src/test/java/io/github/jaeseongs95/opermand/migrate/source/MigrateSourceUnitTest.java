@@ -86,8 +86,8 @@ class MigrateSourceUnitTest {
         Path dir = tempDir.resolve("folder.sqlite");
         Files.createDirectories(dir);
         assertThatThrownBy(() -> {
-            try (SqliteFile _ = SqliteFile.openReadOnly(dir)) {
-                // Expect openReadOnly to reject the directory before returning.
+            try (SqliteFile opened = SqliteFile.openReadOnly(dir)) {
+                org.assertj.core.api.Assertions.fail("Expected openReadOnly to reject directory %s, got %s", dir, opened.name());
             }
         })
             .isInstanceOf(SourceUnusableException.class)
@@ -97,8 +97,8 @@ class MigrateSourceUnitTest {
         Files.writeString(walDb, "", StandardCharsets.UTF_8);
         Files.writeString(tempDir.resolve("with-wal.sqlite-wal"), "pending", StandardCharsets.UTF_8);
         assertThatThrownBy(() -> {
-            try (SqliteFile _ = SqliteFile.openReadOnly(walDb)) {
-                // Expect openReadOnly to reject the non-quiescent database.
+            try (SqliteFile opened = SqliteFile.openReadOnly(walDb)) {
+                org.assertj.core.api.Assertions.fail("Expected openReadOnly to reject non-quiescent database %s, got %s", walDb, opened.name());
             }
         })
             .isInstanceOf(SourceUnusableException.class)
@@ -161,7 +161,7 @@ class MigrateSourceUnitTest {
             st.execute("CREATE TABLE operations (id TEXT, request_key TEXT, body BLOB)");
             st.execute("INSERT INTO operation_schema VALUES (2)");
         }
-        assertThatThrownBy(() -> new OperationsTableSource(opsDb).forEachRow(r -> { }))
+        assertThatThrownBy(() -> new OperationsTableSource(opsDb).forEachRow(_ -> { }))
             .isInstanceOf(SourceUnusableException.class)
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNSUPPORTED_SCHEMA));
 
@@ -172,7 +172,7 @@ class MigrateSourceUnitTest {
             st.execute("CREATE TABLE operation_schema (version INTEGER)");
             st.execute("CREATE TABLE operations (id TEXT, request_key TEXT, body BLOB)");
         }
-        assertThatThrownBy(() -> new OperationsTableSource(emptySchemaDb).forEachRow(r -> { }))
+        assertThatThrownBy(() -> new OperationsTableSource(emptySchemaDb).forEachRow(_ -> { }))
             .isInstanceOf(SourceUnusableException.class)
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNSUPPORTED_SCHEMA));
 
@@ -218,8 +218,8 @@ class MigrateSourceUnitTest {
             Files.writeString(sidecar, "pending", StandardCharsets.UTF_8);
             try {
                 assertThatThrownBy(() -> {
-                    try (SqliteFile _ = SqliteFile.openReadOnly(dotPath)) {
-                        // Expect openReadOnly to reject the non-quiescent database.
+                    try (SqliteFile opened = SqliteFile.openReadOnly(dotPath)) {
+                        org.assertj.core.api.Assertions.fail("Expected openReadOnly to reject non-quiescent database %s, got %s", dotPath, opened.name());
                     }
                 })
                     .isInstanceOf(SourceUnusableException.class)
@@ -237,8 +237,8 @@ class MigrateSourceUnitTest {
         Path linkedSidecar = createDirectoryLink(tempDir.resolve("dot-check.sqlite-wal"), externalDir);
         try {
             assertThatThrownBy(() -> {
-                try (SqliteFile _ = SqliteFile.openReadOnly(dotPath)) {
-                    // Expect openReadOnly to reject the linked sidecar.
+                try (SqliteFile opened = SqliteFile.openReadOnly(dotPath)) {
+                    org.assertj.core.api.Assertions.fail("Expected openReadOnly to reject linked sidecar %s, got %s", dotPath, opened.name());
                 }
             })
                 .isInstanceOf(SourceUnusableException.class)
@@ -263,8 +263,8 @@ class MigrateSourceUnitTest {
         Path symlinkWal = Files.createSymbolicLink(tempDir.resolve("dot-symlink.sqlite-wal"), externalTarget);
         try {
             assertThatThrownBy(() -> {
-                try (SqliteFile _ = SqliteFile.openReadOnly(dotPath)) {
-                    // Expect openReadOnly to reject the symlinked WAL sidecar.
+                try (SqliteFile opened = SqliteFile.openReadOnly(dotPath)) {
+                    org.assertj.core.api.Assertions.fail("Expected openReadOnly to reject symlinked WAL sidecar %s, got %s", dotPath, opened.name());
                 }
             })
                 .isInstanceOf(SourceUnusableException.class)
@@ -276,8 +276,8 @@ class MigrateSourceUnitTest {
         Path danglingJournal = Files.createSymbolicLink(tempDir.resolve("dot-symlink.sqlite-journal"), tempDir.resolve("missing-target"));
         try {
             assertThatThrownBy(() -> {
-                try (SqliteFile _ = SqliteFile.openReadOnly(dotPath)) {
-                    // Expect openReadOnly to reject the dangling journal symlink.
+                try (SqliteFile opened = SqliteFile.openReadOnly(dotPath)) {
+                    org.assertj.core.api.Assertions.fail("Expected openReadOnly to reject dangling journal symlink %s, got %s", dotPath, opened.name());
                 }
             })
                 .isInstanceOf(SourceUnusableException.class)

@@ -47,7 +47,7 @@ public class SftpUploader {
     /** 32 KiB per SFTP packet: fits every SFTP v3 server's maximum packet payload while streaming directly over an open handle. */
     private static final int BLOCK_BYTES = 32 * 1024;
     /** {@code 0600}: read and write for the owner, nothing for anybody else. */
-    private static final int OWNER_ONLY = 0_600;
+    private static final int OWNER_ONLY = 0x180;
 
     private final RemotePathChecker checker;
     private final AtomicReplacer replacer;
@@ -247,7 +247,7 @@ public class SftpUploader {
             return new ModeOutcome.Applied();
         }
         try {
-            SftpClient.Attributes attributes = new SftpClient.Attributes().perms(state.permissions() & 0_777);
+            SftpClient.Attributes attributes = new SftpClient.Attributes().perms(state.permissions() & 0x1FF);
             if (request.access() instanceof io.github.jaeseongs95.opermand.app.remote.FileAccess.Elevated) {
                 // An elevated server (sudo sftp-server) is root, whose new file belongs to root: the owner and group the file had are given back on the handle (only root may).
                 attributes.owner(state.userId(), state.groupId());
@@ -342,10 +342,10 @@ public class SftpUploader {
         return switch (copy) {
             case Copy.Copied copied -> copied.bytes() == request.sizeBytes() && copied.sha256().equals(request.sha256())
                 ? Optional.empty()
-                : Optional.of(cleanedRefusal(client, tempName, tempPath, TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
-            case Copy.Mismatch _ -> Optional.of(cleanedRefusal(client, tempName, tempPath, TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
+                : Optional.of(cleanedRefusal(client, lease, tempName, tempPath, TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
+            case Copy.Mismatch _ -> Optional.of(cleanedRefusal(client, lease, tempName, tempPath, TransferErrorCode.FILE_CHANGED, new FileDiagnostic.None()));
             case Copy.Stopped stopped -> Optional.of(stopped(lease, request, tempName, tempPath, stopped.cause()));
-            case Copy.LocalFailure _ -> Optional.of(cleanedStopOnOpenClient(client, tempName, tempPath));
+            case Copy.LocalFailure _ -> Optional.of(cleanedStopOnOpenClient(client, lease, tempName, tempPath));
             case Copy.RemoteFailure remote -> Optional.of(failedRemotely(client, lease, watch, location, tempName, tempPath, request, remote.cause(), SftpFailureClassifier.Site.OWN_FILE));
         };
     }
@@ -372,24 +372,24 @@ public class SftpUploader {
                 case SftpFailureClassifier.Verdict.Refusal refusal -> {
                     boolean noSpace = failure.kind() == SftpFailure.Kind.PLAIN_FAILURE && spaceProbe.exhausted(client, location.directory());
                     yield noSpace
-                        ? cleanedRefusal(client, tempName, tempPath, TransferErrorCode.STAGING_UNAVAILABLE, new FileDiagnostic.NoSpace())
-                        : cleanedRefusal(client, tempName, tempPath, refusal.code(), refusal.diagnostic());
+                        ? cleanedRefusal(client, lease, tempName, tempPath, TransferErrorCode.STAGING_UNAVAILABLE, new FileDiagnostic.NoSpace())
+                        : cleanedRefusal(client, lease, tempName, tempPath, refusal.code(), refusal.diagnostic());
                 }
             };
         });
     }
 
     /** The upload is refused and the target is unchanged: the temporary file is removed, and the result says whether that is confirmed. */
-    private UploadResult cleanedRefusal(SftpClient client, String tempName, String tempPath, TransferErrorCode code, FileDiagnostic diagnostic) {
-        if (replacer.remove(client, tempPath) == CleanupState.COMPLETE) {
+    private UploadResult cleanedRefusal(SftpClient client, SessionLease lease, String tempName, String tempPath, TransferErrorCode code, FileDiagnostic diagnostic) {
+        if (replacer.remove(client, tempPath, lease::discard) == CleanupState.COMPLETE) {
             return new UploadResult.Refused(code, diagnostic, CleanupState.COMPLETE);
         }
         return new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(tempName), CleanupState.INCOMPLETE);
     }
 
     /** Local artifact failure keeps the active channel open, so clean up on that existing channel without opening another. */
-    private UploadResult cleanedStopOnOpenClient(SftpClient client, String tempName, String tempPath) {
-        CleanupState cleanup = replacer.remove(client, tempPath);
+    private UploadResult cleanedStopOnOpenClient(SftpClient client, SessionLease lease, String tempName, String tempPath) {
+        CleanupState cleanup = replacer.remove(client, tempPath, lease::discard);
         return cleanup == CleanupState.COMPLETE
             ? new UploadResult.NotDispatched(TransferFailureCause.LOCAL_IO_FAILED)
             : new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(tempName), CleanupState.INCOMPLETE);

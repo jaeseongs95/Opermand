@@ -300,8 +300,12 @@ class ClientEnvPolicyTest {
             "BRIDGE_DEVICE_TOKEN",
             "OPERMAND_PROD_DEVICE_TOKEN",
             "OPERMAND_STAGING_DEVICE_TOKEN",
-            "OPERMAND_ROUTE_ALPHA_TOKEN",
-            "BRIDGE_CUSTOM_ROUTE_TOKEN"
+            "OPERMAND_TEST_DEVICE_TOKEN",
+            "OPERMAND_DEV_DEVICE_TOKEN",
+            "OPERMAND_LOCAL_DEVICE_TOKEN",
+            "OPERMAND_PROD_ROUTE_TOKEN",
+            "OPERMAND_STAGING_ROUTE_TOKEN",
+            "BRIDGE_PROD_ROUTE_TOKEN"
         )) {
             assertThat(policy.isSafeEnvName(allowed)).as("isSafeEnvName(%s)", allowed).isTrue();
             assertThat(policy.isForbiddenPreservedEnvKey(allowed)).as("isForbiddenPreservedEnvKey(%s)", allowed).isFalse();
@@ -309,13 +313,53 @@ class ClientEnvPolicyTest {
             assertThat(policy.isForbiddenTokenEnvKey(allowed)).as("isForbiddenTokenEnvKey(%s)", allowed).isFalse();
         }
 
-        // Whitespace-padded names are rejected symmetrically across every policy check
-        for (String padded : List.of(" OPERMAND_PROD_DEVICE_TOKEN ", " MY_CUSTOM_AUTH_TOKEN ", " PATH ")) {
+        // Closed allowlist rejects compound, plural, digit-suffixed, and arbitrary scoped names
+        for (String disallowedScoped : List.of(
+            "OPERMAND_MASTERKEY_ROUTE_TOKEN",
+            "OPERMAND_ADMINAPI_ROUTE_TOKEN",
+            "OPERMAND_JWTSECRET_ROUTE_TOKEN",
+            "OPERMAND_AUTH_ROUTE_TOKEN",
+            "OPERMAND_COOKIES_ROUTE_TOKEN",
+            "OPERMAND_DBPASS_ROUTE_TOKEN",
+            "OPERMAND_CSRFKEY_ROUTE_TOKEN",
+            "OPERMAND_SESSIONID_ROUTE_TOKEN",
+            "OPERMAND_ROUTE_DB1_TOKEN",
+            "OPERMAND_ROUTE_PG18_TOKEN",
+            "OPERMAND_ROUTE_AWS1_TOKEN",
+            "OPERMAND_ROUTE_OPENAI1_TOKEN",
+            "BRIDGE_SUPERADMIN_DEVICE_TOKEN",
+            "BRIDGE_PRIVKEY_DEVICE_TOKEN",
+            "BRIDGE_KMS_ROUTE_TOKEN",
+            "BRIDGE_OWNER1_ROUTE_TOKEN",
+            "OPERMAND_ADMIN1_ROUTE_TOKEN",
+            "OPERMAND_ROUTE_ALPHA_TOKEN",
+            "BRIDGE_CUSTOM_ROUTE_TOKEN",
+            "OPERMAND_CUSTOM_ROUTE_TOKEN",
+            "OPERMAND_CUSTOM_DEVICE_TOKEN",
+            "OPERMAND_EXTRA_ROUTE_TOKEN",
+            "MY_CUSTOM_AUTH_TOKEN"
+        )) {
+            assertThat(policy.isAllowedTokenEnvKey(disallowedScoped)).as("isAllowedTokenEnvKey(%s)", disallowedScoped).isFalse();
+            assertThat(policy.isForbiddenTokenEnvKey(disallowedScoped)).as("isForbiddenTokenEnvKey(%s)", disallowedScoped).isTrue();
+            assertThat(policy.isForbiddenPreservedEnvKey(disallowedScoped)).as("isForbiddenPreservedEnvKey(%s)", disallowedScoped).isTrue();
+            Map<String, String> envProbe = new LinkedHashMap<>();
+            envProbe.put("PATH", "/usr/bin");
+            envProbe.put(disallowedScoped, "must-not-leak");
+            policy.scrubEnvironment(envProbe, Set.of(disallowedScoped));
+            assertThat(envProbe).as("scrubEnvironment(%s)", disallowedScoped).containsOnlyKeys("PATH");
+        }
+
+        // Whitespace-padded and lowercase token names are rejected strictly by token-env checks
+        for (String padded : List.of(" OPERMAND_PROD_DEVICE_TOKEN ", " MY_CUSTOM_AUTH_TOKEN ", " PATH ", "opermand_dev_route_token")) {
             assertThat(policy.isSafeEnvName(padded)).as("isSafeEnvName(%s)", padded).isFalse();
-            assertThat(policy.isForbiddenPreservedEnvKey(padded)).as("isForbiddenPreservedEnvKey(%s)", padded).isTrue();
             assertThat(policy.isAllowedTokenEnvKey(padded)).as("isAllowedTokenEnvKey(%s)", padded).isFalse();
             assertThat(policy.isForbiddenTokenEnvKey(padded)).as("isForbiddenTokenEnvKey(%s)", padded).isTrue();
         }
+        assertThat(policy.isForbiddenPreservedEnvKey(" OPERMAND_PROD_DEVICE_TOKEN ")).isTrue();
+        assertThat(policy.isForbiddenPreservedEnvKey(" MY_CUSTOM_AUTH_TOKEN ")).isTrue();
+        assertThat(policy.isForbiddenPreservedEnvKey(" PATH ")).isTrue();
+        // Case-insensitive OS env map matching still permits exact closed-allowlist entries in lowercase
+        assertThat(policy.isForbiddenPreservedEnvKey("opermand_dev_route_token")).isFalse();
     }
 
     @Test

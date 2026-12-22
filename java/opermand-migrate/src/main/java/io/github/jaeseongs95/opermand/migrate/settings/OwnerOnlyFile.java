@@ -62,7 +62,6 @@ public final class OwnerOnlyFile {
         Path folder = absolute.getParent();
         List<Path> createdFolders = createPrivateFolders(folder);
         Path staging = null;
-        boolean moved = false;
         try {
             if (folder != null) {
                 vault.requireDirectoryNonLinkIo(folder);
@@ -83,18 +82,17 @@ public final class OwnerOnlyFile {
             }
             Path source = staging;
             vault.moveWithTransientRetry(() -> Files.move(source, absolute));
-            moved = true;
-        } finally {
-            if (!moved) {
-                if (staging != null) {
-                    try {
-                        Files.deleteIfExists(staging);
-                    } catch (IOException ex) {
-                        LOG.debug("Best-effort cleanup failed for staging file {}", staging, ex);
-                    }
+        } catch (IOException | RuntimeException | Error e) {
+            if (staging != null) {
+                try {
+                    Files.deleteIfExists(staging);
+                } catch (IOException ex) {
+                    e.addSuppressed(ex);
+                    LOG.debug("Best-effort cleanup failed for staging file {}", staging, ex);
                 }
-                rollbackFolders(createdFolders);
             }
+            rollbackFolders(createdFolders, e);
+            throw e;
         }
     }
 
@@ -119,16 +117,17 @@ public final class OwnerOnlyFile {
             }
             return created;
         } catch (IOException | RuntimeException | Error e) {
-            rollbackFolders(created);
+            rollbackFolders(created, e);
             throw e;
         }
     }
 
-    private static void rollbackFolders(List<Path> created) {
+    private static void rollbackFolders(List<Path> created, Throwable primary) {
         for (int i = created.size() - 1; i >= 0; i--) {
             try {
                 Files.deleteIfExists(created.get(i));
             } catch (IOException ex) {
+                primary.addSuppressed(ex);
                 LOG.debug("Best-effort rollback failed for newly created folder", ex);
             }
         }

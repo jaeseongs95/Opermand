@@ -145,7 +145,7 @@ class DaemonIpcServerBoundaryTest {
     }
 
     @Test
-    @DisplayName("DaemonIpcServer replaces stale regular d.sock file and falls back to loopback when d.sock is a directory")
+    @DisplayName("DaemonIpcServer replaces stale regular d.sock file and fails closed without loopback fallback when d.sock is a directory")
     void handlesStaleRegularSocketAndDirectoryFallbackUnderShortPath(@TempDir Path dir) throws Exception {
         SimpleAsyncTaskExecutor exec = new SimpleAsyncTaskExecutor("ipc-unix-");
         exec.setVirtualThreads(true);
@@ -296,6 +296,45 @@ class DaemonIpcServerBoundaryTest {
             dir.resolve("missing-ep"),
             nonEmptySockDir
         )).isInstanceOf(IOException.class);
+    }
+
+    @Test
+    @DisplayName("DaemonIpcClient logs sanitized WARN without path or secrets when daemon.endpoint is a directory or link")
+    void ipcClientWarnsWhenEndpointMetadataIsNotRegularFile(@TempDir Path dir) throws Exception {
+        Path stateDir = dir.resolve("ipc-link-ep");
+        fs.ensureOwnerDirectory(stateDir);
+        Path ep = stateDir.resolve("daemon.endpoint");
+        DaemonIpcClient client = new DaemonIpcClient(stateDir, json, fs);
+
+        ch.qos.logback.classic.Logger clientLogger =
+            (ch.qos.logback.classic.Logger) LoggerFactory.getLogger(DaemonIpcClient.class);
+        ch.qos.logback.core.read.ListAppender<ch.qos.logback.classic.spi.ILoggingEvent> appender =
+            new ch.qos.logback.core.read.ListAppender<>();
+        appender.start();
+        clientLogger.addAppender(appender);
+        try {
+            // Missing endpoint stays silent.
+            assertThat(client.send("status", Map.of())).isEmpty();
+            assertThat(appender.list).isEmpty();
+
+            // Directory or junction/symlink at daemon.endpoint logs sanitized WARN without path.
+            Path victimDir = Files.createDirectories(dir.resolve("victim-secret-dir"));
+            Files.writeString(victimDir.resolve("secret.txt"), "SECRET_ENDPOINT_VALUE", StandardCharsets.UTF_8);
+            Path linkEp = io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(ep, victimDir);
+            try {
+                assertThat(client.send("status", Map.of())).isEmpty();
+                assertThat(appender.list).anyMatch(event ->
+                    event.getLevel() == ch.qos.logback.classic.Level.WARN
+                        && event.getFormattedMessage().contains("not a regular file")
+                        && !event.getFormattedMessage().contains("victim-secret-dir")
+                        && !event.getFormattedMessage().contains("SECRET_ENDPOINT_VALUE")
+                );
+            } finally {
+                Files.deleteIfExists(linkEp);
+            }
+        } finally {
+            clientLogger.detachAppender(appender);
+        }
     }
 
     @Test

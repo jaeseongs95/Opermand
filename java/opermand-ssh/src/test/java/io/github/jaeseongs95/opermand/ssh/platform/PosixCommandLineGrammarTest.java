@@ -188,13 +188,7 @@ class PosixCommandLineGrammarTest {
     }
 
     private String nestedSubstitutions(int levels) {
-        StringBuilder nested = new StringBuilder();
-        for (int level = 0; level < levels; level++) {
-            nested.append("ls $(");
-        }
-        nested.append("ls");
-        nested.append(")".repeat(levels));
-        return nested.toString();
+        return "ls $(".repeat(levels) + "ls" + ")".repeat(levels);
     }
 
     @Test

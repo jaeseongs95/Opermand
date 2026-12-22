@@ -21,7 +21,7 @@ final class LegacyJob {
     private String command = "echo hello";
     private String context = "";
     private String displayContext = "";
-    private String targetId = "prod";
+    private final String targetId = "prod";
     private final String targetRevision = REVISION;
     private long createdAt = T0;
     private Long startedAt;
@@ -104,11 +104,6 @@ final class LegacyJob {
         return this;
     }
 
-    LegacyJob target(String value) {
-        this.targetId = value;
-        return this;
-    }
-
     LegacyJob times(long created, Long started, Long finished) {
         this.createdAt = created;
         this.startedAt = started;
@@ -125,11 +120,6 @@ final class LegacyJob {
 
     LegacyJob approvalMode(String value) {
         this.approvalMode = value;
-        return this;
-    }
-
-    LegacyJob result(String json) {
-        this.result = json;
         return this;
     }
 

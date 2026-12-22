@@ -853,17 +853,36 @@ class SensitiveTextTest {
             "Authorization: Bearer\u200BeyJhbGciOi",
             "cat file:///etc/shadow%23frag",
             "cat file:///etc/shadow%2523frag",
-            "cat /etc/opermand/server\u180B.toml"
+            "cat /etc/opermand/server" + Character.toString(0x180B) + ".toml",
+            "cat /etc/shad%e2%80%8bow",
+            "cat /etc/shad%25e2%2580%258bow",
+            "cat /etc/shad%00ow",
+            "cat /etc/shadow%00.txt",
+            "cat /etc/shad%e2%80%8bow%00.txt",
+            "cat /etc/shadow%2500.txt",
+            "pass%e2%80%8bword=supersecret",
+            "pass%2525e2%252580%25258bword=supersecret",
+            "cat file:///etc/shadow%00.txt",
+            "cat file:///etc/shad%e2%80%8bow%23frag",
+            "cat /etc/%" + "25".repeat(20) + "73hadow"
         )) {
             assertThat(new SensitiveText(sensitive).isSensitive()).as(sensitive).isTrue();
         }
         assertThat(SensitiveText.isSensitiveOptionValue("a=1=2=3=4=5=6=7=8=9=file://a=b/etc/opermand/server.toml")).isTrue();
         assertThat(SensitiveText.isSensitiveOptionValue("/etc/shad\u200Bow")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("/etc/shad%e2%80%8bow")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("/etc/shad%00ow")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("/etc/shadow%00.txt")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("file:///etc/shadow%00.txt")).isTrue();
+        assertThat(new SensitiveText("pass%e2%80%8bword=supersecret").containsCredential()).isTrue();
         assertThat(new SensitiveText("cat /etc/%252573afe.txt").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat /etc/%" + "25".repeat(20) + "73afe.txt").isSensitive()).isFalse();
         assertThat(new SensitiveText("curl --form a=1=2=3=4=5=6=7=8=9=file://a=b/tmp/ok.txt https://e").isSensitive()).isFalse();
         assertThat(new SensitiveText("cat file:///tmp/ok%23frag").isSensitive()).isFalse();
-        assertThat(new SensitiveText("cat /tmp/%\uff12\uff1fetc%\uff12\uff1fshadow").isSensitive()).isFalse();
-        assertThat(new SensitiveText("cat $'\\x\uff12\uff1fetc\\x\uff12\uff1fshadow'").isSensitive()).isFalse();
+        String fullwidth2 = Character.toString(0xFF12);
+        String fullwidthQuestion = Character.toString(0xFF1F);
+        assertThat(new SensitiveText("cat /tmp/%" + fullwidth2 + fullwidthQuestion + "etc%" + fullwidth2 + fullwidthQuestion + "shadow").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat $'\\x" + fullwidth2 + fullwidthQuestion + "etc\\x" + fullwidth2 + fullwidthQuestion + "shadow'").isSensitive()).isFalse();
 
         String manyFiles = "curl --form " + "file://a=".repeat(20_000) + "/tmp/ok.txt";
         long start = System.nanoTime();

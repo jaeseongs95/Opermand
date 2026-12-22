@@ -21,7 +21,6 @@ import org.springframework.boot.builder.SpringApplicationBuilder;
 import org.springframework.context.ConfigurableApplicationContext;
 
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
-import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationEvent;
@@ -135,10 +134,6 @@ final class MigrationKit {
 
         boolean has(String id) {
             return journal.find(new OperationId(id)).isPresent();
-        }
-
-        Operation byKey(String key) {
-            return journal.findByRequestKey(new RequestKey(key)).orElseThrow(() -> new AssertionError("request key " + key + " is not in the store"));
         }
 
         List<OperationEvent> events(String id) {

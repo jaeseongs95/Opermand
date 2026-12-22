@@ -313,12 +313,12 @@ class MigratePlanUnitTest {
         rawNumbers.put("badMap", nonStringKeyNested);
         return new JsonParser() {
             @Override
-            public @NonNull Map<String, Object> parseMap(@NonNull String json) throws JsonParseException {
+            public @NonNull Map<String, Object> parseMap(String json) throws JsonParseException {
                 return rawNumbers;
             }
 
             @Override
-            public @NonNull List<Object> parseList(@NonNull String json) throws JsonParseException {
+            public @NonNull List<Object> parseList(String json) throws JsonParseException {
                 return List.of();
             }
         };

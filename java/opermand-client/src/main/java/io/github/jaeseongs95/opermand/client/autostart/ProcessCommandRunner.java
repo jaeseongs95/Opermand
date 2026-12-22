@@ -81,6 +81,7 @@ public final class ProcessCommandRunner implements CommandRunner {
             throw new IllegalArgumentException("command must not be empty");
         }
         Process process = null;
+        boolean cleanupAttempted = false;
         CompletableFuture<String> stdoutFuture = null;
         CompletableFuture<String> stderrFuture = null;
         try {
@@ -102,6 +103,7 @@ public final class ProcessCommandRunner implements CommandRunner {
             boolean finished = process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS);
             if (!finished) {
                 destroyAndAwaitTermination(process);
+                cleanupAttempted = true;
                 closeQuietly(process.getInputStream());
                 closeQuietly(process.getErrorStream());
                 stdoutFuture.cancel(true);
@@ -118,7 +120,7 @@ public final class ProcessCommandRunner implements CommandRunner {
             throw new IllegalStateException("Interrupted running command: " + command.getFirst(), ex);
         } finally {
             if (process != null) {
-                if (process.isAlive() || hasAliveDescendant(process)) {
+                if (!cleanupAttempted && (process.isAlive() || hasAliveDescendant(process))) {
                     destroyAndAwaitTermination(process);
                 }
                 closeQuietly(process.getOutputStream());

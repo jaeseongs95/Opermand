@@ -173,7 +173,9 @@ class PythonSourceReceiverTest {
             "if len(b)!=n or hashlib.sha256(b).hexdigest()!=sys.argv[2]: sys.exit(125)", "os.environ.clear()", "s=b.decode('utf-8','strict')", "c=compile(s,",
             "os.chdir(sys.argv[3])", "sys.exit(126)", "exec(c,m.__dict__)");
         assertInOrder(text, steps);
-        assertThat(text).contains("sys.stderr.write('Source compilation or working directory rejected\\n')").doesNotContain("traceback").doesNotContain("print_exc");
+        assertThat(text)
+            .contains("try:\n if len(sys.argv)<4: raise ValueError()\n n=int(sys.argv[1])\nexcept Exception: sys.exit(125)")
+            .contains("sys.stderr.write('Source compilation or working directory rejected\\n')").doesNotContain("traceback").doesNotContain("print_exc");
         assertThat(text).contains("sys.argv=['<ssh-python-source-v1>',*sys.argv[4:]]").contains("m=types.ModuleType('__main__')").contains("m.__package__=None")
             .contains("m.__spec__=None").contains("sys.modules['__main__']=m");
         assertThat(text).contains("os.environ.update({'LANG':'C.UTF-8','LC_ALL':'C.UTF-8','PATH':'/usr/bin:/bin'})");
@@ -220,7 +222,12 @@ class PythonSourceReceiverTest {
         String line = command.commandLine();
         assertThat(line).matches("powershell\\.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"& \\(.+\\)\"");
         assertThat(bootstrapOf(command)).doesNotContainPattern("[\"$`%\\r\\n]")
+            .contains("Set-Variable ErrorActionPreference 'Stop' -Scope Local")
             .contains("[Text.UTF8Encoding]::new([bool]0,[bool]1),[bool]0")
+            .contains("-eq 65279")
+            .contains("-cne (Get-Variable s1 -ValueOnly)")
+            .contains("[Text.Encoding]::UTF8.GetByteCount((Get-Variable s0 -ValueOnly))")
+            .contains("&([scriptblock]::Create((Get-Variable s0 -ValueOnly)))")
             .contains(".Dispose()")
             .contains("exit 125");
         assertThat(line.length()).isLessThanOrEqualTo(8000);
@@ -240,7 +247,7 @@ class PythonSourceReceiverTest {
             .contains("$p.Kill()")
             .contains("$p.WaitForExit(2000)")
             .contains("$p.Dispose()");
-        assertThat(launcher).doesNotContainPattern("Console\\]::OpenStandardInput|ConsoleStream").doesNotContain("StandardInput.Close()").doesNotContainPattern("RunAs|Verb|sudo");
+        assertThat(launcher).doesNotContainPattern("Console]::OpenStandardInput|ConsoleStream").doesNotContain("StandardInput.Close()").doesNotContainPattern("RunAs|Verb|sudo");
         assertThat(launcher).contains(scripts.line(RemoteScript.WINDOWS_STDIN_READER));
         Matcher fileName = FILE_NAME.matcher(launcher);
         assertThat(fileName.find()).isTrue();
@@ -349,7 +356,7 @@ class PythonSourceReceiverTest {
             "sys.argv=['<ssh-python-source-v1>',*v['argv']]", "exec(c,m.__dict__)");
         assertInOrder(text, steps);
         assertThat(text)
-            .contains("try:\n n=int(sys.argv[1])\nexcept Exception: sys.exit(125)")
+            .contains("try:\n if len(sys.argv)<3: raise ValueError()\n n=int(sys.argv[1])\nexcept Exception: sys.exit(125)")
             .contains("type(v) is not dict")
             .contains("type(v['sourceBytes']) is not int")
             .contains("type(v['elevate']) is not bool")

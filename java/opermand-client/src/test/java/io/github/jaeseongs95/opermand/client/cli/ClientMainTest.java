@@ -921,7 +921,7 @@ class ClientMainTest {
                 {
                   "name": "missing-tok",
                   "origin": "https://missing.example.test",
-                  "tokenEnv": "OPERMAND_UNSET_ROUTE_TOKEN",
+                  "tokenEnv": "OPERMAND_DEV_ROUTE_TOKEN",
                   "servers": ["missing_mcp"]
                 }
               ]
@@ -1091,7 +1091,7 @@ class ClientMainTest {
         StandardEnvironment env = testEnv(Map.of(
             "OPERMAND_CLIENT_JAR", fakeJar.toString(),
             "BRIDGE_ORIGIN", "http://127.0.0.1:8080",
-            "OPERMAND_CUSTOM_DEVICE_TOKEN", "env-tok-val"
+            "OPERMAND_STAGING_DEVICE_TOKEN", "env-tok-val"
         ));
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
             "doctor", "--inbox", inboxFile.toString(), "--token-file", goodTok.toString()).out).contains("\"tokenConfigured\":true");
@@ -1116,9 +1116,9 @@ class ClientMainTest {
             "No token received on stdin"
         );
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-env", "OPERMAND_CUSTOM_DEVICE_TOKEN").out).contains("\"tokenConfigured\":true");
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "OPERMAND_STAGING_DEVICE_TOKEN").out).contains("\"tokenConfigured\":true");
         assertThat(invoke(env, InputStream.nullInputStream(), new StubTransport(),
-            "doctor", "--inbox", inboxFile.toString(), "--token-env", "OPERMAND_UNSET_ROUTE_TOKEN").out).contains("\"tokenConfigured\":false");
+            "doctor", "--inbox", inboxFile.toString(), "--token-env", "OPERMAND_DEV_ROUTE_TOKEN").out).contains("\"tokenConfigured\":false");
         assertCliError(
             invoke(env, InputStream.nullInputStream(), new StubTransport(),
                 "doctor", "--inbox", inboxFile.toString(), "--token-env", "bad-var-name"),
@@ -1293,7 +1293,7 @@ class ClientMainTest {
         );
 
         Path cfgFile = tempDir.resolve("routes-bound.json");
-        Files.writeString(cfgFile, "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"OPERMAND_MISSING_ROUTE_TOKEN\"}]}", StandardCharsets.UTF_8);
+        Files.writeString(cfgFile, "{\"routes\":[{\"name\":\"prod\",\"origin\":\"https://prod.example.test\",\"tokenEnv\":\"OPERMAND_TEST_ROUTE_TOKEN\"}]}", StandardCharsets.UTF_8);
         assertCliError(
             invoke(watchEnv, InputStream.nullInputStream(), new StubTransport(),
                 "watch", id1, "--host", "codex", "--session", "s-r", "--watch-config", cfgFile.toString(), "--route", "unknown", "--inbox", inboxFile.toString()),

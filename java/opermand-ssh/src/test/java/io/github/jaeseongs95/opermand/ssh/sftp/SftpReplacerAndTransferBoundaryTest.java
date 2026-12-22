@@ -199,9 +199,11 @@ class SftpReplacerAndTransferBoundaryTest {
             .isEqualTo(new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(".opermand-t.part"), CleanupState.INCOMPLETE));
 
         // 3. !unchanged: Absent -> Present with FAIL_IF_EXISTS (DESTINATION_EXISTS) vs REPLACE (FILE_CHANGED)
-        SftpClient nowPresent = sftpProxy((p, m, a) -> switch (m.getName()) {
-            case "lstat" -> ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0644) : dirAttrs();
-            default -> null;
+        SftpClient nowPresent = sftpProxy((p, m, a) -> {
+            if ("lstat".equals(m.getName())) {
+                return ((String) a[0]).endsWith("file.txt") ? regularAttrs(5, 1000, 0644) : dirAttrs();
+            }
+            return null;
         });
         assertThat(replacer.replace(new ReplaceJob(nowPresent, LOC, ".opermand-t.part", origAbsent, OverwriteMode.FAIL_IF_EXISTS, 5, DIGEST)))
             .isInstanceOfSatisfying(UploadResult.Refused.class, r -> assertThat(r.code()).isEqualTo(TransferErrorCode.DESTINATION_EXISTS));
@@ -387,19 +389,19 @@ class SftpReplacerAndTransferBoundaryTest {
 
         // 6. confirm lstat size mismatch -> removeNewFile succeeds -> RolledBack
         AtomicInteger lstat4 = new AtomicInteger();
-        SftpClient sizeMismatchNew = sftpProxy((p, m, a) -> switch (m.getName()) {
-            case "lstat" -> {
+        SftpClient sizeMismatchNew = sftpProxy((p, m, a) -> {
+            if ("lstat".equals(m.getName())) {
                 String path = (String) a[0];
                 if (path.endsWith("file.txt")) {
                     int c = lstat4.incrementAndGet();
                     if (c == 1 || c == 3) {
                         throw new SftpException(SftpConstants.SSH_FX_NO_SUCH_FILE, "absent");
                     }
-                    yield regularAttrs(99, 1000, 0644);
+                    return regularAttrs(99, 1000, 0644);
                 }
-                yield dirAttrs();
+                return dirAttrs();
             }
-            default -> null;
+            return null;
         });
         assertThat(replacer.replace(new ReplaceJob(sizeMismatchNew, LOC, ".opermand-t.part", origAbsent, OverwriteMode.REPLACE, 5, DIGEST)))
             .isInstanceOf(UploadResult.RolledBack.class);

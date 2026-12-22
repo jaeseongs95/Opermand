@@ -76,7 +76,7 @@ class ProxyJumpPilotTest {
         }
 
         @Override
-        public void write(@NonNull byte[] buffer, int offset, int length) {
+        public void write(byte @NonNull [] buffer, int offset, int length) {
             for (int i = offset; i < offset + length; i++) {
                 write(buffer[i] & 0xff);
             }

@@ -670,10 +670,10 @@ class ResidentDaemonAndRelayTest {
         Path extraTok = dir.resolve("both-tok.tok");
         Files.writeString(extraTok, "both-tok-secret\n", StandardCharsets.UTF_8);
         WatchRouteConfig routeConfig = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("env-route", "https://env.opermand.test", null, "OPERMAND_ENV_ROUTE_TOKEN", null, List.of("ssh-env-mcp"), List.of()),
-            new WatchRouteConfig.Route("hints-route", "https://hints.opermand.test", null, "OPERMAND_ENV_ROUTE_TOKEN", null, List.of("opermand-srv", "portal_srv", "opermand_srv"), List.of()),
-            new WatchRouteConfig.Route("both-route", "https://both.opermand.test", extraTok.toString(), "OPERMAND_ENV_ROUTE_TOKEN", null, List.of("ssh-both-mcp"), List.of()),
-            new WatchRouteConfig.Route("missing-env-route", "https://missing-env.opermand.test", "   ", "OPERMAND_MISSING_ROUTE_TOKEN", null, List.of("ssh-missing-mcp"), List.of()),
+            new WatchRouteConfig.Route("env-route", "https://env.opermand.test", null, "OPERMAND_STAGING_ROUTE_TOKEN", null, List.of("ssh-env-mcp"), List.of()),
+            new WatchRouteConfig.Route("hints-route", "https://hints.opermand.test", null, "OPERMAND_STAGING_ROUTE_TOKEN", null, List.of("opermand-srv", "portal_srv", "opermand_srv"), List.of()),
+            new WatchRouteConfig.Route("both-route", "https://both.opermand.test", extraTok.toString(), "OPERMAND_STAGING_ROUTE_TOKEN", null, List.of("ssh-both-mcp"), List.of()),
+            new WatchRouteConfig.Route("missing-env-route", "https://missing-env.opermand.test", "   ", "OPERMAND_TEST_ROUTE_TOKEN", null, List.of("ssh-missing-mcp"), List.of()),
             new WatchRouteConfig.Route("global-fallback-route", "https://global.opermand.test", null, "   ", null, List.of("ssh-global-mcp"), List.of())
         ), null);
 
@@ -713,7 +713,7 @@ class ResidentDaemonAndRelayTest {
         };
 
         StandardEnvironment env = envOf(Map.of(
-            "OPERMAND_ENV_ROUTE_TOKEN", "named-env-secret",
+            "OPERMAND_STAGING_ROUTE_TOKEN", "named-env-secret",
             "OPERMAND_DEVICE_TOKEN", "global-fallback-secret",
             "ANTIGRAVITY_AGENTAPI_EXE", fakeAgentApi.toString(),
             "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234",
@@ -747,14 +747,14 @@ class ResidentDaemonAndRelayTest {
                 {
                   "name": "env-route",
                   "origin": "https://env.opermand.test",
-                  "tokenEnv": "OPERMAND_ENV_ROUTE_TOKEN",
+                  "tokenEnv": "OPERMAND_STAGING_ROUTE_TOKEN",
                   "servers": ["ssh-env-mcp"],
                   "tools": []
                 },
                 {
                   "name": "hints-route",
                   "origin": "https://hints.opermand.test",
-                  "tokenEnv": "OPERMAND_ENV_ROUTE_TOKEN",
+                  "tokenEnv": "OPERMAND_STAGING_ROUTE_TOKEN",
                   "servers": ["opermand-srv", "portal_srv", "opermand_srv"],
                   "tools": []
                 }
@@ -789,7 +789,7 @@ class ResidentDaemonAndRelayTest {
                 stringMetaStdin, env, alwaysNonZeroRunner
             ).exitCode()).isZero();
 
-            // Verify tokenEnv route uses OPERMAND_ENV_ROUTE_TOKEN, missing tokenEnv route blocks global fallback, and route without explicit source uses OPERMAND_DEVICE_TOKEN
+            // Verify tokenEnv route uses OPERMAND_STAGING_ROUTE_TOKEN, missing tokenEnv route blocks global fallback, and route without explicit source uses OPERMAND_DEVICE_TOKEN
             daemon.store().registerWatch("both-route", "codex", CODEX_SESSION, "7".repeat(48), null, "default");
             daemon.store().registerWatch("missing-env-route", "codex", CODEX_SESSION, "a".repeat(48), null, "default");
             daemon.store().registerWatch("global-fallback-route", "antigravity", AGY_SESSION, "b".repeat(48), null, "default");
@@ -996,7 +996,7 @@ class ResidentDaemonAndRelayTest {
         Path fakeJar3 = dir.resolve("autostart-fail.jar");
         Files.writeString(fakeJar3, "jar", StandardCharsets.UTF_8);
         StandardEnvironment failSpawnEnv = envOf(Map.of(
-            "OPERMAND_ENV_ROUTE_TOKEN", "named-env-secret",
+            "OPERMAND_STAGING_ROUTE_TOKEN", "named-env-secret",
             "OPERMAND_CLIENT_JAR", fakeJar3.toString()
         ));
         CommandRunner throwingSpawnRunner = new CommandRunner() {
@@ -1186,7 +1186,7 @@ class ResidentDaemonAndRelayTest {
         WatchRouteConfig routeConfig = new WatchRouteConfig(List.of(
             new WatchRouteConfig.Route("global-fallback", "https://legacy.example.test", null, null, null, List.of("legacy_mcp"), List.of()),
             new WatchRouteConfig.Route("global-fallback-2", "https://legacy2.example.test", null, null, null, List.of("legacy2_mcp"), List.of()),
-            new WatchRouteConfig.Route("second", "https://second.example.test", null, "OPERMAND_SECOND_ROUTE_TOKEN", null, List.of("second_mcp"), List.of())
+            new WatchRouteConfig.Route("second", "https://second.example.test", null, "OPERMAND_DEV_ROUTE_TOKEN", null, List.of("second_mcp"), List.of())
         ), null);
 
         String idDone = "1".repeat(48);
@@ -1992,13 +1992,17 @@ class ResidentDaemonAndRelayTest {
                     Files.createDirectories(hostileSockDir);
                     boolean fitsUnix = hostileSockDir.toString().getBytes(StandardCharsets.UTF_8).length <= DaemonIpcServer.MAX_AF_UNIX_PATH_UTF8_BYTES;
                     if (fitsUnix) {
-                        assertThatThrownBy(() -> new DaemonIpcServer(
-                            shortFallbackDir,
-                            JSON,
-                            fs,
-                            fbPool::execute,
-                            req -> Map.of("ok", true)
-                        )).isInstanceOf(SecurityException.class);
+                        assertThatThrownBy(() -> {
+                            try (DaemonIpcServer unexpected = new DaemonIpcServer(
+                                shortFallbackDir,
+                                JSON,
+                                fs,
+                                fbPool::execute,
+                                req -> Map.of("ok", true)
+                            )) {
+                                throw new AssertionError("Expected constructor failure, opened " + unexpected.endpointFile());
+                            }
+                        }).isInstanceOf(SecurityException.class);
                         assertThat(Files.isDirectory(hostileSockDir)).isTrue();
                     } else {
                         try (DaemonIpcServer fbIpc = new DaemonIpcServer(
@@ -2313,8 +2317,11 @@ class ResidentDaemonAndRelayTest {
         )) {
             assertThatThrownBy(() -> new DaemonIpcClient(bad, JSON, fs)).isInstanceOf(IllegalArgumentException.class);
             assertThatThrownBy(() -> DaemonStateStore.tryOpen(bad, JSON, Clock.systemUTC(), fs)).isInstanceOf(IllegalArgumentException.class);
-            assertThatThrownBy(() -> new DaemonIpcServer(bad, JSON, fs, Runnable::run, req -> Map.of("ok", true)))
-                .isInstanceOf(IllegalArgumentException.class);
+            assertThatThrownBy(() -> {
+                try (DaemonIpcServer unexpected = new DaemonIpcServer(bad, JSON, fs, Runnable::run, req -> Map.of("ok", true))) {
+                    throw new AssertionError("Expected constructor failure, opened " + unexpected.endpointFile());
+                }
+            }).isInstanceOf(IllegalArgumentException.class);
         }
 
         // 2. Route token containing CR/LF never reaches observer

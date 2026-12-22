@@ -46,7 +46,9 @@ public final class SafeFilesystem {
     private static final Set<String> RESERVED_WINDOWS_STEMS = Set.of(
         "CON", "PRN", "AUX", "NUL",
         "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+        "COM\u00B9", "COM\u00B2", "COM\u00B3",
         "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+        "LPT\u00B9", "LPT\u00B2", "LPT\u00B3",
         "CONIN$", "CONOUT$"
     );
     private static final Pattern DRIVE_RELATIVE_PATH = Pattern.compile("^[A-Za-z]:(?![\\\\/]).*");
@@ -145,8 +147,13 @@ public final class SafeFilesystem {
         int slash = Math.max(raw.lastIndexOf('/'), raw.lastIndexOf('\\'));
         String name = slash >= 0 ? raw.substring(slash + 1) : raw;
         int end = name.length();
-        while (end > 0 && (name.charAt(end - 1) == '.' || name.charAt(end - 1) == ' ')) {
-            end--;
+        while (end > 0) {
+            int cp = Character.codePointBefore(name, end);
+            if (cp == '.' || isTrailingPathPadCodePoint(cp)) {
+                end -= Character.charCount(cp);
+            } else {
+                break;
+            }
         }
         if (end == 0 || FORBIDDEN_SCRIPT_EXT.matcher(name.substring(0, end)).matches()) {
             throw new IllegalArgumentException("Script wrapper executables are forbidden: " + path);
@@ -245,10 +252,25 @@ public final class SafeFilesystem {
     private static boolean isReservedWindowsName(String segment) {
         int dot = segment.indexOf('.');
         int end = dot >= 0 ? dot : segment.length();
-        while (end > 0 && segment.charAt(end - 1) == ' ') {
-            end--;
+        while (end > 0) {
+            int cp = Character.codePointBefore(segment, end);
+            if (isTrailingPathPadCodePoint(cp)) {
+                end -= Character.charCount(cp);
+            } else {
+                break;
+            }
         }
         return end > 0 && RESERVED_WINDOWS_STEMS.contains(segment.substring(0, end).toUpperCase(Locale.ROOT));
+    }
+
+    private static boolean isTrailingPathPadCodePoint(int cp) {
+        int type = Character.getType(cp);
+        return Character.isWhitespace(cp)
+            || Character.isSpaceChar(cp)
+            || Character.isISOControl(cp)
+            || type == Character.FORMAT
+            || type == Character.LINE_SEPARATOR
+            || type == Character.PARAGRAPH_SEPARATOR;
     }
 
     /**
@@ -352,6 +374,7 @@ public final class SafeFilesystem {
                 throw new IllegalArgumentException("Regular file rejected at unix socket path: " + socketPath);
             }
         } catch (NoSuchFileException missing) {
+            // Missing socket path is safe; dangling symlinks are caught by readAttributes(NOFOLLOW_LINKS) above.
             return;
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed inspecting socket path attributes: " + socketPath, ex);

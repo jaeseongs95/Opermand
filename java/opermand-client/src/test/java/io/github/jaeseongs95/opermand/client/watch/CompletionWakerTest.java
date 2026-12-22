@@ -70,6 +70,27 @@ class CompletionWakerTest {
     }
 
     @Test
+    @DisplayName("Rejects extended Windows device prefix entries in PATH before Path.of normalization")
+    void rejectsExtendedDevicePrefixInPath(@TempDir Path tempDir) throws Exception {
+        Path fakeCodex = Files.writeString(tempDir.resolve("codex.exe"), "bin", StandardCharsets.UTF_8);
+        Path fakeCodexUnix = Files.writeString(tempDir.resolve("codex"), "bin", StandardCharsets.UTF_8);
+        String extendedDir = "\\\\?\\" + tempDir.toAbsolutePath();
+        CommandRunner failIfCalled = new CommandRunner() {
+            @Override public CommandResult run(List<String> command) { throw new AssertionError("Should not run: " + command); }
+            @Override public long spawnDetached(List<String> command, Path workingDirectory) { throw new AssertionError(); }
+        };
+        CompletionWaker waker = new CompletionWaker(
+            envOf(Map.of("PATH", extendedDir, "path.separator", File.pathSeparator)),
+            JSON,
+            failIfCalled
+        );
+        assertThat(Files.isRegularFile(fakeCodex)).isTrue();
+        assertThat(Files.isRegularFile(fakeCodexUnix)).isTrue();
+        assertThat(waker.wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+    }
+
+    @Test
     @DisplayName("Wakes idle Antigravity conversation directly via agentapi send-message with explicit env allowlist")
     void wakesAntigravityDirectlyWithAllowlistedEnv(@TempDir Path tempDir) throws Exception {
         Path fakeAgentApi = tempDir.resolve("antigravity-agentapi.exe");

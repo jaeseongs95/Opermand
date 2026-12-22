@@ -96,7 +96,33 @@ class OptionsParserAndCommandTest {
 
         Path semiTarget = tempDir.resolve("bad;INIT=RUNSCRIPT");
         assertThatThrownBy(() -> parser.parse(new String[] {"--source=" + src, "--target=" + semiTarget}))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("delimiter");
+        assertThatThrownBy(() -> new MigrateOptions(src, semiTarget, false, 10, false, null, null))
             .isInstanceOf(IllegalArgumentException.class);
+
+        // --spring.* option names and values reject hidden/control characters via UsageException.
+        for (String hidden : java.util.List.of(
+            "val" + Character.toString(0x202E),
+            "val" + Character.toString(0x200B),
+            "val\u0007",
+            "val\uD800"
+        )) {
+            assertThatThrownBy(() -> parser.parse(new String[] {
+                "--source=" + src,
+                "--target=" + dst,
+                "--spring.custom.value=" + hidden
+            }))
+                .isInstanceOf(UsageException.class)
+                .hasMessageContaining("control or hidden character");
+        }
+        assertThatThrownBy(() -> parser.parse(new String[] {
+            "--source=" + src,
+            "--target=" + dst,
+            "--spring.bad" + Character.toString(0x200B) + "=ok"
+        }))
+            .isInstanceOf(UsageException.class)
+            .hasMessageContaining("control or hidden character");
 
         // UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device names must be rejected before OS I/O
         for (String unsafePath : java.util.List.of(
@@ -152,8 +178,12 @@ class OptionsParserAndCommandTest {
                 .hasMessageContaining("control or hidden character");
         }
 
-        // mklink argument validator rejects ';', ',', '=', and DEL (0x7F).
-        for (String badMklink : java.util.List.of("semi;link", "comma,link", "eq=link", "del\u007Flink")) {
+        // mklink argument validator rejects cmd/batch metacharacters and control characters.
+        for (String badMklink : java.util.List.of(
+            "amp&link", "pipe|link", "caret^link", "lt<link", "gt>link",
+            "pct%link", "bang!link", "quote\"link", "lp(link", "rp)link",
+            "semi;link", "comma,link", "eq=link", "del\u007Flink"
+        )) {
             assertThatThrownBy(() -> io.github.jaeseongs95.opermand.migrate.TestMigrateFsLinks.createNtfsJunction(tempDir.resolve(badMklink), src))
                 .as("mklink rejects %s", badMklink)
                 .isInstanceOf(IllegalArgumentException.class);

@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.ssh.forward;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.fail;
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
@@ -175,7 +176,7 @@ class ForwardTest {
             bridged = executorThreads();
             assertThatThrownBy(() -> {
                 try (Socket s = connectTo(port)) {
-                    assertThat(s).isNull();
+                    fail("expected ConnectException, got connected socket %s", s);
                 }
             }).as("the listener took the first client and closed itself: no second client gets the forward")
                 .isInstanceOf(ConnectException.class);
@@ -193,7 +194,7 @@ class ForwardTest {
         assertThat(allEnded(bridged)).as("and the two pumps").isTrue();
         assertThatThrownBy(() -> {
             try (Socket s = connectTo(port)) {
-                assertThat(s).isNull();
+                fail("expected ConnectException, got connected socket %s", s);
             }
         }).as("no listener").isInstanceOf(ConnectException.class);
         try (ForwardHandle next = opened(open(target.port()))) {
@@ -216,7 +217,7 @@ class ForwardTest {
             assertThat(allEnded(serving)).isTrue();
             assertThatThrownBy(() -> {
                 try (Socket s = connectTo(port)) {
-                    assertThat(s).isNull();
+                    fail("expected ConnectException, got connected socket %s", s);
                 }
             }).isInstanceOf(ConnectException.class);
             assertThat(server.openForwardChannelCount()).isZero();
@@ -353,7 +354,7 @@ class ForwardTest {
             assertThat(allEnded(serving)).as("the forward released itself: its accept task ended without the owner").isTrue();
             assertThatThrownBy(() -> {
                 try (Socket s = connectTo(port)) {
-                    assertThat(s).isNull();
+                    fail("expected ConnectException, got connected socket %s", s);
                 }
             }).as("no listener outlives the session").isInstanceOf(ConnectException.class);
             assertThat(handle.release()).isEqualTo(CleanupState.COMPLETE);

@@ -359,7 +359,11 @@ public final class DaemonIpcServer implements Closeable {
         } catch (IllegalArgumentException ex) {
             throw new UnsafeSocketPathException("Refusing to replace symlink, junction, or directory at socket path: " + sock, ex);
         }
-        Files.deleteIfExists(sock);
+        try {
+            Files.deleteIfExists(sock);
+        } catch (IOException ex) {
+            throw new UnsafeSocketPathException("Failed removing stale daemon IPC socket safely", ex);
+        }
     }
 
     static void closeQuietly(Channel channel) {

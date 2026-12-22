@@ -193,7 +193,8 @@ class ProcessCommandRunnerTest {
         assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("DOTNET_STARTUP_HOOKS")).isTrue();
         assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("MY_CUSTOM_AUTH_TOKEN")).isTrue();
         assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey(" OPERMAND_PROD_DEVICE_TOKEN ")).isTrue();
-        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("OPERMAND_CUSTOM_ROUTE_TOKEN")).isFalse();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("OPERMAND_CUSTOM_ROUTE_TOKEN")).isTrue();
+        assertThat(ProcessCommandRunner.isForbiddenPreservedEnvKey("OPERMAND_PROD_ROUTE_TOKEN")).isFalse();
 
         // Real spawnDetached overload with preserveEnvKeys runs cleanly
         ProcessCommandRunner runner = new ProcessCommandRunner();

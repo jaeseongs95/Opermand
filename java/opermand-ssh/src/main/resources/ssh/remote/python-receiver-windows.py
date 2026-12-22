@@ -5,6 +5,7 @@ n=0
 v=None
 c=None
 try:
+ if len(sys.argv)<3: raise ValueError()
  n=int(sys.argv[1])
 except Exception: sys.exit(125)
 if not 0<n<=24576: sys.exit(125)

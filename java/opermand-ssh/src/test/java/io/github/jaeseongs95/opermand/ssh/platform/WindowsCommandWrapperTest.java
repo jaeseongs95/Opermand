@@ -46,7 +46,7 @@ class WindowsCommandWrapperTest {
     private static final String ENCODED = " -EncodedCommand ";
     private static final Pattern PACKED = Pattern.compile("FromBase64String\\('([A-Za-z0-9+/=]+)'\\)");
     private static final Pattern WORKDIR_DATA = Pattern.compile(
-        "\\$workdir=\\[Text\\.UTF8Encoding\\]::new\\(\\$false,\\$true\\)\\.GetString\\(\\[Convert\\]::FromBase64String\\('([A-Za-z0-9+/=]+)'\\)\\)");
+        "\\$workdir=\\[Text\\.UTF8Encoding]::new\\(\\$false,\\$true\\)\\.GetString\\(\\[Convert]::FromBase64String\\('([A-Za-z0-9+/=]+)'\\)\\)");
     private static final String CLIXML_PROGRESS =
         "#< CLIXML\r\n<Objs Version=\"1.1.0.1\"><Obj S=\"progress\" RefId=\"0\"><MS><PR N=\"Record\" /></MS></Obj></Objs>";
 
@@ -218,11 +218,11 @@ class WindowsCommandWrapperTest {
         assertThat(plan.stdin().bytes()).isEqualTo(rawBytes);
         assertThat(plan.commandLine().length()).isLessThan(8000);
         assertThat(receiver).doesNotContain(raw).contains(sha256(rawBytes)).contains(scripts.line(RemoteScript.WINDOWS_STDIN_READER));
-        assertThat(receiver).doesNotContainPattern("OpenStandardInput|Console\\]::In");
-        assertThat(receiver).containsPattern("\\[SshApproval.Stdin\\]::Read\\(\\$buffer,\\$count,\\$buffer.Length-\\$count\\)");
-        assertThat(receiver).containsPattern("CreateInstance\\(\\[byte\\],32769\\)");
+        assertThat(receiver).doesNotContainPattern("OpenStandardInput|Console]::In");
+        assertThat(receiver).containsPattern("\\[SshApproval.Stdin]::Read\\(\\$buffer,\\$count,\\$buffer.Length-\\$count\\)");
+        assertThat(receiver).containsPattern("CreateInstance\\(\\[byte],32769\\)");
         assertThat(receiver).containsPattern("\\$count -ne 32768");
-        assertThat(receiver).containsPattern("\\[Text.UTF8Encoding\\]::new\\(\\$false,\\$true\\)");
+        assertThat(receiver).containsPattern("\\[Text.UTF8Encoding]::new\\(\\$false,\\$true\\)");
         assertThat(receiver).containsPattern("Microsoft.PowerShell.Core\\\\Out-Default");
         assertThat(receiver).containsPattern("exit \\$LASTEXITCODE");
         assertThat(receiver).doesNotContainPattern("Exception\\.Message");
@@ -236,8 +236,8 @@ class WindowsCommandWrapperTest {
     void stdinReaderTreatsOnlyTheRealPipeEndAsEof() {
         String reader = scripts.line(RemoteScript.WINDOWS_STDIN_READER);
         assertThat(reader).containsPattern("new SafeFileHandle\\(GetStdHandle\\(-10\\),false\\)");
-        assertThat(reader).containsPattern("ReadFile\\(SafeFileHandle h,\\[Out\\]byte\\[\\] b");
-        assertThat(reader).containsPattern("bool ok=ReadFile\\([^;]+;int e=Marshal.GetLastWin32Error\\(\\);if\\(!ok\\)\\{if\\(e==109\\)return 0;throw new System\\.ComponentModel\\.Win32Exception\\(e\\);\\}if\\(r==0\\)return 0;");
+        assertThat(reader).containsPattern("ReadFile\\(SafeFileHandle h,\\[Out]byte\\[] b");
+        assertThat(reader).containsPattern("bool ok=ReadFile\\([^;]+;int e=Marshal.GetLastWin32Error\\(\\);if\\(!ok\\)\\{if\\(e==109\\)return 0;throw new System\\.ComponentModel\\.Win32Exception\\(e\\);}if\\(r==0\\)return 0;");
         assertThat(reader).doesNotContainPattern("for\\(;;\\)");
         assertThat(reader).doesNotContainPattern("CloseHandle|\\.Dispose|PSModuleAutoLoadingPreference|SetCurrentDirectory");
         assertThat(reader).startsWith("&{$ProgressPreference='SilentlyContinue';Microsoft.PowerShell.Core\\Import-Module");
@@ -257,7 +257,7 @@ class WindowsCommandWrapperTest {
         assertThat(receiver.indexOf("if($count -ne ")).isPositive().isLessThan(receiver.indexOf("$source="));
         assertThat(receiver.indexOf("$hash=")).isLessThan(receiver.indexOf("if($actual -ne "));
         assertThat(receiver.indexOf("if($actual -ne ")).isLessThan(receiver.indexOf("[ScriptBlock]::Create($source)"));
-        assertThat(receiver).containsPattern("if\\(\\$read -eq 0\\)\\{break\\}");
+        assertThat(receiver).containsPattern("if\\(\\$read -eq 0\\)\\{break}");
     }
 
     //

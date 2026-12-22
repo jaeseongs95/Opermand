@@ -138,6 +138,43 @@ class MigrateSettingsUnitTest {
         SettingsPlan oversizedPlan = new SettingsPlanner().plan(oversizedEnv, tempDir.resolve("oversized-out.env"), tempDir.resolve("data"));
         assertThat(oversizedPlan.hasProblems()).isTrue();
         assertThat(oversizedPlan.problems()).anyMatch(p -> "SETTINGS_FILE".equals(p.code()) && p.message().contains("is larger than"));
+
+        // Direct SettingsPlanner.plan rejects hidden envFile/out (without NPE on null root) and unsafe out paths.
+        Path hiddenRootlessEnv = syntheticRootlessPath("env" + Character.toString(0x202E) + ".env");
+        SettingsPlan hiddenEnvPlan = new SettingsPlanner().plan(hiddenRootlessEnv, tempDir.resolve("h-out.env"), tempDir.resolve("data"));
+        assertThat(hiddenEnvPlan.hasProblems()).isTrue();
+        assertThat(hiddenEnvPlan.problems()).anyMatch(p -> "SETTINGS_FILE".equals(p.code()) && p.message().contains("control or hidden character"));
+
+        Path hiddenOut = syntheticRootlessPath("out" + Character.toString(0x200B) + ".env");
+        SettingsPlan hiddenOutPlan = new SettingsPlanner().plan(envFile, hiddenOut, tempDir.resolve("data"));
+        assertThat(hiddenOutPlan.hasProblems()).isTrue();
+        assertThat(hiddenOutPlan.problems()).anyMatch(p -> "SETTINGS_OUT".equals(p.code()));
+
+        Path uncOut = syntheticRootlessPath("\\\\127.0.0.1\\nonexistent-share\\out.env");
+        SettingsPlan uncOutPlan = new SettingsPlanner().plan(envFile, uncOut, tempDir.resolve("data"));
+        assertThat(uncOutPlan.hasProblems()).isTrue();
+        assertThat(uncOutPlan.problems()).anyMatch(p -> "SETTINGS_OUT".equals(p.code()) && p.message().contains("local path"));
+
+        // Outer whitespace and matching enclosing quotes on dataDir cannot round-trip verbatim through EnvText.
+        for (String nonRoundTripDir : List.of("C:/data/trailing ", " C:/data/leading", "'C:/data/wrapped'", "\"C:/data/wrapped\"")) {
+            Path syntheticDir = syntheticRootlessPath(nonRoundTripDir);
+            SettingsPlan rtPlan = new SettingsPlanner().plan(envFile, tempDir.resolve("rt-out.env"), syntheticDir);
+            assertThat(rtPlan.hasProblems()).as("dataDir [%s]", nonRoundTripDir).isTrue();
+            assertThat(rtPlan.problems()).anyMatch(p -> "SETTINGS_TARGET".equals(p.code()) && p.message().contains("whitespace or enclosing matching quotes"));
+        }
+    }
+
+    private static Path syntheticRootlessPath(String value) {
+        return (Path) java.lang.reflect.Proxy.newProxyInstance(
+            Path.class.getClassLoader(),
+            new Class<?>[] {Path.class},
+            (proxy, method, args) -> switch (method.getName()) {
+                case "toAbsolutePath" -> proxy;
+                case "toString" -> value;
+                case "equals" -> args != null && args.length == 1 && proxy == args[0];
+                case "hashCode" -> System.identityHashCode(proxy);
+                default -> null;
+            });
     }
 
     @Test

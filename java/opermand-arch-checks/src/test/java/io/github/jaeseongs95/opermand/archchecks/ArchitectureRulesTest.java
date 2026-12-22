@@ -557,13 +557,47 @@ class ArchitectureRulesTest {
         assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE ('DELETE FROM audit_record'); END $$;")).isTrue();
         assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE 'DELETE FROM ' || 'audit_record'; END $$;")).isTrue();
         assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE format('DELETE FROM %I', 'audit_record'); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE format('%1$s FROM %2$I', 'DELETE', 'audit_record'); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE format('%-10s FROM %I', 'DELETE', 'audit_record'); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE format('UPDATE %2$I %1$s', 'SET note = ''x''', 'audit_record'); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE concat('DELETE FROM ', 'audit_record'); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE concat_ws(' ', 'DELETE', 'FROM', 'audit_record'); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE 'DELETE FROM ' || quote_ident('audit_record'); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE format('%s FROM %s', 'DELETE', quote_ident('audit_record')); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ DECLARE q text := 'DELETE FROM audit_record'; BEGIN EXECUTE q; END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ DECLARE q text; BEGIN q := 'DELETE FROM ' || 'audit_record'; EXECUTE q; END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ DECLARE t text := 'audit_record'; BEGIN EXECUTE format('DELETE FROM %I', t); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("CREATE FUNCTION f() RETURNS void AS 'BEGIN DELETE FROM audit_record; END;' LANGUAGE plpgsql;")).isTrue();
+        assertThat(hasAuditRecordMutation("CREATE FUNCTION f() RETURNS void AS 'BEGIN UPDATE public.audit_record SET note=''x''; END;' LANGUAGE plpgsql;")).isTrue();
+        assertThat(hasAuditRecordMutation("CREATE OR REPLACE PROCEDURE p() LANGUAGE plpgsql AS 'BEGIN TRUNCATE audit_record; END;';")).isTrue();
+        assertThat(hasAuditRecordMutation("DO 'BEGIN DELETE FROM audit_record; END;' LANGUAGE plpgsql;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT DELETE ON TABLES TO app_user;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER DEFAULT PRIVILEGES GRANT ALL ON TABLES TO app_user;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER DEFAULT PRIVILEGES IN SCHEMA public REVOKE INSERT ON TABLES FROM app_user;")).isTrue();
+        assertThat(hasAuditRecordMutation("SELECT delete FROM audit_record;")).isFalse();
+        assertThat(hasAuditRecordMutation("SELECT 'x' AS delete FROM audit_record;")).isFalse();
+        assertThat(hasAuditRecordMutation("SELECT 'x' delete FROM audit_record;")).isFalse();
+        assertThat(hasAuditRecordMutation("SELECT id, delete FROM audit_record;")).isFalse();
+        assertThat(hasAuditRecordMutation("SELECT t.delete FROM audit_record t;")).isFalse();
+        assertThat(hasAuditRecordMutation("INSERT INTO other_table SELECT delete FROM audit_record;")).isFalse();
+        assertThat(hasAuditRecordMutation("SELECT 1; DELETE FROM audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("WITH d AS (DELETE FROM audit_record) SELECT * FROM d;")).isTrue();
         assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE U&'\\0044EL'\n'ETE FROM audit_record'; END $$;")).isTrue();
         assertThat(hasAuditRecordMutation("CREATE OPERATOR ` (LEFTARG=int); DELETE FROM audit_record;")).isTrue();
         assertThat(hasAuditRecordMutation("CREATE OPERATOR ` (LEFTARG=int); DELETE FROM audit_record; SELECT `ok`;")).isTrue();
         assertThat(hasAuditRecordMutationInJava("class A { String s = \"DEL\" + (\"ETE FROM audit_record\"); }")).isTrue();
         assertThat(hasAuditRecordMutationInJava("class A { String s = (\"DEL\" + \"ETE\") + \" FROM audit_record\"; }")).isTrue();
         assertThat(hasAuditRecordMutationInJava("class A { String s = String.join(\" \", \"DELETE\", \"FROM\", \"audit_record\"); }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = String.join(\" \", \"DEL\" + \"ETE\", \"FROM\", \"audit_record\"); }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = String.join(\" \", new String[]{\"DELETE\", \"FROM\", \"audit_record\"}); }")).isTrue();
         assertThat(hasAuditRecordMutationInJava("class A { String s = String.join(\" \", List.of(\"DELETE\", \"FROM\", \"audit_record\")); }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = String.join(\" \", java.util.List.of(\"DELETE\", \"FROM\", \"audit_record\")); }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = String.join(\" \", java.util.Arrays.asList(\"DELETE\", \"FROM\", \"audit_record\")); }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = String.format(\"DELETE FROM %s\", \"audit_record\"); }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = String.format(java.util.Locale.ROOT, \"DELETE FROM %s\", \"audit_record\"); }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = \"DELETE FROM %s\".formatted(\"audit_record\"); }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = \"\"\"\nDELETE FROM %s\n\"\"\".formatted(\"audit_record\"); }")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("class A { String s = String.format(\"INSERT INTO %s (id) VALUES (1)\", \"audit_record\"); }")).isFalse();
         // Fullwidth Unicode digits must NOT be accepted as ASCII hex digits
         assertThat(hasAuditRecordMutation("DELETE FROM U&\"audit\\uff10\\uff10\\uff15Frecord\";")).isFalse();
         assertThat(hasAuditRecordMutationInJava("class A { String s = \"\\u\\uff10\\uff10\\uff14\\uff14ELETE FROM audit_record\"; }")).isFalse();
@@ -608,6 +642,14 @@ class ArchitectureRulesTest {
         Path settingsFile = root.resolve("settings.gradle.kts");
         if (Files.isRegularFile(settingsFile)) {
             all.addAll(SOURCES.scanBuildFile(settingsFile, null));
+        }
+        Path buildLogicBuild = root.resolve("build-logic").resolve("build.gradle.kts");
+        if (Files.isRegularFile(buildLogicBuild)) {
+            all.addAll(SOURCES.scanBuildFile(buildLogicBuild, null));
+        }
+        Path buildLogicSettings = root.resolve("build-logic").resolve("settings.gradle.kts");
+        if (Files.isRegularFile(buildLogicSettings)) {
+            all.addAll(SOURCES.scanBuildFile(buildLogicSettings, null));
         }
         modules.forEach(module -> all.addAll(SOURCES.scanBuildFile(root.resolve(module).resolve("build.gradle.kts"), module.substring("opermand-".length()))));
         return all.stream().filter(v -> Objects.equals(rule, v.rule())).toList();

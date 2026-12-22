@@ -271,7 +271,7 @@ public final class ResidentDaemon implements Closeable {
                 int total = watches.size();
                 int startOffset = Math.floorMod(routeBatchOffset.getOrDefault(routeName, 0), total);
                 int chunks = (total + MAX_BATCH_SIZE - 1) / MAX_BATCH_SIZE;
-                long chunkWaitMs = Math.min(waitMs, Math.max(250L, waitMs / chunks));
+                long chunkWaitMs = waitMs <= 250L ? waitMs : Math.clamp(waitMs / chunks, 250L, waitMs);
                 boolean batchOk = true;
                 for (int offset = 0; offset < total; offset += MAX_BATCH_SIZE) {
                     int end = Math.min(offset + MAX_BATCH_SIZE, total);

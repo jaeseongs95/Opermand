@@ -94,13 +94,13 @@ class ResidentDaemonBoundaryTest {
         Path oversizedTokFile = Files.writeString(dir.resolve("oversized.tok"), "x".repeat(SafeFilesystem.MAX_TOKEN_FILE_BYTES + 1), StandardCharsets.UTF_8);
 
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("blank-sources", "https://blank.example.test", blankTokFile.toString(), "OPERMAND_BLANK_ROUTE_TOKEN", null, List.of(), List.of()),
+            new WatchRouteConfig.Route("blank-sources", "https://blank.example.test", blankTokFile.toString(), "OPERMAND_TEST_ROUTE_TOKEN", null, List.of(), List.of()),
             new WatchRouteConfig.Route("oversized-file", "https://big.example.test", oversizedTokFile.toString(), null, null, List.of(), List.of()),
             new WatchRouteConfig.Route("no-global", "https://noglobal.example.test", null, null, null, List.of(), List.of())
         ), null);
 
         StandardEnvironment blankEnv = envOf(Map.of(
-            "OPERMAND_BLANK_ROUTE_TOKEN", "   ",
+            "OPERMAND_TEST_ROUTE_TOKEN", "   ",
             "OPERMAND_DEVICE_TOKEN", "   ",
             "BRIDGE_DEVICE_TOKEN", "   "
         ));
@@ -337,9 +337,9 @@ class ResidentDaemonBoundaryTest {
     void legacyPollErrorClassificationBoundaries(@TempDir Path dir) throws Exception {
         Path stateDir = dir.resolve("legacy-err-state");
         WatchRouteConfig cfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("leg", "https://leg.example.test", null, "OPERMAND_LEGACY_ROUTE_TOKEN", null, List.of(), List.of())
+            new WatchRouteConfig.Route("leg", "https://leg.example.test", null, "OPERMAND_DEV_ROUTE_TOKEN", null, List.of(), List.of())
         ), null);
-        StandardEnvironment env = envOf(Map.of("OPERMAND_LEGACY_ROUTE_TOKEN", "tok"));
+        StandardEnvironment env = envOf(Map.of("OPERMAND_DEV_ROUTE_TOKEN", "tok"));
 
         String id503 = "1".repeat(48);
         String id404 = "2".repeat(48);
@@ -470,43 +470,49 @@ class ResidentDaemonBoundaryTest {
             pool.execute(task);
         };
 
-        ResidentDaemon daemon = ResidentDaemon.tryStart(
-            stateDir, cfg, completeOneObs, new CompletionWaker(env, JSON, noopRunner()),
-            new CompletionInbox(dirInbox, JSON, FIXED_CLOCK), env, FIXED_CLOCK, fs, rejectThirdExec, JSON
-        ).orElseThrow();
         try {
-
-            assertThat(rejectedLatch.await(3, TimeUnit.SECONDS)).isTrue();
-
-            // pollOnce records terminal notice for claude-code despite directory-blocked inbox mirror and last-wake.json,
-            // and leaves w-null-exp active (not expired).
-            daemon.pollOnce(10L);
-            assertThat(daemon.store().listPending("claude-code", SESSION_ID, 0L))
-                .extracting(DaemonStateStore.NoticeEntry::requestId)
-                .containsExactly("a".repeat(48));
-            assertThat(daemon.store().activeWatches())
-                .extracting(DaemonStateStore.WatchEntry::watchId)
-                .containsExactly("w-null-exp");
-
-            // Interrupted awaitShutdown exits immediately and preserves interrupt flag.
-            Thread.currentThread().interrupt();
+            ResidentDaemon daemon = ResidentDaemon.tryStart(
+                stateDir, cfg, completeOneObs, new CompletionWaker(env, JSON, noopRunner()),
+                new CompletionInbox(dirInbox, JSON, FIXED_CLOCK), env, FIXED_CLOCK, fs, rejectThirdExec, JSON
+            ).orElseThrow();
+            boolean closedInTest = false;
             try {
-                daemon.awaitShutdown(new CountDownLatch(1));
-                assertThat(Thread.currentThread().isInterrupted()).isTrue();
-            } finally {
-                boolean _ = Thread.interrupted();
-            }
+                assertThat(rejectedLatch.await(3, TimeUnit.SECONDS)).isTrue();
 
-            // Interrupted close() still completes cleanup and preserves interrupt flag.
-            Thread.currentThread().interrupt();
-            try {
-                daemon.close();
-                assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                // pollOnce records terminal notice for claude-code despite directory-blocked inbox mirror and last-wake.json,
+                // and leaves w-null-exp active (not expired).
+                daemon.pollOnce(10L);
+                assertThat(daemon.store().listPending("claude-code", SESSION_ID, 0L))
+                    .extracting(DaemonStateStore.NoticeEntry::requestId)
+                    .containsExactly("a".repeat(48));
+                assertThat(daemon.store().activeWatches())
+                    .extracting(DaemonStateStore.WatchEntry::watchId)
+                    .containsExactly("w-null-exp");
+
+                // Interrupted awaitShutdown exits immediately and preserves interrupt flag.
+                Thread.currentThread().interrupt();
+                try {
+                    daemon.awaitShutdown(new CountDownLatch(1));
+                    assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                } finally {
+                    boolean _ = Thread.interrupted();
+                }
+
+                // Interrupted close() still completes cleanup and preserves interrupt flag.
+                Thread.currentThread().interrupt();
+                try {
+                    daemon.close();
+                    closedInTest = true;
+                    assertThat(Thread.currentThread().isInterrupted()).isTrue();
+                } finally {
+                    boolean _ = Thread.interrupted();
+                }
             } finally {
-                boolean _ = Thread.interrupted();
+                if (!closedInTest) {
+                    daemon.close();
+                }
             }
         } finally {
-            daemon.close();
             pool.shutdown();
             assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
@@ -550,11 +556,11 @@ class ResidentDaemonBoundaryTest {
         WatchRouteConfig multiCfg = new WatchRouteConfig(List.of(
             new WatchRouteConfig.Route("crashing-route", "https://crash.example.test", null, null, null, List.of(), List.of()),
             new WatchRouteConfig.Route("healthy-route", "https://healthy.example.test", null, null, null, List.of(), List.of()),
-            new WatchRouteConfig.Route("bad-tok-route", "https://badtok.example.test", null, "OPERMAND_BAD_ROUTE_TOKEN", null, List.of(), List.of())
+            new WatchRouteConfig.Route("bad-tok-route", "https://badtok.example.test", null, "OPERMAND_LOCAL_ROUTE_TOKEN", null, List.of(), List.of())
         ), null);
         StandardEnvironment legacyEnv = envOf(Map.of(
             "BRIDGE_DEVICE_TOKEN", "legacy-bridge-tok",
-            "OPERMAND_BAD_ROUTE_TOKEN", "invalid token with space\r\n"
+            "OPERMAND_LOCAL_ROUTE_TOKEN", "invalid token with space\r\n"
         ));
         java.util.concurrent.atomic.AtomicReference<String> capturedAuth = new java.util.concurrent.atomic.AtomicReference<>();
         AtomicInteger badRouteCalls = new AtomicInteger();
@@ -664,11 +670,11 @@ class ResidentDaemonBoundaryTest {
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageContaining("Invalid tokenEnv");
         }
-        envValues.put("OPERMAND_ALLOWED_ROUTE_TOKEN", "legit-route-token-42");
+        envValues.put("OPERMAND_STAGING_ROUTE_TOKEN", "legit-route-token-42");
 
         StandardEnvironment env = envOf(envValues);
         WatchRouteConfig validCfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("safe", "https://safe.example.test", null, "OPERMAND_ALLOWED_ROUTE_TOKEN", null, List.of(), List.of())
+            new WatchRouteConfig.Route("safe", "https://safe.example.test", null, "OPERMAND_STAGING_ROUTE_TOKEN", null, List.of(), List.of())
         ), null);
         java.util.List<String> observedAuthHeaders = new java.util.ArrayList<>();
         OperationObserver capturingObserver = new OperationObserver() {
@@ -695,7 +701,7 @@ class ResidentDaemonBoundaryTest {
                     .as("resolveTokenFromEnv should refuse %s", key)
                     .isNull();
             }
-            assertThat(daemon.resolveTokenFromEnv("safe", "OPERMAND_ALLOWED_ROUTE_TOKEN"))
+            assertThat(daemon.resolveTokenFromEnv("safe", "OPERMAND_STAGING_ROUTE_TOKEN"))
                 .isEqualTo("legit-route-token-42");
 
             daemon.store().registerWatch("safe", "claude-code", SESSION_ID, "a".repeat(48), null, "srv");
@@ -781,9 +787,9 @@ class ResidentDaemonBoundaryTest {
             @Override public ObservedOperation observeByKey(URI o, String a, String k, long w) { throw new AssertionError(); }
         };
         WatchRouteConfig batchCfg = new WatchRouteConfig(List.of(
-            new WatchRouteConfig.Route("retry-batch", "https://retry.example.test", null, "OPERMAND_RETRY_ROUTE_TOKEN", null, List.of(), List.of())
+            new WatchRouteConfig.Route("retry-batch", "https://retry.example.test", null, "OPERMAND_PROD_ROUTE_TOKEN", null, List.of(), List.of())
         ), null);
-        StandardEnvironment batchEnv = envOf(Map.of("OPERMAND_RETRY_ROUTE_TOKEN", "tok-retry"));
+        StandardEnvironment batchEnv = envOf(Map.of("OPERMAND_PROD_ROUTE_TOKEN", "tok-retry"));
         CountDownLatch loopGate = new CountDownLatch(1);
         TaskExecutor gatedExec = task -> exec.execute(() -> {
             try {
@@ -795,25 +801,25 @@ class ResidentDaemonBoundaryTest {
             }
             task.run();
         });
-        ResidentDaemon daemon = ResidentDaemon.tryStart(
+        try (ResidentDaemon daemon = ResidentDaemon.tryStart(
             dir.resolve("retry-batch-state"), batchCfg, recoveringObs,
             new CompletionWaker(batchEnv, JSON, noopRunner()), null, batchEnv, mutableClock, fs, gatedExec, JSON
-        ).orElseThrow();
-        try {
-            daemon.store().registerWatch("retry-batch", "codex", SESSION_ID, "b".repeat(48), null, "srv");
-            daemon.pollOnce(10L);
-            assertThat(batchCalls.get()).isEqualTo(1);
-            // Within 5m backoff window: skips watchBatch
-            nowRef.set(nowRef.get().plusSeconds(60L));
-            daemon.pollOnce(10L);
-            assertThat(batchCalls.get()).isEqualTo(1);
-            // After 5m backoff window: retries watchBatch and recovers
-            nowRef.set(nowRef.get().plusSeconds(300L));
-            daemon.pollOnce(10L);
-            assertThat(batchCalls.get()).isEqualTo(2);
-        } finally {
-            loopGate.countDown();
-            daemon.close();
+        ).orElseThrow()) {
+            try {
+                daemon.store().registerWatch("retry-batch", "codex", SESSION_ID, "b".repeat(48), null, "srv");
+                daemon.pollOnce(10L);
+                assertThat(batchCalls.get()).isEqualTo(1);
+                // Within 5m backoff window: skips watchBatch
+                nowRef.set(nowRef.get().plusSeconds(60L));
+                daemon.pollOnce(10L);
+                assertThat(batchCalls.get()).isEqualTo(1);
+                // After 5m backoff window: retries watchBatch and recovers
+                nowRef.set(nowRef.get().plusSeconds(300L));
+                daemon.pollOnce(10L);
+                assertThat(batchCalls.get()).isEqualTo(2);
+            } finally {
+                loopGate.countDown();
+            }
         }
     }
 

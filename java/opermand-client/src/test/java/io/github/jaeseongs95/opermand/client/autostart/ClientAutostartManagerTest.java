@@ -357,10 +357,16 @@ class ClientAutostartManagerTest {
         }
 
         RecordingRunner runner = new RecordingRunner();
-        assertThatThrownBy(() -> new ClientAutostartManager(runner, "\uAC00:\\Windows").resolveWindowsRegExe())
+        assertThatThrownBy(() -> new ClientAutostartManager(runner, "가:\\Windows").resolveWindowsRegExe())
             .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new ClientAutostartManager(runner, "C:\\Windows:ads").resolveWindowsRegExe())
             .isInstanceOf(IllegalArgumentException.class);
+        for (String trailingRoot : List.of("C:\\Windows.", "D:\\WinCustom.\\sub", "D:\\WinCustom \\sub")) {
+            assertThatThrownBy(() -> new ClientAutostartManager(runner, trailingRoot).resolveWindowsRegExe())
+                .as("resolveWindowsRegExe(%s)", trailingRoot)
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("dot or whitespace");
+        }
 
         for (String badWd : List.of(
             "/opt/a\u2028b", "/opt/a\u2029b", "/opt/a\u200Bb", "/opt/a\"b",

@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.ssh.spike;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.fail;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -301,7 +302,7 @@ class SshSpikeTest {
         assertThat(server.getPort()).isEqualTo(port);
         assertThatThrownBy(() -> {
             try (ClientSession s = open(PASSWORD)) {
-                assertThat(s).isNull();
+                fail("expected IOException, got session %s", s);
             }
         }).as("a connection to a host whose key changed is refused").isInstanceOf(IOException.class);
         assertThat(Files.readAllLines(knownHosts)).as("a refused key is not recorded").isEqualTo(recorded);
@@ -311,7 +312,7 @@ class SshSpikeTest {
     void s09_aWrongPasswordFailsTheAuthentication() {
         assertThatThrownBy(() -> {
             try (ClientSession s = open("wrong")) {
-                assertThat(s).isNull();
+                fail("expected IOException, got session %s", s);
             }
         }).isInstanceOf(IOException.class);
     }

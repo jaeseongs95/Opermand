@@ -37,7 +37,8 @@ public record SensitiveText(String value) {
     private static final String DOUBLE_QUOTE_ESCAPABLES = "$`\"\\";
     private static final char ANSI_C_QUOTE = 1;
     private static final int SHORT_OPTION_WINDOW = 32;
-    private static final int MAX_PERCENT_DECODE_PASSES = 16;
+    private static final int MAX_PERCENT_DECODE_PASSES = 64;
+    private static final int MAX_PERCENT_DECODE_WORK = 1_000_000;
     private static final Set<String> ETC_SENSITIVE_ENTRIES = Set.of(
         "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d", "opermand", "opermand.env",
         "master.passwd", "crypttab", "krb5.keytab");
@@ -62,28 +63,25 @@ public record SensitiveText(String value) {
 
     /** True when the text holds credential material. A well-formed secret reference alone is not credential material. */
     public boolean containsCredential() {
-        if (containsCredentialRaw(value)) {
+        if (containsCredentialWithHidden(value)) {
             return true;
         }
-        if (hasNonLayoutHidden(value)) {
-            return containsCredentialRaw(removeNonLayoutHidden(value))
-                || containsCredentialRaw(replaceNonLayoutHiddenWithSpace(value));
+        if (value.indexOf('%') >= 0) {
+            String decoded = percentDecodeBounded(value);
+            return !decoded.equals(value) && containsCredentialWithHidden(decoded);
         }
         return false;
     }
 
     /** True when the text holds credential material or names a place where secrets live. */
     public boolean isSensitive() {
-        if (containsCredentialRaw(value) || containsSensitivePlaceRaw(value)) {
+        if (containsCredentialWithHidden(value) || containsSensitivePlaceWithHidden(value)) {
             return true;
         }
-        if (hasNonLayoutHidden(value)) {
-            String removed = removeNonLayoutHidden(value);
-            if (containsCredentialRaw(removed) || containsSensitivePlaceRaw(removed)) {
-                return true;
-            }
-            String spaced = replaceNonLayoutHiddenWithSpace(value);
-            return containsCredentialRaw(spaced) || containsSensitivePlaceRaw(spaced);
+        if (value.indexOf('%') >= 0) {
+            String decoded = percentDecodeBounded(value);
+            return !decoded.equals(value)
+                && (containsCredentialWithHidden(decoded) || containsSensitivePlaceWithHidden(decoded));
         }
         return false;
     }
@@ -96,16 +94,46 @@ public record SensitiveText(String value) {
         if (rawValue == null || rawValue.isEmpty()) {
             return false;
         }
-        if (containsCredentialRaw(rawValue) || isSensitiveTokenForms(rawValue)) {
+        if (containsCredentialWithHidden(rawValue) || isSensitiveOptionFormsWithHidden(rawValue)) {
             return true;
         }
-        if (hasNonLayoutHidden(rawValue)) {
-            String removed = removeNonLayoutHidden(rawValue);
-            if (containsCredentialRaw(removed) || isSensitiveTokenForms(removed)) {
-                return true;
-            }
-            String spaced = replaceNonLayoutHiddenWithSpace(rawValue);
-            return containsCredentialRaw(spaced) || isSensitiveTokenForms(spaced);
+        if (rawValue.indexOf('%') >= 0) {
+            String decoded = percentDecodeBounded(rawValue);
+            return !decoded.equals(rawValue)
+                && (containsCredentialWithHidden(decoded) || isSensitiveOptionFormsWithHidden(decoded));
+        }
+        return false;
+    }
+
+    private static boolean containsCredentialWithHidden(String text) {
+        if (containsCredentialRaw(text)) {
+            return true;
+        }
+        if (hasNonLayoutHidden(text)) {
+            return containsCredentialRaw(removeNonLayoutHidden(text))
+                || containsCredentialRaw(replaceNonLayoutHiddenWithSpace(text));
+        }
+        return false;
+    }
+
+    private static boolean containsSensitivePlaceWithHidden(String text) {
+        if (containsSensitivePlaceRaw(text)) {
+            return true;
+        }
+        if (hasNonLayoutHidden(text)) {
+            return containsSensitivePlaceRaw(removeNonLayoutHidden(text))
+                || containsSensitivePlaceRaw(replaceNonLayoutHiddenWithSpace(text));
+        }
+        return false;
+    }
+
+    private static boolean isSensitiveOptionFormsWithHidden(String text) {
+        if (isSensitiveTokenForms(text)) {
+            return true;
+        }
+        if (hasNonLayoutHidden(text)) {
+            return isSensitiveTokenForms(removeNonLayoutHidden(text))
+                || isSensitiveTokenForms(replaceNonLayoutHiddenWithSpace(text));
         }
         return false;
     }
@@ -571,16 +599,48 @@ public record SensitiveText(String value) {
         if (candidate.isEmpty()) {
             return false;
         }
+        int nul = candidate.indexOf('\0');
+        if (nul > 0) {
+            String beforeNul = candidate.substring(0, nul);
+            if (isSensitivePathOrList(beforeNul)
+                || (hasNonLayoutHidden(beforeNul) && isSensitivePathOrList(removeNonLayoutHidden(beforeNul)))) {
+                return true;
+            }
+        }
         if (isSensitiveSingleOrUri(candidate)) {
             return true;
         }
         if (candidate.indexOf('%') >= 0) {
             String decoded = percentDecodeBounded(candidate).replace('\\', '/');
-            if (!decoded.equals(candidate) && isSensitivePathOrColonList(decoded)) {
+            if (!decoded.equals(candidate) && isSensitivePathOrColonListWithHidden(decoded)) {
                 return true;
             }
         }
         return isSensitiveColonList(candidate);
+    }
+
+    private static boolean isSensitivePathOrColonListWithHidden(String candidate) {
+        int nul = candidate.indexOf('\0');
+        if (nul > 0) {
+            String beforeNul = candidate.substring(0, nul);
+            if (isSensitivePathOrColonList(beforeNul)) {
+                return true;
+            }
+            if (hasNonLayoutHidden(beforeNul) && isSensitivePathOrColonList(removeNonLayoutHidden(beforeNul))) {
+                return true;
+            }
+        }
+        if (isSensitivePathOrColonList(candidate)) {
+            return true;
+        }
+        if (hasNonLayoutHidden(candidate)) {
+            String removed = removeNonLayoutHidden(candidate);
+            if (isSensitivePathOrColonList(removed)) {
+                return true;
+            }
+            return isSensitivePathOrColonList(replaceNonLayoutHiddenWithSpace(candidate));
+        }
+        return false;
     }
 
     private static boolean isSensitivePathOrColonList(String candidate) {
@@ -675,29 +735,54 @@ public record SensitiveText(String value) {
     }
 
     private static boolean isSensitiveUriExtractedPath(String rawPath) {
-        if (isSensitiveNormalizedPath(collapsePosixPath(rawPath), true)) {
+        if (isSensitiveNormalizedPathWithNul(rawPath)) {
             return true;
         }
         int hash = rawPath.indexOf('#');
         String stripped = hash >= 0 ? rawPath.substring(0, hash) : rawPath;
-        if (hash >= 0 && isSensitiveNormalizedPath(collapsePosixPath(stripped), true)) {
+        if (hash >= 0 && isSensitiveNormalizedPathWithNul(stripped)) {
             return true;
         }
         if (stripped.indexOf('%') >= 0) {
             String decoded = percentDecodeBounded(stripped).replace('\\', '/');
-            if (isSensitiveNormalizedPath(collapsePosixPath(decoded), true)) {
+            if (isSensitiveNormalizedPathWithNul(decoded)) {
+                return true;
+            }
+            if (hasNonLayoutHidden(decoded) && isSensitiveNormalizedPathWithNul(removeNonLayoutHidden(decoded))) {
                 return true;
             }
             int decodedHash = decoded.indexOf('#');
-            return decodedHash >= 0 && isSensitiveNormalizedPath(collapsePosixPath(decoded.substring(0, decodedHash)), true);
+            if (decodedHash >= 0) {
+                String beforeHash = decoded.substring(0, decodedHash);
+                return isSensitiveNormalizedPathWithNul(beforeHash)
+                    || (hasNonLayoutHidden(beforeHash) && isSensitiveNormalizedPathWithNul(removeNonLayoutHidden(beforeHash)));
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSensitiveNormalizedPathWithNul(String rawPath) {
+        if (isSensitiveNormalizedPath(collapsePosixPath(rawPath), true)) {
+            return true;
+        }
+        int nul = rawPath.indexOf('\0');
+        if (nul > 0) {
+            String beforeNul = rawPath.substring(0, nul);
+            return isSensitiveNormalizedPath(collapsePosixPath(beforeNul), true)
+                || (hasNonLayoutHidden(beforeNul) && isSensitiveNormalizedPath(collapsePosixPath(removeNonLayoutHidden(beforeNul)), true));
         }
         return false;
     }
 
     private static String percentDecodeBounded(String input) {
         String current = input;
+        int work = 0;
         for (int pass = 0; pass < MAX_PERCENT_DECODE_PASSES; pass++) {
             if (current.indexOf('%') < 0) {
+                return current;
+            }
+            work += current.length();
+            if (work > MAX_PERCENT_DECODE_WORK && pass > 0) {
                 return current;
             }
             String next = percentDecodeOnce(current);
@@ -719,6 +804,15 @@ public record SensitiveText(String value) {
         while (i < len) {
             char c = input.charAt(i);
             if (c == '%' && i + 2 < len) {
+                if (input.charAt(i + 1) == '2' && input.charAt(i + 2) == '5') {
+                    int next = i + 3;
+                    while (next + 1 < len && input.charAt(next) == '2' && input.charAt(next + 1) == '5') {
+                        next += 2;
+                    }
+                    out.write('%');
+                    i = next;
+                    continue;
+                }
                 int hi = asciiHexDigit(input.charAt(i + 1));
                 int lo = asciiHexDigit(input.charAt(i + 2));
                 if (hi >= 0 && lo >= 0) {
@@ -1125,16 +1219,7 @@ public record SensitiveText(String value) {
     }
 
     private static boolean isAllAsciiDigits(String text) {
-        if (text.isEmpty()) {
-            return false;
-        }
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c < '0' || c > '9') {
-                return false;
-            }
-        }
-        return true;
+        return !text.isEmpty() && text.chars().allMatch(c -> c >= '0' && c <= '9');
     }
 
     private static boolean isSensitiveDirectoryPath(List<String> segments) {

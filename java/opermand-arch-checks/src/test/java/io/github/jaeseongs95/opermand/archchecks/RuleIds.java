@@ -54,10 +54,6 @@ enum RuleIds {
         this.id = id;
     }
 
-    String id() {
-        return id;
-    }
-
     @Override
     public String toString() {
         return id;

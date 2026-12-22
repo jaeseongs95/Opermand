@@ -43,8 +43,8 @@ class DesktopBindingTest {
         assertThatThrownBy(() -> new DesktopBinding("owner-1", target, null, 1)).isInstanceOf(NullPointerException.class);
         for (String badOwner : new String[] {
             "own\u202Eer", "own\u200Ber", "own" + Character.toString(0x3164) + "er",
-            "own" + Character.toString(0x2800) + "er", "own\uFE00er", "own\u0000er",
-            "own\uD800er", "own\u180Ber", "own\uFFFD"
+            "own" + Character.toString(0x2800) + "er", "own" + Character.toString(0xFE00) + "er", "own\u0000er",
+            "own\uD800er", "own" + Character.toString(0x180B) + "er", "own\uFFFD"
         }) {
             assertThatThrownBy(() -> new DesktopBinding(badOwner, target, revision, 1))
                 .as("ownerId %s", badOwner)

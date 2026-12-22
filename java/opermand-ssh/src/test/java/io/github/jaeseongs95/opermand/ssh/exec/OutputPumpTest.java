@@ -52,7 +52,7 @@ class OutputPumpTest {
         }
 
         @Override
-        public int read(@NonNull byte[] buffer, int offset, int length) throws IOException {
+        public int read(byte @NonNull [] buffer, int offset, int length) throws IOException {
             if (position >= first.length) {
                 throw new IOException("injected: the channel ended abnormally");
             }

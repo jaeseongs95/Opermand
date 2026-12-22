@@ -221,11 +221,15 @@ class GuardedSftpClient extends DefaultSftpClient {
             return current != null && current.isClosing();
         }
 
+        boolean holdsClosePacketLock() {
+            return Thread.holdsLock(closePacketLock);
+        }
+
         private Throwable closeAsyncStreamsOnce() {
             if (!asyncStreamsForceClosed.compareAndSet(false, true)) {
                 return null;
             }
-            Throwable failure = closeAsyncStreamsImmediately(null);
+            Throwable failure = closeAsyncStreamsImmediately();
             if (failure != null) {
                 asyncStreamCloseFailed.set(true);
             }
@@ -238,9 +242,8 @@ class GuardedSftpClient extends DefaultSftpClient {
             }
         }
 
-        private Throwable closeAsyncStreamsImmediately(Throwable primary) {
-            Throwable failure = primary;
-            failure = closeSafely(asyncIn, failure);
+        private Throwable closeAsyncStreamsImmediately() {
+            Throwable failure = closeSafely(asyncIn, null);
             failure = closeSafely(asyncOut, failure);
             failure = closeSafely(asyncErr, failure);
             return failure;
@@ -268,6 +271,9 @@ class GuardedSftpClient extends DefaultSftpClient {
         }
 
         private static Throwable attachFailure(Throwable primary, Throwable next) {
+            if (next == null) {
+                return primary;
+            }
             if (primary == null) {
                 return next;
             }
@@ -369,7 +375,7 @@ class GuardedSftpClient extends DefaultSftpClient {
                                 closeWriteFailed.set(true);
                                 forceCloseAllowed.set(true);
                                 markGracefulClosed();
-                                Throwable failure = closeAsyncStreamsImmediately(null);
+                                Throwable failure = closeAsyncStreamsOnce();
                                 failure = runSafely(() -> super.handleClosePacketWriteFailure(channel, immediately, cause), failure);
                                 rethrowIfPresent(failure);
                             }
@@ -389,14 +395,7 @@ class GuardedSftpClient extends DefaultSftpClient {
                                 if (openFuture == null) {
                                     gracefulFuture.setClosed();
                                 }
-                                IOException streamEx = IoUtils.closeQuietly(in, out, err);
-                                if (streamEx != null) {
-                                    LOG.debug("Failed closing channel streams on {}", NotedChannel.this, streamEx);
-                                }
-                                IOException invertedEx = IoUtils.closeQuietly(invertedIn);
-                                if (invertedEx != null) {
-                                    LOG.debug("Failed closing inverted input on {}", NotedChannel.this, invertedEx);
-                                }
+                                closeChannelStreamsQuietly();
                             })
                             .parallel(asyncIn, asyncOut, asyncErr)
                             .close(builtChannelClose)
@@ -444,20 +443,24 @@ class GuardedSftpClient extends DefaultSftpClient {
                     }
                     if (immediatePathEntered.compareAndSet(false, true)) {
                         markGracefulClosed();
-                        Throwable failure = null;
+                        Throwable failure;
                         try {
                             failure = closeAsyncStreamsOnce();
                         } catch (RuntimeException | Error ex) {
-                            failure = attachFailure(failure, ex);
+                            failure = ex;
                         }
                         if (asyncStreamCloseFailed.get()) {
-                            if (gracefulPathEntered.get()) {
-                                Throwable channelFailure = runSafely(() -> channelClose.close(true), null);
-                                if (channelFailure != null) {
-                                    failure = attachFailure(failure, channelFailure);
-                                }
+                            Throwable streamsFailure = runSafely(NotedChannel.this::closeChannelStreamsQuietly, null);
+                            failure = attachFailure(failure, streamsFailure);
+                            Throwable channelFailure = runSafely(() -> channelClose.close(true).addListener(_ -> combined.setClosed()), null);
+                            if (channelFailure != null) {
+                                failure = attachFailure(failure, channelFailure);
                             }
-                            combined.setClosed();
+                            if (failure != null) {
+                                combined.setClosed();
+                                state.set(State.Closed);
+                                closeFuture.setClosed();
+                            }
                         } else {
                             Throwable streamFailure = runSafely(() -> streamClose.close(true).addListener(_ -> combined.setClosed()), null);
                             if (streamFailure != null) {
@@ -471,6 +474,8 @@ class GuardedSftpClient extends DefaultSftpClient {
                             }
                             if (failure != null) {
                                 combined.setClosed();
+                                state.set(State.Closed);
+                                closeFuture.setClosed();
                             }
                         }
                         rethrowIfPresent(failure);
@@ -480,11 +485,22 @@ class GuardedSftpClient extends DefaultSftpClient {
             };
         }
 
+        private void closeChannelStreamsQuietly() {
+            IOException streamEx = IoUtils.closeQuietly(in, out, err);
+            if (streamEx != null) {
+                LOG.debug("Failed closing channel streams on {}", NotedChannel.this, streamEx);
+            }
+            IOException invertedEx = IoUtils.closeQuietly(invertedIn);
+            if (invertedEx != null) {
+                LOG.debug("Failed closing inverted input on {}", NotedChannel.this, invertedEx);
+            }
+        }
+
         private Throwable abortAfterCloseWriteFailure(Throwable primary) {
             closeWriteFailed.set(true);
             forceCloseAllowed.set(true);
             markGracefulClosed();
-            Throwable failure = closeAsyncStreamsImmediately(primary);
+            Throwable failure = attachFailure(primary, closeAsyncStreamsOnce());
             return runSafely(() -> super.close(true), failure);
         }
 

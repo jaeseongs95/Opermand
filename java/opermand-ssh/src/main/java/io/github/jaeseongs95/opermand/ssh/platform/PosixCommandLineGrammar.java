@@ -1597,15 +1597,15 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             return new Word(text.toString(), dynamic);
         }
 
-        private boolean consumeRedirectionTarget(int depth) {
+        private boolean missingRedirectionTarget(int depth) {
             if (at(index) == '(' || at(index) == '&') {
                 markIncomplete();
-                return false;
+                return true;
             }
             while (index < source.length() && (source.charAt(index) == ' ' || source.charAt(index) == '\t')) {
                 index++;
             }
-            return word(depth) != null;
+            return word(depth) == null;
         }
 
         /** Reads a list of commands to the end of the line, or (nested) to the closing parenthesis of a {@code $(...)}. */
@@ -1660,7 +1660,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     if (at(index) == '>') {
                         index++;
                     }
-                    if (!consumeRedirectionTarget(depth)) {
+                    if (missingRedirectionTarget(depth)) {
                         return false;
                     }
                     unsafeEffect = true;
@@ -1703,7 +1703,7 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                             writesFile = true;
                         }
                     }
-                    if (!consumeRedirectionTarget(depth)) {
+                    if (missingRedirectionTarget(depth)) {
                         return false;
                     }
                     if (writesFile) {

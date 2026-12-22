@@ -44,6 +44,14 @@ REVOKE ALL ON SCHEMA portal_meta FROM PUBLIC;
 GRANT USAGE, CREATE ON SCHEMA portal_meta TO opermand_inspect;
 EOSQL
 
+# Append-only tables (audit_record, operation_execution_timeline, device_token,
+# device_token_revocation, operation_event) are created later by schema migrations,
+# so per-table REVOKE UPDATE, DELETE cannot run at empty-DB init.
+# Test setups and deployments must run after migrations:
+#   REVOKE UPDATE, DELETE ON TABLE opermand.audit_record, opermand.operation_execution_timeline, opermand.device_token, opermand.device_token_revocation, opermand.operation_event FROM opermand_inspect_app;
+
+# Replace initdb's default local/loopback trust rules with scram-sha-256 before the
+# real server starts (the temporary init server shuts down via signal without psql auth).
 HBA_FILE="$(psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname postgres -Atc 'SHOW hba_file')"
 test -n "$HBA_FILE"
 cat > "$HBA_FILE" <<'EOF'

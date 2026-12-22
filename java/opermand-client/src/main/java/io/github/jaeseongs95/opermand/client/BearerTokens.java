@@ -176,17 +176,24 @@ public record BearerTokens(String value) {
 
     private static String stripControlChars(String text) {
         StringBuilder cleaned = null;
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c < 0x20 || c == 0x7F) {
+        int i = 0;
+        while (i < text.length()) {
+            int cp = text.codePointAt(i);
+            int charCount = Character.charCount(cp);
+            int type = Character.getType(cp);
+            if (Character.isISOControl(cp)
+                || type == Character.FORMAT
+                || type == Character.LINE_SEPARATOR
+                || type == Character.PARAGRAPH_SEPARATOR) {
                 if (cleaned == null) {
                     cleaned = new StringBuilder(text.length());
                     cleaned.append(text, 0, i);
                 }
                 cleaned.append(' ');
             } else if (cleaned != null) {
-                cleaned.append(c);
+                cleaned.appendCodePoint(cp);
             }
+            i += charCount;
         }
         return cleaned == null ? text : cleaned.toString();
     }

@@ -100,8 +100,9 @@ public final class ClientEnvPolicy {
     );
 
     /**
-     * Exact canonical bearer token environment variable names permitted across {@code tokenEnv}
-     * and {@code preserveEnvKeys}.
+     * Exact closed allowlist of bearer token environment variable names permitted across {@code tokenEnv}
+     * and {@code preserveEnvKeys}. Arbitrary wildcard namespaces and segment denylists are intentionally
+     * forbidden so unknown, compound, plural, or privileged keys always fail closed.
      */
     private static final Set<String> ALLOWED_EXACT_TOKEN_ENV_KEYS = Set.of(
         "OPERMAND_TOKEN",
@@ -109,42 +110,27 @@ public final class ClientEnvPolicy {
         "OPERMAND_DEVICE_TOKEN",
         "BRIDGE_DEVICE_TOKEN",
         "OPERMAND_ROUTE_TOKEN",
-        "BRIDGE_ROUTE_TOKEN"
-    );
-
-    /**
-     * Narrow dedicated route/device token environment variable namespaces permitted under
-     * {@code OPERMAND_} or {@code BRIDGE_} only (rejecting arbitrary third-party {@code *_AUTH_TOKEN},
-     * {@code *_ROUTE_TOKEN}, {@code *_DEVICE_TOKEN}, and generic {@code OPERMAND_*_TOKEN} names).
-     */
-    private static final List<Pattern> ALLOWED_SCOPED_TOKEN_ENV_PATTERNS = List.of(
-        Pattern.compile("^(?:OPERMAND|BRIDGE)_[A-Z0-9_]+_(?:DEVICE|ROUTE)_TOKEN$"),
-        Pattern.compile("^(?:OPERMAND|BRIDGE)_ROUTE_[A-Z0-9_]+_TOKEN$")
-    );
-
-    /**
-     * Segment-level defense-in-depth denylist rejecting privileged, internal, credential, database,
-     * cloud, runtime-injection, and proxy words inside scoped {@code OPERMAND_}/{@code BRIDGE_}
-     * route or device token names.
-     */
-    private static final Set<String> FORBIDDEN_TOKEN_SEGMENTS = Set.of(
-        "ADMIN", "OPERATOR", "VIEWER", "OWNER", "SUPERUSER", "SUDO", "SERVICE", "AGENT",
-        "DEPLOY", "TUNNEL", "SERVER", "DAEMON", "EXEC", "BYPASS", "CONTROL", "RELAY",
-        "HOST", "AUTHZ", "IDENTITY", "BILLING", "TENANT", "WORKSPACE", "ORG",
-        "MCP", "CSRF", "OAUTH", "OIDC", "UI", "VAULT",
-        "SECRET", "SIGNING", "TLS", "SSL", "WAKE", "CONFIG", "DATA", "BACKUP", "MASTER",
-        "DB", "DATABASE", "JDBC", "MYSQL", "POSTGRES", "PG", "REDIS", "MONGO", "MONGODB",
-        "KEYSTORE", "PRIVATE", "COOKIE", "JWT", "API", "CLIENT", "SESSION", "ROOT",
-        "INTERNAL", "SYSTEM", "ACCESS", "BEARER", "REFRESH", "PASSWORD", "PASS", "PASSWD",
-        "KEY", "CREDENTIAL", "CREDENTIALS", "ORIGIN", "PROXY", "HTTP", "HTTPS", "FTP",
-        "SOCKS", "SSH", "GIT", "LD", "DYLD", "GLIBC", "MALLOC", "PYTHON", "PERL", "RUBY",
-        "NODE", "JAVA", "JDK", "JVM", "DOTNET", "GRADLE", "MAVEN", "CARGO", "RUSTC",
-        "PROMPT", "SHELL", "BASH", "ZSH", "KSH", "PS", "POWERSHELL", "COMSPEC", "PATHEXT",
-        "CLOUDFLARE", "CF", "AWS", "AZURE", "GCP", "GOOGLE", "GCLOUD", "GITHUB", "GH",
-        "GITLAB", "GL", "BITBUCKET", "OPENAI", "ANTHROPIC", "GEMINI", "CLAUDE", "CODEX",
-        "ANTIGRAVITY", "CURSOR", "NPM", "PYPI", "DOCKER", "K8S", "KUBERNETES", "KUBE",
-        "TERRAFORM", "TF", "CONSUL", "NOMAD", "STRIPE", "SLACK", "DISCORD", "TELEGRAM",
-        "SENTRY", "DATADOG"
+        "BRIDGE_ROUTE_TOKEN",
+        "OPERMAND_PROD_DEVICE_TOKEN",
+        "OPERMAND_STAGING_DEVICE_TOKEN",
+        "OPERMAND_TEST_DEVICE_TOKEN",
+        "OPERMAND_DEV_DEVICE_TOKEN",
+        "OPERMAND_LOCAL_DEVICE_TOKEN",
+        "OPERMAND_PROD_ROUTE_TOKEN",
+        "OPERMAND_STAGING_ROUTE_TOKEN",
+        "OPERMAND_TEST_ROUTE_TOKEN",
+        "OPERMAND_DEV_ROUTE_TOKEN",
+        "OPERMAND_LOCAL_ROUTE_TOKEN",
+        "BRIDGE_PROD_DEVICE_TOKEN",
+        "BRIDGE_STAGING_DEVICE_TOKEN",
+        "BRIDGE_TEST_DEVICE_TOKEN",
+        "BRIDGE_DEV_DEVICE_TOKEN",
+        "BRIDGE_LOCAL_DEVICE_TOKEN",
+        "BRIDGE_PROD_ROUTE_TOKEN",
+        "BRIDGE_STAGING_ROUTE_TOKEN",
+        "BRIDGE_TEST_ROUTE_TOKEN",
+        "BRIDGE_DEV_ROUTE_TOKEN",
+        "BRIDGE_LOCAL_ROUTE_TOKEN"
     );
 
     /**
@@ -500,7 +486,10 @@ public final class ClientEnvPolicy {
         return DEFAULT;
     }
 
-    /** Returns {@code true} when {@code name} is a valid uppercase ASCII environment variable name without padding or control characters. */
+    /**
+     * Returns {@code true} when {@code name} is a valid strict uppercase ASCII environment variable name
+     * without padding, lowercase letters, or control characters (used for CLI and route configuration checks).
+     */
     public boolean isSafeEnvName(String name) {
         if (name == null || hasControlOrNonAsciiOrWhitespace(name)) {
             return false;
@@ -510,8 +499,10 @@ public final class ClientEnvPolicy {
 
     /**
      * Returns {@code true} when {@code key} is null/empty, contains whitespace/non-ASCII/control characters,
-     * matches an explicitly forbidden variable, or falls outside the strict allowlist of base OS/runtime keys,
-     * explicitly permitted non-token daemon config keys, and validated route token env names.
+     * matches an explicitly forbidden variable, or falls outside the closed allowlist of base OS/runtime keys,
+     * explicitly permitted non-token daemon config keys, and exact allowed token env names.
+     * Matching is case-insensitive ({@link Locale#ROOT} uppercase) to remain OS-neutral with case-insensitive
+     * OS environment maps (such as Windows {@code Path}).
      */
     public boolean isForbiddenPreservedEnvKey(String key) {
         String upper = normalizeExactEnvKeyUpper(key);
@@ -525,8 +516,10 @@ public final class ClientEnvPolicy {
     }
 
     /**
-     * Returns {@code true} when {@code key} matches the strict allowlist of safe bearer token
-     * environment variable names permitted for {@code --token-env} or route {@code tokenEnv}.
+     * Returns {@code true} when {@code key} is a strict uppercase ASCII name present in the closed
+     * allowlist of bearer token environment variables permitted for {@code --token-env} or route {@code tokenEnv}.
+     * Lowercase or whitespace-padded names are rejected; use {@link #scrubEnvironment(Map, Set)} for
+     * case-insensitive OS environment map filtering.
      */
     public boolean isAllowedTokenEnvKey(String key) {
         if (!isSafeEnvName(key)) {
@@ -536,7 +529,8 @@ public final class ClientEnvPolicy {
     }
 
     /**
-     * Returns {@code true} when {@code key} must be rejected as a bearer token environment variable.
+     * Returns {@code true} when {@code key} must be rejected as a bearer token environment variable
+     * (including lowercase, padded, unknown, or privileged names).
      */
     public boolean isForbiddenTokenEnvKey(String key) {
         return !isAllowedTokenEnvKey(key);
@@ -544,7 +538,9 @@ public final class ClientEnvPolicy {
 
     /**
      * Removes all environment variables outside the base OS/runtime allowlist unless explicitly
-     * requested in {@code preserveEnvKeys} and permitted by the strict allowlist. Keys containing
+     * requested in {@code preserveEnvKeys} and permitted by the closed allowlist. Keys are matched
+     * case-insensitively ({@link Locale#ROOT} uppercase) to stay OS-neutral with case-insensitive OS
+     * environments (e.g. {@code Path} or {@code opermand_device_token} on Windows). Keys containing
      * control characters, non-ASCII characters, or leading/trailing whitespace padding are always removed.
      */
     public void scrubEnvironment(Map<String, String> env, Set<String> preserveEnvKeys) {
@@ -621,26 +617,7 @@ public final class ClientEnvPolicy {
             || isExplicitlyForbiddenEnvKey(upperKey)) {
             return false;
         }
-        if (ALLOWED_EXACT_TOKEN_ENV_KEYS.contains(upperKey)) {
-            return true;
-        }
-        boolean matchesScopedNamespace = false;
-        for (Pattern pattern : ALLOWED_SCOPED_TOKEN_ENV_PATTERNS) {
-            if (pattern.matcher(upperKey).matches()) {
-                matchesScopedNamespace = true;
-                break;
-            }
-        }
-        if (!matchesScopedNamespace) {
-            return false;
-        }
-        String[] segments = upperKey.split("_", -1);
-        for (String segment : segments) {
-            if (segment.isEmpty() || FORBIDDEN_TOKEN_SEGMENTS.contains(segment)) {
-                return false;
-            }
-        }
-        return true;
+        return ALLOWED_EXACT_TOKEN_ENV_KEYS.contains(upperKey);
     }
 
     private boolean isExplicitlyForbiddenEnvKey(String upperKey) {

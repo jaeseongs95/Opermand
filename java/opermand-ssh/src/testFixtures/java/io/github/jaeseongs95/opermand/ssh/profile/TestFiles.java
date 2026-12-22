@@ -2,7 +2,10 @@ package io.github.jaeseongs95.opermand.ssh.profile;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.FileStore;
@@ -31,9 +34,9 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 import org.jspecify.annotations.NonNull;
@@ -97,6 +100,7 @@ public final class TestFiles {
 
     private static final Pattern SID_PATTERN = Pattern.compile("S-1-[0-9]+(-[0-9]+)+");
     private static final long SID_TIMEOUT_SECONDS = 5L;
+    private static final int MAX_HELPER_OUTPUT_BYTES = 64 * 1024;
     private static final Map<String, String> SID_ACCOUNT_CACHE = new ConcurrentHashMap<>();
 
     /** The creator with both rules, in the order of the product. */
@@ -128,52 +132,53 @@ public final class TestFiles {
 
     private static String translateWellKnownSid(String sid) {
         try {
-            String powershell = resolveWindowsSystemExecutable("powershell.exe", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-            Process process = new ProcessBuilder(powershell, "-NoProfile", "-NonInteractive", "-Command",
-                "[Console]::OutputEncoding=[Text.Encoding]::UTF8; (New-Object System.Security.Principal.SecurityIdentifier('" + sid
-                    + "')).Translate([System.Security.Principal.NTAccount]).Value")
-                .redirectErrorStream(false)
-                .start();
-            CompletableFuture<String> stdoutFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(process.getInputStream()));
-            CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(process.getErrorStream()));
-            try {
-                if (!process.waitFor(SID_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                    process.destroyForcibly();
-                    process.waitFor(2, TimeUnit.SECONDS);
-                    stdoutFuture.cancel(true);
-                    stderrFuture.cancel(true);
-                    throw new IllegalStateException("Timed out translating Windows SID " + sid + " after " + SID_TIMEOUT_SECONDS + "s");
-                }
-                String stdout = stdoutFuture.join().trim();
-                String stderr = stderrFuture.join().trim();
-                int exit = process.exitValue();
-                if (exit != 0 || stdout.isEmpty() || stdout.contains("\n") || stdout.contains("\r")) {
-                    throw new IllegalStateException("Failed to translate Windows SID " + sid + " (exit=" + exit + ", stderr=" + stderr + ")");
-                }
-                return stdout;
-            } catch (InterruptedException e) {
-                process.destroyForcibly();
-                try {
-                    process.waitFor(2, TimeUnit.SECONDS);
-                } catch (InterruptedException ignored) {
-                    Thread.currentThread().interrupt();
-                }
-                stdoutFuture.cancel(true);
-                stderrFuture.cancel(true);
-                Thread.currentThread().interrupt();
-                throw new IllegalStateException("Interrupted while translating Windows SID " + sid, e);
+            String powershell = resolveWindowsSystemExecutable("System32", "WindowsPowerShell", "v1.0", "powershell.exe");
+            HelperProcessStreams result = runHelperProcessSeparateStreams(
+                new ProcessBuilder(powershell, "-NoProfile", "-NonInteractive", "-Command",
+                    "[Console]::OutputEncoding=[Text.Encoding]::UTF8; (New-Object System.Security.Principal.SecurityIdentifier('" + sid
+                        + "')).Translate([System.Security.Principal.NTAccount]).Value"),
+                new byte[0],
+                SID_TIMEOUT_SECONDS
+            );
+            if (!result.finished()) {
+                throw new IllegalStateException("Timed out translating Windows SID " + sid + " after " + SID_TIMEOUT_SECONDS + "s");
             }
+            String stdout = result.stdout().trim();
+            String stderr = result.stderr().trim();
+            if (result.exitCode() != 0 || stdout.isEmpty() || stdout.contains("\n") || stdout.contains("\r")) {
+                throw new IllegalStateException("Failed to translate Windows SID " + sid + " (exit=" + result.exitCode() + ", stderr=" + stderr + ")");
+            }
+            return stdout;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("Interrupted while translating Windows SID " + sid, e);
         } catch (IOException e) {
             throw new IllegalStateException("Failed to invoke Windows SID translation for " + sid, e);
         }
     }
 
-    private static String readStreamUtf8(java.io.InputStream in) {
-        try (in) {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
-        } catch (IOException e) {
-            throw new java.io.UncheckedIOException("Failed to read helper process stream", e);
+    private static String readStreamBoundedUtf8(InputStream in) throws IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        byte[] chunk = new byte[4096];
+        boolean truncated = false;
+        int read;
+        while ((read = in.read(chunk)) >= 0) {
+            if (read == 0) {
+                continue;
+            }
+            int remaining = MAX_HELPER_OUTPUT_BYTES - buffer.size();
+            if (remaining > 0) {
+                int toCopy = Math.min(remaining, read);
+                buffer.write(chunk, 0, toCopy);
+                if (toCopy < read) {
+                    truncated = true;
+                }
+            } else {
+                truncated = true;
+            }
         }
+        String text = buffer.toString(StandardCharsets.UTF_8);
+        return truncated ? text + "\n<truncated>" : text;
     }
 
     private static UserPrincipal ownerRights(Path anyPath) throws IOException {
@@ -457,10 +462,13 @@ public final class TestFiles {
     /**
      * Creates an NTFS directory junction without administrator privileges on Windows-only tests.
      */
-    public static Path createNtfsJunction(Path junction, Path target) throws IOException, InterruptedException {
+    public static void createNtfsJunction(Path junction, Path target) throws IOException, InterruptedException {
         String safeJunction = requireSafeCmdPath(junction, "junction");
         String safeTarget = requireSafeCmdPath(target, "target");
-        String cmdExe = resolveWindowsSystemExecutable("cmd.exe", "System32", "cmd.exe");
+        // Resolve FileStore through the nearest existing ancestor so dangling targets do not fail with NoSuchFileException.
+        assertThat(nearestExistingAncestorStore(junction)).as("file store for junction %s", junction).isNotNull();
+        assertThat(nearestExistingAncestorStore(target)).as("file store for target %s", target).isNotNull();
+        String cmdExe = resolveWindowsSystemExecutable("System32", "cmd.exe");
         HelperProcessResult result = runHelperProcess(
             new ProcessBuilder(cmdExe, "/d", "/c", "mklink", "/J", safeJunction, safeTarget),
             new byte[0],
@@ -468,14 +476,24 @@ public final class TestFiles {
         );
         assertThat(result.finished()).as("mklink /J completed within timeout: %s", result.output()).isTrue();
         assertThat(result.exitCode()).as("mklink /J succeeded: %s", result.output()).isZero();
-        return junction;
     }
 
-    private static String requireSafeCmdPath(Path path, String role) {
+    private static FileStore nearestExistingAncestorStore(Path path) throws IOException {
+        Path current = path.toAbsolutePath().normalize();
+        while (current != null) {
+            if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
+                return Files.getFileStore(current);
+            }
+            current = current.getParent();
+        }
+        throw new IOException("No existing ancestor directory found for path: " + path);
+    }
+
+    public static String requireSafeCmdPath(Path path, String role) {
         String text = path.toAbsolutePath().normalize().toString();
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
-            if (c < 0x20 || c == 0x7F || "&|^%!;,=<>\"\r\n".indexOf(c) >= 0) {
+            if (c <= 0x1F || c == 0x7F || "&|^<>%!\"();,=".indexOf(c) >= 0) {
                 throw new IllegalArgumentException(
                     "Refusing unsafe cmd.exe character in " + role + " path at index " + i);
             }
@@ -483,69 +501,139 @@ public final class TestFiles {
         return text;
     }
 
-    private static String resolveWindowsSystemExecutable(String fallbackName, String... relativeSegments) {
+    public static String resolveWindowsSystemExecutable(String... relativeSegments) {
         String systemRoot = System.getenv("SystemRoot");
         if (systemRoot == null || systemRoot.isBlank()) {
-            systemRoot = System.getenv("WINDIR");
+            throw new IllegalStateException("Windows SystemRoot environment variable is missing or blank");
         }
-        if (systemRoot != null && !systemRoot.isBlank()) {
-            Path candidate = Path.of(systemRoot, relativeSegments);
-            if (Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
-                return candidate.toAbsolutePath().normalize().toString();
-            }
+        Path root = Path.of(systemRoot);
+        if (!root.isAbsolute()) {
+            throw new IllegalStateException("Windows SystemRoot must be an absolute path: " + systemRoot);
         }
-        return fallbackName;
+        Path candidate = root;
+        for (String segment : relativeSegments) {
+            candidate = candidate.resolve(segment);
+        }
+        candidate = candidate.normalize();
+        if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IllegalStateException("Windows system executable unavailable: " + candidate);
+        }
+        return candidate.toAbsolutePath().toString();
     }
 
     /** Outcome of a bounded local test helper process whose combined stdout/stderr was drained asynchronously. */
     public record HelperProcessResult(boolean finished, int exitCode, String output) {
     }
 
+    /** Outcome of a bounded local test helper process with separated stdout and stderr streams. */
+    public record HelperProcessStreams(boolean finished, int exitCode, String stdout, String stderr) {
+    }
+
     /**
-     * Runs a local test helper process with asynchronous combined stdout/stderr draining, bounded {@code waitFor},
-     * and guaranteed {@code destroyForcibly()} plus interrupt-flag restoration on timeout or interruption.
+     * Runs a local test helper process with separate bounded (64 KiB) stdout/stderr reader threads, bounded {@code waitFor},
+     * and guaranteed {@code destroyForcibly()}, stream close, thread interrupt/join, and interrupt-flag restoration.
      */
     public static HelperProcessResult runHelperProcess(ProcessBuilder builder, byte[] stdinBytes, long timeoutSeconds)
         throws IOException, InterruptedException {
-        Process process = builder.redirectErrorStream(true).start();
-        CompletableFuture<String> outputFuture = CompletableFuture.supplyAsync(() -> readStreamUtf8(process.getInputStream()));
-        try (java.io.InputStream err = process.getErrorStream()) {
-            java.util.Objects.requireNonNull(err, "process error stream");
-            try (var stdin = process.getOutputStream()) {
+        HelperProcessStreams streams = runHelperProcessSeparateStreams(builder, stdinBytes, timeoutSeconds);
+        String combined = streams.stderr().isEmpty()
+            ? streams.stdout()
+            : (streams.stdout().isEmpty() ? streams.stderr() : streams.stdout() + "\n" + streams.stderr());
+        return new HelperProcessResult(streams.finished(), streams.exitCode(), combined);
+    }
+
+    /**
+     * Runs a local test helper process with separate bounded (64 KiB) stdout and stderr reader threads.
+     */
+    public static HelperProcessStreams runHelperProcessSeparateStreams(ProcessBuilder builder, byte[] stdinBytes, long timeoutSeconds)
+        throws IOException, InterruptedException {
+        Process process = builder.redirectErrorStream(false).start();
+        AtomicReference<String> stdoutRef = new AtomicReference<>("");
+        AtomicReference<String> stderrRef = new AtomicReference<>("");
+        AtomicReference<String> stdoutErr = new AtomicReference<>();
+        AtomicReference<String> stderrErr = new AtomicReference<>();
+        Thread stdoutThread = startBoundedReader("helper-stdout", process.getInputStream(), stdoutRef, stdoutErr);
+        Thread stderrThread = startBoundedReader("helper-stderr", process.getErrorStream(), stderrRef, stderrErr);
+        boolean interrupted = false;
+        try {
+            try (OutputStream stdin = process.getOutputStream()) {
                 if (stdinBytes.length > 0) {
                     stdin.write(stdinBytes);
                     stdin.flush();
                 }
+            } catch (IOException ignoredWhenChildClosedEarly) {
+                // Child may exit before consuming stdin; exit code and stderr carry the outcome.
             }
             boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
             if (!finished) {
                 process.destroyForcibly();
                 process.waitFor(2, TimeUnit.SECONDS);
             }
-            String output = collectHelperOutput(outputFuture, finished ? 5 : 2);
-            return new HelperProcessResult(finished, finished ? process.exitValue() : -1, output);
+            return new HelperProcessStreams(finished, finished ? process.exitValue() : -1,
+                joinReader(stdoutThread, stdoutRef, stdoutErr),
+                joinReader(stderrThread, stderrRef, stderrErr));
         } catch (InterruptedException e) {
+            interrupted = true;
             process.destroyForcibly();
-            outputFuture.cancel(true);
-            Thread.currentThread().interrupt();
             throw e;
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();
+                try {
+                    process.waitFor(2, TimeUnit.SECONDS);
+                } catch (InterruptedException _) {
+                    interrupted = true;
+                }
+            }
+            closeQuietly(process.getInputStream());
+            closeQuietly(process.getErrorStream());
+            stdoutThread.interrupt();
+            stderrThread.interrupt();
+            try {
+                stdoutThread.join(2000);
+            } catch (InterruptedException _) {
+                interrupted = true;
+            }
+            try {
+                stderrThread.join(2000);
+            } catch (InterruptedException _) {
+                interrupted = true;
+            }
+            if (interrupted) {
+                Thread.currentThread().interrupt();
             }
         }
     }
 
-    private static String collectHelperOutput(CompletableFuture<String> outputFuture, long waitSeconds) {
+    private static Thread startBoundedReader(String name, InputStream stream, AtomicReference<String> out, AtomicReference<String> err) {
+        Thread thread = new Thread(() -> {
+            try (InputStream in = stream) {
+                out.set(readStreamBoundedUtf8(in));
+            } catch (IOException e) {
+                err.set("<stream read error: " + e.getMessage() + ">");
+            }
+        }, name);
+        thread.setDaemon(true);
+        thread.start();
+        return thread;
+    }
+
+    private static String joinReader(Thread thread, AtomicReference<String> out, AtomicReference<String> err) {
         try {
-            return outputFuture.get(waitSeconds, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            outputFuture.cancel(true);
+            thread.join(2000);
+        } catch (InterruptedException _) {
+            thread.interrupt();
             Thread.currentThread().interrupt();
-            return "";
-        } catch (java.util.concurrent.TimeoutException | java.util.concurrent.ExecutionException e) {
-            outputFuture.cancel(true);
-            return "<stream read error: " + e.getMessage() + ">";
+        }
+        String failure = err.get();
+        return failure != null ? failure : out.get();
+    }
+
+    private static void closeQuietly(InputStream stream) {
+        try {
+            stream.close();
+        } catch (IOException _) {
+            // Best-effort unblock of bounded reader thread during teardown.
         }
     }
 }

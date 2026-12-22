@@ -151,7 +151,7 @@ class MigrateConflictTest {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1)));
         try (java.sql.Connection connection = java.sql.DriverManager.getConnection("jdbc:sqlite:" + legacy.folder().resolve("operations.sqlite").toString().replace('\\', '/'));
              java.sql.Statement statement = connection.createStatement()) {
-            statement.execute("UPDATE operation_schema SET version = 2");
+            statement.execute("UPDATE operation_schema SET version = 2 WHERE version = 1");
         }
         Path target = root.resolve("v3");
 

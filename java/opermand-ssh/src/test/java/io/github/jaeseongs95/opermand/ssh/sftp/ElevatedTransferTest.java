@@ -388,8 +388,8 @@ class ElevatedTransferTest {
     @DisplayName("a transfer thread that is interrupted while the version answer is awaited gets CHANNEL_OPEN_FAILED, not PERMISSION_DENIED; its interrupt status is kept")
     void interruptDuringTheInitializationIsNotARefusal() throws Exception {
         AtomicReference<Thread> worker = new AtomicReference<>();
-        ExecutorService executor = Executors.newSingleThreadExecutor();
-        try (TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds())) {
+        try (ExecutorService executor = Executors.newSingleThreadExecutor();
+             TransferBed testBed = start(TransferBed.Sudo.HANGS, ScriptedExecutor.everythingSucceeds())) {
             testBed.sessions().sftpInitializationWait(LONG_WAIT);
             testBed.server().startedCommands().whenAtLeast(1).thenRun(() -> worker.get().interrupt());
             Interrupted outcome = executor.submit(() -> {
@@ -401,8 +401,6 @@ class ElevatedTransferTest {
             assertThat(outcome.result()).isEqualTo(new DownloadResult.Failed(TransferFailureCause.CHANNEL_OPEN_FAILED));
             assertThat(outcome.interruptedAfterwards()).as("the thread was interrupted: that stays known to its owner").isTrue();
             assertThat(testBed.sessions().discards()).isZero();
-        } finally {
-            executor.shutdownNow();
         }
     }
 
