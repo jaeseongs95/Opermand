@@ -165,6 +165,11 @@ subprojects {
         }
     }
 
+    configurations.configureEach {
+        // Unmaintained 2013 repackage with uncontrolled-recursion DoS (unused by repository tests; excluded across all configurations).
+        exclude(group = "com.vaadin.external.google", module = "android-json")
+    }
+
     dependencies {
         "implementation"(platform("org.springframework.boot:spring-boot-dependencies:$springBootVersion"))
         "testImplementation"(platform("org.springframework.boot:spring-boot-dependencies:$springBootVersion"))
@@ -177,6 +182,15 @@ subprojects {
             "implementation"("net.minidev:json-smart:2.6.1")
             "implementation"("org.apache.commons:commons-lang3:3.20.0")
             "implementation"("org.bouncycastle:bcprov-jdk18on:1.87")
+            "implementation"("com.h2database:h2:2.6.260")
+            "implementation"("com.fasterxml.jackson.core:jackson-annotations:2.23")
+            "implementation"("com.fasterxml.jackson.core:jackson-core:2.23.1")
+            "implementation"("com.fasterxml.jackson.core:jackson-databind:2.23.1")
+            "implementation"("tools.jackson.core:jackson-core:3.3.1")
+            "implementation"("tools.jackson.core:jackson-databind:3.3.1")
+            "implementation"("tools.jackson.dataformat:jackson-dataformat-yaml:3.3.1")
+            "implementation"("tools.jackson.dataformat:jackson-dataformat-toml:3.3.1")
+            "testImplementation"("org.objenesis:objenesis:3.6")
         }
         "testImplementation"("org.junit.jupiter:junit-jupiter")
         "testImplementation"("org.assertj:assertj-core")
