@@ -147,14 +147,14 @@ class UtcJdbcConversionsTest {
             assertThat(conn.createStatement()).isNotNull();
 
             ResultSet rs = call.executeQuery();
-            assertThat(conn).isEqualTo(conn);
-            assertThat(conn.equals(delegateConn)).isFalse();
+            assertThat(invokesEquals(conn, conn)).isTrue();
+            assertThat(invokesEquals(conn, delegateConn)).isFalse();
             assertThat(conn.hashCode()).isEqualTo(System.identityHashCode(conn));
             assertThat(conn.toString()).isEqualTo(delegateConn.toString());
-            assertThat(call).isEqualTo(call);
+            assertThat(invokesEquals(call, call)).isTrue();
             assertThat(call.hashCode()).isEqualTo(System.identityHashCode(call));
             assertThat(call.getConnection()).isSameAs(conn);
-            assertThat(rs).isEqualTo(rs);
+            assertThat(invokesEquals(rs, rs)).isTrue();
             assertThat(rs.hashCode()).isEqualTo(System.identityHashCode(rs));
             assertThat(rs.getStatement()).isSameAs(call);
             assertThat(rs.getObject(1)).isEqualTo(createdAt);
@@ -223,5 +223,9 @@ class UtcJdbcConversionsTest {
             assertThatThrownBy(() -> rsHandler.invoke(rs, getStmtMethod, new Object[] {"unexpected"}))
                 .isInstanceOf(IllegalArgumentException.class);
         }
+    }
+
+    private static boolean invokesEquals(Object receiver, Object other) {
+        return receiver.equals(other);
     }
 }
