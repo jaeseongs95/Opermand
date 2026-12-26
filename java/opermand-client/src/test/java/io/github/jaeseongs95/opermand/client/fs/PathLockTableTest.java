@@ -20,9 +20,13 @@ import java.util.concurrent.locks.ReentrantLock;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class PathLockTableTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3914")
     @Test
     @DisplayName("get rejects null keys and deduplicates identical canonical locks across concurrent threads")
     void concurrentGetDeduplicatesIdenticalLockInstance(@TempDir Path tempDir) throws Exception {
@@ -64,6 +68,7 @@ class PathLockTableTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3915")
     @Test
     @DisplayName("expunges collected weak lock entries and allocates a fresh usable lock on subsequent get")
     void expungesCollectedLocksAndReplacesStaleEntry(@TempDir Path tempDir) {

@@ -69,7 +69,7 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
     }
 
     /**
-     * The same judgement for text that is not a command line but is run with one, such as the source and the arguments of a submitted program
+     * The same judgment for text that is not a command line but is run with one, such as the source and the arguments of a submitted program
      * (command-automation.mjs:25 {@code sourceDenied}).
      */
     public boolean deniesWords(CommandLineAnalysis analysis, String text) {
@@ -185,7 +185,7 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
     }
 
     /**
-     * True when every name of the command is one the owner approved: the grammar is sure of all names, and each is listed (for {@code sudo}: the
+     * True when every name of the command is approved by the owner: the grammar is certain of all names, and each is listed (for {@code sudo}: the
      * {@code automaticSudo} switch is on). The command line may still need the full evaluation; this only answers the name match (command-automation.mjs:141).
      */
     public boolean approves(CommandLineAnalysis analysis) {

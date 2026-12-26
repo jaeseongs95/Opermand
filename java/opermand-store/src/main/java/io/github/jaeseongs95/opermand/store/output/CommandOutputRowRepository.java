@@ -16,7 +16,7 @@ import io.github.jaeseongs95.opermand.app.output.OutputState;
  * Spring Data JDBC repository of the output manifests. The statements are ANSI SQL. Rows are inserted and updated with {@code JdbcAggregateOperations}, not saved
  * (the id is made by the application); the version is raised first by {@link #bumpVersion}, a compare-and-set that tells two racing writers apart.
  */
-interface CommandOutputRowRepository extends CrudRepository<CommandOutputRow, String> {
+public interface CommandOutputRowRepository extends CrudRepository<CommandOutputRow, String> {
 
     /** Moves the version from {@code expected} to {@code next}; returns the number of rows changed (1, or 0 when another writer was first). */
     @Modifying

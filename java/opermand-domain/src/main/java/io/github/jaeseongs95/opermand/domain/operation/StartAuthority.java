@@ -11,7 +11,7 @@ public sealed interface StartAuthority permits StartAuthority.Owner, StartAuthor
     /** The mode the operation gets when it is started with this authority. */
     ApprovalMode mode();
 
-    /** True when this authority may start an operation of the kind. Whether a read authority is used for a read-only command is the use case's judgement. */
+    /** True when this authority may start an operation of the kind. Whether a read authority is used for a read-only command is the use case's judgment. */
     boolean covers(OperationKind kind);
 
     /** The owner approved the operation. */

@@ -49,11 +49,14 @@ import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
 import io.github.jaeseongs95.opermand.web.admin.EnvironmentEditorPort;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Tests {@link EnvironmentFileEditor}
  * and {@link EnvironmentEditorConfiguration}.
  */
+@VeridgerKind("UNIT")
 class EnvironmentFileEditorTest {
 
     private static final PrivateStorages PRIVATE_STORAGES =
@@ -61,9 +64,10 @@ class EnvironmentFileEditorTest {
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-30T10:00:00Z"), ZoneOffset.UTC);
     private static final PortalMessages MESSAGES = new PortalMessages(PortalMessages.defaultMessageSource());
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4334")
     @Test
     @DisplayName("reads env without secrets, saves editable keys with owner-only backup and pending marker, and triggers restart")
-    void readsSavesWithBackupAndRestarts(@TempDir Path root) throws Exception {
+    void readsSavesWithBackupAndRestarts(@TempDir Path root) throws IOException {
         Path envFile = root.resolve("opermand.env");
         Path backupDir = root.resolve("backups");
         Path dataDir = root.resolve("data");
@@ -155,6 +159,7 @@ class EnvironmentFileEditorTest {
         assertThat(exitStatus.get()).isEqualTo(ExitCodeRestartRequester.RESTART_EXIT_STATUS);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4335")
     @Test
     @DisplayName("rejects disallowed, removed, terminal-only, invalid inputs, conflicts, and preserves original file on atomic move failure")
     void rejectsDisallowedKeysAndPreservesOriginalOnAtomicWriteFailure(@TempDir Path root) throws Exception {
@@ -262,6 +267,7 @@ class EnvironmentFileEditorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4336")
     @Test
     @DisplayName("EnvironmentEditorConfiguration wires /api/environment when opermand.env.file is configured")
     void wiresEnvironmentAdminControllerWhenConfigured(@TempDir Path root) throws Exception {
@@ -310,6 +316,7 @@ class EnvironmentFileEditorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4337")
     @Test
     @DisplayName("uses keyed HMAC revisions, rejects oversized or wide-permission env files")
     void enforcesHmacRevisionSizeCapAndOwnerOnlyPermissions(@TempDir Path root) throws Exception {
@@ -336,6 +343,7 @@ class EnvironmentFileEditorTest {
         assertThatThrownBy(wideEditor::get).isInstanceOf(UncheckedIOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4338")
     @Test
     @Tag("fs-links")
     @DisplayName("rejects symbolic-link env files")
@@ -349,6 +357,7 @@ class EnvironmentFileEditorTest {
         assertThatThrownBy(editor::get).isInstanceOf(UncheckedIOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4339")
     @Test
     @DisplayName("Rejects control characters, max > budget combinations, oversized env files, and handles pre-existing backup collision suffixes")
     void exercisesValidationEdgesBackupCollisionAndOversizedEnv(@TempDir Path root) throws Exception {
@@ -385,6 +394,7 @@ class EnvironmentFileEditorTest {
         assertThatThrownBy(hugeEditor::get).isInstanceOf(UncheckedIOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4340")
     @Test
     @DisplayName("Managed override mode reflects runtime Environment values, masks secrets, and validates against runtime effective combination")
     void managedOverrideModeReflectsRuntimeEnvironmentAndValidatesCrossFields(@TempDir Path root) throws IOException {
@@ -427,6 +437,7 @@ class EnvironmentFileEditorTest {
         assertThat(disk).doesNotContain("BRIDGE_ADMIN_TOKEN");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4341")
     @Test
     @DisplayName("POSIX single-quote escaping roundtrips cleanly across repeated save/load cycles without exponential corruption")
     void singleQuoteValuesRoundtripWithoutCorruption(@TempDir Path root) throws IOException {
@@ -473,6 +484,7 @@ class EnvironmentFileEditorTest {
         assertThat(disk).contains("BRIDGE_DISPLAY_NAME=\"Ops' Portal\"");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4342")
     @Test
     @DisplayName("Managed override mode excludes startup opermandRuntimeOverrides source when a key is deleted so get() and cross-field validation reflect base environment immediately")
     void managedOverrideModeIgnoresStartupOverrideSourceForDeletedKeys(@TempDir Path root) throws IOException {
@@ -611,6 +623,7 @@ class EnvironmentFileEditorTest {
         assertThat(reloaded.get("BRIDGE_DISPLAY_NAME")).isEqualTo("Ops' Portal #1 \"beta\" \\ node");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4343")
     @Test
     @Tag("windows-only")
     @DisplayName("rejects unprivileged Windows NTFS junctions on ancestor directories")
@@ -626,6 +639,7 @@ class EnvironmentFileEditorTest {
         assertThatThrownBy(editor::get).isInstanceOf(UncheckedIOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4344")
     @Test
     @DisplayName("validates positive budget, empty timeout overrides, trailing JSON tokens, pre-existing pending marker preservation, and temp cleanup errors")
     void coversBudgetValidationEmptyTimeoutsTrailingTokensAndPreExistingPendingFailure(@TempDir Path root) throws Exception {
@@ -730,6 +744,7 @@ class EnvironmentFileEditorTest {
         assertThat(Files.readString(guard.markerPath(), StandardCharsets.UTF_8)).isEqualTo(markerBefore);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4345")
     @Test
     @DisplayName("OAuth policy combination validation rejects inconsistent TTLs and empty removeOnEmpty values fall back cleanly")
     void oauthPolicyValidationRejectsInvalidTtlCombinationAndFallsBackOnEmptyRemoveOnEmpty(@TempDir Path root) throws Exception {
@@ -780,6 +795,44 @@ class EnvironmentFileEditorTest {
             "{\"expectedRevision\":\"" + rev3 + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_OAUTH_ACCESS_TOKEN_TTL_SECONDS\":\"14400\"}}",
             "INVALID_OPERATION_INPUT"
         );
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4346")
+    @Test
+    @DisplayName("Submitting empty string for BRIDGE_UI_ENABLED, BRIDGE_HOST_KEY_MODE, or BRIDGE_OAUTH_DCR_ENABLED removes the override cleanly")
+    void emptyStringRevertsBoolAndHostKeyModeToDefault(@TempDir Path root) throws IOException {
+        Path envFile = root.resolve(RuntimeEnvOverrideLoader.OVERRIDE_FILE_NAME);
+        Path backupDir = root.resolve("backups-revert");
+        StartupFailureGuard guard = new StartupFailureGuard(root.resolve("guard-revert"));
+        writePrivateEnvFile(
+            envFile,
+            "BRIDGE_UI_ENABLED=true\nBRIDGE_HOST_KEY_MODE=tofu\nBRIDGE_OAUTH_DCR_ENABLED=true\nBRIDGE_DISPLAY_NAME=KeepMe\n"
+        );
+
+        StandardEnvironment runtimeEnv = new StandardEnvironment();
+        EnvironmentFileEditor editor = newManagedEditor(envFile, backupDir, guard, runtimeEnv);
+        String rev = editor.get().revision();
+
+        EnvironmentEditorPort.EnvironmentMutationView saved = editor.save("""
+            {"expectedRevision":"%s","acknowledged":true,"changes":{"BRIDGE_UI_ENABLED":"","BRIDGE_HOST_KEY_MODE":"","BRIDGE_OAUTH_DCR_ENABLED":""}}
+            """.formatted(rev));
+        assertThat(saved.saved()).isTrue();
+        assertThat(Files.readString(envFile, StandardCharsets.UTF_8))
+            .isEqualTo("BRIDGE_DISPLAY_NAME=KeepMe\n");
+
+        // Invalid non-empty values remain strictly rejected.
+        String nextRev = editor.get().revision();
+        assertRefused(editor, "{\"expectedRevision\":\"" + nextRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_UI_ENABLED\":\"maybe\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + nextRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_HOST_KEY_MODE\":\"broken\"}}", "INVALID_OPERATION_INPUT");
+        assertRefused(editor, "{\"expectedRevision\":\"" + nextRev + "\",\"acknowledged\":true,\"changes\":{\"BRIDGE_OAUTH_DCR_ENABLED\":\"yes\"}}", "INVALID_OPERATION_INPUT");
+
+        // RuntimeEnvOverrideLoader ignores empty scalar keys including BRIDGE_HOST_KEY_MODE=.
+        writePrivateEnvFile(envFile, "BRIDGE_HOST_KEY_MODE=\nBRIDGE_UI_ENABLED=\nBRIDGE_OAUTH_DCR_ENABLED=\n");
+        StandardEnvironment loadedEnv = new StandardEnvironment();
+        new RuntimeEnvOverrideLoader(PRIVATE_STORAGES).loadInto(loadedEnv, envFile);
+        assertThat(loadedEnv.getProperty("BRIDGE_HOST_KEY_MODE")).isNull();
+        assertThat(loadedEnv.getProperty("BRIDGE_UI_ENABLED")).isNull();
+        assertThat(loadedEnv.getProperty("BRIDGE_OAUTH_DCR_ENABLED")).isNull();
     }
 
     private static EnvironmentFileEditor newEditor(Path envFile, Path backupDir, StartupFailureGuard guard) {
@@ -865,6 +918,7 @@ class EnvironmentFileEditorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4347")
     @Test
     @DisplayName("Prunes old env backups to MAX_RETAINED_BACKUPS while preserving active pending rollback backup, and rejects control chars in persistControl")
     void prunesOldEnvBackupsPreservingPendingMarkerAndRejectsControlCharsInPersistControl(@TempDir Path root) throws IOException {
@@ -923,6 +977,7 @@ class EnvironmentFileEditorTest {
             .hasMessageContaining("cannot be stored");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4348")
     @Test
     @DisplayName("Backup pruning ignores non-backup files and directories, parses legacy names, tolerates external or corrupt pending markers, and never fails a committed save")
     void backupPruningHandlesNonMatchingEntriesLegacyNamesCorruptMarkersAndCleanupFailures(@TempDir Path root) throws IOException {
@@ -1004,6 +1059,7 @@ class EnvironmentFileEditorTest {
         assertThat(Files.readString(vanishEnvFile, StandardCharsets.UTF_8)).contains("BRIDGE_DISPLAY_NAME=AfterVanish");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4349")
     @Test
     @DisplayName("Cross-field session timeout validation skips pairing when either session idle or max default is absent or empty")
     void sessionTimeoutCombinationSkipsWhenIdleOrMaxIsAbsentOrEmpty(@TempDir Path root) throws IOException {
@@ -1054,6 +1110,7 @@ class EnvironmentFileEditorTest {
         return copy;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4350")
     @Test
     @DisplayName("Failed saves and partial backup writes leave zero orphaned plaintext secret backups and protect link/junction backup entries")
     void failedSavesPartialBackupWriteAndJunctionDefenses(@TempDir Path root) throws Exception {
@@ -1168,6 +1225,7 @@ class EnvironmentFileEditorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4351")
     @Test
     @DisplayName("rejects malformed UTF-8 bytes fail-closed instead of substituting replacement characters")
     void rejectsMalformedUtf8Bytes(@TempDir Path root) throws Exception {
@@ -1191,6 +1249,7 @@ class EnvironmentFileEditorTest {
             .hasCauseInstanceOf(java.nio.charset.CharacterCodingException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4352")
     @Test
     @DisplayName("rejects serialized environment output exceeding MAX_ENV_FILE_BYTES before writing to disk")
     void rejectsSerializedOutputExceedingMaxBytes(@TempDir Path root) throws Exception {

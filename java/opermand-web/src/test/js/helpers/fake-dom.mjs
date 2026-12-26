@@ -32,9 +32,7 @@ export class FakeElement {
     this.focused = false;
     this.focusCount = 0;
     this.focusCalls = 0;
-    this.blurCalls = 0;
     this.selected = false;
-    this.scrolled = 0;
     /** @type {any[]} */
     this.scrollCalls = [];
     const getClasses = () => String(this.className || '').split(/\s+/).filter(Boolean);
@@ -163,7 +161,7 @@ export class FakeElement {
   }
 
   blur() {
-    this.blurCalls += 1;
+    this.focused = false;
   }
 
   select() {
@@ -171,7 +169,6 @@ export class FakeElement {
   }
 
   scrollIntoView(opts) {
-    this.scrolled += 1;
     this.scrollCalls.push(opts ?? {});
   }
 
@@ -210,16 +207,6 @@ export class FakeElement {
       if (nested) return nested;
     }
     return null;
-  }
-
-  querySelectorAll(selector) {
-    const out = [];
-    for (const child of this.children) {
-      if (!(child instanceof FakeElement)) continue;
-      if (child.matchesSelector(selector)) out.push(child);
-      out.push(...child.querySelectorAll(selector));
-    }
-    return out;
   }
 
   queryAll(pred) {

@@ -16,7 +16,10 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureClassifier;
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureException;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class X11PreflightCheckTest {
 
     private static final int MODE_0555 = 0x16D;
@@ -28,6 +31,7 @@ class X11PreflightCheckTest {
 
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3508")
     @Test
     @DisplayName("detects non-sticky 0755 /tmp and classifies as DESKTOP_XVNC_START_FAILED with actionable message")
     void rejectsNonStickyTmpDirectory(@TempDir Path root) {
@@ -52,6 +56,7 @@ class X11PreflightCheckTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3509")
     @Test
     @DisplayName("rejects world-writable 0777 /tmp without sticky bit")
     void rejectsWorldWritableWithoutStickyBit(@TempDir Path root) {
@@ -70,6 +75,7 @@ class X11PreflightCheckTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3510")
     @Test
     @DisplayName("rejects restrictive /tmp/.X11-unix permissions when /tmp is 1777")
     void rejectsNonStickyOrRestrictiveX11SocketDir(@TempDir Path root) throws IOException {
@@ -91,6 +97,7 @@ class X11PreflightCheckTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3511")
     @Test
     @DisplayName("passes when /tmp and /tmp/.X11-unix have 1777 permissions")
     void passesWhenTmpAndX11UnixHave1777(@TempDir Path root) throws IOException {
@@ -104,6 +111,7 @@ class X11PreflightCheckTest {
         check.verify();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3512")
     @Test
     @DisplayName("rejects missing tmp directory, regular file as tmp, or file in place of .X11-unix")
     void rejectsMissingDirAndNonDirectoryX11Unix(@TempDir Path root) throws IOException {
@@ -197,6 +205,7 @@ class X11PreflightCheckTest {
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).diagnosticMessage()).contains(".X11-unix"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3513")
     @Test
     @DisplayName("IOException during mode probe and raw launch failure sanitize internal details")
     void handlesModeProbeIoExceptionAndSanitizesLaunchFailure(@TempDir Path root) {
@@ -225,6 +234,7 @@ class X11PreflightCheckTest {
             .doesNotContain("SecretClass");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3514")
     @Test
     @Tag("fs-posix")
     @DisplayName("real POSIX filesystem permissions detect 0755 vs 1777 on tmp and .X11-unix")
@@ -248,6 +258,7 @@ class X11PreflightCheckTest {
         check.verify();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3515")
     @Test
     @DisplayName("deeply nested >220-char local paths never leak into diagnostics and preserve core reasons under 200-char bounding")
     void deeplyNestedPathsDoNotLeakAndPreserveDiagnosticReasons(@TempDir Path root) throws IOException {

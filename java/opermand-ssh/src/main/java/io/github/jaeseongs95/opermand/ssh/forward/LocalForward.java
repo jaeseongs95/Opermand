@@ -31,7 +31,7 @@ import org.springframework.core.task.TaskExecutor;
  * One open local forward (stage 3 design 2.2): a loopback listener, the {@code direct-tcpip} channel that was opened before the forward was answered, and the
  * two pumps that carry the bytes of the first client between them. It owns everything it started, and {@link #release()} closes all of it and says whether that is confirmed.
  *
- * <p><b>One connection.</b> The listener accepts the first client and closes itself, so no other process of this machine can connect to the forward afterwards. An EOF from
+ * <p><b>One connection.</b> The listener accepts the first client and closes itself, so no other process of this machine can connect to the forward afterward. An EOF from
  * one end is forwarded to the other (half-close: client EOF closes the channel's input so the server receives {@code SSH_MSG_CHANNEL_EOF}, target EOF shuts down the client
  * socket's output); the connection is closed once both directions have reached EOF or either direction encounters an I/O failure. The forward then stays until the owner
  * releases it: the permit of the session lease is held until then.

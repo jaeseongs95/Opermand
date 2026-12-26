@@ -8,7 +8,7 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 
 /** Spring Data JDBC repository of {@code operation_slot}. The key has two columns, so the rows are inserted, listed by scope and deleted by operation. */
-interface OperationSlotRowRepository extends CrudRepository<OperationSlotRow, String> {
+public interface OperationSlotRowRepository extends CrudRepository<OperationSlotRow, String> {
 
     List<OperationSlotRow> findByScopeOrderBySlotNoAsc(String scope);
 

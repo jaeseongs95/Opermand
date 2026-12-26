@@ -12,12 +12,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** Regression tests for sensitive path, shell-obfuscation, and wildcard detection in {@link SensitiveText}. */
+@VeridgerKind("SEC")
 class SensitiveTextTest {
 
     private final VendorCommandClassifier classifier = new VendorCommandClassifier();
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0242")
     @ParameterizedTest
     @ValueSource(strings = {
         "cat /etc/shadow",
@@ -342,6 +346,7 @@ class SensitiveTextTest {
         assertThat(new SensitiveText(command).isSensitive()).as(command).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0243")
     @ParameterizedTest
     @ValueSource(strings = {
         "cat /etc/os-release",
@@ -405,6 +410,7 @@ class SensitiveTextTest {
         assertThat(new SensitiveText(command).isSensitive()).as(command).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0244")
     @Test
     @DisplayName("Safe read-only commands remain READ_ONLY while printenv is downgraded to SAFE")
     void readOnlyClassificationIntegration() {
@@ -554,6 +560,7 @@ class SensitiveTextTest {
         assertThat(SensitiveText.isSensitiveOptionValue("/etc/shadow")).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0245")
     @Test
     @Timeout(5)
     @DisplayName("Glob path checks, non-path wildcard scanning, and long short-option bundles complete in linear time without backtracking")
@@ -612,6 +619,7 @@ class SensitiveTextTest {
         assertThat(new SensitiveText("curl https://example.com:8443/health").isSensitive()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0246")
     @Test
     @DisplayName("Detects BOM-separated paths, RFC 3986 scheme punctuation, and partial percent-hex while allowing safe @-refs and trailing URI colons")
     void handlesBomSeparatorsAtRefsTrailingColonsSchemeCharsAndMalformedPercentHex() {
@@ -637,6 +645,7 @@ class SensitiveTextTest {
         assertThat(new SensitiveText("cat /etc/opermand%2f%2Z").isSensitive()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0247")
     @Test
     @Timeout(5)
     @DisplayName("Detects attached short-option file references and nested equals values while keeping benign controls clean")
@@ -672,6 +681,7 @@ class SensitiveTextTest {
         assertThat(SensitiveText.isSensitiveOptionValue("file=<")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0248")
     @Test
     @Timeout(5)
     @DisplayName("Detects infix @ file references including quoted and percent-encoded variants while allowing benign emails and SSH targets")
@@ -712,6 +722,7 @@ class SensitiveTextTest {
         assertThat(SensitiveText.isSensitiveOptionValue("user@host.example.com")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0249")
     @Test
     @Timeout(5)
     @DisplayName("Detects Bash/Zsh ANSI-C and locale-quoted sensitive paths and escapes while allowing safe quoted text")
@@ -770,6 +781,7 @@ class SensitiveTextTest {
         assertThat(new SensitiveText("grep $'foo\\*bar' app.log").isSensitive()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0250")
     @Test
     @DisplayName("Named tilde parent-path traversal and sensitive wildcard option values fail closed")
     void namedTildeTraversalAndWildcardOptionValuesFailClosed() {
@@ -818,6 +830,7 @@ class SensitiveTextTest {
         assertThat(SensitiveText.isSensitiveOptionValue("*.conf")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0251")
     @Test
     @Timeout(5)
     @DisplayName("Repeated ANSI-C quotes stay linear in time and heap allocation up to and beyond 100 KiB")
@@ -836,6 +849,7 @@ class SensitiveTextTest {
         assertThat(Duration.ofNanos(System.nanoTime() - largeStart)).isLessThan(Duration.ofSeconds(2));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0252")
     @Test
     @Timeout(5)
     @DisplayName("Detects spanning URIs past eight =/@ delimiters, deep percent encoding, hidden chars, and decoded fragments")

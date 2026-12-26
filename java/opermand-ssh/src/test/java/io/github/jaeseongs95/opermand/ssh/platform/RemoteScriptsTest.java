@@ -30,6 +30,8 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.ssh.profile.TestFiles;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Pins the bytes of every fixed sentence the portal sends to a target (S3-TP-04, S3-TP-06). The sentences are data under {@code ssh/remote/}; what a target receives
@@ -39,6 +41,7 @@ import io.github.jaeseongs95.opermand.ssh.profile.TestFiles;
  * review the receiver tests ({@code WindowsCommandWrapperTest}, {@code PythonSourceReceiverTest}) in the same change. The hashes are computed over the text after
  * CR LF has become LF, so a checkout that converts line breaks gives the same values.
  */
+@VeridgerKind("SEC")
 class RemoteScriptsTest {
 
     private static final Pattern MARK = Pattern.compile("@@([A-Z][A-Z0-9_]*)@@");
@@ -55,7 +58,7 @@ class RemoteScriptsTest {
         Map.entry(RemoteScript.WINDOWS_RECEIVER_STUB, "aba2a3ae95c88713e97a7867310c2fdda85163896a6772fecbc0ab4c04820c2e"),
         Map.entry(RemoteScript.WINDOWS_SOURCE_LAUNCHER, "ba2368bacb35c7c76e8fca00780e845d139039177758c7bfc4cf4c307ad7b496"),
         Map.entry(RemoteScript.WINDOWS_SOURCE_BOOTSTRAP, "141633166826db946bf99a8e3ab79a96d9bfbad9123bbbc67067ba8c7a4e9520"),
-        Map.entry(RemoteScript.PYTHON_RECEIVER_POSIX, "e7a22e42b11ad29b5380e970ee7c4885c50f003d1eef2e3e640620dbc3f28202"),
+        Map.entry(RemoteScript.PYTHON_RECEIVER_POSIX, "608dbdebb1fee88ef2f57bd610324ceb27c7498b79022670b4d511f568515777"),
         Map.entry(RemoteScript.PYTHON_RECEIVER_WINDOWS, "4f09ead4530cdcb184aa8353eb4a9b1966329cfb48964f118b5abef243ae2629"));
 
     /** The marks each file holds; the Javadoc of {@link RemoteScript} lists the same names. */
@@ -75,6 +78,7 @@ class RemoteScriptsTest {
 
     private final RemoteScripts scripts = new RemoteScripts();
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0721")
     @Test
     @DisplayName("S3-TP-04 고정 원문 12개 파일의 SHA-256(LF·UTF-8 기준)이 시험에 고정된 값과 같다")
     void everyScriptHasItsPinnedHash() {
@@ -83,6 +87,7 @@ class RemoteScriptsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0722")
     @Test
     @DisplayName("S3-TP-04 고정 표와 표시 표가 RemoteScript 값 전부를 정확히 한 번씩 덮는다(enum에 없는 파일·표에 없는 값 없음)")
     void tablesCoverEveryScriptOnce() {
@@ -90,6 +95,7 @@ class RemoteScriptsTest {
         assertThat(MARKS.keySet()).containsExactlyInAnyOrder(RemoteScript.values());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0723")
     @Test
     @DisplayName("S3-TP-04 enum이 가진 파일 이름은 서로 다르고 모두 classpath ssh/remote/ 에서 읽히며 text()와 같다")
     void everyNamedResourceIsReadable() throws IOException {
@@ -105,6 +111,7 @@ class RemoteScriptsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0724")
     @Test
     @DisplayName("S3-TP-04 text()는 CR이 없고 줄바꿈 하나로 끝나며 line()은 그 마지막 줄바꿈만 뺀다")
     void textUsesLfAndLineDropsTheFinalBreak() {
@@ -115,6 +122,7 @@ class RemoteScriptsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0725")
     @Test
     @DisplayName("S3-TP-04 각 파일의 @@표시@@ 이름이 RemoteScript Javadoc이 적은 이름과 정확히 같다")
     void marksOfEveryFileAreTheDocumentedOnes() {
@@ -128,6 +136,7 @@ class RemoteScriptsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0726")
     @Test
     @DisplayName("S3-TP-06 Python 수신기 두 파일은 명령 줄에 실리므로 인쇄 가능한 ASCII·TAB·CR·LF만 있다")
     void pythonReceiversAreAsciiForTheCommandLine() {
@@ -136,6 +145,7 @@ class RemoteScriptsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0727")
     @Test
     @DisplayName("S3-TP-04 fill은 표시를 값으로 바꾸고 마지막 줄바꿈을 붙이지 않는다")
     void fillReplacesTheMarks() {
@@ -143,6 +153,7 @@ class RemoteScriptsTest {
         assertThat(filled).contains("'Modules','Some.Module','Some.Module.psd1'").doesNotContain("@@").doesNotEndWith("\n");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0728")
     @Test
     @DisplayName("S3-TP-04 fill은 한 번만 훑는다: 값 안의 @@표시@@·$1·역슬래시는 다른 표시로 번지지 않고 그대로 들어간다")
     void fillNeverRescansAValue() {
@@ -152,6 +163,7 @@ class RemoteScriptsTest {
         assertThat(filled.split("REPORT-ONCE;", -1)).as("the real error report is filled once").hasSize(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0729")
     @Test
     @DisplayName("S3-TP-04 fill은 값이 없는 표시와 표시가 없는 값을 호출자 실수로 거절한다")
     void fillRefusesAMissingOrAnUnusedValue() {
@@ -160,6 +172,7 @@ class RemoteScriptsTest {
             .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("EXTRA");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0730")
     @Test
     @DisplayName("S3-TP-04 gzipBase64는 풀면 원문 UTF-8과 같고 base64 문자만 낸다")
     void gzipBase64UnpacksToTheText() throws IOException {
@@ -172,6 +185,7 @@ class RemoteScriptsTest {
         assertThat(packed.length()).as("repeated text packs smaller").isLessThan(text.length());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0731")
     @Test
     @DisplayName("stub, bootstrap, and command-receiver enforce ErrorActionPreference=Stop, strict UTF-8, BOM rejection, empty/truncation guards, nested disposal, and exit 125")
     void stubAndBootstrapEnforceStrictUtf8DisposalAndExit125() {
@@ -202,11 +216,12 @@ class RemoteScriptsTest {
         assertThat(receiver).contains("if($source -and $source[0] -eq 65279){exit 125};$stage=1;");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0732")
     @Test
     @Tag("windows-only")
     @Timeout(120)
     @DisplayName("PowerShell 5.1 rejects empty, truncated, corrupt, BOM, and invalid-UTF-8 payloads in stub, bootstrap, and command-receiver with exit 125")
-    void windowsPowerShellTemplatesRejectMalformedPayloadsAndBom() throws IOException, InterruptedException {
+    void windowsPowerShellTemplatesRejectMalformedPayloadsAndBom(@org.junit.jupiter.api.io.TempDir Path tempDir) throws IOException, InterruptedException {
         String psExe = TestFiles.resolveWindowsSystemExecutable("System32", "WindowsPowerShell", "v1.0", "powershell.exe");
         String errReport = scripts.line(RemoteScript.WINDOWS_ERROR_REPORT);
         byte[] okScript = "Write-Output 'VALID_OK'".getBytes(StandardCharsets.UTF_8);
@@ -226,66 +241,80 @@ class RemoteScriptsTest {
         byte[] bomAndScript = concat(bomOnly, okScript);
         byte[] concatGzip = concat(gzipBytes("Write-Output 'ONE';".getBytes(StandardCharsets.UTF_8)), gzipBytes("Write-Output 'TWO'".getBytes(StandardCharsets.UTF_8)));
 
-        Map<String, String> stubNegatives = Map.ofEntries(
-            Map.entry("empty", ""),
-            Map.entry("h4si", "H4sI"),
-            Map.entry("trunc16", Base64.getEncoder().encodeToString(trunc16)),
-            Map.entry("trunc26", Base64.getEncoder().encodeToString(trunc26)),
-            Map.entry("empty-gz", "H4sIAAAAAAAEAwAAAAAAAA=="),
-            Map.entry("bad-crc", Base64.getEncoder().encodeToString(badCrc)),
-            Map.entry("bad-isize", Base64.getEncoder().encodeToString(badIsize)),
-            Map.entry("bom-only", Base64.getEncoder().encodeToString(gzipBytes(bomOnly))),
-            Map.entry("bom-script", Base64.getEncoder().encodeToString(gzipBytes(bomAndScript))),
-            Map.entry("fffe", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0xFF, (byte) 0xFE}))),
-            Map.entry("feff", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0xFE, (byte) 0xFF}))),
-            Map.entry("utf32le", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0xFF, (byte) 0xFE, 0, 0}))),
-            Map.entry("bad-80", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0x80}))),
-            Map.entry("overlong-c0af", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0xC0, (byte) 0xAF}))),
-            Map.entry("no-such-cmd", Base64.getEncoder().encodeToString(gzipBytes("NoSuchCmd-OpermandTest-999".getBytes(StandardCharsets.UTF_8))))
-        );
-        for (Map.Entry<String, String> entry : stubNegatives.entrySet()) {
-            TestFiles.HelperProcessStreams res = runStub(psExe, errReport, entry.getValue());
-            assertThat(res.finished()).as("stub %s finished; stderr=%s", entry.getKey(), res.stderr()).isTrue();
-            assertThat(res.exitCode()).as("stub %s exit=125; out=%s err=%s", entry.getKey(), res.stdout(), res.stderr()).isEqualTo(125);
-            if (entry.getKey().startsWith("bom-")) {
-                assertThat(res.stderr()).as("stub %s must reject BOM at decode time", entry.getKey()).doesNotContain("CommandNotFoundException");
+        Map<String, String> stubCases = new java.util.LinkedHashMap<>();
+        stubCases.put("empty", "");
+        stubCases.put("h4si", "H4sI");
+        stubCases.put("trunc16", Base64.getEncoder().encodeToString(trunc16));
+        stubCases.put("trunc26", Base64.getEncoder().encodeToString(trunc26));
+        stubCases.put("empty-gz", "H4sIAAAAAAAEAwAAAAAAAA==");
+        stubCases.put("bad-crc", Base64.getEncoder().encodeToString(badCrc));
+        stubCases.put("bad-isize", Base64.getEncoder().encodeToString(badIsize));
+        stubCases.put("bom-only", Base64.getEncoder().encodeToString(gzipBytes(bomOnly)));
+        stubCases.put("bom-script", Base64.getEncoder().encodeToString(gzipBytes(bomAndScript)));
+        stubCases.put("fffe", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0xFF, (byte) 0xFE})));
+        stubCases.put("feff", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0xFE, (byte) 0xFF})));
+        stubCases.put("utf32le", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0xFF, (byte) 0xFE, 0, 0})));
+        stubCases.put("bad-80", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0x80})));
+        stubCases.put("overlong-c0af", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0xC0, (byte) 0xAF})));
+        stubCases.put("no-such-cmd", Base64.getEncoder().encodeToString(gzipBytes("NoSuchCmd-OpermandTest-999".getBytes(StandardCharsets.UTF_8))));
+        stubCases.put("ok-ko", Base64.getEncoder().encodeToString(gzipBytes(koScript)));
+        stubCases.put("exit-42", Base64.getEncoder().encodeToString(gzipBytes("exit 42".getBytes(StandardCharsets.UTF_8))));
+
+        Map<String, String> stubScripts = new java.util.LinkedHashMap<>();
+        stubCases.forEach((k, v) -> stubScripts.put(k, scripts.fill(RemoteScript.WINDOWS_RECEIVER_STUB, Map.of("PACKED", v, "ERROR_REPORT", errReport))));
+        Map<String, TestFiles.HelperProcessStreams> stubResults = runPowershellBatch(psExe, tempDir.resolve("stub"), stubScripts);
+        for (String key : stubCases.keySet()) {
+            TestFiles.HelperProcessStreams res = stubResults.get(key);
+            assertThat(res).as("stub %s result present", key).isNotNull();
+            if ("ok-ko".equals(key)) {
+                assertThat(res.exitCode()).as("stub ok-ko; err=%s", res.stderr()).isZero();
+                assertThat(res.stdout()).contains("한글OK");
+            } else if ("exit-42".equals(key)) {
+                assertThat(res.exitCode()).isEqualTo(42);
+            } else {
+                assertThat(res.exitCode()).as("stub %s exit=125; out=%s err=%s", key, res.stdout(), res.stderr()).isEqualTo(125);
+                if (key.startsWith("bom-")) {
+                    assertThat(res.stderr()).as("stub %s must reject BOM at decode time", key).doesNotContain("CommandNotFoundException");
+                }
             }
         }
-        TestFiles.HelperProcessStreams stubOk = runStub(psExe, errReport, Base64.getEncoder().encodeToString(gzipBytes(koScript)));
-        assertThat(stubOk.exitCode()).isZero();
-        assertThat(stubOk.stdout()).contains("한글OK");
-        TestFiles.HelperProcessStreams stubExit42 = runStub(psExe, errReport, Base64.getEncoder().encodeToString(gzipBytes("exit 42".getBytes(StandardCharsets.UTF_8))));
-        assertThat(stubExit42.exitCode()).isEqualTo(42);
 
-        Map<String, String> bootNegatives = Map.ofEntries(
-            Map.entry("empty", ""),
-            Map.entry("h4si", "H4sI"),
-            Map.entry("trunc-minus8", Base64.getEncoder().encodeToString(truncMinus8)),
-            Map.entry("trunc-minus1", Base64.getEncoder().encodeToString(truncMinus1)),
-            Map.entry("plus-one", Base64.getEncoder().encodeToString(plusOne)),
-            Map.entry("concat-gz", Base64.getEncoder().encodeToString(concatGzip)),
-            Map.entry("empty-gz", "H4sIAAAAAAAEAwAAAAAAAA=="),
-            Map.entry("bad-crc", Base64.getEncoder().encodeToString(badCrc)),
-            Map.entry("bad-isize", Base64.getEncoder().encodeToString(badIsize)),
-            Map.entry("bom-only", Base64.getEncoder().encodeToString(gzipBytes(bomOnly))),
-            Map.entry("bom-script", Base64.getEncoder().encodeToString(gzipBytes(bomAndScript))),
-            Map.entry("fffe", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0xFF, (byte) 0xFE}))),
-            Map.entry("bad-80", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0x80}))),
-            Map.entry("overlong-c0af", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0xC0, (byte) 0xAF}))),
-            Map.entry("no-such-cmd", Base64.getEncoder().encodeToString(gzipBytes("NoSuchCmd-OpermandTest-999".getBytes(StandardCharsets.UTF_8))))
-        );
-        for (Map.Entry<String, String> entry : bootNegatives.entrySet()) {
-            TestFiles.HelperProcessStreams res = runBootstrap(psExe, entry.getValue());
-            assertThat(res.finished()).as("bootstrap %s finished; stderr=%s", entry.getKey(), res.stderr()).isTrue();
-            assertThat(res.exitCode()).as("bootstrap %s exit=125; out=%s err=%s", entry.getKey(), res.stdout(), res.stderr()).isEqualTo(125);
-            assertThat(res.stderr()).contains("Source launcher bootstrap failed");
+        Map<String, String> bootCases = new java.util.LinkedHashMap<>();
+        bootCases.put("empty", "");
+        bootCases.put("h4si", "H4sI");
+        bootCases.put("trunc-minus8", Base64.getEncoder().encodeToString(truncMinus8));
+        bootCases.put("trunc-minus1", Base64.getEncoder().encodeToString(truncMinus1));
+        bootCases.put("plus-one", Base64.getEncoder().encodeToString(plusOne));
+        bootCases.put("concat-gz", Base64.getEncoder().encodeToString(concatGzip));
+        bootCases.put("empty-gz", "H4sIAAAAAAAEAwAAAAAAAA==");
+        bootCases.put("bad-crc", Base64.getEncoder().encodeToString(badCrc));
+        bootCases.put("bad-isize", Base64.getEncoder().encodeToString(badIsize));
+        bootCases.put("bom-only", Base64.getEncoder().encodeToString(gzipBytes(bomOnly)));
+        bootCases.put("bom-script", Base64.getEncoder().encodeToString(gzipBytes(bomAndScript)));
+        bootCases.put("fffe", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0xFF, (byte) 0xFE})));
+        bootCases.put("bad-80", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0x80})));
+        bootCases.put("overlong-c0af", Base64.getEncoder().encodeToString(gzipBytes(new byte[] {(byte) 0xC0, (byte) 0xAF})));
+        bootCases.put("no-such-cmd", Base64.getEncoder().encodeToString(gzipBytes("NoSuchCmd-OpermandTest-999".getBytes(StandardCharsets.UTF_8))));
+        bootCases.put("ok-ko", Base64.getEncoder().encodeToString(gzipBytes(koScript)));
+        bootCases.put("exit-127", Base64.getEncoder().encodeToString(gzipBytes("exit 127".getBytes(StandardCharsets.UTF_8))));
+
+        Map<String, String> bootScripts = new java.util.LinkedHashMap<>();
+        bootCases.forEach((k, v) -> bootScripts.put(k, scripts.fill(RemoteScript.WINDOWS_SOURCE_BOOTSTRAP, Map.of("PACKED", v))));
+        Map<String, TestFiles.HelperProcessStreams> bootResults = runPowershellBatch(psExe, tempDir.resolve("boot"), bootScripts);
+        for (String key : bootCases.keySet()) {
+            TestFiles.HelperProcessStreams res = bootResults.get(key);
+            assertThat(res).as("bootstrap %s result present", key).isNotNull();
+            if ("ok-ko".equals(key)) {
+                assertThat(res.exitCode()).as("boot ok-ko; err=%s", res.stderr()).isZero();
+                assertThat(res.stdout()).contains("한글OK");
+                assertThat(res.stderr()).isEmpty();
+            } else if ("exit-127".equals(key)) {
+                assertThat(res.exitCode()).isEqualTo(127);
+            } else {
+                assertThat(res.exitCode()).as("bootstrap %s exit=125; out=%s err=%s", key, res.stdout(), res.stderr()).isEqualTo(125);
+                assertThat(res.stderr()).contains("Source launcher bootstrap failed");
+            }
         }
-        TestFiles.HelperProcessStreams bootOk = runBootstrap(psExe, Base64.getEncoder().encodeToString(gzipBytes(koScript)));
-        assertThat(bootOk.exitCode()).isZero();
-        assertThat(bootOk.stdout()).contains("한글OK");
-        assertThat(bootOk.stderr()).isEmpty();
-        TestFiles.HelperProcessStreams bootExit127 = runBootstrap(psExe, Base64.getEncoder().encodeToString(gzipBytes("exit 127".getBytes(StandardCharsets.UTF_8))));
-        assertThat(bootExit127.exitCode()).isEqualTo(127);
 
         TestFiles.HelperProcessStreams recvBom = runCommandReceiver(psExe, errReport, bomAndScript);
         assertThat(recvBom.finished()).isTrue();
@@ -297,6 +326,63 @@ class RemoteScriptsTest {
         assertThat(recvOk.stderr()).isEmpty();
     }
 
+    private static Map<String, TestFiles.HelperProcessStreams> runPowershellBatch(String psExe, Path dir, Map<String, String> caseScripts)
+            throws IOException, InterruptedException {
+        java.nio.file.Files.createDirectories(dir);
+        StringBuilder driver = new StringBuilder();
+        driver.append("$ErrorActionPreference='Continue'\n");
+        driver.append("$enc=[Text.UTF8Encoding]::new($false)\n");
+        driver.append("$origOut=[Console]::Out\n");
+        driver.append("$origErr=[Console]::Error\n");
+        driver.append("$results=New-Object System.Collections.Generic.List[string]\n");
+        for (Map.Entry<String, String> entry : caseScripts.entrySet()) {
+            Path caseFile = dir.resolve(entry.getKey() + ".ps1");
+            java.nio.file.Files.writeString(caseFile, entry.getValue(), StandardCharsets.UTF_8);
+            String escaped = caseFile.toAbsolutePath().toString().replace("'", "''");
+            driver.append("$outSw=New-Object IO.StringWriter\n");
+            driver.append("$errSw=New-Object IO.StringWriter\n");
+            driver.append("[Console]::SetOut($outSw)\n");
+            driver.append("[Console]::SetError($errSw)\n");
+            driver.append("$global:LASTEXITCODE=0\n");
+            driver.append("$pipe=''\n");
+            driver.append("try {\n");
+            driver.append("  $pipe=(& '").append(escaped).append("' | Out-String)\n");
+            driver.append("} catch {\n");
+            driver.append("  $errSw.WriteLine($_.Exception.Message)\n");
+            driver.append("  if($global:LASTEXITCODE -eq 0){$global:LASTEXITCODE=1}\n");
+            driver.append("} finally {\n");
+            driver.append("  [Console]::SetOut($origOut)\n");
+            driver.append("  [Console]::SetError($origErr)\n");
+            driver.append("}\n");
+            driver.append("$code=$global:LASTEXITCODE\n");
+            driver.append("$o=[Convert]::ToBase64String($enc.GetBytes($pipe + $outSw.ToString()))\n");
+            driver.append("$e=[Convert]::ToBase64String($enc.GetBytes($errSw.ToString()))\n");
+            driver.append("$results.Add('").append(entry.getKey()).append("|'+$code+'|'+$o+'|'+$e)\n");
+            driver.append("$outSw.Dispose();$errSw.Dispose()\n");
+        }
+        driver.append("$results | ForEach-Object { [Console]::Out.WriteLine($_) }\n");
+        Path driverFile = dir.resolve("driver.ps1");
+        java.nio.file.Files.writeString(driverFile, driver.toString(), StandardCharsets.UTF_8);
+        TestFiles.HelperProcessStreams batch = TestFiles.runHelperProcessSeparateStreams(
+            new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-File", driverFile.toAbsolutePath().toString()),
+            new byte[0],
+            60
+        );
+        assertThat(batch.finished()).as("PowerShell batch finished; err=%s", batch.stderr()).isTrue();
+        assertThat(batch.exitCode()).as("PowerShell batch exit=0; out=%s err=%s", batch.stdout(), batch.stderr()).isZero();
+        Map<String, TestFiles.HelperProcessStreams> results = new java.util.LinkedHashMap<>();
+        for (String line : batch.stdout().lines().map(String::trim).filter(l -> !l.isEmpty()).toList()) {
+            String[] parts = line.split("\\|", 4);
+            if (parts.length == 4) {
+                String out = parts[2].isEmpty() ? "" : new String(Base64.getDecoder().decode(parts[2]), StandardCharsets.UTF_8);
+                String err = parts[3].isEmpty() ? "" : new String(Base64.getDecoder().decode(parts[3]), StandardCharsets.UTF_8);
+                results.put(parts[0], new TestFiles.HelperProcessStreams(true, Integer.parseInt(parts[1]), out, err));
+            }
+        }
+        return results;
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0733")
     @Test
     @Tag("windows-only")
     @Timeout(120)
@@ -375,6 +461,7 @@ class RemoteScriptsTest {
         assertThat(brokenPipe.exitCode()).as("launcher broken pipe must exit 125; out=%s err=%s", brokenPipe.stdout(), brokenPipe.stderr()).isEqualTo(125);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0734")
     @Test
     @DisplayName("TestFiles.requireSafeCmdPath rejects cmd.exe metacharacters including parentheses and control chars")
     void requireSafeCmdPathRejectsMetacharactersAndParentheses() {

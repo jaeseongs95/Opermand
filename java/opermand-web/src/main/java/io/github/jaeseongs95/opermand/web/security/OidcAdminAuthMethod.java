@@ -263,14 +263,14 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
      * challenge ({@code stepUp=true}, for providers that omit {@code auth_time} even on fresh re-authentication).
      * Plain login callbacks without {@code auth_time} must not treat {@code iat} as step-up proof.
      */
-    static Instant resolveProofTime(Instant claimedAuthTime, Instant issuedAt, boolean serverBoundStepUpChallenge) {
+    public static Instant resolveProofTime(Instant claimedAuthTime, Instant issuedAt, boolean serverBoundStepUpChallenge) {
         if (claimedAuthTime != null) {
             return claimedAuthTime;
         }
         return serverBoundStepUpChallenge ? issuedAt : null;
     }
 
-    static Instant resolveMatchingChallengeIssuedAt(Object rawChallenge, String callbackState) {
+    public static Instant resolveMatchingChallengeIssuedAt(Object rawChallenge, String callbackState) {
         if (!(rawChallenge instanceof StepUpChallenge(String expectedState, Instant issuedAt))) {
             return null;
         }
@@ -285,7 +285,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
     }
 
     /** Clamps future ID token timestamps to {@code now} so upstream clock skew cannot extend step-up windows. */
-    static Instant clampEffectiveAuthTime(Instant proofTime, Instant now) {
+    public static Instant clampEffectiveAuthTime(Instant proofTime, Instant now) {
         if (proofTime == null) {
             return Instant.EPOCH;
         }
@@ -296,12 +296,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         String body = "{\"type\":\"" + URI.create("urn:opermand:error:OWNER_REAUTH_REQUIRED")
             + "\",\"title\":\"OWNER_REAUTH_REQUIRED\",\"status\":403,\"code\":\"OWNER_REAUTH_REQUIRED\","
             + "\"retryable\":false,\"executionAttempted\":false}";
-        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
-        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-        response.setContentType(MediaType.APPLICATION_PROBLEM_JSON_VALUE);
-        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-        response.setContentLength(bytes.length);
-        response.getOutputStream().write(bytes);
+        writeForbiddenResponse(response, MediaType.APPLICATION_PROBLEM_JSON_VALUE, null, body);
     }
 
     private final class StepUpAuthorizationRequestResolver implements OAuth2AuthorizationRequestResolver {
@@ -345,7 +340,7 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         }
     }
 
-    record StepUpChallenge(String state, Instant issuedAt) implements Serializable {
+    public record StepUpChallenge(String state, Instant issuedAt) implements Serializable {
     }
 
     private void onOidcFailure(HttpServletRequest request, HttpServletResponse response, AuthenticationException exception) throws IOException {
@@ -362,17 +357,29 @@ public class OidcAdminAuthMethod implements AdminAuthMethod {
         if (ownerRejected != null) {
             refusalRecorder.recordOwnerMismatch(source, ownerRejected.issuer(), ownerRejected.subject());
             loginThrottle.recordFailure(source.scoped(THROTTLE_SCOPE));
-            byte[] body = FORBIDDEN_HTML.getBytes(StandardCharsets.UTF_8);
-            response.setStatus(HttpServletResponse.SC_FORBIDDEN);
-            response.setContentType(MediaType.TEXT_HTML_VALUE);
-            response.setCharacterEncoding(StandardCharsets.UTF_8.name());
-            response.setHeader("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'");
-            response.setContentLength(body.length);
-            response.getOutputStream().write(body);
+            writeForbiddenResponse(response, MediaType.TEXT_HTML_VALUE,
+                "default-src 'none'; frame-ancestors 'none'", FORBIDDEN_HTML);
             return;
         }
         response.setStatus(HttpServletResponse.SC_FOUND);
         response.setHeader(HttpHeaders.LOCATION, "/login?error");
+    }
+
+    private static void writeForbiddenResponse(
+        HttpServletResponse response,
+        String contentType,
+        String cspHeader,
+        String body
+    ) throws IOException {
+        byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+        response.setStatus(HttpServletResponse.SC_FORBIDDEN);
+        response.setContentType(contentType);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
+        if (cspHeader != null) {
+            response.setHeader("Content-Security-Policy", cspHeader);
+        }
+        response.setContentLength(bytes.length);
+        response.getOutputStream().write(bytes);
     }
 
     private static OwnerSubjectRejectedException findOwnerRejected(Throwable ex) {

@@ -40,7 +40,7 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 
 /**
  * Judges a new operation at intake by the owner's rule: reads the current policy and the grammar and classification of the target's platform, hands them
- * to the pure {@link RuleApprovalPolicy} and returns the {@link Admission}, whose kind is the first state the operation is stored in. The judgement is the same one every
+ * to the pure {@link RuleApprovalPolicy} and returns the {@link Admission}, whose kind is the first state the operation is stored in. The judgment is the same one every
  * entrance gets, because {@link OperationIntake#submit} calls it.
  *
  * <p>The rule is looked up with the target's write profile, whatever profile the operation uses, so the owner's deny list reaches a read-only command on the read profile

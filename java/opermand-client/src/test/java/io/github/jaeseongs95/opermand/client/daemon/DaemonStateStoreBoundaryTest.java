@@ -27,7 +27,10 @@ import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DaemonStateStoreBoundaryTest {
 
     private static final String OP_ID_A = "a".repeat(48);
@@ -39,6 +42,7 @@ class DaemonStateStoreBoundaryTest {
     private final SafeFilesystem fs = new SafeFilesystem();
     private final Clock fixedClock = Clock.fixed(Instant.parse("2026-12-06T08:00:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3907")
     @Test
     @DisplayName("closeQuietly attaches cleanup exception as suppressed and ignores null resources")
     void closeQuietlyHandlesNullAndAttachesSuppressedException() {
@@ -57,6 +61,7 @@ class DaemonStateStoreBoundaryTest {
             .isEqualTo("cleanup-failure");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3908")
     @Test
     @DisplayName("DaemonStateStore validates null/blank/invalid host, session, requestId, operationKey, target, and terminal outcome")
     void inputValidationBoundaries(@TempDir Path dir) throws Exception {
@@ -104,6 +109,7 @@ class DaemonStateStoreBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3909")
     @Test
     @DisplayName("DaemonStateStore coalesces missing targets, preserves fields on partial updates, and scopes active-watch checks by host")
     void watchCoalescingPartialUpdateAndPostCloseBoundaries(@TempDir Path dir) throws Exception {
@@ -152,6 +158,7 @@ class DaemonStateStoreBoundaryTest {
         assertThat(closedStore.updateWatchProgress("any-id", OP_ID_A, null, "srv", 1L, "ACTIVE")).isNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3910")
     @Test
     @DisplayName("DaemonStateStore selects highest snapshot generation, ignores missing arrays/directory snapshots, handles unknown WAL ops, and preserves corrupt retention timestamps")
     void snapshotGenerationWalUnknownOpAndCorruptRetentionRecovery(@TempDir Path dir) throws Exception {
@@ -276,6 +283,7 @@ class DaemonStateStoreBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3911")
     @Test
     @DisplayName("DaemonStateStore attaches truncate rollback failure as suppressed, guards null walChannel, and releases daemon.lock when walChannel.close() fails")
     void walChannelWriteRollbackRotationAndCloseFailures(@TempDir Path dir) throws Exception {
@@ -344,6 +352,7 @@ class DaemonStateStoreBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3912")
     @Test
     @DisplayName("DaemonStateStore.closeHandles preserves primary IOException and attaches secondary close failures via addSuppressed")
     void closeHandlesAttachesAllSuppressedFailures() throws IOException {
@@ -376,6 +385,7 @@ class DaemonStateStoreBoundaryTest {
         DaemonStateStore.closeHandles(null, null, null);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3913")
     @Test
     @DisplayName("DaemonStateStore compaction enforces deterministic notice/watch count caps and snapshot byte ceiling within retention window")
     void compactionEnforcesEntryCountAndSnapshotByteCaps(@TempDir Path dir) throws Exception {

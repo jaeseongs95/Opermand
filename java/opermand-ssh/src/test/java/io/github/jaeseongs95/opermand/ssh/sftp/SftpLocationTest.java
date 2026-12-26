@@ -6,10 +6,14 @@ import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The SFTP form of a request path: POSIX as written, Windows as {@code /C:/dir/file}; the directories on the way; the names next to the file. */
+@VeridgerKind("UNIT")
 class SftpLocationTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4260")
     @Test
     @DisplayName("S3-SF-13 a POSIX path is sent as written and its directories are listed from the one below the root down to the one that holds the file")
     void posixLocation() {
@@ -21,6 +25,7 @@ class SftpLocationTest {
         assertThat(location.sibling(".opermand-0f.part")).isEqualTo("/srv//data/in/.opermand-0f.part");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4261")
     @Test
     @DisplayName("S3-SF-13 a file at the top has no directory to inspect")
     void topLevelFile() {
@@ -31,6 +36,7 @@ class SftpLocationTest {
         assertThat(location.sibling("b.bin")).isEqualTo("/b.bin");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4262")
     @Test
     @DisplayName("S3-RW-02 a Windows path is sent as /C:/dir/file with forward slashes; the drive is the root and is not inspected")
     void windowsLocation() {

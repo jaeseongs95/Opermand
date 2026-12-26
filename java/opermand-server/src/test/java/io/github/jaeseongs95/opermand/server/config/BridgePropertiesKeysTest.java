@@ -7,6 +7,7 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -18,9 +19,13 @@ import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class BridgePropertiesKeysTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4321")
     @Test
     @DisplayName("default values match settings-keys.json defaults and empty config binds cleanly")
     void defaultsMatchCatalog() {
@@ -41,6 +46,7 @@ class BridgePropertiesKeysTest {
         assertThat(props.targets().isEmpty()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4322")
     @Test
     @DisplayName("resolves supported HostKeyMode values (strict, tofu) case-insensitively and rejects insecure")
     void resolvesAllHostKeyModes() {
@@ -50,6 +56,7 @@ class BridgePropertiesKeysTest {
             .hasRootCauseInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4323")
     @Test
     @DisplayName("binds viewer/operator tokens, step-up window seconds, and per-agent MCP tokens cleanly")
     void bindsRbacAndAgentTokenKeysAndRejectsInvalidValues() {
@@ -77,6 +84,7 @@ class BridgePropertiesKeysTest {
         ))).hasRootCauseInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4324")
     @Test
     @DisplayName("SettingsKeys rejects duplicate JSON keys and trailing tokens in settings catalog")
     void settingsKeysRejectsDuplicateKeysAndTrailingTokens() {
@@ -98,7 +106,7 @@ class BridgePropertiesKeysTest {
         conversion.addConverter(new BridgeTargetsConverter());
         StandardEnvironment isolated = new StandardEnvironment() {
             @Override
-            protected void customizePropertySources(MutablePropertySources propertySources) {
+            protected void customizePropertySources(@NonNull MutablePropertySources propertySources) {
                 // Keep test binding isolated from host OS environment and JVM system properties.
             }
         };

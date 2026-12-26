@@ -34,11 +34,14 @@ import org.springframework.mock.web.MockHttpServletResponse;
 
 import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Security boundary tests for {@link McpSecurityConfiguration}'s Host/Origin DNS-rebinding defenses,
  * IPv6 literal parsing, port validation, and configured admin origin matching.
  */
+@VeridgerKind("SEC")
 class McpSecurityConfigurationTest {
 
     private static final String MCP_TOKEN = "mcp-secret-token-12345678";
@@ -46,6 +49,7 @@ class McpSecurityConfigurationTest {
     private static final String ADMIN_ORIGIN = "https://admin.opermand.test";
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0316")
     @ParameterizedTest
     @DisplayName("permits loopback IPv4/IPv6/localhost and configured admin origin hosts with valid optional ports")
     @ValueSource(strings = {
@@ -74,6 +78,7 @@ class McpSecurityConfigurationTest {
         assertThat(resp.getHeader("X-Content-Type-Options")).isEqualTo("nosniff");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0317")
     @ParameterizedTest
     @DisplayName("rejects malformed Host headers, credentials, path separators, whitespace, and invalid IPv6 or port suffixes with 403 ORIGIN_REJECTED")
     @ValueSource(strings = {
@@ -116,6 +121,7 @@ class McpSecurityConfigurationTest {
         assertThat(resp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0318")
     @Test
     @DisplayName("validates Origin header against configured adminOrigin and rejects Origin when adminOrigin is empty")
     void validatesOriginAgainstConfiguredAdminOrigin() throws Exception {
@@ -146,6 +152,7 @@ class McpSecurityConfigurationTest {
         assertThat(nonLoopbackResp.getStatus()).isEqualTo(403);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0319")
     @Test
     @DisplayName("accepts a valid static MCP token on unlisted Host without disallowed Origin, while rejecting disallowed Origin even with valid static token")
     void staticTokenCallersKeepWorkingOnOtherHosts() throws Exception {
@@ -199,6 +206,7 @@ class McpSecurityConfigurationTest {
         assertThat(healthResp.getStatus()).isEqualTo(403);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0320")
     @Test
     @DisplayName("isolates unlisted-host auth failures from allowed-host MCP callers on the same source address")
     void unlistedHostAuthFailuresDoNotLockOutAllowedHostCallers() throws Exception {
@@ -233,6 +241,7 @@ class McpSecurityConfigurationTest {
         assertThat(validChain.getRequest()).isNotNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0321")
     @Test
     @DisplayName("does not throttle unauthenticated or cross-site requests when OAuth is off so valid local callers stay reachable")
     void unauthenticatedAndCrossSiteFloodsDoNotLockOutValidMcpCallers() throws Exception {
@@ -272,6 +281,7 @@ class McpSecurityConfigurationTest {
         assertThat(validChain.getRequest()).isNotNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0322")
     @Test
     @DisplayName("rejects disallowed Origin and cross-site Sec-Fetch-Site even with valid static MCP token without recording throttle failures")
     void disallowedOriginOrCrossSiteFetchWithValidStaticTokenIsRejectedWithoutThrottling() throws Exception {
@@ -343,6 +353,7 @@ class McpSecurityConfigurationTest {
         assertThat(dualSecFetchResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0323")
     @ParameterizedTest
     @DisplayName("permits single valid non-cross-site Sec-Fetch-Site tokens on /health and /mcp")
     @ValueSource(strings = {"same-origin", "same-site", "none", "SAME-ORIGIN", " same-site "})
@@ -371,6 +382,7 @@ class McpSecurityConfigurationTest {
         assertThat(mcpChain.getRequest()).isNotNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0324")
     @ParameterizedTest
     @DisplayName("rejects comma-combined, blank, whitespace-containing, control-char, or unknown Sec-Fetch-Site values with 403 ORIGIN_REJECTED")
     @ValueSource(strings = {
@@ -411,6 +423,7 @@ class McpSecurityConfigurationTest {
         assertThat(mcpResp.getContentAsString()).isEqualTo("{\"code\":\"ORIGIN_REJECTED\"}");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0325")
     @Test
     @DisplayName("validates Sec-Fetch-Site, Host, and Authorization headers fail-closed on duplicate headers and null enumeration fallbacks")
     void validatesMultiHeaderEnumerationAndNullEnumerationFallbacks() throws Exception {
@@ -514,6 +527,7 @@ class McpSecurityConfigurationTest {
         assertThat(nullEnumAuthChain.getRequest()).isNotNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0326")
     @Test
     @DisplayName("McpRequestBodyLimitFilter enforces parameter count, duplicate key, Content-Encoding, and Content-Length bounds")
     void bodyLimitFilterEnforcesFormLimitsEncodingAndContentLength() throws Exception {
@@ -588,6 +602,7 @@ class McpSecurityConfigurationTest {
         assertThat(dupClResp.getStatus()).isEqualTo(413);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0327")
     @Test
     @DisplayName("extractBearerToken rejects control, hidden Unicode, and internal whitespace, and fallback serverName rejects hidden chars")
     void rejectsHiddenAndWhitespaceBearerTokensAndHiddenServerNames() throws Exception {
@@ -619,6 +634,7 @@ class McpSecurityConfigurationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0328")
     @Test
     @DisplayName("McpRequestBodyLimitFilter exposes valid form-urlencoded parameters from cached body without losing duplicate values or mutating internal arrays")
     void bodyLimitFilterPreservesFormUrlEncodedParametersFromCachedBody() throws Exception {
@@ -663,6 +679,7 @@ class McpSecurityConfigurationTest {
         assertThat(wrappedJson.getParameterMap()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0329")
     @ParameterizedTest
     @DisplayName("McpRequestBodyLimitFilter rejects malformed percent-encoding and invalid UTF-8 in OAuth form bodies fail-closed with 400 invalid_request")
     @ValueSource(strings = {
@@ -698,6 +715,7 @@ class McpSecurityConfigurationTest {
         assertThat(resp.getContentAsString()).isEqualTo("{\"error\":\"invalid_request\"}");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0330")
     @Test
     @DisplayName("McpRequestBodyLimitFilter rejects raw invalid UTF-8 bytes, non-OAuth malformed forms, and direct BoundedBodyHttpServletRequest construction")
     void bodyLimitFilterRejectsRawInvalidUtf8AndNonOAuthMalformedFormBodies() throws Exception {
@@ -739,6 +757,7 @@ class McpSecurityConfigurationTest {
             .isInstanceOf(McpSecurityConfiguration.MalformedFormBodyException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0331")
     @Test
     @DisplayName("fails closed when configured adminOrigin has invalid URI syntax or no host component")
     void failsClosedOnInvalidOrHostlessAdminOrigin() throws Exception {
@@ -759,6 +778,7 @@ class McpSecurityConfigurationTest {
         assertThat(resp2.getStatus()).isEqualTo(403);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0332")
     @Test
     @DisplayName("normalizes fallback serverName when Host header is absent, accepting bracketed ::1 and rejecting blank, null, or malformed names")
     void normalizesFallbackServerNameWhenHostHeaderAbsent() throws Exception {
@@ -793,6 +813,7 @@ class McpSecurityConfigurationTest {
         assertThat(nullResp.getStatus()).isEqualTo(403);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0333")
     @Test
     @DisplayName("enforces MCP POST /mcp body byte limit on declared Content-Length and chunked streams while passing valid payloads")
     void enforcesMcpRequestBodyByteLimit() throws Exception {
@@ -938,6 +959,7 @@ class McpSecurityConfigurationTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0334")
     @Test
     @DisplayName("OAuthEndpointCsrfFilter rejects Sec-Fetch-Site cross-site without Origin, extractHostOnly rejects control chars before trim, and malformed OAuth query params return RFC 6749 invalid_request")
     void oauthCsrfHostControlAndMalformedQueryDefenses() throws Exception {
@@ -987,6 +1009,7 @@ class McpSecurityConfigurationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0335")
     @Test
     @DisplayName("McpRequestBodyLimitFilter blocks combined query+body duplicate keys (including %6B/%6b), empty pairs, oversized components, control chars, /mcp Content-Encoding, and duplicate/non-UTF-8 Content-Type")
     void bodyLimitFilterBlocksCombinedDuplicatesEmptyPairsControlCharsAndMcpEncoding() throws Exception {

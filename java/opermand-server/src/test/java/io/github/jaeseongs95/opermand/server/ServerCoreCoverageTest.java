@@ -68,14 +68,19 @@ import org.springframework.beans.factory.support.BeanDefinitionRegistry;
 import org.springframework.context.annotation.ConditionContext;
 import org.springframework.core.env.Environment;
 import org.springframework.core.io.ResourceLoader;
+import org.springframework.core.type.AnnotationMetadata;
 import org.springframework.mock.env.MockEnvironment;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.security.oauth2.client.registration.ClientRegistrationRepository;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class ServerCoreCoverageTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1000")
     @Test
     @DisplayName("DesktopWebBridgeConfiguration adapts DesktopAdminHandler outcomes into DesktopActionView")
     void desktopWebBridgeAdaptsOutcome(@TempDir Path tempDir) {
@@ -172,12 +177,14 @@ class ServerCoreCoverageTest {
         coordinator.closeAll();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1001")
     @Test
     @DisplayName("AdminWebConfiguration evaluates OidcModeCondition and builds OIDC ClientRegistrationRepository with and without secret")
     void adminWebOidcConditionAndRegistration() throws Exception {
         AdminWebConfiguration.OidcModeCondition condition = new AdminWebConfiguration.OidcModeCondition();
-        assertThat(condition.matches(conditionContext(new MockEnvironment().withProperty("bridge.admin.auth.mode", "token")), null)).isFalse();
-        assertThat(condition.matches(conditionContext(new MockEnvironment().withProperty("bridge.admin.auth.mode", "oidc")), null)).isTrue();
+        AnnotationMetadata metadata = AnnotationMetadata.introspect(AdminWebConfiguration.class);
+        assertThat(condition.matches(conditionContext(new MockEnvironment().withProperty("bridge.admin.auth.mode", "token")), metadata)).isFalse();
+        assertThat(condition.matches(conditionContext(new MockEnvironment().withProperty("bridge.admin.auth.mode", "oidc")), metadata)).isTrue();
 
         HttpServer oidcServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
@@ -252,6 +259,7 @@ class ServerCoreCoverageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1002")
     @Test
     @DisplayName("PortalServerApplication resolves startup failure exit codes and cleans up contexts on startup failure")
     void portalServerStartupFailureHandling(@TempDir Path tempDir) throws Exception {
@@ -265,7 +273,7 @@ class ServerCoreCoverageTest {
 
         assertThatThrownBy(() -> {
             try (PortalServerApplication.RunningPortal unexpected = app.launch(new String[] {"--bridge.admin.auth.mode=invalid-mode"})) {
-                assertThat(unexpected).isNull();
+                org.assertj.core.api.Assertions.fail("Expected startup to fail, but started on ports " + unexpected.mcpPort() + "/" + unexpected.adminPort());
             }
         }).isInstanceOf(RuntimeException.class);
 
@@ -299,7 +307,7 @@ class ServerCoreCoverageTest {
                 null,
                 null
             )) {
-                assertThat(unexpected).isNull();
+                org.assertj.core.api.Assertions.fail("Expected startup to fail, but started on ports " + unexpected.mcpPort() + "/" + unexpected.adminPort());
             }
         }).isInstanceOf(RuntimeException.class);
 
@@ -326,7 +334,7 @@ class ServerCoreCoverageTest {
         // Null parent properties fails cleanly
         assertThatThrownBy(() -> {
             try (PortalServerApplication.RunningPortal unexpected = app.start(null, null, null, null, null, null)) {
-                assertThat(unexpected).isNull();
+                org.assertj.core.api.Assertions.fail("Expected startup to fail, but started on ports " + unexpected.mcpPort() + "/" + unexpected.adminPort());
             }
         }).isInstanceOf(RuntimeException.class);
 
@@ -347,6 +355,7 @@ class ServerCoreCoverageTest {
         assertThat(adminFactory.getPort()).isEqualTo(39202);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1003")
     @Test
     @DisplayName("PortalServerApplication resolves failure dataDir across environment variants, strips service flags, resolves version, and launches with null overrides")
     void portalServerCliHelpersFailureDataDirAndLaunch(@TempDir Path tempDir) throws Exception {
@@ -467,6 +476,7 @@ class ServerCoreCoverageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1004")
     @Test
     @DisplayName("PortalServerApplication.closeQuietly handles null/inactive contexts, closes active contexts, and suppresses close failures onto primaryFailure")
     void closeQuietlyHandlesNullInactiveActiveAndFailingContexts() {

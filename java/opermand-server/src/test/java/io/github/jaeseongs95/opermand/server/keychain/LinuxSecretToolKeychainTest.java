@@ -14,10 +14,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
 
 import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** Unit tests for {@link LinuxSecretToolKeychain}. */
+@VeridgerKind("SEC")
 class LinuxSecretToolKeychainTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0945")
     @Test
     @DisplayName("Requires POSIX support and DBUS_SESSION_BUS_ADDRESS before invoking secret-tool")
     void unavailableWithoutPosixOrDbus() {
@@ -35,6 +39,7 @@ class LinuxSecretToolKeychainTest {
         assertThat(((KeychainLookupResult.Unavailable) res).reason()).contains("DBUS_SESSION_BUS_ADDRESS");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0946")
     @Test
     @DisplayName("Maps secret-tool exit 0/1/timeout/IOException cleanly with trailing newline stripped")
     void mapsSecretToolOutcomes() {
@@ -73,6 +78,7 @@ class LinuxSecretToolKeychainTest {
         assertThat(ioErrKc.lookup("ssh-mcp", "prod")).isInstanceOf(KeychainLookupResult.Unavailable.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0947")
     @Test
     @DisplayName("runProcess drains >128 KiB stdout/stderr without deadlock and fails closed with Unavailable on truncation")
     void runProcessDrainsLargeStdoutAndStderrWithoutDeadlock() throws Exception {
@@ -95,6 +101,7 @@ class LinuxSecretToolKeychainTest {
         assertThat(((KeychainLookupResult.Unavailable) lookup).reason()).contains("exceeded maximum");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0948")
     @Test
     @DisplayName("runProcess propagates DBUS_SESSION_BUS_ADDRESS into the child process environment")
     void runProcessPropagatesDbusEnvironment() throws Exception {
@@ -120,6 +127,7 @@ class LinuxSecretToolKeychainTest {
         assertThat(blankDbus.stdout()).doesNotContain("   ");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0949")
     @Test
     @DisplayName("readBoundedOutput flags straddling chunk overflow and preserves non-truncated status on zero-byte reads at exact cap")
     void readBoundedOutputHandlesStraddlingChunkAndZeroReadAtExactCap() throws IOException {
@@ -176,6 +184,7 @@ class LinuxSecretToolKeychainTest {
         assertThat(exact.text()).hasSize(128 * 1024);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0950")
     @Test
     @DisplayName("Default constructor fails closed when no unlocked session D-Bus secret-tool backend is reachable")
     void defaultConstructorFailsClosedWithoutReachableSecretService() {
@@ -185,6 +194,7 @@ class LinuxSecretToolKeychainTest {
         assertThat(result).isNotInstanceOf(KeychainLookupResult.Found.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0951")
     @Test
     @DisplayName("scrubChildEnvironment strips server secrets and loader injection variables while preserving D-Bus and safe locale keys")
     void scrubChildEnvironmentRemovesSecretsAndPreservesSafeKeys() {
@@ -203,6 +213,7 @@ class LinuxSecretToolKeychainTest {
         assertThat(env.get("DBUS_SESSION_BUS_ADDRESS")).isEqualTo("unix:path=/run/user/1000/bus");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0952")
     @Test
     @DisplayName("WipeableByteBuffer starts with 4 KiB capacity, zeroes prior arrays on resize, and zeroes active array on wipe")
     void wipeableByteBufferZeroesOldBufferOnResizeAndActiveBufferOnWipe() throws java.io.IOException {
@@ -216,7 +227,7 @@ class LinuxSecretToolKeychainTest {
         byte[] initialDefaultBacking = defaultBuf.backingArray();
         assertThat(initialDefaultBacking).hasSize(LinuxSecretToolKeychain.WipeableByteBuffer.DEFAULT_INITIAL_CAPACITY);
         byte[] typicalToken = "opermand-secret-bearer-token-longer-than-32-bytes-0123456789".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        defaultBuf.write(typicalToken, 0, typicalToken.length);
+        defaultBuf.write(typicalToken, typicalToken.length);
         assertThat(defaultBuf.backingArray()).isSameAs(initialDefaultBacking);
         assertThat(defaultBuf.toUtf8String()).isEqualTo(new String(typicalToken, java.nio.charset.StandardCharsets.UTF_8));
         defaultBuf.wipe();
@@ -227,13 +238,13 @@ class LinuxSecretToolKeychainTest {
         LinuxSecretToolKeychain.WipeableByteBuffer smallBuf = new LinuxSecretToolKeychain.WipeableByteBuffer(16);
         byte[] firstBacking = smallBuf.backingArray();
         byte[] firstChunk = "0123456789abcdef".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        smallBuf.write(firstChunk, 0, 0);
+        smallBuf.write(firstChunk, 0);
         assertThat(smallBuf.size()).isZero();
-        smallBuf.write(firstChunk, 0, firstChunk.length);
+        smallBuf.write(firstChunk, firstChunk.length);
         assertThat(smallBuf.backingArray()).isSameAs(firstBacking);
 
         byte[] secondChunk = "-extended-secret-payload-beyond-initial-capacity".getBytes(java.nio.charset.StandardCharsets.UTF_8);
-        smallBuf.write(secondChunk, 0, secondChunk.length);
+        smallBuf.write(secondChunk, secondChunk.length);
         byte[] grownBacking = smallBuf.backingArray();
         assertThat(grownBacking).isNotSameAs(firstBacking);
         assertThat(firstBacking).containsOnly((byte) 0);
@@ -245,7 +256,7 @@ class LinuxSecretToolKeychainTest {
         assertThat(smallBuf.size()).isZero();
 
         LinuxSecretToolKeychain.WipeableByteBuffer invalidUtf8 = new LinuxSecretToolKeychain.WipeableByteBuffer(8);
-        invalidUtf8.write(new byte[] {(byte) 0xC3, (byte) 0x28}, 0, 2);
+        invalidUtf8.write(new byte[] {(byte) 0xC3, (byte) 0x28}, 2);
         org.assertj.core.api.Assertions.assertThatThrownBy(invalidUtf8::toUtf8String)
             .isInstanceOf(java.io.IOException.class)
             .hasMessageContaining("valid UTF-8");

@@ -68,7 +68,7 @@ public final class PortalServerApplication {
     public PortalServerApplication() {
     }
 
-    public static void main(String[] args) {
+    static void main(String[] args) {
         PortalServerApplication app = new PortalServerApplication();
         if (hasWindowsServiceFlag(args)) {
             try {
@@ -227,6 +227,7 @@ public final class PortalServerApplication {
         ConfigurableApplicationContext parent = new SpringApplicationBuilder(PortalParentConfiguration.class)
             .web(WebApplicationType.NONE)
             .bannerMode(Banner.Mode.OFF)
+            .registerShutdownHook(false)
             .properties(parentProps)
             .run(safeArgs);
 
@@ -257,6 +258,7 @@ public final class PortalServerApplication {
                 .parent(parent)
                 .web(WebApplicationType.SERVLET)
                 .bannerMode(Banner.Mode.OFF)
+                .registerShutdownHook(false)
                 .properties(mcpProps);
             if (extraMcpSources != null && extraMcpSources.length > 0) {
                 mcpBuilder.sources(extraMcpSources);
@@ -277,6 +279,7 @@ public final class PortalServerApplication {
                 .parent(parent)
                 .web(WebApplicationType.SERVLET)
                 .bannerMode(Banner.Mode.OFF)
+                .registerShutdownHook(false)
                 .properties(adminProps);
             if (extraAdminSources != null && extraAdminSources.length > 0) {
                 adminBuilder.sources(extraAdminSources);
@@ -284,8 +287,16 @@ public final class PortalServerApplication {
             admin = adminBuilder.run(safeArgs);
 
             parent.publishEvent(new PortalLifecycle.ReadyEvent());
+            Thread shutdownHook = null;
+            if (Boolean.parseBoolean(String.valueOf(parentProps.getOrDefault("opermand.lifecycle.exit-jvm-on-shutdown", "false")))) {
+                ConfigurableApplicationContext finalAdmin = admin;
+                ConfigurableApplicationContext finalMcp = mcp;
+                shutdownHook = new org.springframework.scheduling.concurrent.CustomizableThreadFactory("opermand-shutdown-hook-")
+                    .newThread(() -> closeContextsInOrder(finalAdmin, finalMcp, parent, null));
+                Runtime.getRuntime().addShutdownHook(shutdownHook);
+            }
             started = true;
-            return new RunningPortal(parent, mcp, admin);
+            return new RunningPortal(parent, mcp, admin, shutdownHook);
         } catch (RuntimeException | Error ex) {
             startupFailure = ex;
             throw ex;
@@ -364,8 +375,17 @@ public final class PortalServerApplication {
     public record RunningPortal(
         ConfigurableApplicationContext parent,
         ConfigurableApplicationContext mcp,
-        ConfigurableApplicationContext admin
+        ConfigurableApplicationContext admin,
+        Thread shutdownHook
     ) implements AutoCloseable {
+
+        public RunningPortal(
+            ConfigurableApplicationContext parent,
+            ConfigurableApplicationContext mcp,
+            ConfigurableApplicationContext admin
+        ) {
+            this(parent, mcp, admin, null);
+        }
 
         public RunningPortal {
             Objects.requireNonNull(parent, "parent");
@@ -391,6 +411,13 @@ public final class PortalServerApplication {
 
         @Override
         public void close() {
+            if (shutdownHook != null) {
+                try {
+                    Runtime.getRuntime().removeShutdownHook(shutdownHook);
+                } catch (IllegalStateException ex) {
+                    LOG.debug("JVM shutdown is already in progress while removing shutdown hook", ex);
+                }
+            }
             closeContextsInOrder(admin, mcp, parent, null);
         }
     }

@@ -62,6 +62,7 @@ final class VernacularRfbClient implements RfbClientPort {
 
     private final DesktopFailureClassifier classifier;
     private final RfbSessionOptions options;
+    private final int targetFramesPerSecond;
     private final Object lock = new Object();
     private final Set<Integer> heldKeys = new LinkedHashSet<>();
     private final AtomicLong frameCopyCount = new AtomicLong();
@@ -121,8 +122,16 @@ final class VernacularRfbClient implements RfbClientPort {
     }
 
     VernacularRfbClient(DesktopFailureClassifier classifier, RfbSessionOptions options) {
+        this(classifier, options, TARGET_FRAMES_PER_SECOND);
+    }
+
+    VernacularRfbClient(DesktopFailureClassifier classifier, RfbSessionOptions options, int targetFramesPerSecond) {
         this.classifier = Objects.requireNonNull(classifier, "classifier");
         this.options = Objects.requireNonNull(options, "options");
+        if (targetFramesPerSecond < 1) {
+            throw new IllegalArgumentException("targetFramesPerSecond must be positive");
+        }
+        this.targetFramesPerSecond = targetFramesPerSecond;
     }
 
     void connect(Socket connectedSocket) {
@@ -180,7 +189,7 @@ final class VernacularRfbClient implements RfbClientPort {
         VernacularConfig config = new VernacularConfig();
         config.setShared(true);
         config.setEnableExtendedClipboard(false);
-        config.setTargetFramesPerSecond(TARGET_FRAMES_PER_SECOND);
+        config.setTargetFramesPerSecond(targetFramesPerSecond);
         config.setUseLocalMousePointer(false);
         config.setEnableCopyrectEncoding(true);
         config.setEnableRreEncoding(true);
@@ -232,7 +241,7 @@ final class VernacularRfbClient implements RfbClientPort {
     @Override
     public boolean releaseHeldInputs() {
         VernacularClient activeClient = this.client;
-        if (activeClient == null || closed.get() || !activeClient.isRunning()) {
+        if (activeClient == null || closed.get() || currentFatalFailure() != null || !activeClient.isRunning()) {
             synchronized (lock) {
                 heldKeys.clear();
                 heldButtonsMask = 0;

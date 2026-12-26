@@ -5,9 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class CapacityTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3611")
     @Test
     @DisplayName("S2-VA-05 a capacity is a whole number of at least 1: zero, negatives, signs, leading zeros, blanks and larger than an int are refused")
     void capacityRules() {
@@ -22,6 +26,7 @@ class CapacityTest {
         assertThatThrownBy(() -> Capacity.parse(null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3612")
     @Test
     @DisplayName("S2-VA-05 the defaults are one operation per CPU and a queue of ten per CPU, for 1 and 8 CPUs")
     void defaultsFollowTheCpuCount() {

@@ -25,13 +25,17 @@ import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionToken;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies {@link JdbcAdminSessionStore} persistence against V15 tables
  * ({@code admin_session_policy}, {@code admin_session_family}, {@code admin_session_token}).
  */
+@VeridgerKind("INT")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcAdminSessionStoreTest {
 
     private static final String FAM_1 = "11111111-1111-4111-8111-111111111111";
@@ -60,6 +64,7 @@ class JdbcAdminSessionStoreTest {
         jdbc.update("DELETE FROM admin_session_policy");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0756")
     @Test
     @DisplayName("persists families and hashed tokens, enforces atomic rotation CAS, supports live listing and revocation")
     void fullSessionLifecycleAndPolicyPersistence() throws Exception {
@@ -172,6 +177,7 @@ class JdbcAdminSessionStoreTest {
         assertThat(store.findToken(HASH_1)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0757")
     @Test
     @DisplayName("accepts every AdminSessionRevocationReason against V16 CHECK constraint and rejects unknown reasons")
     void allRevocationReasonsAcceptedAndUnknownRejected() {
@@ -202,6 +208,7 @@ class JdbcAdminSessionStoreTest {
         )).isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0758")
     @Test
     @DisplayName("savePolicy survives DuplicateKeyException inside an active transaction via Savepoint under PgAbortedTransactionDataSource and enforces V19 token FK")
     void savePolicyUsesSavepointInsideTransactionAndTokenForeignKeyEnforced(
@@ -215,7 +222,11 @@ class JdbcAdminSessionStoreTest {
         directStore.savePolicy(120, "seed-owner", t0);
 
         JdbcClient simulatedRaceClient = new SimulatedEmptyPolicyUpdateJdbcClient(jdbcClient);
-        JdbcAdminSessionStore store = new JdbcAdminSessionStore(simulatedRaceClient, jdbc, timestamps);
+        java.util.concurrent.atomic.AtomicInteger savepointsCreated = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger savepointsRolledBack = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicInteger savepointsReleased = new java.util.concurrent.atomic.AtomicInteger();
+        JdbcOperations countingOps = countingSavepoints(jdbc, savepointsCreated, savepointsRolledBack, savepointsReleased);
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(simulatedRaceClient, countingOps, timestamps);
         AdminSessionPolicy updated = tx.execute(_ -> {
             AdminSessionPolicy res = store.savePolicy(360, "race-winner", t0.plusSeconds(10));
             // Follow-up read/write in same TX must NOT fail with PostgreSQL 25P02 aborted transaction
@@ -224,6 +235,9 @@ class JdbcAdminSessionStoreTest {
         });
         assertThat(updated).isNotNull();
         assertThat(updated.ttlMinutes()).isEqualTo(360);
+        assertThat(savepointsCreated.get()).isGreaterThanOrEqualTo(1);
+        assertThat(savepointsRolledBack.get()).isGreaterThanOrEqualTo(1);
+        assertThat(savepointsReleased.get()).isGreaterThanOrEqualTo(1);
 
         // V19 FK constraint blocks orphan admin_session_token inserts
         assertThatThrownBy(() -> jdbc.update(
@@ -232,24 +246,26 @@ class JdbcAdminSessionStoreTest {
         )).isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0759")
     @Test
-    @DisplayName("two-arg constructor savePolicy inserts fresh row and recovers via fallback UPDATE on DuplicateKeyException")
-    void savePolicyViaTwoArgConstructorPersistsAndRecoversFromDuplicateKey() {
+    @DisplayName("savePolicy inserts fresh row and recovers via savepoint-guarded UPDATE on concurrent insert race")
+    void savePolicyViaThreeArgConstructorPersistsAndRecoversFromDuplicateKey() {
         Instant t0 = Instant.parse("2026-12-02T04:00:00Z");
-        JdbcAdminSessionStore twoArgStore = new JdbcAdminSessionStore(jdbcClient, timestamps);
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, jdbc, timestamps);
 
-        AdminSessionPolicy inserted = twoArgStore.savePolicy(480, "owner-a", t0);
+        AdminSessionPolicy inserted = store.savePolicy(480, "owner-a", t0);
         assertThat(inserted.ttlMinutes()).isEqualTo(480);
         assertThat(inserted.updatedBy()).isEqualTo("owner-a");
-        assertThat(twoArgStore.readPolicy()).contains(inserted);
+        assertThat(store.readPolicy()).contains(inserted);
 
-        JdbcAdminSessionStore racingStore = new JdbcAdminSessionStore(new SimulatedEmptyPolicyUpdateJdbcClient(jdbcClient), timestamps);
+        JdbcAdminSessionStore racingStore = new JdbcAdminSessionStore(new SimulatedEmptyPolicyUpdateJdbcClient(jdbcClient), jdbc, timestamps);
         AdminSessionPolicy recovered = racingStore.savePolicy(240, "owner-b", t0.plusSeconds(30));
         assertThat(recovered.ttlMinutes()).isEqualTo(240);
         assertThat(recovered.updatedBy()).isEqualTo("owner-b");
-        assertThat(twoArgStore.readPolicy()).contains(recovered);
+        assertThat(store.readPolicy()).contains(recovered);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0760")
     @Test
     @DisplayName("savePolicy releases savepoint on transactional insert, tolerates unsupported releaseSavepoint, and recovers outside transactions")
     void savePolicyReleasesSavepointToleratesUnsupportedReleaseAndHandlesAutoCommitRace(
@@ -281,6 +297,82 @@ class JdbcAdminSessionStoreTest {
         AdminSessionPolicy recoveredAutoCommit = autoCommitRaceStore.savePolicy(420, "autocommit-race", t0.plusSeconds(20));
         assertThat(recoveredAutoCommit.ttlMinutes()).isEqualTo(420);
         assertThat(store.readPolicy()).contains(recoveredAutoCommit);
+    }
+
+    private static JdbcOperations countingSavepoints(
+        JdbcOperations delegate,
+        java.util.concurrent.atomic.AtomicInteger created,
+        java.util.concurrent.atomic.AtomicInteger rolledBack,
+        java.util.concurrent.atomic.AtomicInteger released
+    ) {
+        java.util.concurrent.atomic.AtomicBoolean forceFirstUpdateZero = new java.util.concurrent.atomic.AtomicBoolean(true);
+        return (JdbcOperations) java.lang.reflect.Proxy.newProxyInstance(
+            JdbcOperations.class.getClassLoader(),
+            new Class<?>[] {JdbcOperations.class},
+            (_, method, args) -> {
+                if ("execute".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof ConnectionCallback<?> callback) {
+                    return delegate.execute((ConnectionCallback<Object>) conn ->
+                        callback.doInConnection(countingSavepointConnection(conn, created, rolledBack, released, forceFirstUpdateZero)));
+                }
+                try {
+                    return method.invoke(delegate, args);
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    throw ex.getTargetException();
+                }
+            }
+        );
+    }
+
+    private static java.sql.Connection countingSavepointConnection(
+        java.sql.Connection delegate,
+        java.util.concurrent.atomic.AtomicInteger created,
+        java.util.concurrent.atomic.AtomicInteger rolledBack,
+        java.util.concurrent.atomic.AtomicInteger released,
+        java.util.concurrent.atomic.AtomicBoolean forceFirstUpdateZero
+    ) {
+        return (java.sql.Connection) java.lang.reflect.Proxy.newProxyInstance(
+            java.sql.Connection.class.getClassLoader(),
+            new Class<?>[] {java.sql.Connection.class},
+            (_, method, args) -> {
+                if ("prepareStatement".equals(method.getName())
+                    && args != null && args.length == 1 && args[0] instanceof String sql
+                    && sql.contains("UPDATE admin_session_policy")
+                    && forceFirstUpdateZero.compareAndSet(true, false)) {
+                    java.sql.PreparedStatement ps = (java.sql.PreparedStatement) method.invoke(delegate, args);
+                    return (java.sql.PreparedStatement) java.lang.reflect.Proxy.newProxyInstance(
+                        java.sql.PreparedStatement.class.getClassLoader(),
+                        new Class<?>[] {java.sql.PreparedStatement.class},
+                        (_, psMethod, psArgs) -> {
+                            if ("executeUpdate".equals(psMethod.getName())) {
+                                return 0;
+                            }
+                            try {
+                                return psMethod.invoke(ps, psArgs);
+                            } catch (java.lang.reflect.InvocationTargetException ex) {
+                                throw ex.getTargetException();
+                            }
+                        }
+                    );
+                }
+                switch (method.getName()) {
+                    case "setSavepoint" -> created.incrementAndGet();
+                    case "rollback" -> {
+                        if (args != null && args.length == 1 && args[0] instanceof java.sql.Savepoint) {
+                            rolledBack.incrementAndGet();
+                        }
+                    }
+                    case "releaseSavepoint" -> released.incrementAndGet();
+                    default -> {
+                        // Delegate unchanged.
+                    }
+                }
+                try {
+                    return method.invoke(delegate, args);
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    throw ex.getTargetException();
+                }
+            }
+        );
     }
 
     private static JdbcOperations withUnsupportedSavepointRelease(JdbcOperations delegate) {

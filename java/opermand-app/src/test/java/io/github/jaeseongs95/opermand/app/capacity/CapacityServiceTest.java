@@ -27,7 +27,10 @@ import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class CapacityServiceTest {
 
     private RuntimeCapacityStore store;
@@ -45,6 +48,7 @@ class CapacityServiceTest {
         service = new CapacityService(store, maintenance, targets, () -> 4);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3955")
     @Test
     @DisplayName("current recovers from DuplicateKeyException by reading the winning row, or throws IllegalStateException if it vanished")
     void currentHandlesDuplicateKeyRaceAndMissingWinner() {
@@ -60,6 +64,7 @@ class CapacityServiceTest {
             .hasMessageContaining("vanished");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3956")
     @Test
     @DisplayName("update initializes absent row before compareAndSet and translates DuplicateKeyException to CAPACITY_REVISION_CONFLICT")
     void updateInitializesAbsentRowAndHandlesDuplicateKeyConflict() {
@@ -80,6 +85,7 @@ class CapacityServiceTest {
             .isEqualTo(CapacityErrorCode.CAPACITY_REVISION_CONFLICT);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3957")
     @Test
     @DisplayName("currentLimits merges live dynamic target capacities and updated runtime overrides")
     void currentLimitsReflectsRuntimeUpdatesAndDynamicTargetCapacities() {
@@ -120,6 +126,7 @@ class CapacityServiceTest {
         assertThat(service.currentLimits().concurrencyOf(dynId)).isEqualTo(new Capacity(1));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3958")
     @Test
     @DisplayName("currentLimits caches uninitialized empty runtime state so repeated lookups query the store at most once")
     void currentLimitsCachesAbsentRuntimeStateWithoutRepeatedReads() {
@@ -151,6 +158,7 @@ class CapacityServiceTest {
         verify(startupStore, times(2)).read();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3959")
     @Test
     @DisplayName("cached runtime state advances monotonically so a stale concurrent read or empty reload never regresses a newer update")
     void cachedRuntimeStateNeverRegressesOnConcurrentReadAndUpdate() throws Exception {

@@ -42,16 +42,19 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.output.OutputFiles.PayloadKind;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The accounting of the output store (charge, retention, restart) across the manifest store, the payload store and the start-up check, on the test database and a
  * temporary folder. A restart is a second {@link OutputWorld} over the same folder and database. Time is a fixed clock plus offsets; the retention is 50 ms.
  *
  * <p>What these cases do not cover belongs to a use case of stage 3 and is deferred, case by case, in the display names: the result JSON and the failure details of
- * a capture (A-489, A-494, A-495), the settlement of an operation (A-498), the sanitising of exit metadata (A-499), reading the stream with cursors, events and
+ * a capture (A-489, A-494, A-495), the settlement of an operation (A-498), the sanitizing of exit metadata (A-499), reading the stream with cursors, events and
  * authorization callbacks (A-496, A-501, A-503, A-504, A-505), the page assembly of a read (A-507, A-511) and the maintenance guard that decides whether to reap
  * (A-492, A-506, A-509).
  */
+@VeridgerKind("INT")
 @StoreTest
 @Import({OutputMapper.class, OutputWorldFactory.class})
 class OutputAccountingTest {
@@ -94,6 +97,7 @@ class OutputAccountingTest {
         assertThat(restarted.row(id).state()).isEqualTo(OutputState.UNAVAILABLE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0731")
     @Test
     @DisplayName("more than eight failed reservations release the charge of their empty payload without losing their rows or the ready output "
         + "a restart keeps it so")
@@ -135,6 +139,7 @@ class OutputAccountingTest {
         assertThat(restarted.manifests.budget().chargedBytes()).isEqualTo(17L + 16L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0732")
     @ParameterizedTest(name = "partial bytes stay charged and unavailable after a restart (the give-up was recorded: {0}); the failure details of the result belong to the capture use case")
     @ValueSource(booleans = {true, false})
     void partialBytesStayChargedAcrossRestart(boolean giveUpRecorded, @TempDir Path folder) throws IOException {
@@ -160,6 +165,7 @@ class OutputAccountingTest {
         assertThat(restarted.manifests.find(id, T0)).isInstanceOf(OutputLookup.Unavailable.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0733")
     @Test
     @DisplayName("when publishing as ready fails, giving the output up keeps the complete payload and charges its actual size, also after a restart")
     void publicationFailureKeepsThePayloadAndItsCharge(@TempDir Path folder) throws IOException {
@@ -180,6 +186,7 @@ class OutputAccountingTest {
         assertThat(restarted.charge(id)).isEqualTo(logicalBytes);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0734")
     @Test
     @DisplayName("a restart measures old unavailable and interrupted reservations again from both files, keeps the expiry and the manifest "
         + "follows a cut file, and the reaper removes both files and the row")
@@ -219,6 +226,7 @@ class OutputAccountingTest {
         assertThat(Files.exists(again.file(interrupted, PayloadKind.STREAM))).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0735")
     @Test
     @DisplayName("(the accounting half): an old overcharge refuses a normal reservation until the charge is measured again, then the old output costs nothing "
         + "and the new one its reservation; the maintenance guard that keeps rows and bytes while a window is open belongs to the maintenance use case")
@@ -237,6 +245,7 @@ class OutputAccountingTest {
         assertThat(w.charge(next)).isEqualTo(1024L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0736")
     @Test
     @DisplayName("an output that never wrote a byte holds nothing (3.0 creates no file at reservation, so there is no 'missing' file to doubt)")
     void aReservationWithoutFilesHoldsNothing(@TempDir Path folder) {
@@ -248,6 +257,7 @@ class OutputAccountingTest {
         assertChargeAcrossRestart(folder, w, id, 0L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0737")
     @Test
     @DisplayName(": a payload with a second hard link is measured like any other payload, so the charge is its bytes")
     void aSecondHardLinkKeepsTheReservation(@TempDir Path folder) throws IOException {
@@ -261,6 +271,7 @@ class OutputAccountingTest {
         assertChargeAcrossRestart(folder, w, id, 6L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0738")
     @Test
     @DisplayName("oversize evidence is charged in full, more than the reservation")
     void oversizeBytesAreChargedInFull(@TempDir Path folder) throws IOException {
@@ -275,6 +286,7 @@ class OutputAccountingTest {
         assertChargeAcrossRestart(folder, w, id, 1031L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0739")
     @Test
     @DisplayName("a capture larger than the reservation writes nothing and is refused with OUTPUT_CAPACITY; giving the output up releases its charge "
         + "and while one reservation is active a second is refused; the result and failure details belong to the capture use case")
@@ -294,6 +306,7 @@ class OutputAccountingTest {
         assertThat(second).isEqualTo(new OutputReservation.BudgetExceeded(1024L, 1024L, 1024L));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0740")
     @Test
     @DisplayName("a finished output stores both renderings after the spool, charges their size, removes the spool and accepts no more frames, also after a restart "
         + "the execution metadata and the stream read after finish are not 3.0 behaviour (the spool is removed)")
@@ -325,6 +338,7 @@ class OutputAccountingTest {
         assertThat(readAll(restarted.payloads.openFormat(id, OutputFormat.TEXT, formats.spans().get(OutputFormat.TEXT)))).isEqualTo(text);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0741")
     @Test
     @DisplayName("bytes that are on disk but not yet in the manifest stay on disk and are charged after a restart; the manifest keeps the last recorded size "
         + "the cursor reads of the stream belong to the stream-read use case")
@@ -347,6 +361,7 @@ class OutputAccountingTest {
         assertThat(restarted.charge(id)).isEqualTo(restarted.payloads.retainedBytes(id)).isEqualTo(30L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0742")
     @Test
     @DisplayName("giving an output up keeps the bytes it received and charges them; the eof and state reads of the stream and the sanitising of the execution metadata "
         + "belong to use cases")
@@ -363,6 +378,7 @@ class OutputAccountingTest {
         assertThat(w.row(id).state()).isEqualTo(OutputState.UNAVAILABLE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0743")
     @Test
     @DisplayName("(the retention half): an expired output keeps its row and its bytes until the reaper runs, is expired for readers meanwhile, and the reaper then removes "
         + "the bytes and the row; the maintenance guard that withholds the reaper belongs to the maintenance use case")
@@ -386,6 +402,7 @@ class OutputAccountingTest {
         assertThat(w.manifests.budget().count()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0744")
     @Test
     @DisplayName("capacity, expiry and an interrupted capture do not depend on the execution that made the output")
     void capacityAndExpiryAreIndependentOfTheExecution(@TempDir Path folder) {
@@ -408,6 +425,7 @@ class OutputAccountingTest {
         assertThat(restarted.manifests.find(oversize, later)).isInstanceOf(OutputLookup.Unavailable.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0745")
     @Test
     @DisplayName("(the retention half): an expired output keeps its row and bytes at recovery and still charges the budget, so a new reservation is refused "
         + "after the reaper it is removed and a reservation succeeds; the maintenance guard belongs to the maintenance use case")
@@ -437,6 +455,7 @@ class OutputAccountingTest {
         assertThat(restarted.manifests.reserve(binding, 1024, now, restarted.payloads.usable())).isInstanceOf(OutputReservation.Reserved.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0746")
     @Test
     @DisplayName("payload bytes that were written before any manifest row existed are quarantined at start-up and nothing is blocked or replayed "
         + "the bytes of a known output stay where they are")

@@ -8,15 +8,19 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * the rule judgement at intake, decided from values only. The order of a command line is the lead's decision Q2: deny list, read-only, allow
+ * The rule judgment at intake, decided from values only. The order of a command line is the lead's decision Q2: deny list, read-only, allow
  * list, anything else is the owner's.
  */
+@VeridgerKind("SEC")
 class RuleApprovalPolicyTest {
 
     private final RuleApprovalPolicy policy = new RuleApprovalPolicy();
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0232")
     @Test
     @DisplayName("a command whose names are all on the allow list is executed by rule; one unlisted name, or an unsure line, is the owner's")
     void allowListRunsTheCommand() {
@@ -26,6 +30,7 @@ class RuleApprovalPolicyTest {
         assertThat(command(rule, "ls $(cat x)", new CommandLineAnalysis(List.of("ls"), Completeness.INCOMPLETE, SudoUse.NO_SUDO), false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0233")
     @Test
     @DisplayName("a denied name is refused, also inside sudo /bin/rm; the deny list wins over the allow list")
     void deniedIsRefused() {
@@ -34,6 +39,7 @@ class RuleApprovalPolicyTest {
         assertThat(DecisionReason.POLICY_DENIED.kind()).isEqualTo(DecisionKind.DENY);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0234")
     @Test
     @DisplayName("a command no rule covers, and a target without a rule, is the owner's: nothing is pre-approved and nothing is refused")
     void noRuleIsReview() {
@@ -42,6 +48,7 @@ class RuleApprovalPolicyTest {
         assertThat(DecisionReason.NO_MATCHING_RULE.kind()).isEqualTo(DecisionKind.REVIEW);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0235")
     @Test
     @DisplayName("sudo is the owner's unless the automaticSudo switch is on and the other names are listed")
     void sudoNeedsItsSwitch() {
@@ -51,6 +58,7 @@ class RuleApprovalPolicyTest {
         assertThat(command(RuleFixture.rule().commands("ls").sudo().build(), "sudo systemctl status x", analysis, false)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0236")
     @Test
     @DisplayName("the order is deny list, read-only, allow list, the owner's: a read-only command runs without a rule, the deny list also stops a read-only command")
     void readOnlyComesAfterTheDenyList() {
@@ -61,6 +69,7 @@ class RuleApprovalPolicyTest {
         assertThat(DecisionReason.READ_ONLY.isAutomatic()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0237")
     @Test
     @DisplayName("the test server switch lifts the deny list and the sudo screening, for commands and for files")
     void testServerBypass() {
@@ -72,6 +81,7 @@ class RuleApprovalPolicyTest {
         assertThat(command(RuleFixture.rule().denied("rm").build(), "rm x", complete("rm"), false)).isEqualTo(DecisionReason.POLICY_DENIED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0238")
     @Test
     @DisplayName("submitted source never runs by rule alone: the owner's with a reason for each unmet condition, refused for a denied word, run on the test server")
     void submittedSource() {
@@ -88,6 +98,7 @@ class RuleApprovalPolicyTest {
         assertThat(decide(new RuleLookup.Rule(RuleFixture.rule().testServer().build()), source, false)).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0239")
     @Test
     @DisplayName("an upload runs by rule only under its switch with a confined root, without overwriting or elevation; it is never refused")
     void uploads() {
@@ -101,6 +112,7 @@ class RuleApprovalPolicyTest {
         assertThat(DecisionReason.AUTOMATIC_UPLOAD.kind()).isEqualTo(DecisionKind.EXECUTE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0240")
     @Test
     @DisplayName("a download runs by rule under its switch with a confined root; elevation also needs the sudo switch")
     void downloads() {
@@ -114,6 +126,7 @@ class RuleApprovalPolicyTest {
         assertThat(policy.decideDownload(new RuleLookup.NoRule(), false, true)).isEqualTo(DecisionReason.NO_MATCHING_RULE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0241")
     @Test
     @DisplayName("Windows deny rules reject obfuscated cmdlets, module-qualified cmdlets, and absolute paths in both shell commands and submitted source")
     void windowsDenyRulesBlockObfuscatedQualifiedAndAbsoluteNames() {

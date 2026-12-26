@@ -11,7 +11,7 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
  */
 public sealed interface ReconcileOutcome permits ReconcileOutcome.Reconciled, ReconcileOutcome.NotFound, ReconcileOutcome.NotWaiting, ReconcileOutcome.Conflicted {
 
-    /** The operation left {@code UNKNOWN} for the state the evidence established; {@code backlog} is what still waits afterwards. */
+    /** The operation left {@code UNKNOWN} for the state the evidence established; {@code backlog} is what still waits afterward. */
     record Reconciled(Operation operation, ReconciliationBacklog backlog) implements ReconcileOutcome {
 
         public Reconciled {

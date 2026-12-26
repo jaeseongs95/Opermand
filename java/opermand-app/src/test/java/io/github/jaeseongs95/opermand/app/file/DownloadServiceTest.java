@@ -67,7 +67,10 @@ import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DownloadServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -107,6 +110,7 @@ class DownloadServiceTest {
             TransferLimits.defaults(), StagingTimes.defaults(), DIGESTER, CLOCK);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4015")
     @Test
     @DisplayName("download handles elevated unbound root path fallback and reservation refusals")
     void downloadHandlesElevatedUnboundRootPathAndReservationRefusals() {
@@ -133,6 +137,7 @@ class DownloadServiceTest {
             assertThat(ns.outcome().texts().getFirst()).startsWith("ARTIFACT_QUOTA:"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4016")
     @Test
     @DisplayName("download handles sink local failure during Failed and Fetched, digest mismatch, and completeDownload failures")
     void downloadHandlesSinkFailuresDigestMismatchAndCompleteDownloadErrors() {

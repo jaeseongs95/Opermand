@@ -75,7 +75,10 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OperationIntakeTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -135,6 +138,7 @@ class OperationIntakeTest {
             ConcurrencyLimits.defaults(), gate, audit, outcomes, writes, attachments, IntakeRateLimiter.unlimited(CLOCK), CLOCK, noOpTxManager());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4051")
     @Test
     @DisplayName("14-arg constructor delegates cleanly and submits an operation")
     void fourteenArgConstructorSubmitsOperation() {
@@ -152,6 +156,7 @@ class OperationIntakeTest {
         verify(writes).announce(pending);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4052")
     @Test
     @DisplayName("submit ends audit lines and attaches suppressed exception when prepareInput fails and NOT_STORED audit also fails")
     void submitHandlesPrepareInputFailureAndNotStoredAuditFailure() {
@@ -171,6 +176,7 @@ class OperationIntakeTest {
             .satisfies(ex -> assertThat(ex.getSuppressed()).containsExactly(auditFail));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4053")
     @Test
     @DisplayName("submit handles DuplicateKeyException by resolving absent winner, contract conflict, and idempotent matching winner")
     void submitHandlesDuplicateKeyExceptionResolutionPaths() {

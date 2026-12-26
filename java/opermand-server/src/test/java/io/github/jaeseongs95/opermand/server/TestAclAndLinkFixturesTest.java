@@ -10,12 +10,17 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class TestAclAndLinkFixturesTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0934")
     @Test
     @DisplayName("requireSafeCmdPath rejects cmd.exe metacharacters including parentheses and all control characters")
     void rejectsUnsafeCmdCharacters(@TempDir Path tempDir) {
@@ -33,6 +38,7 @@ class TestAclAndLinkFixturesTest {
             .isEqualTo(safe.toAbsolutePath().normalize().toString());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0935")
     @Test
     @DisplayName("resolveCmdExecutable refuses blank SystemRoot/WINDIR and missing cmd.exe without bare fallback")
     void refusesBareCmdFallback(@TempDir Path tempDir) throws IOException {
@@ -52,6 +58,7 @@ class TestAclAndLinkFixturesTest {
             .isEqualTo(fakeCmd.toAbsolutePath().normalize().toString());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0936")
     @Test
     @DisplayName("readBoundedOutput caps retained bytes at maxBytes and marks truncated output")
     void boundsOutputAndFlagsTruncation() throws IOException {
@@ -70,6 +77,7 @@ class TestAclAndLinkFixturesTest {
         assertThat(overOut.text().length()).isLessThan(over.length);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0937")
     @Test
     @DisplayName("existingAncestor walks past a missing path beneath an existing directory")
     void existingAncestorHandlesMissingChild(@TempDir Path tempDir) {
@@ -79,6 +87,7 @@ class TestAclAndLinkFixturesTest {
             .isEqualTo(tempDir.toAbsolutePath().normalize());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0938")
     @Test
     @DisplayName("existingAncestor walks up missing child directories to an existing ancestor")
     void existingAncestorHandlesMissingTargets(@TempDir Path tempDir) {
@@ -88,43 +97,37 @@ class TestAclAndLinkFixturesTest {
     }
 
     /** Minimal wrapper allowing control/reserved characters to reach {@code requireSafeCmdPath} without OS Path parsing failure. */
-    private static final class UnsafeLiteralPath implements Path {
-        private final String raw;
-
-        private UnsafeLiteralPath(String raw) {
-            this.raw = raw;
-        }
-
+    private record UnsafeLiteralPath(String raw) implements Path {
         @Override
-        public Path toAbsolutePath() {
+        public @NonNull Path toAbsolutePath() {
             return this;
         }
 
         @Override
-        public Path normalize() {
+        public @NonNull Path normalize() {
             return this;
         }
 
         @Override
-        public String toString() {
+        public @NonNull String toString() {
             return raw;
         }
 
-        @Override public java.nio.file.FileSystem getFileSystem() { throw new UnsupportedOperationException(); }
+        @Override public java.nio.file.@NonNull FileSystem getFileSystem() { throw new UnsupportedOperationException(); }
         @Override public boolean isAbsolute() { return true; }
         @Override public Path getRoot() { throw new UnsupportedOperationException(); }
         @Override public Path getFileName() { throw new UnsupportedOperationException(); }
         @Override public Path getParent() { throw new UnsupportedOperationException(); }
         @Override public int getNameCount() { throw new UnsupportedOperationException(); }
-        @Override public Path getName(int index) { throw new UnsupportedOperationException(); }
-        @Override public Path subpath(int beginIndex, int endIndex) { throw new UnsupportedOperationException(); }
-        @Override public boolean startsWith(Path other) { throw new UnsupportedOperationException(); }
-        @Override public boolean endsWith(Path other) { throw new UnsupportedOperationException(); }
-        @Override public Path resolve(Path other) { throw new UnsupportedOperationException(); }
-        @Override public Path relativize(Path other) { throw new UnsupportedOperationException(); }
-        @Override public java.net.URI toUri() { throw new UnsupportedOperationException(); }
-        @Override public Path toRealPath(java.nio.file.LinkOption... options) { throw new UnsupportedOperationException(); }
-        @Override public java.nio.file.WatchKey register(java.nio.file.WatchService watcher, java.nio.file.WatchEvent.Kind<?>[] events, java.nio.file.WatchEvent.Modifier... modifiers) { throw new UnsupportedOperationException(); }
-        @Override public int compareTo(Path other) { throw new UnsupportedOperationException(); }
+        @Override public @NonNull Path getName(int index) { throw new UnsupportedOperationException(); }
+        @Override public @NonNull Path subpath(int beginIndex, int endIndex) { throw new UnsupportedOperationException(); }
+        @Override public boolean startsWith(@NonNull Path other) { throw new UnsupportedOperationException(); }
+        @Override public boolean endsWith(@NonNull Path other) { throw new UnsupportedOperationException(); }
+        @Override public @NonNull Path resolve(@NonNull Path other) { throw new UnsupportedOperationException(); }
+        @Override public @NonNull Path relativize(@NonNull Path other) { throw new UnsupportedOperationException(); }
+        @Override public java.net.@NonNull URI toUri() { throw new UnsupportedOperationException(); }
+        @Override public @NonNull Path toRealPath(java.nio.file.LinkOption @NonNull ... options) { throw new UnsupportedOperationException(); }
+        @Override public java.nio.file.@NonNull WatchKey register(java.nio.file.@NonNull WatchService watcher, java.nio.file.WatchEvent.@NonNull Kind<?> @NonNull [] events, java.nio.file.WatchEvent.@NonNull Modifier @NonNull ... modifiers) { throw new UnsupportedOperationException(); }
+        @Override public int compareTo(@NonNull Path other) { throw new UnsupportedOperationException(); }
     }
 }

@@ -3,7 +3,7 @@ package io.github.jaeseongs95.opermand.domain.operation;
 import java.time.Instant;
 import java.util.Objects;
 
-/** Whether, and when, a cancel was asked for while the operation was running. A cancel before dispatch is certain and needs no record: the operation is cancelled. */
+/** Whether, and when, a cancel was asked for while the operation was running. A cancel before dispatch is certain and needs no record: the operation is canceled. */
 public sealed interface CancellationRequest permits CancellationRequest.NotRequested, CancellationRequest.RequestedAt {
 
     /** Nobody asked for a cancel. */

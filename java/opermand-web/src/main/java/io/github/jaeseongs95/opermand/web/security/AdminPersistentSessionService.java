@@ -42,7 +42,7 @@ import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
  *   <li>Stores only SHA-256 token digests and coarse client fingerprints in {@link AdminSessionStore}.</li>
  *   <li>Performs atomic single-use CAS rotation on every persistent cookie restore with a 5-second concurrent-tab grace window;
  *       replaying a rotated token or presenting a mismatched client fingerprint immediately revokes the entire session family.</li>
- *   <li>Enforces strict absolute expiration (default 24h, configurable 15m..30d) with immediate downward policy capping and zero retroactive extension.</li>
+ *   <li>Enforces strict absolute expiration (default 24h, configurable 15m–30d) with immediate downward policy capping and zero retroactive extension.</li>
  * </ul>
  */
 public class AdminPersistentSessionService {
@@ -201,11 +201,11 @@ public class AdminPersistentSessionService {
             return AuthOutcome.INVALID;
         }
         AdminSessionFamily family = store.findFamily(token.familyId()).orElse(null);
-        if (!checkEligibleOrRevoke(family, policy, now)) {
+        if (revokeIfIneligible(family, policy, now)) {
             clearSessionCookie(response);
             return AuthOutcome.INVALID;
         }
-        if (!constantTimeHexEquals(family.clientHash(), presentedClientHash)) {
+        if (constantTimeHexDiffers(family.clientHash(), presentedClientHash)) {
             revokeCompromisedFamily(family, AdminSessionRevocationReason.CLIENT_MISMATCH, now);
             clearSessionCookie(response);
             return AuthOutcome.COMPROMISED;
@@ -243,7 +243,7 @@ public class AdminPersistentSessionService {
         boolean wonCas = store.markTokenRotated(tokenHash, now);
         if (!wonCas) {
             AdminSessionFamily latestFamily = store.findFamily(family.familyId()).orElse(null);
-            if (!checkEligibleOrRevoke(latestFamily, policy, now)) {
+            if (revokeIfIneligible(latestFamily, policy, now)) {
                 clearSessionCookie(response);
                 return AuthOutcome.INVALID;
             }
@@ -296,23 +296,23 @@ public class AdminPersistentSessionService {
         return live != null && isFamilyEligible(live, currentPolicy(), truncatedNow());
     }
 
-    private boolean checkEligibleOrRevoke(AdminSessionFamily family, AdminSessionPolicy policy, Instant now) {
+    private boolean revokeIfIneligible(AdminSessionFamily family, AdminSessionPolicy policy, Instant now) {
         if (family == null || family.isRevoked()) {
-            return false;
+            return true;
         }
         if (hasConfigOrModeMismatch(family)) {
             store.revokeFamily(family.familyId(), now, AdminSessionRevocationReason.CONFIG_CHANGED);
-            return false;
+            return true;
         }
         if (!now.isBefore(family.effectiveExpiresAt(policy.ttlMinutes()))) {
             store.revokeFamily(family.familyId(), now, AdminSessionRevocationReason.EXPIRED);
-            return false;
+            return true;
         }
-        return true;
+        return false;
     }
 
     private boolean hasConfigOrModeMismatch(AdminSessionFamily family) {
-        return !constantTimeHexEquals(family.configFingerprint(), settings.ownerConfigFingerprint())
+        return constantTimeHexDiffers(family.configFingerprint(), settings.ownerConfigFingerprint())
             || !settings.authMode().wire().equals(family.authMode());
     }
 
@@ -413,7 +413,7 @@ public class AdminPersistentSessionService {
         }
         Instant now = truncatedNow();
         AdminSessionFamily latest = rec != null ? store.findFamily(rec.familyId()).orElse(null) : null;
-        if (!checkEligibleOrRevoke(latest, currentPolicy(), now) || !store.updateAuthTime(latest.familyId(), now, now)) {
+        if (revokeIfIneligible(latest, currentPolicy(), now) || !store.updateAuthTime(latest.familyId(), now, now)) {
             if (response != null) {
                 clearSessionCookie(response);
             }
@@ -533,11 +533,11 @@ public class AdminPersistentSessionService {
         return StreamDigest.sha256().update(input.getBytes(StandardCharsets.UTF_8)).finishSha256().hex();
     }
 
-    private static boolean constantTimeHexEquals(String a, String b) {
+    private static boolean constantTimeHexDiffers(String a, String b) {
         if (a == null || b == null) {
-            return false;
+            return true;
         }
-        return MessageDigest.isEqual(a.getBytes(StandardCharsets.US_ASCII), b.getBytes(StandardCharsets.US_ASCII));
+        return !MessageDigest.isEqual(a.getBytes(StandardCharsets.US_ASCII), b.getBytes(StandardCharsets.US_ASCII));
     }
 
     private static CookieExtraction extractCookie(HttpServletRequest request) {

@@ -41,11 +41,14 @@ import io.github.jaeseongs95.opermand.domain.operation.StreamCapture;
 import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The execution timeline of an operation and the failure code that V7 lets the result store
  *. The table is the real one of the migrated H2 database.
  */
+@VeridgerKind("INT")
 @JournalTest
 class JdbcExecutionTimelineStoreTest {
 
@@ -64,6 +67,7 @@ class JdbcExecutionTimelineStoreTest {
         this.savepoints = savepoints;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0668")
     @Test
     @DisplayName("the instants of connected, request sent and closed are stored with the result and read back in order; the other phases are not stored")
     void theThreeInstantsAreStoredAndReadBack() {
@@ -82,6 +86,7 @@ class JdbcExecutionTimelineStoreTest {
         assertThat(journal.find(settled.id()).orElseThrow().snapshot()).as("the outcome itself is untouched").isEqualTo(settled.snapshot());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0669")
     @Test
     @DisplayName("execution timeline is append-only: unreached phases stay empty, missing phases append idempotently, conflicting timestamps are refused, and operation_result is never updated")
     void anUnreachedStepHasNoInstantAndTimelineIsAppendOnly() {
@@ -105,6 +110,7 @@ class JdbcExecutionTimelineStoreTest {
         assertThat(journal.find(settled.id()).orElseThrow().snapshot()).isEqualTo(settled.snapshot());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0670")
     @Test
     @DisplayName("an operation without a result keeps no timeline: asking gives an empty one, recording is refused as INVALID_OPERATION_RECORD, an unknown id reads empty")
     void anOperationWithoutAResultHasNowhereToKeepATimeline() {
@@ -117,6 +123,7 @@ class JdbcExecutionTimelineStoreTest {
             e -> assertThat(e.code()).isEqualTo(OperationErrorCode.INVALID_OPERATION_RECORD));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0671")
     @Test
     @DisplayName("a result that is stored again, here by the reconciliation of an unknown outcome, keeps the timeline of its execution")
     void aResultStoredAgainKeepsItsTimeline() {
@@ -130,13 +137,11 @@ class JdbcExecutionTimelineStoreTest {
         assertThat(timelines.timelineOf(unknown.id()).marks()).hasSize(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0672")
     @Test
     @DisplayName("/ V7: the failure code ARTIFACT_STORAGE_FULL of a download that the disk could not take is stored and read back (V1 allowed seven codes only)")
     void theStorageFullFailureCodeIsStored() {
-        ExecutionFailure failure = new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.ARTIFACT_STORAGE_FULL, RemoteOutcome.NOT_STARTED);
-        ExecutionOutcome notStarted = new ExecutionOutcome(ExecutionReason.INPUT_FAILED, RemoteState.NOT_DISPATCHED, new ExitStatus.NoExit(), SignalDelivery.NOT_SENT,
-            CleanupState.COMPLETE, Reconciliation.NOT_REQUIRED, OutputState.NOT_REPORTED, CaptureState.NOT_REPORTED, new TimeoutMs.None(), new StreamCapture.NotCaptured(),
-            new StreamCapture.NotCaptured(), failure, ResultFlag.FAILED, List.of("ARTIFACT_STORAGE_FULL"), new CompletionEvidence.NoEvidence());
+        ExecutionOutcome notStarted = storageFullNotStartedOutcome();
 
         Operation failed = settledAfterRunning("full", notStarted);
 
@@ -154,5 +159,12 @@ class JdbcExecutionTimelineStoreTest {
         Operation starting = ((ClaimResult.Claimed) claimed).operation();
         Operation running = journal.save(starting.markRunning(T.plusSeconds(3)), starting.version());
         return journal.save(running.settle(outcome, T.plusSeconds(5)), running.version());
+    }
+
+    private static ExecutionOutcome storageFullNotStartedOutcome() {
+        ExecutionFailure failure = new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.ARTIFACT_STORAGE_FULL, RemoteOutcome.NOT_STARTED);
+        return new ExecutionOutcome(ExecutionReason.INPUT_FAILED, RemoteState.NOT_DISPATCHED, new ExitStatus.NoExit(), SignalDelivery.NOT_SENT,
+            CleanupState.COMPLETE, Reconciliation.NOT_REQUIRED, OutputState.NOT_REPORTED, CaptureState.NOT_REPORTED, new TimeoutMs.None(), new StreamCapture.NotCaptured(),
+            new StreamCapture.NotCaptured(), failure, ResultFlag.FAILED, List.of("ARTIFACT_STORAGE_FULL"), new CompletionEvidence.NoEvidence());
     }
 }

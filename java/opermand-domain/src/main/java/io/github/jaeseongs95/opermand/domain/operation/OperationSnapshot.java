@@ -79,6 +79,10 @@ public record OperationSnapshot(OperationId id, RequestKey requestKey, OwnerId o
 
     /** The same operation one transition later: the new state, version plus one, the instant of the transition. */
     OperationSnapshot advanced(OperationState next, Instant at) {
+        Objects.requireNonNull(at, "at");
+        if (at.isBefore(createdAt)) {
+            throw new IllegalArgumentException("A transition timestamp cannot precede createdAt");
+        }
         return new OperationSnapshot(id, requestKey, owner, targetId, targetRevision, kind, input, contractDigest, createdAt, expiry, conflictKey, next, version + 1, at,
             approvalMode, decision, settlement, recovery, cancellation, profile, audit, reconciledAs);
     }

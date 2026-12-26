@@ -23,7 +23,10 @@ import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class PrivateStoragesPolicyTest {
 
     private static FileStore fakeStore(String type, boolean posix) {
@@ -85,6 +88,7 @@ class PrivateStoragesPolicyTest {
         };
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0484")
     @Test
     @DisplayName("FAT/exFAT and unprotected stores return structured StoreCapability diagnostics and throw UnsafeStorageException")
     void handlesUnprotectedAndFatExfatStoresExplicitly(@TempDir Path dir) throws IOException {
@@ -119,6 +123,7 @@ class PrivateStoragesPolicyTest {
             supported -> assertThat(supported.storeType()).isEqualTo("ext4"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0485")
     @Test
     @DisplayName("PosixPrivateStorage and AclPrivateStorage enforce strict owner-only permissions on private key files")
     void enforcesOwnerOnlyPermissionsOnPosixAndAcl(@TempDir Path dir) throws IOException {

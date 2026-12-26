@@ -134,6 +134,23 @@ function fieldDesc(key) {
   return val === i18nKey ? '' : val;
 }
 
+const ENV_ERROR_KEYS = {
+  ENV_ACKNOWLEDGEMENT_REQUIRED: 'envErrAckRequired',
+  ENV_REVISION_CONFLICT: 'envErrRevisionConflict',
+  ENV_KEY_REMOVED: 'envErrKeyRemoved',
+  ENV_KEY_DISALLOWED: 'envErrKeyDisallowed',
+  ENV_KEY_READ_ONLY: 'envErrKeyReadOnly',
+  INVALID_OPERATION_INPUT: 'envErrInvalidInput',
+};
+
+function formatEnvError(err) {
+  const code = typeof err?.code === 'string' ? err.code : '';
+  if (code && Object.hasOwn(ENV_ERROR_KEYS, code)) {
+    return t(ENV_ERROR_KEYS[code]);
+  }
+  return err?.message || t('requestFailed');
+}
+
 function defaultPlaceholder(meta) {
   if (!meta?.defaultVal) return '';
   const unit = formatUnitHint(meta.kind, meta.defaultVal);
@@ -268,6 +285,7 @@ export async function renderBridgeView(
       }
 
       const ack = el('input', { type: 'checkbox' });
+      const ackHint = el('span', { className: 'muted small-meta env-ack-hint', textContent: t('envAckRequiredHint') });
       const dirtyBadge = el('span', { className: 'pill warn', hidden: true });
       const tabDirtyCounts = new Map();
 
@@ -574,7 +592,7 @@ export async function renderBridgeView(
           if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
             await showStepUpPrompt(performRestart, [restartBtn, saveBtn]);
           } else {
-            showErrorFeedback(feedbackSlot, err.message);
+            showErrorFeedback(feedbackSlot, formatEnvError(err));
           }
         }
       }
@@ -586,9 +604,24 @@ export async function renderBridgeView(
         textContent: t('restart'),
         onClick: async () => {
           feedbackSlot.replaceChildren();
-          await runLocked(restartBtn, performRestart);
+          if (!ack.checked) {
+            feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('envErrAckRequired')));
+            ack.focus?.();
+            return;
+          }
+          await runLocked(restartBtn, performRestart, { syncDisabled: syncActionAvailability });
         },
       });
+
+      function syncActionAvailability() {
+        const ready = ack.checked;
+        saveBtn.disabled = !ready;
+        restartBtn.disabled = !ready;
+        ackHint.hidden = ready;
+      }
+
+      ack.addEventListener('change', syncActionAvailability);
+      syncActionAvailability();
 
       async function performSave(changes) {
         try {
@@ -606,7 +639,7 @@ export async function renderBridgeView(
           if (err.code === API_ERROR_CODE.OWNER_REAUTH_REQUIRED) {
             await showStepUpPrompt(() => performSave(changes), [saveBtn, restartBtn]);
           } else {
-            showErrorFeedback(feedbackSlot, err.message);
+            showErrorFeedback(feedbackSlot, formatEnvError(err));
           }
         }
       }
@@ -617,12 +650,17 @@ export async function renderBridgeView(
         onSubmit: async ev => {
           ev.preventDefault();
           feedbackSlot.replaceChildren();
+          if (!ack.checked) {
+            feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, t('envErrAckRequired')));
+            ack.focus?.();
+            return;
+          }
           const changes = computeChanges();
           if (Object.keys(changes).length === 0) {
             feedbackSlot.replaceChildren(alertBox(ALERT_TONE.INFO, t('noChangesToSave')));
             return;
           }
-          await runLocked(saveBtn, () => performSave(changes));
+          await runLocked(saveBtn, () => performSave(changes), { syncDisabled: syncActionAvailability });
         },
       },
       el('div', { className: 'env-toolbar' },
@@ -643,7 +681,10 @@ export async function renderBridgeView(
       emptyFilterSlot,
       ...tabSpecs.map(s => s.panel),
       el('div', { className: 'env-sticky-bar' },
-        el('label', { className: 'inline-check env-ack-check' }, ack, ` ${t('acknowledgeEnvRestart')}`),
+        el('div', { className: 'env-ack-group' },
+          el('label', { className: 'inline-check env-ack-check' }, ack, ` ${t('acknowledgeEnvRestart')}`),
+          ackHint
+        ),
         el('div', { className: 'actions env-sticky-actions' }, discardBtn, saveBtn, restartBtn)
       ));
 

@@ -24,7 +24,7 @@ final class CommandTokenizer {
         this.text = text;
     }
 
-    /** The segments of a command with quotes honoured. A quote left open reads the whole command again with quotes as ordinary characters (CL-T07). */
+    /** The segments of a command with quotes honored. A quote left open reads the whole command again with quotes as ordinary characters (CL-T07). */
     List<Segment> segments(String command, Dialect dialect) {
         return segments(command, true, dialect);
     }

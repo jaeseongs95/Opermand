@@ -22,12 +22,16 @@ import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ArtifactModelValidationTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
     private static final Sha256Digester DIGESTER = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3946")
     @Test
     @DisplayName("ArtifactSpec, ArtifactRecord, StagingTimes, ArtifactBudget, and ArtifactProvenance enforce invariants")
     void artifactValueTypesEnforceInvariants() {

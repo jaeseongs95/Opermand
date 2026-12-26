@@ -18,13 +18,17 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DelegatingDataSource;
 
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * a run uses the one connection it opened. An error translator made from the data source ({@code new SQLErrorCodeSQLExceptionTranslator(dataSource)}) opens a connection
  * of its own to read the product name, which the runner has already read from its connection; the count of {@code getConnection()} shows whether that is so.
  */
+@VeridgerKind("MIG")
 class MigrationConnectionTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0216")
     @Test
     @DisplayName("a run that applies two scripts calls getConnection() once")
     void aRunOpensOneConnection() {

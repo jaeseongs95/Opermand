@@ -13,7 +13,7 @@ import java.util.regex.Pattern;
 /**
  * Finds the commands that a command line starts inside itself, so that the classifier can judge each one and take the highest class (vendor {@code nestedCommands},
  * policy/classifier.js:1030-1198, rules CL-N01 to CL-N09): command and process substitutions, backticks, what an awk program runs, the program an interpreter is
- * given, find's {@code -exec} command, the segment before a pipe into an interpreter, and, when asked to, an operand that has white space in it and so may be a command.
+ * given, find's {@code -exec} command, the segment before a pipe into an interpreter, and, when asked to do so, an operand that has white space in it and so may be a command.
  */
 final class NestedCommands {
 

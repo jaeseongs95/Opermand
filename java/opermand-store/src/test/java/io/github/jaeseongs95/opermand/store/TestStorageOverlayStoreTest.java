@@ -10,9 +10,13 @@ import java.util.Objects;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class TestStorageOverlayStoreTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4116")
     @Test
     @DisplayName("isCandidateStore allows backing-store regular files on OverlayFS while rejecting directories, non-overlay foreign mounts, and excluded pseudo/network filesystems")
     void isCandidateStoreHandlesOverlayAndExclusions() {

@@ -224,6 +224,7 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
     policyUnavailable = true;
     feedbackSlot.replaceChildren(alertBox(ALERT_TONE.INFO, t('sessionPolicyUnavailable', {}, activeLang)));
   }
+  revokeAllBtn.disabled = policyUnavailable;
 
   async function showStepUpForSession(retryFn, lockButtons = []) {
     await mountLiveStepUp(feedbackSlot, {

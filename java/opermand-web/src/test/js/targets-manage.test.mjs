@@ -3,6 +3,11 @@ import test from 'node:test';
 import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 import { assertAbortsOnRouteLeave } from './helpers/test-fixtures.mjs';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UI');
+
+
 class FakeElement extends BaseFakeElement {
   append(...nodes) {
     super.append(...nodes);
@@ -47,7 +52,7 @@ function jsonResponse(obj, status = 200) {
 
 const VALID_PIN = 'SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU';
 
-test('validateTargetFormInput enforces id length, SHA256 pin, port range, and Windows constraints', () => {
+test('validateTargetFormInput enforces id length, SHA256 pin, port range, and Windows constraints', veridgerCase('SSH_PORTAL-TC-UI-0225', () => {
   assert.equal(validateTargetFormInput({
     targetId: 'a'.repeat(30),
     profileMode: 'direct',
@@ -109,9 +114,9 @@ test('validateTargetFormInput enforces id length, SHA256 pin, port range, and Wi
     queueCapacity: '50',
     maxConcurrency: '8',
   }).ok, true);
-});
+}));
 
-test('payload builders format attach, update (keep/replace/clear), and toggle payloads cleanly', () => {
+test('payload builders format attach, update (keep/replace/clear), and toggle payloads cleanly', veridgerCase('SSH_PORTAL-TC-UI-0226', () => {
   const attach = buildAttachPayload({
     targetId: 'edge-1',
     displayName: 'Edge One',
@@ -170,9 +175,9 @@ test('payload builders format attach, update (keep/replace/clear), and toggle pa
   assert.equal(toggled.privateKeyAction, 'keep');
   assert.equal(toggled.passwordAction, 'keep');
   assert.equal(toggled.passphraseAction, 'keep');
-});
+}));
 
-test('renderManagedTargetsPanel lists servers, runs connection test, toggles enabled, and detaches safely', async () => {
+test('renderManagedTargetsPanel lists servers, runs connection test, toggles enabled, and detaches safely', veridgerCase('SSH_PORTAL-TC-UI-0227', async () => {
   const calls = [];
   let version = 1;
   let targets = [
@@ -257,9 +262,9 @@ test('renderManagedTargetsPanel lists servers, runs connection test, toggles ena
   await new Promise(r => setTimeout(r, 10));
   assert.equal(calls.some(c => c.method === 'DELETE' && c.url.includes('expectedVersion=2')), true);
   assert.equal(refreshedCount, 2);
-});
+}));
 
-test('target edit form omits duplicate capacity inputs, preserves existing capacity overrides, hides direct-only fields in existing mode, and links to Capacity tab', async () => {
+test('target edit form omits duplicate capacity inputs, preserves existing capacity overrides, hides direct-only fields in existing mode, and links to Capacity tab', veridgerCase('SSH_PORTAL-TC-UI-0228', async () => {
   const putPayloads = [];
   let openedCapacityTab = false;
   const target = {
@@ -345,9 +350,9 @@ test('target edit form omits duplicate capacity inputs, preserves existing capac
   assert.equal(putPayloads.length, 1);
   assert.equal(putPayloads[0].queueCapacity, 42);
   assert.equal(putPayloads[0].maxConcurrency, 7);
-});
+}));
 
-test('target refresh button locks while fetching, preserves open edit form state, and ignores stale responses', async () => {
+test('target refresh button locks while fetching, preserves open edit form state, and ignores stale responses', veridgerCase('SSH_PORTAL-TC-UI-0229', async () => {
   let resolveSlow;
   let fetchCount = 0;
   const target = {
@@ -381,13 +386,13 @@ test('target refresh button locks while fetching, preserves open edit form state
   await new Promise(r => setTimeout(r, 10));
   assert.equal(refreshBtn.disabled, false);
   assert.equal(container.queryAll(n => n.id === 'tm-display')[0].value, 'Unsaved Custom Name');
-});
+}));
 
-test('renderManagedTargetsPanel propagates route AbortSignal and aborts in-flight inventory fetch on route leave', async () => {
+test('renderManagedTargetsPanel propagates route AbortSignal and aborts in-flight inventory fetch on route leave', veridgerCase('SSH_PORTAL-TC-UI-0230', async () => {
   await assertAbortsOnRouteLeave('targets-manage', renderManagedTargetsPanel);
-});
+}));
 
-test('validateTargetFormInput and buildAttachPayload cover remaining host, port, user, capacity, and existing-profile branches', () => {
+test('validateTargetFormInput and buildAttachPayload cover remaining host, port, user, capacity, and existing-profile branches', veridgerCase('SSH_PORTAL-TC-UI-0231', () => {
   assert.equal(validateTargetFormInput({ targetId: 'a1', profileMode: 'direct', host: '', port: 22, user: 'ops', trustedHostKey: VALID_PIN }).key, 'targetErrHost');
   assert.equal(validateTargetFormInput({ targetId: 'a1', profileMode: 'direct', host: '10.0.0.1', port: 0, user: 'ops', trustedHostKey: VALID_PIN }).key, 'targetErrPort');
   assert.equal(validateTargetFormInput({ targetId: 'a1', profileMode: 'direct', host: '10.0.0.1', port: 22, user: '', trustedHostKey: VALID_PIN }).key, 'targetErrUser');
@@ -407,9 +412,9 @@ test('validateTargetFormInput and buildAttachPayload cover remaining host, port,
   assert.equal(existingAttach.writeProfile, 'win_rw');
   assert.equal(existingAttach.windowsWorkdir, 'C:\\Work');
   assert.equal(existingAttach.allowedRoot, null);
-});
+}));
 
-test('renderManagedTargetsPanel covers add/cancel form, validation errors, step-up reauth, unreachable test, detach cancel/edit-close, and fallback', async () => {
+test('renderManagedTargetsPanel covers add/cancel form, validation errors, step-up reauth, unreachable test, detach cancel/edit-close, and fallback', veridgerCase('SSH_PORTAL-TC-UI-0232', async () => {
   let version = 1;
   let attachStepUpDone = false;
   let testMode = 'unreachable';
@@ -582,4 +587,4 @@ test('renderManagedTargetsPanel covers add/cancel form, validation errors, step-
   const errContainer = new FakeElement('div');
   await renderManagedTargetsPanel(errContainer, {});
   assert.ok(errContainer.queryAll(n => n.textContent.includes('inventory down')).length > 0);
-});
+}));

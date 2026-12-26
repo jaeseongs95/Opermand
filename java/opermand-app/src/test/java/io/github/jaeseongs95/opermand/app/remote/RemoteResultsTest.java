@@ -23,11 +23,14 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The sealed results of the ports. Each {@code switch} below has no {@code default}: a variant added to a result without a decision here does not compile, which is how
  * "a confirmed refusal" and "an outcome that is not known" stay apart (stage 3 design 2.2, 4.2, 6.2).
  */
+@VeridgerKind("UNIT")
 class RemoteResultsTest {
 
     private static final Instant T0 = Instant.parse("2026-11-12T00:00:00Z");
@@ -119,6 +122,7 @@ class RemoteResultsTest {
         };
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4085")
     @Test
     @DisplayName("S3-SF-04 S3-SF-05 an upload is published, refused, rolled back, unconfirmed or not dispatched, and only Published can settle the operation as completed")
     void uploadResultsKeepRefusalAndUncertaintyApart() {
@@ -133,6 +137,7 @@ class RemoteResultsTest {
         assertThatThrownBy(() -> new UploadResult.RolledBack(TransferErrorCode.PERMISSION_DENIED, new FileDiagnostic.None(), null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4086")
     @Test
     @DisplayName("S3-SF-05 an unconfirmed upload names its cause; a leftover file is named, and every cause is an outcome the owner reconciles")
     void unconfirmedCausesAreNamed() {
@@ -144,6 +149,7 @@ class RemoteResultsTest {
         assertThatThrownBy(() -> new UnconfirmedCause.RestoreUnconfirmed("x".repeat(256))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4087")
     @Test
     @DisplayName("S3-SF-06 S3-SF-07 S3-SF-08 S3-SF-09 a download is fetched, refused, too large or failed; a fetched file is verified, a too-large one is above its limit")
     void downloadResultsReadOnly() {
@@ -159,6 +165,7 @@ class RemoteResultsTest {
         assertThatThrownBy(() -> new DownloadResult.TooLarge(10, 0)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4088")
     @Test
     @DisplayName("S3-SF-10 a shortage of space on the target is a diagnostic of its own, not a permission refusal")
     void noSpaceIsNotAPermissionProblem() {
@@ -167,6 +174,7 @@ class RemoteResultsTest {
         assertThatThrownBy(() -> new FileDiagnostic.SftpStatus(-1)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4089")
     @Test
     @DisplayName("S3-SF-11 a target that cannot set permission bits answers Unsupported with a reason, and the results are five closed variants")
     void permissionResults() {
@@ -179,6 +187,7 @@ class RemoteResultsTest {
         assertThatThrownBy(() -> new PermissionResult.Unsupported(null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4090")
     @Test
     @DisplayName("S3-EL-03 S3-EL-04 an elevation check is granted, denied, not applicable to an operating system, or unavailable; a plan is one of three values")
     void elevationResultsAndPlans() {
@@ -190,6 +199,7 @@ class RemoteResultsTest {
         assertThat(plans.stream().map(RemoteResultsTest::name).toList()).containsExactly("sudo", "windows", "not-supported");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4091")
     @Test
     @DisplayName("S3-SF-15 the path policy answers enforce, bypass, not applicable or unconfirmed")
     void pathPolicyDecisions() {
@@ -198,6 +208,7 @@ class RemoteResultsTest {
         assertThat(all.stream().map(RemoteResultsTest::name).toList()).containsExactly("enforce", "bypass", "not-applicable", "unconfirmed");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4092")
     @Test
     @DisplayName("S3-SS-08 S3-SS-10 a profile lookup is found or not configured by name")
     void profileLookups() {
@@ -209,6 +220,7 @@ class RemoteResultsTest {
         assertThatThrownBy(() -> new ProfileLookup.Found(null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4093")
     @Test
     @DisplayName("S3-EX-01 an execution report holds the domain outcome and the timeline, and the outcome decides the state as the domain says")
     void executionReportKeepsTheDomainOutcome() {

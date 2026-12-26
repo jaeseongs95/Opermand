@@ -71,7 +71,10 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ExecutionDispatcherTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -110,6 +113,7 @@ class ExecutionDispatcherTest {
         when(checks.guardFor(any())).thenAnswer(inv -> new StartGuard(checks, inv.getArgument(0)));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3978")
     @Test
     @DisplayName("step handles ExpireQueued, Saturated, DuplicateKeyException, version conflict, and other claim refusals")
     void stepHandlesExpireSaturatedAndClaimExceptions() {
@@ -145,6 +149,7 @@ class ExecutionDispatcherTest {
         assertThat(dispatcher.step()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3979")
     @Test
     @DisplayName("drain catches runtime failures, caps MAX_STEPS per round, and re-schedules when woken during finally")
     void drainHandlesRuntimeErrorsMaxStepsAndConcurrentWake() {
@@ -179,6 +184,7 @@ class ExecutionDispatcherTest {
         assertThat(selectCount.get()).isEqualTo(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3980")
     @Test
     @DisplayName("start handles executor rejection by releasing running state and refusing or cancelling the operation")
     void startHandlesExecutorRejectionAndRefuseOrCancelStates() {
@@ -225,6 +231,7 @@ class ExecutionDispatcherTest {
         verify(writes).store(any(), eq(starting.version()));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3981")
     @Test
     @DisplayName("settle handles missing operation, already-settled state, store persistence error, and timeline persistence failure")
     void settleCoversMissingNonActivePersistenceFailureAndTimelineFailure() {
@@ -273,6 +280,7 @@ class ExecutionDispatcherTest {
         verify(outcomes, times(1)).recordOutcome(completedOp);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3982")
     @Test
     @DisplayName("supports ConcurrencyLimitsSource constructor, aborts mid-drain claims on close, and handles closeAndDrain interruption and zero-timeout busy runs")
     void coversLimitsSourceMidDrainCloseAndShutdownDrainInterruptions() throws Exception {
@@ -332,6 +340,7 @@ class ExecutionDispatcherTest {
         assertThat(restoredInterrupt.get()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3983")
     @Test
     @DisplayName("retries optimistic CAS conflicts during refuseOrCancel and settle, stops on terminal reloads, and wraps unrecoverable persistence conflicts")
     void coversRefuseOrCancelAndSettleCasRetryPaths() {

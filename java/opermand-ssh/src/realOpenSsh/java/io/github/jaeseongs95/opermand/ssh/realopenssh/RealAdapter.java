@@ -54,6 +54,17 @@ final class RealAdapter implements AutoCloseable {
     }
 
     static RealAdapter start(OpenSshTarget target, Path root) throws IOException {
+        SessionSetup setup = createSessionPool(target, target.port(), root);
+        ChannelOpening opening = new ChannelOpening(setup.scheduler(), Clock.systemUTC());
+        return new RealAdapter(setup.scheduler(), setup.pool(),
+            new MinaRemoteForwarder(setup.pool(), opening, setup.scheduler(), setup.taskExecutor(), Clock.systemUTC()));
+    }
+
+    record SessionSetup(SshSettings settings, ThreadPoolTaskScheduler scheduler, SimpleAsyncTaskExecutor taskExecutor, SshSessionPool pool) {
+    }
+
+    /** Wires the session pool and its scheduler/executor over the real OpenSSH server at {@code port}. */
+    static SessionSetup createSessionPool(OpenSshTarget target, int port, Path root) throws IOException {
         PrivateFiles guard = new PrivateFiles(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         Path record = root.resolve("private-state").resolve("known_hosts");
         guard.createPrivateFile(record);
@@ -61,7 +72,7 @@ final class RealAdapter implements AutoCloseable {
         SshSettings defaults = SshSettings.defaults(record);
         SshSettings settings = new SshSettings(defaults.connectTimeout(), defaults.heartbeatInterval(), defaults.heartbeatNoReplyMax(), defaults.idleProbeAfter(),
             defaults.execReplyTimeout(), defaults.channelPermits(), defaults.consecutiveOpenRejections(), HostKeyMode.STRICT, record);
-        ConnectionProfile profile = new ConnectionProfile(target.host(), target.port(), target.user(), Setting.unset(), Setting.unset(), AuthMethod.KEY, Setting.unset(),
+        ConnectionProfile profile = new ConnectionProfile(target.host(), port, target.user(), Setting.unset(), Setting.unset(), AuthMethod.KEY, Setting.unset(),
             Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY);
         SecretValue key = SecretValue.of(Files.readString(target.keyFile()));
         ProxyJumpResolver resolver = new ProxyJumpResolver(alias -> new ProfileLookup.Found(profile),
@@ -77,9 +88,7 @@ final class RealAdapter implements AutoCloseable {
         SessionConnector connector = new SessionConnector(resolver, new MinaClientFactory(settings, new SshAlgorithmPolicy()), hostKeys, settings);
         SshSessionPool pool = new SshSessionPool(settings, connector, Clock.systemUTC(), taskExecutor, scheduler, SessionReapSettings.defaults());
         pool.afterPropertiesSet();
-        ChannelOpening opening = new ChannelOpening(scheduler, Clock.systemUTC());
-        return new RealAdapter(scheduler, pool,
-            new MinaRemoteForwarder(pool, opening, scheduler, taskExecutor, Clock.systemUTC()));
+        return new SessionSetup(settings, scheduler, taskExecutor, pool);
     }
 
     MinaRemoteForwarder forwarder() {

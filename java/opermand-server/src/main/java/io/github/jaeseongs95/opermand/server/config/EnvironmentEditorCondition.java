@@ -16,7 +16,7 @@ final class EnvironmentEditorCondition implements Condition {
     @Override
     public boolean matches(ConditionContext context, @NonNull AnnotatedTypeMetadata metadata) {
         Environment env = context.getEnvironment();
-        if (!RuntimeEnvOverrideLoader.isEnabled(env)) {
+        if (RuntimeEnvOverrideLoader.isDisabled(env)) {
             return false;
         }
         return RuntimeEnvOverrideLoader.hasExplicitEnvFile(env)

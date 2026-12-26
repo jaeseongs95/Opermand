@@ -5,9 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class HostKeyModeTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0472")
     @Test
     @DisplayName("parse defaults null/blank to STRICT, normalizes case/whitespace, and rejects unsupported values")
     void parseHandlesDefaultsCaseAndRejection() {
@@ -26,6 +30,7 @@ class HostKeyModeTest {
             .hasMessageContaining("BRIDGE_HOST_KEY_MODE must be strict or tofu");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0473")
     @Test
     @DisplayName("fromWireValue strictly matches canonical lowercase wire values only")
     void fromWireValueStrictMatching() {

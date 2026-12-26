@@ -50,7 +50,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class WindowsMetadataPreservingReplacerTest {
 
     private static final RemoteTarget TARGET = new RemoteTarget(
@@ -88,6 +91,7 @@ class WindowsMetadataPreservingReplacerTest {
             List.of(), new CompletionEvidence.NoEvidence());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0778")
     @Test
     @DisplayName("WindowsMetadataPreservingReplacer applies only to WindowsRemotePath instances")
     void appliesOnlyToWindowsPaths() {
@@ -99,6 +103,7 @@ class WindowsMetadataPreservingReplacerTest {
         assertThat(replacer.applies(null)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0779")
     @Test
     @DisplayName("Path and sibling names travel strictly as Base64 data inside the stdin script and invoke ReplaceFile fail-closed")
     void inputsTravelAsBase64DataAndFailClosed() {
@@ -119,6 +124,7 @@ class WindowsMetadataPreservingReplacerTest {
         assertThat(executor.commandLines.getFirst()).doesNotContain("dir [1]").doesNotContain(TEMP_NAME);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0780")
     @Test
     @DisplayName("Exit codes 0, 3, 4, 5, 6, 7 and unexpected exit codes map to the exact replacement outcomes")
     void mapsAllExitCodes() {
@@ -140,6 +146,7 @@ class WindowsMetadataPreservingReplacerTest {
             .isEqualTo(new MetadataPreservingReplacer.Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(BACKUP_NAME)));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0781")
     @Test
     @DisplayName("Transport loss, deadline, cancel, channel open failure, connect failure, and non-exited statuses fail closed as RestoreUnconfirmed")
     void mapsNonCleanExecutionOutcomesToRestoreUnconfirmed() {
@@ -160,6 +167,7 @@ class WindowsMetadataPreservingReplacerTest {
         assertThat(replaceWith(customOutcome(ExecutionReason.EXIT, new ExitStatus.NoExit(), new ExecutionFailure.Unclassified()))).isEqualTo(expected);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0782")
     @Test
     @DisplayName("Invalid sibling names or non-Windows target paths are refused before invoking the remote executor")
     void rejectsInvalidNamesAndNonWindowsPathsWithoutDispatching() {
@@ -180,6 +188,7 @@ class WindowsMetadataPreservingReplacerTest {
         assertThat(executor.stdins).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0783")
     @Test
     @DisplayName("Null arguments are rejected eagerly")
     void rejectsNullArguments() {
@@ -196,6 +205,7 @@ class WindowsMetadataPreservingReplacerTest {
         assertThatThrownBy(() -> replacer.replace(TARGET, PATH, TEMP_NAME, BACKUP_NAME, null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0784")
     @Test
     @Tag("windows-only")
     @DisplayName("Real PowerShell replacement preserves protected explicit NTFS DACL, owner, Low integrity label, and creation time, and refuses NTFS junctions and read-only targets")
@@ -223,7 +233,7 @@ class WindowsMetadataPreservingReplacerTest {
         Path realDir = Files.createDirectory(tempDir.resolve("realdir"));
         Path targetFile = Files.writeString(realDir.resolve("target.txt"), "original-bytes", StandardCharsets.UTF_8);
         String encodedTarget = Base64.getEncoder().encodeToString(targetFile.toString().getBytes(StandardCharsets.UTF_8));
-        String setupScript = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';"
+        String setupAndInspectScript = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';"
             + "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encodedTarget + "'));"
             + "$t=New-Object DateTime(2020,1,2,3,4,5,[DateTimeKind]::Utc);"
             + "[IO.File]::SetCreationTimeUtc($p,$t);"
@@ -234,9 +244,15 @@ class WindowsMetadataPreservingReplacerTest {
             + "$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($u,'FullControl','Allow')));"
             + "Set-Acl -LiteralPath $p -AclObject $acl;"
             + "& icacls.exe $p /setintegritylevel Low | Out-Null;"
-            + "if($LASTEXITCODE -ne 0){exit 11};exit 0";
-        runLocalPowerShell(setupScript);
-
+            + "if($LASTEXITCODE -ne 0){exit 11};"
+            + "Write-Output ('SDDL=' + (Get-Acl -LiteralPath $p).Sddl);"
+            + "Write-Output ('CTIME=' + [IO.File]::GetCreationTimeUtc($p).ToString('o'));"
+            + "$save=$p + '.sddl.tmp';"
+            + "try{& icacls.exe $p /save $save | Out-Null;"
+            + "if($LASTEXITCODE -ne 0){exit 12};"
+            + "$saved=([IO.File]::ReadAllText($save,[Text.Encoding]::Unicode) -replace \"`r?`n\",' | ');"
+            + "Write-Output ('ICACLS_SDDL=' + $saved)}finally{if([IO.File]::Exists($save)){[IO.File]::Delete($save)}};"
+            + "exit 0";
         String inspectScript = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';"
             + "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encodedTarget + "'));"
             + "Write-Output ('SDDL=' + (Get-Acl -LiteralPath $p).Sddl);"
@@ -247,7 +263,7 @@ class WindowsMetadataPreservingReplacerTest {
             + "$saved=([IO.File]::ReadAllText($save,[Text.Encoding]::Unicode) -replace \"`r?`n\",' | ');"
             + "Write-Output ('ICACLS_SDDL=' + $saved)}finally{if([IO.File]::Exists($save)){[IO.File]::Delete($save)}};"
             + "exit 0";
-        String beforeOut = runLocalPowerShell(inspectScript);
+        String beforeOut = runLocalPowerShell(setupAndInspectScript);
         String sddlBefore = requiredLineValue(beforeOut, "SDDL=");
         String ctimeBefore = requiredLineValue(beforeOut, "CTIME=");
         String icaclsSddlBefore = requiredLineValue(beforeOut, "ICACLS_SDDL=");

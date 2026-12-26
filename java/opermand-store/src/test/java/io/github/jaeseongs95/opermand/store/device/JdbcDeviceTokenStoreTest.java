@@ -20,13 +20,17 @@ import io.github.jaeseongs95.opermand.domain.device.DeviceTokenSecretDigest;
 import io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * verifies {@link JdbcDeviceTokenStore} persists only the SHA-256 digest (no raw secret column),
  * supports idempotent append-only revocation, and projects summaries without digests.
  */
+@VeridgerKind("SEC")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcDeviceTokenStoreTest {
 
     private static final String DIGEST_A = "a".repeat(64);
@@ -48,10 +52,11 @@ class JdbcDeviceTokenStoreTest {
         jdbc.update("DELETE FROM device_token");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0539")
     @Test
     @DisplayName("stores only SHA-256 hex digest, lists summaries in order, and revokes idempotently without UPDATE/DELETE")
     void storesDigestOnlyAndRevokesIdempotently() {
-        JdbcDeviceTokenStore store = new JdbcDeviceTokenStore(jdbcClient, timestamps);
+        JdbcDeviceTokenStore store = new JdbcDeviceTokenStore(jdbcClient, jdbc, timestamps);
 
         List<String> columns = jdbc.queryForList(
             "SELECT LOWER(COLUMN_NAME) FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = 'PUBLIC' AND TABLE_NAME = 'DEVICE_TOKEN' ORDER BY ORDINAL_POSITION",

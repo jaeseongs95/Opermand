@@ -99,7 +99,10 @@ import io.github.jaeseongs95.opermand.web.security.LoginThrottle;
 import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.security.OAuthHandoffCookie;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class OAuthControllersMockMvcTest {
 
     private static final String PUBLIC_URL = "https://mcp.example/mcp";
@@ -217,6 +220,7 @@ class OAuthControllersMockMvcTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0303")
     @Test
     void metadataEndpointsReturnPrmAsmAndJwksWithSnakeCaseWireNames() throws Exception {
         mockMvc.perform(get("/.well-known/oauth-protected-resource"))
@@ -252,6 +256,7 @@ class OAuthControllersMockMvcTest {
             .andExpect(jsonPath("$.keys[0].alg").value("EdDSA"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0304")
     @Test
     void endToEndAuthorizeConsentTokenRefreshAndRevokeOverMockMvc() throws Exception {
         // 1. Register a confidential client via Admin API
@@ -659,6 +664,7 @@ class OAuthControllersMockMvcTest {
             .andExpect(jsonPath("$.token_endpoint_auth_method").value("none"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0305")
     @Test
     void controlEndpointsSwitchModeLockUrlsRequireStepUpAndMapRefusals() throws Exception {
         mockMvc.perform(get("/api/oauth/control").session(ownerSession).principal(ownerAuth))
@@ -780,6 +786,7 @@ class OAuthControllersMockMvcTest {
             io.github.jaeseongs95.opermand.app.audit.AuditAction.OAUTH_UNUSED_DCR_CLEANED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0306")
     @Test
     void adminPolicyValidationClientsConnectionsAndKeysEndpoints() throws Exception {
         // Policy GET
@@ -915,6 +922,7 @@ class OAuthControllersMockMvcTest {
             .andExpect(jsonPath("$.state").value("RETIRED"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0307")
     @Test
     void adminAndTokenAndAuthorizeControllersEnforceErrorAndRateLimitContracts(@TempDir Path tempDir) throws Exception {
         // 1. currentConsent without cookie -> pending=false; non-browser principal -> 403 FORBIDDEN
@@ -1266,6 +1274,7 @@ class OAuthControllersMockMvcTest {
             .andExpect(header().string(HttpHeaders.LOCATION, "/login"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0308")
     @Test
     void staticOwnerTokenIsRejectedOnAllAdminOAuthEndpoints() throws Exception {
         Authentication ownerTokenAuth = UsernamePasswordAuthenticationToken.authenticated(
@@ -1341,6 +1350,7 @@ class OAuthControllersMockMvcTest {
             .andExpect(jsonPath("$.code").value("FORBIDDEN"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0309")
     @Test
     void consentDenyOnDisallowedDcrHostDeniesLocallyClearsCookieAndRecordsAudit() throws Exception {
         OAuthRuntimePolicy cur = policyHolder.current();
@@ -1409,6 +1419,7 @@ class OAuthControllersMockMvcTest {
             .contains(io.github.jaeseongs95.opermand.app.audit.AuditAction.OAUTH_CONSENT_DENIED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0310")
     @Test
     void controlAndConsentControllersRejectMalformedPayloadsAndMapAllRefusals() throws Exception {
         // Non-string reason on revoke-all -> 400 INVALID_OPERATION_INPUT
@@ -1465,20 +1476,8 @@ class OAuthControllersMockMvcTest {
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
 
         // 3) FORCED_OFF -> GET /api/oauth/control shows urlsEditable=false and PUT mode ON -> 409 OAUTH_FORCED_OFF
-        OAuthServerSettings forcedSettings = new OAuthServerSettings(
-            new OAuthServerSettings.Snapshot(false, false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL), null, true
-        );
-        OAuthServerRuntime forcedRuntime = new OAuthServerRuntime(forcedSettings, policyHolder, keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom());
         PlatformTransactionManager tx = new NoopTxManager();
-        OAuthKeyBootstrapService forcedBs = new OAuthKeyBootstrapService(forcedSettings, keyStore, repo, keyRingHolder, tx, FIXED_CLOCK, new SecureRandom());
-        var forcedCtrl = new io.github.jaeseongs95.opermand.web.admin.oauth.OAuthControlController(
-            new io.github.jaeseongs95.opermand.app.oauth.OAuthControlService(
-                forcedRuntime, repo, forcedBs,
-                new io.github.jaeseongs95.opermand.app.oauth.OAuthPruneService(repo, forcedSettings, keyStore, forcedBs, tx, FIXED_CLOCK),
-                singleProvider(null), auditEvents::add, tx
-            ),
-            adminHelper
-        );
+        var forcedCtrl = newForcedOffControlController(tx);
         MockMvc forcedMvc = MockMvcBuilders.standaloneSetup(forcedCtrl)
             .setControllerAdvice(new AdminExceptionHandler(new io.github.jaeseongs95.opermand.web.presentation.ResultPresenter(new io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable())))
             .build();
@@ -1543,6 +1542,7 @@ class OAuthControllersMockMvcTest {
             .andExpect(jsonPath("$.code").value("OAUTH_SETTINGS_NOT_SAVED"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0311")
     @Test
     void dcrEndpointValidatesQueryStringBodyLimitsStrictUtf8AndFieldTypes() throws Exception {
         // 1. Non-empty query string on /oauth/register is rejected with 400 invalid_request and no-store headers
@@ -1648,7 +1648,33 @@ class OAuthControllersMockMvcTest {
             .isEqualTo("invalid_client_metadata");
 
         // I/O failure while reading the DCR request stream returns 400 invalid_client_metadata cleanly
-        MockHttpServletRequest failingStreamRequest = new MockHttpServletRequest("POST", "/oauth/register") {
+        MockHttpServletRequest failingStreamRequest = failingStreamRegisterRequest();
+        failingStreamRequest.setRemoteAddr("198.51.100.42");
+        failingStreamRequest.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        ResponseEntity<Object> ioErrorResponse = tokenController.register(failingStreamRequest);
+        assertThat(ioErrorResponse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+        assertThat(jsonMapper.readTree(jsonMapper.writeValueAsString(ioErrorResponse.getBody())).path("error").asString())
+            .isEqualTo("invalid_client_metadata");
+    }
+
+    private io.github.jaeseongs95.opermand.web.admin.oauth.OAuthControlController newForcedOffControlController(PlatformTransactionManager tx) {
+        OAuthServerSettings forcedSettings = new OAuthServerSettings(
+            new OAuthServerSettings.Snapshot(false, false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL), null, true
+        );
+        OAuthServerRuntime forcedRuntime = new OAuthServerRuntime(forcedSettings, policyHolder, keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom());
+        OAuthKeyBootstrapService forcedBs = new OAuthKeyBootstrapService(forcedSettings, keyStore, repo, keyRingHolder, tx, FIXED_CLOCK, new SecureRandom());
+        return new io.github.jaeseongs95.opermand.web.admin.oauth.OAuthControlController(
+            new io.github.jaeseongs95.opermand.app.oauth.OAuthControlService(
+                forcedRuntime, repo, forcedBs,
+                new io.github.jaeseongs95.opermand.app.oauth.OAuthPruneService(repo, forcedSettings, keyStore, forcedBs, tx, FIXED_CLOCK),
+                singleProvider(null), auditEvents::add, tx
+            ),
+            adminHelper
+        );
+    }
+
+    private static MockHttpServletRequest failingStreamRegisterRequest() {
+        return new MockHttpServletRequest("POST", "/oauth/register") {
             @Override
             public long getContentLengthLong() {
                 return -1L;
@@ -1665,12 +1691,6 @@ class OAuthControllersMockMvcTest {
                 };
             }
         };
-        failingStreamRequest.setRemoteAddr("198.51.100.42");
-        failingStreamRequest.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        ResponseEntity<Object> ioErrorResponse = tokenController.register(failingStreamRequest);
-        assertThat(ioErrorResponse.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
-        assertThat(jsonMapper.readTree(jsonMapper.writeValueAsString(ioErrorResponse.getBody())).path("error").asString())
-            .isEqualTo("invalid_client_metadata");
     }
 
     private static String pkceS256(String verifier) throws Exception {

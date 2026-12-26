@@ -9,7 +9,9 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 
 import org.jspecify.annotations.NonNull;
@@ -74,35 +76,54 @@ public final class ImportRunner implements ApplicationRunner {
             report.error("the migration could not inspect existing attachments safely: " + e.getClass().getSimpleName() + ": " + e.getMessage());
             return;
         }
+        List<HistoryWriter.PreparedPlan> preparedPlans = new ArrayList<>();
+        boolean committed = false;
         try {
             schema.ensureCurrent();
             Set<String> alreadyMoved = new TargetCheck(existing, report).check(input);
             if (report.hasIssues()) {
                 return;
             }
+            prepareAll(alreadyMoved, preparedPlans);
             Tally tally = new Tally();
             new TransactionTemplate(transactions).executeWithoutResult(_ -> {
-                writeAll(alreadyMoved, tally);
+                for (HistoryWriter.PreparedPlan prepared : preparedPlans) {
+                    writer.write(prepared);
+                    tally.add(prepared.plan());
+                }
                 requireSourcesUnchanged();
             });
+            committed = true;
             report.imported(tally.written, tally.unknown);
         } catch (RuntimeException e) {
+            if (!committed) {
+                discardPrepared(preparedPlans);
+            }
             cleanupNewAttachments(attachmentsBefore, walker);
             report.error("the migration failed and every write of this run was rolled back: " + e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
 
-    private void writeAll(Set<String> alreadyMoved, Tally tally) {
+    private void prepareAll(Set<String> alreadyMoved, List<HistoryWriter.PreparedPlan> preparedPlans) {
         Set<String> seen = new HashSet<>();
         for (LegacySource source : input.sources()) {
             source.forEachRow(row -> {
                 if (input.translator().translate(row) instanceof Translation.Import(ImportPlan plan)) {
                     if (seen.add(plan.id().value()) && !alreadyMoved.contains(plan.id().value())) {
-                        writer.write(plan);
-                        tally.add(plan);
+                        preparedPlans.add(writer.prepare(plan));
                     }
                 }
             });
+        }
+    }
+
+    private void discardPrepared(List<HistoryWriter.PreparedPlan> preparedPlans) {
+        for (HistoryWriter.PreparedPlan prepared : preparedPlans) {
+            try {
+                writer.discard(prepared);
+            } catch (RuntimeException ex) {
+                LOG.warn("Best-effort discard of prepared migration attachments failed for {}", prepared.plan().id().value(), ex);
+            }
         }
     }
 

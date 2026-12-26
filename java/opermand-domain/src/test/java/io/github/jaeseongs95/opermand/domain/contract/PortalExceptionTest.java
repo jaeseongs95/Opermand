@@ -25,13 +25,17 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** S2-FA-02 (stage 2 design 4.8, 5.5): the three variants of {@link PortalException} and what an error code implies when a throw site says nothing. */
+@VeridgerKind("UNIT")
 class PortalExceptionTest {
 
     private static final Set<ErrorCode> RETRYABLE = Set.of(OperationErrorCode.OPERATION_QUEUE_FULL, OperationErrorCode.OPERATION_RECONCILIATION_CAPACITY,
         CapacityErrorCode.REQUEST_QUEUE_FULL, RequestErrorCode.MAINTENANCE_ACTIVE, ArtifactErrorCode.ARTIFACT_MAINTENANCE, CapacityErrorCode.REQUEST_CAPACITY_EXCEEDED, ExecutionErrorCode.ARTIFACT_QUOTA);
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3692")
     @Test
     @DisplayName("S2-FA-02 a code is retryable by default exactly for the full queues, the maintenance windows and the byte budget")
     void retryableByDefaultOnlyForFullQueuesAndMaintenance() {
@@ -42,6 +46,7 @@ class PortalExceptionTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3693")
     @Test
     @DisplayName("S2-FA-02 S3-AR-03 a refusal before admission was not attempted; desktop, transfer, execution and store failures are unknown, except the two byte-reservation refusals")
     void attemptDefaultsFollowTheCategory() {
@@ -62,6 +67,7 @@ class PortalExceptionTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3694")
     @Test
     @DisplayName("S2-FA-02 a throw site that knows better states retryable and attempt itself")
     void aThrowSiteOverridesTheDefaults() {
@@ -71,6 +77,7 @@ class PortalExceptionTest {
         assertThat(refusal.code()).isEqualTo(RequestErrorCode.MAINTENANCE_ACTIVE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3695")
     @Test
     @DisplayName("S2-FA-02 the public error object carries the code, retryable and the attempt of the refusal")
     void errorDataCarriesTheRefusal() {
@@ -80,6 +87,7 @@ class PortalExceptionTest {
         assertThat(data.executionAttempted()).isEqualTo(ExecutionAttempt.NOT_ATTEMPTED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3696")
     @Test
     @DisplayName("S2-FA-02 executionAttempted is false, true or the text unknown on the wire")
     void attemptWireValues() {
@@ -88,6 +96,7 @@ class PortalExceptionTest {
         assertThat(ExecutionAttempt.UNKNOWN.wire()).isEqualTo("unknown");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3697")
     @Test
     @DisplayName("S2-FA-02 a message is a fixed sentence: text of the cause never becomes part of it")
     void messagesAreFixedAndTheCauseIsKept() {
@@ -101,6 +110,7 @@ class PortalExceptionTest {
         assertThat(exceptions.getFirst().getMessage()).isEqualTo("Request refused: TARGET_UNAVAILABLE");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3698")
     @Test
     @DisplayName("S2-FA-02 the three variants are the whole hierarchy, and each carries its diagnostic")
     void threeVariants() {
@@ -119,12 +129,19 @@ class PortalExceptionTest {
         assertThat(seen).containsExactly("request:REQUEST_REFUSED", "dispatch:true", "execution:true");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3699")
     @Test
     @DisplayName("S2-FA-02 a refusal needs a code, and a diagnostic exception needs its failure")
     void nullArgumentsAreProgrammingErrors() {
-        assertThatThrownBy(() -> new RequestRefusedException(null)).isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new DispatchRefusedException(null)).isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new ExecutionFailedException(null)).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> {
+            throw new RequestRefusedException(null);
+        }).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> {
+            throw new DispatchRefusedException(null);
+        }).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> {
+            throw new ExecutionFailedException(null);
+        }).isInstanceOf(NullPointerException.class);
     }
 
     private List<ErrorCode> allCodes() {

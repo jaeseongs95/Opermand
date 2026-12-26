@@ -67,19 +67,49 @@ public final class CompletionInbox {
     private final Clock clock;
     private final SafeFilesystem fs;
     private final LongSupplier nanoClock;
+    private final int maxEntries;
+    private final int compactRetainEntries;
+    private final int compactAfterAppends;
+    private final int compactRetainBytes;
+    private final int compactTriggerBytes;
+    private final boolean fsyncOnAppend;
     private final AtomicInteger appendsSinceCompact = new AtomicInteger(0);
     private final AtomicInteger compactionCount = new AtomicInteger(0);
 
     public CompletionInbox(Path inboxFile, JsonMapper jsonMapper, Clock clock) {
-        this(inboxFile, jsonMapper, clock, new SafeFilesystem(), System::nanoTime);
+        this(inboxFile, jsonMapper, clock, new SafeFilesystem(), System::nanoTime,
+            MAX_ENTRIES, COMPACT_RETAIN_ENTRIES, COMPACT_AFTER_APPENDS, COMPACT_RETAIN_BYTES, COMPACT_TRIGGER_BYTES, true);
     }
 
     CompletionInbox(Path inboxFile, JsonMapper jsonMapper, Clock clock, SafeFilesystem fs, LongSupplier nanoClock) {
+        this(inboxFile, jsonMapper, clock, fs, nanoClock,
+            MAX_ENTRIES, COMPACT_RETAIN_ENTRIES, COMPACT_AFTER_APPENDS, COMPACT_RETAIN_BYTES, COMPACT_TRIGGER_BYTES, true);
+    }
+
+    CompletionInbox(
+        Path inboxFile,
+        JsonMapper jsonMapper,
+        Clock clock,
+        SafeFilesystem fs,
+        LongSupplier nanoClock,
+        int maxEntries,
+        int compactRetainEntries,
+        int compactAfterAppends,
+        int compactRetainBytes,
+        int compactTriggerBytes,
+        boolean fsyncOnAppend
+    ) {
         this.fs = Objects.requireNonNull(fs, "fs");
         this.inboxFile = this.fs.validateSafePath(Objects.requireNonNull(inboxFile, "inboxFile"));
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
+        this.maxEntries = maxEntries;
+        this.compactRetainEntries = compactRetainEntries;
+        this.compactAfterAppends = compactAfterAppends;
+        this.compactRetainBytes = compactRetainBytes;
+        this.compactTriggerBytes = compactTriggerBytes;
+        this.fsyncOnAppend = fsyncOnAppend;
     }
 
     public Path inboxFile() {
@@ -104,7 +134,7 @@ public final class CompletionInbox {
             fs.rejectReparsePoint(inboxFile, false);
             long currentSize = currentFileSize();
             int pendingAppends = appendsSinceCompact.incrementAndGet();
-            if (currentSize + lineBytes.length > COMPACT_TRIGGER_BYTES || pendingAppends >= COMPACT_AFTER_APPENDS) {
+            if (currentSize + lineBytes.length > compactTriggerBytes || pendingAppends >= compactAfterAppends) {
                 List<CompletionNotice> entries = new ArrayList<>(readAll());
                 upsertEntry(entries, notice);
                 compactAndWrite(entries);
@@ -162,9 +192,9 @@ public final class CompletionInbox {
                 byte[] lineBytes = serializeNoticeLine(acknowledged).getBytes(StandardCharsets.UTF_8);
                 long currentSize = currentFileSize();
                 int pendingAppends = appendsSinceCompact.incrementAndGet();
-                if (entries.size() > MAX_ENTRIES
-                    || currentSize + lineBytes.length > COMPACT_TRIGGER_BYTES
-                    || pendingAppends >= COMPACT_AFTER_APPENDS) {
+                if (entries.size() > maxEntries
+                    || currentSize + lineBytes.length > compactTriggerBytes
+                    || pendingAppends >= compactAfterAppends) {
                     compactAndWrite(entries);
                     appendsSinceCompact.set(0);
                     compactionCount.incrementAndGet();
@@ -320,7 +350,9 @@ public final class CompletionInbox {
                     throw new IOException("Completion inbox file channel write made no progress");
                 }
             }
-            ch.force(true);
+            if (fsyncOnAppend) {
+                ch.force(true);
+            }
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed appending to completion inbox: " + inboxFile, ex);
         }
@@ -367,7 +399,7 @@ public final class CompletionInbox {
         }
         boolean[] dropped = new boolean[items.size()];
         int kept = items.size();
-        while (kept > COMPACT_RETAIN_ENTRIES || (totalBytes > COMPACT_RETAIN_BYTES && kept > 1)) {
+        while (kept > compactRetainEntries || (totalBytes > compactRetainBytes && kept > 1)) {
             int dropIdx = !ackedIndices.isEmpty() ? ackedIndices.removeFirst() : pendingIndices.removeFirst();
             dropped[dropIdx] = true;
             totalBytes -= items.get(dropIdx).byteLength();

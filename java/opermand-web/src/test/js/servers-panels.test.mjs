@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UI');
+
+
 class FakeElement extends BaseFakeElement {
   append(...nodes) {
     super.append(...nodes);
@@ -59,7 +64,7 @@ async function mountDesktopPanel(isStale = () => false) {
   return { root, deskPanel, targetSelect, openBtn, statusBtn, cleanupFn };
 }
 
-test('desktop authentication sends credential and sas actions cleanly and rejects unlock or empty credentials', async () => {
+test('desktop authentication sends credential and sas actions cleanly and rejects unlock or empty credentials', veridgerCase('SSH_PORTAL-TC-UI-0197', async () => {
   const authCalls = [];
   const requestedUrls = [];
   const frameDetail = JSON.stringify({ frameId: 'f1', width: 800, height: 600, geometryRevision: 1, nextInputSequence: 1, data: '' });
@@ -114,9 +119,9 @@ test('desktop authentication sends credential and sas actions cleanly and reject
   assert.equal(authCalls.length, 2);
   assert.equal(authCalls[1].action, 'sas');
   assert.equal(authCalls[1].value, null);
-});
+}));
 
-test('renderServersView supports initialTab=capacity deep link and SPA link to /bridge?tab=capacity', async () => {
+test('renderServersView supports initialTab=capacity deep link and SPA link to /bridge?tab=capacity', veridgerCase('SSH_PORTAL-TC-UI-0198', async () => {
   globalThis.fetch = async url => {
     if (url === '/api/targets') {
       return jsonResponse({ targets: [{ id: 'alpha', os: 'linux', revision: 'r'.repeat(64) }] });
@@ -137,9 +142,9 @@ test('renderServersView supports initialTab=capacity deep link and SPA link to /
   const globalLink = root.queryAll(n => n.tagName === 'A' && n.getAttribute('href') === '/bridge?tab=capacity')[0];
   assert.ok(globalLink);
   assert.equal(globalLink.getAttribute('data-nav-path'), '/bridge?tab=capacity');
-});
+}));
 
-test('capacity panel displays live per-target queued/running metrics and updates on Refresh', async () => {
+test('capacity panel displays live per-target queued/running metrics and updates on Refresh', veridgerCase('SSH_PORTAL-TC-UI-0199', async () => {
   let metricsRound = 0;
   const metricUrls = [];
   globalThis.fetch = async url => {
@@ -176,9 +181,9 @@ test('capacity panel displays live per-target queued/running metrics and updates
   await refreshBtn.click();
   await new Promise(r => setTimeout(r, 20));
   assert.match(capPanel.fullText(), /Queued 5\/10 · Running 2\/1/);
-});
+}));
 
-test('desktop panel handles OWNER_REAUTH_REQUIRED on open and authenticate without session shadowing', async () => {
+test('desktop panel handles OWNER_REAUTH_REQUIRED on open and authenticate without session shadowing', veridgerCase('SSH_PORTAL-TC-UI-0200', async () => {
   const frameDetail = JSON.stringify({ frameId: 'f1', width: 800, height: 600, geometryRevision: 1, nextInputSequence: 1, data: '' });
   let openNeedsStepUp = true;
   let authNeedsStepUp = true;
@@ -242,9 +247,9 @@ test('desktop panel handles OWNER_REAUTH_REQUIRED on open and authenticate witho
   assert.equal(postedUrls.filter(u => u === '/api/desktop/open').length, 2);
   assert.equal(postedUrls.filter(u => u === '/api/desktop/authenticate').length, 2);
   assert.equal(postedUrls.filter(u => u === '/api/session/reauth').length, 2);
-});
+}));
 
-test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and active-session target/open/language locks', async () => {
+test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and active-session target/open/language locks', veridgerCase('SSH_PORTAL-TC-UI-0201', async () => {
   const topbarLang = new FakeElement('select');
   topbarLang.setAttribute('id', 'topbar-lang');
   const prevGetById = globalThis.document.getElementById;
@@ -424,9 +429,9 @@ test('desktop viewer supports /api/desktop/status, canvas keydown/shortcuts, and
   } finally {
     globalThis.document.getElementById = prevGetById;
   }
-});
+}));
 
-test('desktop input/authenticate advances nextInputSequence even if subsequent observe fails', async () => {
+test('desktop input/authenticate advances nextInputSequence even if subsequent observe fails', veridgerCase('SSH_PORTAL-TC-UI-0202', async () => {
   const frameDetail = JSON.stringify({
     frameId: 'f1', width: 800, height: 600, geometryRevision: 1, nextInputSequence: 1, mimeType: 'image/png', data: 'AAAA',
   });
@@ -464,9 +469,9 @@ test('desktop input/authenticate advances nextInputSequence even if subsequent o
   await new Promise(r => setTimeout(r, 15));
 
   assert.deepEqual(sequences, [1, 2], 'Sequence must advance to 2 even when intermediate observe failed');
-});
+}));
 
-test('desktop viewer unlocks controls and preserves panel on real HTTP 410/409/404/500 terminal errors, showing unavailable only on unregistered 404', async () => {
+test('desktop viewer unlocks controls and preserves panel on real HTTP 410/409/404/500 terminal errors, showing unavailable only on unregistered 404', veridgerCase('SSH_PORTAL-TC-UI-0203', async () => {
   const topbarLang = new FakeElement('select');
   topbarLang.setAttribute('id', 'topbar-lang');
   const prevGetById = globalThis.document.getElementById;
@@ -531,9 +536,9 @@ test('desktop viewer unlocks controls and preserves panel on real HTTP 410/409/4
   } finally {
     globalThis.document.getElementById = prevGetById;
   }
-});
+}));
 
-test('in-flight desktop request settling after route navigation never re-locks global #topbar-lang', async () => {
+test('in-flight desktop request settling after route navigation never re-locks global #topbar-lang', veridgerCase('SSH_PORTAL-TC-UI-0204', async () => {
   const topbarLang = new FakeElement('select');
   topbarLang.setAttribute('id', 'topbar-lang');
   const prevGetById = globalThis.document.getElementById;
@@ -619,9 +624,9 @@ test('in-flight desktop request settling after route navigation never re-locks g
   } finally {
     globalThis.document.getElementById = prevGetById;
   }
-});
+}));
 
-test('refreshing sibling panels after a target change preserves active desktop session handle and allows clean close', async () => {
+test('refreshing sibling panels after a target change preserves active desktop session handle and allows clean close', veridgerCase('SSH_PORTAL-TC-UI-0205', async () => {
   const topbarLang = new FakeElement('select');
   topbarLang.setAttribute('id', 'topbar-lang');
   const prevGetById = globalThis.document.getElementById;
@@ -727,9 +732,9 @@ test('refreshing sibling panels after a target change preserves active desktop s
   } finally {
     globalThis.document.getElementById = prevGetById;
   }
-});
+}));
 
-test('in-flight /api/desktop/open resolving after route leave closes the newly created session with keepalive', async () => {
+test('in-flight /api/desktop/open resolving after route leave closes the newly created session with keepalive', veridgerCase('SSH_PORTAL-TC-UI-0206', async () => {
   const topbarLang = new FakeElement('select');
   topbarLang.setAttribute('id', 'topbar-lang');
   const prevGetById = globalThis.document.getElementById;
@@ -782,9 +787,9 @@ test('in-flight /api/desktop/open resolving after route leave closes the newly c
   } finally {
     globalThis.document.getElementById = prevGetById;
   }
-});
+}));
 
-test('renderServersView propagates route AbortSignal to initial panel loads and aborts superseded metrics refreshes', async () => {
+test('renderServersView propagates route AbortSignal to initial panel loads and aborts superseded metrics refreshes', veridgerCase('SSH_PORTAL-TC-UI-0207', async () => {
   const seenSignals = new Map();
   const routeController = new AbortController();
   globalThis.fetch = async (url, opts = {}) => {
@@ -811,9 +816,9 @@ test('renderServersView propagates route AbortSignal to initial panel loads and 
   assert.equal(seenSignals.get('/api/targets').aborted, true);
   assert.equal(seenSignals.get('/api/capacity').aborted, true);
   assert.equal(seenSignals.get('/api/command-policy').aborted, true);
-});
+}));
 
-test('renderServersView covers tab keyboard nav, capacity save & error, desktop pointer click/sendText/Shift+key, and panel load errors', async () => {
+test('renderServersView covers tab keyboard nav, capacity save & error, desktop pointer click/sendText/Shift+key, and panel load errors', veridgerCase('SSH_PORTAL-TC-UI-0208', async () => {
   /** @type {Array<{ expectedVersion?: number, targets?: any[] }>} */
   const postedCapacity = [];
   const desktopInputs = [];
@@ -942,9 +947,9 @@ test('renderServersView covers tab keyboard nav, capacity save & error, desktop 
   await renderServersView(errRoot, {});
   assert.ok(errRoot.fullText().includes('cap err'));
   assert.ok(errRoot.fullText().includes('pol err'));
-});
+}));
 
-test('desktop viewer rejects non-allowlisted image MIME types and clears frameImg src', async () => {
+test('desktop viewer rejects non-allowlisted image MIME types and clears frameImg src', veridgerCase('SSH_PORTAL-TC-UI-0209', async () => {
   let observeMime = 'image/png';
   globalThis.fetch = async url => {
     const base = desktopBaseResponse(url);
@@ -998,4 +1003,4 @@ test('desktop viewer rejects non-allowlisted image MIME types and clears frameIm
   assert.equal(frameImg.hidden, false);
   assert.match(String(frameImg.src || ''), /^data:image\/webp;base64,/);
   cleanupFn?.();
-});
+}));

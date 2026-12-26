@@ -63,7 +63,7 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
     private final ArtifactIdGenerator ids;
     private final ArtifactLimits limits;
 
-    JdbcArtifactRegistry(ArtifactRowRepository artifacts, ArtifactChunkRowRepository chunks, StagedActionRowRepository actions,
+    public JdbcArtifactRegistry(ArtifactRowRepository artifacts, ArtifactChunkRowRepository chunks, StagedActionRowRepository actions,
                                 StagedRemoveRowRepository stagedRemoves, StorageBudgetRowRepository budgets, JdbcAggregateOperations aggregates,
                                 ArtifactMapper mapper, RetainedPayloads retained, ArtifactIdGenerator ids, ArtifactLimits limits) {
         this.artifacts = artifacts;
@@ -87,16 +87,16 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
             return new ArtifactReservation.FileTooLarge(spec.sizeBytes(), limits.maxFileBytes());
         }
         long deltaBytes = Math.max(1L, spec.sizeBytes());
-        if (deltaBytes > limits.budgetBytes()) {
-            return new ArtifactReservation.BudgetExceeded(spec.sizeBytes(), budgetRow().chargedBytes(), limits.budgetBytes());
-        }
-        if (budgets.reserveBytes(SCOPE, deltaBytes, 1L, limits.budgetBytes() - deltaBytes) != 1) {
-            return new ArtifactReservation.BudgetExceeded(spec.sizeBytes(), budgetRow().chargedBytes(), limits.budgetBytes());
+        long charged = budgetRow().chargedBytes();
+        if (deltaBytes > limits.budgetBytes() || charged > limits.budgetBytes() - deltaBytes) {
+            return new ArtifactReservation.BudgetExceeded(spec.sizeBytes(), charged, limits.budgetBytes());
         }
         long usable = disk.usableBytes();
         if (usable - spec.sizeBytes() < limits.diskMarginBytes()) {
-            budgets.adjust(SCOPE, -deltaBytes, -1L);
             return new ArtifactReservation.DiskSpaceInsufficient(spec.sizeBytes(), usable, limits.diskMarginBytes());
+        }
+        if (budgets.reserveBytes(SCOPE, deltaBytes, 1L, limits.budgetBytes() - deltaBytes) != 1) {
+            return new ArtifactReservation.BudgetExceeded(spec.sizeBytes(), budgetRow().chargedBytes(), limits.budgetBytes());
         }
         ArtifactId id = ids.next();
         ArtifactRow row = mapper.toNewRow(id, spec, at);
@@ -225,6 +225,10 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         if (sizeBytes > limits.maxFileBytes()) {
             return new ArtifactReservation.FileTooLarge(sizeBytes, limits.maxFileBytes());
         }
+        long usable = disk.usableBytes();
+        if (usable - sizeBytes < limits.diskMarginBytes()) {
+            return new ArtifactReservation.DiskSpaceInsufficient(sizeBytes, usable, limits.diskMarginBytes());
+        }
         lockBudget();
         ArtifactRow row = require(id);
         if (row.direction() != ArtifactDirection.DOWNLOAD || row.state() != ArtifactState.STAGING || row.receivedBytes() != 0L) {
@@ -237,13 +241,6 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
             if (delta > limits.budgetBytes() || budgets.reserveBytes(SCOPE, delta, 0L, limits.budgetBytes() - delta) != 1) {
                 return new ArtifactReservation.BudgetExceeded(sizeBytes, budgetRow().chargedBytes() - oldCharge, limits.budgetBytes());
             }
-        }
-        long usable = disk.usableBytes();
-        if (usable - sizeBytes < limits.diskMarginBytes()) {
-            if (delta > 0L) {
-                budgets.adjust(SCOPE, -delta, 0L);
-            }
-            return new ArtifactReservation.DiskSpaceInsufficient(sizeBytes, usable, limits.diskMarginBytes());
         }
         if (delta < 0L) {
             budgets.adjust(SCOPE, delta, 0L);
@@ -441,6 +438,11 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         boolean neverHeldBytes = row.receivedBytes() == 0L && row.state() != ArtifactState.CONSUMING;
         boolean bytesGone = row.state() == ArtifactState.DELETING || row.state() == ArtifactState.CONSUMED || neverHeldBytes;
         if (!bytesGone) {
+            throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHANGED);
+        }
+        // Acquire an exclusive row lock and verify releasability before deleting FK-referencing child rows,
+        // preventing a concurrent append/markReady/submit from racing between check and child deletion.
+        if (artifacts.lockIfReleasable(row.id(), row.version()) != 1) {
             throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_CHANGED);
         }
         stagedRemoves.deleteAllOf(row.id());

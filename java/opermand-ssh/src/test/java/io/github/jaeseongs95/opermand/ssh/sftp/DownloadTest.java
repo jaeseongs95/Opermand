@@ -37,12 +37,16 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.unit.DataSize;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The download over the embedded SFTP server (S3-SF-06 to S3-SF-09, S3-SF-14): a download only reads, and a failed read is a failure with its reason,
  * never an unknown outcome. Each test also says what the server's directory holds afterward: a download creates nothing there.
  */
+@VeridgerKind("INT")
 @Timeout(120)
+@org.junit.jupiter.api.parallel.ResourceLock("logback")
 class DownloadTest {
 
     @TempDir
@@ -91,6 +95,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0890")
     @Test
     @DisplayName("S3-SF-06 A-159 a file of 850 bytes is fetched: the size and the digest are those of the bytes, the sink holds them, and the evidence is a verified read")
     void smallFile() throws IOException {
@@ -112,6 +117,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0891")
     @Test
     @DisplayName("(adapter half): the size the target announced is told to the sink once, before the first block; a file that is too large announces nothing; a sink that cannot take the size ends the read before a byte")
     void announcesTheSizeBeforeTheFirstBlock() throws IOException {
@@ -153,6 +159,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0892")
     @Test
     @DisplayName("S3-SF-06 an empty file and a file of several blocks are fetched whole")
     void emptyAndLargerFiles() throws IOException {
@@ -172,6 +179,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0893")
     @Test
     @DisplayName("S3-SF-07 a file exactly at the size limit is fetched; one byte more is TooLarge, found out before a byte is read")
     void sizeLimit() throws IOException {
@@ -190,6 +198,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0894")
     @Test
     @DisplayName("S3-SF-07 the contract's 64 MiB limit: one byte above it is TooLarge (a sparse file; only its size is asked)")
     void contractLimit() throws IOException {
@@ -205,6 +214,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0895")
     @Test
     @DisplayName("S3-SF-08 a server that refuses the read is Refused(PERMISSION_DENIED): not a transport error, the session is kept")
     void permissionDenied() throws IOException {
@@ -219,6 +229,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0896")
     @Test
     @DisplayName("S3-SF-09 a connection that is cut while the file is read is Failed(TRANSPORT_LOST), the session is discarded and the read is not tried again")
     void connectionLostWhileReading() throws IOException {
@@ -234,6 +245,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0897")
     @Test
     @DisplayName("a file read to its last byte, with its size and SHA-256 right, is Fetched when closing the read stream then fails: a close error does not turn a verified read into TRANSPORT_LOST")
     void closeFailureAfterACompleteReadKeepsTheFetchedResult() throws IOException {
@@ -254,6 +266,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0898")
     @Test
     @DisplayName("a close failure that comes with the end of the channel after the last byte is still Failed(TRANSPORT_LOST): the session is discarded and the read is not tried again")
     void closeFailureWithAChannelThatEndedIsTransportLost() throws IOException {
@@ -268,6 +281,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0899")
     @Test
     @DisplayName("a stop, a file that changed and a sink that failed keep their own result when closing the read stream fails as well")
     void closeFailureDoesNotReplaceTheResultOfAnEarlyEnd() throws IOException {
@@ -290,6 +304,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0900")
     @Test
     @DisplayName("a cancel that comes after the last byte and ends the channel before the look at the file stays Failed(CANCELLED), not TRANSPORT_LOST")
     void cancelAfterTheLastByteKeepsItsCause() throws IOException {
@@ -307,6 +322,7 @@ class DownloadTest {
         return TransferBed.start(root, true, new SftpDoubles.FaultyChannels(fault), ScriptedExecutor.everythingSucceeds(), (target, path) -> new PathPolicyDecision.NotApplicable());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0901")
     @Test
     @DisplayName("a cancel that comes while the path is first looked at and ends the channel stays Failed(CANCELLED), not TRANSPORT_LOST: the live session is kept")
     void cancelDuringTheFirstLookKeepsItsCause() throws IOException {
@@ -323,6 +339,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0902")
     @Test
     @DisplayName("a channel that ends at the first look with nobody having stopped the transfer is still Failed(TRANSPORT_LOST) and the session is discarded")
     void lossAtTheFirstLookWithoutACauseIsTransportLost() throws IOException {
@@ -337,6 +354,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0903")
     @Test
     @DisplayName("a loss judged at the first look logs the cause at WARN with the throwable (no remote path in the message)")
     void lossAtTheFirstLookIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
@@ -351,6 +369,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0904")
     @Test
     @DisplayName("a connection cut while the file is read logs the cause at WARN with the throwable (no remote path in the message)")
     void lossWhileReadingIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
@@ -366,6 +385,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0905")
     @Test
     @DisplayName("a loss judged at the look after the last byte logs the cause at WARN with the throwable (no remote path in the message)")
     void lossAfterTheLastByteIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
@@ -380,6 +400,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0906")
     @Test
     @DisplayName("(a) a cancel that ends the channel at the first look is CANCELLED and logs no lost connection")
     void aCancelAtTheFirstLookIsNotLoggedAsALoss() throws IOException {
@@ -395,6 +416,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0907")
     @Test
     @DisplayName("(b) a cancel that ends the channel after the last byte is CANCELLED and logs no lost connection")
     void aCancelAfterTheLastByteIsNotLoggedAsALoss() throws IOException {
@@ -428,6 +450,7 @@ class DownloadTest {
         assertThat(event.getFormattedMessage()).doesNotContain("small.bin");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0908")
     @Test
     @DisplayName("a dead session while the plain SFTP channel is opened logs the cause at WARN with the throwable, while a live-session channel refusal or a cancel logs no WARN")
     void channelOpeningLogsTransportLossOnly() throws IOException {
@@ -475,6 +498,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0909")
     @Test
     @DisplayName("a file that is not there is FILE_NOT_FOUND, a missing directory is PARENT_NOT_FOUND, a directory is UNSAFE_PATH")
     void missingAndWrongKinds() throws IOException {
@@ -492,6 +516,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0910")
     @Test
     @DisplayName("a file swapped between lstat and open is caught by fstat before sink.expect or any byte is read")
     void fileSwappedBetweenLstatAndOpenIsRejectedBeforeReadingAByte() throws IOException {
@@ -515,6 +540,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0911")
     @Test
     @DisplayName("S3-SF-14 a file that changes while it is read is FILE_CHANGED; what the sink took is the caller's to delete")
     void changedWhileReading() throws IOException {
@@ -537,6 +563,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0912")
     @Test
     @DisplayName("S3-AG-09 a sink that fails ends the read at once: Failed(LOCAL_IO_FAILED), the server's file is untouched")
     void sinkFails() throws IOException {
@@ -550,6 +577,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0913")
     @Test
     @DisplayName("S3-EX-03 a cancel asked before the read starts is Failed(CANCELLED); a cancel in the middle ends the read with the same answer")
     void cancel() throws IOException {
@@ -567,6 +595,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0914")
     @Test
     @DisplayName("S3-SS-02 a session that cannot be had is Failed(CONNECT_FAILED), and a download over a dead server is no unknown outcome")
     void noSession() throws IOException {
@@ -579,6 +608,7 @@ class DownloadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0915")
     @Test
     @DisplayName("S3-SF-13 a download of a request the type rejects cannot be built: a path with a dot part is no path")
     void downloadRequestNeedsALegalPath() {

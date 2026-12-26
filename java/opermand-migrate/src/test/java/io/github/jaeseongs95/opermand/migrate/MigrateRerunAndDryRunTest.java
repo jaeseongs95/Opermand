@@ -27,8 +27,11 @@ import io.github.jaeseongs95.opermand.migrate.target.ReadOnlyTargetConfiguration
 import io.github.jaeseongs95.opermand.migrate.target.WritableTargetConfiguration;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentRowRepository;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** Requirement 4 (rerun) and the dry run of requirement 9; and the 2.x files are never changed by any of them. */
+@VeridgerKind("MIG")
 class MigrateRerunAndDryRunTest {
 
     private static final String EXECUTE = "{\"decision\":\"execute\",\"reasonCode\":\"command_set\",\"policyRevision\":1}";
@@ -41,6 +44,7 @@ class MigrateRerunAndDryRunTest {
         return job(number).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0167")
     @Test
     void theSameFolderRunAgainMovesNothingAndTouchesNothing(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2), job(3).state("running").times(T0, T0 + 5, null).decision(EXECUTE)));
@@ -63,6 +67,7 @@ class MigrateRerunAndDryRunTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0168")
     @Test
     void aLaterRunWithMoreHistoryMovesOnlyTheNewOperations(@TempDir Path root) {
         Path target = root.resolve("v3");
@@ -79,6 +84,7 @@ class MigrateRerunAndDryRunTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0169")
     @Test
     void aDryRunWritesNothingAndDoesNotEvenCreateAStore(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2), job(3).state("running").times(T0, T0 + 5, null).decision(EXECUTE)))
@@ -94,6 +100,7 @@ class MigrateRerunAndDryRunTest {
         assertThat(kit.fingerprint(legacy.folder())).isEqualTo(sourceBefore);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0170")
     @Test
     void aDryRunAgainstAnExistingStoreChangesNoByteOfIt(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2)));
@@ -114,6 +121,7 @@ class MigrateRerunAndDryRunTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0171")
     @Test
     void aDryRunReportsAConflictAndExitsWithTwo(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1)));
@@ -129,6 +137,7 @@ class MigrateRerunAndDryRunTest {
         assertThat(kit.fingerprint(target)).isEqualTo(storeBefore);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0172")
     @Test
     void aRealRunLeavesTheTwoXFilesByteForByteAndWithoutAJournalFile(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1))).commandJournal(List.of(done(2))).agentCliJournal(List.of(done(3)
@@ -142,6 +151,7 @@ class MigrateRerunAndDryRunTest {
         assertThat(run.output()).contains("sha256: " + sourceBefore.get("operations.sqlite"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0173")
     @Test
     void aDryRunChecksMetadataOnlyAndNeverCreatesOrReadsAKeyring(@TempDir Path root) throws IOException {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1), done(2)));
@@ -173,6 +183,7 @@ class MigrateRerunAndDryRunTest {
         assertThat(keyringDir).as("conflicting dry-run must never create a keyring folder or file").doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0174")
     @Test
     void dryRunAndMigrationContextsExcludeForbiddenBeans(@TempDir Path root) {
         String dryDb = "jdbc:h2:mem:dry_wiring_" + System.nanoTime() + ";DB_CLOSE_DELAY=-1";

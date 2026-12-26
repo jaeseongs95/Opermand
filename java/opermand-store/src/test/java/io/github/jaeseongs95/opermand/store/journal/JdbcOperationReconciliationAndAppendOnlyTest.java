@@ -29,11 +29,14 @@ import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
 import io.github.jaeseongs95.opermand.domain.operation.ReviewReason;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies B-10a {@code operation_reconciliation} round-trip on {@code NoResult} operations, V11 CHECK constraints,
  * and append-only enforcement in {@link OperationStorage}.
  */
+@VeridgerKind("INT")
 @JournalTest
 class JdbcOperationReconciliationAndAppendOnlyTest {
 
@@ -57,6 +60,7 @@ class JdbcOperationReconciliationAndAppendOnlyTest {
         this.savepoints = savepoints;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0695")
     @Test
     @DisplayName("OwnerConfirmed reconciliation persists on a restart-recovered NoResult operation and V11 CHECK rejects out-of-range values")
     void ownerConfirmedPersistsOnNoResultOperation() {
@@ -81,6 +85,7 @@ class JdbcOperationReconciliationAndAppendOnlyTest {
             .isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0696")
     @Test
     @DisplayName("OperationStorage refuses mutating an already-written decision or result row rather than deleting and reinserting")
     void storageRefusesMutatingExistingDecisionOrResult() {

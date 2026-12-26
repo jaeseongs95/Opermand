@@ -179,13 +179,9 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
     private final JdbcOperations jdbcOperations;
     private final UtcTimestamps timestamps;
 
-    public JdbcAdminSessionStore(JdbcClient jdbc, UtcTimestamps timestamps) {
-        this(jdbc, null, timestamps);
-    }
-
     public JdbcAdminSessionStore(JdbcClient jdbc, JdbcOperations jdbcOperations, UtcTimestamps timestamps) {
         this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
-        this.jdbcOperations = jdbcOperations;
+        this.jdbcOperations = Objects.requireNonNull(jdbcOperations, "jdbcOperations");
         this.timestamps = Objects.requireNonNull(timestamps, "timestamps");
     }
 
@@ -198,93 +194,57 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
     }
 
     @Override
-    public synchronized AdminSessionPolicy savePolicy(int ttlMinutes, String updatedBy, Instant updatedAt) {
+    public AdminSessionPolicy savePolicy(int ttlMinutes, String updatedBy, Instant updatedAt) {
         AdminSessionPolicy.validateTtlMinutes(ttlMinutes);
         Objects.requireNonNull(updatedAt, "updatedAt");
         LocalDateTime updatedAtTs = timestamps.write(updatedAt);
-        if (jdbcOperations != null) {
-            jdbcOperations.execute((ConnectionCallback<Void>) conn -> {
-                int updated;
-                Savepoint updateSp = conn.getAutoCommit() ? null : conn.setSavepoint();
-                try (PreparedStatement update = conn.prepareStatement(UPDATE_POLICY_PS_SQL)) {
-                    update.setInt(1, ttlMinutes);
-                    update.setString(2, updatedBy);
-                    update.setObject(3, updatedAtTs, Types.TIMESTAMP);
-                    update.setInt(4, POLICY_ROW_ID);
-                    updated = update.executeUpdate();
-                    SAVEPOINTS.releaseIfPresent(conn, updateSp);
-                } catch (SQLException ex) {
-                    SAVEPOINTS.rollbackAndReleaseOnError(conn, updateSp, ex);
-                    throw ex;
-                }
-                if (updated == 0) {
-                    Savepoint savepoint = conn.getAutoCommit() ? null : conn.setSavepoint();
-                    try (PreparedStatement insert = conn.prepareStatement(INSERT_POLICY_PS_SQL)) {
-                        insert.setInt(1, POLICY_ROW_ID);
-                        insert.setInt(2, ttlMinutes);
-                        insert.setString(3, updatedBy);
-                        insert.setObject(4, updatedAtTs, Types.TIMESTAMP);
-                        insert.executeUpdate();
-                        SAVEPOINTS.releaseIfPresent(conn, savepoint);
-                    } catch (SQLException ex) {
-                        if (JdbcSavepoints.UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
-                            SAVEPOINTS.rollbackAndRelease(conn, savepoint);
-                            Savepoint retrySp = conn.getAutoCommit() ? null : conn.setSavepoint();
-                            try (PreparedStatement update = conn.prepareStatement(UPDATE_POLICY_PS_SQL)) {
-                                update.setInt(1, ttlMinutes);
-                                update.setString(2, updatedBy);
-                                update.setObject(3, updatedAtTs, Types.TIMESTAMP);
-                                update.setInt(4, POLICY_ROW_ID);
-                                update.executeUpdate();
-                                SAVEPOINTS.releaseIfPresent(conn, retrySp);
-                            } catch (SQLException retryEx) {
-                                SAVEPOINTS.rollbackAndReleaseOnError(conn, retrySp, retryEx);
-                                throw retryEx;
-                            }
-                        } else {
-                            SAVEPOINTS.rollbackAndReleaseOnError(conn, savepoint, ex);
-                            throw ex;
-                        }
-                    }
-                }
-                return null;
-            });
-        } else {
-            int updated = jdbc.sql(UPDATE_POLICY_SQL)
-                .param("id", POLICY_ROW_ID)
-                .param("ttlMinutes", ttlMinutes)
-                .param("updatedBy", updatedBy)
-                .param("updatedAt", updatedAtTs)
-                .update();
+        jdbcOperations.execute((ConnectionCallback<Void>) conn -> {
+            int updated;
+            Savepoint updateSp = conn.getAutoCommit() ? null : conn.setSavepoint();
+            try (PreparedStatement update = conn.prepareStatement(UPDATE_POLICY_PS_SQL)) {
+                update.setInt(1, ttlMinutes);
+                update.setString(2, updatedBy);
+                update.setObject(3, updatedAtTs, Types.TIMESTAMP);
+                update.setInt(4, POLICY_ROW_ID);
+                updated = update.executeUpdate();
+                SAVEPOINTS.releaseIfPresent(conn, updateSp);
+            } catch (SQLException ex) {
+                SAVEPOINTS.rollbackAndReleaseOnError(conn, updateSp, ex);
+                throw ex;
+            }
             if (updated == 0) {
-                try {
-                    jdbc.sql(INSERT_POLICY_SQL)
-                        .param("id", POLICY_ROW_ID)
-                        .param("ttlMinutes", ttlMinutes)
-                        .param("updatedBy", updatedBy)
-                        .param("updatedAt", updatedAtTs)
-                        .update();
-                } catch (DuplicateKeyException concurrent) {
-                    updatePolicyWithJdbcClient(ttlMinutes, updatedBy, updatedAtTs);
-                } catch (DataIntegrityViolationException ex) {
-                    if (SAVEPOINTS.hasUniqueViolationSqlState(ex)) {
-                        updatePolicyWithJdbcClient(ttlMinutes, updatedBy, updatedAtTs);
+                Savepoint savepoint = conn.getAutoCommit() ? null : conn.setSavepoint();
+                try (PreparedStatement insert = conn.prepareStatement(INSERT_POLICY_PS_SQL)) {
+                    insert.setInt(1, POLICY_ROW_ID);
+                    insert.setInt(2, ttlMinutes);
+                    insert.setString(3, updatedBy);
+                    insert.setObject(4, updatedAtTs, Types.TIMESTAMP);
+                    insert.executeUpdate();
+                    SAVEPOINTS.releaseIfPresent(conn, savepoint);
+                } catch (SQLException ex) {
+                    if (JdbcSavepoints.UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
+                        SAVEPOINTS.rollbackAndRelease(conn, savepoint);
+                        Savepoint retrySp = conn.getAutoCommit() ? null : conn.setSavepoint();
+                        try (PreparedStatement update = conn.prepareStatement(UPDATE_POLICY_PS_SQL)) {
+                            update.setInt(1, ttlMinutes);
+                            update.setString(2, updatedBy);
+                            update.setObject(3, updatedAtTs, Types.TIMESTAMP);
+                            update.setInt(4, POLICY_ROW_ID);
+                            update.executeUpdate();
+                            SAVEPOINTS.releaseIfPresent(conn, retrySp);
+                        } catch (SQLException retryEx) {
+                            SAVEPOINTS.rollbackAndReleaseOnError(conn, retrySp, retryEx);
+                            throw retryEx;
+                        }
                     } else {
+                        SAVEPOINTS.rollbackAndReleaseOnError(conn, savepoint, ex);
                         throw ex;
                     }
                 }
             }
-        }
+            return null;
+        });
         return readPolicy().orElseThrow(() -> new IllegalStateException("admin_session_policy missing after save"));
-    }
-
-    private void updatePolicyWithJdbcClient(int ttlMinutes, String updatedBy, LocalDateTime updatedAtTs) {
-        jdbc.sql(UPDATE_POLICY_SQL)
-            .param("id", POLICY_ROW_ID)
-            .param("ttlMinutes", ttlMinutes)
-            .param("updatedBy", updatedBy)
-            .param("updatedAt", updatedAtTs)
-            .update();
     }
 
     @Override

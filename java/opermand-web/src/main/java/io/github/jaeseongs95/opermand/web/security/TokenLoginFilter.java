@@ -194,24 +194,11 @@ public class TokenLoginFilter extends OncePerRequestFilter {
     }
 
     private static byte[] readBoundedBody(HttpServletRequest request) throws IOException {
-        long contentLength = request.getContentLengthLong();
-        if (contentLength > MAX_LOGIN_BODY_BYTES) {
+        byte[] bytes = AdminRequestPolicy.readBoundedBytes(request, MAX_LOGIN_BODY_BYTES);
+        if (bytes == null) {
             throw new IllegalArgumentException("Login form body exceeds limit");
         }
-        try (InputStream in = request.getInputStream()) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream(256);
-            byte[] buf = new byte[512];
-            int total = 0;
-            int read;
-            while ((read = in.read(buf)) >= 0) {
-                total += read;
-                if (total > MAX_LOGIN_BODY_BYTES) {
-                    throw new IllegalArgumentException("Login form body exceeds limit");
-                }
-                out.write(buf, 0, read);
-            }
-            return out.toByteArray();
-        }
+        return bytes;
     }
 
     private static boolean isTokenLoginRequest(HttpServletRequest request) {

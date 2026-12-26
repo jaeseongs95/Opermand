@@ -33,12 +33,12 @@ public class JdbcRuntimeCapacityStore implements RuntimeCapacityStore {
     private final CapacityMapper mapper;
     private final JdbcOperations jdbcOperations;
 
-    JdbcRuntimeCapacityStore(RuntimeCapacityRowRepository capacities, RuntimeCapacityTargetRowRepository targets, JdbcAggregateOperations aggregates,
+    public JdbcRuntimeCapacityStore(RuntimeCapacityRowRepository capacities, RuntimeCapacityTargetRowRepository targets, JdbcAggregateOperations aggregates,
                              CapacityMapper mapper) {
         this(capacities, targets, aggregates, mapper, null);
     }
 
-    JdbcRuntimeCapacityStore(RuntimeCapacityRowRepository capacities, RuntimeCapacityTargetRowRepository targets, JdbcAggregateOperations aggregates,
+    public JdbcRuntimeCapacityStore(RuntimeCapacityRowRepository capacities, RuntimeCapacityTargetRowRepository targets, JdbcAggregateOperations aggregates,
                              CapacityMapper mapper, JdbcOperations jdbcOperations) {
         this.capacities = capacities;
         this.targets = targets;

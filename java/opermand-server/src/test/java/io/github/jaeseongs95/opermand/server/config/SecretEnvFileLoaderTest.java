@@ -22,11 +22,15 @@ import org.springframework.core.env.StandardEnvironment;
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class SecretEnvFileLoaderTest {
 
     private final SecretEnvFileLoader loader = new SecretEnvFileLoader();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4268")
     @Test
     @DisplayName("Parses KEY=VALUE, export prefix, comments, blank lines, and single/double quotes into Spring Environment")
     void parsesEnvFileAndRegistersPropertySource(@TempDir Path dir) throws Exception {
@@ -57,6 +61,7 @@ class SecretEnvFileLoaderTest {
         assertThat(bound.display().name()).isEqualTo("Opermand\tLine\r\n\"Quoted\"\\End\\x");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4269")
     @Test
     @DisplayName("Skips cleanly when opermand.secret-env-file is unset and fails fast on missing or malformed files without leaking values")
     void skipsWhenUnsetAndFailsOnMalformedEntries(@TempDir Path dir) throws Exception {
@@ -104,6 +109,7 @@ class SecretEnvFileLoaderTest {
             .hasMessageContaining("owner-only");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4270")
     @Test
     @Tag("windows-only")
     @DisplayName("Rejects unprivileged Windows NTFS junctions on ancestor directory")
@@ -124,6 +130,7 @@ class SecretEnvFileLoaderTest {
             .hasMessageContaining("unsafe");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4271")
     @Test
     @DisplayName("Rejects UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device opermand.secret-env-file paths before any OS I/O")
     void rejectsUncMixedSlashAndDevicePathsBeforeIo() {
@@ -151,6 +158,7 @@ class SecretEnvFileLoaderTest {
             .hasCauseInstanceOf(UnsafeStorageException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4272")
     @Test
     @DisplayName("Rejects malformed UTF-8 bytes fail-closed instead of substituting replacement characters")
     void rejectsMalformedUtf8Bytes(@TempDir Path dir) throws Exception {

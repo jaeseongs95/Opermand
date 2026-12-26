@@ -6,16 +6,26 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardWatchEventKinds;
+import java.nio.file.WatchKey;
+import java.nio.file.WatchService;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("CLI")
 class ProcessCommandRunnerTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0060")
     @Test
     @DisplayName("executes commands, captures output and non-zero exits, spawns detached processes, and rejects invalid arguments")
     void exercisesProcessExecutionAndErrorHandling(@TempDir Path workDir) {
@@ -41,6 +51,7 @@ class ProcessCommandRunnerTest {
             .isInstanceOf(UncheckedIOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0061")
     @Test
     @DisplayName("scrubEnvironment preserves only explicitly requested client auth keys while removing other sensitive variables")
     void scrubEnvironmentPreservesExplicitDaemonKeysAndScrubsOthers(@TempDir Path workDir) {
@@ -208,6 +219,7 @@ class ProcessCommandRunnerTest {
         ProcessHandle.of(pid).ifPresent(ph -> ph.onExit().orTimeout(5, java.util.concurrent.TimeUnit.SECONDS).join());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0062")
     @Test
     @DisplayName("readBoundedUtf8 and awaitStream propagate stream I/O and execution failures instead of silently returning empty strings")
     void streamReadersPropagateIoAndExecutionFailures() {
@@ -274,6 +286,7 @@ class ProcessCommandRunnerTest {
         assertThat(res.exitCode()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0063")
     @Test
     @DisplayName("run throws CommandTimeoutException and destroys the child process when execution exceeds the timeout")
     void runThrowsCommandTimeoutExceptionOnHangingChild() {
@@ -293,6 +306,7 @@ class ProcessCommandRunnerTest {
             .hasMessageContaining("positive");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0064")
     @Test
     @DisplayName("run interruption cleans up descendant process tree and restores interrupt flag")
     void runInterruptDestroysDescendantProcessTreeAndRestoresInterrupt(@TempDir Path workDir) throws Exception {
@@ -312,17 +326,7 @@ class ProcessCommandRunnerTest {
                 wasInterrupted.set(Thread.currentThread().isInterrupted());
             }
         });
-        caller.start();
-        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-        String pidText = "";
-        while (pidText.isEmpty() && System.nanoTime() < deadline) {
-            if (java.nio.file.Files.exists(grandchildPidFile)) {
-                pidText = java.nio.file.Files.readString(grandchildPidFile).trim();
-            }
-            if (pidText.isEmpty()) {
-                Thread.sleep(20L);
-            }
-        }
+        String pidText = startAndAwaitNonEmptyFile(caller, workDir, grandchildPidFile, TimeUnit.SECONDS.toNanos(5));
         assertThat(pidText).isNotEmpty();
         long grandchildPid = Long.parseLong(pidText);
         caller.interrupt();
@@ -337,6 +341,7 @@ class ProcessCommandRunnerTest {
         assertThat(ProcessHandle.of(grandchildPid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0065")
     @Test
     @DisplayName("run closes child stdin immediately and forcibly destroys child process while preserving interrupt flag on interruption")
     void runClosesStdinAndCleansUpChildOnInterrupt(@TempDir Path workDir) throws Exception {
@@ -362,17 +367,7 @@ class ProcessCommandRunnerTest {
                 wasInterrupted.set(Thread.currentThread().isInterrupted());
             }
         });
-        caller.start();
-        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
-        String pidText = "";
-        while (pidText.isEmpty() && System.nanoTime() < deadline) {
-            if (java.nio.file.Files.exists(pidMarker)) {
-                pidText = java.nio.file.Files.readString(pidMarker).trim();
-            }
-            if (pidText.isEmpty()) {
-                Thread.sleep(20L);
-            }
-        }
+        String pidText = startAndAwaitNonEmptyFile(caller, workDir, pidMarker, TimeUnit.SECONDS.toNanos(5));
         assertThat(pidText).isNotEmpty();
         long childPid = Long.parseLong(pidText);
         caller.interrupt();
@@ -387,6 +382,7 @@ class ProcessCommandRunnerTest {
         assertThat(ProcessHandle.of(childPid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0066")
     @Test
     @DisplayName("run timeout forcibly destroys descendant process tree so grandchildren holding pipes never block cleanup")
     void runTimeoutDestroysDescendantProcessTreePromptly(@TempDir Path workDir) throws Exception {
@@ -412,6 +408,7 @@ class ProcessCommandRunnerTest {
         assertThat(ProcessHandle.of(grandchildPid).map(ProcessHandle::isAlive).orElse(false)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0067")
     @Test
     @DisplayName("runForAntigravityWake delivers exact 4 Antigravity vars to real child process while run(preserveEnvKeys) strips them and all forbidden secrets")
     void realChildProcessSeparatesAntigravityWakeFromUntrustedPreserve() throws Exception {
@@ -436,6 +433,32 @@ class ProcessCommandRunnerTest {
                 + "EXTRA=null,MALLOC=null,GRADLE=null,SECRET_FILE=null,VAULT=null,OIDC_SUB=null,"
                 + "CODEX=null,AWS=null,GH=null,OPENAI=null"
         );
+    }
+
+    private static String startAndAwaitNonEmptyFile(Thread caller, Path watchDir, Path targetFile, long timeoutNanos)
+        throws IOException, InterruptedException {
+        long deadline = System.nanoTime() + timeoutNanos;
+        try (WatchService watcher = FileSystems.getDefault().newWatchService()) {
+            watchDir.register(watcher, StandardWatchEventKinds.ENTRY_CREATE, StandardWatchEventKinds.ENTRY_MODIFY);
+            caller.start();
+            while (true) {
+                if (Files.isRegularFile(targetFile)) {
+                    String content = Files.readString(targetFile).trim();
+                    if (!content.isEmpty()) {
+                        return content;
+                    }
+                }
+                long remainingNanos = deadline - System.nanoTime();
+                if (remainingNanos <= 0L) {
+                    return "";
+                }
+                WatchKey key = watcher.poll(Math.min(remainingNanos, TimeUnit.MILLISECONDS.toNanos(100L)), TimeUnit.NANOSECONDS);
+                if (key != null) {
+                    key.pollEvents();
+                    key.reset();
+                }
+            }
+        }
     }
 
     private static Process startWakeScrubProbe(String javaExe, String classpath) throws IOException {

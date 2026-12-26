@@ -4,8 +4,11 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.SimpleFileVisitor;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -14,12 +17,15 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies public repository hygiene invariants: absence of internal development/audit identifiers,
  * bilingual English/Korean documentation 1:1 parity in {@code docs/}, accurate {@code /health} documentation,
  * and valid ISO 8601 release dates and schema versions in recent release notes.
  */
+@VeridgerKind("SEC")
 class PublicRepositoryHygieneTest {
 
     private static final Pattern INTERNAL_PREFIX_TOKEN = Pattern.compile("\\bags[-_]", Pattern.CASE_INSENSITIVE);
@@ -51,6 +57,23 @@ class PublicRepositoryHygieneTest {
             + "|\\b[a-z]:[/\\\\]+users[/\\\\]+(?!operator\\b|user\\b|x\\b|alice\\b|bob\\b|example\\b|admin\\b|your-?user\\b)[a-z0-9._-]{4,}\\b",
         Pattern.CASE_INSENSITIVE
     );
+    private static final Pattern VERIDGER_CASE_ANNOTATION_JAVA = Pattern.compile(
+        "@VeridgerCase\\s*\\(\\s*(?:value\\s*=\\s*)?(?:\\{\\s*\""
+            + "SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}\""
+            + "(?:\\s*,\\s*\"SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}\")*\\s*\\}|"
+            + "\"SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}\")\\s*\\)"
+    );
+    private static final Pattern VERIDGER_CASE_CALL_JS = Pattern.compile(
+        "\\bveridgerCase\\s*\\(\\s*(?:\\[\\s*['\"]"
+            + "SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"]"
+            + "(?:\\s*,\\s*['\"]SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"])*\\s*\\]|"
+            + "['\"]SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"])\\s*,"
+    );
+    private static final Pattern VERIDGER_CASE_DECORATOR_PY = Pattern.compile(
+        "@veridger_case\\s*\\(\\s*(?:['\"]"
+            + "SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"]"
+            + "(?:\\s*,\\s*['\"]SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"])*)\\s*\\)"
+    );
     private static final Pattern ISO_DATE_PATTERN = Pattern.compile("\\b20\\d{2}-\\d{2}-\\d{2}\\b");
     private static final List<String> ROOT_MARKDOWN_FILES = List.of(
         "README.md",
@@ -75,6 +98,7 @@ class PublicRepositoryHygieneTest {
         "gradlew"
     );
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0929")
     @Test
     @DisplayName("tracked root markdown, workflows, docs, java sources, packaging, and native files contain no internal identifiers or private environment markers")
     void repositoryContainsNoInternalIdentifiers() throws IOException {
@@ -115,46 +139,89 @@ class PublicRepositoryHygieneTest {
             }
         }
 
+        Set<String> skippedDirs = Set.of("build", ".gradle", ".git", "node_modules");
         for (String relativeDir : List.of("java", "docs", "packaging", "native", "docker")) {
             Path root = repoRoot.resolve(relativeDir);
             if (!Files.isDirectory(root)) {
                 continue;
             }
-            try (Stream<Path> walk = Files.walk(root)) {
-                List<Path> files = walk
-                    .filter(Files::isRegularFile)
-                    .filter(p -> !p.toString().replace('\\', '/').contains("/build/"))
-                    .filter(p -> !p.toString().replace('\\', '/').contains("/.gradle/"))
-                    .filter(p -> !p.getFileName().toString().equals("PublicRepositoryHygieneTest.java"))
-                    .filter(PublicRepositoryHygieneTest::isTextFile)
-                    .toList();
-                for (Path file : files) {
-                    assertNoInternalIdentifiers(repoRoot, file);
+            Files.walkFileTree(root, new SimpleFileVisitor<>() {
+                @Override
+                public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                    Path name = dir.getFileName();
+                    if (!dir.equals(root) && name != null && skippedDirs.contains(name.toString())) {
+                        return FileVisitResult.SKIP_SUBTREE;
+                    }
+                    return FileVisitResult.CONTINUE;
                 }
-            }
+
+                @Override
+                public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+                    if (attrs.isRegularFile()
+                        && !file.getFileName().toString().equals("PublicRepositoryHygieneTest.java")
+                        && isTextFile(file)) {
+                        assertNoInternalIdentifiers(repoRoot, file);
+                    }
+                    return FileVisitResult.CONTINUE;
+                }
+            });
         }
     }
 
     private static void assertNoInternalIdentifiers(Path repoRoot, Path file) throws IOException {
         String content = Files.readString(file, StandardCharsets.UTF_8);
         String rel = repoRoot.relativize(file).toString().replace('\\', '/');
-        assertThat(INTERNAL_PREFIX_TOKEN.matcher(content).find())
+        String scanned = stripAllowedTestCaseAnnotations(rel, content);
+        assertThat(INTERNAL_PREFIX_TOKEN.matcher(scanned).find())
             .as("internal ags prefix in %s", rel)
             .isFalse();
-        assertThat(INTERNAL_PHASE_TOKEN.matcher(content).find())
+        assertThat(INTERNAL_PHASE_TOKEN.matcher(scanned).find())
             .as("internal phase/wave token in %s", rel)
             .isFalse();
-        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher(content).find())
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher(scanned).find())
             .as("internal ledger/ADR/audit identifier in %s", rel)
             .isFalse();
-        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher(content).find())
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher(scanned).find())
             .as("internal static-analysis rule identifier in %s", rel)
             .isFalse();
-        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher(content).find())
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher(scanned).find())
             .as("private hostname or local developer path in %s", rel)
             .isFalse();
     }
 
+    private static boolean isTestFilePath(String rel) {
+        if (rel.endsWith(".java")) {
+            return rel.startsWith("java/")
+                && (rel.contains("/src/test/java/")
+                    || rel.contains("/src/uiPlaywright/java/")
+                    || rel.contains("/src/realOpenSsh/java/")
+                    || rel.contains("/src/externalDbmsTest/java/"));
+        }
+        if (rel.endsWith(".test.mjs")) {
+            return rel.startsWith("java/") && rel.contains("/src/test/js/")
+                || rel.startsWith("packaging/release/");
+        }
+        if (rel.endsWith(".py")) {
+            String name = rel.substring(rel.lastIndexOf('/') + 1);
+            return rel.startsWith("native/") && name.startsWith("test_");
+        }
+        return false;
+    }
+
+    static String stripAllowedTestCaseAnnotations(String rel, String content) {
+        if (!isTestFilePath(rel)) {
+            return content;
+        }
+        if (rel.endsWith(".java")) {
+            return VERIDGER_CASE_ANNOTATION_JAVA.matcher(content).replaceAll("");
+        }
+        if (rel.endsWith(".test.mjs")) {
+            return VERIDGER_CASE_CALL_JS.matcher(content).replaceAll("veridgerCase(");
+        }
+        return VERIDGER_CASE_DECORATOR_PY.matcher(content).replaceAll("");
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0930")
     @Test
     @DisplayName("docs/ uses *.md and *.ko.md with strict 1:1 bilingual parity and no *.en.md files")
     void docsMaintainStrictBilingualParity() throws IOException {
@@ -179,6 +246,7 @@ class PublicRepositoryHygieneTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0931")
     @Test
     @DisplayName("README files document /health status UP and v3.4.x release notes cite ISO dates and real schema migrations")
     void readmesAndReleaseNotesMatchRuntimeFacts() throws IOException {
@@ -210,6 +278,7 @@ class PublicRepositoryHygieneTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0932")
     @Test
     void internalPrefixPatternIsCaseInsensitive() {
         assertThat(INTERNAL_PREFIX_TOKEN.matcher("AGS-123").find()).isTrue();
@@ -217,6 +286,7 @@ class PublicRepositoryHygieneTest {
         assertThat(INTERNAL_PREFIX_TOKEN.matcher("ags-1").find()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0933")
     @Test
     @DisplayName("hygiene patterns catch internal ledger, ADR, Sonar rule, and private environment tokens while sparing benign text")
     void internalIdentifierPatternsMatchExpectedTokensAndSpareBenignText() {
@@ -288,6 +358,38 @@ class PublicRepositoryHygieneTest {
         assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("C:\\Users\\" + "devhost\\work").find()).isTrue();
         assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("C:\\Users\\operator\\.ssh\\id_ed25519").find()).isFalse();
         assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://approve.example.test").find()).isFalse();
+
+        String javaTestRel = "java/opermand-domain/src/test/java/ExampleTest.java";
+        String javaMainRel = "java/opermand-domain/src/main/java/Example.java";
+        String tcId = "SSH_" + "PORTAL-TC-UNIT-0001";
+        String tcId2 = "SSH_" + "PORTAL-TC-UNIT-0002";
+        String jsTestRel = "java/opermand-web/src/test/js/example.test.mjs";
+        String pyTestRel = "native/freerdp-input/test_bundle.py";
+
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher(
+            stripAllowedTestCaseAnnotations(javaTestRel, "@VeridgerCase(\"" + tcId + "\")\nvoid a() {}")
+        ).find()).isFalse();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher(
+            stripAllowedTestCaseAnnotations(javaTestRel, "@VeridgerCase({\"" + tcId + "\", \"" + tcId2 + "\"})\nvoid a() {}")
+        ).find()).isFalse();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher(
+            stripAllowedTestCaseAnnotations(jsTestRel, "test('ok', veridgerCase('" + tcId + "', () => {}));")
+        ).find()).isFalse();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher(
+            stripAllowedTestCaseAnnotations(jsTestRel, "test('ok', veridgerCase(['" + tcId + "', '" + tcId2 + "'], () => {}));")
+        ).find()).isFalse();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher(
+            stripAllowedTestCaseAnnotations(pyTestRel, "@veridger_case('" + tcId + "')\ndef test_ok(self): pass")
+        ).find()).isFalse();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher(
+            stripAllowedTestCaseAnnotations(javaTestRel, "// " + tcId)
+        ).find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher(
+            stripAllowedTestCaseAnnotations(javaMainRel, "@VeridgerCase(\"" + tcId + "\")")
+        ).find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher(
+            stripAllowedTestCaseAnnotations(javaTestRel, "@VeridgerCase(\"SSH_" + "PORTAL-I-0001\")")
+        ).find()).isTrue();
     }
 
     private static void assertParityInDirectory(Path dir, Set<String> allowedStandalone) throws IOException {

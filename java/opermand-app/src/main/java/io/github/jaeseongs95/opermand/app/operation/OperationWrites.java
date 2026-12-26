@@ -50,7 +50,7 @@ public class OperationWrites {
         return store(next, expectedVersion, () -> { });
     }
 
-    /** The same, with a check that runs inside the transaction of the write, before it (the room in the queue; see {@link OperationJournal#save(Operation, long, Runnable)}). */
+    /** The same, with a check that runs inside the transaction of the write operation, before it (the room in the queue; see {@link OperationJournal#save(Operation, long, Runnable)}). */
     public Operation store(Operation next, long expectedVersion, Runnable beforeWrite) {
         PreparedOperationAttachments prepared = next.settlement() instanceof Settlement.Settled settled
             ? attachments.prepareResult(settled.result()) : PreparedOperationAttachments.empty();

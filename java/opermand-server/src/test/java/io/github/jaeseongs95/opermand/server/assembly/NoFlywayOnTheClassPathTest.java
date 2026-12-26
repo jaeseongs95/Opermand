@@ -9,16 +9,20 @@ import java.util.Locale;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies on the assembly that Flyway is not on the classpath of the product (runtime and tests), and that the product has no Flyway configuration
  * ({@code spring.flyway.locations} in {@code application.properties}).
  */
+@VeridgerKind("UNIT")
 class NoFlywayOnTheClassPathTest {
 
     private static final List<String> FLYWAY_CLASSES = List.of("org.flywaydb.core.Flyway", "org.flywaydb.database.postgresql.PostgreSQLDatabaseType",
         "org.springframework.boot.flyway.autoconfigure.FlywayAutoConfiguration", "org.springframework.boot.flyway.autoconfigure.FlywayMigrationInitializer");
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4266")
     @Test
     @DisplayName("No Flyway class can be loaded on the classpath of the assembly, and no classpath entry contains flyway")
     void noFlywayClass() throws IOException {

@@ -11,9 +11,13 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class MigrateSettingsUnitTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3587")
     @Test
     @DisplayName("EnvText rejects oversized inputs and control characters inside values while handling single and mismatched quotes")
     void envTextBoundaries() {
@@ -55,6 +59,7 @@ class MigrateSettingsUnitTest {
         assertThat(quotes.entries().get("BRIDGE_ADMIN_AUTH_MODE").value()).isEqualTo("\"mismatched'");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3588")
     @Test
     @DisplayName("SettingsPlanner handles invalid config path syntax and SettingsWriter enforces valid plans and probe states")
     void plannerAndWriterBoundaries(@TempDir Path tempDir) throws Exception {
@@ -177,6 +182,7 @@ class MigrateSettingsUnitTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3589")
     @Test
     @DisplayName("OwnerOnlyFile creates nested private folders, refuses existing files, and cleans up staging on failure")
     void ownerOnlyFileNestedAndRollback(@TempDir Path tempDir) throws Exception {
@@ -203,6 +209,7 @@ class MigrateSettingsUnitTest {
         assertThat(Files.exists(dirRollbackRoot)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3590")
     @Test
     @DisplayName("SettingsWriter.probe and OwnerOnlyFile.createNew reject linked parent directories before existence checks")
     void settingsWriterProbeAndOwnerOnlyFileRejectLinkedParentsBeforeExistenceChecks(@TempDir Path tempDir) throws Exception {
@@ -230,6 +237,7 @@ class MigrateSettingsUnitTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3591")
     @Test
     @DisplayName("SettingsPlanner rejects linked directories for BRIDGE_CONFIG_PATH and environment files uniformly without existence oracle")
     void settingsPlannerRejectsLinkedDirectoriesUniformly(@TempDir Path tempDir) throws Exception {

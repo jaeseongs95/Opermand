@@ -1,8 +1,6 @@
 package io.github.jaeseongs95.opermand.web.admin;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.CharacterCodingException;
 import java.util.Map;
 import java.util.Objects;
@@ -33,6 +31,7 @@ import io.github.jaeseongs95.opermand.domain.classify.CommandClassifier;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
@@ -285,23 +284,12 @@ public class AdminRequestHelper {
 
     /** Reads up to {@code maxBytes} raw bytes from the servlet input stream, rejecting larger bodies with 413 {@code tooLargeCode}. */
     public byte[] readBoundedBytes(HttpServletRequest request, int maxBytes, String tooLargeCode) {
-        long contentLength = request.getContentLengthLong();
-        if (contentLength > maxBytes) {
-            throw new AdminApiException(HttpStatus.CONTENT_TOO_LARGE, tooLargeCode);
-        }
-        try (InputStream in = request.getInputStream()) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(maxBytes, 8192));
-            byte[] buf = new byte[8192];
-            int total = 0;
-            int read;
-            while ((read = in.read(buf)) >= 0) {
-                total += read;
-                if (total > maxBytes) {
-                    throw new AdminApiException(HttpStatus.CONTENT_TOO_LARGE, tooLargeCode);
-                }
-                out.write(buf, 0, read);
+        try {
+            byte[] bytes = AdminRequestPolicy.readBoundedBytes(request, maxBytes);
+            if (bytes == null) {
+                throw new AdminApiException(HttpStatus.CONTENT_TOO_LARGE, tooLargeCode);
             }
-            return out.toByteArray();
+            return bytes;
         } catch (IOException ex) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.INVALID_JSON.wireCode(), ex);
         }

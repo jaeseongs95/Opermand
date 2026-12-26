@@ -13,16 +13,20 @@ import org.springframework.data.jdbc.core.JdbcAggregateOperations;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseBackend;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseRecord;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseState;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Edge-case unit tests for {@link JdbcDesktopLeaseStore} covering {@code expireIfOpen}, {@code closeIfOpen}, and {@code listOpen}.
  */
+@VeridgerKind("UNIT")
 class JdbcDesktopLeaseStoreEdgeTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
     private static final Instant T1 = T0.plusSeconds(60);
     private static final String HEX = "0".repeat(64);
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4137")
     @Test
     @DisplayName("Handles expireIfOpen, closeIfOpen conflict returns, and listOpen record mapping")
     void handlesExpireCloseAndListOpen() {

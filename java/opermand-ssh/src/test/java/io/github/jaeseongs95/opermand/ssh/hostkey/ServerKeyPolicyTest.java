@@ -37,12 +37,16 @@ import io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles;
 import io.github.jaeseongs95.opermand.ssh.profile.TestFiles;
 import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
 import io.github.jaeseongs95.opermand.ssh.testkit.SshTestClient;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The host key policy against a real MINA client and the embedded MINA server of the test kit (,; vendor CR-18 to CR-23, cases VR-438 to
  * VR-451 of vendor-ssh-mcp-rules.md, section 5.6). The record of known hosts is a real {@code known_hosts} file in a private folder; a refused key is a refused connection.
  * The expectations were traced from vendor ssh/host-key.js; where 3.0 differs (a record on disk, blank pin, mode as a type) the test says so.
  */
+@VeridgerKind("SEC")
+@org.junit.jupiter.api.parallel.ResourceLock("logback")
 class ServerKeyPolicyTest {
 
     private static final String USER = "tester";
@@ -116,6 +120,7 @@ class ServerKeyPolicyTest {
         Files.writeString(knownHosts, "[" + server.host() + "]:" + server.port() + " " + PublicKeyEntry.toString(key.getPublic()) + "\n");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0636")
     @Test
     @DisplayName("VR-438: a pinned key that matches is accepted in tofu mode, and the host is recorded when it was not")
     void aMatchingPinIsRecordedInTofuMode() throws IOException {
@@ -130,6 +135,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0637")
     @Test
     @DisplayName("VR-439: a pin that does not match is refused in every mode, with HOST_KEY_PIN_MISMATCH, and nothing is recorded")
     void aWrongPinIsRefusedInEveryMode() throws IOException {
@@ -148,6 +154,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0638")
     @Test
     @DisplayName("VR-440: a pinned key that matches is accepted in strict mode, and nothing is recorded")
     void aMatchingPinIsNotRecordedInStrictMode() throws IOException {
@@ -159,6 +166,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0639")
     @Test
     @DisplayName("VR-441: a pinned key that matches is accepted when the record holds another key for the host, and the record keeps what it had")
     void aMatchingPinFillsButNeverOverwritesTheRecord() throws IOException {
@@ -176,6 +184,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0640")
     @Test
     @DisplayName("VR-442: the pin did not put its key in the record, so a profile without a pin finds the other key and is refused with HOST_KEY_MISMATCH")
     void aProfileWithoutAPinSeesTheRecord() throws IOException {
@@ -195,6 +204,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0641")
     @Test
     @DisplayName("VR-443 (2.x와 다름: 2.x took an empty pin for no pin, which silently turns pinning off; a blank pin is a configuration error): the policy refuses to build a verifier for it")
     void aBlankPinIsNotNoPin() throws IOException {
@@ -205,6 +215,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0642")
     @Test
     @DisplayName("VR-445: in tofu mode a key that differs from the record is refused with HOST_KEY_MISMATCH, both fingerprints are reported, and the record does not change")
     void aChangedKeyIsRefused() throws IOException {
@@ -225,6 +236,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0643")
     @Test
     @DisplayName("VR-446: in tofu mode the recorded key is accepted again, and the record does not change")
     void theRecordedKeyIsAcceptedAgain() throws IOException {
@@ -240,6 +252,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0644")
     @Test
     @DisplayName("VR-447: in strict mode a host that is not recorded is refused with HOST_KEY_UNKNOWN, and nothing is recorded")
     void strictModeRefusesAnUnknownHost() throws IOException {
@@ -251,6 +264,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0645")
     @Test
     @DisplayName("VR-447: in strict mode a host that is recorded is accepted")
     void strictModeAcceptsARecordedHost() throws IOException {
@@ -264,6 +278,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0646")
     @Test
     @DisplayName("VR-447 (non-standard port): in strict mode a record for the same host on another port, or for the host alone (which means port 22), does not record this server")
     void strictModeMatchesTheHostAndThePort() throws IOException {
@@ -280,6 +295,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0647")
     @Test
     @DisplayName("VR-447 (the line of the CI script): a record of two fields, [host]:port and the key, exactly as java/ci/openssh-linux.sh writes it, accepts the server in strict mode")
     void strictModeAcceptsALineOfTwoFields() throws IOException {
@@ -294,6 +310,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0648")
     @Test
     @DisplayName("the default mode is strict, and TOFU records the first key of a host when selected")
     void theDefaultModeRecordsTheFirstKey() throws IOException {
@@ -306,6 +323,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0649")
     @Test
     @DisplayName("VR-449, VR-450: only strict and tofu modes exist, and an unknown spelling is refused")
     void theModeIsOneOfTwo() {
@@ -314,6 +332,7 @@ class ServerKeyPolicyTest {
         assertThatThrownBy(() -> HostKeyMode.valueOf("WEIRD")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0650")
     @Test
     @DisplayName("(s07): a key that was trusted stays trusted when the policy is built again, as after a restart")
     void theRecordSurvivesARestart() throws IOException {
@@ -329,26 +348,39 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0651")
     @Test
     @DisplayName("(s08): a host that comes back with another key after a restart is refused, and the record stays as it was")
     void aChangedKeyAfterARestartIsRefused() throws IOException {
-        EmbeddedSshServer first = server(EmbeddedSshServer.newKeyPair());
-        int port = first.port();
-        List<String> recorded;
-        try (first) {
-            connect(policy(HostKeyMode.TOFU), first, profile(first, Setting.unset()));
-            recorded = Files.readAllLines(knownHosts);
+        int port = -1;
+        List<String> recorded = null;
+        EmbeddedSshServer second = null;
+        for (int attempt = 1; attempt <= 3 && second == null; attempt++) {
+            EmbeddedSshServer first = server(EmbeddedSshServer.newKeyPair());
+            port = first.port();
+            try (first) {
+                Files.deleteIfExists(knownHosts);
+                connect(policy(HostKeyMode.TOFU), first, profile(first, Setting.unset()));
+                recorded = Files.readAllLines(knownHosts);
+            }
+            try {
+                second = EmbeddedSshServer.builder().port(port).hostKey(EmbeddedSshServer.newKeyPair()).password(USER, PASSWORD).start();
+            } catch (java.net.BindException busy) {
+                if (attempt == 3) {
+                    throw busy;
+                }
+            }
         }
-
-        try (EmbeddedSshServer second = EmbeddedSshServer.builder().port(port).hostKey(EmbeddedSshServer.newKeyPair()).password(USER, PASSWORD).start()) {
-            assertThat(second.port()).isEqualTo(port);
-            assertRefused(policy(HostKeyMode.TOFU), second, profile(second, Setting.unset()));
+        try (EmbeddedSshServer restarted = second) {
+            assertThat(restarted.port()).isEqualTo(port);
+            assertRefused(policy(HostKeyMode.TOFU), restarted, profile(restarted, Setting.unset()));
 
             assertThat(Files.readAllLines(knownHosts)).isEqualTo(recorded);
             assertThat(warnMessages()).singleElement().satisfies(msg -> assertThat(msg).contains("HOST_KEY_MISMATCH"));
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0652")
     @Test
     @DisplayName("the file and its missing folders are made when they are missing, and only the owner can use them")
     void theFileIsCreatedPrivate() throws IOException {
@@ -369,6 +401,7 @@ class ServerKeyPolicyTest {
         TestFiles.assertNoEntryForOthers(missingFolder.getParent());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0653")
     @Test
     @DisplayName("a file of known hosts that other accounts may change is used as it is: the policy is built, a first key is recorded and nobody is refused for the rights")
     void aFileOthersMayChangeIsUsed() throws IOException {
@@ -385,6 +418,7 @@ class ServerKeyPolicyTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0654")
     @Test
     @DisplayName("a folder in place of the file of known hosts is refused when the policy is built (KNOWN_HOSTS_UNSAFE) and stays a folder")
     void aFolderInPlaceOfTheFileIsRefused() throws IOException {
@@ -395,6 +429,7 @@ class ServerKeyPolicyTest {
         assertThat(knownHosts).isDirectory();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0655")
     @Test
     @Tag("fs-links")
     @DisplayName("a link that points nowhere in place of the file of known hosts is refused when the policy is built as a path that is not a regular file (KNOWN_HOSTS_UNSAFE), not as an I/O failure")
@@ -408,6 +443,7 @@ class ServerKeyPolicyTest {
         assertThat(root.resolve("points-nowhere")).as("nothing is created behind the link").doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0656")
     @Test
     @DisplayName("a file store on which nothing can be made private refuses to build the policy, and the file and its folder are not created")
     void aFileStoreWithoutARuleRefusesTheStart() {
@@ -423,6 +459,7 @@ class ServerKeyPolicyTest {
             HostKeyMode.TOFU, file);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0657")
     @Test
     @DisplayName("tofu and strict modes do not emit warnings when built")
     void tofuAndStrictModesAreSilentWhenBuilt() {

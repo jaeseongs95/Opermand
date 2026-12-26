@@ -90,6 +90,10 @@ final class DefaultCancelRegistry {
             target.nodes.clear();
             entries.remove(target.key, target);
         }
+        fireAll(snapshot);
+    }
+
+    static void fireAll(List<ListenerNode> snapshot) {
         RuntimeException firstFailure = null;
         for (ListenerNode node : snapshot) {
             try {
@@ -153,19 +157,19 @@ final class DefaultCancelRegistry {
         }
     }
 
-    private record ListenerNode(AtomicReference<Runnable> ref) {
-        private ListenerNode(Runnable listener) {
+    record ListenerNode(AtomicReference<Runnable> ref) {
+        ListenerNode(Runnable listener) {
             this(new AtomicReference<>(listener));
         }
 
-        private void fireOnce() {
+        void fireOnce() {
             Runnable action = ref.getAndSet(null);
             if (action != null) {
                 action.run();
             }
         }
 
-        private void clear() {
+        void clear() {
             ref.set(null);
         }
     }

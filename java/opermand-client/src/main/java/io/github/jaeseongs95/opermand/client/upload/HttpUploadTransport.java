@@ -30,6 +30,7 @@ import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 public final class HttpUploadTransport implements UploadTransport {
 
     public static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(30);
+    // Custom Opermand B-2a staged upload header carrying the hex SHA-256 digest of each uploaded chunk.
     private static final String HEADER_CHUNK_SHA256 = "X-Chunk-SHA256";
     private static final int OK_MIN = 200;
     private static final int OK_MAX_EXCLUSIVE = 300;

@@ -65,12 +65,16 @@ import org.junit.jupiter.params.provider.ValueSource;
 import org.apache.sshd.sftp.common.SftpConstants;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.task.SimpleAsyncTaskExecutor;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The upload over the embedded SFTP server (S3-SF-01 to S3-SF-05, S3-SF-10, S3-SF-13, S3-SF-16 to S3-SF-18, S3-SF-20). Every test says what
  * the result is and what the target and its directory hold afterward.
  */
+@VeridgerKind("INT")
 @Timeout(120)
+@org.junit.jupiter.api.parallel.ResourceLock("logback")
 class UploadTest {
 
     private static final byte[] OLD = "the content that was there before".getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -119,6 +123,7 @@ class UploadTest {
 
     // ---- S3-SF-01: a new file ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0926")
     @Test
     @DisplayName("S3-SF-01 a new 1 MiB file: temporary name, then rename; the bytes are the announced ones, no temporary file is left, and the answer is Published")
     void newFile() throws IOException {
@@ -138,6 +143,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0927")
     @Test
     @DisplayName("S3-SF-01 the temporary file is 0600 and so is the new file where the file system has POSIX modes (the owner only)")
     void newFileIsOwnerOnly() throws IOException {
@@ -154,6 +160,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0928")
     @ParameterizedTest
     @ValueSource(ints = {SftpConstants.SSH_FX_FAILURE, SftpConstants.SSH_FX_PERMISSION_DENIED, SftpConstants.SSH_FX_OP_UNSUPPORTED})
     @DisplayName("a server that cannot give the new temporary file its 0600 mode ends the upload: nothing is published, the temporary file is removed (it used to go on with the umask's mode)")
@@ -170,6 +177,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0929")
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     @DisplayName("a replacement that was read back and confirmed stays published when the read handle cannot be closed afterwards: the file is there and no rollback happened")
@@ -189,6 +197,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0930")
     @Test
     @DisplayName("a cancel that closes the channel while the temporary file is being created stays NotDispatched(CANCELLED): the live session is kept and nothing is left")
     void aCancelWhileTheTemporaryFileIsCreatedKeepsItsCause() throws IOException {
@@ -204,6 +213,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0931")
     @Test
     @DisplayName("a channel for removing the temporary file of a stopped upload that cannot be opened is logged with its cause, and the result says the clean-up is not confirmed")
     void aFailedCleanupChannelIsLogged() throws IOException {
@@ -229,6 +239,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0932")
     @Test
     @DisplayName("S3-SF-01 an empty file is published")
     void emptyFile() throws IOException {
@@ -240,6 +251,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0933")
     @Test
     @DisplayName("replacing an existing file stages the temporary file exclusively over its pinned handle without path-based write, read, or setStat")
     void stagingNeverUsesPathBasedWriteReadOrSetStatOnTemporaryFile() throws IOException {
@@ -257,6 +269,7 @@ class UploadTest {
 
     // ---- S3-SF-02, S3-SF-03: replacing ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0934")
     @Test
     @DisplayName("S3-SF-02 an existing file is replaced when that is allowed: posix-rename, one step, the new bytes")
     void replaceWithPosixRename() throws IOException {
@@ -273,6 +286,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0935")
     @Test
     @DisplayName("S3-SF-02 a replaced file keeps the mode it had where the file system has POSIX modes")
     void replacedFileKeepsItsMode() throws IOException {
@@ -293,6 +307,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0936")
     @Test
     @DisplayName("an existing file is kept when replacing is not allowed: DESTINATION_EXISTS, the old bytes stay, nothing is written")
     void destinationExists() throws IOException {
@@ -308,6 +323,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0937")
     @Test
     @DisplayName("S3-SF-03 without posix-rename the original goes to a backup name, the new file is renamed in and the backup is removed")
     void replaceWithBackupSwap() throws IOException {
@@ -326,6 +342,7 @@ class UploadTest {
 
     // S3-SF-04, S3-SF-05: what fails after the replacement ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0938")
     @Test
     @DisplayName("S3-SF-04 a failing second rename of the backup swap puts the original back: RolledBack, the old bytes, no Published")
     void failedSecondRenameRestoresTheOriginal() throws IOException {
@@ -344,6 +361,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0939")
     @Test
     @DisplayName("S3-SF-05 (a) a read-back of the replacement that fails: where a backup exists the original is restored, RolledBack, no Published")
     void failedReadBackRestoresTheOriginal() throws IOException {
@@ -361,6 +379,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0940")
     @Test
     @DisplayName("S3-SF-05 (a) with the one-step replacement there is no original to put back: a failed read-back is Unconfirmed, never Published")
     void failedReadBackAfterPosixRenameIsUnconfirmed() throws IOException {
@@ -377,6 +396,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0941")
     @Test
     @DisplayName("S3-SF-05 (a) a new file whose read-back fails is removed again: the original state (no file) is confirmed, RolledBack")
     void failedReadBackOfANewFileRemovesIt() throws IOException {
@@ -392,6 +412,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0942")
     @Test
     @DisplayName("S3-SF-05 (b) a flush that is tried and fails after the replacement: Unconfirmed(DurabilityUnconfirmed), never Published; the file stays in place")
     void failedFlushIsUnconfirmed() throws IOException {
@@ -407,6 +428,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0943")
     @Test
     @DisplayName("S3-SF-05 a server that does not offer the flush is no reason for doubt: Published, and no flush is tried")
     void aFlushThatIsNotOfferedIsNotTried() throws IOException {
@@ -423,6 +445,7 @@ class UploadTest {
 
     // ---- S3-SF-10: the reasons of a failed write ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0944")
     @Test
     @DisplayName("S3-SF-10 a full file system in the middle of the transfer is STAGING_UNAVAILABLE with the NoSpace fact, not PERMISSION_DENIED; the temporary file is gone")
     void noSpace() throws IOException {
@@ -438,6 +461,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0945")
     @Test
     @DisplayName("S3-SF-10 a directory that refuses the write is PERMISSION_DENIED and the target is not touched")
     void permissionDenied() throws IOException {
@@ -453,6 +477,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0946")
     @Test
     @DisplayName("S3-EX-09 a connection cut in the middle of the transfer is Unconfirmed(TransportLost), the session is discarded and nothing is leased a second time")
     void connectionLostInTheMiddle() throws IOException {
@@ -471,6 +496,7 @@ class UploadTest {
 
     // ---- S3-SF-13: dangerous paths ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0947")
     @Test
     @DisplayName("S3-SF-13 a directory where the file should be is UNSAFE_PATH and stays as it is")
     void directoryLeaf() throws IOException {
@@ -487,6 +513,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0948")
     @Test
     @DisplayName("S3-SF-13 a file where a directory of the path should be is UNSAFE_PATH; a missing directory is PARENT_NOT_FOUND")
     void parentThatIsNotADirectory() throws IOException {
@@ -503,6 +530,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0949")
     @Test
     @DisplayName("S3-SF-13 a path with dot parts is not a path at all: the domain refuses it before any adapter sees it")
     void dotPartsAreRefusedByTheType() {
@@ -510,6 +538,7 @@ class UploadTest {
         assertThatThrownBy(() -> new PosixRemotePath("/a/./b.bin")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0950")
     @Test
     @Tag("fs-links")
     @DisplayName("A symbolic link as the file or as a directory of the path is UNSAFE_PATH and neither the link nor what it points at is changed")
@@ -531,6 +560,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0951")
     @Test
     @DisplayName("SFTP lstat reporting a symbolic link on the file or an ancestor directory is refused as UNSAFE_PATH on every OS")
     void symbolicLinksReportedBySftpAreRefusedAsUnsafePath() throws IOException {
@@ -550,6 +580,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0952")
     @Test
     @Tag("fs-acl")
     @Tag("windows-only")
@@ -614,7 +645,7 @@ class UploadTest {
             if ("lstat".equals(method.getName()) && args != null && args.length == 1 && args[0] instanceof String path && symlinkPaths.contains(path)) {
                 SftpClient.Attributes attrs = new SftpClient.Attributes();
                 attrs.setType(SftpConstants.SSH_FILEXFER_TYPE_SYMLINK);
-                attrs.setPermissions(SftpConstants.S_IFLNK | 0_777);
+                attrs.setPermissions(SftpConstants.S_IFLNK | 0x1FF);
                 return attrs;
             }
             try {
@@ -636,6 +667,7 @@ class UploadTest {
 
     // ---- what the stream is, and what the server holds ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0953")
     @Test
     @DisplayName("S3-SF-20 a byte changed on the server's side is found when the temporary file is read back: FILE_CHANGED, the target is unchanged, the temporary file is removed")
     void tamperedTemporaryFile() throws IOException {
@@ -652,6 +684,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0954")
     @Test
     @DisplayName("S3-SF-20 a stored file that is not what was announced (another digest, another size) is FILE_CHANGED and nothing is put in place")
     void sourceIsNotTheAnnouncedFile() throws IOException {
@@ -671,6 +704,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0955")
     @Test
     @DisplayName("S3-SF-20 a file above the size limit of the request is refused before a connection is made")
     void aboveTheSizeLimit() throws IOException {
@@ -688,6 +722,7 @@ class UploadTest {
 
     // ---- S3-SF-16, S3-SF-17: two writers, and the clean-up ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0956")
     @Test
     @DisplayName("S3-SF-16 two uploads to the same new name at the same time: exactly one is Published, the other is DESTINATION_EXISTS, and the file is one of the two")
     void concurrentPublish() throws Exception {
@@ -712,6 +747,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0957")
     @Test
     @DisplayName("S3-SF-17 a temporary file that cannot be removed after a refusal is named in Unconfirmed(CleanupUnconfirmed) and the cleanup is INCOMPLETE")
     void cleanupThatFails() throws IOException {
@@ -735,6 +771,7 @@ class UploadTest {
 
     // ---- S3-SF-18: the SFTP version ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0958")
     @Test
     @DisplayName("S3-SF-18 on SFTP version 3, what OpenSSH speaks, no step needs a newer version: new file, replace with posix-rename and replace by backup swap all work")
     void worksOnSftpVersionThree() throws IOException {
@@ -760,6 +797,7 @@ class UploadTest {
 
     // ---- stops from outside ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0959")
     @Test
     @DisplayName("S3-EX-03 a cancel that was asked before the upload starts is NotDispatched(CANCELLED): nothing is written")
     void cancelBeforeTheStart() throws IOException {
@@ -776,6 +814,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0960")
     @Test
     @DisplayName("S3-AG-09 a cancel in the middle of the transfer ends it before the replacement: the temporary file is removed with a channel of its own, NotDispatched(CANCELLED)")
     void cancelInTheMiddle() throws IOException {
@@ -792,6 +831,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0961")
     @Test
     @DisplayName("S3-AG-09 the time limit ends a slow upload before the replacement: the temporary file is removed, NotDispatched(DEADLINE)")
     void deadline() throws Exception {
@@ -824,6 +864,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0962")
     @Test
     @DisplayName("a guard that refuses before the dispatch stops the upload with nothing written and the exception of the guard")
     void guardRefuses() throws IOException {
@@ -843,6 +884,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0963")
     @Test
     @DisplayName("S3-SS-02 a session that cannot be had is NotDispatched(CONNECT_FAILED): nothing is written")
     void noSession() throws IOException {
@@ -868,6 +910,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0964")
     @Test
     @DisplayName("a cancel that comes while the path is first looked at and ends the channel stays NotDispatched(CANCELLED), not TRANSPORT_LOST: the live session is kept")
     void cancelDuringTheFirstLookKeepsItsCause() throws IOException {
@@ -883,6 +926,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0965")
     @Test
     @DisplayName("a cancel that comes while the channel is opened makes the watch close the new client at once: NotDispatched(CANCELLED), the session is kept")
     void cancelWhileTheChannelIsOpenedKeepsItsCause() throws IOException {
@@ -901,6 +945,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0966")
     @Test
     @DisplayName("a channel that ends at the first look with nobody having stopped the upload is still NotDispatched(TRANSPORT_LOST) and the session is discarded")
     void lossAtTheFirstLookWithoutACauseIsTransportLost() throws IOException {
@@ -916,6 +961,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0967")
     @Test
     @DisplayName("a loss judged at the first look of an upload logs the cause at WARN with the throwable (no remote path in the message)")
     void lossAtTheFirstLookIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
@@ -930,6 +976,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0968")
     @Test
     @DisplayName("a connection cut while the temporary file is written logs the cause at WARN with the throwable (no remote path in the message)")
     void lossInTheMiddleIsLoggedWithItsCause() throws IOException, ClassNotFoundException {
@@ -1028,6 +1075,7 @@ class UploadTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0969")
     @Test
     @DisplayName("Covers local PayloadSource read failure, size mismatch, backup-swap failure rollback, and flush failure durability unconfirmed")
     void exercisesUploaderAndReplacerFailureEdges() throws IOException {

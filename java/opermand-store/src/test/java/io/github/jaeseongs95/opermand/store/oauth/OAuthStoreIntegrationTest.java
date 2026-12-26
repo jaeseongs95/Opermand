@@ -50,7 +50,10 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 @StoreTest
 class OAuthStoreIntegrationTest {
 
@@ -60,6 +63,7 @@ class OAuthStoreIntegrationTest {
         this.repository = new JdbcOAuthRepository(jdbc, timestamps, JsonMapper.builder().build());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0540")
     @Test
     void fileSigningKeyStorePersistsLoadsDeletesAndRejectsSymlinks(@TempDir Path tempDir) throws Exception {
         PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
@@ -138,23 +142,7 @@ class OAuthStoreIntegrationTest {
             .filter(s -> s.supports(orphanFileStore))
             .findFirst()
             .orElseThrow();
-        PrivateStorages failingStorages = new PrivateStorages(List.of(new PrivateStorage() {
-            @Override public boolean supports(java.nio.file.FileStore fs) { return delegate.supports(fs); }
-            @Override public void createFolder(Path dir) throws IOException { delegate.createFolder(dir); }
-            @Override public FileChannel open(Path file, Set<? extends OpenOption> options) throws IOException {
-                return delegate.open(file, options);
-            }
-            @Override public void verifyOwnerOnly(Path file) throws IOException {
-                if (failOnFileCheck.get()) {
-                    throw new UnsafeStorageException(file.toString(), "simulated permission check failure");
-                }
-                delegate.verifyOwnerOnly(file);
-            }
-            @Override public void verifyOwnerOnlyDirectory(Path dir) throws IOException {
-                delegate.verifyOwnerOnlyDirectory(dir);
-            }
-        }));
-        FileOAuthSigningKeyStore failingStore = new FileOAuthSigningKeyStore(failingStorages);
+        FileOAuthSigningKeyStore failingStore = createFailingVerifyStore(delegate, failOnFileCheck);
         assertThatThrownBy(() -> failingStore.generateAndSaveKey(orphanDir, new OAuthKeyId("ok_orphan_1")))
             .isInstanceOf(UnsafeStorageException.class);
         try (var list = Files.list(orphanDir)) {
@@ -178,6 +166,7 @@ class OAuthStoreIntegrationTest {
         assertThat(store.loadAllKeys(keyDir)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0541")
     @Test
     void jdbcOAuthRepositorySupportsFullLifecycleAndPruning() {
         Instant t0 = Instant.parse("2026-12-09T10:00:00Z");
@@ -352,6 +341,7 @@ class OAuthStoreIntegrationTest {
         assertThat(repository.findClient(dcrId)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0542")
     @Test
     void firstAuthorizedAtAndInvalidateAllUnconsumedAuthCodesPreserveUsedDcrClients() {
         Instant t0 = Instant.parse("2026-12-12T10:00:00Z");
@@ -407,6 +397,7 @@ class OAuthStoreIntegrationTest {
             .doesNotContain(usedDcr.value());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0543")
     @Test
     void adminControlBulkActionsDenyLivePendingConsentsAndRevokeEveryLiveFamily() {
         Instant t0 = Instant.parse("2026-12-12T10:00:00Z");
@@ -461,6 +452,7 @@ class OAuthStoreIntegrationTest {
         assertThat(repository.findTokenFamily(already).orElseThrow().revocationReason()).isEqualTo(OAuthRevocationReason.CLIENT_REVOKED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0544")
     @Test
     void perClientRevocationSweepsHandoffsAndAuthCodesAndDbQueriesRejectRevokedClients() {
         Instant t0 = Instant.parse("2026-12-12T11:00:00Z");
@@ -534,6 +526,7 @@ class OAuthStoreIntegrationTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0545")
     @Test
     void fileSigningKeyStoreRejectsAllUncAndDevicePathForms(@TempDir Path tempDir) throws Exception {
         PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
@@ -614,7 +607,7 @@ class OAuthStoreIntegrationTest {
         assertThatThrownBy(() -> store.loadAllKeys(threeLineDir))
             .isInstanceOf(UnsafeStorageException.class);
 
-        // Existing target .ed25519 refuses overwrite and leaves existing key intact with zero stray temp files
+        // Existing target .ed25519 refuses to overwrite and leaves existing key intact with zero stray temp files
         Path existingDir = tempDir.resolve("existing-target-key");
         var originalKey = store.generateAndSaveKey(existingDir, new OAuthKeyId("ok_dup_1"));
         assertThatThrownBy(() -> store.generateAndSaveKey(existingDir, new OAuthKeyId("ok_dup_1")))
@@ -628,24 +621,7 @@ class OAuthStoreIntegrationTest {
 
         // Post-move verifyOwnerOnly failure removes moved target .ed25519 so zero orphan files remain
         Path postMoveFailDir = tempDir.resolve("post-move-fail-keys");
-        var postMoveFailingStorages = new PrivateStorages(List.of(new io.github.jaeseongs95.opermand.app.storage.PrivateStorage() {
-            private final PrivateStorages delegate = privateStorages;
-            @Override public boolean supports(java.nio.file.FileStore fileStore) { return true; }
-            @Override public void createFolder(Path dir) throws java.io.IOException { delegate.createFolder(dir); }
-            @Override public java.nio.channels.FileChannel open(Path file, Set<? extends java.nio.file.OpenOption> opts) throws java.io.IOException {
-                return delegate.open(file, opts);
-            }
-            @Override public void verifyOwnerOnly(Path file) throws java.io.IOException {
-                if (file.getFileName().toString().endsWith(".ed25519")) {
-                    throw new UnsafeStorageException(file.toString(), "simulated post-move ACL verification failure");
-                }
-                delegate.requireOwnerOnlyFile(file);
-            }
-            @Override public void verifyOwnerOnlyDirectory(Path dir) throws java.io.IOException {
-                delegate.requireOwnerOnlyDirectory(dir);
-            }
-        }));
-        FileOAuthSigningKeyStore postMoveFailStore = new FileOAuthSigningKeyStore(postMoveFailingStorages);
+        FileOAuthSigningKeyStore postMoveFailStore = createPostMoveFailStore(privateStorages);
         assertThatThrownBy(() -> postMoveFailStore.generateAndSaveKey(postMoveFailDir, new OAuthKeyId("ok_post_fail_1")))
             .isInstanceOf(UnsafeStorageException.class)
             .hasMessageContaining("post-move");
@@ -659,6 +635,7 @@ class OAuthStoreIntegrationTest {
         assertThat(io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.isUncOrDevicePath(tempDir.resolve("safe-key.ed25519"))).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0546")
     @Test
     @Tag("fs-links")
     void fileSigningKeyStoreRejectsSymlinkedDirectoriesAndKeyFiles(@TempDir Path tempDir) throws Exception {
@@ -697,6 +674,7 @@ class OAuthStoreIntegrationTest {
             .hasMessageContaining("link");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0547")
     @Test
     @Tag("windows-only")
     void fileSigningKeyStoreRejectsWindowsNtfsJunctionsAcrossAllEntryPoints(@TempDir Path tempDir) throws Exception {
@@ -727,6 +705,7 @@ class OAuthStoreIntegrationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0548")
     @Test
     void fileSigningKeyStoreRefusesDuplicateKeyIdAndDeleteQuietlyHandlesNonEmptyDir(@TempDir Path tempDir) throws Exception {
         PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
@@ -764,6 +743,7 @@ class OAuthStoreIntegrationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0549")
     @Test
     void fileSigningKeyStoreAcceptsCanonicalDirectorySpellingsAndStillRejectsLinks(@TempDir Path tempDir) throws Exception {
         PrivateStorages privateStorages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
@@ -810,5 +790,45 @@ class OAuthStoreIntegrationTest {
         } finally {
             Files.deleteIfExists(linkedDir);
         }
+    }
+
+    private static FileOAuthSigningKeyStore createFailingVerifyStore(PrivateStorage delegate, AtomicBoolean failOnFileCheck) {
+        PrivateStorages failingStorages = new PrivateStorages(List.of(new PrivateStorage() {
+            @Override public boolean supports(java.nio.file.FileStore fs) { return delegate.supports(fs); }
+            @Override public void createFolder(Path dir) throws IOException { delegate.createFolder(dir); }
+            @Override public FileChannel open(Path file, Set<? extends OpenOption> options) throws IOException {
+                return delegate.open(file, options);
+            }
+            @Override public void verifyOwnerOnly(Path file) throws IOException {
+                if (failOnFileCheck.get()) {
+                    throw new UnsafeStorageException(file.toString(), "simulated permission check failure");
+                }
+                delegate.verifyOwnerOnly(file);
+            }
+            @Override public void verifyOwnerOnlyDirectory(Path dir) throws IOException {
+                delegate.verifyOwnerOnlyDirectory(dir);
+            }
+        }));
+        return new FileOAuthSigningKeyStore(failingStorages);
+    }
+
+    private static FileOAuthSigningKeyStore createPostMoveFailStore(PrivateStorages privateStorages) {
+        var postMoveFailingStorages = new PrivateStorages(List.of(new PrivateStorage() {
+            @Override public boolean supports(java.nio.file.FileStore fileStore) { return true; }
+            @Override public void createFolder(Path dir) throws IOException { privateStorages.createFolder(dir); }
+            @Override public FileChannel open(Path file, Set<? extends OpenOption> opts) throws IOException {
+                return privateStorages.open(file, opts);
+            }
+            @Override public void verifyOwnerOnly(Path file) throws IOException {
+                if (file.getFileName().toString().endsWith(".ed25519")) {
+                    throw new UnsafeStorageException(file.toString(), "simulated post-move ACL verification failure");
+                }
+                privateStorages.requireOwnerOnlyFile(file);
+            }
+            @Override public void verifyOwnerOnlyDirectory(Path dir) throws IOException {
+                privateStorages.requireOwnerOnlyDirectory(dir);
+            }
+        }));
+        return new FileOAuthSigningKeyStore(postMoveFailingStorages);
     }
 }

@@ -34,13 +34,9 @@ import jakarta.servlet.http.HttpServletRequestWrapper;
 import jakarta.servlet.http.HttpServletResponse;
 import org.jspecify.annotations.NonNull;
 import org.springframework.beans.factory.ObjectProvider;
-import org.springframework.context.annotation.Bean;
-import org.springframework.context.annotation.Configuration;
-import org.springframework.core.annotation.Order;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpStatus;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
-import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContext;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -62,9 +58,11 @@ import io.github.jaeseongs95.opermand.web.security.OAuthBearerAuthenticator.Auth
  * {@code BRIDGE_MCP_TOKEN}/{@code BRIDGE_MCP_AGENT_TOKENS} Bearer token or a verified OAuth 2.1 Ed25519 JWT
  * Bearer token on all other paths.
  */
-@Configuration(proxyBeanMethods = false)
-@EnableWebSecurity
-public class McpSecurityConfiguration {
+public final class McpSecurityConfiguration {
+
+    public McpSecurityConfiguration() {
+    }
+
 
     public static final String ROLE_MCP = "ROLE_MCP";
     public static final long MAX_MCP_REQUEST_BYTES = 1_048_576L;
@@ -80,8 +78,6 @@ public class McpSecurityConfiguration {
     private static final String CONTENT_TYPE_JSON = "application/json";
     private static final String OAUTH_ERROR_INVALID_TOKEN = "invalid_token";
 
-    @Bean
-    @Order(1)
     public SecurityFilterChain oauthEndpointsSecurityFilterChain(
         WebSecuritySettings settings,
         ObjectProvider<OAuthServerSettings> oauthSettingsProvider,
@@ -97,35 +93,47 @@ public class McpSecurityConfiguration {
         );
     }
 
-    SecurityFilterChain mcpSecurityFilterChain(WebSecuritySettings settings, ObjectProvider<Clock> clockProvider) throws ServletException {
-        return buildMcpSecurityFilterChain(settings, clockProvider, null, null);
+    public SecurityFilterChain mcpSecurityFilterChain(WebSecuritySettings settings, ObjectProvider<Clock> clockProvider) throws ServletException {
+        return buildMcpSecurityFilterChain(settings, clockProvider, null, null, null);
     }
 
-    @Bean
-    @Order(2)
     public SecurityFilterChain mcpSecurityFilterChain(
         WebSecuritySettings settings,
         ObjectProvider<Clock> clockProvider,
         ObjectProvider<OAuthServerSettings> oauthSettingsProvider,
         ObjectProvider<OAuthBearerAuthenticator> oauthAuthenticatorProvider
     ) throws ServletException {
-        return buildMcpSecurityFilterChain(settings, clockProvider, oauthSettingsProvider, oauthAuthenticatorProvider);
+        return buildMcpSecurityFilterChain(settings, clockProvider, oauthSettingsProvider, oauthAuthenticatorProvider, null);
+    }
+
+    public SecurityFilterChain mcpSecurityFilterChain(
+        WebSecuritySettings settings,
+        ObjectProvider<Clock> clockProvider,
+        ObjectProvider<OAuthServerSettings> oauthSettingsProvider,
+        ObjectProvider<OAuthBearerAuthenticator> oauthAuthenticatorProvider,
+        ObjectProvider<LoginThrottle> loginThrottleProvider
+    ) throws ServletException {
+        return buildMcpSecurityFilterChain(settings, clockProvider, oauthSettingsProvider, oauthAuthenticatorProvider, loginThrottleProvider);
     }
 
     private static SecurityFilterChain buildMcpSecurityFilterChain(
         WebSecuritySettings settings,
         ObjectProvider<Clock> clockProvider,
         ObjectProvider<OAuthServerSettings> oauthSettingsProvider,
-        ObjectProvider<OAuthBearerAuthenticator> oauthAuthenticatorProvider
+        ObjectProvider<OAuthBearerAuthenticator> oauthAuthenticatorProvider,
+        ObjectProvider<LoginThrottle> loginThrottleProvider
     ) throws ServletException {
         Clock clock = clockProvider.getIfAvailable(Clock::systemUTC);
+        LoginThrottle loginThrottle = loginThrottleProvider != null
+            ? loginThrottleProvider.getIfAvailable(() -> new LoginThrottle(clock))
+            : new LoginThrottle(clock);
         OAuthServerSettings oauthSettings = oauthSettingsProvider != null ? oauthSettingsProvider.getIfAvailable(OAuthServerSettings::disabled) : OAuthServerSettings.disabled();
         OAuthBearerAuthenticator oauthAuthenticator = oauthAuthenticatorProvider != null ? oauthAuthenticatorProvider.getIfAvailable() : null;
         SecurityContextHolderAwareRequestFilter awareFilter = new SecurityContextHolderAwareRequestFilter();
         awareFilter.afterPropertiesSet();
         return new DefaultSecurityFilterChain(
             _ -> true,
-            new McpBearerFilter(settings, new LoginThrottle(clock), oauthSettings, oauthAuthenticator),
+            new McpBearerFilter(settings, loginThrottle, oauthSettings, oauthAuthenticator),
             new McpRequestBodyLimitFilter(MAX_MCP_REQUEST_BYTES),
             awareFilter
         );
@@ -333,7 +341,7 @@ public class McpSecurityConfiguration {
             return null;
         }
         String rest = rawHost.substring(close + 1);
-        if (!rest.isEmpty() && !isValidPortSuffix(rest)) {
+        if (!rest.isEmpty() && isInvalidPortSuffix(rest)) {
             return null;
         }
         return inner.toLowerCase(Locale.ROOT);
@@ -347,7 +355,7 @@ public class McpSecurityConfiguration {
         if (colon < 0) {
             return rawHost.toLowerCase(Locale.ROOT);
         }
-        if (rawHost.indexOf(':', colon + 1) >= 0 || !isValidPortSuffix(rawHost.substring(colon))) {
+        if (rawHost.indexOf(':', colon + 1) >= 0 || isInvalidPortSuffix(rawHost.substring(colon))) {
             return null;
         }
         return rawHost.substring(0, colon).toLowerCase(Locale.ROOT);
@@ -400,19 +408,19 @@ public class McpSecurityConfiguration {
         return groups.length;
     }
 
-    private static boolean isValidPortSuffix(String rest) {
+    private static boolean isInvalidPortSuffix(String rest) {
         if (rest.length() < 2 || rest.length() > 6 || rest.charAt(0) != ':' || rest.charAt(1) == '0') {
-            return false;
+            return true;
         }
         int port = 0;
         for (int i = 1; i < rest.length(); i++) {
             char c = rest.charAt(i);
             if (c < '0' || c > '9') {
-                return false;
+                return true;
             }
             port = (port * 10) + (c - '0');
         }
-        return port >= 1 && port <= 65_535;
+        return port < 1 || port > 65_535;
     }
 
     private static String normalizeHost(String host) {
@@ -792,18 +800,7 @@ public class McpSecurityConfiguration {
         }
 
         private byte[] readBoundedBody(InputStream in) throws IOException {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[READ_BUFFER_SIZE];
-            long total = 0L;
-            int read;
-            while ((read = in.read(buf)) != -1) {
-                total += read;
-                if (total > maxBytes) {
-                    return null;
-                }
-                out.write(buf, 0, read);
-            }
-            return out.toByteArray();
+            return AdminRequestPolicy.readBoundedBytes(in, maxBytes);
         }
     }
 

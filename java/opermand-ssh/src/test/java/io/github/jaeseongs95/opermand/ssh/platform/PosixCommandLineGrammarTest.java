@@ -27,6 +27,8 @@ import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The POSIX command-line name grammar, against the cases of 2.x test/command-line.test.mjs, test/command-limits.test.mjs and test/multiline-commands.test.mjs.
@@ -34,6 +36,7 @@ import org.junit.jupiter.api.Test;
  * line names its programs and every name is a comparison key, an unknown construct is incomplete and not an exception, the answer depends on the text only, and a
  * name is accepted or refused as an answer.
  */
+@VeridgerKind("SEC")
 class PosixCommandLineGrammarTest {
 
     private final PosixCommandLineGrammar grammar = new PosixCommandLineGrammar();
@@ -66,6 +69,7 @@ class PosixCommandLineGrammarTest {
 
     // ---- the four checks of CommandLineGrammarContract ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0668")
     @Test
     @DisplayName("grammar contract: a complete line names at least one program and every name is a comparison key")
     void completeLinesNameTheirPrograms() {
@@ -80,6 +84,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0669")
     @Test
     @DisplayName("grammar contract: what the grammar does not know is incomplete, not an exception, and the line is left to the full evaluation")
     void unsupportedLinesAreIncomplete() {
@@ -90,6 +95,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0670")
     @Test
     @DisplayName("grammar contract: the answer depends on the command text only")
     void theAnswerIsDeterministic() {
@@ -103,6 +109,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0671")
     @Test
     @DisplayName("grammar contract: a name is accepted or refused as an answer; a refusal is not an exception")
     void namesAreAcceptedOrRefused() {
@@ -115,6 +122,7 @@ class PosixCommandLineGrammarTest {
         assertThat(grammar.normalize("git-lfs")).isInstanceOfSatisfying(NormalizedName.Accepted.class, accepted -> assertThat(accepted.name().key()).isEqualTo("git-lfs"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0672")
     @Test
     @DisplayName("grammar contract: the grammar states the operating system whose shell it reads")
     void thePlatformIsStated() {
@@ -123,6 +131,7 @@ class PosixCommandLineGrammarTest {
 
     // ---- 2.x cases ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0673")
     @Test
     @DisplayName("every safe shell segment and literal substitution contributes a name (output redirections and exec/wrapper bypasses fail closed)")
     void everySegmentAndLiteralSubstitutionContributesNames() {
@@ -161,6 +170,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0674")
     @Test
     @DisplayName("the names keep the order they are found in; a name that appears twice is listed once")
     void namesKeepInsertionOrderWithoutDuplicates() {
@@ -170,6 +180,7 @@ class PosixCommandLineGrammarTest {
             reads("grep a | grep b | sort", "grep", "sort")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0675")
     @Test
     @DisplayName("syntax the grammar is not sure of cannot establish an all-names approval (17 inputs and a 25-level nesting of command-line.test.mjs:16)")
     void uncertainSyntaxIsIncomplete() {
@@ -180,6 +191,7 @@ class PosixCommandLineGrammarTest {
         assertThat(analyze(nestedSubstitutions(25)).isComplete()).as("25 levels of $(...)").isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0676")
     @Test
     @DisplayName("nesting is read up to 16 levels; the 17th makes the line incomplete")
     void nestingIsBoundedBySixteen() {
@@ -191,6 +203,7 @@ class PosixCommandLineGrammarTest {
         return "ls $(".repeat(levels) + "ls" + ")".repeat(levels);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0677")
     @Test
     @DisplayName("a line the grammar cannot finish names what it found and says it is incomplete")
     void incompleteLinesKeepTheNamesFound() {
@@ -200,6 +213,7 @@ class PosixCommandLineGrammarTest {
         assertThat(analyze("ls &&").names()).containsExactly("ls");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0678")
     @Test
     @DisplayName("an unclosed or dangling construct is incomplete and never an exception")
     void danglingConstructsDoNotThrow() {
@@ -211,6 +225,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0679")
     @Test
     @DisplayName("sudo is a separate authority and the program behind it still contributes a name")
     void sudoIsSeparateAuthorityAndItsProgramStillContributesAName() {
@@ -230,6 +245,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0680")
     @Test
     @DisplayName("sudo by a path is seen as sudo but is not a name the grammar can match; sudo inside a quoted word is not a use of sudo")
     void sudoByPathAndSudoInsideAString() {
@@ -243,6 +259,7 @@ class PosixCommandLineGrammarTest {
         assertThat(quoted.names()).containsExactly("printf");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0681")
     @Test
     @DisplayName("the sudo flag table (branches beyond the base test)")
     void sudoFlagTable() {
@@ -256,6 +273,7 @@ class PosixCommandLineGrammarTest {
         assertThat(analyze("sudo -x ls").usesSudo()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0682")
     @Test
     @DisplayName("a long command is read to its tail (ls, 32000 spaces, then rm)")
     void aLongCommandIsReadToItsTail() {
@@ -264,6 +282,7 @@ class PosixCommandLineGrammarTest {
         assertThat(analysis.names()).containsExactly("ls", "rm");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0683")
     @Test
     @DisplayName("a command of exactly 32 KiB is read completely (command-limits.test.mjs:15, LIMIT-ASCII)")
     void aCommandOfExactly32KiBIsRead() {
@@ -280,12 +299,14 @@ class PosixCommandLineGrammarTest {
         assertThat(analyze(printf).names()).containsExactly("printf");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0684")
     @Test
     @DisplayName("a command above 32 KiB cannot be made at all; CommandText refuses it before the grammar is asked")
     void aCommandAbove32KiBIsRefusedByCommandText() {
         assertThatThrownBy(() -> new CommandText("ls" + " ".repeat(32767))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0685")
     @Test
     @DisplayName("repeated sudo beyond the bounded grammar is incomplete; two sudo are complete")
     void repeatedSudoBeyondTheBoundIsIncomplete() {
@@ -300,6 +321,7 @@ class PosixCommandLineGrammarTest {
         assertThat(analyze("sudo ".repeat(16) + "id").isComplete()).as("16 sudo").isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0686")
     @Test
     @DisplayName("a multiline command never gives a partial name approval (9 Linux inputs of multiline-commands.test.mjs:99)")
     void multilineCommandsAreIncomplete() {
@@ -316,6 +338,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0687")
     @Test
     @DisplayName("a TAB is only a word separator, so a TAB-separated line is still read (only line breaks make a line incomplete)")
     void aTabIsNotALineBreak() {
@@ -326,6 +349,7 @@ class PosixCommandLineGrammarTest {
 
     // ---- wrapper-hidden sudo and privilege escalation ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0688")
     @Test
     @DisplayName("prefix wrappers recursively unwrap inner commands and expose hidden sudo and target program names")
     void prefixWrappersExposeHiddenSudoAndInnerProgram() {
@@ -361,6 +385,7 @@ class PosixCommandLineGrammarTest {
         assertThat(benign.names()).containsExactly("env", "timeout", "ls");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0689")
     @Test
     @DisplayName("opaque wrappers, non-sudo privilege tools, and unknown wrapper flags fail closed and preserve usesSudo")
     void opaqueAndPrivilegeWrappersFailClosed() {
@@ -405,6 +430,7 @@ class PosixCommandLineGrammarTest {
 
     // ---- output redirections and mutating/exec flags ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0690")
     @Test
     @DisplayName("output redirections and dangerous exec/write flags are INCOMPLETE while preserving extracted names and sudo detection")
     void outputRedirectionsAndDangerousFlagsAreIncomplete() {
@@ -568,6 +594,7 @@ class PosixCommandLineGrammarTest {
             reads("wget -qV", "wget")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0691")
     @Test
     @DisplayName("RuleApprovalPolicy never auto-approves wrapper-hidden sudo, output redirections, or mutating/exec flags under COMMAND_SET")
     void ruleApprovalPolicyRejectsWrapperSudoAndUnsafeEffects() {
@@ -613,6 +640,7 @@ class PosixCommandLineGrammarTest {
         assertThat(policy.decideCommand(lookup, new ApprovalSubject.ShellCommand(spiderWget, grammar.analyze(spiderWget)), false, false)).isEqualTo(DecisionReason.COMMAND_SET);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0692")
     @Test
     @DisplayName("Prefix wrappers, privilege wrappers, redirections, quoting, and sed/awk/utility flag edge cases preserve safety invariants")
     void prefixWrappersQuotingAndUtilityEdges() {
@@ -852,6 +880,7 @@ class PosixCommandLineGrammarTest {
         assertThat(pipeToSudo.usesSudo()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0693")
     @Test
     @DisplayName("All extended privilege wrappers mark usesSudo and unwrap inner commands cleanly")
     void extendedPrivilegeWrappersMarkSudoAndUnwrap() {
@@ -915,6 +944,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0694")
     @Test
     @DisplayName("Busybox always fails closed as INCOMPLETE and flags usesSudo for privilege applets or nested privilege wrappers")
     void busyboxFailsClosedAndDetectsPrivilegeApplets() {
@@ -1015,6 +1045,7 @@ class PosixCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0695")
     @Test
     @DisplayName("Shell -o/+o/-O/+O option boundaries, duplicate -c, wget bare dash, and tar/git/rsync operand rules enforce fail-closed invariants")
     void shellOptionsAndSharedUtilityOperandBoundaries() {
@@ -1107,6 +1138,7 @@ class PosixCommandLineGrammarTest {
         ));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0696")
     @Test
     @DisplayName("Dynamic arguments on all monitored utilities fail closed, find -exec dynamic head marks sudo, and sed -l option order preserves expression scanning")
     void dynamicArgumentsOnMonitoredUtilitiesAndSedShortFlagOrderingFailClosed() {
@@ -1216,6 +1248,7 @@ class PosixCommandLineGrammarTest {
         assertThat(grammar.analyze(new CommandText("find . -name sudo")).usesSudo()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0697")
     @Test
     @DisplayName("Value-taking options before -- never desync end-of-options parsing in awk, sort, and git")
     void valueTakingOptionsBeforeDoubleDashNeverDesyncWatchedUtilities() {

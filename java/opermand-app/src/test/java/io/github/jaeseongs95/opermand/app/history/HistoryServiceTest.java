@@ -54,12 +54,15 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * The history use case on a plain list of operations in the order the query gives them (S3-UC-02 neighbours): pages of 20 that are
+ * The history use case on a plain list of operations in the order the query gives them (S3-UC-02 neighbors): pages of 20 that are
  * walked without a gap or a repeat, targets that are not registered are not listed, the status of the target is told, an installation is listed only while it is bound to
  * the target as it is, and a page that is too large ends early with a cursor that continues after its last entry.
  */
+@VeridgerKind("UNIT")
 class HistoryServiceTest {
 
     private static final Instant T0 = Instant.parse("2026-11-12T00:00:00Z");
@@ -69,6 +72,7 @@ class HistoryServiceTest {
 
     private final Targets targets = new Targets();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4036")
     @Test
     @DisplayName("41 operations are walked in pages of 20, 20 and 1, newest first, each once, and the last page has no cursor")
     void pagesAreWalkedWithoutAGapOrARepeat() {
@@ -92,6 +96,7 @@ class HistoryServiceTest {
         assertThat(seen).containsExactlyElementsOf(history.stream().map(Operation::id).toList());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4037")
     @Test
     @DisplayName("a page that is too large ends early with a cursor that continues after its last entry, and walking all pages visits 20 large entries once each")
     void aLargePageEndsEarlyAndContinuesExactly() {
@@ -118,6 +123,7 @@ class HistoryServiceTest {
         assertThat(seen).containsExactlyElementsOf(history.stream().map(Operation::id).toList());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4038")
     @Test
     @DisplayName("an entry that is larger than the response limit by itself is HISTORY_ENTRY_TOO_LARGE, in a page and when read alone")
     void anEntryThatAloneIsTooLargeIsRefused() {
@@ -130,6 +136,7 @@ class HistoryServiceTest {
             e -> assertThat(e.code()).isEqualTo(HistoryErrorCode.HISTORY_ENTRY_TOO_LARGE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4039")
     @Test
     @DisplayName("an operation of a target that is no longer registered is not listed; the others tell whether their target is as it ran, changed, or switched off")
     void theTargetStatusIsToldAndUnregisteredTargetsAreLeftOut() {
@@ -149,6 +156,7 @@ class HistoryServiceTest {
             e -> assertThat(e.code().name()).isEqualTo("OPERATION_NOT_FOUND"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4040")
     @Test
     @DisplayName("more than 10,000 rows that are not listed before a listed one never end the history; the cursor goes on after the last row read, and the walk reaches the old entry")
     void aLongRunOfUnlistedRowsIsNotTheEndOfTheHistory() {
@@ -177,6 +185,7 @@ class HistoryServiceTest {
         assertThat(page.next()).isInstanceOf(HistoryCursor.End.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4041")
     @Test
     @DisplayName("reports TargetStatus.ACTIVE for read-only operations recorded under readProfile")
     void readOnlyOperationsWithReadProfileStayActive() {

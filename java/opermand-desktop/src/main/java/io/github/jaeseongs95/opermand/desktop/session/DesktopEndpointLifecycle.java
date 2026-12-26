@@ -2,6 +2,7 @@ package io.github.jaeseongs95.opermand.desktop.session;
 
 import java.time.Instant;
 import java.util.Objects;
+import java.util.concurrent.Executor;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -65,6 +66,7 @@ final class DesktopEndpointLifecycle {
     private final DesktopSessionCoordinator.ManagedXvncEndpointResolver xvncEndpointResolver;
 
     private final Object teardownLock = new Object();
+    private final Executor injectedTeardownExecutor;
     private ThreadPoolTaskExecutor asyncTeardownExecutor;
     private boolean executorShutdown;
 
@@ -79,6 +81,21 @@ final class DesktopEndpointLifecycle {
         DesktopRuntimeSettings settings,
         DesktopSessionCoordinator.ManagedXvncEndpointResolver xvncEndpointResolver
     ) {
+        this(targetSource, forwarder, rfbClientFactory, forwardRegistry, x11PreflightCheck, classifier, digester, settings, xvncEndpointResolver, null);
+    }
+
+    DesktopEndpointLifecycle(
+        TargetSource targetSource,
+        RemoteForwarder forwarder,
+        RfbClientFactory rfbClientFactory,
+        OwnedForwardRegistry forwardRegistry,
+        X11PreflightCheck x11PreflightCheck,
+        DesktopFailureClassifier classifier,
+        Digester digester,
+        DesktopRuntimeSettings settings,
+        DesktopSessionCoordinator.ManagedXvncEndpointResolver xvncEndpointResolver,
+        Executor injectedTeardownExecutor
+    ) {
         this.targetSource = Objects.requireNonNull(targetSource, "targetSource");
         this.forwarder = Objects.requireNonNull(forwarder, "forwarder");
         this.rfbClientFactory = Objects.requireNonNull(rfbClientFactory, "rfbClientFactory");
@@ -88,6 +105,7 @@ final class DesktopEndpointLifecycle {
         this.digester = Objects.requireNonNull(digester, "digester");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.xvncEndpointResolver = Objects.requireNonNull(xvncEndpointResolver, "xvncEndpointResolver");
+        this.injectedTeardownExecutor = injectedTeardownExecutor;
     }
 
     ResolvedTarget requireTargetAt(TargetId targetId, TargetRevision expectedRevision) {
@@ -242,7 +260,7 @@ final class DesktopEndpointLifecycle {
         if (endpoint == null) {
             return;
         }
-        ThreadPoolTaskExecutor executor = getOrCreateTeardownExecutor();
+        Executor executor = getOrCreateTeardownExecutor();
         if (executor == null) {
             LOG.debug("Skipping async managed Xvnc teardown for session {} because teardown executor is shut down", sessionId);
             return;
@@ -266,10 +284,13 @@ final class DesktopEndpointLifecycle {
         }
     }
 
-    private ThreadPoolTaskExecutor getOrCreateTeardownExecutor() {
+    private Executor getOrCreateTeardownExecutor() {
         synchronized (teardownLock) {
             if (executorShutdown) {
                 return null;
+            }
+            if (injectedTeardownExecutor != null) {
+                return injectedTeardownExecutor;
             }
             if (asyncTeardownExecutor == null) {
                 ThreadPoolTaskExecutor executor = new ThreadPoolTaskExecutor();

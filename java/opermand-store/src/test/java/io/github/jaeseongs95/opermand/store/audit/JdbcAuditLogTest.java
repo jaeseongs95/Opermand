@@ -28,9 +28,13 @@ import io.github.jaeseongs95.opermand.app.audit.AuditSubject;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcAuditLogTest {
 
     private static final Instant NOW = Instant.parse("2026-11-30T01:02:03.456789Z");
@@ -54,6 +58,7 @@ class JdbcAuditLogTest {
         jdbc.update("DELETE FROM audit_record");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0530")
     @Test
     @DisplayName("appends OPERATION, DEVICE, and NONE audit events with typed columns and 48-hex IDs")
     void appendsAllSubjectKinds() {
@@ -87,6 +92,7 @@ class JdbcAuditLogTest {
         assertThat(opRow.get("ACTOR_KIND")).isEqualTo("SYSTEM");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0531")
     @Test
     @DisplayName("joins the caller's transaction so rollback removes the audit row and commit persists it")
     void joinsCallerTransaction() {
@@ -103,6 +109,7 @@ class JdbcAuditLogTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM audit_record", Long.class)).isEqualTo(1L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0532")
     @Test
     @DisplayName("Wraps storage DataAccessException in AuditFailedException")
     void wrapsDataAccessException() {

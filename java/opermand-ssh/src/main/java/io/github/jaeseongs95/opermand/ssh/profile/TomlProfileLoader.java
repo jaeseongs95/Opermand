@@ -54,7 +54,7 @@ public final class TomlProfileLoader {
 
     public TomlProfileLoader(Validator validator) {
         this.validator = Objects.requireNonNull(validator, "validator");
-        // A mapper of its own (an exception of the rule "one JsonMapper bean" of Principles 2.2 category 2): that bean reads JSON, and Jackson's TOML module has no Boot bean.
+        // A mapper of its own (an exception to the rule "one JsonMapper bean" of Principles 2.2 category 2): that bean reads JSON, and Jackson's TOML module has no Boot bean.
         this.mapper = TomlMapper.builder()
             .enable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
             .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)

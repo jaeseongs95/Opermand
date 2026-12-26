@@ -20,11 +20,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Unit tests for {@link ChunkedAeadCodec} ({@code PAE1}): 16 KiB fixed-chunk boundaries, fresh IV on partial-chunk append and mid-chunk truncate, O(span) random-seek
  * range decryption, AAD binding across scope/fileId/chunkIndex, tamper rejection, and retired-key survival across keyring rotation.
  */
+@VeridgerKind("SEC")
 class ChunkedAeadCodecTest {
 
     private static final Instant T0 = Instant.parse("2026-11-27T00:00:00Z");
@@ -43,6 +46,7 @@ class ChunkedAeadCodecTest {
         return bytes;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0521")
     @Test
     @DisplayName("B6-Crypto2: partial-chunk append and mid-chunk truncate re-encrypt with a fresh IV and preserve exact bytes across chunk boundaries")
     void partialChunkAppendAndTruncateReencryptWithFreshIv(@TempDir Path dir) throws IOException {
@@ -97,6 +101,7 @@ class ChunkedAeadCodecTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0522")
     @Test
     @DisplayName("B6-Crypto2: writeAll + random-seek readRange across multiple 16 KiB chunks and streaming decrypt channel return exact bytes")
     void randomSeekRangeAndStreamingDecryptionAcrossChunks(@TempDir Path dir) throws IOException {
@@ -130,6 +135,7 @@ class ChunkedAeadCodecTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0523")
     @Test
     @DisplayName("B6-Crypto2: AAD rejects wrong scope, wrong fileId, swapped chunks, bit-flips, and truncated frames; rotated keyring still decrypts and appends old files")
     void aadBindingTamperDetectionAndKeyRotation(@TempDir Path dir) throws IOException {

@@ -16,10 +16,14 @@ import org.junit.jupiter.params.provider.ValueSource;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopAction.KeyAction;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopAction.PointerAction;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopAction.TextAction;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The actions of one desktop input request (2.x desktop-lease.mjs:14-35). The 2.x tests of the lease itself (A-694 to A-714) belong to stage 5. */
+@VeridgerKind("UNIT")
 class DesktopActionsTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3702")
     @ParameterizedTest(name = "[{index}] keysym {0}")
     @ValueSource(ints = {1, 65, 0xff0d, 0x1fffffff})
     @DisplayName("S2-DE-04 a key action takes a keysym from 1 to 0x1fffffff")
@@ -27,6 +31,7 @@ class DesktopActionsTest {
         assertThat(new KeyAction(keysym, true).keysym()).isEqualTo(keysym);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3703")
     @ParameterizedTest(name = "[{index}] keysym {0}")
     @ValueSource(ints = {0, -1, 0x20000000, Integer.MIN_VALUE, Integer.MAX_VALUE})
     @DisplayName("S2-DE-04 a key action with a keysym outside 1 to 0x1fffffff is refused")
@@ -34,6 +39,7 @@ class DesktopActionsTest {
         assertThatThrownBy(() -> new KeyAction(keysym, false)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3704")
     @Test
     @DisplayName("S2-DE-05 a pointer action takes buttons from 0 to 255 and non-negative coordinates")
     void checksThePointerFields() {
@@ -45,6 +51,7 @@ class DesktopActionsTest {
         assertThatThrownBy(() -> new PointerAction(0, -1, 0)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3705")
     @Test
     @DisplayName("S2-DE-06 a text action takes 1 to 2048 characters of well-formed text")
     void checksTheText() {
@@ -58,6 +65,7 @@ class DesktopActionsTest {
         assertThatThrownBy(() -> new TextAction(null)).as("missing").isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3706")
     @Test
     @DisplayName("S2-DE-07 a key or pointer action is one event and a text is two events per character, a surrogate pair counting once")
     void countsEvents() {
@@ -68,6 +76,7 @@ class DesktopActionsTest {
         assertThat(new TextAction("a😀b").eventCount()).isEqualTo(6);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3707")
     @Test
     @DisplayName("S2-DE-08 a request has 1 to 128 actions")
     void checksTheActionCount() {
@@ -81,6 +90,7 @@ class DesktopActionsTest {
         assertThatThrownBy(() -> new DesktopActions(Collections.singletonList(null))).as("missing action").isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3708")
     @Test
     @DisplayName("S2-DE-08 a request has at most 4096 events")
     void checksTheEventCount() {
@@ -94,6 +104,7 @@ class DesktopActionsTest {
         assertThatThrownBy(() -> new DesktopActions(List.of(fullText, fullText))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3709")
     @Test
     @DisplayName("S2-DE-08 the request keeps its own copy of the list")
     void copiesTheList() {
@@ -107,6 +118,7 @@ class DesktopActionsTest {
         assertThatThrownBy(() -> actions.actions().add(new KeyAction(67, true))).isInstanceOf(UnsupportedOperationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3710")
     @Test
     @DisplayName("S2-DE-09 a pointer must lie left of the width and above the height of the screen")
     void checksThePointerAgainstTheScreen() {
@@ -121,6 +133,7 @@ class DesktopActionsTest {
         assertThatThrownBy(() -> inside.validate(1280, -1)).as("negative height").isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3711")
     @Test
     @DisplayName("S2-DE-09 a request without a pointer fits every screen")
     void keysAndTextFitEveryScreen() {

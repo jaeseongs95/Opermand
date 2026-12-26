@@ -11,14 +11,18 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The spool of a command output holds the raw, unredacted standard output and error, and it is gone once the command has ended. The way that turned it into an artifact had
  * no caller and could only fail or, worse, hand out raw output; it was removed. The test reads the sources of this module so that the way does not come
  * back under the same name; an output reaches an owner only through the two redacted renderings that {@code OpenOutput} stores.
  */
+@VeridgerKind("SEC")
 class RawSpoolImportRemovedTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0404")
     @Test
     @DisplayName("no class of opermand-app imports the raw spool of an output into an artifact")
     void theRawSpoolIsNeverImportedIntoAnArtifact() throws IOException {

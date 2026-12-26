@@ -3,6 +3,11 @@ import test from 'node:test';
 import { FakeElement } from './helpers/fake-dom.mjs';
 import { assertAbortsOnRouteLeave } from './helpers/test-fixtures.mjs';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UI');
+
+
 
 globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
 globalThis.document = {
@@ -25,7 +30,7 @@ function jsonResponse(obj, status = 200) {
   };
 }
 
-test('renderBridgeView omits release/update UI, hides duplicate BRIDGE_ADMIN_SESSION_MAX_SECONDS, and honors initialTab', async () => {
+test('renderBridgeView omits release/update UI, hides duplicate BRIDGE_ADMIN_SESSION_MAX_SECONDS, and honors initialTab', veridgerCase('SSH_PORTAL-TC-UI-0146', async () => {
   const requestedUrls = [];
   globalThis.fetch = async url => {
     requestedUrls.push(url);
@@ -69,25 +74,29 @@ test('renderBridgeView omits release/update UI, hides duplicate BRIDGE_ADMIN_SES
   const capPanel = root.queryAll(n => n.id === 'env-panel-capacity')[0];
   assert.equal(capTab.getAttribute('aria-selected'), 'true');
   assert.equal(capPanel.hidden, false);
-});
+}));
 
-test('renderBridgeView submits edited settings with revision, sends acknowledged true/false accurately, handles step-up, and aborts on route leave', async () => {
+test('renderBridgeView requires ack before save/restart, handles step-up, localizes env errors, allows resetting select overrides to empty, and aborts on route leave', veridgerCase('SSH_PORTAL-TC-UI-0147', async () => {
   const saves = [];
   const restarts = [];
   let needStepUp = true;
-  let forceSaveError = false;
+  let forceSaveError = null;
   globalThis.fetch = async (url, opts = {}) => {
     const method = opts.method || 'GET';
     if (url === '/api/session') return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'bridge-csrf' });
     if (url === '/api/environment' && method === 'GET') {
       return jsonResponse({
         revision: 'rev-1234567890ab',
-        entries: [{ key: 'BRIDGE_DISPLAY_NAME', value: 'Opermand', editable: true, secret: false, configured: true }],
+        entries: [
+          { key: 'BRIDGE_DISPLAY_NAME', value: 'Opermand', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_UI_ENABLED', value: 'true', editable: true, secret: false, configured: true },
+          { key: 'BRIDGE_HOST_KEY_MODE', value: 'tofu', editable: true, secret: false, configured: true },
+        ],
       });
     }
     if (url === '/api/environment' && method === 'POST') {
       saves.push(JSON.parse(opts.body));
-      if (forceSaveError) return jsonResponse({ code: 'ENV_SAVE_FAILED', detail: 'bad setting' }, 400);
+      if (forceSaveError) return jsonResponse({ code: forceSaveError, detail: 'bad setting' }, 400);
       if (needStepUp) return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED' }, 403);
       return jsonResponse({ message: 'Saved environment cleanly.' });
     }
@@ -109,7 +118,28 @@ test('renderBridgeView submits edited settings with revision, sends acknowledged
   input.value = 'Opermand-Prod';
   await input.dispatch('input');
 
+  const saveBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Save')[0];
+  const restartBtnInit = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Restart service')[0];
+  const ackHint = root.queryAll(n => n.className.includes('env-ack-hint'))[0];
+  assert.equal(saveBtn.disabled, true, 'Save must remain disabled until acknowledgement is checked');
+  assert.equal(restartBtnInit.disabled, true, 'Restart must remain disabled until acknowledgement is checked');
+  assert.equal(ackHint.hidden, false, 'Acknowledgement hint must be visible while unchecked');
+
+  // Direct form submit while unchecked must block the request locally and display a localized error.
   const form = root.queryAll(n => n.tagName === 'FORM')[0];
+  await form.dispatch('submit');
+  assert.equal(saves.length, 0);
+  assert.ok(root.queryAll(n => n.getAttribute('role') === 'alert').some(a => a.textContent.includes('Check the confirmation box')));
+
+  // Checking acknowledgement enables Save & Restart and triggers step-up retry with acknowledged: true.
+  const ackCheck = root.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'checkbox')[0];
+  assert.ok(ackCheck, 'Expected acknowledgement checkbox');
+  ackCheck.checked = true;
+  await ackCheck.dispatch('change');
+  assert.equal(saveBtn.disabled, false);
+  assert.equal(restartBtnInit.disabled, false);
+  assert.equal(ackHint.hidden, true);
+
   await form.dispatch('submit');
   await new Promise(r => setTimeout(r, 20));
   assert.equal(saves.length, 1, 'Expected first /api/environment POST');
@@ -125,28 +155,31 @@ test('renderBridgeView submits edited settings with revision, sends acknowledged
   assert.deepEqual(saves[1], {
     expectedRevision: 'rev-1234567890ab',
     changes: { BRIDGE_DISPLAY_NAME: 'Opermand-Prod' },
-    acknowledged: false,
+    acknowledged: true,
   });
 
-  // Checking the restart-acknowledgement checkbox must transmit acknowledged: true on save and restart
-  const ackCheck = root.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'checkbox')[0];
-  assert.ok(ackCheck, 'Expected acknowledgement checkbox');
-  ackCheck.checked = true;
-  await ackCheck.dispatch('change');
-  const inputAck = root.queryAll(n => n.tagName === 'INPUT' && n.className === 'env-control')[0];
-  inputAck.value = 'Opermand-Acked';
-  await inputAck.dispatch('input');
+  // Resetting boolean and host-key selects back to Default sends empty strings cleanly.
+  const selects = root.queryAll(n => n.tagName === 'SELECT' && n.className === 'env-control');
+  assert.equal(selects.length, 2);
+  selects[0].value = '';
+  await selects[0].dispatch('change');
+  selects[1].value = '';
+  await selects[1].dispatch('change');
+  const ackCheckReset = root.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'checkbox')[0];
+  ackCheckReset.checked = true;
+  await ackCheckReset.dispatch('change');
   await root.queryAll(n => n.tagName === 'FORM')[0].dispatch('submit');
   await new Promise(r => setTimeout(r, 20));
   assert.equal(saves.length, 3);
   assert.deepEqual(saves[2], {
     expectedRevision: 'rev-1234567890ab',
-    changes: { BRIDGE_DISPLAY_NAME: 'Opermand-Acked' },
+    changes: { BRIDGE_UI_ENABLED: '', BRIDGE_HOST_KEY_MODE: '' },
     acknowledged: true,
   });
 
   const ackCheck2 = root.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'checkbox')[0];
   ackCheck2.checked = true;
+  await ackCheck2.dispatch('change');
   const restartBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Restart service')[0];
   assert.ok(restartBtn);
   await restartBtn.click();
@@ -154,20 +187,25 @@ test('renderBridgeView submits edited settings with revision, sends acknowledged
   assert.equal(restarts.length, 1);
   assert.equal(restarts[0].acknowledged, true);
 
-  // Error path renders alert feedback
-  forceSaveError = true;
+  // Known backend error codes render localized messages; unknown codes fall back to raw message.
+  forceSaveError = 'ENV_REVISION_CONFLICT';
   const input2 = root.queryAll(n => n.tagName === 'INPUT' && n.className === 'env-control')[0];
   input2.value = 'Opermand-Err';
   await input2.dispatch('input');
+  await root.queryAll(n => n.tagName === 'FORM')[0].dispatch('submit');
+  await new Promise(r => setTimeout(r, 20));
+  assert.ok(root.queryAll(n => n.getAttribute('role') === 'alert').some(a => a.textContent.includes('Settings changed on disk')));
+
+  forceSaveError = 'ENV_SAVE_FAILED';
   await root.queryAll(n => n.tagName === 'FORM')[0].dispatch('submit');
   await new Promise(r => setTimeout(r, 20));
   assert.ok(root.queryAll(n => n.getAttribute('role') === 'alert').some(a => a.textContent.includes('ENV_SAVE_FAILED')));
 
   // Route-leave AbortController aborts in-flight /api/environment load cleanly without rendering error alert
   await assertAbortsOnRouteLeave('bridge', renderBridgeView);
-});
+}));
 
-test('renderBridgeView renders unit hints, bool/url/secret/custom controls, readonly tab, search filter, keyboard tabs, discard, and 404/500/restart states', async () => {
+test('renderBridgeView renders unit hints, bool/url/secret/custom controls, readonly tab, search filter, keyboard tabs, discard, and 404/500/restart states', veridgerCase('SSH_PORTAL-TC-UI-0148', async () => {
   const origSetTimeout = globalThis.setTimeout;
   globalThis.setTimeout = (fn, ms, ...args) => {
     const h = origSetTimeout(fn, ms, ...args);
@@ -239,10 +277,15 @@ test('renderBridgeView renders unit hints, bool/url/secret/custom controls, read
     assert.ok(liveHints.some(h => h.includes('1.5 KiB')), 'decimal KiB bytes hint');
     assert.ok(liveHints.some(h => h.includes('512 B')), 'raw bytes hint');
 
-    // 3. Submitting with no edits shows noChangesToSave info alert without POST
+    // 3. Submitting with ack checked and no edits shows noChangesToSave info alert without POST
+    const ackCheckbox = root.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'checkbox')[0];
+    assert.ok(ackCheckbox);
+    ackCheckbox.checked = true;
+    await ackCheckbox.dispatch('change');
     const form = root.queryAll(n => n.tagName === 'FORM')[0];
     await form.dispatch('submit');
     assert.equal(saveCalls, 0);
+    assert.ok(root.queryAll(n => n.getAttribute('role') === 'status').some(s => s.textContent.includes('Modify at least one field')));
 
     // 4. Editing a select and secret field marks dirty, and Discard changes resets both
     const boolSelect = root.queryAll(n => n.tagName === 'SELECT' && n.className === 'env-control')[0];
@@ -290,6 +333,7 @@ test('renderBridgeView renders unit hints, bool/url/secret/custom controls, read
 
     // 7. Restart with step-up retry -> restartRequested=true starts poller; cleanup stops it; error path shows alert
     const restartBtn = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Restart service')[0];
+    assert.equal(restartBtn.disabled, false);
     await restartBtn.click();
     await new Promise(r => origSetTimeout(r, 20));
     const stepUpPw = root.queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'password' && n.className !== 'env-control')[0];
@@ -330,4 +374,4 @@ test('renderBridgeView renders unit hints, bool/url/secret/custom controls, read
   } finally {
     globalThis.setTimeout = origSetTimeout;
   }
-});
+}));

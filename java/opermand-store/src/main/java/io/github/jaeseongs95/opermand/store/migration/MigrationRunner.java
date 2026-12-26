@@ -37,11 +37,10 @@ import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
  * ({@link SqlBuilder#generateLongText}). The runner has no branch on the DBMS of its own: the history table is plain ANSI SQL and a script is changed in one place only,
  * {@code ${long_text}}.
  *
- * <p><b>Why Flyway is not used.</b> The product runs on H2 by default and on the user's own JDBC driver (PostgreSQL, MariaDB, MySQL, Oracle, Db2, SQL Server); the differences of the
- * databases are absorbed by ANSI SQL and {@link SqlBuilder}. Flyway keeps a list of the databases it knows and, from version 10, ships the support of each database as a module of
- * its own ({@code flyway-database-postgresql}, {@code flyway-mysql} ...), so the product would carry a module for every database a user may choose, and a database without one
- * cannot be migrated: that ties the product to the vendors it lists. A runner of this size over the standard needs no such list. This class follows the shared common
- * schema-migration format (edition 4) and replaces legacy runner types. Version 3.0.0 keeps
+ * <p><b>Why Flyway is not used.</b> The product runs on H2 by default and on the user's own JDBC driver (PostgreSQL, MariaDB, MySQL, Oracle, Db2, SQL Server). ANSI SQL and
+ * {@link SqlBuilder} absorb database differences. Flyway maintains a vendor list and, from version 10, ships per-database modules ({@code flyway-database-postgresql},
+ * {@code flyway-mysql} ...). Carrying those modules would tie the product to listed vendors and leave unlisted databases unmigratable. A small runner over the SQL standard needs
+ * no such list. This class follows the shared common schema-migration format (edition 4) and replaces legacy runner types. Version 3.0.0 keeps
  * no compatibility with the 2.x data or with a Flyway history: there is no code that reads {@code flyway_schema_history}.
  *
  * <p><b>The history table</b> {@code portal_meta.<phase>_history} has a row for every <em>attempt</em> at a number, with the key {@code (version, attempt)}: its file, the SHA-256
@@ -51,14 +50,13 @@ import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
  * that failed leaves its {@code FAILED} row and is tried again at the next start as the next attempt: no row is ever deleted and the only row that is changed is the one the
  * attempt itself wrote, from FAILED to SUCCEEDED, by the last statement of its transaction.
  *
- * <p><b>Two runners at once</b> do not apply a script twice and no runner waits by itself (no sleep, no poll, no retry): the first statement of an attempt writes its history row
- * (the claim, as FAILED) in the transaction that applies the script, and {@code (version, attempt)} is the primary key, so the second runner's insert waits in the database for the
- * first one's commit and then gets a {@link DuplicateKeyException}. The attempt of a script is taken from the same read of the history that decided which scripts are pending (the
- * highest attempt of the number there, plus one), not read again before the script is applied, so a runner whose history is out of date meets the same key and not the next one.
- * It reads the history once more: the number is SUCCEEDED with the same digest (the first runner applied it), so it goes on; otherwise the first runner failed or is still applying
- * it, and it stops with {@code MIGRATION_FAILED} (the next start tries again). Each script is one transaction; a database whose DDL is not
- * transactional (MariaDB, MySQL, and H2 for DDL) keeps what a script did before it failed and commits the claim with the script's first DDL statement, so a half-applied script is never
- * shown as SUCCEEDED: its row says FAILED until the last statement has run.
+ * <p><b>Two runners at once</b> do not apply a script twice, and no runner waits in Java (no sleep, no poll, no retry). The first statement of an attempt inserts its history row
+ * (the claim, as FAILED) inside the script's transaction. Because {@code (version, attempt)} is the primary key, a second runner blocks in the database until the first commits, then
+ * receives a {@link DuplicateKeyException}. The attempt number comes from the same history read that picked pending scripts (highest recorded attempt plus one) and is not re-read
+ * before execution. A runner with stale history therefore hits the same primary key instead of advancing to the next attempt. It then re-reads history once: if the version is
+ * SUCCEEDED with the same digest, it continues; otherwise the first runner failed or is still running, so it stops with {@code MIGRATION_FAILED} for the next start to retry.
+ * Each script runs in one transaction. On databases without transactional DDL (MariaDB, MySQL, and H2 for DDL), prior DDL stays committed together with the claim row, so a
+ * half-applied script never appears as SUCCEEDED: its row remains FAILED until the final statement finishes.
  *
  * <p><b>Who runs it.</b> The product has one database account ({@code spring.datasource.*}, no separate account for DDL), so the expand scripts ({@code db/expand}) are applied at every
  * start ({@link ExpandOnStart}); the contract scripts ({@code db/contract}, changes that remove) are applied only by the explicit call {@link Migrations#contract()}. The two

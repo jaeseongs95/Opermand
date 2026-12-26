@@ -27,7 +27,10 @@ import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class LiveTargetRegistryTest {
 
     private static final Instant NOW = Instant.parse("2026-12-03T00:00:00Z");
@@ -64,6 +67,7 @@ class LiveTargetRegistryTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4114")
     @Test
     @DisplayName("rejects missing profile and cyclic jump chains on construction")
     void validatesMissingProfilesAndJumpCycles() {
@@ -98,6 +102,7 @@ class LiveTargetRegistryTest {
             .hasMessageContaining("Cyclic SSH jump chain");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4115")
     @Test
     @DisplayName("atomically hot-reloads TargetSource, ConfiguredTargets, ProfileSource, and ProfileMetadataSource")
     void hotReloadsSnapshotsAtomically() {

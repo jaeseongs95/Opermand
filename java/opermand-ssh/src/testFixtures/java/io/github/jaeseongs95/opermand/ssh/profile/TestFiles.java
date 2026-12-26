@@ -46,9 +46,9 @@ import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 
 /**
- * What the file tests of the profile and host key packages need to stand in for the product's wiring: the {@link PrivateFiles} with both rules, a way to open a path to
- * other accounts (the product does not refuse what exists, decision, so the tests make wide paths on purpose), the check that a path that the product created is
- * private to its owner (a test tool: the product does not look at who may use an existing path), and a file that another account owns. Both file store kinds are served by
+ * Test helpers standing in for the product's wiring in profile and host key file tests: {@link PrivateFiles} with both rules, opening a path to
+ * other accounts (since existing wide paths are not refused, tests create them intentionally), verifying newly created paths are private to their owner,
+ * and finding a file owned by another account. Both file store kinds are served by
  * the same calls, so a test runs on a volume with permission bits and on an NTFS volume without a condition (the choice is made by what the file store offers, as in the
  * product).
  */
@@ -463,42 +463,11 @@ public final class TestFiles {
      * Creates an NTFS directory junction without administrator privileges on Windows-only tests.
      */
     public static void createNtfsJunction(Path junction, Path target) throws IOException, InterruptedException {
-        String safeJunction = requireSafeCmdPath(junction, "junction");
-        String safeTarget = requireSafeCmdPath(target, "target");
-        // Resolve FileStore through the nearest existing ancestor so dangling targets do not fail with NoSuchFileException.
-        assertThat(nearestExistingAncestorStore(junction)).as("file store for junction %s", junction).isNotNull();
-        assertThat(nearestExistingAncestorStore(target)).as("file store for target %s", target).isNotNull();
-        String cmdExe = resolveWindowsSystemExecutable("System32", "cmd.exe");
-        HelperProcessResult result = runHelperProcess(
-            new ProcessBuilder(cmdExe, "/d", "/c", "mklink", "/J", safeJunction, safeTarget),
-            new byte[0],
-            10
-        );
-        assertThat(result.finished()).as("mklink /J completed within timeout: %s", result.output()).isTrue();
-        assertThat(result.exitCode()).as("mklink /J succeeded: %s", result.output()).isZero();
-    }
-
-    private static FileStore nearestExistingAncestorStore(Path path) throws IOException {
-        Path current = path.toAbsolutePath().normalize();
-        while (current != null) {
-            if (Files.exists(current, LinkOption.NOFOLLOW_LINKS)) {
-                return Files.getFileStore(current);
-            }
-            current = current.getParent();
-        }
-        throw new IOException("No existing ancestor directory found for path: " + path);
+        io.github.jaeseongs95.opermand.testing.TestFsLinks.createNtfsJunction(junction, target);
     }
 
     public static String requireSafeCmdPath(Path path, String role) {
-        String text = path.toAbsolutePath().normalize().toString();
-        for (int i = 0; i < text.length(); i++) {
-            char c = text.charAt(i);
-            if (c <= 0x1F || c == 0x7F || "&|^<>%!\"();,=".indexOf(c) >= 0) {
-                throw new IllegalArgumentException(
-                    "Refusing unsafe cmd.exe character in " + role + " path at index " + i);
-            }
-        }
-        return text;
+        return io.github.jaeseongs95.opermand.testing.TestFsLinks.validateJunctionPath(path, role);
     }
 
     public static String resolveWindowsSystemExecutable(String... relativeSegments) {

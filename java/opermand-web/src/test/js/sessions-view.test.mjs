@@ -2,12 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeElement } from './helpers/fake-dom.mjs';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UI');
+
+
 const rawSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...args) => {
   const handle = rawSetTimeout(fn, ms, ...args);
   if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
   return handle;
 };
+test.after(() => { globalThis.setTimeout = rawSetTimeout; });
 
 
 let currentLang = 'ko';
@@ -43,7 +49,7 @@ function jsonResponse(obj, status = 200) {
   };
 }
 
-test('TTL unit helpers convert and validate boundaries cleanly', () => {
+test('TTL unit helpers convert and validate boundaries cleanly', veridgerCase('SSH_PORTAL-TC-UI-0221', () => {
   assert.deepEqual(decomposeTtlMinutes(10080), { value: 7, unit: 'days' });
   assert.deepEqual(decomposeTtlMinutes(120), { value: 2, unit: 'hours' });
   assert.deepEqual(decomposeTtlMinutes(45), { value: 45, unit: 'minutes' });
@@ -66,9 +72,9 @@ test('TTL unit helpers convert and validate boundaries cleanly', () => {
   assert.equal(formatSessionAuthMode('token', 'ko'), '토큰');
   assert.equal(formatSessionAuthMode('oidc', 'en'), 'OIDC');
   assert.equal(formatSessionAuthMode('', 'en'), '—');
-});
+}));
 
-test('renderSessionsView renders banner, policy card, 7-column active table, and converts TTL units on save', async () => {
+test('renderSessionsView renders banner, policy card, 7-column active table, and converts TTL units on save', veridgerCase('SSH_PORTAL-TC-UI-0222', async () => {
   currentLang = 'ko';
   const posted = [];
   let assignedUrl = null;
@@ -199,9 +205,9 @@ test('renderSessionsView renders banner, policy card, 7-column active table, and
   await flush();
   assert.deepEqual(posted[2], { url: '/api/session/revoke-all', body: {} });
   assert.equal(assignedUrl, '/signed-out');
-});
+}));
 
-test('renderSessionsView retries policy save after step-up reauth on OWNER_REAUTH_REQUIRED', async () => {
+test('renderSessionsView retries policy save after step-up reauth on OWNER_REAUTH_REQUIRED', veridgerCase('SSH_PORTAL-TC-UI-0223', async () => {
   currentLang = 'en';
   let stepUpDone = false;
   const posted = [];
@@ -250,9 +256,9 @@ test('renderSessionsView retries policy save after step-up reauth on OWNER_REAUT
     { url: '/api/session/policy', body: { ttlMinutes: 10080 } },
   ]);
   assert.match(root.findById('session-feedback').fullText(), /7 days/);
-});
+}));
 
-test('renderSessionsView resolves live OIDC mode for step-up and emits scroll+toast on errors', async () => {
+test('renderSessionsView resolves live OIDC mode for step-up and emits scroll+toast on errors', veridgerCase('SSH_PORTAL-TC-UI-0224', async () => {
   currentLang = 'en';
   toastRegion.replaceChildren();
   globalThis.fetch = async (url, opts = {}) => {
@@ -323,4 +329,4 @@ test('renderSessionsView resolves live OIDC mode for step-up and emits scroll+to
   assert.doesNotThrow(() => unitSelect.dispatch('change'));
   assert.equal(ttlInput.getAttribute('min'), '15');
   assert.equal(ttlInput.getAttribute('max'), '43200');
-});
+}));

@@ -91,6 +91,8 @@ import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Elevated file work (S3-EL-01 to S3-EL-04, stage 3 design 6.1, decision Q8). A POSIX target is served by its SFTP server started with {@code sudo -n} and spoken to with
@@ -100,7 +102,9 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
  * command line {@code sudo -n /usr/lib/openssh/sftp-server}; whether a real {@code sudo} does the same is shown by the real-server tests (S3-RO-02).
  * The executor of the probes is a plain test class that runs nothing and records every command line.
  */
+@VeridgerKind("SEC")
 @Timeout(120)
+@org.junit.jupiter.api.parallel.ResourceLock("logback")
 class ElevatedTransferTest {
 
     private static final byte[] CONTENT = "the bytes of an elevated upload".getBytes(StandardCharsets.UTF_8);
@@ -141,6 +145,7 @@ class ElevatedTransferTest {
 
     // ---- S3-EL-01: the SFTP server under sudo -n ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0874")
     @Test
     @DisplayName("S3-EL-01 an elevated upload on a POSIX target runs the same code over the SFTP server started with sudo -n: Published, the bytes, no temporary file, no command of the executor")
     void elevatedUpload() throws IOException {
@@ -159,6 +164,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0875")
     @Test
     @DisplayName("S3-EL-01 the replacement of an existing file is the adapter's own: posix-rename in one step, and a file that must not be replaced is DESTINATION_EXISTS")
     void elevatedReplacement() throws IOException {
@@ -175,6 +181,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0876")
     @Test
     @DisplayName("S3-EL-01 an elevated upload meets the same path checks: a directory where the file should be is UNSAFE_PATH, a missing directory is PARENT_NOT_FOUND, and the file size is not held in memory")
     void elevatedPathChecks() throws IOException {
@@ -189,6 +196,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0877")
     @Test
     @DisplayName("S3-EL-01 an elevated download reads the file over the same channel and checks it like a plain one")
     void elevatedDownload() throws IOException {
@@ -205,13 +213,14 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0878")
     @Test
     @DisplayName("S3-SF-12 elevated permission bits are set and read back by the same code; where the file system has no POSIX modes the read-back says so")
     void elevatedPermissions() throws IOException {
         try (TransferBed testBed = start(TransferBed.Sudo.WORKS, ScriptedExecutor.everythingSucceeds())) {
             Path file = root.resolve("app.conf");
             Files.write(file, CONTENT);
-            PermissionRequest request = new PermissionRequest(TransferBed.TARGET, new PosixRemotePath("/app.conf"), new FileMode(0640), new PermissionSupport.Supported(),
+            PermissionRequest request = new PermissionRequest(TransferBed.TARGET, new PosixRemotePath("/app.conf"), new FileMode(0x1A0), new PermissionSupport.Supported(),
                 new FileAccess.Elevated(SUDO), new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
 
             PermissionResult result = testBed.transfer().applyPermissions(request, testBed.control());
@@ -227,6 +236,7 @@ class ElevatedTransferTest {
 
     // ---- S3-EL-02: no elevation ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0879")
     @Test
     @DisplayName("S3-EL-02 sudo that cannot start the server (a password is needed) refuses the request before anything is written: PERMISSION_DENIED")
     void sudoDenied() throws IOException {
@@ -240,6 +250,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0880")
     @Test
     @DisplayName("S3-EL-02 a target without an SFTP server program in the usual places has no elevated file work: the request is refused as invalid, nothing is written")
     void noServerProgram() throws IOException {
@@ -257,6 +268,7 @@ class ElevatedTransferTest {
         return TransferBed.start(root, TransferBed.Sudo.WORKS, channels, ScriptedExecutor.everythingSucceeds(), serverFault);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0881")
     @Test
     @DisplayName("a server that refuses to open the SFTP channel while the session lives is CHANNEL_OPEN_FAILED, as on the plain path: the session is kept")
     void serverRefusesTheLookingChannel() throws IOException {
@@ -272,6 +284,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0882")
     @Test
     @DisplayName("a server that refuses to open the channel of sudo -n while the session lives is CHANNEL_OPEN_FAILED, not PERMISSION_DENIED: the session is kept")
     void serverRefusesTheSudoChannel() throws IOException {
@@ -284,6 +297,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0883")
     @Test
     @DisplayName("a close of the channel that looked for the server program fails: the elevated download is still Fetched")
     void closeFailureOfTheLookDoesNotCoverTheResult() throws IOException {
@@ -299,6 +313,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0884")
     @Test
     @DisplayName("a refusal of the permission to look for the server program is PERMISSION_DENIED, not a missing program: the session is kept")
     void refusedLookIsNotAMissingProgram() throws IOException {
@@ -311,6 +326,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0885")
     @Test
     @DisplayName("a usual place that holds no program (status no such file) does not end the search: the next place serves the elevated download")
     void missingFirstPlaceGoesOn() throws IOException {
@@ -333,6 +349,7 @@ class ElevatedTransferTest {
     /** The wait of the tests that stop the transfer while it waits: much longer than the stop, which comes from an event (the server started the command). */
     private static final Duration LONG_WAIT = Duration.ofSeconds(1);
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0886")
     @Test
     @DisplayName("a program that sudo -n started and that never answers the SFTP version request ends the wait: CHANNEL_OPEN_FAILED, not PERMISSION_DENIED; the session is kept")
     void initializationThatTimesOutIsNotARefusal() throws IOException {
@@ -349,6 +366,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0887")
     @Test
     @DisplayName("the time limit that is reached while the version answer is awaited stays DEADLINE, not PERMISSION_DENIED")
     void deadlineDuringTheInitializationKeepsItsCause() throws IOException {
@@ -365,6 +383,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0888")
     @Test
     @DisplayName("a cancel that comes while the version answer is awaited stays CANCELLED, not PERMISSION_DENIED")
     void cancelDuringTheInitializationKeepsItsCause() throws IOException {
@@ -384,6 +403,7 @@ class ElevatedTransferTest {
     private record Interrupted(DownloadResult result, boolean interruptedAfterwards) {
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0889")
     @Test
     @DisplayName("a transfer thread that is interrupted while the version answer is awaited gets CHANNEL_OPEN_FAILED, not PERMISSION_DENIED; its interrupt status is kept")
     void interruptDuringTheInitializationIsNotARefusal() throws Exception {
@@ -404,6 +424,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0890")
     @Test
     @DisplayName("a program whose channel closes before the version answer (sudo -n that ends at once) is still PERMISSION_DENIED")
     void closedBeforeTheVersionAnswerIsStillARefusal() throws IOException {
@@ -415,6 +436,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0891")
     @Test
     @DisplayName("a dead session during sudo -n channel opening (Opening.Lost) logs the cause at WARN with the throwable; a cancel before the loss logs no WARN")
     void lostSessionDuringElevatedOpeningLogsTheCauseUnlessStopped() throws IOException {
@@ -456,6 +478,7 @@ class ElevatedTransferTest {
 
     // ---- S3-EL-03, S3-EL-04: the plan decides ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0892")
     @Test
     @DisplayName("S3-EL-03 S3-EL-04 a Windows connection that is the administrator's is granted and the file work is the plain SFTP work: the probe is the only command")
     void administratorGranted() throws IOException {
@@ -469,6 +492,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0893")
     @Test
     @DisplayName("S3-EL-03 a connection that is not the administrator's is refused before the transfer: PERMISSION_DENIED, nothing written, no SFTP session")
     void administratorDenied() throws IOException {
@@ -481,6 +505,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0894")
     @Test
     @DisplayName("S3-EL-04 the plan decides the route: a sudo plan never runs the Windows probe, a Windows plan never starts a sudo server")
     void planDecidesTheRoute() throws IOException {
@@ -495,6 +520,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0895")
     @Test
     @DisplayName("S3-EL-03 S3-EL-04 the probe's exit code is the whole answer: 0 grants, another code denies, a probe that does not end is Unavailable, a plan without elevation has no target here")
     void checkElevation() throws IOException {
@@ -519,6 +545,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0896")
     @Test
     @DisplayName("an upload with a link probe and Windows administrator elevation invokes the dispatch guard at each of its three remote steps and sends nothing when the first refuses")
     void linkProbeAndAdministratorUploadCheckTheGuardAtEachStep() throws IOException {
@@ -561,6 +588,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0897")
     @Test
     @DisplayName("SudoSftpChannels awaits the lookup channel close before opening sudo -n so elevated transfers succeed on a MaxSessions=1 server over one pooled session")
     void elevatedTransferSucceedsUnderMaxSessionsOne() throws IOException {
@@ -633,6 +661,7 @@ class ElevatedTransferTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0898")
     @Test
     @DisplayName("Three consecutive SFTP channel-open refusals signal openRejected() to SshSessionPool and evict the pooled session")
     void threeConsecutiveSftpChannelOpenRefusalsEvictThePooledSession() throws IOException {

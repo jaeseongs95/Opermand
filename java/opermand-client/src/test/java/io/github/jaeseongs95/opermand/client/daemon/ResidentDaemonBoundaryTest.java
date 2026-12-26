@@ -38,13 +38,17 @@ import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.WatchRouteConfig;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class ResidentDaemonBoundaryTest {
 
     private static final JsonMapper JSON = JsonMapper.builder().build();
     private static final String SESSION_ID = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-06T09:00:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0482")
     @Test
     @DisplayName("ResidentDaemon handles null routeConfig, null routeObserverResolver, unknown persisted routes, and exposes transport()")
     void nullConfigNullResolverUnknownPersistedRouteAndTransport(@TempDir Path dir) throws Exception {
@@ -86,6 +90,7 @@ class ResidentDaemonBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0483")
     @Test
     @DisplayName("ResidentDaemon enforces route token isolation on blank/oversized files and falls back to default observer when resolver returns null")
     void routeTokenBoundariesAndNullObserverFallback(@TempDir Path dir) throws Exception {
@@ -166,6 +171,7 @@ class ResidentDaemonBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0484")
     @Test
     @DisplayName("ResidentDaemon handles null/mixed batch items, key-only matching, UNKNOWN terminal state, and fallback fields")
     void applyBatchResultsAndObservedOperationEdgeCases(@TempDir Path dir) throws Exception {
@@ -265,6 +271,7 @@ class ResidentDaemonBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0485")
     @Test
     @DisplayName("ResidentDaemon ignores blank persisted watch identifiers and handles null/blank item ids and keys during UNCHANGED updates")
     void applyBatchResultsHandlesBlankPersistedFieldsAndNullOrBlankItemIdentifiers(@TempDir Path dir) throws Exception {
@@ -332,6 +339,7 @@ class ResidentDaemonBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0486")
     @Test
     @DisplayName("ResidentDaemon legacy observe retains ACTIVE watches on retryable, 404, and 409 errors and abandons on non-retryable 403")
     void legacyPollErrorClassificationBoundaries(@TempDir Path dir) throws Exception {
@@ -382,6 +390,7 @@ class ResidentDaemonBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0487")
     @Test
     @DisplayName("ResidentDaemon tolerates legacy inbox mirror failures, unwritable last-wake.json, corrupt watch expiry, watchLoop RuntimeException, and interrupts")
     void resilienceAgainstMirrorLastWakeExpiryWatchLoopErrorsAndInterrupts(@TempDir Path dir) throws Exception {
@@ -518,6 +527,7 @@ class ResidentDaemonBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0488")
     @Test
     @DisplayName("ResidentDaemon.closeResources attaches secondary close IOException via addSuppressed when both IPC and store fail")
     void closeResourcesPreservesSuppressedIoExceptionWhenBothFail() {
@@ -544,6 +554,7 @@ class ResidentDaemonBoundaryTest {
         assertThat(ResidentDaemon.isExpired("2026-12-06T08:00:01Z", now, "w-future")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0489")
     @Test
     @DisplayName("ResidentDaemon uses BRIDGE_DEVICE_TOKEN fallback, ignores malformed tokens, isolates per-route crashes, and survives transient watchLoop exceptions")
     void legacyTokenFallbackInvalidTokenRejectionRouteIsolationAndWatchLoopBackoff(@TempDir Path dir) throws Exception {
@@ -631,6 +642,7 @@ class ResidentDaemonBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0490")
     @Test
     @DisplayName("ResidentDaemon blocks forbidden tokenEnv keys at config load, Route construction, and defense-in-depth token resolution during polling")
     void blocksForbiddenTokenEnvAcrossConfigRouteAndDaemonResolution(@TempDir Path dir) throws Exception {
@@ -711,6 +723,7 @@ class ResidentDaemonBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0491")
     @Test
     @DisplayName("ResidentDaemon logs sanitized WARN on unsafe token file and retries batch watch after 5m backoff on transient 404/405")
     void warnsWithoutSecretsOnUnsafeTokenFileAndRetriesBatchAfterBackoff(@TempDir Path dir) throws Exception {

@@ -38,6 +38,7 @@ import io.github.jaeseongs95.opermand.app.target.TargetSecretStore;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
+import io.github.jaeseongs95.opermand.store.attachment.Pat1Envelope;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 
 /**
@@ -202,36 +203,11 @@ public class FileTargetSecretStore implements TargetSecretStore {
     }
 
     private byte[] encrypt(String secretId, ProfileAlias alias, TargetSecretKind kind, byte[] plaintext) {
-        AttachmentKeyring.KeyEntry active = keyring.activeKey();
-        byte[] keyIdBytes = active.keyId().getBytes(StandardCharsets.UTF_8);
-        if (keyIdBytes.length == 0 || keyIdBytes.length > 255) {
-            throw new IllegalStateException("Key id length out of range: " + keyIdBytes.length);
-        }
-        byte[] iv = new byte[IV_BYTES];
-        random.nextBytes(iv);
-        byte[] aad = aad(secretId, alias, kind);
-        byte[] sealed;
         try {
-            Cipher cipher = Cipher.getInstance(TRANSFORMATION);
-            cipher.init(Cipher.ENCRYPT_MODE, active.secretKey(), new GCMParameterSpec(GCM_TAG_BITS, iv));
-            cipher.updateAAD(aad);
-            sealed = cipher.doFinal(plaintext);
+            return Pat1Envelope.sealEnvelope(keyring, random, MAGIC, VERSION, _ -> aad(secretId, alias, kind), plaintext);
         } catch (GeneralSecurityException e) {
             throw new IllegalStateException("Failed to encrypt target secret", e);
         }
-        int headerLen = MAGIC.length + 1 + 1 + keyIdBytes.length + IV_BYTES;
-        byte[] out = new byte[headerLen + sealed.length];
-        int pos = 0;
-        System.arraycopy(MAGIC, 0, out, pos, MAGIC.length);
-        pos += MAGIC.length;
-        out[pos++] = VERSION;
-        out[pos++] = (byte) keyIdBytes.length;
-        System.arraycopy(keyIdBytes, 0, out, pos, keyIdBytes.length);
-        pos += keyIdBytes.length;
-        System.arraycopy(iv, 0, out, pos, IV_BYTES);
-        pos += IV_BYTES;
-        System.arraycopy(sealed, 0, out, pos, sealed.length);
-        return out;
     }
 
     private byte[] decrypt(String secretId, ProfileAlias alias, TargetSecretKind kind, byte[] envelope) {

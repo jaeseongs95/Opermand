@@ -57,7 +57,9 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthConsentService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthKeyAdminService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthControlService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthServerSettings;
-import io.github.jaeseongs95.opermand.web.admin.AdminApiConfiguration;
+import io.github.jaeseongs95.opermand.server.web.admin.AdminApiAssembly;
+import io.github.jaeseongs95.opermand.server.web.admin.AdminSecurityAssembly;
+import io.github.jaeseongs95.opermand.server.web.admin.AdminSecurityBeansAssembly;
 import io.github.jaeseongs95.opermand.web.admin.AdminRequestHelper;
 import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthAdminController;
 import io.github.jaeseongs95.opermand.web.admin.oauth.OAuthControlController;
@@ -72,8 +74,6 @@ import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService;
 import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
-import io.github.jaeseongs95.opermand.web.security.AdminSecurityBeansConfiguration;
-import io.github.jaeseongs95.opermand.web.security.AdminSecurityConfiguration;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.LoginRefusalRecorder;
@@ -120,10 +120,10 @@ import io.github.jaeseongs95.opermand.web.ui.WebUiAndReleaseConfiguration;
     UiTicketSigner.class,
     BearerTokenAuthenticationProvider.class,
     AdminRouteMatchers.class,
-    AdminSecurityBeansConfiguration.class,
-    AdminSecurityConfiguration.class,
+    AdminSecurityBeansAssembly.class,
+    AdminSecurityAssembly.class,
     SessionProbeController.class,
-    AdminApiConfiguration.class,
+    AdminApiAssembly.class,
     WebUiAndReleaseConfiguration.class
 })
 public class AdminWebConfiguration {
@@ -159,10 +159,11 @@ public class AdminWebConfiguration {
     @ConditionalOnMissingBean(AdminPersistentSessionService.class)
     public AdminPersistentSessionService adminPersistentSessionService(
         WebSecuritySettings settings,
-        AdminSessionStore store,
+        ObjectProvider<AdminSessionStore> storeProvider,
         Clock clock,
         ObjectProvider<PlatformTransactionManager> transactionManagerProvider
     ) {
+        AdminSessionStore store = storeProvider.getObject();
         PlatformTransactionManager txManager = transactionManagerProvider.getIfAvailable();
         AdminSessionPruneService pruneService = txManager != null ? new AdminSessionPruneService(store, txManager) : null;
         return new AdminPersistentSessionService(settings, store, clock, pruneService);

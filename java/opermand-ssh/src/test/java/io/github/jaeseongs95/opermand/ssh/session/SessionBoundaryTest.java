@@ -56,7 +56,10 @@ import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.Trigger;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class SessionBoundaryTest {
 
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-01T12:00:00Z"), ZoneOffset.UTC);
@@ -105,6 +108,7 @@ class SessionBoundaryTest {
 
     // ---- SessionReapSettings ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0858")
     @Test
     @DisplayName("SessionReapSettings rejects zero and negative durations")
     void sessionReapSettingsRejectsNonPositiveDurations() {
@@ -117,6 +121,7 @@ class SessionBoundaryTest {
 
     // ---- HopRouting ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0859")
     @Test
     @DisplayName("HopRouting handles null username, duplicate bound hop re-match, bracketed IPv6, IP resolution, and loopback forwarding guards")
     void hopRoutingBoundaryCases() throws Exception {
@@ -172,6 +177,7 @@ class SessionBoundaryTest {
 
     // ---- HopIdentities ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0860")
     @Test
     @DisplayName("HopIdentities covers Agent/PrivateKey password withholding, passphrase keys, KeyAndPassword, and invalid certificates")
     void hopIdentitiesBoundaryCases() throws Exception {
@@ -222,6 +228,7 @@ class SessionBoundaryTest {
 
     // ---- ChannelOpening ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0861")
     @Test
     @DisplayName("ChannelOpening handles sessionClosed event, thread interruption, session-level open rejection, and late-opened giveUp")
     void channelOpeningBoundaryCases() {
@@ -297,23 +304,14 @@ class SessionBoundaryTest {
 
     // ---- SshSessionPool & PoolSessionSource ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0862")
     @Test
     @DisplayName("SshSessionPool covers executor rejection, connector exceptions, post-connect listener failure, discard fallback, interrupt, and PoolSessionSource mapping")
     void sessionPoolAndPoolSessionSourceErrorPaths(@org.junit.jupiter.api.io.TempDir java.nio.file.Path tempDir) throws Exception {
         SshSettings settings = new SshSettings(Duration.ofSeconds(5), Duration.ofSeconds(5), 3, Duration.ofSeconds(30),
             Duration.ofSeconds(2), 1, 2, AdapterFixture.defaultSettings().hostKeyMode(), tempDir.resolve("known_hosts"));
         RemoteTarget target = new RemoteTarget(new TargetId("t"), TargetRevision.of("a".repeat(64)), ALIAS, AccessMode.READ_WRITE);
-        MinaClientFactory factory = new MinaClientFactory(settings, new SshAlgorithmPolicy());
-        io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles privateFiles = new io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles(
-            new io.github.jaeseongs95.opermand.app.storage.PrivateStorages(List.of(
-                new io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage(),
-                new io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage())));
-        io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy hostKeys = new io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy(
-            settings, privateFiles);
-
-        SessionConnector failingResolveConnector = new SessionConnector(
-            new ProxyJumpResolver(a -> { throw new RuntimeException("boom"); }, (a, p) -> { throw new AssertionError(); }),
-            factory, hostKeys, settings);
+        SessionConnector failingResolveConnector = failingResolveConnector(settings);
 
         // 1. Executor rejects startConnecting -> AcquireResult.Failed
         TaskExecutor rejecting = task -> { throw new RejectedExecutionException("full"); };
@@ -364,7 +362,7 @@ class SessionBoundaryTest {
         poolAlive.closeIdleSessions();
         poolAlive.destroy();
 
-        // 5. PoolSessionSource with real embedded SSH server: Leased + discard(), NoChannelPermit -> CHANNEL_OPEN_FAILED, Cancelled -> CANCELLED, Failed -> CONNECT_FAILED
+        // 5. PoolSessionSource with real embedded SSH server: Leased + discard(), NoChannelPermit -> CHANNEL_OPEN_FAILED, Canceled -> CANCELLED, Failed -> CONNECT_FAILED
         try (io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer server = io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer.builder().password("u", "p").start();
              AdapterFixture adapter = AdapterFixture.start(settings)) {
             adapter.profiles().put(ALIAS.value(), AdapterFixture.profileFor(server, "u"));
@@ -378,7 +376,7 @@ class SessionBoundaryTest {
             assertThat(source.lease(target, new CancelSource()))
                 .isEqualTo(new SessionAcquisition.Unavailable(TransferFailureCause.CHANNEL_OPEN_FAILED));
 
-            // Cancelled token returns CANCELLED
+            // Canceled token returns CANCELLED
             CancelSource cancelled = new CancelSource();
             cancelled.cancel();
             assertThat(source.lease(target, cancelled))
@@ -397,6 +395,20 @@ class SessionBoundaryTest {
         }
     }
 
+    private static SessionConnector failingResolveConnector(SshSettings settings) {
+        MinaClientFactory factory = new MinaClientFactory(settings, new SshAlgorithmPolicy());
+        io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles privateFiles = new io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles(
+            new io.github.jaeseongs95.opermand.app.storage.PrivateStorages(List.of(
+                new io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage(),
+                new io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage())));
+        io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy hostKeys = new io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy(
+            settings, privateFiles);
+        return new SessionConnector(
+            new ProxyJumpResolver(a -> { throw new RuntimeException("boom"); }, (a, p) -> { throw new AssertionError(); }),
+            factory, hostKeys, settings);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-0863")
     @Test
     @DisplayName("HopIdentities zeroes PEM buffers on exception, PooledSession serializes retire vs lease, and destroy stops in-flight connections")
     void hopIdentitiesZeroesPemAndPoolSerializesIdleRetirement(@TempDir Path tempDir) {
@@ -451,6 +463,7 @@ class SessionBoundaryTest {
         assertThat(lateClientStopped.get()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0864")
     @Test
     @DisplayName("SshSessionPool skips incomplete/down slots during idle sweep, ignores down slots on destroy, and retires a session closing mid-acquire")
     void sessionPoolSweepDestroyAndClosingSessionRaceBoundaries(@TempDir Path tempDir) throws Exception {

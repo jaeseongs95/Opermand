@@ -23,11 +23,15 @@ import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.ssh.profile.TestFiles;
 import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * What the product logs about host keys. The test reads what the logger of {@link ServerKeyPolicy}
  * receives, through a Logback list appender: the one log line per event is asserted, so a refusal is not logged twice.
  */
+@VeridgerKind("SEC")
+@org.junit.jupiter.api.parallel.ResourceLock("logback")
 class LoggingHostKeyEventsTest {
 
     @TempDir
@@ -56,6 +60,7 @@ class LoggingHostKeyEventsTest {
             defaults.channelPermits(), defaults.consecutiveOpenRejections(), mode, knownHosts);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0634")
     @Test
     @DisplayName("the tofu and strict modes log nothing when the policy is built")
     void theOtherModesAreSilentAtStart() throws IOException {
@@ -67,6 +72,7 @@ class LoggingHostKeyEventsTest {
         assertThat(appender.list).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0635")
     @Test
     @DisplayName("a refused key is logged once, at WARN, with the code, the address and the fingerprints")
     void aRefusalIsOneLine() {

@@ -14,11 +14,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.json.JsonParserFactory;
 
 import io.github.jaeseongs95.opermand.migrate.settings.SettingsContract;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The table of what becomes of each 2.x setting, held against what the sources say: the 2.4.2 list of accepted keys (a copy of its {@code allowedKeys}, in the test resources) and
  * the 3.0 contract baseline (twelve keys dropped, four added, 32 allowed). A key of 2.x that the table does not know, or a change of the baseline that the table does not follow, fails here.
  */
+@VeridgerKind("MIG")
 class SettingsContractTest {
 
     private final SettingsContract contract = new SettingsContract();
@@ -43,11 +46,13 @@ class SettingsContractTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0203")
     @Test
     void theTableKnowsExactlyTheKeys2xAccepted() throws IOException {
         assertThat(contract.legacyKeys()).containsExactlyInAnyOrderElementsOf(keysOf2x());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0204")
     @Test
     void theDroppedKeysAreTheTwelveOfTheBaselineAndAllOfThemWereKeysOf2x() throws IOException {
         assertThat(contract.removedKeys()).containsExactlyInAnyOrderElementsOf(DROPPED_BY_3_0);
@@ -56,6 +61,7 @@ class SettingsContractTest {
         assertThat(keysOf2x()).as("a key 3.0 added was not a key of 2.x").doesNotContainAnyElementsOf(ADDED_BY_3_0);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0205")
     @Test
     void the3KeyListIs2xMinusTheDroppedPlusTheAddedAndEveryDroppedKeyHasAReason() throws IOException {
         Set<String> allowedIn3 = new HashSet<>(keysOf2x());
@@ -72,6 +78,7 @@ class SettingsContractTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0206")
     @Test
     void theProfileCredentialsOfThe2xFileAreAcceptedAndOtherNamesAreNot() {
         assertThat(contract.legacyAccepts("SSH_MCP_ALPHA_WRITE_PASSWORD")).isTrue();

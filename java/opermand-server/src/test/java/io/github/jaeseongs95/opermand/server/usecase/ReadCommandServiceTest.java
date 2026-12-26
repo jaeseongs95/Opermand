@@ -32,11 +32,14 @@ import io.github.jaeseongs95.opermand.domain.operation.RecordedResult;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The read-only command path with the real journal, scheduler and stores (stage 3 design 8.2 group G3: cases A-467 to A-469, B-356, B-358). A read command is a durable
  * operation of the read profile, started by the server's read authority, queued like every operation; a refusal never shows text of the transport.
  */
+@VeridgerKind("INT")
 @UseCaseTest
 class ReadCommandServiceTest {
 
@@ -74,6 +77,7 @@ class ReadCommandServiceTest {
         return request(kit.newKey(), FixedTargets.ID, command);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1094")
     @Test
     @DisplayName("a read-only command is a durable operation of the read profile, started by the read authority; the audit lines are submitted, execution-queued, policy-execution-started, completed")
     void aReadCommandIsADurableOperation() {
@@ -86,6 +90,7 @@ class ReadCommandServiceTest {
             .containsExactly(AuditAction.SUBMITTED, AuditAction.EXECUTION_QUEUED, AuditAction.POLICY_EXECUTION_STARTED, AuditAction.COMPLETED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1095")
     @Test
     @DisplayName("a command that fails to exit cleanly comes back as the failed operation with its result, not as an exception")
     void aFailedReadCommandIsReturned() {
@@ -95,6 +100,7 @@ class ReadCommandServiceTest {
         assertThat(((Settlement.Settled) done.settlement()).result()).isInstanceOf(RecordedResult.Executed.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1096")
     @Test
     @DisplayName("a command that is not read-only is READ_COMMAND_REQUIRES_APPROVAL and writes nothing; a maintenance window is MAINTENANCE_ACTIVE")
     void onlyReadOnlyCommandsRunWithoutApproval() {
@@ -113,6 +119,7 @@ class ReadCommandServiceTest {
         assertThat(executor.requestsSent()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1097")
     @Test
     @DisplayName("an execution-queued audit that does not become durable is READ_COMMAND_NOT_STARTED without the audit's text; nothing is stored and nothing ran")
     void aQueuedAuditFailureIsNotStarted() {
@@ -127,6 +134,7 @@ class ReadCommandServiceTest {
         assertThat(executor.requestsSent()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1098")
     @Test
     @DisplayName("a start audit that fails sends nothing and fails the operation; the capacity is given back and the next command completes")
     void aStartAuditFailureReturnsTheCapacity() {
@@ -143,6 +151,7 @@ class ReadCommandServiceTest {
         assertThat(executor.sentLines()).containsExactly("cat /tmp/b");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1099")
     @Test
     @DisplayName("a final audit that fails returns the original outcome: completed, run once, and marked so that it is not retried")
     void aFinalAuditFailureKeepsTheOutcome() {
@@ -153,6 +162,7 @@ class ReadCommandServiceTest {
         assertThat(executor.requestsSent()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1100")
     @Test
     @DisplayName("an execution of unknown outcome is READ_COMMAND_EXECUTION_UNKNOWN without the text of the transport, in the exception and in the audit; the next read runs")
     void anUnknownOutcomeHidesTheTransportText() {
@@ -168,6 +178,7 @@ class ReadCommandServiceTest {
         assertThat(audit.all()).noneMatch(event -> event.note().contains("SECRET-TRANSPORT-CONTENT"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1101")
     @Test
     @DisplayName("a NUL in the command is refused when the command is made, and an unregistered target is TARGET_UNAVAILABLE; nothing is queued or run")
     void badInputIsRefusedWithoutDetails() {

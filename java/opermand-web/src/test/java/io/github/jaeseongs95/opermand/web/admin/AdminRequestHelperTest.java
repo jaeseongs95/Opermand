@@ -74,8 +74,11 @@ import io.github.jaeseongs95.opermand.web.security.AdminPersistentSessionService
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** Unit tests covering every validation, body-reading, target-resolution, and re-verification branch of {@link AdminRequestHelper}. */
+@VeridgerKind("SEC")
 class AdminRequestHelperTest {
 
     private static final Instant NOW = Instant.parse("2026-11-30T10:00:00Z");
@@ -85,6 +88,7 @@ class AdminRequestHelperTest {
     private final Digester digester = new Sha256Digester();
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0295")
     @Test
     @DisplayName("requirePrincipal, ownerIdOf, and reverifyPrincipal validate OwnerToken, Device, and OwnerSession principals")
     void principalAndReverificationPaths() {
@@ -304,6 +308,7 @@ class AdminRequestHelperTest {
             .extracting(e -> ((AdminApiException) e).code()).isEqualTo("UNAUTHENTICATED");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0296")
     @Test
     @DisplayName("query string, Content-Type, Content-Encoding, bounded body, UTF-8 JSON, keys, and waitMs validations")
     void requestParsingAndValidationPaths() {
@@ -381,17 +386,7 @@ class AdminRequestHelperTest {
             List.of("application/json", "text/plain"),
             List.of("application/json", "application/json")
         )) {
-            MockHttpServletRequest dupBase = new MockHttpServletRequest();
-            dupBase.setContentType(dupValues.getFirst());
-            HttpServletRequest dupCt = new HttpServletRequestWrapper(dupBase) {
-                @Override
-                public Enumeration<String> getHeaders(String name) {
-                    if (HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(name)) {
-                        return Collections.enumeration(dupValues);
-                    }
-                    return super.getHeaders(name);
-                }
-            };
+            HttpServletRequest dupCt = requestWithDuplicateContentType(dupValues);
             assertThat(Collections.list(dupCt.getHeaders(HttpHeaders.CONTENT_TYPE))).hasSize(2);
             assertAdminApiError(() -> helper.requireContentTypeAndEncoding(dupCt, "application/json", false, "JSON_REQUIRED"),
                 HttpStatus.UNSUPPORTED_MEDIA_TYPE, "JSON_REQUIRED");
@@ -512,6 +507,7 @@ class AdminRequestHelperTest {
         assertAdminApiError(() -> helper.parseWaitMs("abc", "BAD_WAIT"), HttpStatus.BAD_REQUEST, "BAD_WAIT");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0297")
     @Test
     @DisplayName("resolveTarget and requireRegisteredTargetId handle empty, single, multi-default, disabled, and revision conflicts")
     void targetResolutionPaths() {
@@ -564,6 +560,7 @@ class AdminRequestHelperTest {
         assertRequestRefused(() -> multiHelper.requireRegisteredTargetId(null), RequestErrorCode.TARGET_UNAVAILABLE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0298")
     @Test
     @DisplayName("requireStepUpIfHighRisk allows fresh sessions and low-risk ops but rejects stale browser sessions on high-risk ops")
     void enforcesStepUpWindowOnHighRiskApprovals() {
@@ -753,6 +750,20 @@ class AdminRequestHelperTest {
             HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
     }
 
+    private static HttpServletRequest requestWithDuplicateContentType(List<String> dupValues) {
+        MockHttpServletRequest dupBase = new MockHttpServletRequest();
+        dupBase.setContentType(dupValues.getFirst());
+        return new HttpServletRequestWrapper(dupBase) {
+            @Override
+            public Enumeration<String> getHeaders(String name) {
+                if (HttpHeaders.CONTENT_TYPE.equalsIgnoreCase(name)) {
+                    return Collections.enumeration(dupValues);
+                }
+                return super.getHeaders(name);
+            }
+        };
+    }
+
     private static void assertAdminApiError(ThrowingCallable callable, HttpStatus expectedStatus, String expectedCode) {
         assertThatThrownBy(callable)
             .isInstanceOf(AdminApiException.class)
@@ -769,6 +780,7 @@ class AdminRequestHelperTest {
             .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(expectedCode));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0299")
     @Test
     @DisplayName("exactInt and exactLong accept exact integral bounds and reject overflow, floats, NaN/Infinity, and non-numeric nodes")
     void exactIntAndExactLongEnforceStrictIntegralBounds() {

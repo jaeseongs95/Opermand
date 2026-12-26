@@ -26,11 +26,14 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * verifies {@link AdminExceptionHandler} translates {@link RequestRefusedException},
  * {@link ArtifactRefusedException}, and uncaught {@code DataAccessException} into RFC 9457 {@code application/problem+json}.
  */
+@VeridgerKind("INT")
 class AdminExceptionHandlerTest {
 
     private MockMvc mockMvc;
@@ -44,6 +47,7 @@ class AdminExceptionHandlerTest {
             .build();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0420")
     @Test
     @DisplayName("RequestRefusedException renders RFC 9457 ProblemDetail with type, code, retryable, executionAttempted")
     void translatesRequestRefusedException() throws Exception {
@@ -56,6 +60,7 @@ class AdminExceptionHandlerTest {
             .andExpect(jsonPath("$.executionAttempted").value("unknown"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0421")
     @Test
     @DisplayName("ArtifactRefusedException includes typed detail numbers in ProblemDetail")
     void translatesArtifactRefusedExceptionWithDetail() throws Exception {
@@ -67,6 +72,7 @@ class AdminExceptionHandlerTest {
             .andExpect(jsonPath("$.detail.budgetBytes").value(4096));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0422")
     @Test
     @DisplayName("uncaught DataAccessException translates cleanly to OPERATION_STORE_FAILED ProblemDetail")
     void translatesDataAccessExceptionToOperationStoreFailed() throws Exception {
@@ -81,6 +87,7 @@ class AdminExceptionHandlerTest {
         assertThat(body).doesNotContain("secret-sql-details");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0423")
     @Test
     @DisplayName("JsonNodeException from out-of-range JSON values translates to 400 INVALID_OPERATION_INPUT ProblemDetail")
     void translatesJsonNodeExceptionToInvalidOperationInput() throws Exception {
@@ -95,6 +102,7 @@ class AdminExceptionHandlerTest {
         assertThat(body).doesNotContain("99999999999999999999");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0424")
     @Test
     @DisplayName("AdminApiException translates status, code, optional detail, retryable, and executionAttempted")
     void translatesAdminApiExceptionWithAndWithoutDetail() throws Exception {
@@ -115,6 +123,7 @@ class AdminExceptionHandlerTest {
             .andExpect(jsonPath("$.detail").doesNotExist());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0425")
     @Test
     @DisplayName("MalformedFormBodyException maps to 400 invalid_request on OAuth endpoints and 400 ProblemDetail elsewhere")
     void translatesMalformedFormBodyExceptionTo400() {

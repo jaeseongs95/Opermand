@@ -39,7 +39,7 @@ public final class Operation {
 
     /**
      * Admits a request: version 1, and the first state is what the approval decided at intake ({@link Admission}): {@code QUEUED} under the server's policy,
-     * {@code DENIED} when a rule forbids it, {@code PENDING} when the owner has to decide. There is no state before the judgement. The deadline is the
+     * {@code DENIED} when a rule forbids it, {@code PENDING} when the owner has to decide. There is no state before the judgment. The deadline is the
      * one the caller asked for, which has to lie after {@code at} and within one hour of it, or one hour after {@code at} when the caller asked for none.
      */
     public static Operation admit(NewOperation spec, OperationId id, Instant at, Admission admission) {
@@ -92,6 +92,10 @@ public final class Operation {
             throw new IllegalArgumentException("The operation was updated before it was created");
         }
         Settlement.Settled settled = requireSettlementMatchesState(s);
+        if (s.state() == OperationState.COMPLETED && (settled.certainty() == OutcomeCertainty.NOT_DISPATCHED
+            || (s.reconciledAs() == null && settled.result() instanceof RecordedResult.NoResult))) {
+            throw new IllegalArgumentException("A completed operation requires dispatch certainty and a recorded result");
+        }
         requireApprovalModeMatchesState(s);
         if (s.state() == OperationState.TERMINATING && !(s.cancellation() instanceof CancellationRequest.RequestedAt)) {
             throw new IllegalArgumentException("A terminating operation has a recorded cancel request");
@@ -279,7 +283,7 @@ public final class Operation {
     }
 
     /**
-     * T7, T13: before dispatch the operation is cancelled at once; while it starts or runs it becomes terminating, and the stop is not confirmed until the
+     * T7, T13: before dispatch the operation is canceled at once; while it starts or runs it becomes terminating, and the stop is not confirmed until the
      * executor settles. Asking again while it terminates, or after it ended, changes nothing.
      */
     public Operation requestCancel(Instant at) {

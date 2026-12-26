@@ -108,10 +108,13 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Unit and boundary tests for {@link SourcePlanRegistry} and {@link SourceOperationRunner} (stage 4 design B-3).
  */
+@VeridgerKind("UNIT")
 class SourceOperationRunnerTest {
 
     private static final Instant NOW = Instant.parse("2026-11-27T06:00:00Z");
@@ -128,6 +131,7 @@ class SourceOperationRunnerTest {
     private final Digester digester = new Sha256Digester();
     private final JsonMapper json = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3997")
     @Test
     @DisplayName("SourcePlanRegistry bounds entries by requestCapacity, consumes once on take, and clears on terminal event")
     void registryBoundsConsumesAndClearsOnTerminal() {
@@ -165,6 +169,7 @@ class SourceOperationRunnerTest {
         assertThat(registry.totalBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3998")
     @Test
     @DisplayName("missing private plan (after restart) is refused before dispatch with PRIVATE_PLAN at SOURCE_PLAN")
     void missingPrivatePlanRefusesBeforeDispatch() {
@@ -186,6 +191,7 @@ class SourceOperationRunnerTest {
         assertThat(execCalls.get()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3999")
     @Test
     @DisplayName("tampered or mismatched source digest is refused with PRIVATE_PLAN at SOURCE_PLAN")
     void digestMismatchRefusesBeforeDispatch() {
@@ -207,6 +213,7 @@ class SourceOperationRunnerTest {
         assertThat(registry.size()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4000")
     @Test
     @DisplayName("malformed argvJson is refused with INVALID_COMMAND at COMMAND_VALIDATION")
     void malformedArgvJsonRefuses() {
@@ -226,6 +233,7 @@ class SourceOperationRunnerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4001")
     @Test
     @DisplayName("Linux SOURCE runs with custom PosixPythonExecutable, parsed argv, cwd, and Elevation.SUDO")
     void linuxSourceRunsWithConfiguredInterpreterAndElevation() {
@@ -270,6 +278,7 @@ class SourceOperationRunnerTest {
         assertThat(registry.size()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4002")
     @Test
     @DisplayName("Windows SOURCE runs with WindowsPythonExecutable and DriveRoot cwd, and refuses when target lacks Python")
     void windowsSourceRunsWithInterpreterAndRefusesWithoutIt() {
@@ -316,6 +325,7 @@ class SourceOperationRunnerTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4003")
     @Test
     @DisplayName("output reservation refusal stops before executor, and executor RuntimeException abandons output")
     void outputRefusalAndExecutorFailureAbandonOutput() {
@@ -346,6 +356,7 @@ class SourceOperationRunnerTest {
         assertThat(manifests.markedUnavailable.get()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4004")
     @Test
     @DisplayName("non-SOURCE operation input throws IllegalArgumentException")
     void nonSourceInputThrows() {
@@ -360,6 +371,7 @@ class SourceOperationRunnerTest {
         assertThatThrownBy(() -> runner.run(op, CONTROL)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4005")
     @Test
     @DisplayName("byte-length mismatch, missing target, and platform prepareSource refusal map to expected DispatchReason")
     void byteLengthMismatchMissingTargetAndPrepareFailure() {
@@ -419,6 +431,7 @@ class SourceOperationRunnerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4006")
     @Test
     @DisplayName("RemoteCommandRun workdir resolution and OutputRendering.Rendered value semantics")
     void workdirResolutionAndRenderedValueSemantics() {
@@ -451,7 +464,8 @@ class SourceOperationRunnerTest {
         OutputRendering.Rendered r2 = new OutputRendering.Rendered(jsonBytes, textBytes);
         OutputRendering.Rendered diffJson = new OutputRendering.Rendered("{\"a\":2}".getBytes(StandardCharsets.UTF_8), "ok".getBytes(StandardCharsets.UTF_8));
         OutputRendering.Rendered diffText = new OutputRendering.Rendered("{\"a\":1}".getBytes(StandardCharsets.UTF_8), "no".getBytes(StandardCharsets.UTF_8));
-        assertThat(r1).isEqualTo(r2).hasSameHashCodeAs(r2).isNotEqualTo(diffJson).isNotEqualTo(diffText).isNotEqualTo("other");
+        Object other = new Object();
+        assertThat(r1).isEqualTo(r2).hasSameHashCodeAs(r2).isNotEqualTo(diffJson).isNotEqualTo(diffText).isNotEqualTo(other);
         assertThat(r1.toString()).contains("jsonBytes=7").contains("textBytes=2");
     }
 

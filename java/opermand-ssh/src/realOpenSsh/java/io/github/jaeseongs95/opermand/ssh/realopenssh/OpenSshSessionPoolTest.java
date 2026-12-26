@@ -5,52 +5,31 @@ import static org.assertj.core.api.Assertions.assertThat;
 import io.github.jaeseongs95.opermand.app.output.StreamKind;
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
 import io.github.jaeseongs95.opermand.app.remote.CommandKind;
-import io.github.jaeseongs95.opermand.app.remote.CredentialLookup;
 import io.github.jaeseongs95.opermand.app.remote.ExecReply;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionControl;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionLimits;
-import io.github.jaeseongs95.opermand.app.remote.HostKeyMode;
 import io.github.jaeseongs95.opermand.app.remote.PreparedCommand;
-import io.github.jaeseongs95.opermand.app.remote.ProfileLookup;
 import io.github.jaeseongs95.opermand.app.remote.RemoteExecution;
 import io.github.jaeseongs95.opermand.app.remote.RemoteTarget;
-import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.remote.SinkResult;
-import io.github.jaeseongs95.opermand.app.remote.SshCredential;
-import io.github.jaeseongs95.opermand.app.remote.SshSettings;
 import io.github.jaeseongs95.opermand.app.remote.StdinBytes;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.target.AccessMode;
-import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
-import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
-import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
-import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.ssh.exec.ChannelSignals;
 import io.github.jaeseongs95.opermand.ssh.exec.ExecOutcomes;
 import io.github.jaeseongs95.opermand.ssh.exec.MinaRemoteExecutor;
-import io.github.jaeseongs95.opermand.ssh.hostkey.ServerKeyPolicy;
-import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
-import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
-import io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles;
 import io.github.jaeseongs95.opermand.ssh.session.AcquireResult;
 import io.github.jaeseongs95.opermand.ssh.session.ChannelLease;
-import io.github.jaeseongs95.opermand.ssh.session.MinaClientFactory;
-import io.github.jaeseongs95.opermand.ssh.session.ProxyJumpResolver;
-import io.github.jaeseongs95.opermand.ssh.session.SessionConnector;
-import io.github.jaeseongs95.opermand.ssh.session.SessionReapSettings;
-import io.github.jaeseongs95.opermand.ssh.session.SshAlgorithmPolicy;
 import io.github.jaeseongs95.opermand.ssh.session.SshSessionPool;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.util.EnumSet;
-import java.util.List;
 import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.client.session.ClientSession.ClientSessionEvent;
 import org.junit.jupiter.api.AfterEach;
@@ -58,12 +37,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * the session pool of the product ({@link SshSessionPool} with its
- * {@link SessionConnector} and the {@link MinaRemoteExecutor}, wired as the Spring context wires them) against a real OpenSSH server that closes an idle session by itself.
+ * {@link io.github.jaeseongs95.opermand.ssh.session.SessionConnector} and the {@link MinaRemoteExecutor}, wired as the Spring context wires them) against a real OpenSSH server that closes an idle session by itself.
  *
  * <p><b>This test fixes a category; it does not explain the defect.</b> Defect was recorded against 2.x as "the next request fails after the SSH session
  * was closed on the server side". Its cause was never confirmed: the 2.x test asserted only a hypothesis, and the CI pilot of stage 3 (OpenSshSessionPilotTest) used a bare MINA
@@ -81,6 +61,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
  *
  * <p>They run only through the Gradle task {@code realOpenSshTest}.
  */
+@VeridgerKind("INT")
 @Timeout(300)
 class OpenSshSessionPoolTest {
 
@@ -108,32 +89,10 @@ class OpenSshSessionPoolTest {
 
     /** The pool and the executor wired by hand as the Spring context wires them, over the real server: key login, host key checking on (strict, the known_hosts of the target). */
     private void startAdapter() throws IOException {
-        PrivateFiles guard = new PrivateFiles(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
-        Path record = root.resolve("private-state").resolve("known_hosts");
-        guard.createPrivateFile(record);
-        Files.writeString(record, Files.readString(target.knownHosts())); // into the private file the guard made, as RealHostKeyTest does
-        SshSettings defaults = SshSettings.defaults(record);
-        SshSettings settings = new SshSettings(defaults.connectTimeout(), defaults.heartbeatInterval(), defaults.heartbeatNoReplyMax(), defaults.idleProbeAfter(),
-            defaults.execReplyTimeout(), defaults.channelPermits(), defaults.consecutiveOpenRejections(), HostKeyMode.STRICT, record);
-
-        ConnectionProfile profile = new ConnectionProfile(target.host(), target.idlePort(), target.user(), Setting.unset(), Setting.unset(), AuthMethod.KEY, Setting.unset(),
-            Setting.unset(), AccessMode.READ_WRITE, TtyMode.NO_TTY);
-        SecretValue key = SecretValue.of(Files.readString(target.keyFile()));
-        ProxyJumpResolver resolver = new ProxyJumpResolver(alias -> new ProfileLookup.Found(profile),
-            (alias, found) -> new CredentialLookup.Resolved(new SshCredential.PrivateKey(key, Setting.unset(), Setting.unset())));
-        ServerKeyPolicy hostKeys = new ServerKeyPolicy(settings, guard);
-
-        scheduler = new ThreadPoolTaskScheduler();
-        scheduler.setPoolSize(2);
-        scheduler.setThreadNamePrefix("real-openssh-scheduler-");
-        scheduler.setDaemon(true);
-        scheduler.initialize();
-        SimpleAsyncTaskExecutor taskExecutor = new SimpleAsyncTaskExecutor("real-openssh-");
-        taskExecutor.setDaemon(true);
-        SessionConnector connector = new SessionConnector(resolver, new MinaClientFactory(settings, new SshAlgorithmPolicy()), hostKeys, settings);
-        pool = new SshSessionPool(settings, connector, Clock.systemUTC(), taskExecutor, scheduler, SessionReapSettings.defaults());
-        pool.afterPropertiesSet();
-        executor = new MinaRemoteExecutor(pool, scheduler, taskExecutor, Clock.systemUTC(), new ChannelSignals(), settings, new ExecOutcomes());
+        RealAdapter.SessionSetup setup = RealAdapter.createSessionPool(target, target.idlePort(), root);
+        scheduler = setup.scheduler();
+        pool = setup.pool();
+        executor = new MinaRemoteExecutor(pool, scheduler, setup.taskExecutor(), Clock.systemUTC(), new ChannelSignals(), setup.settings(), new ExecOutcomes());
     }
 
     /** One request through the executor of the product: it asks the pool for the session, so the pool decides whether to reuse or to reconnect. */
@@ -160,6 +119,7 @@ class OpenSshSessionPoolTest {
         return ((AcquireResult.Leased) result).lease();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0777")
     @Test
     @DisplayName("(cause of not confirmed; this fixes the category) the real sshd closes the idle session of the pool: the next request through the pool succeeds on a session other than the closed one and runs once")
     void aRequestAfterTheServerClosedTheSession() throws Exception {

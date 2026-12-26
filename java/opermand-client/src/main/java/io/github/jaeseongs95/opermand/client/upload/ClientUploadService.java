@@ -75,6 +75,7 @@ public final class ClientUploadService {
     private void uploadChunks(URI adminOrigin, String authorizationHeader, ArtifactUuid uuid, Path file) {
         byte[] buffer = new byte[chunkSize];
         int sequence = 0;
+        long totalReceived = 0L;
         try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
             while (true) {
                 int read = readFully(in, buffer);
@@ -83,7 +84,9 @@ public final class ClientUploadService {
                 }
                 byte[] payload = read == buffer.length ? buffer : Arrays.copyOf(buffer, read);
                 Digest chunkDigest = digester.digest(payload);
-                transport.putChunk(adminOrigin, authorizationHeader, uuid, sequence, payload, chunkDigest);
+                totalReceived += payload.length;
+                UploadTransport.ChunkAck ack = transport.putChunk(adminOrigin, authorizationHeader, uuid, sequence, payload, chunkDigest);
+                verifyChunkAck(uuid, sequence + 1, totalReceived, ack);
                 sequence++;
             }
         } catch (IOException ex) {
@@ -117,6 +120,15 @@ public final class ClientUploadService {
             offset += read;
         }
         return offset;
+    }
+
+    private static void verifyChunkAck(ArtifactUuid expectedUuid, int expectedChunkCount, long expectedReceivedBytes, UploadTransport.ChunkAck ack) {
+        if (ack == null || !expectedUuid.equals(ack.uuid())) {
+            throw new IllegalStateException("Upload chunk acknowledgment UUID mismatch");
+        }
+        if (ack.chunkCount() != expectedChunkCount || ack.receivedBytes() != expectedReceivedBytes) {
+            throw new IllegalStateException("Upload chunk acknowledgment count or byte total mismatch");
+        }
     }
 
     private static void verifyStatus(ArtifactUuid expectedUuid, FileSummary summary, UploadTransport.StagedStatus status) {

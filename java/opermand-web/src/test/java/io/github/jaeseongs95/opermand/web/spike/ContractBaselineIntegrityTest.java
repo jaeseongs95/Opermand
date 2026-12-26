@@ -14,6 +14,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The smallest test that reads the files of the 3.0 contract baseline ({@code contract/**}). It pins the facts that
@@ -23,6 +25,7 @@ import tools.jackson.databind.json.JsonMapper;
  * the product really reads. When a dedicated contract test exists it takes
  * over the matching case below and the case is deleted in the same change.
  */
+@VeridgerKind("UNIT")
 class ContractBaselineIntegrityTest {
 
     private static final Set<String> AUTH30 = Set.of("public", "mcp-bearer", "owner", "owner-or-device", "owner-token", "login", "static", "session-probe",
@@ -30,6 +33,7 @@ class ContractBaselineIntegrityTest {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3866")
     @Test
     @DisplayName("every route of admin-routes.json has a 3.0 category, no route is listed twice and the owner catch-all is the last one")
     void everyRouteHasACategory() {
@@ -51,6 +55,7 @@ class ContractBaselineIntegrityTest {
         assertThat(last.path("auth30").asString()).isEqualTo("owner");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3867")
     @Test
     @DisplayName("the settings contract: 54 allowed keys, every default is allowed, the twelve removed 2.x keys are not allowed and are listed with a reason")
     void settingsContractIsConsistent() {
@@ -76,6 +81,7 @@ class ContractBaselineIntegrityTest {
         assertThat(settings.path("adminAuthModes").toString()).isEqualTo("[\"token\",\"oidc\"]");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3868")
     @Test
     @DisplayName("the web layer codes are not in the eight enums' count and each has an HTTP status")
     void webLayerCodesAreListed() {

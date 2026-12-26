@@ -24,11 +24,14 @@ import io.github.jaeseongs95.opermand.app.storage.ReapReport;
 import io.github.jaeseongs95.opermand.app.storage.StorageArea;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The reap of the command outputs (S3-UC-06): an expired output is removed with its bytes first and its row second; while a maintenance reservation
  * holds the installation, or while the protection of a store fails, nothing is deleted and the expired bytes stay as they were.
  */
+@VeridgerKind("UNIT")
 class OutputReaperTest {
 
     private static final Instant NOW = Instant.parse("2026-11-12T01:00:00Z");
@@ -38,6 +41,7 @@ class OutputReaperTest {
     private final Outputs outputs = new Outputs();
     private final OutputReaper reaper = new OutputReaper(outputs, outputs, new ReapGate(maintenance, protection), Clock.fixed(NOW, ZoneOffset.UTC));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4065")
     @Test
     @DisplayName("S3-UC-06: an expired output is removed, bytes before row; one that has not expired stays")
     void anExpiredOutputIsRemoved() {
@@ -49,6 +53,7 @@ class OutputReaperTest {
         assertThat(outputs.events).containsExactly("bytes " + id(1).value(), "row " + id(1).value());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4066")
     @Test
     @DisplayName("an output that is still pending is not removed by the reap even when its reservation time is over; a ready one with the same time is")
     void aPendingOutputIsNotRemoved() {
@@ -60,6 +65,7 @@ class OutputReaperTest {
         assertThat(outputs.events).containsExactly("bytes " + id(2).value(), "row " + id(2).value());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4067")
     @Test
     @DisplayName("S3-UC-06: while maintenance holds the installation nothing is deleted, and the reap resumes after the release")
     void maintenanceHoldsTheReapBack() {
@@ -73,6 +79,7 @@ class OutputReaperTest {
         assertThat(reaper.reap()).isEqualTo(new ReapReport.Reaped(1, 0));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4068")
     @Test
     @DisplayName("S3-UC-06: a protection that fails keeps the expired output: no byte and no row is deleted")
     void aFailingProtectionKeepsTheExpiredOutput() {
@@ -83,6 +90,7 @@ class OutputReaperTest {
         assertThat(outputs.events).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4069")
     @Test
     @DisplayName("S3-UC-06: an output whose bytes cannot be deleted is counted and kept, and the others are still removed")
     void anOutputThatCannotBeRemovedDoesNotStopTheRun() {

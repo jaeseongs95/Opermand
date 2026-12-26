@@ -25,7 +25,10 @@ import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DesktopLeaseServiceTest {
 
     private static final TargetId TARGET = new TargetId("alpha");
@@ -147,6 +150,7 @@ class DesktopLeaseServiceTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3960")
     @Test
     @DisplayName("Exercises DesktopLeaseService open/close/expiry/owner isolation/duplicate-insert race and listOpen/expireAllOpen")
     void exercisesDesktopLeaseLifecycleAndEdgeCases() {
@@ -217,6 +221,7 @@ class DesktopLeaseServiceTest {
             .isInstanceOf(DuplicateKeyException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3961")
     @Test
     @DisplayName("expireIfOpen handles null id, missing session, non-open state, active transition, and CAS loss")
     void expireIfOpenHandlesBoundaryAndRaceCases() {

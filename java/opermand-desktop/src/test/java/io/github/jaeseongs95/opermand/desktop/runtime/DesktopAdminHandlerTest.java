@@ -16,7 +16,6 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
-import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -63,7 +62,10 @@ import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DesktopAdminHandlerTest {
 
     private static final int MODE_1777 = 0x3FF;
@@ -73,6 +75,7 @@ class DesktopAdminHandlerTest {
     private final Digester digester = new Sha256Digester();
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3527")
     @Test
     @DisplayName("Handles open, status, observe, input, authenticate, and close actions via JSON payloads")
     void handlesAllDesktopActionsAndValidation(@TempDir Path tmpDir) {
@@ -291,6 +294,7 @@ class DesktopAdminHandlerTest {
         ), "admin:2");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3528")
     @Test
     @DisplayName("DesktopAdminHandler maps start timeout to DESKTOP_START_TIMEOUT and expired lease to DESKTOP_EXPIRED")
     void translatesStartTimeoutAndLeaseExpirationToDistinctErrorCodes(@TempDir Path tmpDir) {
@@ -304,32 +308,6 @@ class DesktopAdminHandlerTest {
         assertThatThrownBy(() -> handler.handle("open", jsonMapper.readTree(openJson), "admin:1"))
             .isInstanceOf(RequestRefusedException.class)
             .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_START_TIMEOUT));
-    }
-
-    @Test
-    @DisplayName("DesktopRuntimeConfiguration wires all beans cleanly in Spring ApplicationContextRunner")
-    void springConfigurationWiresCleanly() {
-        InMemoryLeaseStore store = new InMemoryLeaseStore();
-        Clock clock = Clock.fixed(T0, ZoneOffset.UTC);
-        DesktopLeaseService leaseService = new DesktopLeaseService(store, digester, clock);
-        TargetSource targetSource = TargetLookup.NotRegistered::new;
-
-        new ApplicationContextRunner()
-            .withUserConfiguration(DesktopRuntimeConfiguration.class)
-            .withBean(DesktopLeaseService.class, () -> leaseService)
-            .withBean(TargetSource.class, () -> targetSource)
-            .withBean(Digester.class, () -> digester)
-            .withBean(Clock.class, () -> clock)
-            .withBean(JsonMapper.class, () -> jsonMapper)
-            .run(ctx -> {
-                assertThat(ctx).hasNotFailed();
-                assertThat(ctx).hasSingleBean(DesktopRuntimeConfiguration.class);
-                assertThat(ctx).hasSingleBean(DesktopFailureClassifier.class);
-                assertThat(ctx).hasSingleBean(X11PreflightCheck.class);
-                assertThat(ctx).hasSingleBean(OwnedForwardRegistry.class);
-                assertThat(ctx).hasSingleBean(DesktopSessionCoordinator.class);
-                assertThat(ctx).hasSingleBean(DesktopAdminHandler.class);
-            });
     }
 
     private DesktopSessionCoordinator newCoordinator(

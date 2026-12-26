@@ -58,24 +58,33 @@ public class HistoryService {
      * How many pages of the query one request walks: a bound on the work of one request, not on the history. When the bound is reached before a page is full, the answer
      * is the entries found so far and the cursor of the next position, and the next request goes on from there.
      */
-    private static final int MAX_QUERY_PAGES = 10_000 / PAGE_SIZE;
+    private static final int DEFAULT_MAX_QUERY_PAGES = 10_000 / PAGE_SIZE;
 
     private final HistoryQuery query;
     private final TargetSource targets;
     private final TransactionOperations readTx;
+    private final int maxQueryPages;
 
     public HistoryService(HistoryQuery query, TargetSource targets, PlatformTransactionManager transactionManager) {
-        this(query, targets, readOnly(transactionManager));
+        this(query, targets, readOnly(transactionManager), DEFAULT_MAX_QUERY_PAGES);
     }
 
     public HistoryService(HistoryQuery query, TargetSource targets) {
-        this(query, targets, TransactionOperations.withoutTransaction());
+        this(query, targets, TransactionOperations.withoutTransaction(), DEFAULT_MAX_QUERY_PAGES);
     }
 
-    private HistoryService(HistoryQuery query, TargetSource targets, TransactionOperations readTx) {
+    HistoryService(HistoryQuery query, TargetSource targets, int maxQueryPages) {
+        this(query, targets, TransactionOperations.withoutTransaction(), maxQueryPages);
+    }
+
+    private HistoryService(HistoryQuery query, TargetSource targets, TransactionOperations readTx, int maxQueryPages) {
+        if (maxQueryPages < 1) {
+            throw new IllegalArgumentException("maxQueryPages must be positive");
+        }
         this.query = query;
         this.targets = targets;
         this.readTx = readTx;
+        this.maxQueryPages = maxQueryPages;
     }
 
     private static TransactionOperations readOnly(PlatformTransactionManager transactionManager) {
@@ -130,7 +139,7 @@ public class HistoryService {
         List<HistoryEntry> listed = new ArrayList<>();
         HistoryCursor cursor = after;
         HistoryCursor resume = new HistoryCursor.End();
-        for (int pages = 0; pages < MAX_QUERY_PAGES && listed.size() <= PAGE_SIZE; pages++) {
+        for (int pages = 0; pages < maxQueryPages && listed.size() <= PAGE_SIZE; pages++) {
             HistoryCursor currentCursor = cursor;
             Supplier<HistoryPage> fetched = Objects.requireNonNull(readTx.execute(status -> query.fetchPage(filter, currentCursor, PAGE_SIZE)), "page");
             HistoryPage page = fetched.get();

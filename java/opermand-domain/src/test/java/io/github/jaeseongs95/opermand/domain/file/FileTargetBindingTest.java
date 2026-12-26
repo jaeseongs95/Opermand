@@ -9,11 +9,15 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import java.nio.charset.StandardCharsets;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class FileTargetBindingTest {
 
     private static final String REVISION = "b".repeat(64);
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3744")
     @Test
     @DisplayName("neither flat field is no binding; both valid fields are a binding")
     void noneOrBoth() {
@@ -22,6 +26,7 @@ class FileTargetBindingTest {
         assertThat(bound).isEqualTo(new FileBinding.Bound(new FileTargetBinding(new TargetId("alpha"), TargetRevision.of(REVISION))));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3745")
     @Test
     @DisplayName("a binding with only one field, or with an invalid field, is refused instead of being read as no binding")
     void partialBindingIsRefused() {
@@ -33,6 +38,7 @@ class FileTargetBindingTest {
         assertThatThrownBy(() -> new FileTargetBinding(new TargetId("alpha"), null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3746")
     @Test
     @DisplayName("a binding is part of the contract form; no binding differs from a binding")
     void bindingIsPartOfTheContract() {
@@ -42,6 +48,7 @@ class FileTargetBindingTest {
         assertThat(bound).startsWith("file.targetId=5:alpha\n").contains(REVISION);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3747")
     @Test
     @DisplayName("S2-VA-01 FileName: 1 to 255 characters without control characters, slashes or backslashes")
     void fileName() {

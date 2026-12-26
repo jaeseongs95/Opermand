@@ -23,6 +23,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.util.unit.DataSize;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The local forward and the streamed command of the product (stage 3 design 2.2;
@@ -35,6 +37,7 @@ import org.springframework.util.unit.DataSize;
  *
  * <p>They run only through the Gradle task {@code realOpenSshTest}.
  */
+@VeridgerKind("INT")
 @Timeout(300)
 class OpenSshForwardTest {
 
@@ -66,6 +69,7 @@ class OpenSshForwardTest {
         return socket;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0773")
     @Test
     @DisplayName("a real sshd carries a forward to a target on its own loopback, and the release confirms the channel, the listener and the target connection closed")
     void aForwardCarriesBytesAndIsReleased() throws Exception {
@@ -92,6 +96,7 @@ class OpenSshForwardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0774")
     @Test
     @DisplayName("a real sshd closes the target connection of a forward that nobody used, and a target that refuses is Refused(CHANNEL_OPEN_FAILED) with the session kept")
     void aForwardNobodyUsedAndATargetThatRefuses() throws Exception {

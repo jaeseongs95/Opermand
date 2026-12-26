@@ -60,7 +60,7 @@ public class SftpUploader {
      * @param checker looks at the path before anything is written
      * @param replacer puts the temporary file in place
      * @param classifier the meaning of an SFTP failure
-     * @param channels opens a channel of its own for the clean-up after a stop
+     * @param channels opens a channel of its own for the cleanup after a stop
      * @param spaceProbe tells a full disk from a plain failure
      */
     public SftpUploader(RemotePathChecker checker, AtomicReplacer replacer, SftpFailureClassifier classifier, SftpChannels channels, SpaceProbe spaceProbe) {
@@ -71,7 +71,7 @@ public class SftpUploader {
      * @param checker looks at the path before anything is written
      * @param replacer puts the temporary file in place
      * @param classifier the meaning of an SFTP failure
-     * @param channels opens a channel of its own for the clean-up after a stop
+     * @param channels opens a channel of its own for the cleanup after a stop
      * @param spaceProbe tells a full disk from a plain failure
      * @param sudoChannels opens an elevated cleanup channel when the upload itself ran with sudo
      */
@@ -229,10 +229,9 @@ public class SftpUploader {
     }
 
     /**
-     * Sets the mode of a new temporary file to {@code 0600}. Every failure ends the upload: a file that other accounts may read must not
-     * receive the content, and a server that could not set the mode of the file it just made gives no proof that the file is private. (This method used to go on after the
-     * plain failure and the unknown status, with the mode the umask of the server gives, and only a debug line said so.) The temporary file is removed by the caller's
-     * clean-up and the result is a refusal that names the cause of the server's answer.
+     * Sets the mode of a new temporary file to {@code 0600}. Every failure ends the upload, because a file readable by other accounts must not receive the content.
+     * A server that cannot set the mode gives no proof that the file is private. (Earlier code continued with the server umask mode and only logged at debug.)
+     * The caller's cleanup removes the temporary file, and the result refuses with the server's cause.
      */
     private void protect(SftpClient client, SftpClient.Handle handle) throws IOException {
         client.setStat(handle, new SftpClient.Attributes().perms(OWNER_ONLY));

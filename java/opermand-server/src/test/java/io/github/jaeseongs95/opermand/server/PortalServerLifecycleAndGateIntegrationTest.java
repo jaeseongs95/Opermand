@@ -70,7 +70,10 @@ import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.SessionProbeController;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class PortalServerLifecycleAndGateIntegrationTest {
 
     private static final String MCP_TOKEN = "mcp-lifecycle-test-tok";
@@ -105,6 +108,7 @@ class PortalServerLifecycleAndGateIntegrationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0997")
     @Test
     @DisplayName("resolveFailureDataDir honors CLI args, base environment, and opermand.secret-env-file")
     void resolvesFailureDataDirAcrossSources(@TempDir Path root) throws Exception {
@@ -131,6 +135,7 @@ class PortalServerLifecycleAndGateIntegrationTest {
         )).isEqualTo(upperCliDir);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0998")
     @Test
     @DisplayName("child web context startup failure keeps pending rollback marker intact and rolls back with exit code 75")
     void childContextFailurePreservesPendingMarkerForRollback(@TempDir Path root) throws Exception {
@@ -161,7 +166,7 @@ class PortalServerLifecycleAndGateIntegrationTest {
                     new Class<?>[0],
                     new Class<?>[] {FailAdminStartupConfig.class}
                 )) {
-                    assertThat(unexpected).isNull();
+                    org.assertj.core.api.Assertions.fail("Expected startup to fail, but started on ports " + unexpected.mcpPort() + "/" + unexpected.adminPort());
                 }
             }
         );
@@ -173,6 +178,7 @@ class PortalServerLifecycleAndGateIntegrationTest {
         assertThat(Files.readString(targetEnv, StandardCharsets.UTF_8)).isEqualTo("BRIDGE_DISPLAY_NAME=KnownGood\n");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0999")
     @Test
     @DisplayName("RestartGate blocks on maintenance, operations, desktop_leases, and artifacts; SessionProbeController reflects dynamic & DB-persisted multiTarget")
     void restartBlockersAndDynamicMultiTargetIntegration(@TempDir Path root) throws Exception {

@@ -26,7 +26,10 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetConnection;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class CommandPolicyServiceTest {
 
     private static final Sha256Digester DIGESTER = new Sha256Digester();
@@ -43,6 +46,7 @@ class CommandPolicyServiceTest {
         service = new CommandPolicyService(store, maintenance, DIGESTER);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0467")
     @Test
     @DisplayName("review computes added, changed, unchanged, and removed targets and rejects stale revisions")
     void reviewComputesDiffsAndRejectsStaleRevision() {
@@ -68,6 +72,7 @@ class CommandPolicyServiceTest {
         assertThat(review.reviewToken()).isNotBlank();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0468")
     @Test
     @DisplayName("set validates acknowledgement, review token presence, and maintenance lock before replacing policy")
     void setEnforcesAcknowledgementTokenAndMaintenance() {
@@ -102,6 +107,7 @@ class CommandPolicyServiceTest {
         assertThat(service.set(doc, 1L, review.reviewToken(), true)).isSameAs(replaced);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0469")
     @Test
     @DisplayName("review token encodes command list boundaries injectively for both allowed and denied Windows command names")
     void reviewTokenRejectsCommaBoundaryCollision() {

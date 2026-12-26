@@ -29,7 +29,10 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ExecutionFailureTest {
 
     /** The combinations 2.x produces (case A-759, and the call sites of executionFailure): the connection steps, the output steps, the artifact quota and the generic failure. */
@@ -45,6 +48,7 @@ class ExecutionFailureTest {
             new ExecutionFailure.Classified(ExecutionStage.OPERATION, ExecutionErrorCode.ARTIFACT_QUOTA, RemoteOutcome.NOT_STARTED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3738")
     @Test
     @DisplayName("the six allowed causes keep their stage, code and remote outcome, and the unclassified fallback is operation, OPERATION_FAILED, unknown")
     void sixCausesAndTheFallback() {
@@ -57,6 +61,7 @@ class ExecutionFailureTest {
         assertThat(fallback.remoteOutcome()).isEqualTo(RemoteOutcome.UNKNOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3739")
     @Test
     @DisplayName("S3-AR-03 a disk that cannot take a reservation is ARTIFACT_STORAGE_FULL at the reservation or the operation stage, and at no other stage")
     void storageFullBelongsToTheReservationAndOperationStages() {
@@ -70,6 +75,7 @@ class ExecutionFailureTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3740")
     @Test
     @DisplayName("S2-FA-01 a diagnosis cannot be forged: a code that does not belong to the stage is refused, and the type has the three fields and no text")
     void onlyAllowedFieldsAndPairs() {
@@ -86,6 +92,7 @@ class ExecutionFailureTest {
         assertThatThrownBy(() -> new ExecutionFailure.Classified(null, ExecutionErrorCode.OPERATION_FAILED, RemoteOutcome.UNKNOWN)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3741")
     @Test
     @DisplayName("each tagged cause survives the settlement and the store: not started is failed and certain, any other is unknown and to be reconciled, executed once")
     void causesSurviveSettlementAndStore() {
@@ -106,6 +113,7 @@ class ExecutionFailureTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3742")
     @Test
     @DisplayName("an execution rejected for an unknown reason keeps the fixed fallback diagnosis and is unknown")
     void unknownRejectionKeepsTheFallback() {
@@ -123,6 +131,7 @@ class ExecutionFailureTest {
         });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3743")
     @Test
     @DisplayName("S2-CO-04 the wire values of stages, remote outcomes, reasons and remote states are those of 2.x")
     void wireValues() {

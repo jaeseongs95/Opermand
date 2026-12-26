@@ -7,9 +7,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class BearerTokensTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0368")
     @Test
     @DisplayName("Record trims valid tokens, formats Bearer header, and redacts toString")
     void recordTrimsFormatsAndRedacts() {
@@ -23,6 +27,7 @@ class BearerTokensTest {
         assertThat(BearerTokens.formatBearerHeader("  abc-123  ")).isEqualTo("Bearer abc-123");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0369")
     @Test
     @DisplayName("requireValidToken and isValidTokenValue enforce non-blank visible ASCII boundaries without echoing secrets")
     void requireValidTokenAndIsValidTokenValueBoundaries() {
@@ -45,6 +50,7 @@ class BearerTokensTest {
         assertThat(BearerTokens.isValidTokenValue("a\u0080b")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0370")
     @ParameterizedTest
     @ValueSource(strings = {
         "SECRET_TOK embedded-space",
@@ -73,6 +79,7 @@ class BearerTokensTest {
             .hasMessageNotContaining("SECRET_TOK");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0371")
     @Test
     @DisplayName("stripTrailingLineEndings removes only a single trailing newline while preserving leading newlines and other control chars")
     void stripTrailingLineEndingsBoundaries() {
@@ -89,6 +96,7 @@ class BearerTokensTest {
         assertThat(BearerTokens.stripTrailingLineEndings("tok\n\n")).isEqualTo("tok\n");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0372")
     @Test
     @DisplayName("requireValidAuthorizationHeader validates Bearer and non-Bearer schemes while rejecting control chars and malformed tokens")
     void requireValidAuthorizationHeaderContracts() {
@@ -126,6 +134,7 @@ class BearerTokensTest {
             .hasMessageNotContaining("SECRET_PART");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0373")
     @Test
     @DisplayName("requireValidHeader enforces header name syntax, Authorization delegation, and value character rules")
     void requireValidHeaderContracts() {
@@ -168,6 +177,7 @@ class BearerTokensTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0374")
     @Test
     @DisplayName("sanitizeExceptionMessage redacts auth/header leakage patterns and replaces control characters")
     void sanitizeExceptionMessageRedactsAndStripsControlChars() {

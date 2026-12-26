@@ -538,71 +538,8 @@ function navigate(path, { moveFocus = true } = {}) {
   void renderCurrentRoute({ moveFocus });
 }
 
-document.addEventListener('click', ev => {
-  const anchor = ev.target?.closest?.('a[data-nav-path]');
-  if (!anchor || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) {
-    return;
-  }
-  ev.preventDefault();
-  navigate(anchor.getAttribute('data-nav-path'), { moveFocus: true });
-});
-
-globalThis.addEventListener('popstate', () => {
-  void renderCurrentRoute({ moveFocus: true });
-});
-
-globalThis.addEventListener('languagechange', () => {
-  if (topbarLang?.disabled) {
-    return;
-  }
-  if (getLangPreference() === UI_LOCALE.AUTO) {
-    void renderCurrentRoute({ moveFocus: false });
-  }
-});
-
 let lastHiddenAt = 0;
-globalThis.addEventListener('pageshow', ev => {
-  if (ev.persisted) {
-    lastHiddenAt = 0;
-    void bootstrap();
-  }
-});
-document.addEventListener('visibilitychange', () => {
-  if (document.hidden) {
-    lastHiddenAt = Date.now();
-    return;
-  }
-  if (!currentSession?.authenticated || !lastHiddenAt || Date.now() - lastHiddenAt < 30000) {
-    return;
-  }
-  lastHiddenAt = 0;
-  const seq = getSessionSeq();
-  void probeSession()
-    .then(refreshed => {
-      if (seq !== getSessionSeq()) {
-        return;
-      }
-      const wasAuthed = Boolean(currentSession?.authenticated);
-      updateChrome(refreshed);
-      if (wasAuthed && !refreshed?.authenticated) {
-        void renderCurrentRoute({ moveFocus: false });
-      }
-    })
-    .catch(err => {
-      console.warn('Session refresh probe failed:', err);
-    });
-});
-
-if (topbarLang) {
-  topbarLang.addEventListener('change', () => {
-    if (topbarLang.disabled) {
-      return;
-    }
-    clearToasts();
-    setLangPreference(topbarLang.value);
-    void renderCurrentRoute({ moveFocus: false });
-  });
-}
+let listenersAbortController = null;
 
 async function handleSignOut(triggerBtn) {
   await runLocked(triggerBtn, async () => {
@@ -623,8 +560,80 @@ async function handleSignOut(triggerBtn) {
   });
 }
 
-logoutBtn?.addEventListener('click', () => void handleSignOut(logoutBtn));
-logoutBtnMobile?.addEventListener('click', () => void handleSignOut(logoutBtnMobile));
+function bindAppListeners() {
+  dispose();
+  listenersAbortController = new AbortController();
+  const { signal } = listenersAbortController;
+
+  document.addEventListener('click', ev => {
+    const anchor = ev.target?.closest?.('a[data-nav-path]');
+    if (!anchor || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) {
+      return;
+    }
+    ev.preventDefault();
+    navigate(anchor.getAttribute('data-nav-path'), { moveFocus: true });
+  }, { signal });
+
+  globalThis.addEventListener('popstate', () => {
+    void renderCurrentRoute({ moveFocus: true });
+  }, { signal });
+
+  globalThis.addEventListener('languagechange', () => {
+    if (topbarLang?.disabled) {
+      return;
+    }
+    if (getLangPreference() === UI_LOCALE.AUTO) {
+      void renderCurrentRoute({ moveFocus: false });
+    }
+  }, { signal });
+
+  globalThis.addEventListener('pageshow', ev => {
+    if (ev.persisted) {
+      lastHiddenAt = 0;
+      void bootstrap();
+    }
+  }, { signal });
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) {
+      lastHiddenAt = Date.now();
+      return;
+    }
+    if (!currentSession?.authenticated || !lastHiddenAt || Date.now() - lastHiddenAt < 30000) {
+      return;
+    }
+    lastHiddenAt = 0;
+    const seq = getSessionSeq();
+    void probeSession()
+      .then(refreshed => {
+        if (seq !== getSessionSeq()) {
+          return;
+        }
+        const wasAuthed = Boolean(currentSession?.authenticated);
+        updateChrome(refreshed);
+        if (wasAuthed && !refreshed?.authenticated) {
+          void renderCurrentRoute({ moveFocus: false });
+        }
+      })
+      .catch(err => {
+        console.warn('Session refresh probe failed:', err);
+      });
+  }, { signal });
+
+  if (topbarLang) {
+    topbarLang.addEventListener('change', () => {
+      if (topbarLang.disabled) {
+        return;
+      }
+      clearToasts();
+      setLangPreference(topbarLang.value);
+      void renderCurrentRoute({ moveFocus: false });
+    }, { signal });
+  }
+
+  logoutBtn?.addEventListener('click', () => void handleSignOut(logoutBtn), { signal });
+  logoutBtnMobile?.addEventListener('click', () => void handleSignOut(logoutBtnMobile), { signal });
+}
 
 function renderReloadRequiredView(root) {
   root.replaceChildren(
@@ -676,4 +685,18 @@ async function bootstrap() {
   await renderCurrentRoute({ moveFocus: false });
 }
 
-void bootstrap();
+export function dispose() {
+  routeAbortController?.abort();
+  routeAbortController = null;
+  listenersAbortController?.abort();
+  listenersAbortController = null;
+}
+
+export async function bootApp() {
+  bindAppListeners();
+  await bootstrap();
+}
+
+if (!globalThis.__OPERMAND_MANUAL_BOOT__) {
+  void bootApp();
+}

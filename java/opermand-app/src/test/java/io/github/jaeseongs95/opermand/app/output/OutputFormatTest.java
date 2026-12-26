@@ -4,9 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OutputFormatTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4061")
     @Test
     @DisplayName("OutputFormat exposes canonical wire names and parses only exact lowercase values")
     void wireAndFromWireMatchContract() {

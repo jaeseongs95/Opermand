@@ -29,12 +29,15 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.app.device.DeviceTokenService;
 import io.github.jaeseongs95.opermand.app.maintenance.MaintenanceStore;
 import io.github.jaeseongs95.opermand.app.operation.ApprovalJudge;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * verifies the real two-port {@link PortalServerApplication}
  * parent + isolated MCP/admin child contexts, strict bean isolation, standard response headers, Actuator {@code /health}
  * on MCP port only (zero detail disclosure, parent indicator propagation), and clean parent-driven shutdown.
  */
+@VeridgerKind("INT")
 class TwoPortContextTest {
 
     private static final String MCP_TOKEN = "mcp-secret-token-for-two-port-test";
@@ -45,6 +48,7 @@ class TwoPortContextTest {
     private record Reply(int status, HttpHeaders headers, String body) {
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1005")
     @Test
     @DisplayName("& isolates MCP and admin child contexts, exposes minimal /health on MCP port only, and shuts down cleanly")
     void isolatesChildContextsExposesHealthOnMcpPortOnlyAndClosesCleanly(@TempDir Path root) throws Exception {
@@ -151,6 +155,7 @@ class TwoPortContextTest {
         assertThatThrownBy(() -> get(adminHttp, "/api/session", null)).isInstanceOf(ResourceAccessException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1006")
     @Test
     @DisplayName("resolveVersion falls back to current version when manifest metadata is absent or blank and trims explicit values")
     void resolveVersionHandlesMissingBlankAndExplicitMetadata() {
@@ -159,6 +164,7 @@ class TwoPortContextTest {
         assertThat(PortalServerApplication.resolveVersion(" 4.5.4 ")).isEqualTo("4.5.4");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1007")
     @Test
     @DisplayName("Validates TOML profile config before running ExpandOnStart DB migrations so failed upgrades never advance DB schema")
     void validatesProfilesBeforeRunningExpandMigrations(@TempDir Path root) throws Exception {
@@ -203,7 +209,7 @@ class TwoPortContextTest {
             try (PortalServerApplication.RunningPortal unexpected = app.start(
                 new String[0], props, Map.of("server.port", "0"), Map.of("server.port", "0")
             )) {
-                assertThat(unexpected).isNull();
+                org.assertj.core.api.Assertions.fail("Expected startup to fail, but started on ports " + unexpected.mcpPort() + "/" + unexpected.adminPort());
             }
         }).isInstanceOf(RuntimeException.class);
         assertThat(Files.exists(dataDir.resolve("portal.mv.db"))).isFalse();
@@ -229,7 +235,7 @@ class TwoPortContextTest {
             try (PortalServerApplication.RunningPortal unexpected = app.start(
                 new String[0], authFailProps, Map.of("server.port", "0"), Map.of("server.port", "0")
             )) {
-                assertThat(unexpected).isNull();
+                org.assertj.core.api.Assertions.fail("Expected startup to fail, but started on ports " + unexpected.mcpPort() + "/" + unexpected.adminPort());
             }
         }).isInstanceOf(RuntimeException.class);
         assertThat(Files.exists(authFailDir.resolve("portal.mv.db"))).isFalse();

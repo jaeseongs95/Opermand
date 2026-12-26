@@ -68,7 +68,7 @@ public class RuntimeEnvOverrideLoader implements EnvironmentPostProcessor, Order
     @Override
     public void postProcessEnvironment(@NonNull ConfigurableEnvironment environment, @NonNull SpringApplication application) {
         Objects.requireNonNull(environment, "environment");
-        if (!isEnabled(environment) || hasExplicitEnvFile(environment)) {
+        if (isDisabled(environment) || hasExplicitEnvFile(environment)) {
             return;
         }
         Path dataDir = resolveDataDir(environment);
@@ -157,12 +157,12 @@ public class RuntimeEnvOverrideLoader implements EnvironmentPostProcessor, Order
         }
     }
 
-    static boolean isEnabled(org.springframework.core.env.Environment environment) {
+    static boolean isDisabled(org.springframework.core.env.Environment environment) {
         String enabled = environment.getProperty("opermand.env.enabled");
         if (enabled == null || enabled.isBlank()) {
             enabled = environment.getProperty("OPERMAND_ENV_ENABLED");
         }
-        return enabled == null || !"false".equalsIgnoreCase(enabled.trim());
+        return enabled != null && "false".equalsIgnoreCase(enabled.trim());
     }
 
     static boolean hasExplicitEnvFile(org.springframework.core.env.Environment environment) {

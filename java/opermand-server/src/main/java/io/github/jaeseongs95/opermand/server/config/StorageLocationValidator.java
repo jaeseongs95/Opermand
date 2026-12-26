@@ -11,8 +11,6 @@ import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.stereotype.Component;
 
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
@@ -24,7 +22,6 @@ import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
  *   <li>Logs a clear warning when the backing store appears to be a network filesystem (e.g. NFS, CIFS/SMB) where embedded H2 file locking is unreliable.
  * </ul>
  */
-@Component
 public class StorageLocationValidator {
 
     private static final Logger LOG = LoggerFactory.getLogger(StorageLocationValidator.class);
@@ -45,7 +42,6 @@ public class StorageLocationValidator {
 
     private final FileStoreResolver resolver;
 
-    @Autowired
     public StorageLocationValidator() {
         this(Files::getFileStore);
     }

@@ -39,10 +39,13 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Error-path, lock-contention, corruption, and unsafe-storage tests for {@link FileArtifactPayloadStore}.
  */
+@VeridgerKind("SEC")
 class FileArtifactPayloadStoreEdgeTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -52,6 +55,7 @@ class FileArtifactPayloadStoreEdgeTest {
         return new AttachmentKeyring(dir.resolve("keyring").resolve("attachment.keys"), TestStorage.rules(), new SecureRandom(), Clock.fixed(T0, ZoneOffset.UTC));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0499")
     @Test
     @DisplayName("Maps corrupted PAE1 payloads and lock contention to ARTIFACT_STORAGE_IO_ERROR and ARTIFACT_BUSY")
     void mapsCorruptedPayloadsAndLockContention(@TempDir Path dir) throws IOException {
@@ -81,6 +85,7 @@ class FileArtifactPayloadStoreEdgeTest {
         assertRefused(() -> busyStore.append(freshId, 0L, new byte[] {1, 2}), ArtifactErrorCode.ARTIFACT_BUSY);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0500")
     @Test
     @DisplayName("Classifies real data-region lock contention as ARTIFACT_BUSY independent of exception message, and general IOExceptions as ARTIFACT_STORAGE_IO_ERROR")
     void classifiesReadIoExceptionsBetweenLockViolationAndGeneralIoError(@TempDir Path dir) throws IOException {
@@ -119,6 +124,7 @@ class FileArtifactPayloadStoreEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0501")
     @Test
     @DisplayName("Translates delete, quarantine, stored, held, usable, and root-preparation failures to storage error codes")
     void translatesDirectoryAndFileOperationFailures(@TempDir Path dir) throws IOException {
@@ -162,6 +168,7 @@ class FileArtifactPayloadStoreEdgeTest {
         assertRefused(ioStore::stored, ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0502")
     @Test
     @DisplayName("Refuses directory link or NTFS junction in truncate, length, open, rawFileSize, and append paths")
     void refusesDirectoryLinkOrJunctionAcrossPayloadOperations(@TempDir Path dir) throws Exception {
@@ -188,6 +195,7 @@ class FileArtifactPayloadStoreEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0503")
     @Test
     @Tag("fs-links")
     @DisplayName("Refuses file symbolic link at artifact entry across truncate, length, open, rawFileSize, and append")
@@ -214,6 +222,7 @@ class FileArtifactPayloadStoreEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0504")
     @Test
     @DisplayName("rawFileSize refuses a directory at an existing artifact path without following non-regular entries")
     void rawFileSizeRefusesDirectoryAtArtifactEntry(@TempDir Path dir) throws Exception {
@@ -230,6 +239,7 @@ class FileArtifactPayloadStoreEdgeTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0505")
     @Test
     @DisplayName("Passes LinkOption.NOFOLLOW_LINKS on every FileChannel open for existing artifacts across append, length, open, truncate, and lock probing")
     void passesNoFollowLinksOnEveryExistingArtifactOpen(@TempDir Path dir) throws Exception {

@@ -40,6 +40,8 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Host key checks against the real OpenSSH server that the CI job prepares (,; the connection is described by the Gradle properties
@@ -48,6 +50,7 @@ import io.github.jaeseongs95.opermand.ssh.profile.PrivateFiles;
  * when the key exchange ran and the login with the key file of the target worked (see {@code connect}); a refusal counts only when the policy reported it. Nothing is skipped when the server is missing: the test fails
  * with a message that names the property.
  */
+@VeridgerKind("SEC")
 class RealHostKeyTest {
 
     private static final Duration LIMIT = Duration.ofSeconds(30);
@@ -97,8 +100,8 @@ class RealHostKeyTest {
     /**
      * Connects and logs in with the key file of the target; the connection is closed again with the client. The connect future of MINA completes when the TCP connection
      * stands, <em>before</em> the key exchange, so the host key has not been checked yet at that point (a first version of this test stopped there and saw no check at all).
-     * The key exchange, and with it the host key check, is part of what {@code auth().verify} waits for: it returns only when the host key was accepted and the login worked,
-     * and it throws when the verifier refused the key.
+     * The key exchange, including the host key check, is part of what {@code auth().verify} waits for. It returns only when the host key is accepted and login succeeds,
+     * and it throws when the verifier refuses the key.
      */
     private void connect(ServerKeyVerifier verifier) throws IOException {
         SshClient client = SshClient.setUpDefaultClient();
@@ -145,6 +148,7 @@ class RealHostKeyTest {
         return presented.get();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0622")
     @Test
     @DisplayName("VR-436, VR-437 (real server): the fingerprint of the key that the server presents is the fingerprint of one of the keys of its known_hosts line")
     void theFingerprintIsTheOneOfTheKnownHostsLine() throws IOException {
@@ -154,6 +158,7 @@ class RealHostKeyTest {
         assertThat(fingerprintsInKnownHosts()).contains(HostKeyFingerprint.of(presented).text());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0623")
     @Test
     @DisplayName("VR-447, (real server): strict mode accepts the host that the known_hosts file holds")
     void strictModeAcceptsTheRecordedServer() throws IOException {
@@ -164,6 +169,7 @@ class RealHostKeyTest {
         assertThat(warnMessages()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0624")
     @Test
     @DisplayName("VR-447, (real server): strict mode refuses the host when nothing is recorded")
     void strictModeRefusesAnUnrecordedServer() throws IOException {
@@ -174,6 +180,7 @@ class RealHostKeyTest {
         assertThat(warnMessages()).singleElement().satisfies(msg -> assertThat(msg).contains("HOST_KEY_UNKNOWN"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0625")
     @Test
     @DisplayName("VR-438, VR-439 (real server): the pin of the key that the server presents is accepted, and a pin of another key is refused")
     void aPinIsComparedWithTheRealKey() throws IOException {

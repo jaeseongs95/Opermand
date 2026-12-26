@@ -45,12 +45,15 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The reaper of the artifacts on the real store and real files (S3-UC-06: a maintenance reservation holds the reap back), the release of a pinned artifact when its
  * operation settled (S3-AR-07), and the import of a stream into an artifact: the capacity is reserved before the source is opened, and a
  * failure of any kind leaves no file, no row and no charge.
  */
+@VeridgerKind("INT")
 @AssemblyTest
 class ReapAndImportTest {
 
@@ -88,6 +91,7 @@ class ReapAndImportTest {
 
     // ---- reaper ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1041")
     @Test
     @DisplayName("S3-UC-06: while a maintenance reservation holds the installation an expired artifact keeps its bytes, its row and its charge; after the release the reap removes all three")
     void maintenanceHoldsTheReapBack() {
@@ -110,6 +114,7 @@ class ReapAndImportTest {
         assertThat(registry.budget().chargedBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1042")
     @Test
     @DisplayName("S3-AR-07: a pinned artifact is never reaped; when its operation settled it is unpinned and the next reap removes it, but an unknown operation keeps it pinned")
     void aPinnedArtifactIsReapedOnlyAfterItsOperationSettled() {
@@ -131,6 +136,7 @@ class ReapAndImportTest {
 
     // ---- import ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1043")
     @Test
     @DisplayName("the capacity is reserved before the source is opened, the bytes are counted and hashed, and the artifact is ready with the digest of exactly those bytes")
     void theCapacityIsReservedBeforeTheSourceIsOpened() {
@@ -150,6 +156,7 @@ class ReapAndImportTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(1200);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1044")
     @Test
     @DisplayName("S3-AR-02: an import that the budget refuses never opens its source and answers the refusal with its numbers")
     void anImportThatTheBudgetRefusesNeverOpensItsSource() {
@@ -167,6 +174,7 @@ class ReapAndImportTest {
         assertThat(opened.get()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1045")
     @Test
     @DisplayName("a source that cannot be opened, ends early, gives too much, breaks in the middle or has another digest fails the import and leaves no file, no row and no charge")
     void everyFailureLeavesNothingBehind() {

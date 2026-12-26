@@ -8,7 +8,6 @@ import io.github.jaeseongs95.opermand.app.remote.RemoteExecution;
 import io.github.jaeseongs95.opermand.app.remote.RemoteExecutor;
 import io.github.jaeseongs95.opermand.app.remote.RemoteTarget;
 import io.github.jaeseongs95.opermand.app.remote.SinkResult;
-import io.github.jaeseongs95.opermand.app.remote.TransferFailureCause;
 import io.github.jaeseongs95.opermand.app.remote.TransferLimits;
 import io.github.jaeseongs95.opermand.app.remote.WorkingDirectory;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
@@ -18,6 +17,7 @@ import io.github.jaeseongs95.opermand.domain.operation.ExitStatus;
 import io.github.jaeseongs95.opermand.domain.path.RemotePath;
 import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
+import io.github.jaeseongs95.opermand.ssh.sftp.ElevationProbe;
 import io.github.jaeseongs95.opermand.ssh.sftp.HiddenLinkProbe;
 import java.nio.charset.StandardCharsets;
 import java.util.Base64;
@@ -88,19 +88,6 @@ public final class WindowsReparseProbe implements HiddenLinkProbe {
                 default -> new Unverified();
             };
         }
-        return new NotRun(causeOf(outcome));
-    }
-
-    private TransferFailureCause causeOf(ExecutionOutcome outcome) {
-        if (outcome.failure().code() == ExecutionErrorCode.SSH_CONNECT_FAILED) {
-            return TransferFailureCause.CONNECT_FAILED;
-        }
-        return switch (outcome.reason()) {
-            case EXIT, TRANSPORT_LOST -> TransferFailureCause.TRANSPORT_LOST;
-            case DEADLINE -> TransferFailureCause.DEADLINE;
-            case CANCEL -> TransferFailureCause.CANCELLED;
-            case CHANNEL_OPEN_FAILED -> TransferFailureCause.CHANNEL_OPEN_FAILED;
-            case INPUT_FAILED -> TransferFailureCause.LOCAL_IO_FAILED;
-        };
+        return new NotRun(ElevationProbe.causeOf(outcome));
     }
 }

@@ -1,5 +1,4 @@
-// Assembly: the executable jar. Two web servers (MCP 39124, admin 39125) run as two child contexts of one parent context; the arrangement is chosen by
-// the spike test PortsSpikeTest.
+// Assembly: the executable jar. Two web servers (MCP 39124, admin 39125) run as two child contexts of one parent context.
 plugins {
     id("org.springframework.boot")
 }

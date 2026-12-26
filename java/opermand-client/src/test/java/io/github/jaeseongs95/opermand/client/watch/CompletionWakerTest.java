@@ -27,7 +27,10 @@ import io.github.jaeseongs95.opermand.client.HostKind;
 import io.github.jaeseongs95.opermand.client.autostart.CommandRunner;
 import io.github.jaeseongs95.opermand.client.autostart.CommandTimeoutException;
 import io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("CLI")
 class CompletionWakerTest {
 
     private static final JsonMapper JSON = new JsonMapper();
@@ -42,6 +45,7 @@ class CompletionWakerTest {
         return env;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0098")
     @Test
     @DisplayName("Validates UUID targets, defers Claude Code to native asyncRewake, and rejects unsupported hosts")
     void validatesTargetsAndDefersClaudeCode() {
@@ -69,6 +73,7 @@ class CompletionWakerTest {
             .isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0099")
     @Test
     @DisplayName("Rejects extended Windows device prefix entries in PATH before Path.of normalization")
     void rejectsExtendedDevicePrefixInPath(@TempDir Path tempDir) throws Exception {
@@ -90,6 +95,7 @@ class CompletionWakerTest {
             .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0100")
     @Test
     @DisplayName("Wakes idle Antigravity conversation directly via agentapi send-message with explicit env allowlist")
     void wakesAntigravityDirectlyWithAllowlistedEnv(@TempDir Path tempDir) throws Exception {
@@ -145,6 +151,7 @@ class CompletionWakerTest {
             .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_LS_CONNECTION_MISSING"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0101")
     @Test
     @DisplayName("Wakes idle Codex thread via explicit executable, managed root, or PATH and classifies failures")
     void wakesCodexAcrossLaunchersAndClassifiesFailures(@TempDir Path tempDir) throws Exception {
@@ -216,6 +223,7 @@ class CompletionWakerTest {
             .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0102")
     @Test
     @DisplayName("Classifies Antigravity send errors and Codex explicit/PATH/exit boundaries")
     void classifiesAntigravityAndCodexErrorBoundaries(@TempDir Path tempDir) throws Exception {
@@ -289,6 +297,11 @@ class CompletionWakerTest {
             "ANTIGRAVITY_LS_ADDRESS", "127.0.0.1:41234"
         )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_LS_CONNECTION_MISSING"));
+        assertThat(new CompletionWaker(envOf(Map.of(
+            "ANTIGRAVITY_AGENTAPI_EXE", fakeExe.toString(),
+            "ANTIGRAVITY_CSRF_TOKEN", "csrf-only"
+        )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("antigravity", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("ANTIGRAVITY_LS_CONNECTION_MISSING"));
 
         // Managed root exists with codex.js but no node in PATH -> falls back to PATH lookup and fails closed when absent
         Path managedNoNode = tempDir.resolve("managed-no-node");
@@ -302,6 +315,19 @@ class CompletionWakerTest {
         Files.createDirectories(managedEmpty);
         assertThat(new CompletionWaker(envOf(Map.of("CODEX_MANAGED_PACKAGE_ROOT", managedEmpty.toString(), "PATH", "  ")), JSON,
             fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
+            .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
+
+        // Managed root whose bin directory is a symlink/junction must be rejected fail-closed.
+        Path realBinDir = tempDir.resolve("real-managed-bin");
+        Files.createDirectories(realBinDir);
+        Files.writeString(realBinDir.resolve("codex.js"), "ok", StandardCharsets.UTF_8);
+        Path linkedManagedRoot = tempDir.resolve("managed-linked");
+        Files.createDirectories(linkedManagedRoot);
+        io.github.jaeseongs95.opermand.client.TestClientFsLinks.createDirectoryLink(linkedManagedRoot.resolve("bin"), realBinDir);
+        assertThat(new CompletionWaker(envOf(Map.of(
+            "CODEX_MANAGED_PACKAGE_ROOT", linkedManagedRoot.toString(),
+            "PATH", tempDir.toString()
+        )), JSON, fixedRun(new CommandRunner.CommandResult(0, "", ""))).wake("codex", SESSION_UUID, RECEIPT_UUID, null))
             .isEqualTo(CompletionWaker.WakeResult.unavailable("CODEX_EXECUTABLE_MISSING"));
 
         // Colon-separated PATH with blank/nonexistent segments and null-message runtime failure / null stderr
@@ -318,6 +344,7 @@ class CompletionWakerTest {
             .isEqualTo(CompletionWaker.WakeResult.unknown("CODEX_QUEUE_EXEC_FAILED"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0103")
     @Test
     @DisplayName("Classifies timeout failures by exception type and cause chain rather than message substring matching")
     void classifiesTimeoutsByExceptionTypeNotMessageText(@TempDir Path tempDir) throws Exception {
@@ -357,6 +384,7 @@ class CompletionWakerTest {
             .isEqualTo(CompletionWaker.WakeResult.unknown("ANTIGRAVITY_SEND_EXEC_FAILED"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0104")
     @Test
     @DisplayName("CompletionWaker integrates with real ProcessCommandRunner so child receives exact 4 Antigravity wake env vars and no untrusted secrets")
     void wakesAntigravityThroughRealProcessCommandRunnerWithExactAllowlist(@TempDir Path tempDir) throws Exception {

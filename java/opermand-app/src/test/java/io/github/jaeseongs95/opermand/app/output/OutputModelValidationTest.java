@@ -8,11 +8,15 @@ import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OutputModelValidationTest {
 
     private static final Digest DIGEST = new Sha256Digester().digestUtf8("data");
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4063")
     @Test
     @DisplayName("StreamFrame enforces value equality, hashCode, defensive byte cloning, and summary toString")
     void streamFrameValueSemantics() {
@@ -27,10 +31,12 @@ class OutputModelValidationTest {
         assertThat(a).isEqualTo(b).hasSameHashCodeAs(b);
         assertThat(a).isNotEqualTo(diffKind);
         assertThat(a).isNotEqualTo(diffData);
-        assertThat(a.equals("not-a-frame")).isFalse();
+        Object notAFrame = new Object();
+        assertThat(a.equals(notAFrame)).isFalse();
         assertThat(a.toString()).isEqualTo("StreamFrame[kind=STDOUT, bytes=3]");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4064")
     @Test
     @DisplayName("StreamInfo and OutputBudget reject negative counts")
     void streamInfoAndOutputBudgetRejectNegativeValues() {

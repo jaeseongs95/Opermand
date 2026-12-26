@@ -57,7 +57,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.Trigger;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class AtomicReplacerMetadataPreservingTest {
 
     private static final RemoteTarget TARGET = new RemoteTarget(
@@ -93,7 +96,7 @@ class AtomicReplacerMetadataPreservingTest {
     private static SftpClient.Attributes regularAttrs(long size, long mtimeMillis) {
         SftpClient.Attributes a = new SftpClient.Attributes();
         a.setType(SftpConstants.SSH_FILEXFER_TYPE_REGULAR);
-        a.setPermissions(SftpConstants.S_IFREG | 0644);
+        a.setPermissions(SftpConstants.S_IFREG | 0x1A4);
         a.setSize(size);
         a.setModifyTime(FileTime.fromMillis(mtimeMillis));
         return a;
@@ -102,7 +105,7 @@ class AtomicReplacerMetadataPreservingTest {
     private static SftpClient.Attributes dirAttrs() {
         SftpClient.Attributes a = new SftpClient.Attributes();
         a.setType(SftpConstants.SSH_FILEXFER_TYPE_DIRECTORY);
-        a.setPermissions(SftpConstants.S_IFDIR | 0755);
+        a.setPermissions(SftpConstants.S_IFDIR | 0x1ED);
         return a;
     }
 
@@ -208,6 +211,7 @@ class AtomicReplacerMetadataPreservingTest {
         };
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0884")
     @Test
     @DisplayName("AtomicReplacer dispatches matching Windows overwrites to MetadataPreservingReplacer, confirms read-back, and removes the backup")
     void dispatchesToMetadataReplacerAndCleansUpBackup() {
@@ -247,6 +251,7 @@ class AtomicReplacerMetadataPreservingTest {
         assertThat(removedPaths).containsExactly("/C:/work/" + capturedBackup.get());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0885")
     @Test
     @DisplayName("AtomicReplacer rolls back from backup when read-back confirmation fails after metadata-preserving replacement")
     void rollsBackFromBackupWhenReadBackFails() {
@@ -293,6 +298,7 @@ class AtomicReplacerMetadataPreservingTest {
         assertThat(renamedPairs).containsExactly("/C:/work/" + capturedBackup.get() + " -> /C:/work/file.txt");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0886")
     @Test
     @DisplayName("AtomicReplacer handles Refused (cleaning up temp file) and Unconfirmed outcomes from MetadataPreservingReplacer")
     void handlesRefusedAndUnconfirmedFromMetadataReplacer() {
@@ -329,6 +335,7 @@ class AtomicReplacerMetadataPreservingTest {
         assertThat(removed).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0887")
     @Test
     @DisplayName("AtomicReplacer falls back to SFTP rename for POSIX paths, new files, and jobs without target or limits")
     void fallsBackWhenMetadataReplacerDoesNotApplyOrTargetLimitsAbsent() {
@@ -336,19 +343,7 @@ class AtomicReplacerMetadataPreservingTest {
         PathInspection origPresent = new PathInspection.Present(origState);
         AtomicInteger metadataCalls = new AtomicInteger();
 
-        MetadataPreservingReplacer countingWindowsOnly = new MetadataPreservingReplacer() {
-            @Override
-            public boolean applies(RemotePath path) {
-                return path instanceof WindowsRemotePath;
-            }
-
-            @Override
-            public Outcome replace(RemoteTarget target, RemotePath targetPath, String tempName, String backupName, TransferLimits limits) {
-                metadataCalls.incrementAndGet();
-                return new Replaced(ReplaceMethod.WINDOWS_REPLACE_FILE);
-            }
-        };
-        AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK, List.of(countingWindowsOnly));
+        AtomicReplacer replacer = new AtomicReplacer(checker, classifier, new SecureRandom(), FIXED_CLOCK, List.of(countingWindowsOnlyReplacer(metadataCalls)));
 
         AtomicInteger lstatCalls = new AtomicInteger();
         SftpClient backupSwapClient = sftpProxy((p, m, a) -> switch (m.getName()) {
@@ -383,6 +378,7 @@ class AtomicReplacerMetadataPreservingTest {
         assertThat(metadataCalls.get()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0888")
     @Test
     @DisplayName("SftpUploader forwards target and limits in ReplaceJob so Windows overwrites invoke MetadataPreservingReplacer")
     void sftpUploaderForwardsTargetAndLimitsToMetadataReplacer() {
@@ -454,6 +450,7 @@ class AtomicReplacerMetadataPreservingTest {
         assertThat(seenLimits.get()).isEqualTo(limits);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0889")
     @Test
     @DisplayName("MetadataPreservingReplacer outcome records and ReplaceJob validate their invariants")
     void validatesOutcomeRecordsAndReplaceJobInvariants() throws IOException {
@@ -468,5 +465,20 @@ class AtomicReplacerMetadataPreservingTest {
             assertThatThrownBy(() -> new ReplaceJob(client, WIN_LOC, TEMP_NAME, new PathInspection.Absent(),
                 OverwriteMode.REPLACE, -1, DIGEST)).isInstanceOf(IllegalArgumentException.class);
         }
+    }
+
+    private static MetadataPreservingReplacer countingWindowsOnlyReplacer(AtomicInteger metadataCalls) {
+        return new MetadataPreservingReplacer() {
+            @Override
+            public boolean applies(RemotePath path) {
+                return path instanceof WindowsRemotePath;
+            }
+
+            @Override
+            public Outcome replace(RemoteTarget target, RemotePath targetPath, String tempName, String backupName, TransferLimits limits) {
+                metadataCalls.incrementAndGet();
+                return new Replaced(ReplaceMethod.WINDOWS_REPLACE_FILE);
+            }
+        };
     }
 }

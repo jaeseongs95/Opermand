@@ -68,14 +68,15 @@ public record Utf8Text(String value) {
     }
 
     /**
-     * Rejects control (Cc), format (Cf — including BiDi marks/overrides, ZWSP/ZWNJ/ZWJ, soft hyphen, BOM, Unicode Tag characters),
-     * line/paragraph separators (Zl/Zp), assigned Mongolian Free Variation Selectors ({@code U+180B..U+180F}),
-     * all remaining {@code Default_Ignorable_Code_Point} ranges ({@code U+2060..U+206F}, {@code U+E0000..U+E0FFF}),
-     * Variation Selectors ({@code U+FE00..U+FE0F} and {@code U+E0100..U+E01EF}), Braille Pattern Blank ({@code U+2800}),
-     * Object Replacement and Replacement Characters ({@code U+FFFC..U+FFFD}), interlinear annotations/specials ({@code U+FFF0..U+FFFB}),
-     * Unicode noncharacters ({@code U+FDD0..U+FDEF} and {@code U+xxFFFE..U+xxFFFF} across planes 0..16),
-     * and invisible filler code points ({@code U+034F}, {@code U+115F}, {@code U+1160}, {@code U+17B4}, {@code U+17B5},
-     * {@code U+3164}, {@code U+FFA0}) that can disguise commands, contexts, or filenames in approval UIs.
+     * Rejects hidden characters that can disguise commands, contexts, or filenames in approval UIs.
+     *
+     * <p>Covered categories include control (Cc), format (Cf — including BiDi marks/overrides, ZWSP/ZWNJ/ZWJ, soft hyphen, BOM, and Unicode Tag characters),
+     * and line/paragraph separators (Zl/Zp).
+     * Also rejected are assigned Mongolian Free Variation Selectors ({@code U+180B..U+180F}), remaining {@code Default_Ignorable_Code_Point} ranges
+     * ({@code U+2060..U+206F}, {@code U+E0000..U+E0FFF}), and Variation Selectors ({@code U+FE00..U+FE0F}, {@code U+E0100..U+E01EF}).
+     * The remaining rejected points are Braille Pattern Blank ({@code U+2800}), Object Replacement and Replacement Characters ({@code U+FFFC..U+FFFD}),
+     * interlinear annotations/specials ({@code U+FFF0..U+FFFB}), and Unicode noncharacters ({@code U+FDD0..U+FDEF} and {@code U+xxFFFE..U+xxFFFF} across planes 0..16).
+     * Finally, invisible filler code points ({@code U+034F}, {@code U+115F}, {@code U+1160}, {@code U+17B4}, {@code U+17B5}, {@code U+3164}, {@code U+FFA0}) are rejected.
      */
     public static boolean isHiddenCodePoint(int cp) {
         int type = Character.getType(cp);
@@ -99,7 +100,7 @@ public record Utf8Text(String value) {
             || codePoint == 0x2028 || codePoint == 0x2029 || Character.getType(codePoint) == Character.SPACE_SEPARATOR;
     }
 
-    /** True when the text has no lone surrogate, that is, when it can be written as UTF-8. A pure judgement of the argument; no exception is thrown for a bad text. */
+    /** True when the text has no lone surrogate, that is, when it can be written as UTF-8. A pure judgment of the argument; no exception is thrown for a bad text. */
     public static boolean isWellFormed(String text) {
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);

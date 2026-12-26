@@ -35,11 +35,14 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Requirement 7 (2.4.2 stopped every new command because 32 operations were unknown). The 3.0 store counts every unknown operation, imported ones
  * included, against the unknown budget, so the migration refuses a result that would use the budget up, and says why; the count is proved against the store's own claim.
  */
+@VeridgerKind("MIG")
 class MigrateUnknownTest {
 
     private static final String EXECUTE = "{\"decision\":\"execute\",\"reasonCode\":\"command_set\",\"policyRevision\":1}";
@@ -54,6 +57,7 @@ class MigrateUnknownTest {
         return jobs;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0199")
     @Test
     void aMigrationThatWouldUseTheUnknownBudgetUpIsRefusedAndWritesNothing(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(unknown(1, 3));
@@ -74,6 +78,7 @@ class MigrateUnknownTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0200")
     @Test
     void theUnknownOperationsAlreadyInTheStoreCountToo(@TempDir Path root) {
         Path target = root.resolve("v3");
@@ -91,6 +96,7 @@ class MigrateUnknownTest {
         assertThat(allowed.exitCode()).as(allowed.output()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0201")
     @Test
     void theDryRunAnswersTheBudgetQuestionWithoutAStore(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(unknown(1, 3));
@@ -103,6 +109,7 @@ class MigrateUnknownTest {
         assertThat(kit.run(kit.dryRunArgs(legacy.folder(), target, "--unknown-budget=4")).exitCode()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0202")
     @Test
     void movedUnknownOperationsUseTheBudgetOfTheStoresOwnClaim(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(unknown(1, 2));

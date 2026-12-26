@@ -68,6 +68,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 public final class AdapterFixture implements AutoCloseable {
 
     private static final Logger LOG = LoggerFactory.getLogger(AdapterFixture.class);
+    private static final java.util.concurrent.atomic.AtomicLong INSTANCE_SEQ = new java.util.concurrent.atomic.AtomicLong();
 
     /** The profiles the test has put in: a plain map behind the {@link ProfileSource} port. */
     public static final class Profiles implements ProfileSource {
@@ -114,6 +115,7 @@ public final class AdapterFixture implements AutoCloseable {
 
     private final ThreadPoolTaskScheduler scheduler;
     private final SimpleAsyncTaskExecutor taskExecutor;
+    private final String threadNamePrefix;
     private final Profiles profiles = new Profiles();
     private final Credentials credentials = new Credentials();
     private final AdjustableClock clock = new AdjustableClock();
@@ -128,7 +130,8 @@ public final class AdapterFixture implements AutoCloseable {
         scheduler.setThreadNamePrefix("adapter-test-scheduler-");
         scheduler.setDaemon(true);
         scheduler.initialize();
-        taskExecutor = new SimpleAsyncTaskExecutor("adapter-test-");
+        threadNamePrefix = "adapter-test-" + INSTANCE_SEQ.incrementAndGet() + "-";
+        taskExecutor = new SimpleAsyncTaskExecutor(threadNamePrefix);
         taskExecutor.setDaemon(true);
         Clock clock = this.clock;
         SshAlgorithmPolicy algorithms = new SshAlgorithmPolicy();
@@ -137,16 +140,20 @@ public final class AdapterFixture implements AutoCloseable {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        // Tests with unpinned profiles use TOFU against an isolated temporary known_hosts file (the modes are tested by ServerKeyPolicy).
-        SshSettings tofuSettings = new SshSettings(settings.connectTimeout(), settings.heartbeatInterval(), settings.heartbeatNoReplyMax(), settings.idleProbeAfter(),
-            settings.execReplyTimeout(), settings.channelPermits(), settings.consecutiveOpenRejections(), HostKeyMode.TOFU, tempKnownHostsDir.resolve("known_hosts"));
-        ServerKeyPolicy hostKeys = new ServerKeyPolicy(tofuSettings, new PrivateFiles(List.of(new PosixPrivateStorage(), new AclPrivateStorage())));
-        SessionConnector connector = new SessionConnector(new ProxyJumpResolver(profiles, credentials), new MinaClientFactory(settings, algorithms), hostKeys, settings);
+        SessionConnector connector = createConnector(settings, algorithms, tempKnownHostsDir.resolve("known_hosts"));
         pool = new SshSessionPool(settings, connector, clock, taskExecutor, scheduler, reap);
         pool.afterPropertiesSet();
         executor = new MinaRemoteExecutor(pool, scheduler, commandExecutor.apply(taskExecutor), clock, new ChannelSignals(), settings, new ExecOutcomes());
         ChannelOpening opening = new ChannelOpening(scheduler, clock);
         forwarder = new MinaRemoteForwarder(pool, opening, scheduler, taskExecutor, clock);
+    }
+
+    // Tests with unpinned profiles use TOFU against an isolated temporary known_hosts file (the modes are tested by ServerKeyPolicy).
+    private SessionConnector createConnector(SshSettings settings, SshAlgorithmPolicy algorithms, Path knownHosts) {
+        SshSettings tofuSettings = new SshSettings(settings.connectTimeout(), settings.heartbeatInterval(), settings.heartbeatNoReplyMax(), settings.idleProbeAfter(),
+            settings.execReplyTimeout(), settings.channelPermits(), settings.consecutiveOpenRejections(), HostKeyMode.TOFU, knownHosts);
+        ServerKeyPolicy hostKeys = new ServerKeyPolicy(tofuSettings, new PrivateFiles(List.of(new PosixPrivateStorage(), new AclPrivateStorage())));
+        return new SessionConnector(new ProxyJumpResolver(profiles, credentials), new MinaClientFactory(settings, algorithms), hostKeys, settings);
     }
 
     /** The 2.x defaults of {@link SshSettings} with a file of known hosts that is never read (the verifier of the fixture decides). */
@@ -248,6 +255,11 @@ public final class AdapterFixture implements AutoCloseable {
     /** A control with the given cancel source and a guard that allows every dispatch. */
     public static ExecutionControl control(CancelSource cancel) {
         return new ExecutionControl(cancel, () -> { });
+    }
+
+    /** The thread name prefix owned by this fixture's task executor. */
+    public String threadNamePrefix() {
+        return threadNamePrefix;
     }
 
     /** The executor of the fixture, for tests that run a request on another thread while the test thread cancels or drops connections. */

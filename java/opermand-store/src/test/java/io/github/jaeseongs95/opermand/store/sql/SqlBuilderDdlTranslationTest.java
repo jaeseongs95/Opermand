@@ -14,13 +14,17 @@ import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder.Database;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Behavioral and boundary tests for {@link SqlBuilder#translateMigrationDdl} covering lexical handling of quoted strings,
  * line and block comments, timestamp precision syntax, reserved column quoting, and leading-comment ALTER TABLE rewriting.
  */
+@VeridgerKind("UNIT")
 class SqlBuilderDdlTranslationTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4155")
     @Test
     @DisplayName("Instance translateMigrationDdl resolves the DataSource dialect and rewrites statements")
     void instanceTranslateMigrationDdlUsesConnectedDialect() throws SQLException {
@@ -37,6 +41,7 @@ class SqlBuilderDdlTranslationTest {
         assertThat(translated).isEqualTo("ALTER TABLE demo ADD [scope] DATETIME2(6) NOT NULL");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4156")
     @Test
     @DisplayName("Preserves single-quoted strings, double-quoted identifiers, escaped quotes, and comments untouched")
     void preservesLiteralsEscapedQuotesAndComments() {
@@ -72,6 +77,7 @@ class SqlBuilderDdlTranslationTest {
                 .contains("\"scope\" VARCHAR(32)");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4157")
     @Test
     @DisplayName("Handles unterminated quotes, comments at EOF, and trailing hyphen or slash characters safely")
     void handlesUnterminatedLexicalConstructsAtEndOfInput() {
@@ -89,6 +95,7 @@ class SqlBuilderDdlTranslationTest {
                 .isEqualTo("SELECT 1 /");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4158")
     @Test
     @DisplayName("Translates bare TIMESTAMP and TIMESTAMP(6) while preserving other parenthesized timestamp forms")
     void handlesTimestampPrecisionAndParenthesesBoundaries() {
@@ -110,6 +117,7 @@ class SqlBuilderDdlTranslationTest {
                 .isEqualTo("created_at TIMESTAMP(6)");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4159")
     @Test
     @DisplayName("Rewrites ALTER TABLE ADD COLUMN past leading whitespace, line comments, and block comments")
     void rewritesAlterAddColumnPastLeadingTrivia() {
@@ -162,6 +170,7 @@ class SqlBuilderDdlTranslationTest {
                 .isEqualTo("CHECK (CHARACTER_LENGTH(name USING CODEUNITS32) >= 1)");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4160")
     @Test
     @DisplayName("Generates catalog index-existence queries with two bound placeholders for all seven database dialects")
     void rendersIndexExistsQueryAcrossAllSevenDialects() {
@@ -185,6 +194,7 @@ class SqlBuilderDdlTranslationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4161")
     @Test
     @DisplayName("Handles VARCHAR length threshold boundaries, whitespace before parens, and nested/quoted/unclosed CHAR_LENGTH calls")
     void handlesVarcharThresholdCharLengthAndParenthesisEdgeCases() {
@@ -237,6 +247,7 @@ class SqlBuilderDdlTranslationTest {
                 .isEqualTo("CHAR_LENGTH('closed-at-eof'");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4162")
     @Test
     @DisplayName("Splits nullable UNIQUE constraints for SQL Server and Db2 across quoted NOT NULL columns, table clauses, and malformed fragments")
     void splitsNullableUniqueConstraintsAndHandlesTableClausesAndQuotedColumns() {

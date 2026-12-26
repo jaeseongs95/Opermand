@@ -12,7 +12,10 @@ import java.util.List;
 import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class TargetRevisionTest {
 
     private final Digester digester = new Sha256Digester();
@@ -21,6 +24,7 @@ class TargetRevisionTest {
         return TargetRevision.of(target, reader, writer, digester);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3817")
     @Test
     @DisplayName("S2-VA-07 the same input gives the same revision every time, whitespace around a display name does not matter")
     void deterministic() {
@@ -34,6 +38,7 @@ class TargetRevisionTest {
         assertThat(TargetRevision.of(first.hex())).isEqualTo(first);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3818")
     @Test
     @DisplayName("S2-VA-07 a change of any one field of the entry or of either profile gives another revision")
     void everyFieldCounts() {
@@ -75,6 +80,7 @@ class TargetRevisionTest {
         assertThat(distinct).as("no two different changes give the same revision").hasSize(changed.size());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3819")
     @Test
     @DisplayName("S2-VA-07 a Windows target's settings are part of the revision")
     void windowsSettingsCount() {
@@ -89,6 +95,7 @@ class TargetRevisionTest {
         assertThat(revision(linuxBase, TargetFixtures.reader(), TargetFixtures.writer())).isNotEqualTo(revision(linuxCustomPython, TargetFixtures.reader(), TargetFixtures.writer()));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3820")
     @Test
     @DisplayName("S2-VA-07 a target revision is 64 lowercase hex characters")
     void shape() {
@@ -96,6 +103,7 @@ class TargetRevisionTest {
         assertThatThrownBy(() -> TargetRevision.of("A".repeat(64))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3821")
     @Test
     @DisplayName("the jump profile is part of the revision: another jump host behind the same alias, or another authentication of it, gives another revision")
     void theJumpHostCountsBehindTheSameAlias() {
@@ -111,6 +119,7 @@ class TargetRevisionTest {
         assertThat(TargetRevision.of(base, reader, writer, List.of(jumpHost("jump.example.test", 2222)), digester)).as("another port of the jump host").isNotEqualTo(original);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3822")
     @Test
     @DisplayName("the same holds for the connection identity a rule is bound to, and a chain that does not fit the via links is refused")
     void theJumpHostCountsForTheConnectionIdentity() {
@@ -132,6 +141,7 @@ class TargetRevisionTest {
             .as("the jump profile names a jump host of its own that is not given").isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3823")
     @Test
     @DisplayName("readJumps are validated and included in TargetRevision when present")
     void readJumpsContributeToTargetRevision() {

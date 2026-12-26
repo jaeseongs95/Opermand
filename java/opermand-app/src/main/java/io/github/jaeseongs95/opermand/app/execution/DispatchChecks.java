@@ -33,13 +33,13 @@ import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
 
 /**
  * The last check before an operation crosses to its target (stage 3 design 3.2 rows P0 and P3, 3.5 point 8). The adapter calls it through the {@code DispatchGuard} after
- * the connection is open and before it sends anything that changes the target, so a target or a policy that changed while the connection was being made is never
+ * the connection is open and before it sends anything that changes the target. Thus a target or a policy that changed while the connection was being made is never
  * reached under the old approval. It asks again what the claim already asked, because the time and the world moved: the state of the operation, its deadline,
- * maintenance, the authority, the target and its revision, and the current target policy rule (re-evaluating deny lists across all paths and automatic approval
+ * maintenance, the authority, the target and its revision, and the current target policy rule (reevaluating deny lists across all paths and automatic approval
  * retention for automatic operations).
  *
  * <p>When every check passes it writes the start audit ({@code approved}, or {@code policy-execution-started} for an automatic start; fail-closed, so an audit that
- * does not become durable stops the operation with {@code AUDIT_FAILED} at {@code START_AUDIT},), and then stores {@code RUNNING}, so the journal says the
+ * does not become durable stops the operation with {@code AUDIT_FAILED} at {@code START_AUDIT}), and then stores {@code RUNNING}, so the journal says the
  * effect has begun before the first byte is sent; a failure to store it stops the operation with {@code PERSISTENCE_FAILED} at the start. Nothing has been sent when
  * this throws.
  */
@@ -87,12 +87,12 @@ public class DispatchChecks {
         return tx;
     }
 
-    /** Creates a stateful guard for one execution of {@code id}, so multi-step runners check and record the start once before the first remote step. */
+    /** Creates a stateful guard for one execution of {@code id}, so multistep runners check and record the start once before the first remote step. */
     StartGuard guardFor(OperationId id) {
         return new StartGuard(this, id);
     }
 
-    /** @throws DispatchRefusedException a guard refused: the operation was cancelled meanwhile, the target or the policy changed, maintenance began, or the start could not be stored */
+    /** @throws DispatchRefusedException a guard refused: the operation was canceled meanwhile, the target or the policy changed, maintenance began, or the start could not be stored */
     public void beforeDispatch(OperationId id) {
         record DispatchSnapshot(Operation operation, MaintenanceState maintenance) {
         }

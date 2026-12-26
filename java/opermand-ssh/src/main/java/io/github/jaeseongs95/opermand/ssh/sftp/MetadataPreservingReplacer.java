@@ -13,7 +13,7 @@ import java.util.Objects;
  * Replaces an existing regular file with a verified sibling temporary file while preserving target-native security metadata
  * that SFTP rename extensions do not retain.
  *
- * <p>Implementations are registered as Spring beans; {@link AtomicReplacer} selects the first replacer whose {@link #applies}
+ * <p>Implementations are registered as Spring beans; {@link AtomicReplacer} selects the first replacer whose {@link #applies} method
  * returns {@code true} for the target path syntax. Targets for which no metadata-preserving replacer applies continue to use
  * SFTP rename semantics.
  */

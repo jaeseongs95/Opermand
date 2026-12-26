@@ -3,7 +3,7 @@ package io.github.jaeseongs95.opermand.ssh.exec;
 /** Why the supervisor began the stop procedure of an execution (stage 3 design 3.2, 3.3); {@link #NONE} while it has not. */
 enum StopReason {
     NONE,
-    /** The owner cancelled. */
+    /** The owner canceled. */
     CANCEL,
     /** The time limit of the execution passed. */
     DEADLINE,

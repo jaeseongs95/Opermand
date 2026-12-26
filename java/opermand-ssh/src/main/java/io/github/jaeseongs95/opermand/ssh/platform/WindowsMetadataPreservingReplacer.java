@@ -54,7 +54,8 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
     private static final int EXIT_RESTORE_UNCONFIRMED = 7;
 
     private static final int MAX_SIBLING_NAME_LENGTH = 255;
-    private static final Pattern SAFE_SIBLING_NAME = Pattern.compile("^[A-Za-z0-9._-]+$");
+    private static final Pattern SAFE_TEMP_NAME = Pattern.compile("^\\.opermand-[0-9a-f]+\\.part$");
+    private static final Pattern SAFE_BACKUP_NAME = Pattern.compile("^\\.opermand-bak-[0-9a-f]+$");
 
     private static final String DST_PLACEHOLDER = "@@DST@@";
     private static final String TMP_PLACEHOLDER = "@@TMP@@";
@@ -144,7 +145,7 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
         if (!(targetPath instanceof WindowsRemotePath)) {
             return new Refused(TransferErrorCode.INVALID_REQUEST, new FileDiagnostic.None());
         }
-        if (isUnsafeSiblingName(tempName) || isUnsafeSiblingName(backupName)) {
+        if (isUnsafeSiblingName(tempName, SAFE_TEMP_NAME) || isUnsafeSiblingName(backupName, SAFE_BACKUP_NAME)) {
             return new Refused(TransferErrorCode.UNSAFE_PATH, new FileDiagnostic.None());
         }
         String script = SCRIPT
@@ -182,12 +183,10 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
         return new Unconfirmed(new UnconfirmedCause.RestoreUnconfirmed(backupName));
     }
 
-    private static boolean isUnsafeSiblingName(String name) {
+    private static boolean isUnsafeSiblingName(String name, Pattern pattern) {
         return name.isEmpty()
             || name.length() > MAX_SIBLING_NAME_LENGTH
-            || !SAFE_SIBLING_NAME.matcher(name).matches()
-            || ".".equals(name)
-            || name.contains("..");
+            || !pattern.matcher(name).matches();
     }
 
     private static String encodeUtf8Base64(String text) {

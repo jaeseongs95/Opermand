@@ -23,13 +23,17 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
 import org.springframework.beans.factory.config.BeanPostProcessor;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Behavioral tests for {@link UtcJdbcConversions}, verifying DataSource wrapping, lifecycle closing,
  * CallableStatement/Statement proxying, and ResultSet timestamp column extraction by index and label.
  */
+@VeridgerKind("UNIT")
 class UtcJdbcConversionsTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4117")
     @Test
     @DisplayName("BeanPostProcessor wraps DataSource once and leaves already-wrapped or non-DataSource beans unchanged")
     void beanPostProcessorWrapsDataSourceOnce() {
@@ -46,6 +50,7 @@ class UtcJdbcConversionsTest {
         assertThat(processor.postProcessAfterInitialization(other, "other")).isSameAs(other);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4118")
     @Test
     @DisplayName("UtcTimestampDataSource delegates close for AutoCloseable delegates and propagates RuntimeException, InterruptedException, and checked exceptions")
     void closeDelegatesAndTranslatesExceptions() throws Exception {
@@ -88,6 +93,7 @@ class UtcJdbcConversionsTest {
                 .hasCauseInstanceOf(IOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4119")
     @Test
     @DisplayName("Proxies getConnection(user, pass), CallableStatement, Statement, and routes TIMESTAMP ResultSet.getObject by index or label to LocalDateTime")
     void proxiesStatementsAndResultSetTimestampLookups() throws SQLException {
@@ -168,6 +174,7 @@ class UtcJdbcConversionsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4120")
     @Test
     @DisplayName("Proxy handlers enforce Object-method defaults, arity checks on getConnection/getStatement, and non-proxy fallbacks")
     void proxyHandlersEnforceObjectMethodAndFallbackContracts() throws Throwable {

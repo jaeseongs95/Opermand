@@ -34,12 +34,15 @@ import io.github.jaeseongs95.opermand.domain.operation.Reconciliation;
 import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The owner's way out of operations of unknown result with the real journal, claim store and use cases over the embedded H2 database (2.x had no way out and
  * a bridge with 32 unknown operations refused every command). The budget is two here, so a test reaches it with two operations; the rule is the same one that
  * stops at 32 in a new installation. Only the SSH executor, the audit port and the target platform are plain test classes.
  */
+@VeridgerKind("INT")
 @UseCaseTest
 class OwnerReconciliationTest {
 
@@ -98,6 +101,7 @@ class OwnerReconciliationTest {
         return exploded;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1090")
     @Test
     @DisplayName("when the unknown budget is used up a new operation is refused with OPERATION_RECONCILIATION_CAPACITY and the backlog says why; the owner's reconciliation opens the queue again and sends nothing to the target")
     void theBudgetRefusesNewWorkUntilTheOwnerReconciles() throws Exception {
@@ -129,6 +133,7 @@ class OwnerReconciliationTest {
         assertThat(executor.sentLines()).containsExactly("explodes one", "explodes two", "touch third");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1091")
     @Test
     @DisplayName("/ B-12: owner reconciliation writes OwnerConfirmed evidence and OPERATION_RECONCILED atomically; an audit failure rolls back the reconciliation")
     void auditFailureRollsBackOwnerReconciliation() throws Exception {
@@ -153,6 +158,7 @@ class OwnerReconciliationTest {
         assertThat(reloaded.reconciledAs().orElseThrow().evidence()).isInstanceOf(ReconciliationEvidence.Completed.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1092")
     @Test
     @DisplayName("a reconciliation that cannot apply is an answer: an unknown id is NotFound, an operation that is not unknown is NotWaiting, a second call changes nothing; completed and failed evidence settle as such")
     void aReconciliationThatCannotApplyIsAnAnswer() throws Exception {
@@ -174,6 +180,7 @@ class OwnerReconciliationTest {
         assertThat(audit.actionsOf(completed.id())).containsOnlyOnce(AuditAction.OPERATION_RECONCILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1093")
     @Test
     @DisplayName("an operation that waits in the queue because the unknown operations use the budget starts when the owner reconciles one, with no other event")
     void aReconciliationWakesTheQueue() throws Exception {

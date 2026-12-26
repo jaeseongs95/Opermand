@@ -19,10 +19,14 @@ import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** the recovery is one caller-owned transaction (Principles 4.4). This class runs without the slice's own transaction, so that the rollback of the recovery's transaction is the one tested. */
+@VeridgerKind("INT")
 @JournalTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcRestartRecoveryRollbackTest {
 
     private final JdbcOperationJournal journal;
@@ -45,6 +49,7 @@ class JdbcRestartRecoveryRollbackTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0697")
     @Test
     @DisplayName("when one stored operation cannot be recovered, none is: the journal is as it was before the recovery")
     void aFailureRollsBackEveryChange() {

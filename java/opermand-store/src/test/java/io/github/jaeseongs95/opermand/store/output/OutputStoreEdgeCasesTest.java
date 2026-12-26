@@ -54,11 +54,14 @@ import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
 import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayloadException;
 import io.github.jaeseongs95.opermand.store.output.OutputFiles.PayloadKind;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Behavioral and error-path tests for {@link OutputMapper}, {@link OutputLimits}, {@link OutputStartupCheck},
  * {@link OutputFiles}, and {@link FileOutputPayloadStore}.
  */
+@VeridgerKind("UNIT")
 class OutputStoreEdgeCasesTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -67,6 +70,7 @@ class OutputStoreEdgeCasesTest {
     private static final String HEX = "0".repeat(64);
     private final Sha256Digester digester = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4150")
     @Test
     @DisplayName("OutputLimits validates positive ttl, positive counts/sizes, non-negative margin, budget floor, and overflow saturation")
     void outputLimitsValidatesAllBounds() {
@@ -81,6 +85,7 @@ class OutputStoreEdgeCasesTest {
         assertThat(saturating.diskRequiredBytes()).isEqualTo(Long.MAX_VALUE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4151")
     @Test
     @DisplayName("OutputMapper handles NoStream reset, missing format renderings, half-bound targets, and missing stream columns")
     void outputMapperValidatesCorruptedRowsAndMissingFormats() {
@@ -121,6 +126,7 @@ class OutputStoreEdgeCasesTest {
         assertThatThrownBy(() -> mapper.toManifest(completeNoTrunc, List.of(), List.of())).isInstanceOf(IllegalStateException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4152")
     @Test
     @DisplayName("OutputStartupCheck logs and skips per-output failures across quarantine, measure, markUnavailable, and reap")
     void outputStartupCheckContinuesPastPerOutputRefusals() {
@@ -154,6 +160,7 @@ class OutputStoreEdgeCasesTest {
         Mockito.verify(manifests, Mockito.times(2)).reconcileBudget();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4153")
     @Test
     @DisplayName("OutputFiles translates storage and I/O failures into OUTPUT_CAPTURE_FAILED and supports syncDirectory")
     void outputFilesTranslatesStorageAndIoErrors(@TempDir Path dir) throws IOException {
@@ -219,6 +226,7 @@ class OutputStoreEdgeCasesTest {
         assertOutputFailed(permissiveFiles::storedIds);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4154")
     @Test
     @DisplayName("FileOutputPayloadStore enforces limits, digest checks, already-finished refusals, corrupted envelopes, and best-effort spool cleanup")
     void fileOutputPayloadStoreHandlesCorruptionAndVerificationErrors(@TempDir Path dir) throws IOException {
@@ -297,23 +305,7 @@ class OutputStoreEdgeCasesTest {
             });
 
         // 6. Codec IOException in finish, openFormat, and retainedBytes translates to OUTPUT_CAPTURE_FAILED
-        ChunkedAeadCodec failingCodec = new ChunkedAeadCodec(keyring, new SecureRandom()) {
-            @Override
-            public void writeAll(FileChannel channel, Scope scope, String fileId, byte[] first, byte[] second) throws IOException {
-                throw new IOException("write boom");
-            }
-
-            @Override
-            public byte[] readRange(FileChannel channel, Scope scope, String fileId, long plainOffset, int plainLength) throws IOException {
-                throw new IOException("read boom");
-            }
-
-            @Override
-            public long plaintextLengthOrRawSize(Path file, Scope scope, String fileId) throws IOException {
-                throw new IOException("size boom");
-            }
-        };
-        FileOutputPayloadStore failingStore = new FileOutputPayloadStore(files, digester, limits, failingCodec);
+        FileOutputPayloadStore failingStore = createFailingCodecPayloadStore(files, limits, keyring);
         OutputId id2 = new OutputId("e".repeat(48));
         assertOutputFailed(() -> failingStore.finish(id2, json, text));
         assertOutputFailed(() -> {
@@ -341,5 +333,25 @@ class OutputStoreEdgeCasesTest {
     private void assertOutputFailed(ThrowingCallable call) {
         assertThatThrownBy(call).isInstanceOfSatisfying(RequestRefusedException.class,
                 e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
+    }
+
+    private FileOutputPayloadStore createFailingCodecPayloadStore(OutputFiles files, OutputLimits limits, AttachmentKeyring keyring) {
+        ChunkedAeadCodec failingCodec = new ChunkedAeadCodec(keyring, new SecureRandom()) {
+            @Override
+            public void writeAll(FileChannel channel, Scope scope, String fileId, byte[] first, byte[] second) throws IOException {
+                throw new IOException("write boom");
+            }
+
+            @Override
+            public byte[] readRange(FileChannel channel, Scope scope, String fileId, long plainOffset, int plainLength) throws IOException {
+                throw new IOException("read boom");
+            }
+
+            @Override
+            public long plaintextLengthOrRawSize(Path file, Scope scope, String fileId) throws IOException {
+                throw new IOException("size boom");
+            }
+        };
+        return new FileOutputPayloadStore(files, digester, limits, failingCodec);
     }
 }

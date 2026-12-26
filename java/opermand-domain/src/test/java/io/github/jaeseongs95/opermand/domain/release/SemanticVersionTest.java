@@ -4,9 +4,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class SemanticVersionTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3803")
     @Test
     @DisplayName("a version is read with a v prefix and a pre-release, and a text that is no version gives nothing")
     void parsing() {
@@ -18,6 +22,7 @@ class SemanticVersionTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3804")
     @Test
     @DisplayName("versions are compared by number, a release is above its pre-releases, identifiers are compared one by one")
     void ordering() {

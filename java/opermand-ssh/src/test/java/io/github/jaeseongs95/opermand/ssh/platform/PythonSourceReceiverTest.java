@@ -33,6 +33,8 @@ import io.github.jaeseongs95.opermand.domain.target.PosixPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The command line and the standard input of {@link PythonSourceReceiver} (S3-TP-06). The receivers are Python text sent to the target; this machine has no target,
@@ -43,6 +45,7 @@ import io.github.jaeseongs95.opermand.domain.text.SourceText;
  * <p>The 2.x checks of a plan object (manifest, plan digest) have no counterpart: {@link PreparedCommand} is a value. The same input gives the same command line and
  * input, and a changed input changes the line or the input.
  */
+@VeridgerKind("SEC")
 class PythonSourceReceiverTest {
 
     private static final String WINDOWS_PREFIX = "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"";
@@ -55,6 +58,7 @@ class PythonSourceReceiverTest {
 
     // ================================================================= POSIX target
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0698")
     @Test
     @DisplayName("POSIX 명령은 모든 낱말을 작은따옴표로 감싸고 내부 작은따옴표를 '\\'' 로 바꾸며 stdin은 원문 UTF-8이다")
     void posixCommandQuotesEveryWordAndSendsTheSourceAsStdin() {
@@ -70,6 +74,7 @@ class PythonSourceReceiverTest {
         assertThat(command.stdin().bytes()).isEqualTo(source.getBytes(StandardCharsets.UTF_8));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0699")
     @Test
     @DisplayName("elevate가 참이면 'sudo' '-n' '--' '/usr/bin/python3' 로 시작하고 거짓이면 인터프리터로 시작한다")
     void elevationPutsSudoFirst() {
@@ -78,6 +83,7 @@ class PythonSourceReceiverTest {
         assertThat(receiver.prepareLinux(source, SourceArguments.none(), "/", false).commandLine()).startsWith("'/usr/bin/python3' '-I' '-B' '-S' '-X' 'utf8' '-c' ");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0700")
     @Test
     @DisplayName("a POSIX target whose Python is elsewhere runs a source with the interpreter it is given, as a Windows target does: the path is one quoted word, with and without sudo")
     void aConfiguredPosixInterpreterIsRun() {
@@ -94,6 +100,7 @@ class PythonSourceReceiverTest {
             receiver.prepareLinux(source, SourceArguments.none(), "/", PosixPythonExecutable.DEFAULT, false));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0701")
     @Test
     @DisplayName("a configured interpreter must be an absolute POSIX path that names a Python: relative, another program, a line break, a NUL or a long text is refused")
     void aPosixInterpreterMustBeAnAbsolutePythonPath() {
@@ -104,6 +111,7 @@ class PythonSourceReceiverTest {
         assertThat(new PosixPythonExecutable("/usr/bin/python3.12").value()).isEqualTo("/usr/bin/python3.12");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0702")
     @Test
     @DisplayName("한글·이모지 원문은 UTF-8 바이트 그대로 stdin이 되고 길이 인수는 문자 수가 아니라 바이트 수다. 16384바이트 원문도 받는다")
     void sourceBytesAreUtf8AndMaximumIsAccepted() {
@@ -120,6 +128,7 @@ class PythonSourceReceiverTest {
         assertThat(big.commandLine().length()).isLessThanOrEqualTo(2000);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0703")
     @Test
     @DisplayName("인자 거절: 17개·513바이트(한글 171자)·CR·LF·짝 없는 서로게이트. 512바이트(한글 170자+2)·16개 경계는 받는다")
     void posixArgumentLimits() {
@@ -135,6 +144,7 @@ class PythonSourceReceiverTest {
         assertThat(receiver.prepareLinux(source, new SourceArguments(Collections.nCopies(16, "x")), "/", false).commandLine().length()).isLessThanOrEqualTo(2000);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0704")
     @Test
     @DisplayName("작업 폴더 거절: 상대 경로·빈 값·줄바꿈·제어 문자·숨겨진 유니코드(BiDi/ZWSP/필러)·513바이트. 512바이트 절대 경로는 받는다")
     void posixDirectoryLimits() {
@@ -151,6 +161,7 @@ class PythonSourceReceiverTest {
         assertThat(receiver.prepareLinux(source, SourceArguments.none(), longest, false).commandLine()).contains("'" + longest + "'");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0705")
     @Test
     @DisplayName("명령 줄 2000자 경계: 한 글자 더 넘으면 INVALID_OPERATION_INPUT(인자 512바이트 3개도 거절)")
     void posixCommandLineLimitIsExact() {
@@ -165,6 +176,7 @@ class PythonSourceReceiverTest {
         assertRefused(() -> receiver.prepareLinux(source, args("x".repeat(512), "x".repeat(512), "x".repeat(512)), "/", false));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0706")
     @Test
     @DisplayName("S3-TP-06 POSIX 수신기: 끝까지 읽고 → 길이·해시 검사(125) → 환경 → UTF-8 해석·compile·chdir(126) → 실행 순서이며 오류 본문을 쓰지 않는다")
     void posixReceiverStepsAreInTheSafeOrder() {
@@ -181,6 +193,7 @@ class PythonSourceReceiverTest {
         assertThat(text).contains("os.environ.update({'LANG':'C.UTF-8','LC_ALL':'C.UTF-8','PATH':'/usr/bin:/bin'})");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0707")
     @Test
     @DisplayName("S3-TP-06 같은 입력은 같은 명령 줄·stdin을 내고, 원문·인자·폴더·승격이 달라지면 명령 줄 또는 stdin이 달라진다")
     void posixSameInputSameOutputAndAnyChangeShowsUp() {
@@ -198,6 +211,7 @@ class PythonSourceReceiverTest {
 
     // ================================================================= Windows target
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0708")
     @Test
     @DisplayName("Windows: stdin은 프레임(헤더 바이트 수, 줄바꿈, JSON 헤더, 원문)이고 헤더는 JSON.stringify와 같은 바이트다")
     void windowsFrameHasTheHeaderAndTheSourceBytes() {
@@ -215,6 +229,7 @@ class PythonSourceReceiverTest {
         assertThat(Integer.parseInt(firstLine)).isEqualTo(headerOf(command).getBytes(StandardCharsets.UTF_8).length);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0709")
     @Test
     @DisplayName("Windows 명령 줄은 powershell.exe ... -Command \"& (...)\" 이고 부트스트랩에 \" $ ` % CR LF가 없으며 8000자 이하다")
     void windowsCommandLineShape() {
@@ -233,6 +248,7 @@ class PythonSourceReceiverTest {
         assertThat(line.length()).isLessThanOrEqualTo(8000);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0710")
     @Test
     @DisplayName("launcher: 원문·인자·폴더 비노출, 바이트 단위 복사, finally에서 Close, 상승 요청 없음, 인터프리터는 base64 복원식")
     void windowsLauncherCopiesBytesAndHidesUserData() throws IOException {
@@ -255,6 +271,7 @@ class PythonSourceReceiverTest {
         assertThat(launcher).contains("$s.Arguments='");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0711")
     @Test
     @DisplayName("launcher 인수 문자열은 고정 수신기와 프레임의 길이·SHA-256뿐이다(CreateProcess 인용, 작은따옴표 두 배)")
     void windowsLauncherArgumentsAreTheFixedReceiverAndTheFrameDigest() throws IOException {
@@ -271,6 +288,7 @@ class PythonSourceReceiverTest {
         assertThat(arguments).doesNotContain("secret-arg").doesNotContain("secret-dir");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0712")
     @Test
     @DisplayName("곡선 따옴표·calc.exe 인자와 곡선 따옴표 경로는 launcher 평문에 없고 인터프리터는 base64 복원식이다")
     void curlyQuotesNeverReachTheLauncherText() throws IOException {
@@ -284,6 +302,7 @@ class PythonSourceReceiverTest {
         assertThat(headerOf(command)).contains("\u2019; calc.exe; }catch{};#");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0713")
     @Test
     @DisplayName("elevate: 헤더가 \"elevate\":true이고 수신기가 compile 앞에서 IsUserAnAdmin을 검사하며 launcher는 상승을 요청하지 않는다")
     void windowsElevationIsAnAdministratorTokenCheckInTheReceiver() throws IOException {
@@ -295,6 +314,7 @@ class PythonSourceReceiverTest {
         assertThat(text.indexOf("IsUserAnAdmin()")).isPositive().isLessThan(text.indexOf("c=compile("));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0714")
     @Test
     @DisplayName("hostedtoolcache 인터프리터 경로 2종(역슬래시·슬래시)을 받는다")
     void hostedToolCachePathsAreAccepted() throws IOException {
@@ -305,6 +325,7 @@ class PythonSourceReceiverTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0715")
     @Test
     @DisplayName("Windows 경계: 원문 16384바이트, 인자 JSON 정확히 4096바이트(elevate 포함), 512바이트 경로·폴더 동시 최대도 시작 명령 8000자 이하")
     void windowsBoundaries() {
@@ -334,6 +355,7 @@ class PythonSourceReceiverTest {
         assertThat(headerOf(extreme).getBytes(StandardCharsets.UTF_8).length).as("the header fits the receiver's limit").isLessThanOrEqualTo(8192);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0716")
     @Test
     @DisplayName("Windows 인자 거절: 17개·513바이트·CR·LF·짝 없는 서로게이트·512바이트 8개(JSON 4096 초과)")
     void windowsArgumentRefusals() {
@@ -345,6 +367,7 @@ class PythonSourceReceiverTest {
         assertRefused(() -> windows("pass", Collections.nCopies(8, "x".repeat(512)), "C:\\", PYTHON, false));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0717")
     @Test
     @DisplayName("S3-TP-06 Windows 수신기: 프레임을 끝까지 읽고 → 길이·해시(125) → 헤더 해석·원문 길이·해시(125) → 관리자 확인(126) → compile·chdir(126) → 실행")
     void windowsReceiverStepsAreInTheSafeOrder() {
@@ -367,6 +390,7 @@ class PythonSourceReceiverTest {
             .doesNotContain("print_exc");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0718")
     @Test
     @DisplayName("S3-TP-06 수신기가 정한 환경과 환경 리비전의 정책 문장이 같은 이름들을 가진다")
     void environmentPolicyMatchesTheReceivers() {
@@ -384,6 +408,7 @@ class PythonSourceReceiverTest {
         assertThat(receiver.windowsEnvironmentRevision()).isNotEqualTo(receiver.linuxEnvironmentRevision());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0719")
     @Test
     @DisplayName("S3-TP-06 수신기 최대 바이트 상수는 SourceText.MAX_BYTES(16384)와 같다")
     void receiverLimitsFollowTheSourceTextLimit() {
@@ -392,6 +417,7 @@ class PythonSourceReceiverTest {
         assertThat(scripts.text(RemoteScript.PYTHON_RECEIVER_WINDOWS)).contains("0<n<=24576").contains("0<len(b)<=16384");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0720")
     @Test
     @DisplayName("S3-TP-06 Windows도 같은 입력은 같은 명령 줄·stdin을 내고 원문·인자·폴더·인터프리터·승격이 달라지면 명령 줄 또는 stdin이 달라진다")
     void windowsSameInputSameOutputAndAnyChangeShowsUp() {

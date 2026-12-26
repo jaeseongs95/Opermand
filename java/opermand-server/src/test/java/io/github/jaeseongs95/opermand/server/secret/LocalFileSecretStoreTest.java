@@ -31,7 +31,10 @@ import io.github.jaeseongs95.opermand.app.storage.PrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class LocalFileSecretStoreTest {
 
     private static PrivateStorages privateStorages() {
@@ -59,6 +62,7 @@ class LocalFileSecretStoreTest {
         writePrivateSecret(file, text.getBytes(StandardCharsets.UTF_8));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0959")
     @Test
     @DisplayName("resolves secret://file/<name> from BRIDGE_SECRET_STORE_DIR and strips trailing line endings")
     void resolvesSecretAndStripsTrailingNewlines(@TempDir Path dir) throws Exception {
@@ -71,6 +75,7 @@ class LocalFileSecretStoreTest {
             .isEqualTo(SecretValue.of("s3cr3t-pass"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0960")
     @Test
     @DisplayName("rejects unconfigured dir, wrong provider, missing file, directory entry, and empty file")
     void rejectsInvalidEntriesWithoutLeakingValues(@TempDir Path dir) throws Exception {
@@ -121,6 +126,7 @@ class LocalFileSecretStoreTest {
             .hasMessageContaining("does not exist");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0961")
     @Test
     @Tag("fs-links")
     @DisplayName("rejects symbolic links without leaking secret target contents")
@@ -144,6 +150,7 @@ class LocalFileSecretStoreTest {
             .hasMessageNotContaining("outside-secret");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0962")
     @Test
     @DisplayName("rejects secret files exceeding MAX_SECRET_BYTES without leaking contents")
     void rejectsOversizedSecretFileWithoutLeakingValues(@TempDir Path dir) throws Exception {
@@ -158,6 +165,7 @@ class LocalFileSecretStoreTest {
             .hasMessageNotContaining("OVERSIZE_MARKER_");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0963")
     @Test
     @DisplayName("rejects invalid UTF-8 bytes in secret files without leaking raw content")
     void rejectsInvalidUtf8Bytes(@TempDir Path dir) throws Exception {
@@ -170,6 +178,7 @@ class LocalFileSecretStoreTest {
             .hasMessageContaining("UTF-8");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0964")
     @Test
     @DisplayName("rejects wide directory and file permissions on POSIX/NTFS and via PrivateStorages policy")
     void rejectsWideDirectoryOrFilePermissions(@TempDir Path dir) throws Exception {
@@ -218,6 +227,7 @@ class LocalFileSecretStoreTest {
             .hasMessageContaining("regular file");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0965")
     @Test
     @Tag("windows-only")
     @DisplayName("rejects unprivileged Windows NTFS junctions without leaking secret target contents")
@@ -238,6 +248,7 @@ class LocalFileSecretStoreTest {
             .hasMessageNotContaining("valid-win-secret");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0966")
     @Test
     @DisplayName("rejects double-dot secret names, allows exact MAX_SECRET_BYTES, strips mixed line endings, and handles TOCTOU read I/O failure")
     void coversTraversalExactMaxSizeLineEndingsAndToctouReadFailure(@TempDir Path dir) throws Exception {
@@ -294,6 +305,7 @@ class LocalFileSecretStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0967")
     @Test
     @DisplayName("rejects UNC, mixed-slash UNC, Win32 device, and reserved device store directories before any OS I/O")
     void rejectsUncAndDeviceStoreDirsBeforeIo(@TempDir Path dir) {

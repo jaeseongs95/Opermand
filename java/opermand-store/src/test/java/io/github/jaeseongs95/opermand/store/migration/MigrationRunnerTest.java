@@ -33,12 +33,15 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * the migration runner on a real embedded H2 database (no compatibility mode), with scripts the test writes. The format is the
  * common one of the three products: one history row per attempt, the first statement claims the number as FAILED, the last turns the own row to SUCCEEDED, numbers are
  * consecutive, a changed file stops before anything is applied.
  */
+@VeridgerKind("MIG")
 class MigrationRunnerTest {
 
     private DataSource database;
@@ -58,6 +61,7 @@ class MigrationRunnerTest {
 
     // ---- the history ----
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0236")
     @Test
     @DisplayName("every attempt is one history row with the file name, the SHA-256 of the file, the time of the injected Clock and SUCCEEDED; the key is (version, attempt)")
     void everyAttemptIsOneRow() {
@@ -81,6 +85,7 @@ class MigrationRunnerTest {
             "0".repeat(64), LocalDateTime.ofInstant(NOW, ZoneOffset.UTC))).as("a second attempt of a number is a row of its own").isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0237")
     @Test
     @DisplayName("a number that was applied is not read again: the second run applies nothing and adds no row")
     void aSecondRunAppliesNothing() {
@@ -94,6 +99,7 @@ class MigrationRunnerTest {
 
     // ---- failure, retry, claim ----
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0238")
     @Test
     @DisplayName("a failing script leaves a FAILED row that holds its number, the script's own effects are rolled back, and the rows of the others stay")
     void aFailedScriptLeavesAFailedRow() {
@@ -107,6 +113,7 @@ class MigrationRunnerTest {
         assertThat(count(jdbc, "SELECT COUNT(*) FROM t1")).as("the first statement of the failed script was rolled back").isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0239")
     @Test
     @DisplayName("a retry is the next attempt, a FAILED row is never deleted or changed, and a number that failed twice succeeds as attempt 3")
     void aRetryIsTheNextAttempt() {
@@ -128,6 +135,7 @@ class MigrationRunnerTest {
         assertThat(count(jdbc, "SELECT COUNT(*) FROM t1 WHERE id = 2")).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0240")
     @Test
     @DisplayName("the first statement claims the number as FAILED, the last turns only the own row to SUCCEEDED; a FAILED row of an earlier attempt is not touched")
     void theClaimIsFirstAndOnlyTheOwnRowIsTurned() {
@@ -147,6 +155,7 @@ class MigrationRunnerTest {
 
     // ---- numbers and files ----
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0241")
     @Test
     @DisplayName("numbers are consecutive from 1: a missing number, a start above 1 and a lower number that was never applied are refused with MIGRATION_OUT_OF_ORDER")
     void numbersAreConsecutive() {
@@ -170,6 +179,7 @@ class MigrationRunnerTest {
         assertThat(tableExists(jdbc, "PUBLIC", "t2")).as("the lower number was not applied").isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0242")
     @Test
     @DisplayName("a changed file stops the run with MIGRATION_CHANGED before anything is applied, and adds no history row")
     void aChangedFileStopsBeforeAnything() {
@@ -182,6 +192,7 @@ class MigrationRunnerTest {
         assertThat(tableExists(jdbc, "PUBLIC", "t2")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0243")
     @Test
     @DisplayName("a number of the history whose file is not in the jar stops the run with MIGRATION_MISSING and changes nothing")
     void aMissingFileStopsTheRun() {
@@ -196,6 +207,7 @@ class MigrationRunnerTest {
 
     // ---- expand and contract ----
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0244")
     @Test
     @DisplayName("expand and contract have their own history table; the contract table does not exist until a contract run")
     void expandAndContractAreSeparate() {
@@ -214,6 +226,7 @@ class MigrationRunnerTest {
 
     // ---- placeholder ----
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0245")
     @Test
     @DisplayName("${long_text} becomes the declaration that the SqlBuilder dialect gives for the product; a 400,000 character text with Korean survives, and the digest is that of the file before the replacement")
     void theLongTextPlaceholderIsReplaced() {
@@ -232,6 +245,7 @@ class MigrationRunnerTest {
 
     // ---- encoding ----
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0246")
     @Test
     @DisplayName("the encoding check passes on the embedded H2 database (the negative path needs a database in another encoding and is not tested here)")
     void theEncodingCheckPasses() throws SQLException {
@@ -252,6 +266,7 @@ class MigrationRunnerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0247")
     @Test
     @DisplayName("Splits scripts containing -- comments, /* block comments */, escaped single/double quotes, and compensates created table/index on mid-script failure")
     void splitsCommentsQuotesAndCompensatesDdlOnFailure() {
@@ -277,6 +292,7 @@ class MigrationRunnerTest {
         assertThat(tableExists(jdbc, "PUBLIC", "comp_tbl")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0248")
     @Test
     @DisplayName("Legacy pre-sanitization digests are accepted for sanitized expand scripts only, while tampered digests still fail")
     void acceptsLegacyPreSanitizationDigestsForExpandOnly() {

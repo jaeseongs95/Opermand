@@ -12,18 +12,22 @@ import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.domain.redact.VendorOutputRedactor;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The reservation of a command output has to cover the two renderings that are stored, not the raw streams. The test renders streams made of one byte value
  * repeated, for every byte value and for both streams at once, and of the shortest secret that the redactor makes longer, with the redactor and the JSON mapper that the
  * application uses, and compares the real size of the renderings with {@link OutputRendering#maxBytes}.
  */
+@VeridgerKind("UNIT")
 class OutputRenderingTest {
 
     private static final int STREAM_BYTES = 2_000;
 
     private final OutputRendering rendering = new OutputRendering(new VendorOutputRedactor(), JsonMapper.builder().build());
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3993")
     @Test
     @DisplayName("for no byte value, on either stream or on both, do the two renderings take more than the reservation of the cap")
     void noByteValueExceedsTheReservation() {
@@ -37,6 +41,7 @@ class OutputRenderingTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3994")
     @Test
     @DisplayName("the raw size of the old reservation was too small: control characters on both streams take more than twice the cap plus 256 KiB at the default cap")
     void theRawReservationWasTooSmall() {
@@ -50,6 +55,7 @@ class OutputRenderingTest {
         assertThat(rendered).isLessThanOrEqualTo(OutputRendering.maxBytes(cap));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3995")
     @Test
     @DisplayName("a secret that the redactor replaces by a longer marker, repeated to the cap, still fits")
     void aSecretThatGrowsStillFits() {
@@ -61,6 +67,7 @@ class OutputRenderingTest {
         assertThat(rendered).isLessThanOrEqualTo(OutputRendering.maxBytes(stream.length));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3996")
     @Test
     @DisplayName("the reservation is a bound of the largest rendering, grows with the cap, and does not wrap round for the largest cap the execution limits allow")
     void theBoundIsMonotonicAndDoesNotOverflow() {

@@ -69,7 +69,7 @@ public class OperationsService {
 
     /**
      * The operation, after it waited up to {@code wait} for a change (no wait at all for a zero wait or a terminal operation). A running operation is returned as it
-     * is, never waited for to its end by default (B-242). A caller that stops waiting ({@code cancel}) ends only its wait: the operation is not cancelled (B-193).
+     * is, never waited for to its end by default (B-242). A caller that stops waiting ({@code cancel}) ends only its wait: the operation is not canceled (B-193).
      */
     public CompletionStage<Observation> observe(OperationId id, Duration wait, CancelToken cancel) {
         Operation first = require(id);
@@ -130,7 +130,7 @@ public class OperationsService {
     }
 
     /**
-     * Cancels the operation itself (no replacement is submitted, B-241): before dispatch it is cancelled at once, while it runs it becomes {@code TERMINATING} and the
+     * Cancels the operation itself (no replacement is submitted, B-241): before dispatch it is canceled at once, while it runs it becomes {@code TERMINATING} and the
      * running execution is asked to stop; the stop is not confirmed until the executor settles (B-194). An operation that already ended is returned unchanged.
      */
     public Operation cancel(OperationId id) {

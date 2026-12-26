@@ -33,11 +33,14 @@ import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies EV-09 OS keychain credential resolution in {@link EnvironmentCredentialSource} when a
  * {@link KeychainCredentialProvider} is present.
  */
+@VeridgerKind("SEC")
 class EnvironmentCredentialSourceKeychainTest {
 
     private static final ValidatorFactory VALIDATOR_FACTORY = Validation.buildDefaultValidatorFactory();
@@ -51,6 +54,7 @@ class EnvironmentCredentialSourceKeychainTest {
     @TempDir
     Path tempDir;
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0792")
     @Test
     @DisplayName("VR-396: keychainEntry with keyRef uses keychain secret as PEM private key without reading disk")
     void keychainEntryWithKeyRefUsesSecretAsPrivateKey() throws IOException {
@@ -77,6 +81,7 @@ class EnvironmentCredentialSourceKeychainTest {
         assertThat(new String(((Setting.Given<SecretValue>) key.passphrase()).value().reveal())).isEqualTo("pass123");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0793")
     @Test
     @DisplayName("VR-397: keychainEntry defaults empty service to 'ssh-mcp' and empty account to profile alias")
     void keychainEntryDefaultsServiceAndAccount() throws IOException {
@@ -96,6 +101,7 @@ class EnvironmentCredentialSourceKeychainTest {
         assertThat(acctOnly).isInstanceOf(CredentialLookup.Resolved.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0794")
     @Test
     @DisplayName("NotFound from keychain yields CredentialLookup.Missing naming service/account; Unavailable yields Unsupported")
     void notFoundYieldsMissingAndUnavailableYieldsUnsupported() throws IOException {

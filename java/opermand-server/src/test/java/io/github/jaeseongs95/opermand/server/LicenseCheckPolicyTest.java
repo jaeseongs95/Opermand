@@ -8,17 +8,21 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies AGPL-3.0-or-later dependency license policy rules in
  * {@code java/build-logic/src/main/java/io/github/jaeseongs95/opermand/buildlogic/LicenseCheckPlugin.java}
  * so incompatible licenses (EPL-1.0, EPL-2.0, CDDL-1.0) and substring MIT false positives are not accepted.
  */
+@VeridgerKind("SEC")
 class LicenseCheckPolicyTest {
 
     private static final String PLUGIN_SOURCE =
         "java/build-logic/src/main/java/io/github/jaeseongs95/opermand/buildlogic/LicenseCheckPlugin.java";
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0928")
     @Test
     @DisplayName("license check excludes incompatible EPL/CDDL from allowlist, uses word-boundary MIT matching, and embeds negative self-checks")
     void licenseCheckEnforcesAgplCompatibilityAndWordBoundaries() throws IOException {

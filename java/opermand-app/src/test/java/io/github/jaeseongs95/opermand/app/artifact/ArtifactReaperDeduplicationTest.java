@@ -23,11 +23,15 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.domain.operation.Elevation;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ArtifactReaperDeduplicationTest {
 
     private static final Instant NOW = Instant.parse("2026-12-10T00:00:00Z");
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3947")
     @Test
     @DisplayName("reap deduplicates artifacts returned by both deleting/consuming and expired lists")
     void reapDeduplicatesOverlappingArtifactIds() {

@@ -24,13 +24,17 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** Domain invariants for {@link CompletionEvidence.OwnerConfirmed} and {@link ReconciledAs}. */
+@VeridgerKind("UNIT")
 class OperationReconciliationInvariantsTest {
 
     private static final Instant T0 = Instant.parse("2026-11-30T00:00:00Z");
     private static final Sha256Digester DIGEST = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3767")
     @Test
     @DisplayName("ExecutionOutcome rejects OwnerConfirmed evidence")
     void executionOutcomeRejectsOwnerConfirmed() {
@@ -42,6 +46,7 @@ class OperationReconciliationInvariantsTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3768")
     @Test
     @DisplayName("Operation.reconcile populates ReconciledAs while preserving finishedAt and prior NoResult")
     void reconcilePopulatesReconciledAs() {

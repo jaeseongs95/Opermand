@@ -1,9 +1,6 @@
 package io.github.jaeseongs95.opermand.web.mcp.oauth;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.CharacterCodingException;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
@@ -33,6 +30,7 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService.DcrResult;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService.TokenExchangeResult;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthTokenService.TokenRequest;
+import io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthProtocolError;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
@@ -311,34 +309,15 @@ public final class OAuthTokenController {
     }
 
     private static Optional<byte[]> readBoundedDcrBody(HttpServletRequest request) {
-        long contentLength = request.getContentLengthLong();
-        if (contentLength > MAX_DCR_BODY_BYTES) {
-            return Optional.empty();
-        }
-        try (InputStream in = request.getInputStream()) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(MAX_DCR_BODY_BYTES, 4096));
-            byte[] buf = new byte[4096];
-            int total = 0;
-            int read;
-            while ((read = in.read(buf)) >= 0) {
-                total += read;
-                if (total > MAX_DCR_BODY_BYTES) {
-                    return Optional.empty();
-                }
-                out.write(buf, 0, read);
-            }
-            return Optional.of(out.toByteArray());
+        try {
+            return Optional.ofNullable(AdminRequestPolicy.readBoundedBytes(request, MAX_DCR_BODY_BYTES));
         } catch (IOException ex) {
             return Optional.empty();
         }
     }
 
     private static Optional<String> decodeStrictUtf8(byte[] bytes) {
-        try {
-            return Optional.of(AdminRequestPolicy.decodeUtf8Strict(bytes));
-        } catch (CharacterCodingException ex) {
-            return Optional.empty();
-        }
+        return AdminRequestPolicy.decodeStrictUtf8Optional(bytes);
     }
 
     private static ResponseEntity<Object> rateLimitedResponse(long retryAfter) {

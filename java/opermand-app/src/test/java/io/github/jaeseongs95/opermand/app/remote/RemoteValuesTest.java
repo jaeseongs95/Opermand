@@ -19,14 +19,18 @@ import io.github.jaeseongs95.opermand.domain.target.AuthMethod;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The values the ports are made of: commands, secrets, file requests, plans (stage 3 design 2.2, 2.3, 4.6, 6.1). */
+@VeridgerKind("UNIT")
 class RemoteValuesTest {
 
     private static final RemoteTarget TARGET = new RemoteTarget(new TargetId("web-1"), TargetRevision.of("a".repeat(64)), new ProfileAlias("web-rw"), AccessMode.READ_WRITE);
     private static final Digest DIGEST = new Digest("b".repeat(64));
     private static final FixedRemoteCommand PROBE = new FixedRemoteCommand("sudo-probe", "sudo -n true");
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4094")
     @Test
     @DisplayName("S3-TP-04 a prepared command has a line, input bytes and a kind, and its text shows the sizes and never the line or the input")
     void preparedCommandHidesItsContent() {
@@ -37,6 +41,7 @@ class RemoteValuesTest {
         assertThatThrownBy(() -> new PreparedCommand("a\0b", StdinBytes.none(), CommandKind.COMMAND)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4095")
     @Test
     @DisplayName("S3-TP-06 the input bytes are copied in and out, and two inputs with the same bytes are equal")
     void stdinBytesAreCopied() {
@@ -50,6 +55,7 @@ class RemoteValuesTest {
         assertThat(StdinBytes.none().length()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4096")
     @Test
     @DisplayName("S3-TP-06 a script argument has no NUL, and the working directory is a value of two variants")
     void sourceArgumentsAndWorkingDirectory() {
@@ -60,6 +66,7 @@ class RemoteValuesTest {
         assertThatThrownBy(() -> new WorkingDirectory.At(null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4097")
     @Test
     @DisplayName("S3-SS-10 a secret does not appear in its own text, in the text of a credential, or in the text of the Setting that holds it")
     void secretsAreNotPrinted() {
@@ -76,6 +83,7 @@ class RemoteValuesTest {
         assertThat(password.length()).isEqualTo("hunter2-password".length());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4098")
     @Test
     @DisplayName("S3-SS-10 a secret is copied, equal by content, and never empty")
     void secretsAreCopiedAndNotEmpty() {
@@ -87,6 +95,7 @@ class RemoteValuesTest {
         assertThatThrownBy(() -> SecretValue.of("")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4099")
     @Test
     @DisplayName("S3-SS-10 a credential lookup that missed names at least one place, and a miss names its place")
     void missingCredentialsNameWhereTheyWereSearched() {
@@ -97,16 +106,18 @@ class RemoteValuesTest {
         assertThat(new CredentialLookup.Unsupported(AuthMethod.KEYCHAIN).method()).isEqualTo(AuthMethod.KEYCHAIN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4100")
     @Test
     @DisplayName("S3-SF-12 a file mode is nine permission bits and is written as three octal digits")
     void fileModeIsNineBits() {
-        assertThat(new FileMode(0600).octal()).isEqualTo("600");
+        assertThat(new FileMode(0x180).octal()).isEqualTo("600");
         assertThat(new FileMode(0).octal()).isEqualTo("000");
-        assertThat(new FileMode(0777).octal()).isEqualTo("777");
-        assertThatThrownBy(() -> new FileMode(01000)).isInstanceOf(IllegalArgumentException.class);
+        assertThat(new FileMode(0x1FF).octal()).isEqualTo("777");
+        assertThatThrownBy(() -> new FileMode(0x200)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new FileMode(-1)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4101")
     @Test
     @DisplayName("S3-EL-04 an elevated file access needs a plan the target supports, and a plan is a value that carries its probe")
     void elevatedAccessNeedsASupportedPlan() {
@@ -116,6 +127,7 @@ class RemoteValuesTest {
         assertThatThrownBy(() -> new ElevationPlan.SudoNonInteractive(null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4102")
     @Test
     @DisplayName("S3-AG-10 a fixed command has a short lower-case label and a line without NUL; nothing of a caller is in it")
     void fixedCommandsAreChecked() {
@@ -126,6 +138,7 @@ class RemoteValuesTest {
         assertThatThrownBy(() -> new FixedRemoteCommand("ok", "true\0")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4103")
     @Test
     @DisplayName("S3-SF-07 an upload request holds a file of 0 to 64 MiB, and every part of a file request is required")
     void uploadRequestBoundsTheSize() {
@@ -143,6 +156,7 @@ class RemoteValuesTest {
         assertThatThrownBy(() -> new DownloadRequest(TARGET, path, null, none, TransferLimits.defaults())).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4104")
     @Test
     @DisplayName("S3-SF-15 a path policy binding says whether a target has a root rule and in which syntax; a decision names the root it enforces")
     void pathPolicyValues() {
@@ -152,6 +166,7 @@ class RemoteValuesTest {
         assertThatThrownBy(() -> new PathPolicyDecision.Enforce(null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4105")
     @Test
     @DisplayName("S3-EX-01 a remote target and a remote execution need every part")
     void remoteTargetAndExecutionNeedEveryPart() {

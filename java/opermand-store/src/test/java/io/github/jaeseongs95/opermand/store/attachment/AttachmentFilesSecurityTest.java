@@ -17,13 +17,17 @@ import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies {@link AttachmentFiles} refuses linked roots and ancestors (NTFS junctions on Windows, symlinks on POSIX)
  * without traversing external targets.
  */
+@VeridgerKind("SEC")
 class AttachmentFilesSecurityTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0506")
     @Test
     @DisplayName("storedFilesOlderThan refuses linked attachments root without enumerating files inside external target")
     void storedFilesOlderThanRefusesLinkedRoot(@TempDir Path dir) throws Exception {
@@ -44,6 +48,7 @@ class AttachmentFilesSecurityTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0507")
     @Test
     @DisplayName("storedFilesOlderThan skips linked bucket directory inside a real attachments root without enumerating external files")
     void storedFilesOlderThanSkipsLinkedBucket(@TempDir Path dir) throws Exception {

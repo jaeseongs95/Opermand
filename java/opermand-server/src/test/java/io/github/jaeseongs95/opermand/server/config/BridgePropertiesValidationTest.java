@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.util.Map;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -13,9 +14,13 @@ import org.springframework.core.convert.support.DefaultConversionService;
 import org.springframework.core.env.MutablePropertySources;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.core.env.SystemEnvironmentPropertySource;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class BridgePropertiesValidationTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4325")
     @Test
     @DisplayName("BRIDGE_OIDC_OWNER_SUBJECT rejects comma or whitespace without echoing the configured value")
     void oidcOwnerSubjectRejectsMultipleValuesWithoutEchoing() {
@@ -31,6 +36,7 @@ class BridgePropertiesValidationTest {
         assertThat(new BridgeProperties.Oidc.Owner("auth0|single-owner-123").subject()).isEqualTo("auth0|single-owner-123");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4326")
     @Test
     @DisplayName("SecretValue properties never reveal secret text through toString()")
     void secretPropertiesNeverLeakInToString() {
@@ -58,6 +64,7 @@ class BridgePropertiesValidationTest {
             .contains("SecretValue[redacted]");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4327")
     @Test
     @DisplayName("Rejects invalid ports, auth modes, origins, transfer limits, capacities, and non-https source URL")
     void rejectsInvalidPropertyValues() {
@@ -102,7 +109,7 @@ class BridgePropertiesValidationTest {
     private static Binder binderFor(Map<String, Object> env, DefaultConversionService conversion) {
         StandardEnvironment isolated = new StandardEnvironment() {
             @Override
-            protected void customizePropertySources(MutablePropertySources propertySources) {
+            protected void customizePropertySources(@NonNull MutablePropertySources propertySources) {
                 // Keep test binding isolated from host OS environment and JVM system properties.
             }
         };
@@ -110,6 +117,7 @@ class BridgePropertiesValidationTest {
         return new Binder(ConfigurationPropertySources.get(isolated), null, conversion);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4328")
     @Test
     @DisplayName("Null nested components populate safe defaults, host key modes resolve, and Vault URL/mount validation handles edge formats")
     void defaultsAndEdgeValidationsWork() {

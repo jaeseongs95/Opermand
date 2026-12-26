@@ -122,7 +122,7 @@ public class SessionProbeController {
     public SessionProbeResponse probe(HttpServletRequest request, Authentication authentication) {
         AdminSessionFamily family = AdminPersistentSessionService.currentRecord(request).orElse(null);
         HttpSession session = request.getSession(false);
-        if (!hasAuthenticatedSession(authentication, family, session)) {
+        if (lacksAuthenticatedSession(authentication, family, session)) {
             return new SessionProbeResponse(
                 settings.authMode().wire(),
                 false,
@@ -158,10 +158,10 @@ public class SessionProbeController {
             && !sessionAdapter.isExpired(session);
     }
 
-    private boolean hasAuthenticatedSession(Authentication authentication, AdminSessionFamily family, HttpSession session) {
-        return authentication != null
-            && authentication.isAuthenticated()
-            && (family != null || isValidHttpSession(session));
+    private boolean lacksAuthenticatedSession(Authentication authentication, AdminSessionFamily family, HttpSession session) {
+        return authentication == null
+            || !authentication.isAuthenticated()
+            || (family == null && !isValidHttpSession(session));
     }
 
     private String resolveCsrfToken(HttpServletRequest request) {
@@ -227,7 +227,7 @@ public class SessionProbeController {
         AdminSessionFamily family = AdminPersistentSessionService.currentRecord(request).orElse(null);
         HttpSession session = request.getSession(false);
         boolean validHttpSession = isValidHttpSession(session);
-        if (!hasAuthenticatedSession(authentication, family, session)) {
+        if (lacksAuthenticatedSession(authentication, family, session)) {
             return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
         }
         ResponseEntity<Object> formatError = validateJsonPostRequest(request);
@@ -241,7 +241,7 @@ public class SessionProbeController {
     }
 
     private ResponseEntity<Object> validateJsonOwnerPost(HttpServletRequest request, Authentication authentication) {
-        if (!isOwnerSessionValid(request, authentication)) {
+        if (isOwnerSessionInvalid(request, authentication)) {
             return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
         }
         return validateJsonPostRequest(request);
@@ -358,7 +358,7 @@ public class SessionProbeController {
 
     @GetMapping("/api/session/policy")
     public ResponseEntity<Object> getPolicy(HttpServletRequest request, Authentication authentication) {
-        if (!isOwnerSessionValid(request, authentication)) {
+        if (isOwnerSessionInvalid(request, authentication)) {
             return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
         }
         if (hasQueryString(request)) {
@@ -440,7 +440,7 @@ public class SessionProbeController {
         HttpServletResponse response,
         Authentication authentication
     ) {
-        if (!isOwnerSessionValid(request, authentication)) {
+        if (isOwnerSessionInvalid(request, authentication)) {
             return refusal(HttpStatus.UNAUTHORIZED, WebLayerErrorCode.UNAUTHENTICATED.name());
         }
         if (hasQueryString(request)) {
@@ -523,21 +523,21 @@ public class SessionProbeController {
         return "owner";
     }
 
-    private boolean isOwnerSessionValid(HttpServletRequest request, Authentication authentication) {
+    private boolean isOwnerSessionInvalid(HttpServletRequest request, Authentication authentication) {
         if (authentication == null || !authentication.isAuthenticated()) {
-            return false;
+            return true;
         }
         boolean hasOwner = authentication.getAuthorities().stream()
             .anyMatch(a -> BearerTokenAuthenticationProvider.ROLE_OWNER.equals(a.getAuthority()));
         if (!hasOwner) {
-            return false;
+            return true;
         }
         AdminSessionFamily rec = AdminPersistentSessionService.currentRecord(request).orElse(null);
         if (rec != null) {
-            return persistentSessionService != null && persistentSessionService.isFamilyStillActive(rec);
+            return persistentSessionService == null || !persistentSessionService.isFamilyStillActive(rec);
         }
         HttpSession session = request.getSession(false);
-        return session != null && sessionAdapter.isAuthenticatedSession(session) && !sessionAdapter.isExpired(session);
+        return session == null || !sessionAdapter.isAuthenticatedSession(session) || sessionAdapter.isExpired(session);
     }
 
     private boolean isStepUpFresh(HttpServletRequest request) {
@@ -576,11 +576,7 @@ public class SessionProbeController {
     }
 
     private static Optional<String> decodeStrictUtf8(byte[] bytes) {
-        try {
-            return Optional.of(AdminRequestPolicy.decodeUtf8Strict(bytes));
-        } catch (CharacterCodingException ex) {
-            return Optional.empty();
-        }
+        return AdminRequestPolicy.decodeStrictUtf8Optional(bytes);
     }
 
     private static ParsedPolicyBody readPolicyBody(HttpServletRequest request) throws IOException {
@@ -745,18 +741,7 @@ public class SessionProbeController {
     }
 
     private static byte[] readBoundedBody(HttpServletRequest request) throws IOException {
-        ByteArrayOutputStream out = new ByteArrayOutputStream();
-        byte[] buf = new byte[512];
-        try (InputStream in = request.getInputStream()) {
-            int n;
-            while ((n = in.read(buf)) != -1) {
-                if (out.size() + n > MAX_REAUTH_BODY_BYTES) {
-                    return null;
-                }
-                out.write(buf, 0, n);
-            }
-        }
-        return out.toByteArray();
+        return AdminRequestPolicy.readBoundedBytes(request, MAX_REAUTH_BODY_BYTES);
     }
 
     private record SessionTiming(

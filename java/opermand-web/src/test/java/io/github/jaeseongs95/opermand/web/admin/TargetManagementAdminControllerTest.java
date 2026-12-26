@@ -58,7 +58,10 @@ import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class TargetManagementAdminControllerTest {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
@@ -98,6 +101,7 @@ class TargetManagementAdminControllerTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0403")
     @Test
     @DisplayName("exercises all 5 endpoints, step-up enforcement, bounded body check, and error mappings")
     void exercisesEndpointsAndValidations() throws Exception {
@@ -194,6 +198,7 @@ class TargetManagementAdminControllerTest {
             .andExpect(jsonPath("$.code").value("TARGET_BODY_TOO_LARGE"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0404")
     @Test
     @DisplayName("maps all TargetManagementError variants and rejects malformed JSON field types/enums with 400")
     void coversErrorTranslationsAndInputBoundaries() throws Exception {
@@ -326,6 +331,7 @@ class TargetManagementAdminControllerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0405")
     @Test
     @DisplayName("parses desktop backend variants and optional null/blank fields with strict defaults")
     void parsesDesktopBackendsAndOptionalFieldDefaults() throws Exception {
@@ -415,6 +421,7 @@ class TargetManagementAdminControllerTest {
         assertThat(port.lastUpdate).isNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0406")
     @ParameterizedTest
     @DisplayName("rejects invalid desktop blocks, incompatible backend attributes, and numeric overflows with 400 INVALID_TARGET_CONFIG")
     @ValueSource(strings = {
@@ -460,6 +467,7 @@ class TargetManagementAdminControllerTest {
             .andExpect(jsonPath("$.code").value("INVALID_TARGET_CONFIG"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0407")
     @Test
     @DisplayName("rejects invalid path target ID directly with 400 INVALID_TARGET_CONFIG")
     void rejectsInvalidPathTargetIdDirectly() {
@@ -476,6 +484,7 @@ class TargetManagementAdminControllerTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0408")
     @Test
     @DisplayName("preserves IllegalArgumentException cause when desktop configuration fails domain validation")
     void preservesCauseWhenDesktopConfigurationFailsValidation() {

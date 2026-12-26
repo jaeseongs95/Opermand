@@ -212,8 +212,11 @@ import io.github.jaeseongs95.opermand.web.presentation.HttpStatusTable;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.presentation.ResultPresenter;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** Direct unit tests for all 15 public MCP tools and edge/error branches in {@link PublicToolDefinitions}. */
+@VeridgerKind("INT")
 class PublicToolDefinitionsTest {
 
     private static final Instant NOW = Instant.parse("2026-12-01T00:00:00Z");
@@ -223,6 +226,7 @@ class PublicToolDefinitionsTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final McpJsonMapper mcpJson = new JacksonMcpJsonMapper(json);
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0411")
     @Test
     @DisplayName("Covers submit command/source/download validation, Windows drive roots, target resolution, and source plan cleanup")
     void coversSubmitKindsValidationAndSourceCleanup() {
@@ -231,7 +235,7 @@ class PublicToolDefinitionsTest {
         ResolvedTarget windowsSrc = resolvedTarget("win-src", TargetOs.WINDOWS, true, new DesktopSettings.Rdp(Toggle.ON, SecretReference.parse("secret://local-file/rdp"), DesktopGeometry.standard()));
         ResolvedTarget linuxXvnc = resolvedTarget("xvnc", TargetOs.LINUX, true, new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
 
-        Fixture f = new Fixture(List.of(linuxDefault, winNoSrc, windowsSrc, linuxXvnc), null);
+        Fixture f = new Fixture(List.of(linuxDefault, winNoSrc, windowsSrc, linuxXvnc));
 
         // 1. targets tool
         CallToolResult targetsRes = invoke(f.specs, "targets", Map.of());
@@ -361,13 +365,14 @@ class PublicToolDefinitionsTest {
         f.backlogFull.set(false);
 
         // 9. Multi-target without "default" refuses omitted target with OPERATION_INPUT_REQUIRED
-        Fixture noDefaultFixture = new Fixture(List.of(winNoSrc, windowsSrc), null);
+        Fixture noDefaultFixture = new Fixture(List.of(winNoSrc, windowsSrc));
         assertError(invoke(noDefaultFixture.specs, "submit", Map.of(
             "kind", "command", "operationKey", "op_no_default_000001",
             "expectedTargetRevision", winNoSrc.revision().hex(), "command", "echo hi"
         )), "OPERATION_INPUT_REQUIRED");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0412")
     @Test
     @DisplayName("Covers observe error paths, cancel, files, artifact tools, numeric parsers, and desktop session states")
     void coversObserveFilesArtifactsNumbersAndDesktopStates() {
@@ -376,7 +381,7 @@ class PublicToolDefinitionsTest {
         ResolvedTarget linuxXvnc = resolvedTarget("xvnc", TargetOs.LINUX, true, new DesktopSettings.ManagedXvnc(Toggle.ON, DesktopGeometry.standard()));
         ResolvedTarget winRdp = resolvedTarget("win-rdp", TargetOs.WINDOWS, true, new DesktopSettings.Rdp(Toggle.ON, SecretReference.parse("secret://local-file/rdp"), DesktopGeometry.standard()));
 
-        Fixture f = new Fixture(List.of(linuxDefault, linuxNoDesk, linuxXvnc, winRdp), null);
+        Fixture f = new Fixture(List.of(linuxDefault, linuxNoDesk, linuxXvnc, winRdp));
 
         // Submit one command to observe and cancel
         CallToolResult submitted = invoke(f.specs, "submit", Map.of(
@@ -570,19 +575,9 @@ class PublicToolDefinitionsTest {
             "operationKey", "op_art_badsha_000001", "target", "default", "expectedTargetRevision", linuxDefault.revision().hex(),
             "fileName", "a.bin", "size", 1, "sha256", "not-sha", "remotePath", "/tmp/a.bin"
         )), "ARTIFACT_INVALID_HASH");
-
-        // McpServerConfiguration beans: customizer and resources
-        CardResource card = new CardResource();
-        McpToolCatalog catalog = new McpToolCatalog(json, card, SourceOffer.resolve("", "3.0.1"));
-        var bpp = McpServerConfiguration.mcpServerPropertiesCustomizer(fixedProvider(catalog));
-        org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerProperties props =
-            new org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerProperties();
-        bpp.postProcessAfterInitialization(props, "mcpServerProperties");
-        assertThat(props.getName()).isEqualTo(catalog.serverName());
-        assertThat(bpp.postProcessAfterInitialization("other", "other")).isEqualTo("other");
-        assertThat(new McpServerConfiguration().mcpResources(card)).hasSize(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0413")
     @Test
     @DisplayName("Delegates all five desktop MCP tools through DesktopMcpPort with PNG image content, input validation, and error propagation")
     void delegatesDesktopToolsThroughDesktopMcpPort() {
@@ -617,7 +612,8 @@ class PublicToolDefinitionsTest {
         assertThat(f1.pngBytes()).containsExactly(samplePng);
         assertThat(f1).isEqualTo(new DesktopMcpPort.ObservedFrame(frameData, samplePng));
         assertThat(f1.hashCode()).isEqualTo(new DesktopMcpPort.ObservedFrame(frameData, samplePng).hashCode());
-        assertThat(f1.equals("other")).isFalse();
+        Object otherType = new Object();
+        assertThat(f1.equals(otherType)).isFalse();
         assertThat(f1).isNotEqualTo(new DesktopMcpPort.ObservedFrame(frameData, new byte[] {1, 2}));
         FrameData otherFrame = new FrameData(
             sessionUuid, 1L, "default", revHex,
@@ -681,7 +677,7 @@ class PublicToolDefinitionsTest {
             }
         };
 
-        Fixture f = new Fixture(List.of(linuxDefault), null, fixedProvider(port));
+        Fixture f = new Fixture(List.of(linuxDefault), fixedProvider(port));
 
         // 1. desktop-open
         CallToolResult opened = invoke(f.specs, "desktop-open", Map.of(
@@ -789,15 +785,16 @@ class PublicToolDefinitionsTest {
         assertError(invoke(f.specs, "desktop-observe", Map.of("sessionId", sessionUuid, "epoch", 1)), "DESKTOP_TRANSPORT_CLOSED");
 
         // 8. 20-arg constructor handles null ObjectProvider cleanly
-        Fixture nullProviderFixture = new Fixture(List.of(linuxDefault), null, null);
+        Fixture nullProviderFixture = new Fixture(List.of(linuxDefault), (ObjectProvider<DesktopMcpPort>) null);
         assertThat(nullProviderFixture.specs).containsKey("desktop-open");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0414")
     @Test
     @DisplayName("isolates MCP agent callers across submit key collisions and observe/cancel operations")
     void isolatesMcpAgentCallers() {
         ResolvedTarget linuxDefault = resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop());
-        Fixture f = new Fixture(List.of(linuxDefault), null);
+        Fixture f = new Fixture(List.of(linuxDefault));
         String revHex = linuxDefault.revision().hex();
 
         try {
@@ -883,12 +880,16 @@ class PublicToolDefinitionsTest {
         final List<McpTool> tools;
         final Map<String, SyncToolSpecification> specs;
 
+        Fixture(List<ResolvedTarget> targets) {
+            this(targets, null, null, false);
+        }
+
         Fixture(List<ResolvedTarget> targets, DesktopLeaseBackend configuredBackend) {
             this(targets, configuredBackend, null, false);
         }
 
-        Fixture(List<ResolvedTarget> targets, DesktopLeaseBackend configuredBackend, ObjectProvider<DesktopMcpPort> desktopMcpPortProvider) {
-            this(targets, configuredBackend, desktopMcpPortProvider, true);
+        Fixture(List<ResolvedTarget> targets, ObjectProvider<DesktopMcpPort> desktopMcpPortProvider) {
+            this(targets, null, desktopMcpPortProvider, true);
         }
 
         private Fixture(
@@ -1125,7 +1126,7 @@ class PublicToolDefinitionsTest {
 
     static List<McpTool> registeredPublicTools() {
         PublicToolDefinitionsTest holder = new PublicToolDefinitionsTest();
-        return holder.new Fixture(List.of(resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop())), null).tools;
+        return holder.new Fixture(List.of(resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop()))).tools;
     }
 
     private static ResolvedTarget resolvedTarget(String id, TargetOs os, boolean withSourceRuntime, DesktopSettings desktop) {

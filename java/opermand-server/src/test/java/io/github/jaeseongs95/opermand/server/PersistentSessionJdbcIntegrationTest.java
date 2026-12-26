@@ -25,6 +25,8 @@ import tools.jackson.databind.json.JsonMapper;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
 import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * End-to-end integration test proving persistent admin sessions work with real JDBC migrations
@@ -32,6 +34,7 @@ import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
  * token replay, client fingerprint mismatch, and logout. Rejected requests return clean 401/302 responses
  * and clear cookies instead of throwing DB constraint HTTP 500 errors.
  */
+@VeridgerKind("INT")
 class PersistentSessionJdbcIntegrationTest {
 
     private static final String MCP_TOKEN = "mcp-jdbc-session-token";
@@ -55,6 +58,7 @@ class PersistentSessionJdbcIntegrationTest {
     private record Reply(int status, HttpHeaders headers, String body) {
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0996")
     @Test
     @DisplayName("Real JDBC persistent sessions handle expiration, TTL clamp, config mismatch, replay, client mismatch, and logout cleanly")
     void persistentSessionLifecycleOverRealJdbc(@TempDir Path root) throws Exception {

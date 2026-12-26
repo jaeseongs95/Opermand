@@ -25,9 +25,13 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class OAuthCoreServicesTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0421")
     @Test
     void runtimePolicyEnforcesBoundsAndCrossFieldInvariant() {
         OAuthRuntimePolicy defaults = OAuthRuntimePolicy.defaults();
@@ -58,6 +62,7 @@ class OAuthCoreServicesTest {
         )).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0422")
     @Test
     void uriPolicyEnforcesHttpsLoopbackAndNoFragmentsOrUserinfo() {
         OAuthUriPolicy policy = new OAuthUriPolicy();
@@ -88,6 +93,7 @@ class OAuthCoreServicesTest {
         )).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0423")
     @Test
     void pkceS256VerificationWorksAndRejectsTamperedVerifier() throws Exception {
         String verifier = OAuthTokens.randomOpaqueToken(new SecureRandom(), 32);
@@ -97,6 +103,7 @@ class OAuthCoreServicesTest {
         assertThat(OAuthTokens.verifyPkceS256(verifier + "x", challenge)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0424")
     @Test
     void ed25519AccessTokenCodecSignsVerifiesAndDistinguishesExpiredValidSignature() throws Exception {
         KeyPairGenerator kpg = KeyPairGenerator.getInstance("Ed25519");
@@ -140,6 +147,7 @@ class OAuthCoreServicesTest {
         assertThat(wrongAud).isInstanceOf(VerifyResult.Invalid.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0425")
     @Test
     void uriPolicyRejectsTraversalDoubleSlashBackslashAndNullGuards() {
         OAuthUriPolicy policy = new OAuthUriPolicy();
@@ -172,6 +180,7 @@ class OAuthCoreServicesTest {
         assertThat(policy.normalizeResourceUrl("HTTPS://MCP.Example:443/mcp/")).isEqualTo("https://mcp.example/mcp");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0426")
     @Test
     void uriPolicyAndSettingsSnapshotRejectHiddenAndInvalidUnicodeCharacters() {
         OAuthUriPolicy policy = new OAuthUriPolicy();

@@ -30,14 +30,18 @@ import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.Reconciliation;
 import io.github.jaeseongs95.opermand.domain.operation.RemoteState;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The mapping of a transfer's answer to the outcome an operation settles from, without any I/O. */
+@VeridgerKind("UNIT")
 class TransferOutcomesTest {
 
     private static final Duration DEADLINE = Duration.ofSeconds(120);
 
     private final TransferOutcomes outcomes = new TransferOutcomes();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4028")
     @Test
     @DisplayName("S3-AR-02 / S3-AR-03: the three reservation refusals are three codes with their own numbers, at stage OPERATION and NOT_STARTED, FAILED and never unknown")
     void eachReservationRefusalHasItsOwnCodeAndNumbers() {
@@ -60,6 +64,7 @@ class TransferOutcomesTest {
         assertThat(ArtifactRefusal.of(new ArtifactReservation.FileTooLarge(2, 1)).code()).isEqualTo(ArtifactErrorCode.FILE_TOO_LARGE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4029")
     @ParameterizedTest
     @EnumSource(TransferFailureCause.class)
     @DisplayName("S3-SF-09 / a download that did not get to its effect is NOT_DISPATCHED, needs no reconciliation and is FAILED (or CANCELLED when the owner asked), whatever the cause")
@@ -72,6 +77,7 @@ class TransferOutcomesTest {
         assertThat(outcome.evidence()).isInstanceOf(CompletionEvidence.NoEvidence.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4030")
     @Test
     @DisplayName("S3-SF-08: a permission refusal of a read is a classified failure with its own code text and the SFTP status, not a lost transport")
     void aPermissionRefusalIsNotATransportFailure() {
@@ -84,6 +90,7 @@ class TransferOutcomesTest {
         assertThat(denied.verdict()).isEqualTo(OperationState.FAILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4031")
     @Test
     @DisplayName("a failure of the portal's own storage or code has its own sentence, while a failure to write the local file keeps the file-write sentence")
     void portalFailureAndLocalFileFailureKeepTheirOwnSentences() {
@@ -102,6 +109,7 @@ class TransferOutcomesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4032")
     @Test
     @DisplayName("a fetched file is no outcome by itself (the use case stores and verifies it first), and a completion carries the evidence or it is not a completion")
     void aCompletionNeedsItsEvidence() {
@@ -112,6 +120,7 @@ class TransferOutcomesTest {
         assertThat(outcomes.completed(new CompletionEvidence.FileRead(false), "done").verdict()).isEqualTo(OperationState.UNKNOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4033")
     @ParameterizedTest
     @EnumSource(TransferErrorCode.class)
     @DisplayName("every TransferErrorCode renders a descriptive prefixed refusal sentence")
@@ -122,6 +131,7 @@ class TransferOutcomesTest {
         assertThat(outcome.texts().getFirst()).startsWith(code.name() + ": ");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4034")
     @Test
     @DisplayName("CleanupUnconfirmed upload outcome settles as UNKNOWN requiring reconciliation and names the leftover temporary file")
     void cleanupUnconfirmedUploadSettlesAsUnknown() {

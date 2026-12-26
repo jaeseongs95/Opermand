@@ -56,7 +56,10 @@ install -d -m 0755 "$STAGE_DIR/DEBIAN"
 install -d -m 0755 "$STAGE_DIR/usr/lib/opermand"
 install -d -m 0755 "$STAGE_DIR/lib/systemd/system"
 
-sed "s/^Version:.*/Version: $VERSION/" "$SCRIPT_DIR/control" > "$STAGE_DIR/DEBIAN/control"
+# Debian sorts '~' below the final release so pre-release versions (e.g. 4.6.0-rc.1 -> 4.6.0~rc.1) never outrank 4.6.0.
+DEB_VERSION="${VERSION//-/'~'}"
+
+sed "s/^Version:.*/Version: $DEB_VERSION/" "$SCRIPT_DIR/control" > "$STAGE_DIR/DEBIAN/control"
 chmod 0644 "$STAGE_DIR/DEBIAN/control"
 
 for script in postinst prerm postrm; do
@@ -70,6 +73,6 @@ chmod 0755 "$STAGE_DIR"
 find "$STAGE_DIR/usr" "$STAGE_DIR/lib" -type d -exec chmod 0755 {} +
 
 mkdir -p "$OUT_DIR"
-DEB_FILE="$OUT_DIR/opermand_${VERSION}_all.deb"
+DEB_FILE="$OUT_DIR/opermand_${DEB_VERSION}_all.deb"
 dpkg-deb --build --root-owner-group "$STAGE_DIR" "$DEB_FILE"
 printf 'Built Debian package: %s\n' "$DEB_FILE"

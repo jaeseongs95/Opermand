@@ -20,14 +20,18 @@ import org.junit.jupiter.api.Test;
 import org.springframework.context.ApplicationListener;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.support.GenericApplicationContext;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Unit and real-JVM subprocess regression tests for {@link JvmShutdownHandler}, verifying that
  * supervised restarts run on a non-daemon thread and exit with the requested exit status rather
  * than letting the JVM terminate with status {@code 0} when context container threads stop.
  */
+@VeridgerKind("UNIT")
 class JvmShutdownHandlerTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4286")
     @Test
     @DisplayName("validates constructor arguments")
     void validatesArguments() {
@@ -44,6 +48,7 @@ class JvmShutdownHandlerTest {
         ctx.close();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4287")
     @Test
     @DisplayName("runs context close and jvm exit on a non-daemon thread with the exact requested exit status")
     void runsOnNonDaemonThreadAndForwardsExitCode() throws Exception {
@@ -71,6 +76,7 @@ class JvmShutdownHandlerTest {
         assertThat(codes).containsExactly(ExitCodeRestartRequester.RESTART_EXIT_STATUS);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4288")
     @Test
     @DisplayName("invokes jvm exit once even if shutdown is called repeatedly")
     void isIdempotentAcrossRepeatedCalls() throws Exception {
@@ -92,6 +98,7 @@ class JvmShutdownHandlerTest {
         assertThat(codes).containsExactly(75);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4289")
     @Test
     @DisplayName("still passes requested exit code to jvmExiter when context close throws RuntimeException")
     void passesRequestedExitCodeEvenWhenContextCloseFails() throws Exception {
@@ -136,6 +143,7 @@ class JvmShutdownHandlerTest {
         assertThat(noExitCodes).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4290")
     @Test
     @DisplayName("when exitJvmOnShutdown is false closes asynchronously off the caller thread without calling jvmExiter")
     void closesAsynchronouslyWithoutJvmExitWhenDisabled() throws Exception {
@@ -157,6 +165,7 @@ class JvmShutdownHandlerTest {
         assertThat(codes).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4291")
     @Test
     @DisplayName("executes delayed shutdown on a non-daemon scheduler thread and closes context cleanly")
     void schedulesDelayedShutdownOnNonDaemonThread() throws Exception {
@@ -183,6 +192,7 @@ class JvmShutdownHandlerTest {
         assertThat(codes).containsExactly(75);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4292")
     @Test
     @DisplayName("real JVM subprocess exits with code 75 even when main exits and container non-daemon threads stop on close")
     void realJvmSubprocessExitsWithRestartCode75() throws Exception {

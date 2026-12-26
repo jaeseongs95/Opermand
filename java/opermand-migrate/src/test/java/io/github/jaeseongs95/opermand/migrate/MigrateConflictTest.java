@@ -15,11 +15,14 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationEvent;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Requirement 3: a collision is reported with the 2.x row and the 3.0 operation it collides with, never hidden in an exception, no key is changed to
  * avoid it, and nothing of the run stays in the 3.0 store.
  */
+@VeridgerKind("MIG")
 class MigrateConflictTest {
 
     private static final String EXECUTE = "{\"decision\":\"execute\",\"reasonCode\":\"command_set\",\"policyRevision\":1}";
@@ -34,6 +37,7 @@ class MigrateConflictTest {
         return job(number).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0149")
     @Test
     void aCollisionInTheMiddleLeavesNothingOfTheRunInTheStoreAndNamesBothRows(@TempDir Path root) {
         Path target = root.resolve("v3");
@@ -66,6 +70,7 @@ class MigrateConflictTest {
         assertThat(kit.fingerprint(second.folder())).isEqualTo(sourceBefore);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0150")
     @Test
     void anIdThatTheStoreHoldsUnderAnotherKeyIsAConflictToo(@TempDir Path root) {
         Path target = root.resolve("v3");
@@ -78,6 +83,7 @@ class MigrateConflictTest {
         assertThat(run.output()).contains("CONFLICT ID_IN_TARGET  operations.sqlite#" + id(1));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0151")
     @Test
     void theSameOperationWithAnotherContractUnderTheSameKeyIsAConflict(@TempDir Path root) {
         Path target = root.resolve("v3");
@@ -93,6 +99,7 @@ class MigrateConflictTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0152")
     @Test
     void aRequestKeyTwoOperationsShareIsReportedBeforeAnyStoreIsCreated(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy"))
@@ -108,6 +115,7 @@ class MigrateConflictTest {
         assertThat(target).as("a folder that cannot be moved creates no store").doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0153")
     @Test
     void anIdWithTwoKeysInTwoFilesIsReported(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy"))
@@ -122,6 +130,7 @@ class MigrateConflictTest {
         assertThat(target).doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0154")
     @Test
     void aRequestKeyThatIsNotA3KeyIsReportedAndNeverRewritten(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1).key("short"), done(2)));
@@ -134,6 +143,7 @@ class MigrateConflictTest {
         assertThat(target).doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0155")
     @Test
     void aCommandWithAHiddenCharacterIsReportedAndNeverCleaned(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1).command("echo bell\u0007"), done(2)));
@@ -146,6 +156,7 @@ class MigrateConflictTest {
         assertThat(target).doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0156")
     @Test
     void aJournalWithAnotherSchemaStopsTheRunWithAnError(@TempDir Path root) throws Exception {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(done(1)));

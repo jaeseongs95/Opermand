@@ -28,7 +28,7 @@ import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 /**
  * Who waits for one or more operations to change. A waiter is woken by {@link OperationChanged} and by its
  * own deadline, both from the infrastructure, so no thread sleeps or polls. An abort of the waiter ends the wait
- * and nothing else: the operation is never cancelled by a caller that stops waiting. The number of active waits
+ * and nothing else: the operation is never canceled by a caller that stops waiting. The number of active waits
  * is bounded by the observer capacity ({@code OPERATION_OBSERVER_CAPACITY}), and a multi-operation batch wait
  * ({@link #awaitAny(Map, Duration, CancelToken)}) consumes a single observer slot.
  */

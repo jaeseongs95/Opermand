@@ -17,17 +17,10 @@ import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
-import java.util.ArrayList;
 import java.util.Base64;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
-import java.util.concurrent.CyclicBarrier;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -54,16 +47,20 @@ import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Edge-case and error-path tests for {@link Pat1Envelope}, {@link AttachmentKeyring}, {@link AttachmentFiles}, and {@link JdbcAttachmentStore}.
  */
+@VeridgerKind("SEC")
 class Pat1EnvelopeAndKeyringEdgeTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
     private static final Clock CLOCK = Clock.fixed(T0, ZoneOffset.UTC);
     private static final AttachmentId ID = new AttachmentId("a".repeat(48));
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0524")
     @Test
     @DisplayName("Pat1Envelope rejects truncated envelopes, bad magic, wrong version, malformed key length, and invalid cipher keys")
     void pat1EnvelopeRejectsMalformedEnvelopesAndBadKeys(@TempDir Path dir) {
@@ -113,6 +110,7 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         assertUnreadable(() -> badKeyEnv.decrypt(ID, AttachmentRole.COMMAND_TEXT, sealed), Reason.CORRUPTED_ENVELOPE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0525")
     @Test
     @DisplayName("AttachmentKeyring resolves default or override path and wraps read/persist I/O errors cleanly")
     void attachmentKeyringPathResolutionAndIoErrors(@TempDir Path dir) throws IOException {
@@ -239,6 +237,7 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         assertThatThrownBy(rootRing::activeKey).isInstanceOf(UnsafeStorageException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0526")
     @Test
     @DisplayName("AttachmentFiles handles write/read/delete/quarantine I/O failures and filters non-matching bucket entries")
     void attachmentFilesHandlesErrorsAndDirectoryScanningEdgeCases(@TempDir Path dir) throws Exception {
@@ -308,6 +307,7 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         Files.deleteIfExists(linkedKeyParent);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0527")
     @Test
     @DisplayName("JdbcAttachmentStore detects decrypted size mismatch and short-circuits empty candidate id queries")
     void jdbcAttachmentStoreDetectsSizeMismatchAndEmptyCandidateSet(@TempDir Path dir) {
@@ -330,30 +330,11 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         assertUnreadable(() -> store.decrypt(wrongSizeMeta, AttachmentRole.COMMAND_TEXT), Reason.SIZE_MISMATCH);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0528")
     @Test
-    @DisplayName("AttachmentKeyring serializes concurrent initial creation and preserves prior in-memory keys when disk reload fails")
+    @DisplayName("AttachmentKeyring preserves prior in-memory keys on failed reload, rejects unsafe paths, and recovers deterministically on create race")
     void attachmentKeyringConcurrentInitAndAtomicReload(@TempDir Path dir) throws Exception {
-        // 1. Concurrent first-time initialization across 6 independent keyring instances must never crash or overwrite keys
-        Path sharedKeyFile = dir.resolve("concurrent-init").resolve("attachment.keys");
-        int threads = 6;
-        CyclicBarrier startGate = new CyclicBarrier(threads);
-        List<Future<String>> futures = new ArrayList<>();
-        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
-            for (int i = 0; i < threads; i++) {
-                futures.add(pool.submit(() -> {
-                    AttachmentKeyring ring = new AttachmentKeyring(sharedKeyFile, TestStorage.rules(), new SecureRandom(), CLOCK);
-                    startGate.await(5, TimeUnit.SECONDS);
-                    return ring.activeKey().keyId();
-                }));
-            }
-            Set<String> observedIds = new HashSet<>();
-            for (Future<String> future : futures) {
-                observedIds.add(future.get(10, TimeUnit.SECONDS));
-            }
-            assertThat(observedIds).hasSize(1);
-        }
-
-        // 2. Corrupt disk reload (duplicate key id) throws IllegalStateException without destroying loaded activeKey()
+        // 1. Corrupt disk reload (duplicate key id) throws IllegalStateException without destroying loaded activeKey()
         Path atomicKeyFile = dir.resolve("atomic-reload").resolve("attachment.keys");
         AttachmentKeyring ring = new AttachmentKeyring(atomicKeyFile, TestStorage.rules(), new SecureRandom(), CLOCK);
         AttachmentKeyring.KeyEntry originalActive = ring.activeKey();
@@ -417,6 +398,7 @@ class Pat1EnvelopeAndKeyringEdgeTest {
             .hasCauseInstanceOf(IOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0529")
     @Test
     @DisplayName("AttachmentFiles.read rejects linked buckets before checking file existence so missing and present files yield IO_ERROR uniformly")
     void attachmentFilesReadRejectsLinkedBucketBeforeExistenceCheck(@TempDir Path dir) throws Exception {

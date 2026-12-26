@@ -27,11 +27,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class SafeFilesystemTest {
 
     private final SafeFilesystem fs = new SafeFilesystem();
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0382")
     @Test
     @DisplayName("validateSafePath rejects null, blank, NUL-byte, UNC, and drive-relative inputs")
     void validateSafePathRejectsBlankNullNulAndUnsafePrefixes(@TempDir Path tempDir) {
@@ -53,6 +57,7 @@ class SafeFilesystemTest {
         assertThat(fs.validateSafePath(validFile.toString())).isEqualTo(validFile.toAbsolutePath().normalize());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0383")
     @ParameterizedTest
     @ValueSource(strings = {"-", "-o", "--flag", "\u2013dash", "\u2014dash", "\u2015dash"})
     @DisplayName("validateSafePath rejects paths starting with ASCII or Unicode dashes")
@@ -62,6 +67,7 @@ class SafeFilesystemTest {
             .hasMessageContaining("must not begin with a dash");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0384")
     @Test
     @DisplayName("validateSafePath accepts non-dash Unicode prefix above U+2015 and classifies UNC/drive-relative inputs")
     void validateSafePathUnicodeBoundaryAndUncClassifier(@TempDir Path tempDir) {
@@ -78,6 +84,7 @@ class SafeFilesystemTest {
         assertThat(fs.isUnsafeUncOrDriveRelative(tempDir.resolve("safe.txt").toString())).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0385")
     @ParameterizedTest
     @ValueSource(strings = {"\\\\host\\share\\a", "//host/share/a", "\\/host/share/a", "/\\host\\share\\a"})
     @DisplayName("validateSafePath rejects standard and mixed-slash UNC paths")
@@ -87,6 +94,7 @@ class SafeFilesystemTest {
             .hasMessageContaining("UNC");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0386")
     @ParameterizedTest
     @ValueSource(strings = {"C:foo", "z:bar\\baz"})
     @DisplayName("validateSafePath rejects Windows drive-relative paths")
@@ -96,6 +104,7 @@ class SafeFilesystemTest {
             .hasMessageContaining("drive-relative");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0387")
     @Test
     @DisplayName("validateSafePath enforces parent traversal guards while allowing benign dot segments")
     void validateSafePathTraversalBoundaries(@TempDir Path tempDir) {
@@ -122,6 +131,7 @@ class SafeFilesystemTest {
         assertThat(fs.validateSafePath(benignDoubleDotName)).isEqualTo(benignDoubleDotName.toAbsolutePath().normalize());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0388")
     @ParameterizedTest
     @ValueSource(strings = {
         "CON", "prn", "Aux", "NUL", "COM1", "COM9", "LPT1", "LPT9",
@@ -146,6 +156,7 @@ class SafeFilesystemTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0389")
     @Test
     @DisplayName("validatePathSyntax accepts benign dotfiles/non-reserved stems and rejects non-drive colons")
     void reservedNameBenignBoundariesAndColonRejection(@TempDir Path tempDir) {
@@ -165,6 +176,7 @@ class SafeFilesystemTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0390")
     @ParameterizedTest
     @ValueSource(strings = {
         "run.cmd", "RUN.BAT", "script.ps1", "hook.Vbs", "cli.js", "job.wsf", "ui.hta", "legacy.com", "screen.SCR",
@@ -181,6 +193,7 @@ class SafeFilesystemTest {
             .hasMessageContaining("Script wrapper");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0391")
     @Test
     @DisplayName("Enforces trailing-dot/space script extension guards, raw extended device prefix checks, ASCII drive letters, strict UTF-8, and mklink metacharacter validation")
     void pathSyntaxStrictUtf8AndJunctionPathValidation() {
@@ -222,6 +235,7 @@ class SafeFilesystemTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0392")
     @Test
     @DisplayName("validateExecutableFile enforces blank, missing, directory, and root-path guards")
     void validateExecutableFileBoundaries(@TempDir Path tempDir) throws IOException {
@@ -251,6 +265,7 @@ class SafeFilesystemTest {
         assertThat(fs.validateExecutableFile(validExe.toString())).isEqualTo(validExe.toAbsolutePath().normalize());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0393")
     @Test
     @DisplayName("readBoundedUtf8File enforces maxBytes ceiling, file type checks, and multi-chunk UTF-8 reads")
     void readBoundedUtf8FileBoundaries(@TempDir Path tempDir) throws IOException {
@@ -283,6 +298,7 @@ class SafeFilesystemTest {
         assertThat(fs.readBoundedUtf8File(multiChunk, 12_000)).isEqualTo(multiChunkContent);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0394")
     @Test
     @DisplayName("rejectReparsePoint, rejectSymlinkChain, and isSafeRegularFile reject directory links cross-platform")
     void rejectsDirectoryLinksCrossPlatform(@TempDir Path tempDir) throws Exception {
@@ -309,6 +325,7 @@ class SafeFilesystemTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0395")
     @Test
     @DisplayName("ensureOwnerDirectory, writeAtomicFsync, and atomicMoveWithRetry enforce I/O error and interruption contracts")
     void atomicWriteAndMoveRetryErrorBoundaries(@TempDir Path tempDir) throws IOException {
@@ -362,6 +379,7 @@ class SafeFilesystemTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0396")
     @Test
     @DisplayName("Every SafeFilesystem entry point blocks UNC, extended device, ADS, and reserved device names before OS I/O, and PathLockTable deduplicates live locks")
     void allEntryPointsRejectUncAdsAndReservedBeforeIoAndPathLockTableSharesLiveLocks(@TempDir Path tempDir) throws IOException {

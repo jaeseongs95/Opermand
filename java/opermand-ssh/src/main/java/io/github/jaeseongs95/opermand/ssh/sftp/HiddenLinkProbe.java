@@ -38,7 +38,7 @@ public interface HiddenLinkProbe {
     }
 
     /**
-     * The command did not run or its end was not seen: the connection failed, the time ran out or the owner cancelled.
+     * The command did not run or its end was not seen: the connection failed, the time ran out or the owner canceled.
      *
      * @param cause why
      */

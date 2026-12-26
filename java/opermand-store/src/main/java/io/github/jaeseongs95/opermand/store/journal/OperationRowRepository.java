@@ -18,7 +18,7 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
  * the limit syntax of the database in use; a {@code @Query} string supports no limit (Spring Data JDBC reference, "Query Methods"). The statements that remain
  * are ANSI.
  */
-interface OperationRowRepository extends CrudRepository<OperationRow, String> {
+public interface OperationRowRepository extends CrudRepository<OperationRow, String> {
 
     Optional<OperationRow> findByRequestKey(String requestKey);
 
@@ -54,8 +54,8 @@ interface OperationRowRepository extends CrudRepository<OperationRow, String> {
     /** Every operation that a restart has to close, whatever the state set (the caller passes it). */
     List<OperationRow> findByStateIn(Collection<OperationState> states);
 
-    // History, newest first, keyset on (created_at, id). The predicate "created_at < c OR (created_at = c AND id < i)" is read in two derived queries and merged by
-    // JdbcHistoryQuery (the rows of the same instant come first), so every query stays a simple derived query with a limit.
+    // History, newest first, keyset on (created_at, id). JdbcHistoryQuery reads the predicate "created_at < c OR (created_at = c AND id < i)"
+    // as two derived queries and merges them (same-instant rows first). This keeps every query a simple derived query with a limit.
     List<OperationRow> findByStateInOrderByCreatedAtDescIdDesc(Collection<OperationState> states, Pageable page);
 
     List<OperationRow> findByStateInAndCreatedAtBeforeOrderByCreatedAtDescIdDesc(Collection<OperationState> states, Instant before, Pageable page);

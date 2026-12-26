@@ -6,9 +6,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class RemotePathTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0266")
     @Test
     @DisplayName("a Windows path: three accepted forms come back as written and the basename is the last part")
     void windowsPathAccepted() {
@@ -21,6 +25,7 @@ class RemotePathTest {
         assertThat(new WindowsRemotePath("C:/files/file.bin").basename()).isEqualTo("file.bin");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0267")
     @Test
     @DisplayName("S2-VA-04 a Windows path: the drive root, dot parts, doubled separators, stream names, reserved device names and unsafe endings are refused")
     void windowsPathRefused() {
@@ -41,6 +46,7 @@ class RemotePathTest {
             " C:\\file", "C:\\file ", longPath);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0268")
     @Test
     @DisplayName("S2-VA-03 a POSIX path: spaces, backslashes and empty parts are fine, the basename drops trailing slashes")
     void posixPathAccepted() {
@@ -54,6 +60,7 @@ class RemotePathTest {
         assertThat(new PosixRemotePath("/" + "a".repeat(4095)).value()).hasSize(4096);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0269")
     @Test
     @DisplayName("S2-VA-03 a POSIX path: the root, multi-slash roots, relative paths, dot parts, outer white space, hidden characters and 4097 characters are refused")
     void posixPathRefused() {
@@ -63,6 +70,7 @@ class RemotePathTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0270")
     @Test
     @DisplayName("a Windows path is no POSIX path and C:/NUL.txt is no path at all")
     void syntaxesDoNotMix() {

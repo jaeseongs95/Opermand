@@ -12,16 +12,20 @@ import org.apache.sshd.common.keyprovider.KeyIdentityProvider;
 import org.apache.sshd.core.CoreModuleProperties;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * Cases VR-422 and VR-452 .. VR-455 of vendor-ssh-mcp-rules.md (CR-11, CR-24 .. CR-27): the fixed algorithm lists of 2.x in their order, and the connection options of 2.x
+ * Cases VR-422 and VR-452 to VR-455 of vendor-ssh-mcp-rules.md (CR-11, CR-24 to CR-27): the fixed algorithm lists of 2.x in their order, and the connection options of 2.x
  * (heartbeat every 15 seconds, three unanswered heartbeats) on the MINA client. With BouncyCastle on the class path every name of the lists is offered; a name MINA cannot
  * provide would be left out and named in {@link AlgorithmSelection#unsupported()}.
  */
+@VeridgerKind("SEC")
 class SshAlgorithmPolicyTest {
 
     private final SshAlgorithmPolicy policy = new SshAlgorithmPolicy();
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0868")
     @Test
     @DisplayName("VR-452 the offer is kex 7, cipher 6, host key 6 and mac 4 names in the order of the 2.x lists, and nothing of the lists is left out")
     void theListsAreOfferedInOrder() {
@@ -34,6 +38,7 @@ class SshAlgorithmPolicyTest {
         assertThat(selection.unsupported()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0869")
     @Test
     @DisplayName("VR-453 the ciphers are chacha20-poly1305, aes256-gcm, aes128-gcm, aes256-ctr, aes192-ctr, aes128-ctr in that order")
     void theCipherOrder() {
@@ -41,6 +46,7 @@ class SshAlgorithmPolicyTest {
             "aes128-ctr");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0870")
     @Test
     @DisplayName("VR-454 the first host key algorithm is ssh-ed25519 and ssh-rsa (SHA-1) is not offered")
     void theHostKeyAlgorithms() {
@@ -48,6 +54,7 @@ class SshAlgorithmPolicyTest {
             "ecdsa-sha2-nistp521", "rsa-sha2-512", "rsa-sha2-256");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0871")
     @Test
     @DisplayName("VR-455 the two etm MACs come first and hmac-sha1 is not offered")
     void theMacs() {
@@ -55,6 +62,7 @@ class SshAlgorithmPolicyTest {
             .doesNotContain("hmac-sha1");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0872")
     @Test
     @DisplayName("VR-452 the lists are what the MINA client is set to offer")
     void theClientOffersTheSelection() {
@@ -65,6 +73,7 @@ class SshAlgorithmPolicyTest {
         assertThat(client.getKeyExchangeFactories()).extracting(NamedResource::getName).isEqualTo(applied.keyExchanges());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0873")
     @Test
     @DisplayName("VR-422 the client heartbeats every 15 seconds with keepalive@openssh.com and closes the session after three unanswered ones")
     void theConnectionOptions() {

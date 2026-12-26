@@ -1,0 +1,365 @@
+package io.github.jaeseongs95.opermand.testing;
+
+import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
+import java.io.IOException;
+import java.io.InputStream;
+import java.lang.reflect.Proxy;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileStore;
+import java.nio.file.FileSystems;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Shared OS-neutral directory-link and Windows NTFS junction ({@code mklink /J}) test fixture.
+ * Consolidates the strictest path validation, {@code SystemRoot} verification, bounded stream draining,
+ * and subprocess cleanup rules across all modules.
+ */
+public final class TestFsLinks {
+
+    public static final int MAX_MKLINK_OUTPUT_BYTES = 65_536;
+    private static final long JUNCTION_TIMEOUT_SECONDS = 10L;
+    private static final String CMD_METACHARS = "&|^<>%!\"();,=";
+
+    /** Captured bounded stream output with truncation flag. */
+    public record BoundedOutput(String text, boolean truncated) {
+    }
+
+    private TestFsLinks() {
+    }
+
+    /** Creates a directory symlink via NIO, falling back to an NTFS junction only on ACL-only non-POSIX file stores. */
+    public static Path createDirectoryLink(Path link, Path target) throws IOException, InterruptedException {
+        try {
+            Files.createSymbolicLink(link, target);
+            return link;
+        } catch (UnsupportedOperationException | IOException e) {
+            FileStore store = resolveFileStore(target, link);
+            if (store == null
+                || !store.supportsFileAttributeView("acl")
+                || FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
+                throw e;
+            }
+            return createNtfsJunction(link, target);
+        }
+    }
+
+    /** Creates an unprivileged Windows NTFS junction using a strictly validated {@code System32\cmd.exe}. */
+    public static Path createNtfsJunction(Path link, Path target) throws IOException, InterruptedException {
+        String linkAbs = validateJunctionPath(link, "link");
+        String targetAbs = validateJunctionPath(target, "target");
+        Path cmdExe = resolveWindowsCmdExe();
+        Process process = new ProcessBuilder(cmdExe.toString(), "/d", "/c", "mklink", "/J", linkAbs, targetAbs)
+            .redirectErrorStream(false)
+            .start();
+        AtomicReference<String> outRef = new AtomicReference<>("");
+        AtomicReference<String> errRef = new AtomicReference<>("");
+        Thread stdoutDrainer = startDrainer(process.getInputStream(), outRef, "mklink-stdout");
+        Thread stderrDrainer = startDrainer(process.getErrorStream(), errRef, "mklink-stderr");
+        boolean finished = false;
+        try {
+            closeQuietly(process.getOutputStream());
+            finished = process.waitFor(JUNCTION_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly();
+                awaitProcessExitQuietly(process);
+            }
+            joinQuietly(stdoutDrainer, 2_000L);
+            joinQuietly(stderrDrainer, 2_000L);
+            String out = outRef.get();
+            String err = errRef.get();
+            if (!finished) {
+                throw new IOException("mklink /J timed out after " + JUNCTION_TIMEOUT_SECONDS + "s (stdout=" + out + ", stderr=" + err + ")");
+            }
+            if (process.exitValue() != 0) {
+                throw new IOException("mklink /J failed (exit=" + process.exitValue() + ", stdout=" + out + ", stderr=" + err + ")");
+            }
+            BasicFileAttributes attrs = Files.readAttributes(link, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isDirectory() || (!attrs.isOther() && !attrs.isSymbolicLink())) {
+                throw new IOException("mklink /J exited 0 but did not create a directory junction or link at " + link
+                    + " (dir=" + attrs.isDirectory() + ", other=" + attrs.isOther() + ", symlink=" + attrs.isSymbolicLink() + ")");
+            }
+            return link;
+        } catch (InterruptedException ex) {
+            process.destroyForcibly();
+            awaitProcessExitQuietly(process);
+            Thread.currentThread().interrupt();
+            throw ex;
+        } finally {
+            boolean wasInterrupted = Thread.interrupted();
+            try {
+                if (!finished || process.isAlive()) {
+                    process.destroyForcibly();
+                    try {
+                        process.waitFor(2L, TimeUnit.SECONDS);
+                    } catch (InterruptedException ignored) {
+                        wasInterrupted = true;
+                    }
+                }
+                closeQuietly(process.getOutputStream());
+                closeQuietly(process.getInputStream());
+                closeQuietly(process.getErrorStream());
+                stdoutDrainer.interrupt();
+                stderrDrainer.interrupt();
+                wasInterrupted |= joinQuietlyFlag(stdoutDrainer, 2_000L);
+                wasInterrupted |= joinQuietlyFlag(stderrDrainer, 2_000L);
+            } finally {
+                if (wasInterrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    /** Validates {@code path} (both raw and normalized absolute text) against cmd.exe metacharacters, controls, hidden characters, and leading dashes. */
+    public static String validateJunctionPath(Path path, String label) {
+        if (path == null) {
+            throw new IllegalArgumentException("Junction " + label + " path must not be null");
+        }
+        String raw = path.toString();
+        rejectCmdMetachars(raw, label);
+        String abs = path.toAbsolutePath().normalize().toString();
+        rejectCmdMetachars(abs, label);
+        return abs;
+    }
+
+    /** Resolves {@code System32\cmd.exe} strictly from {@code SystemRoot}. */
+    public static Path resolveWindowsCmdExe() throws IOException {
+        return resolveWindowsCmdExe(System.getenv("SystemRoot"));
+    }
+
+    /** Resolves {@code System32\cmd.exe} strictly from the supplied {@code SystemRoot} value. */
+    public static Path resolveWindowsCmdExe(String systemRoot) throws IOException {
+        if (systemRoot == null || systemRoot.isBlank()) {
+            throw new IOException("SystemRoot environment variable is required to resolve cmd.exe");
+        }
+        String trimmed = systemRoot.trim();
+        rejectCmdMetachars(trimmed, "SystemRoot");
+        if (trimmed.length() >= 2 && isSlash(trimmed.charAt(0)) && isSlash(trimmed.charAt(1))) {
+            throw new IllegalArgumentException("SystemRoot must not be a UNC or extended device path");
+        }
+        if (trimmed.contains("..") && hasTraversalSegment(trimmed)) {
+            throw new IllegalArgumentException("SystemRoot must not contain path traversal segments");
+        }
+        if (trimmed.length() < 3 || !isAsciiLetter(trimmed.charAt(0)) || trimmed.charAt(1) != ':' || !isSlash(trimmed.charAt(2))) {
+            throw new IllegalArgumentException("SystemRoot must be a rooted absolute Windows path");
+        }
+        String normalizedRoot = trimmed.replace('/', '\\');
+        while (normalizedRoot.endsWith("\\") && normalizedRoot.length() > 3) {
+            normalizedRoot = normalizedRoot.substring(0, normalizedRoot.length() - 1);
+        }
+        if (normalizedRoot.length() > 3) {
+            for (String segment : normalizedRoot.substring(3).split("\\\\", -1)) {
+                if (segment.isEmpty()) {
+                    continue;
+                }
+                int lastCp = Character.codePointBefore(segment, segment.length());
+                if (lastCp == '.' || Character.isWhitespace(lastCp) || Character.isSpaceChar(lastCp)) {
+                    throw new IllegalArgumentException("SystemRoot segment must not end with a dot or whitespace");
+                }
+            }
+        }
+        Path cmdExe = Path.of(normalizedRoot, "System32", "cmd.exe").toAbsolutePath().normalize();
+        rejectCmdMetachars(cmdExe.toString(), "cmd.exe");
+        rejectLinkChain(cmdExe);
+        if (!Files.isRegularFile(cmdExe, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Expected System32\\cmd.exe not found at: " + cmdExe);
+        }
+        return cmdExe;
+    }
+
+    /** Returns the nearest existing ancestor directory or file for {@code path}. */
+    public static Path existingAncestor(Path path) {
+        Path cursor = path.toAbsolutePath().normalize();
+        while (cursor != null
+            && !Files.isDirectory(cursor, LinkOption.NOFOLLOW_LINKS)
+            && !Files.isRegularFile(cursor, LinkOption.NOFOLLOW_LINKS)) {
+            cursor = cursor.getParent();
+        }
+        if (cursor == null) {
+            throw new IllegalArgumentException("No existing ancestor directory found for " + path);
+        }
+        return cursor;
+    }
+
+    /** Returns the {@link FileStore} of the nearest existing ancestor of {@code path}, or {@code null} if none exists. */
+    public static FileStore fileStoreOfExistingAncestor(Path path) throws IOException {
+        if (path == null) {
+            return null;
+        }
+        Path cursor = path.toAbsolutePath().normalize();
+        while (cursor != null) {
+            try {
+                if (Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
+                    return Files.getFileStore(cursor);
+                }
+                cursor = cursor.getParent();
+            } catch (NoSuchFileException missing) {
+                cursor = cursor.getParent();
+            }
+        }
+        return null;
+    }
+
+    /** Reads UTF-8 output capped at {@link #MAX_MKLINK_OUTPUT_BYTES} while draining the stream to EOF. */
+    public static String readBoundedUtf8(InputStream in) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(MAX_MKLINK_OUTPUT_BYTES, 4096));
+        byte[] buf = new byte[4096];
+        int total = 0;
+        int read;
+        while ((read = in.read(buf)) != -1) {
+            if (total < MAX_MKLINK_OUTPUT_BYTES) {
+                int keep = Math.min(read, MAX_MKLINK_OUTPUT_BYTES - total);
+                out.write(buf, 0, keep);
+                total += keep;
+            }
+        }
+        return out.toString(StandardCharsets.UTF_8);
+    }
+
+    /** Reads UTF-8 output capped at {@code maxBytes}, draining to EOF and marking truncation. */
+    public static BoundedOutput readBoundedOutput(InputStream in, int maxBytes) throws IOException {
+        ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(maxBytes, 4096));
+        byte[] buf = new byte[4096];
+        boolean truncated = false;
+        int read;
+        while (!Thread.currentThread().isInterrupted() && (read = in.read(buf)) >= 0) {
+            int remaining = maxBytes - out.size();
+            if (remaining > 0) {
+                int toWrite = Math.min(read, remaining);
+                out.write(buf, 0, toWrite);
+                if (read > remaining) {
+                    truncated = true;
+                }
+            } else if (read > 0) {
+                truncated = true;
+            }
+        }
+        String text = out.toString(StandardCharsets.UTF_8);
+        if (truncated) {
+            text = text + "\n...[truncated at " + maxBytes + " bytes]";
+        }
+        return new BoundedOutput(text, truncated);
+    }
+
+    /** Synthetic {@link Path} returning {@code rawPath} from {@link Path#toString()} without invoking OS parsers. */
+    public static Path syntheticPath(String rawPath) {
+        return (Path) Proxy.newProxyInstance(
+            Path.class.getClassLoader(),
+            new Class<?>[]{Path.class},
+            (_, method, _) -> {
+                if ("toString".equals(method.getName())) {
+                    return rawPath;
+                }
+                throw new AssertionError("Unexpected Path operation before lexical validation: " + method.getName());
+            }
+        );
+    }
+
+    private static void rejectCmdMetachars(String value, String label) {
+        if (value.isBlank()) {
+            throw new IllegalArgumentException("Junction " + label + " path must not be blank");
+        }
+        int firstCp = value.codePointAt(0);
+        if (firstCp == '-' || (firstCp >= '\u2013' && firstCp <= '\u2015')) {
+            throw new IllegalArgumentException("Junction " + label + " path must not start with a dash");
+        }
+        value.codePoints().forEach(cp -> {
+            int type = Character.getType(cp);
+            if (cp <= 0x1F
+                || cp == 0x7F
+                || Character.isISOControl(cp)
+                || type == Character.FORMAT
+                || type == Character.LINE_SEPARATOR
+                || type == Character.PARAGRAPH_SEPARATOR
+                || (cp <= 0x7F && CMD_METACHARS.indexOf(cp) >= 0)) {
+                throw new IllegalArgumentException("Refusing unsafe cmd.exe character in " + label + " path");
+            }
+        });
+    }
+
+    private static void rejectLinkChain(Path path) throws IOException {
+        Path cursor = path;
+        while (cursor != null) {
+            if (Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
+                BasicFileAttributes attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (attrs.isSymbolicLink() || attrs.isOther()) {
+                    throw new IllegalArgumentException("Symbolic link or reparse point rejected in SystemRoot/cmd.exe chain: " + cursor);
+                }
+            }
+            cursor = cursor.getParent();
+        }
+    }
+
+    private static boolean hasTraversalSegment(String rawPath) {
+        String normalized = rawPath.replace('/', '\\');
+        for (String segment : normalized.split("\\\\", -1)) {
+            if ("..".equals(segment)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean isSlash(char c) {
+        return c == '\\' || c == '/';
+    }
+
+    private static boolean isAsciiLetter(char c) {
+        return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
+    }
+
+    private static FileStore resolveFileStore(Path target, Path link) throws IOException {
+        FileStore found = fileStoreOfExistingAncestor(target);
+        return found != null ? found : fileStoreOfExistingAncestor(link);
+    }
+
+    private static Thread startDrainer(InputStream stream, AtomicReference<String> target, String name) {
+        return Thread.ofVirtual().name(name).start(() -> {
+            try (InputStream in = stream) {
+                target.set(readBoundedUtf8(in));
+            } catch (IOException ignored) {
+                // Pipe closed during forced termination.
+            }
+        });
+    }
+
+    private static void awaitProcessExitQuietly(Process process) {
+        try {
+            process.waitFor(2L, TimeUnit.SECONDS);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void joinQuietly(Thread thread, long timeoutMs) {
+        try {
+            thread.join(timeoutMs);
+        } catch (InterruptedException ignored) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static boolean joinQuietlyFlag(Thread thread, long timeoutMs) {
+        try {
+            thread.join(timeoutMs);
+            return false;
+        } catch (InterruptedException ignored) {
+            return true;
+        }
+    }
+
+    private static void closeQuietly(Closeable closeable) {
+        try {
+            closeable.close();
+        } catch (IOException ignored) {
+            // Best-effort test helper stream cleanup.
+        }
+    }
+}

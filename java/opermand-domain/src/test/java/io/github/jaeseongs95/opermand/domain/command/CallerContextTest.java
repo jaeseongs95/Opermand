@@ -9,10 +9,14 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** caller context limits and secret detection. */
+@VeridgerKind("SEC")
 class CallerContextTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0224")
     @Test
     @DisplayName("a sensitive path may be mentioned in a description; the command that reads it is still sensitive")
     void sensitivePathsAreContextButCommandsReadingThemAreSensitive() {
@@ -26,6 +30,7 @@ class CallerContextTest {
         assertThat(new SensitiveText("cat /usr/share/environment").isSensitive()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0225")
     @Test
     @DisplayName("a sensitive place written with the separators of a Windows path is sensitive as well (the text of a command is not tied to the server's operating system)")
     void sensitivePlacesWithWindowsSeparators() {
@@ -35,6 +40,7 @@ class CallerContextTest {
         assertThat(new SensitiveText("dir C:\\tools\\secretsanta\\run").isSensitive()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0226")
     @Test
     @DisplayName("credential material in a description is refused with COMMAND_CONTEXT_CONTAINS_SECRET")
     void credentialsAreRefused() {
@@ -44,6 +50,7 @@ class CallerContextTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0227")
     @Test
     @DisplayName("text with a NUL, or null, is INVALID_COMMAND_CONTEXT; above 8192 characters is COMMAND_CONTEXT_TOO_LARGE; 8192 Hangul syllables pass")
     void invalidAndOversizedDescriptions() {
@@ -59,6 +66,7 @@ class CallerContextTest {
         assertThat(new CallerContext(" x ").isBlank()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0228")
     @Test
     @DisplayName("hidden BiDi, zero-width, invisible-filler, and Unicode tag characters are refused in CallerContext and FileName")
     void hiddenCharactersAreRefusedInContextAndFileName() {
@@ -78,6 +86,7 @@ class CallerContextTest {
         assertThat(new io.github.jaeseongs95.opermand.domain.file.FileName("report-2026_한글.txt").value()).isEqualTo("report-2026_한글.txt");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0229")
     @Test
     @DisplayName("the refusal is a contract answer: it is not retryable and nothing was attempted")
     void theRefusalIsAContractAnswer() {
@@ -88,6 +97,7 @@ class CallerContextTest {
         });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0230")
     @Test
     @DisplayName("a normalised secret reference is a public identifier, not credential material; a literal next to it still is")
     void secretReferences() {
@@ -101,6 +111,7 @@ class CallerContextTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0231")
     @Test
     @DisplayName("a reference that is not in the normal form is credential material: upper case, spaces, empty name, extra path, query, escapes, over-long parts")
     void malformedSecretReferences() {

@@ -34,12 +34,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The links that the SFTP server of a Windows target does not show (S3-RW-04, defect found by the real-server test; the reason is in {@link HiddenLinkProbe}): a junction on
  * the way to the file. The probe is a plain test class that answers what the test says and counts how often it was asked; what the real command does on a real server is
  * shown by the real-server test. Every operation (upload, download, permission bits, with the administrator plan too) is refused before a session is leased.
  */
+@VeridgerKind("SEC")
 @Timeout(120)
 class HiddenLinkTest {
 
@@ -84,10 +87,11 @@ class HiddenLinkTest {
     }
 
     private PermissionRequest permissions() {
-        return new PermissionRequest(TransferBed.TARGET, THROUGH_JUNCTION, new FileMode(0600), new PermissionSupport.Supported(), new FileAccess.Direct(),
+        return new PermissionRequest(TransferBed.TARGET, THROUGH_JUNCTION, new FileMode(0x180), new PermissionSupport.Supported(), new FileAccess.Direct(),
             new PathPolicyBinding.NoRootPolicy(), TransferLimits.defaults());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0899")
     @Test
     @DisplayName("S3-RW-04 a link that the SFTP server does not show is UNSAFE_PATH for an upload, a download and a permission change, and no session is leased")
     void linkedPathIsRefusedEverywhere() throws IOException {
@@ -105,6 +109,7 @@ class HiddenLinkTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0900")
     @Test
     @DisplayName("S3-RW-04 S3-EL-03 the elevated path (the administrator plan) is checked the same way, before the administrator probe")
     void administratorPathIsChecked() throws IOException {
@@ -119,6 +124,7 @@ class HiddenLinkTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0901")
     @Test
     @DisplayName("S3-RW-04 a probe that cannot say (the command failed) refuses the path as invalid; one that did not run is NotDispatched / Failed with the reason")
     void unverifiedAndNotRun() throws IOException {
@@ -135,6 +141,7 @@ class HiddenLinkTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0902")
     @Test
     @DisplayName("S3-RW-04 a path with no link goes on to the SFTP work (the server was asked); a POSIX path is not asked about at all")
     void clearAndPosixPaths() throws IOException {

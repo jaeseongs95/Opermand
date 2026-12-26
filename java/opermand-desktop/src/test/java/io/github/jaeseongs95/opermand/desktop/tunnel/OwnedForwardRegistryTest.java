@@ -38,7 +38,10 @@ import io.github.jaeseongs95.opermand.domain.operation.CleanupState;
 import io.github.jaeseongs95.opermand.domain.target.AccessMode;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OwnedForwardRegistryTest {
 
     private static final Instant T0 = Instant.parse("2026-11-30T10:00:00Z");
@@ -47,6 +50,7 @@ class OwnedForwardRegistryTest {
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
     private final Clock fixedClock = Clock.fixed(T0, ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3569")
     @Test
     @DisplayName("tracks owned forwards and confirms CLEAN teardown idempotently")
     void tracksAndConfirmsCleanTeardown() {
@@ -76,6 +80,7 @@ class OwnedForwardRegistryTest {
         registry.forgetSession("missing");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3570")
     @Test
     @DisplayName("distinguishes PARTIAL and FAILED teardown when forward cleanup is unconfirmed")
     void reportsPartialAndFailedTeardown() {
@@ -112,6 +117,7 @@ class OwnedForwardRegistryTest {
         assertThat(releases.get()).isEqualTo(3);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3571")
     @Test
     @DisplayName("releases late or post-close forwards immediately without leaving orphans")
     void releasesLateAndPostCloseForwardsImmediately() {
@@ -143,6 +149,7 @@ class OwnedForwardRegistryTest {
         assertThat(lateReleases.get()).isEqualTo(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3572")
     @Test
     @DisplayName("separates lease expiration (DESKTOP_EXPIRED) from forward start deadline (DESKTOP_START_TIMEOUT)")
     void separatesLeaseExpirationFromForwardStartDeadline() {
@@ -165,6 +172,7 @@ class OwnedForwardRegistryTest {
         assertThat(registry.teardownAll()).isNotEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3573")
     @Test
     @DisplayName("handles mid-flight lease expiry, null cleanup state, throwing quiet release, and forgetSession on open sessions")
     void handlesMidFlightExpiryNullCleanupAndOpenForget() {
@@ -232,6 +240,7 @@ class OwnedForwardRegistryTest {
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3574")
     @Test
     @DisplayName("evicts oldest closed teardown receipts beyond retention bound while preserving newest closed tombstones")
     void evictsOldestClosedReceiptsBeyondRetentionLimitAndHandlesOpenForget() {
@@ -264,6 +273,7 @@ class OwnedForwardRegistryTest {
         assertThat(registry.teardownSession(newest, false).releaseSent()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3575")
     @Test
     @DisplayName("concurrent teardownSession and teardownAll callers join in-flight forward release and receive the identical final receipt")
     void concurrentTeardownJoinsInFlightReleaseAndNeverReturnsFalseClean() throws Exception {

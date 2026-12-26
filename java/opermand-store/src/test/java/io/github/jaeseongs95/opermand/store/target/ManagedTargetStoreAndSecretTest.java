@@ -75,7 +75,10 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 @StoreTest
 class ManagedTargetStoreAndSecretTest {
 
@@ -98,10 +101,11 @@ class ManagedTargetStoreAndSecretTest {
         this.timestamps = timestamps;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0609")
     @Test
     @DisplayName("persists Linux + Windows targets with desktop settings, advances version with CAS, and checks active operations + open leases")
     void persistsTargetsAndChecksBusyWorkload() {
-        JdbcManagedTargetStore store = new JdbcManagedTargetStore(jdbcClient, timestamps);
+        JdbcManagedTargetStore store = new JdbcManagedTargetStore(jdbcClient, jdbc, timestamps);
         assertThat(store.isInitialized()).isFalse();
 
         ManagedProfileRecord ro = new ManagedProfileRecord(
@@ -186,16 +190,7 @@ class ManagedTargetStoreAndSecretTest {
 
         // Busy check: open op & open desktop lease
         List<DesktopLeaseRecord> openLeases = new ArrayList<>();
-        DesktopLeaseStore leaseStore = new DesktopLeaseStore() {
-            @Override public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey k) { return Optional.empty(); }
-            @Override public Optional<DesktopLeaseRecord> findBySessionId(String s) { return Optional.empty(); }
-            @Override public void insert(DesktopLeaseRecord r) { openLeases.add(r); }
-            @Override public boolean closeIfOpen(String s, long v, Instant t) { return false; }
-            @Override public boolean expireIfOpen(String s, long v, Instant t) { return false; }
-            @Override public int expireAllOpen(Instant t) { return 0; }
-            @Override public List<DesktopLeaseRecord> listOpen() { return openLeases; }
-            @Override public long countOpen() { return openLeases.size(); }
-        };
+        DesktopLeaseStore leaseStore = recordingLeaseStore(openLeases);
         assertThatThrownBy(() -> new JdbcActiveTargetWorkCheck(jdbcClient, null))
             .isInstanceOf(NullPointerException.class);
         JdbcActiveTargetWorkCheck busyCheck = new JdbcActiveTargetWorkCheck(jdbcClient, leaseStore);
@@ -215,6 +210,7 @@ class ManagedTargetStoreAndSecretTest {
         assertThat(status.openDesktopLeases()).isEqualTo(1L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0610")
     @Test
     @DisplayName("initializeSeed with batch JdbcOperations persists all optional profile/target fields and defaults null RFB desktop port to 5900")
     void initializeSeedBatchUpdateCoversAllOptionalColumnsAndRfbDefaultPort() {
@@ -292,6 +288,7 @@ class ManagedTargetStoreAndSecretTest {
             .isEqualTo(new DesktopSettings.AttachedRfb(Toggle.ON, 5900, DesktopGeometry.standard()));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0611")
     @Test
     @DisplayName("loadAll fails closed with IllegalStateException when stored desktop_backend is unrecognized")
     void loadAllFailsClosedOnUnsupportedStoredDesktopBackend() {
@@ -329,13 +326,14 @@ class ManagedTargetStoreAndSecretTest {
             timestamps.write(NOW)
         );
 
-        JdbcManagedTargetStore isolatedStore = new JdbcManagedTargetStore(JdbcClient.create(isolated), timestamps);
+        JdbcManagedTargetStore isolatedStore = new JdbcManagedTargetStore(JdbcClient.create(isolated), raw, timestamps);
         assertThatThrownBy(isolatedStore::loadAll)
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("Unsupported stored desktop backend: SPICE")
             .hasCauseInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0612")
     @Test
     @DisplayName("FileTargetSecretStore encrypts with AES-256-GCM, binds AAD to alias/kind/id, survives keyring rotation, and rejects bad ids")
     void encryptsBindsAadAndRotatesKeysCleanly(@TempDir Path dir) {
@@ -445,6 +443,7 @@ class ManagedTargetStoreAndSecretTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0613")
     @Test
     @DisplayName("FileTargetSecretStore attempts ATOMIC_MOVE first, falls back on AtomicMoveNotSupportedException, and cleans temp files on move failure")
     void atomicMoveAttemptFallbackAndTempCleanup(@TempDir Path dir) throws IOException {
@@ -553,6 +552,7 @@ class ManagedTargetStoreAndSecretTest {
             .isEqualTo(new TargetSecretStore.SecretResolution.Found(SecretValue.of("fresh-pass")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0614")
     @Test
     @DisplayName("FileTargetSecretStore.resolve propagates unexpected RuntimeExceptions while failing closed on expected storage and keyring errors")
     void resolvePropagatesUnexpectedRuntimeExceptionsWhileFailingClosedOnStorageFailures(@TempDir Path dir) {
@@ -607,6 +607,7 @@ class ManagedTargetStoreAndSecretTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0615")
     @Test
     @DisplayName("FileTargetSecretStore constructor proactively rejects UNC, device, and reserved Windows device paths")
     void constructorRejectsUncAndDeviceSecretRootsProactively(@TempDir Path dir) throws IOException {
@@ -643,6 +644,7 @@ class ManagedTargetStoreAndSecretTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0616")
     @Test
     @DisplayName("FileTargetSecretStore attaches temp cleanup IOException as suppressed when writeEnvelope fails")
     void writeEnvelopeAttachesSuppressedExceptionWhenTempCleanupFails(@TempDir Path dir) throws IOException {
@@ -693,6 +695,7 @@ class ManagedTargetStoreAndSecretTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0617")
     @Test
     @Tag("fs-links")
     @DisplayName("FileTargetSecretStore.resolve rejects symbolic-link secret files and symlinked secret vault roots")
@@ -742,6 +745,7 @@ class ManagedTargetStoreAndSecretTest {
         assertThat(Files.isRegularFile(realInside)).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0618")
     @Test
     @Tag("windows-only")
     @DisplayName("FileTargetSecretStore rejects non-privileged Windows NTFS junctions (mklink /J) on both root and ancestor directories")
@@ -792,6 +796,7 @@ class ManagedTargetStoreAndSecretTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0619")
     @Test
     @DisplayName("FileTargetSecretStore rejects unnormalized traversal through directory links, retries transient move AccessDeniedException, and handles tampered AEAD payloads")
     void rejectsTraversalThroughDirectoryLinksAndRetriesTransientMoveErrors(@TempDir Path dir) throws Exception {
@@ -865,6 +870,7 @@ class ManagedTargetStoreAndSecretTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0620")
     @Test
     @DisplayName("FileTargetSecretStore.deleteIfExists propagates IOException wrapped in UncheckedIOException with cause preserved")
     void deleteIfExistsPropagatesIoFailure(@TempDir Path dir) {
@@ -890,6 +896,7 @@ class ManagedTargetStoreAndSecretTest {
             .satisfies(ex -> assertThat(ex.getCause().getMessage()).isEqualTo("simulated delete failure"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0621")
     @Test
     @DisplayName("JdbcManagedTargetStore atomic upserts insert and update via Savepoint without SELECT COUNT(*) TOCTOU")
     void atomicUpsertsWorkWithJdbcOperations() {
@@ -937,5 +944,18 @@ class ManagedTargetStoreAndSecretTest {
         assertThat(loaded.profiles().stream().filter(p -> p.alias().value().equals("atomic_ro")).findFirst().orElseThrow().cert()).isTrue();
         assertThat(loaded.targets()).hasSize(1);
         assertThat(loaded.targets().getFirst().target().displayName().value()).isEqualTo("Atomic Node Updated");
+    }
+
+    private static DesktopLeaseStore recordingLeaseStore(List<DesktopLeaseRecord> openLeases) {
+        return new DesktopLeaseStore() {
+            @Override public Optional<DesktopLeaseRecord> findByOperationKey(RequestKey k) { return Optional.empty(); }
+            @Override public Optional<DesktopLeaseRecord> findBySessionId(String s) { return Optional.empty(); }
+            @Override public void insert(DesktopLeaseRecord r) { openLeases.add(r); }
+            @Override public boolean closeIfOpen(String s, long v, Instant t) { return false; }
+            @Override public boolean expireIfOpen(String s, long v, Instant t) { return false; }
+            @Override public int expireAllOpen(Instant t) { return 0; }
+            @Override public List<DesktopLeaseRecord> listOpen() { return openLeases; }
+            @Override public long countOpen() { return openLeases.size(); }
+        };
     }
 }

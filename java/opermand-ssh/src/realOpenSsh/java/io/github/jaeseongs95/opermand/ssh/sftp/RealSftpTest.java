@@ -63,6 +63,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The file adapter against a real OpenSSH server (S3-RO-04, S3-RO-07, S3-RO-08, S3-RW-02 to S3-RW-04; the real-server counterparts of the embedded-server tests). It runs only through
@@ -70,6 +72,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
  * system is data ({@link RealServer#isWindows()}), so the same tests run on Linux and on Windows and no test is skipped. Where one system has nothing to observe, the
  * test states what it checks instead. Each test works in a directory of its own in the home directory of the account and removes it.
  */
+@VeridgerKind("INT")
 @Timeout(300)
 class RealSftpTest {
 
@@ -131,6 +134,7 @@ class RealSftpTest {
         return () -> new io.github.jaeseongs95.opermand.app.storage.PayloadRead(Channels.newChannel(new ByteArrayInputStream(bytes)), bytes.length);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0778")
     @Test
     @DisplayName("S3-RW-03 S3-RO-04 an upload and a download round trip over the real SFTP server: the bytes, the empty file, and the replacement of an existing file")
     void roundTrip() throws IOException {
@@ -160,6 +164,7 @@ class RealSftpTest {
         assertThat(transfer.upload(upload(emptyFile, empty, OverwriteMode.FAIL_IF_EXISTS), source(empty), control())).isInstanceOf(UploadResult.Published.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0779")
     @Test
     @DisplayName("S3-RW-03 an existing file is kept when replacing is not allowed: DESTINATION_EXISTS with the original bytes")
     void destinationExists() throws IOException {
@@ -177,6 +182,7 @@ class RealSftpTest {
         assertThat(kept.toByteArray()).isEqualTo(original);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0780")
     @Test
     @DisplayName("the real server, Linux or Win32-OpenSSH, advertises statvfs@openssh.com and answers it for a directory with free space: the disk probe has an answer and says the disk is not full")
     void spaceProbeAnswersOnTheRealServer() throws IOException {
@@ -190,6 +196,7 @@ class RealSftpTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0781")
     @Test
     @DisplayName("S3-RO-04 what a real server does with rename and posix-rename: the plain rename onto an existing file fails, posix-rename (when offered) replaces; the adapter uses what is offered")
     void renameAndPosixRename() throws IOException {
@@ -216,6 +223,7 @@ class RealSftpTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0782")
     @Test
     @DisplayName("Overwrite preserves explicit protected NTFS DACL, owner, Low integrity label, and creation time on Windows, and POSIX mode 0640 on Linux")
     void overwritePreservesWindowsExplicitDaclOwnerAndCreationTime() throws IOException {
@@ -305,6 +313,16 @@ class RealSftpTest {
             .orElseThrow(() -> new AssertionError("Missing line with prefix " + prefix + " in output: [" + stdout + "]"));
     }
 
+    // The preparation is checked, not assumed: each command must end with 0 (a file symbolic link needs the privilege the CI preparation gives the account), and the
+    // links must be there (the server resolves them with stat) before the adapter is asked anything.
+    private List<String> linkPreparationCommands(String home) {
+        return server.isWindows()
+            ? List.of("cmd /c mkdir \"" + home + "\\realdir\"", "cmd /c mklink /J \"" + home + "\\linkdir\" \"" + home + "\\realdir\"",
+                "cmd /c mklink \"" + home + "\\link.bin\" \"" + home + "\\real.bin\"")
+            : List.of("mkdir \"" + home + "/realdir\"", "ln -s \"" + home + "/realdir\" \"" + home + "/linkdir\"", "ln -s \"" + home + "/real.bin\" \"" + home + "/link.bin\"");
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-0783")
     @Test
     @DisplayName("S3-RW-02 the SFTP form of a path: the form the adapter sends is accepted by the server, and a server of the other form is shown by what stat answers")
     void pathForms() throws IOException {
@@ -330,6 +348,7 @@ class RealSftpTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0784")
     @Test
     @DisplayName("S3-RW-04 a link or a junction as the file or as a directory of the path is UNSAFE_PATH, and what it points at is not touched")
     void linksAreUnsafe() throws IOException {
@@ -337,13 +356,7 @@ class RealSftpTest {
         RemotePath real = path("real.bin");
         transfer.upload(upload(real, original, OverwriteMode.FAIL_IF_EXISTS), source(original), control());
         String home = server.isWindows() ? "%USERPROFILE%\\" + directoryName : "$HOME/" + directoryName;
-        // The preparation is checked, not assumed: each command must end with 0 (a file symbolic link needs the privilege the CI preparation gives the account), and the
-        // links must be there (the server resolves them with stat) before the adapter is asked anything.
-        List<String> preparation = server.isWindows()
-            ? List.of("cmd /c mkdir \"" + home + "\\realdir\"", "cmd /c mklink /J \"" + home + "\\linkdir\" \"" + home + "\\realdir\"",
-                "cmd /c mklink \"" + home + "\\link.bin\" \"" + home + "\\real.bin\"")
-            : List.of("mkdir \"" + home + "/realdir\"", "ln -s \"" + home + "/realdir\" \"" + home + "/linkdir\"", "ln -s \"" + home + "/real.bin\" \"" + home + "/link.bin\"");
-        for (String command : preparation) {
+        for (String command : linkPreparationCommands(home)) {
             RealServer.Result prepared = server.exec(command);
             assertThat(prepared.exitStatus()).as("%s: stdout [%s] stderr [%s]", command, prepared.stdout(), prepared.stderr()).isZero();
         }
@@ -382,6 +395,7 @@ class RealSftpTest {
         assertThat(kept.toByteArray()).isEqualTo(original);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0785")
     @Test
     @DisplayName("S3-RO-08 a file the account may not read is PERMISSION_DENIED, not a transport error (a POSIX server: chmod 000; a Windows server: a READ_DATA deny entry "
         + "of the account in the file's ACL, set through AclFileAttributeView); a write that fails for lack of space is not read as a permission problem either (POSIX: /dev/full)")
@@ -392,8 +406,8 @@ class RealSftpTest {
         AtomicInteger observed = new AtomicInteger(-1);
         DownloadResult denied;
         if (server.isWindows()) {
-            // The Windows server of the test runs on the machine of the test (the CI job starts it there, java/ci/openssh-windows.cmd), so the file the account made in its home
-            // directory is a file of this machine, and the test JVM (the runner administrator) may change its ACL. A deny entry of the account for READ_DATA comes first in
+            // The Windows server runs locally (started by java/ci/openssh-windows.cmd), so the file created in the account's home directory is a local file.
+            // The test JVM (the runner administrator) can therefore modify its ACL. A deny entry of the account for READ_DATA comes first in
             // the list (a Windows ACL is read in order); the owner has no READ_DATA of its own to fall back on. The ACL is put back before anything else, so that the cleanup of
             // the directory (made by the account) works.
             Path local = Path.of(server.sftpHome().substring(1), directoryName, "secret.bin");
@@ -426,8 +440,8 @@ class RealSftpTest {
             // The no-space case is POSIX only: it needs a file system that is full, which /dev/full is. A Windows server has no such device. Whether the JDK has an API that makes
             // a volume full or sets a quota is unconfirmed: the package summary of java.nio.file.attribute
             // (https://docs.oracle.com/en/java/javase/25/docs/api/java.base/java/nio/file/attribute/package-summary.html) lists no view for it and does not say that none
-            // exists, and no official statement was found. Creating a small volume is disk administration and a full real volume is not one this test may fill, so the
-            // Windows run checks the permission case above and the log line below says that no space status was observed.
+            // exists, and no official statement was found. Creating a small volume is disk administration, and this test must not fill a real volume.
+            // The Windows run checks only the permission case above, and the log line below notes that no space status was observed.
             // /dev/full answers every write with ENOSPC: the status the real sftp-server gives for it is whatever it is, and it must not be taken for permission or transport.
             try (SftpClient sftp = new SftpChannels().open(server.session())) {
                 Throwable failure = org.assertj.core.api.Assertions.catchThrowable(() -> {
@@ -444,6 +458,7 @@ class RealSftpTest {
         System.getLogger(RealSftpTest.class.getName()).log(System.Logger.Level.INFO, "sftp-server status for a write to /dev/full: {0} (-1: not observed, a Windows server)", observed.get());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0786")
     @Test
     @DisplayName("S3-RO-07 S3-EL-01 an elevated upload and download through the whole adapter: with passwordless sudo the file is written by the SFTP server under sudo -n (it belongs to root) and read back; "
         + "without it the request is refused before anything is written; on Windows the administrator probe decides")

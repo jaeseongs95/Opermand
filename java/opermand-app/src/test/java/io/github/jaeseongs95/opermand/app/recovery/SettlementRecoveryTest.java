@@ -58,7 +58,10 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class SettlementRecoveryTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:05:00Z");
@@ -83,6 +86,7 @@ class SettlementRecoveryTest {
         recovery = new SettlementRecovery(staged, registry, journal, terminal, gate, CLOCK);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4070")
     @Test
     @DisplayName("sweep skips when suspended, handles pinned unsubmitted artifacts, scheduled sweep grace period, and listener failures")
     void sweepCoversSuspendedPinnedUnsubmittedScheduleAndListenerFailure() {

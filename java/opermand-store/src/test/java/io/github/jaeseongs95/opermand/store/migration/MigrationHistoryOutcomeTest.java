@@ -22,13 +22,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * the history table has no CHECK on {@code outcome} (common format edition 4, section 2: only the runner writes it, and it is checked against the enum when it is read).
  * A value that is neither SUCCEEDED nor FAILED, put there by someone else, stops the run before anything is applied.
  */
+@VeridgerKind("MIG")
 class MigrationHistoryOutcomeTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0226")
     @Test
     @DisplayName("the history table has no CHECK constraint, and a row whose outcome is neither SUCCEEDED nor FAILED stops the run with MIGRATION_FAILED before anything is applied")
     void theOutcomeIsCheckedWhenItIsRead() {

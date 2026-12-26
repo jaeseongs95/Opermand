@@ -26,6 +26,7 @@ import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.secret.SecretProvider;
 import io.github.jaeseongs95.opermand.app.secret.SecretResolutionException;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
+import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
 import tools.jackson.core.JacksonException;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
@@ -77,7 +78,7 @@ public class VaultSecretStore implements SecretProvider, AutoCloseable {
         boolean allowLoopbackHttp
     ) {
         this.vaultUrl = vaultUrl != null ? vaultUrl.trim() : "";
-        this.mount = (mount == null || mount.isBlank()) ? "secret" : trimSlashes(mount.trim());
+        this.mount = (mount == null || mount.isBlank()) ? "secret" : BridgeProperties.trimSlashes(mount.trim());
         this.tokenRef = tokenRef != null ? tokenRef.trim() : "";
         this.tokenStore = Objects.requireNonNull(tokenStore, "tokenStore");
         this.jsonMapper = strictJsonMapper(jsonMapper);
@@ -283,17 +284,5 @@ public class VaultSecretStore implements SecretProvider, AutoCloseable {
         } catch (IllegalArgumentException ex) {
             return false;
         }
-    }
-
-    private static String trimSlashes(String value) {
-        int start = 0;
-        int end = value.length();
-        while (start < end && value.charAt(start) == '/') {
-            start++;
-        }
-        while (end > start && value.charAt(end - 1) == '/') {
-            end--;
-        }
-        return value.substring(start, end);
     }
 }

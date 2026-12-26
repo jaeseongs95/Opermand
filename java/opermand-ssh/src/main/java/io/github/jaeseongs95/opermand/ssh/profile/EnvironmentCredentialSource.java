@@ -54,7 +54,7 @@ import io.github.jaeseongs95.opermand.domain.target.Setting;
  * {@code SSH_MCP_KEY}) and never the value, which may be a key text (2.x skipped a missing file silently); the lookup of an {@code agent} profile does not go on to the
  * password then. An unreadable file is logged with the name of that place and the kind of the error. Who may use a key file, who owns it and whether the path is a link
  * are not asked (decision); a link is followed. A leading {@code ~} name of a key path is the home folder ({@code HOME}, else
- * {@code user.home}); a name that starts with {@code ~} and a user name is not expanded. Nothing is made of {@code SSH_MCP_SUDO_PASSWORD}: 2.x never read it (EV-03).
+ * {@code user.home}); a name that starts with {@code ~} and a username is not expanded. Nothing is made of {@code SSH_MCP_SUDO_PASSWORD}: 2.x never read it (EV-03).
  *
  * <p>The secrets are {@link SecretValue}s from the moment they are read, and nothing here logs, prints or puts them in a message: a {@link CredentialMiss} names the
  * variable or the setting that was searched, never the value of a setting.
@@ -91,7 +91,7 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
         record Absent() implements FileRead {
         }
 
-        /** Something is at the path and it is not a regular file (a folder). */
+        /** Something is at the path, and it is not a regular file (a folder). */
         record NotRegular() implements FileRead {
         }
 

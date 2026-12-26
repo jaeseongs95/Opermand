@@ -16,11 +16,15 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class CompletionInboxTest {
 
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-02T03:00:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3916")
     @Test
     @DisplayName("Records completion notices, filters by host/session, and requires matching claim and session for ACK")
     void recordFilterAndAckLifecycle(@TempDir Path tempDir) {
@@ -54,6 +58,7 @@ class CompletionInboxTest {
         assertThat(inbox.listPending("claude-code", "sess-b")).containsExactly(n2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3917")
     @Test
     @DisplayName("waitForPending returns newly written notice when notified while waiting")
     void waitForPendingObservesNewNotice(@TempDir Path tempDir) {
@@ -69,6 +74,7 @@ class CompletionInboxTest {
         assertThat(arrived).extracting(CompletionNotice::receipt).containsExactly("rcpt-async");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3918")
     @Test
     @DisplayName("validateSafePath rejects UNC paths, traversal segments, and reserved Windows device names")
     void validatesPathSafety() {
@@ -96,6 +102,7 @@ class CompletionInboxTest {
             .hasMessageContaining("drive-relative");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3919")
     @Test
     @DisplayName("Handles idempotent ack, receipt upsert, blank lines, corrupt JSONL rejection, directory mismatches, and wait timeout")
     void inboxEdgeCasesAndCorruptionRejection(@TempDir Path tempDir) throws Exception {
@@ -114,7 +121,7 @@ class CompletionInboxTest {
         inbox.record(updated);
         assertThat(inbox.listPending("codex", "s-1")).containsExactly(updated);
 
-        // Blank lines in JSONL are skipped and ack is idempotent when already acknowledged
+        // Blank lines in JSON Lines are skipped and ack is idempotent when already acknowledged
         java.nio.file.Files.writeString(inboxFile, java.nio.file.Files.readString(inboxFile) + "\n   \n");
         CompletionNotice firstAck = inbox.ack("codex", "s-1", "r-dup", "c-2");
         CompletionNotice repeatAck = inbox.ack("codex", "s-1", "r-dup", "c-2");
@@ -126,7 +133,7 @@ class CompletionInboxTest {
         assertThatThrownBy(() -> inbox.ack("codex", " ", "r-dup", "c-2"))
             .isInstanceOf(IllegalArgumentException.class);
 
-        // Corrupt JSONL raises IllegalStateException (including JSON literal null rows)
+        // Corrupt JSON Lines raises IllegalStateException (including JSON literal null rows)
         java.nio.file.Files.writeString(inboxFile, "{broken-json\n");
         assertThatThrownBy(() -> inbox.listPending("codex", "s-1"))
             .isInstanceOf(IllegalStateException.class)
@@ -156,6 +163,7 @@ class CompletionInboxTest {
         assertThat(waitInbox.waitForPending("codex", "s-none", 40L)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3920")
     @Test
     @Tag("windows-only")
     @DisplayName("Rejects Windows NTFS junctions (reparse points) and restricts non-POSIX ACLs to owner only")
@@ -187,6 +195,7 @@ class CompletionInboxTest {
         assertThat(aclView.getAcl().getFirst().principal()).isEqualTo(aclView.getOwner());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3921")
     @Test
     @DisplayName("Concurrent record calls preserve every notice without lost updates")
     void concurrentRecordPreservesAllNotices(@TempDir Path tempDir) throws Exception {
@@ -205,6 +214,7 @@ class CompletionInboxTest {
         assertThat(inbox.listPending("claude-code", "s-conc")).hasSize(count);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3922")
     @Test
     @DisplayName("Covers wildcard listPending filters, null/blank ACK validation, immediate/interrupted waitForPending, and reserved path prefixes")
     void coversFiltersAckValidationAndWaitBoundaries(@TempDir Path tempDir) {
@@ -265,6 +275,7 @@ class CompletionInboxTest {
         assertThat(monoInbox.waitForPending("codex", "sess-mono", 25L)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3923")
     @Test
     @DisplayName("Enforces bounded retention and file size across 1,100+ writes, prunes expired ACKs, and rejects oversized files")
     void boundsGrowthPrunesExpiredAcksAndRejectsOversizedReads(@TempDir Path tempDir) throws Exception {
@@ -296,7 +307,13 @@ class CompletionInboxTest {
     }
 
     private static void exerciseHighVolumeLoadConvergence(Path inboxFile) throws Exception {
-        CompletionInbox inbox = new CompletionInbox(inboxFile, new JsonMapper(), FIXED_CLOCK);
+        CompletionInbox inbox = new CompletionInbox(
+            inboxFile, new JsonMapper(), FIXED_CLOCK,
+            new io.github.jaeseongs95.opermand.client.fs.SafeFilesystem(), System::nanoTime,
+            CompletionInbox.MAX_ENTRIES, CompletionInbox.COMPACT_RETAIN_ENTRIES,
+            CompletionInbox.COMPACT_AFTER_APPENDS, CompletionInbox.COMPACT_RETAIN_BYTES,
+            CompletionInbox.COMPACT_TRIGGER_BYTES, false
+        );
         // 1. High-volume sequential record + ack load converges below MAX_ENTRIES and MAX_INBOX_BYTES
         for (int i = 0; i < 1_100; i++) {
             String id = "r-" + i;
@@ -315,6 +332,7 @@ class CompletionInboxTest {
         assertThat(remainingPending).isNotEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3924")
     @Test
     @DisplayName("Compacts on byte-size trigger for record/ack, upserts existing receipts in place, and prunes by byte budget")
     void sizeTriggeredCompactionUpsertByteBudgetAndUnparseableAckedAt(@TempDir Path tempDir) throws Exception {
@@ -441,6 +459,7 @@ class CompletionInboxTest {
         assertThat(giantInbox.listPending("codex", "s-giant")).containsExactly(updatedGiant);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3925")
     @Test
     @DisplayName("Rejects inbox exceeding MAX_READ_LINES and fails closed with UncheckedIOException when append fails")
     void rejectsExcessiveLineCountAndReadOnlyAppendFailure(@TempDir Path tempDir) throws Exception {
@@ -494,11 +513,18 @@ class CompletionInboxTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3926")
     @Test
     @DisplayName("Steady-state realistic notice writes, acks, and duplicate records preserve append-only fast path without per-write compaction thrashing")
     void steadyStateRealisticWorkloadAvoidsCompactionThrashing(@TempDir Path tempDir) throws Exception {
         Path inboxFile = tempDir.resolve("steady-state.jsonl");
-        CompletionInbox inbox = new CompletionInbox(inboxFile, new JsonMapper(), FIXED_CLOCK);
+        CompletionInbox inbox = new CompletionInbox(
+            inboxFile, new JsonMapper(), FIXED_CLOCK,
+            new io.github.jaeseongs95.opermand.client.fs.SafeFilesystem(), System::nanoTime,
+            CompletionInbox.MAX_ENTRIES, CompletionInbox.COMPACT_RETAIN_ENTRIES,
+            CompletionInbox.COMPACT_AFTER_APPENDS, CompletionInbox.COMPACT_RETAIN_BYTES,
+            CompletionInbox.COMPACT_TRIGGER_BYTES, false
+        );
         String realisticOpKey = "opermand-production-operation-key-0123456789abcdef";
         String realisticReqId = "a".repeat(48);
         String realisticSession = "11111111-2222-4333-8444-555555555555";

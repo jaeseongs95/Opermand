@@ -41,6 +41,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -89,16 +90,20 @@ import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 import io.github.jaeseongs95.opermand.store.artifact.StagedRemoveTestAccess;
 import io.github.jaeseongs95.opermand.store.audit.JdbcAuditLog;
 import io.github.jaeseongs95.opermand.store.audit.JdbcRefusalStreakLog;
-import io.github.jaeseongs95.opermand.store.desktop.DesktopStoreConfiguration;
+import io.github.jaeseongs95.opermand.store.desktop.DesktopLeaseRowRepository;
+import io.github.jaeseongs95.opermand.store.desktop.JdbcDesktopLeaseStore;
 import io.github.jaeseongs95.opermand.store.device.JdbcDeviceTokenStore;
 import io.github.jaeseongs95.opermand.store.migration.Migrations;
 import io.github.jaeseongs95.opermand.store.session.JdbcAdminSessionStore;
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Opt-in integration verification against the local Docker Compose PostgreSQL 18 instance
  * ({@code dev/test-db/compose.yaml}). Never included on the product or default H2 unit-test classpath.
  */
+@VeridgerKind("INT")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class PostgresExternalDbmsTest {
 
@@ -181,6 +186,7 @@ class PostgresExternalDbmsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0528")
     @Test
     @DisplayName("Enforces scram-sha-256 auth, UTC server defaults, UTF-8 encoding, append-only grants, 22 migrations, and core stores on PostgreSQL 18")
     void verifiesAuthMigrationsAndStoresOnPostgres18() throws Exception {
@@ -231,7 +237,7 @@ class PostgresExternalDbmsTest {
             }
         }
 
-        // 3. Apply all expand migrations (V1..V22) and verify exact history count & idempotent second execution.
+        // 3. Apply all expand migrations (V1 through V22) and verify exact history count & idempotent second execution.
         Migrations migrations = new Migrations(FIXED_CLOCK, ownerDataSource);
         assertThat(migrations.expand()).isEqualTo(EXPECTED_EXPAND_MIGRATIONS);
         assertThat(migrations.expand()).isZero();
@@ -308,7 +314,7 @@ class PostgresExternalDbmsTest {
         assertThat(timestamps.read(storedAt)).isEqualTo(FIXED_NOW);
 
         // 6. Verify JdbcDeviceTokenStore insert, lookup, list, and idempotent revocation via app role.
-        JdbcDeviceTokenStore tokenStore = new JdbcDeviceTokenStore(appClient, timestamps);
+        JdbcDeviceTokenStore tokenStore = new JdbcDeviceTokenStore(appClient, appJdbc, timestamps);
         DeviceTokenId tokenId = new DeviceTokenId("pgDevToken000000000001");
         DeviceToken token = new DeviceToken(
             tokenId,
@@ -507,25 +513,7 @@ class PostgresExternalDbmsTest {
         // recovers via Savepoint rollback + release + UPDATE without poisoning the outer transaction (no 25P02).
         appJdbc.update("DELETE FROM admin_session_policy");
         AtomicBoolean peerInserted = new AtomicBoolean(false);
-        org.springframework.jdbc.core.JdbcOperations raceOps = new JdbcTemplate(appDataSource) {
-            @Override
-            public <T> T execute(org.springframework.jdbc.core.@NonNull ConnectionCallback<T> action) {
-                return super.execute((org.springframework.jdbc.core.ConnectionCallback<T>) conn -> action.doInConnection(interceptingConnection(conn, sql -> {
-                    if (sql.contains("INSERT INTO admin_session_policy") && peerInserted.compareAndSet(false, true)) {
-                        try (Connection peer = openConnection(isolatedJdbcUrl, appUser, appPassword);
-                             PreparedStatement ps = peer.prepareStatement(
-                                 "INSERT INTO admin_session_policy (id, ttl_minutes, updated_by, updated_at) VALUES (1, 120, 'pg-peer', ?)"
-                             )) {
-                            ps.setObject(1, timestamps.write(FIXED_NOW));
-                            ps.executeUpdate();
-                        } catch (SQLException ex) {
-                            throw new IllegalStateException("External peer policy insert failed", ex);
-                        }
-                    }
-                })));
-            }
-        };
-        JdbcAdminSessionStore racingSessions = new JdbcAdminSessionStore(appClient, raceOps, timestamps);
+        JdbcAdminSessionStore racingSessions = createRacingAdminSessionStore(appClient, timestamps, peerInserted);
         AdminSessionPolicy updated = tx.execute(_ -> {
             AdminSessionPolicy res = racingSessions.savePolicy(240, "pg-race", FIXED_NOW.plusSeconds(10));
             assertThat(appJdbc.queryForObject("SELECT COUNT(*) FROM admin_session_policy", Long.class)).isEqualTo(1L);
@@ -586,27 +574,7 @@ class PostgresExternalDbmsTest {
 
         // 2. Cross-connection unique-key race inside an active PG18 transaction must NOT poison the transaction (no 25P02).
         AtomicBoolean injected = new AtomicBoolean(false);
-        org.springframework.jdbc.core.JdbcOperations raceOps = new org.springframework.jdbc.core.JdbcTemplate(appDataSource) {
-            @Override
-            public <T> T execute(org.springframework.jdbc.core.@NonNull ConnectionCallback<T> action) {
-                return super.execute((org.springframework.jdbc.core.ConnectionCallback<T>) conn -> action.doInConnection(interceptingConnection(conn, sql -> {
-                    if (sql.contains("COALESCE(MAX(streak_no)") && injected.compareAndSet(false, true)) {
-                        try (Connection ext = openConnection(isolatedJdbcUrl, appUser, appPassword);
-                             PreparedStatement ps = ext.prepareStatement(
-                                 "INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state, open_flag) "
-                                     + "VALUES ('ADMIN_LOGIN_REFUSED', '10.0.0.55', 'tx-owner', 1, 1, ?, ?, 'OPEN', 1)"
-                             )) {
-                            ps.setObject(1, timestamps.write(FIXED_NOW));
-                            ps.setObject(2, timestamps.write(FIXED_NOW));
-                            ps.executeUpdate();
-                        } catch (SQLException ex) {
-                            throw new IllegalStateException("External race insert failed", ex);
-                        }
-                    }
-                })));
-            }
-        };
-        JdbcRefusalStreakLog racingStreaks = new JdbcRefusalStreakLog(appClient, raceOps, timestamps);
+        JdbcRefusalStreakLog racingStreaks = createRacingRefusalStreakLog(appClient, timestamps, injected);
         Long followUpCount = tx.execute(_ -> {
             racingStreaks.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.55", "tx-owner", FIXED_NOW.plusSeconds(1));
             return appJdbc.queryForObject(
@@ -723,7 +691,7 @@ class PostgresExternalDbmsTest {
     }
 
     @Configuration(proxyBeanMethods = false)
-    @Import({StoreJdbcConfiguration.class, DesktopStoreConfiguration.class, StagedRemoveTestAccess.class})
+    @Import({StoreJdbcConfiguration.class, StagedRemoveTestAccess.class})
     @EnableJdbcRepositories(basePackages = {
         "io.github.jaeseongs95.opermand.store.desktop",
         "io.github.jaeseongs95.opermand.store.artifact"
@@ -731,13 +699,21 @@ class PostgresExternalDbmsTest {
     static class PgSpringDataConfig extends AbstractJdbcConfiguration {
 
         @Bean
-        NamedParameterJdbcOperations namedParameterJdbcOperations(DataSource dataSource) {
-            return new NamedParameterJdbcTemplate(dataSource);
+        JdbcDesktopLeaseStore jdbcDesktopLeaseStore(
+            DesktopLeaseRowRepository rows,
+            org.springframework.data.jdbc.core.JdbcAggregateOperations aggregates
+        ) {
+            return new JdbcDesktopLeaseStore(rows, aggregates);
         }
 
         @Bean
-        PlatformTransactionManager transactionManager(DataSource dataSource) {
-            return new DataSourceTransactionManager(dataSource);
+        NamedParameterJdbcOperations namedParameterJdbcOperations(ObjectProvider<DataSource> dataSourceProvider) {
+            return new NamedParameterJdbcTemplate(dataSourceProvider.getObject());
+        }
+
+        @Bean
+        PlatformTransactionManager transactionManager(ObjectProvider<DataSource> dataSourceProvider) {
+            return new DataSourceTransactionManager(dataSourceProvider.getObject());
         }
     }
 
@@ -770,5 +746,51 @@ class PostgresExternalDbmsTest {
             throw new IllegalArgumentException("Invalid PostgreSQL JDBC URL: " + jdbcUrl);
         }
         return base.substring(0, lastSlash + 1) + newDbName + query;
+    }
+
+    private JdbcAdminSessionStore createRacingAdminSessionStore(JdbcClient appClient, UtcTimestamps timestamps, AtomicBoolean peerInserted) {
+        org.springframework.jdbc.core.JdbcOperations raceOps = new JdbcTemplate(appDataSource) {
+            @Override
+            public <T> T execute(org.springframework.jdbc.core.@NonNull ConnectionCallback<T> action) {
+                return super.execute((org.springframework.jdbc.core.ConnectionCallback<T>) conn -> action.doInConnection(interceptingConnection(conn, sql -> {
+                    if (sql.contains("INSERT INTO admin_session_policy") && peerInserted.compareAndSet(false, true)) {
+                        try (Connection peer = openConnection(isolatedJdbcUrl, appUser, appPassword);
+                             PreparedStatement ps = peer.prepareStatement(
+                                 "INSERT INTO admin_session_policy (id, ttl_minutes, updated_by, updated_at) VALUES (1, 120, 'pg-peer', ?)"
+                             )) {
+                            ps.setObject(1, timestamps.write(FIXED_NOW));
+                            ps.executeUpdate();
+                        } catch (SQLException ex) {
+                            throw new IllegalStateException("External peer policy insert failed", ex);
+                        }
+                    }
+                })));
+            }
+        };
+        return new JdbcAdminSessionStore(appClient, raceOps, timestamps);
+    }
+
+    private JdbcRefusalStreakLog createRacingRefusalStreakLog(JdbcClient appClient, UtcTimestamps timestamps, AtomicBoolean injected) {
+        org.springframework.jdbc.core.JdbcOperations raceOps = new org.springframework.jdbc.core.JdbcTemplate(appDataSource) {
+            @Override
+            public <T> T execute(org.springframework.jdbc.core.@NonNull ConnectionCallback<T> action) {
+                return super.execute((org.springframework.jdbc.core.ConnectionCallback<T>) conn -> action.doInConnection(interceptingConnection(conn, sql -> {
+                    if (sql.contains("COALESCE(MAX(streak_no)") && injected.compareAndSet(false, true)) {
+                        try (Connection ext = openConnection(isolatedJdbcUrl, appUser, appPassword);
+                             PreparedStatement ps = ext.prepareStatement(
+                                 "INSERT INTO audit_refusal_streak (kind, source_key, subject_key, streak_no, attempt_count, first_at, last_at, state, open_flag) "
+                                     + "VALUES ('ADMIN_LOGIN_REFUSED', '10.0.0.55', 'tx-owner', 1, 1, ?, ?, 'OPEN', 1)"
+                             )) {
+                            ps.setObject(1, timestamps.write(FIXED_NOW));
+                            ps.setObject(2, timestamps.write(FIXED_NOW));
+                            ps.executeUpdate();
+                        } catch (SQLException ex) {
+                            throw new IllegalStateException("External race insert failed", ex);
+                        }
+                    }
+                })));
+            }
+        };
+        return new JdbcRefusalStreakLog(appClient, raceOps, timestamps);
     }
 }

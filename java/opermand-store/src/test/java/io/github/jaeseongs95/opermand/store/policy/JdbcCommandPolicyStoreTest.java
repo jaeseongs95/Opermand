@@ -14,8 +14,11 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
@@ -38,10 +41,34 @@ import io.github.jaeseongs95.opermand.domain.target.TargetConnection;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 @StoreTest
-@Import(PolicyStoreConfiguration.class)
+@Import(JdbcCommandPolicyStoreTest.PolicyTestConfig.class)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcCommandPolicyStoreTest {
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class PolicyTestConfig {
+        @Bean
+        PolicyMapper policyMapper() {
+            return new PolicyMapper();
+        }
+
+        @Bean
+        JdbcCommandPolicyStore jdbcCommandPolicyStore(
+            CommandPolicyRowRepository policies,
+            PolicyRuleRowRepository rules,
+            PolicyNameRowRepository names,
+            JdbcAggregateOperations aggregates,
+            PolicyMapper mapper,
+            JdbcOperations jdbcOperations
+        ) {
+            return new JdbcCommandPolicyStore(policies, rules, names, aggregates, mapper, jdbcOperations);
+        }
+    }
 
     private static final long WAIT_SECONDS = 30;
 
@@ -71,6 +98,7 @@ class JdbcCommandPolicyStoreTest {
         this.mapper = mapper;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0749")
     @Test
     @DisplayName("S2-DB-08: a fresh installation has the empty policy at revision 0")
     void aFreshInstallationHasTheEmptyPolicy() {
@@ -80,6 +108,7 @@ class JdbcCommandPolicyStoreTest {
         assertThat(snapshot.document()).isEqualTo(CommandPolicyDocument.empty());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0750")
     @Test
     @DisplayName("S2-DB-08: a replaced policy is read back equal (names with their order, Windows names) at the next revision")
     void aReplacedPolicyIsReadBackEqual() {
@@ -93,6 +122,7 @@ class JdbcCommandPolicyStoreTest {
         assertThat(read).isEqualTo(new PolicySnapshot(1, document));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0751")
     @Test
     @DisplayName("S2-DB-08: a replace with a stale expected revision is refused and changes nothing")
     void aStaleReplaceIsRefused() {
@@ -108,6 +138,7 @@ class JdbcCommandPolicyStoreTest {
         assertThat(store.current()).isEqualTo(new PolicySnapshot(1, first));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0752")
     @Test
     @DisplayName("S2-DB-08: a second replace removes the child rows of the rules that are gone")
     void aSecondReplaceRemovesTheOldChildRows() {
@@ -122,6 +153,7 @@ class JdbcCommandPolicyStoreTest {
         assertThat(count("command_policy_name")).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0753")
     @Test
     @DisplayName("targetPolicy reads a single target with monotonic rule_revision (preserved on unchanged, incremented on add/change/re-add)")
     void targetPolicyTracksMonotonicPerTargetRuleRevision() {
@@ -159,6 +191,7 @@ class JdbcCommandPolicyStoreTest {
         assertThat(store.current()).isEqualTo(new PolicySnapshot(5L, new CommandPolicyDocument(List.of(alpha2, beta2))));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0754")
     @Test
     @DisplayName("five-arg constructor without JdbcOperations persists and clears policy rows via JdbcAggregateOperations fallback")
     void fiveArgConstructorReplacesPolicyViaAggregateInsertFallback() {
@@ -182,6 +215,7 @@ class JdbcCommandPolicyStoreTest {
         assertThat(count("command_policy_name")).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0755")
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @DisplayName("S2-DB-08: two replaces with the same expected revision succeed once; the loser is refused and the child tables hold the winner only")

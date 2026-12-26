@@ -17,12 +17,16 @@ import io.github.jaeseongs95.opermand.app.capacity.CapacityState;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Edge-case unit tests for {@link JdbcRuntimeCapacityStore} optimistic-lock conflict translation.
  */
+@VeridgerKind("UNIT")
 class JdbcRuntimeCapacityStoreEdgeTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4136")
     @Test
     @DisplayName("Refuses non-positive expectedVersion and distinguishes optimistic-locking DbActionExecutionException from other database failures")
     void translatesVersionAndDbActionExecutionExceptions() {

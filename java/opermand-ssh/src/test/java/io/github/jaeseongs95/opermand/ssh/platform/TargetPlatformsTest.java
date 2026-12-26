@@ -43,8 +43,11 @@ import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The two target platforms (S3-TP-01 to S3-TP-03, S3-TP-08, S3-EL-04, S3-SF-11): what they answer, with no operating-system test in the shared code. */
+@VeridgerKind("UNIT")
 class TargetPlatformsTest {
 
     private final PlatformFixtures fixtures = new PlatformFixtures();
@@ -58,6 +61,7 @@ class TargetPlatformsTest {
     private final LinuxTargetPlatform linux = new LinuxTargetPlatform(classifier, new PosixCommandLineGrammar(), receiver);
     private final WindowsTargetPlatform windows = new WindowsTargetPlatform(new WindowsCommandLineGrammar(), new WindowsCommandWrapper(scripts), receiver);
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4192")
     @Test
     @DisplayName("S3-TP-01 the registry takes one platform per system, and a missing or a doubled one stops the start")
     void registry() {
@@ -69,6 +73,7 @@ class TargetPlatformsTest {
         assertThatThrownBy(() -> new TargetPlatformRegistry(List.of(linux, windows, linux))).isInstanceOf(IllegalStateException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4193")
     @Test
     @DisplayName("S3-TP-02 each platform answers its own system and path syntax")
     void pathSyntax() {
@@ -81,6 +86,7 @@ class TargetPlatformsTest {
         assertThatThrownBy(() -> windows.pathSyntax().path("/srv/a.bin")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4194")
     @Test
     @DisplayName("S3-TP-03 a Windows target runs sources only with a configured Python; a Linux target always does")
     void capabilities() {
@@ -89,6 +95,7 @@ class TargetPlatformsTest {
         assertThat(linux.capabilities(fixtures.target(TargetOs.LINUX, false)).pythonSource()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4195")
     @Test
     @DisplayName("S3-TP-08 Windows: only the two module-qualified cmdlets without arguments are read-only, everything else safe, and the POSIX classifier is not asked")
     void windowsClassification() {
@@ -102,6 +109,7 @@ class TargetPlatformsTest {
         assertThat(classifierCalls.get()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4196")
     @Test
     @DisplayName("S3-TP-08 Linux hands the line to the classifier it was given")
     void linuxClassificationDelegates() {
@@ -111,6 +119,7 @@ class TargetPlatformsTest {
         assertThat(classifierCalls.get()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4197")
     @Test
     @DisplayName("S3-TP-07 each platform names the grammar of its own system")
     void grammars() {
@@ -118,6 +127,7 @@ class TargetPlatformsTest {
         assertThat(windows.commandLineGrammar().platform()).isEqualTo(TargetOs.WINDOWS);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4198")
     @Test
     @DisplayName("S3-TP-04 a Linux command goes to the shell as it is, behind a change into the working directory when there is one; the directory is one quoted word")
     void linuxCommand() {
@@ -130,6 +140,7 @@ class TargetPlatformsTest {
         assertThat(inDirectory.commandLine()).isEqualTo("cd '/srv/it'\\''s here' && ls -la");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4199")
     @Test
     @DisplayName("S3-TP-04 a Windows command is wrapped for PowerShell: the command line is one encoded line and the owner's text travels as standard input")
     void windowsCommand() {
@@ -140,6 +151,7 @@ class TargetPlatformsTest {
         assertThat(new String(prepared.stdin().bytes(), java.nio.charset.StandardCharsets.UTF_8)).isEqualTo("whoami.exe");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4200")
     @Test
     @DisplayName("S3-TP-06 Linux and Windows prepareSource dispatch by SourceRuntime and Elevation, refusing mismatched runtimes")
     void sources() {
@@ -171,6 +183,7 @@ class TargetPlatformsTest {
             .isInstanceOfSatisfying(RequestRefusedException.class, refused -> assertThat(refused.code()).isEqualTo(RequestErrorCode.TARGET_CAPABILITY_UNSUPPORTED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4201")
     @Test
     @DisplayName("S3-SF-11 S3-EL-04 permissions, path policy and elevation are values of the platform: Linux sets modes and uses sudo -n, Windows cannot chmod, has a root rule and checks the administrator")
     void filesAndElevation() {
@@ -185,6 +198,7 @@ class TargetPlatformsTest {
         assertThat(probe).startsWith("powershell.exe ").hasSizeLessThanOrEqualTo(8000);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4202")
     @Test
     @DisplayName("both platforms await the reply to the exec request for now; the Windows answer may change with the real-server tests (S3-RW-01)")
     void execReply() {
@@ -192,6 +206,7 @@ class TargetPlatformsTest {
         assertThat(windows.execReply()).isEqualTo(ExecReply.AWAITED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4203")
     @Test
     @DisplayName("D5 a Windows target reads a denied name as the last path segment in lower case; a Linux target finds a denied name among the words of the line")
     void deniesName() {
@@ -211,6 +226,7 @@ class TargetPlatformsTest {
         assertThat(linux.deniesName(linuxRule, new CommandText("ls /tmp"))).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4204")
     @Test
     @DisplayName("WindowsTargetPlatform stopPolicy accepts every valid executionTag length across command and source preparations")
     void windowsStopPolicyHandlesBoundaryExecutionTagLengths() {

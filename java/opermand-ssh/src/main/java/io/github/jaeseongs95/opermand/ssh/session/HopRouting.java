@@ -122,6 +122,23 @@ final class HopRouting {
         if (bare.equalsIgnoreCase(address.getHostString())) {
             return true;
         }
-        return !address.isUnresolved() && address.getAddress() != null && bare.equalsIgnoreCase(address.getAddress().getHostAddress());
+        if (address.isUnresolved() || address.getAddress() == null) {
+            return false;
+        }
+        if (bare.equalsIgnoreCase(address.getAddress().getHostAddress())) {
+            return true;
+        }
+        return matchesIpLiteral(bare, address.getAddress());
+    }
+
+    private static boolean matchesIpLiteral(String bare, java.net.InetAddress peer) {
+        if (bare.indexOf(':') < 0 && (bare.isEmpty() || !Character.isDigit(bare.charAt(0)))) {
+            return false;
+        }
+        try {
+            return java.net.InetAddress.ofLiteral(bare).equals(peer);
+        } catch (IllegalArgumentException _) {
+            return false;
+        }
     }
 }

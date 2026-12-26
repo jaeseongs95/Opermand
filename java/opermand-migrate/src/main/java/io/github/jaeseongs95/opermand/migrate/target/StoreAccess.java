@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.security.SecureRandom;
 import java.time.Clock;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
@@ -50,8 +51,8 @@ class StoreAccess {
     }
 
     @Bean
-    StorageRoots storageRoots(MigrationTarget target) {
-        Path base = target.dataDir();
+    StorageRoots storageRoots(ObjectProvider<MigrationTarget> targetProvider) {
+        Path base = targetProvider.getObject().dataDir();
         return new StorageRoots(base.resolve("artifacts"), base.resolve("outputs"), base.resolve("attachments"), base.resolve("keyring"));
     }
 

@@ -10,7 +10,7 @@ import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
 
 /** Converts between {@link CapacityState} and the rows of {@code runtime_capacity} and {@code runtime_capacity_target}. An inherited override is a null column. */
-class CapacityMapper {
+public class CapacityMapper {
 
     /** The row of the global values with the given optimistic-locking version. */
     RuntimeCapacityRow row(CapacityState state, long version) {

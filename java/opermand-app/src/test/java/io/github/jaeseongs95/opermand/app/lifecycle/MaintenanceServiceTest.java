@@ -27,7 +27,10 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.StateCounts;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.schedule.SchedulingView;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class MaintenanceServiceTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -118,6 +121,7 @@ class MaintenanceServiceTest {
         return new StateCounts(map);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4042")
     @Test
     @DisplayName("Exercises MaintenanceService ownership, preservation capture/compare, active-work refusal, and guarded release")
     void exercisesFullMaintenanceLifecycleAndRefusals() {
@@ -207,6 +211,7 @@ class MaintenanceServiceTest {
         assertThat(plainRelease.comparisonContract()).isNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4043")
     @Test
     @DisplayName("Handles nullable reservation timestamps, missing baseline fields on compare/release, invalid release contracts, and malformed baseline JSON")
     void handlesNullableReservationFieldsInvalidReleaseContractsAndMalformedBaselinePayloads() {
@@ -278,6 +283,7 @@ class MaintenanceServiceTest {
             .isInstanceOf(IllegalStateException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4044")
     @Test
     @DisplayName("MaintenanceStore default methods delegate reservation/reserve/release and guard saveBaseline")
     void maintenanceStoreDefaultMethodsDelegateAndGuardBaseline() {

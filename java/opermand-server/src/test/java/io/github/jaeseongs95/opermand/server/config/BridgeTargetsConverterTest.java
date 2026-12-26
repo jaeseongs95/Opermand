@@ -21,11 +21,15 @@ import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.target.WindowsPythonExecutable;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class BridgeTargetsConverterTest {
 
     private final BridgeTargetsConverter converter = new BridgeTargetsConverter();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4329")
     @Test
     @DisplayName("parses empty input, Linux targets with POSIX python and capacity overrides, and Windows targets")
     void parsesValidTargets() {
@@ -81,6 +85,7 @@ class BridgeTargetsConverterTest {
         assertThat(windows.queueCapacity()).isEqualTo(new CapacityOverride.Inherited());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4330")
     @Test
     @DisplayName("rejects malformed JSON, duplicate target IDs, unknown fields, and invalid platform blocks")
     void rejectsMalformedOrInvalidTargets() {
@@ -129,6 +134,7 @@ class BridgeTargetsConverterTest {
         assertThat(withNulls.targets().getFirst().desktop()).isEqualTo(new DesktopSettings.NoDesktop());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4331")
     @Test
     @DisplayName("strictly binds desktop blocks for rfb, xvnc, rdp, none, and null, and rejects invalid desktop configurations")
     void bindsAndValidatesDesktopSettings() {
@@ -195,6 +201,7 @@ class BridgeTargetsConverterTest {
             .hasMessageContaining("Unknown field");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4332")
     @Test
     @DisplayName("validates allowedRoot boundaries and every desktop backend field constraint (none, rfb, xvnc, rdp, omitted backend, null/non-int numbers)")
     void validatesAllowedRootAndDesktopBackendConstraints() {
@@ -298,6 +305,7 @@ class BridgeTargetsConverterTest {
         )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("requires credentialRef");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4333")
     @Test
     @DisplayName("rejects duplicate JSON keys at top-level, aliased fields, and nested windows/desktop objects")
     void rejectsDuplicateJsonKeysAtAllLevels() {

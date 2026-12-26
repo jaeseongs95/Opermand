@@ -15,12 +15,15 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The cases VR-274 to VR-317 and VR-520 that a table can hold, read from {@code vendor/redactor-cases.tsv} (VR-290, VR-291,
  * VR-315, VR-316 are in {@link VendorRedactorRulesTest}, VR-318 is not ported). The expected values were traced from the vendor source by hand, not run (the
  * document, section 9, U-01): this test is the first run.
  */
+@VeridgerKind("SEC")
 @TestInstance(Lifecycle.PER_CLASS)
 class VendorRedactorCasesTest {
 
@@ -46,6 +49,7 @@ class VendorRedactorCasesTest {
         throw new IllegalArgumentException("Unknown mode " + mode);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0277")
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
     @DisplayName("VR-274~317, VR-520: a text goes through the vendor redaction rules and comes out as the vendor gives it")
@@ -58,6 +62,7 @@ class VendorRedactorCasesTest {
         assertThat(actual.value()).as("redaction of %s", row).isEqualTo(expected);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0278")
     @Test
     @DisplayName("VR-274~317: every case id has a row here or a test in VendorRedactorRulesTest, and no row is lost")
     void theTableHasEveryCase() {

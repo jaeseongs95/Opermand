@@ -23,11 +23,15 @@ import io.github.jaeseongs95.opermand.domain.id.OperationIdGenerator;
 import io.github.jaeseongs95.opermand.domain.redact.OutputRedactor;
 import io.github.jaeseongs95.opermand.domain.schedule.OperationScheduler;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class DomainBeansTest {
 
     private final ApplicationContextRunner runner = new ApplicationContextRunner().withUserConfiguration(DomainBeans.class);
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0509")
     @Test
     @DisplayName("S2-AP-01: DomainBeans gives exactly one Clock, one SecureRandom and one Digester, and the Clock is UTC")
     void oneOfEachAndTheClockIsUtc() {
@@ -44,12 +48,14 @@ class DomainBeansTest {
         });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0510")
     @Test
     @DisplayName("S2-AP-01: the availableCpus bean answers at least one processor")
     void availableCpusIsPositive() {
         runner.run(context -> assertThat(context.getBean("availableCpus", IntSupplier.class).getAsInt()).isGreaterThanOrEqualTo(1));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0511")
     @Test
     @DisplayName("S2-AP-01: a test configuration replaces the Clock by a fixed one and the context still has a single Clock")
     void aTestConfigurationCanReplaceTheClock() {
@@ -60,6 +66,7 @@ class DomainBeansTest {
         });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0512")
     @Test
     @DisplayName("S3-UC-03: DomainBeans gives one CommandClassifier, one OutputRedactor and one OperationScheduler, and they work")
     void theClassifierTheRedactorAndThePoliciesAreBeans() {

@@ -11,13 +11,17 @@ import org.junit.jupiter.params.provider.ValueSource;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The owner, target and epoch a desktop lease is bound to (2.x desktop-lease.mjs:6-12). The target id and revision check themselves in their own types. */
+@VeridgerKind("UNIT")
 class DesktopBindingTest {
 
     private final TargetId target = new TargetId("alpha");
     private final TargetRevision revision = new TargetRevision(new Digest("a".repeat(64)));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3712")
     @Test
     @DisplayName("S2-DE-01 a binding keeps its owner, target, revision and epoch")
     void keepsItsParts() {
@@ -31,6 +35,7 @@ class DesktopBindingTest {
         assertThat(binding).isNotEqualTo(new DesktopBinding("owner-1", target, revision, 2));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3713")
     @Test
     @DisplayName("S2-DE-02 an owner id of 1 to 256 characters is accepted and an empty, longer or missing one is refused")
     void checksTheOwnerLength() {
@@ -52,6 +57,7 @@ class DesktopBindingTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3714")
     @ParameterizedTest(name = "[{index}] epoch {0}")
     @ValueSource(longs = {0, -1, Long.MIN_VALUE, 9_007_199_254_740_992L, Long.MAX_VALUE})
     @DisplayName("S2-DE-03 an epoch below 1 or beyond the largest exactly readable integer is refused")
@@ -59,6 +65,7 @@ class DesktopBindingTest {
         assertThatThrownBy(() -> new DesktopBinding("owner-1", target, revision, epoch)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3715")
     @Test
     @DisplayName("S2-DE-03 the epoch bounds 1 and 2^53-1 are accepted")
     void acceptsTheEpochBounds() {

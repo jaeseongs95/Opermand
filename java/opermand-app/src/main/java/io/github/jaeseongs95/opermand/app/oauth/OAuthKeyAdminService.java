@@ -39,6 +39,7 @@ public final class OAuthKeyAdminService {
     private final OAuthKeyBootstrapService bootstrapService;
     private final AuditLog auditLog;
     private final TransactionTemplate tx;
+    private final TransactionTemplate readTx;
     private final Clock clock;
 
     public OAuthKeyAdminService(
@@ -56,11 +57,13 @@ public final class OAuthKeyAdminService {
         this.bootstrapService = Objects.requireNonNull(bootstrapService, "bootstrapService");
         this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
         this.tx = new TransactionTemplate(Objects.requireNonNull(txManager, "txManager"));
+        this.readTx = new TransactionTemplate(txManager);
+        this.readTx.setReadOnly(true);
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
     public List<SigningKeyRow> listKeys() {
-        List<SigningKeyRow> rows = tx.execute(_ -> repository.listSigningKeys());
+        List<SigningKeyRow> rows = readTx.execute(_ -> repository.listSigningKeys());
         return rows == null ? List.of() : rows;
     }
 
@@ -72,7 +75,7 @@ public final class OAuthKeyAdminService {
         Objects.requireNonNull(keyId, "keyId");
         OAuthAdminService.requireValidActor(actor, "actor");
         Path keyDir = requireKeyDirectory();
-        SigningKeyRow existing = tx.execute(_ -> repository.findSigningKey(keyId).orElse(null));
+        SigningKeyRow existing = readTx.execute(_ -> repository.findSigningKey(keyId).orElse(null));
         if (existing == null || existing.state() != OAuthKeyState.ACTIVE) {
             throw new IllegalArgumentException("Signing key is not ACTIVE: " + keyId.value());
         }
@@ -112,7 +115,7 @@ public final class OAuthKeyAdminService {
         Objects.requireNonNull(keyId, "keyId");
         OAuthAdminService.requireValidActor(actor, "actor");
         Path keyDir = requireKeyDirectory();
-        SigningKeyRow existing = tx.execute(_ -> repository.findSigningKey(keyId).orElse(null));
+        SigningKeyRow existing = readTx.execute(_ -> repository.findSigningKey(keyId).orElse(null));
         if (existing == null || existing.state() == OAuthKeyState.RETIRED) {
             throw new IllegalArgumentException("Signing key is missing or already RETIRED: " + keyId.value());
         }
@@ -133,8 +136,10 @@ public final class OAuthKeyAdminService {
             deleteKeyFileSafely(keyDir, replacement.keyId());
         }
         List<SigningKeyRow> safeRows = outcome == null ? List.of() : outcome.rows();
-        bootstrapService.reloadAndPublishKeyRing();
-        deleteKeyFileSafely(keyDir, keyId);
+        bootstrapService.runWithKeyRingLock(() -> {
+            bootstrapService.reloadAndPublishKeyRing();
+            deleteKeyFileSafely(keyDir, keyId);
+        });
         appendAuditSafely(AuditAction.OAUTH_KEY_FORCE_RETIRED, keyId.value(), "Emergency force-retired OAuth signing key by " + actor);
         return safeRows.stream().filter(r -> r.keyId().equals(keyId)).findFirst().orElseThrow();
     }

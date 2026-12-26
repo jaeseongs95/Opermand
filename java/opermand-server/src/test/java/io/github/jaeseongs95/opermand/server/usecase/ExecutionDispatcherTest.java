@@ -49,11 +49,14 @@ import io.github.jaeseongs95.opermand.domain.operation.Reconciliation;
 import io.github.jaeseongs95.opermand.domain.operation.RecordedResult;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.store.journal.JdbcExecutionTimelineStore;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The dispatcher with the real journal, claim store, output stores and use case beans over the embedded H2 database; only the SSH executor, the audit port and the
  * target platform are plain test classes (stage 3 design 8.5: S3-UC-01, S3-UC-02 extended, S3-SS-09, S3-EX-03, S3-EX-09; cases B-193, B-194, B-196, B-241, A-468, A-471).
  */
+@VeridgerKind("INT")
 @UseCaseTest
 class ExecutionDispatcherTest {
 
@@ -102,6 +105,7 @@ class ExecutionDispatcherTest {
         return ((Settlement.Settled) operation.settlement()).result();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1056")
     @Test
     @DisplayName("S3-UC-01 an approved command is claimed, runs exactly once and completes; the states, the audit lines, the output and the notification are each written once")
     void anApprovedCommandRunsOnceAndCompletes() throws Exception {
@@ -125,6 +129,7 @@ class ExecutionDispatcherTest {
         assertThat(readText(manifest)).isEqualTo("ok\n");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1057")
     @Test
     @DisplayName("S3-SS-05 the times of the phases of the execution are stored with the result: connected, request sent, closed")
     void theTimelineIsStored() throws Exception {
@@ -134,6 +139,7 @@ class ExecutionDispatcherTest {
             .containsExactly(ExecutionPhase.CONNECTED, ExecutionPhase.REQUEST_SENT, ExecutionPhase.CLOSED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1058")
     @Test
     @DisplayName("S3-UC-01 a command that exits with 1 is failed, not completed, and ran once")
     void aFailingCommandIsFailed() throws Exception {
@@ -145,6 +151,7 @@ class ExecutionDispatcherTest {
         assertThat(executor.requestsSent()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1059")
     @Test
     @DisplayName("S3-SS-09 a target that changed while the connection was made is refused by the guard before the request: failed with TARGET_CHANGED at TARGET_GUARD, nothing sent")
     void theGuardRefusesAChangedTarget() throws Exception {
@@ -160,6 +167,7 @@ class ExecutionDispatcherTest {
         assertThat(executor.requestsSent()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1060")
     @Test
     @DisplayName("S3-UC-02 a start audit that does not become durable stops the operation with StepFailed(START_AUDIT, AUDIT_FAILED) before the first byte is sent")
     void aFailedStartAuditSendsNothing() throws Exception {
@@ -172,6 +180,7 @@ class ExecutionDispatcherTest {
         assertThat(audit.actionsOf(submitted.id())).doesNotContain(AuditAction.APPROVED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1061")
     @Test
     @DisplayName("S3-UC-02 a final audit that does not become durable changes nothing of the result: the operation stays completed, is marked, ran once, and is announced once")
     void aFailedFinalAuditLeavesTheOutcome() throws Exception {
@@ -189,6 +198,7 @@ class ExecutionDispatcherTest {
         assertThat(audit.actionsOf(id)).doesNotContain(AuditAction.COMPLETED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1062")
     @Test
     @DisplayName("a cancel of a running operation is TERMINATING at once, asks the execution to stop, and the state is CANCELLED only when the executor has settled; nothing is submitted in its place")
     void aCancelOfARunningOperationIsTerminatingUntilSettled() throws Exception {
@@ -206,6 +216,7 @@ class ExecutionDispatcherTest {
         assertThat(executor.sentLines()).containsExactly("long-running");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1063")
     @Test
     @DisplayName("a queued operation is cancelled without starting, one whose deadline passes expires while the running ones go on, and nothing but the running ones was sent")
     void queuedOperationsAreCancelledOrExpiredWhileTheRunningOnesGoOn() throws Exception {
@@ -234,6 +245,7 @@ class ExecutionDispatcherTest {
         await().atMost(Duration.ofSeconds(10)).untilAsserted(() -> assertThat(audit.actionsOf(expiring.id())).contains(AuditAction.EXPIRED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1064")
     @Test
     @DisplayName("S3-EX-09 a runner that fails after the request was sent leaves an unknown result that has to be reconciled, is not sent again, and the next operation runs")
     void anUnexpectedFailureIsUnknownAndNeverReplayed() throws Exception {
@@ -251,6 +263,7 @@ class ExecutionDispatcherTest {
         assertThat(audit.all()).noneMatch(event -> event.note().contains("SECRET-TRANSPORT-CONTENT"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1065")
     @Test
     @DisplayName("S3-TP-04 a command that the platform cannot take is refused before dispatch: failed with INVALID_COMMAND at COMMAND_VALIDATION, nothing sent")
     void aPlatformRefusalIsAFailureBeforeDispatch() throws Exception {
@@ -261,6 +274,7 @@ class ExecutionDispatcherTest {
         assertThat(executor.requestsSent()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1066")
     @Test
     @DisplayName("S3-EX-13 the output is redacted as a whole when it is rendered: a secret that spans two frames does not appear in the stored text")
     void theOutputIsRedactedAsAWhole() throws Exception {
@@ -273,6 +287,7 @@ class ExecutionDispatcherTest {
         assertThat(text).doesNotContain("AKIAABCDEFGHIJKLMNOP").contains("key").contains("end");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1067")
     @Test
     @DisplayName("a command whose two streams are both at the cap and whose bytes are the worst for the renderings (control characters, invalid UTF-8) is kept: its output is ready and not a capture failure")
     void anOutputAtTheCapOnBothStreamsFitsItsReservation() throws Exception {
@@ -298,6 +313,7 @@ class ExecutionDispatcherTest {
         assertThat(readText(manifest)).as("one character per control character, one line feed, one replacement character per invalid byte").hasSize(2 * cap + 1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1068")
     @Test
     @DisplayName("both streams made of control characters, the worst case of the JSON rendering, are kept as well")
     void anOutputOfControlCharactersOnBothStreamsFitsItsReservation() throws Exception {

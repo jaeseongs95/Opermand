@@ -380,6 +380,18 @@ class OperationStorage {
         }
     }
 
+    PreparedOperationAttachments prepareInput(OperationInput input) {
+        return preparer.prepareInput(input);
+    }
+
+    PreparedOperationAttachments prepareResult(RecordedResult result) {
+        return preparer.prepareResult(result);
+    }
+
+    void discardPrepared(PreparedOperationAttachments prepared) {
+        preparer.discard(prepared);
+    }
+
     /**
      * Inserts a new operation in the state its admission decided. When {@code supplied} is non-null (service-layer path), zero file or crypto I/O runs here; when
      * {@code supplied} is null (direct store-slice tests), attachments are prepared on the spot and discarded if the insert throws.

@@ -11,11 +11,15 @@ import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 
 import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("CLI")
 class SystemdUnitFileTest {
 
     private final SystemdEntry entry = new SystemdEntry();
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0111")
     @Test
     @DisplayName("detects systemd supervision via Spring Environment INVOCATION_ID without System.getenv")
     void detectsSupervisionFromEnvironment() {
@@ -29,6 +33,7 @@ class SystemdUnitFileTest {
         assertThat(entry.detectSupervisor(systemd, false)).isEqualTo(SupervisorKind.SYSTEMD);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0112")
     @Test
     @DisplayName("renders canonical systemd unit file with Restart=on-failure, SuccessExitStatus=143, RestartPreventExitStatus=78, TimeoutStopSec=60")
     void rendersCanonicalUnitFile() {
@@ -44,7 +49,7 @@ class SystemdUnitFileTest {
             .contains("RestartPreventExitStatus=78")
             .contains("TimeoutStopSec=60")
             .contains("EnvironmentFile=/etc/opermand/opermand.env")
-            .contains("ExecStart=/usr/bin/java -jar /usr/share/opermand/opermand-server.jar")
+            .contains("ExecStart=/usr/bin/java --enable-native-access=ALL-UNNAMED -jar /usr/lib/opermand/opermand.jar")
             .contains("NoNewPrivileges=yes")
             .contains("ProtectSystem=strict")
             .contains("ProtectHome=yes")

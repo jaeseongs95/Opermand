@@ -21,7 +21,10 @@ import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OperationStateTest {
 
     /** The moves of design 2.3, transitions T1 to T25, written out by the state they start in. */
@@ -33,6 +36,7 @@ class OperationStateTest {
         TERMINATING, EnumSet.of(COMPLETED, FAILED, CANCELLED, UNKNOWN),
         UNKNOWN, EnumSet.of(COMPLETED, FAILED, CANCELLED));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3769")
     @Test
     @DisplayName("S2-ST-01 all 11 x 11 = 121 combinations (no accepted, no evaluating): only the moves of 2.3 are possible, the five final states move nowhere, unknown moves only to a confirmed result")
     void everyCombination() {
@@ -53,6 +57,7 @@ class OperationStateTest {
         assertThat(EnumSet.allOf(OperationState.class).stream().filter(UNKNOWN::canMoveTo)).containsExactlyInAnyOrder(COMPLETED, FAILED, CANCELLED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3770")
     @Test
     @DisplayName("S2-ST-01 no state skips the approval, and an execution is not undone")
     void forbiddenMoves() {
@@ -66,6 +71,7 @@ class OperationStateTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3771")
     @Test
     @DisplayName("S2-ST-01 the classes of states: terminal six, final five, active three, before dispatch two")
     void stateClasses() {
@@ -75,6 +81,7 @@ class OperationStateTest {
         assertThat(Arrays.stream(OperationState.values()).filter(OperationState::isPreDispatch)).containsExactlyInAnyOrder(PENDING, QUEUED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3772")
     @Test
     @DisplayName("S2-CO-04 the wire values are the eleven of public-contract.mjs:15 without accepted and evaluating, in that order, written by Jackson as lowercase JSON text")
     void wireValues() {

@@ -35,14 +35,18 @@ import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.store.H2LockWaits;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Two writers of one output at the same time, through the Spring-wired (transactional) store and each in its own committed transactions. The test is not wrapped in
  * a transaction, so it removes its rows itself. The version column decides: one writer wins and the other is refused, whichever of the two reads the row first.
  */
+@VeridgerKind("INT")
 @StoreTest
-@Import({OutputStoreConfiguration.class, OutputWiringBeans.class})
+@Import({OutputWiringTest.OutputTestConfig.class, OutputWiringBeans.class})
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class OutputConcurrencyTest {
 
     private static final Instant T0 = Clock.fixed(Instant.parse("2026-11-12T00:00:00Z"), ZoneOffset.UTC).instant();
@@ -66,6 +70,7 @@ class OutputConcurrencyTest {
         this.tx = new TransactionTemplate(transactionManager);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0747")
     @Test
     @DisplayName("S2-OUT-05: two writers that make the same pending output ready at once: the second blocks on the DB lock, then is refused, and the row is ready at version 2")
     void exactlyOneWriterWins() throws Exception {

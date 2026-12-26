@@ -13,9 +13,13 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class TestMigrateFsLinksTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0219")
     @Test
     @DisplayName("validateMklinkPath rejects all cmd/batch metacharacters, control chars, hidden format chars, blank, and leading dash for link and target")
     void rejectsUnsafeMklinkArguments(@TempDir Path tempDir) {
@@ -45,6 +49,7 @@ class TestMigrateFsLinksTest {
             .isEqualTo(spaced.toAbsolutePath().normalize().toString());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0220")
     @Test
     @DisplayName("resolveCmdExe rejects missing, blank, relative, UNC, mixed-slash, hidden-char, and non-existent SystemRoot values")
     void resolvesCmdExeStrictlyFromSystemRoot(@TempDir Path tempDir) {
@@ -61,6 +66,7 @@ class TestMigrateFsLinksTest {
             .isInstanceOf(IOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0221")
     @Test
     @DisplayName("readBoundedStream caps buffered output at 64 KiB while draining the remaining stream")
     void boundsCapturedOutputTo64KiB() throws IOException {

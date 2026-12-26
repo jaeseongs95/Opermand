@@ -43,11 +43,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class ClientUploadServiceTest {
 
     private static final String UUID_TEXT = "12345678-1234-4234-8234-123456789abc";
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0492")
     @Test
     @DisplayName("B-2a client upload streams chunks over HttpUploadTransport, verifies X-Chunk-SHA256, and confirms READY stat")
     void endToEndHttpUploadOverEmbeddedServer(@TempDir Path tempDir) throws Exception {
@@ -86,6 +90,7 @@ class ClientUploadServiceTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0493")
     @Test
     @DisplayName("ClientUploadService and HttpUploadTransport reject non-regular files, bad chunk sizes, mismatched stats, and non-2xx responses")
     void validationAndErrorPaths(@TempDir Path tempDir) throws Exception {
@@ -265,6 +270,7 @@ class ClientUploadServiceTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0494")
     @Test
     @DisplayName("ClientUploadService rejects oversized chunk sizes, status UUID or digest mismatch, and vanished source file")
     void clientUploadAdditionalBoundaries(@TempDir Path tempDir) throws Exception {
@@ -343,8 +349,61 @@ class ClientUploadServiceTest {
             .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0009"), vanishing))
             .isInstanceOf(UncheckedIOException.class)
             .hasMessageContaining("chunk upload");
+
+        UploadTransport badAckUuid = new UploadTransport() {
+            @Override
+            public ArtifactUuid begin(URI adminOrigin, String authorizationHeader, RequestKey operationKey, FileName fileName, long size, Digest sha256) {
+                return uuid;
+            }
+
+            @Override
+            public ChunkAck putChunk(URI adminOrigin, String authorizationHeader, ArtifactUuid u, int seq, byte[] bytes, Digest chunkSha256) {
+                return new ChunkAck(otherUuid, seq + 1, bytes.length);
+            }
+
+            @Override
+            public ArtifactUuid complete(URI adminOrigin, String authorizationHeader, ArtifactUuid u) {
+                return uuid;
+            }
+
+            @Override
+            public StagedStatus stat(URI adminOrigin, String authorizationHeader, ArtifactUuid u) {
+                return new StagedStatus(uuid, "READY", 5, 5, digester.digestUtf8("hello"));
+            }
+        };
+        assertThatThrownBy(() -> new ClientUploadService(badAckUuid, digester)
+            .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0010"), regular))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("acknowledgment UUID mismatch");
+
+        UploadTransport badAckBytes = new UploadTransport() {
+            @Override
+            public ArtifactUuid begin(URI adminOrigin, String authorizationHeader, RequestKey operationKey, FileName fileName, long size, Digest sha256) {
+                return uuid;
+            }
+
+            @Override
+            public ChunkAck putChunk(URI adminOrigin, String authorizationHeader, ArtifactUuid u, int seq, byte[] bytes, Digest chunkSha256) {
+                return new ChunkAck(u, seq + 1, bytes.length - 1);
+            }
+
+            @Override
+            public ArtifactUuid complete(URI adminOrigin, String authorizationHeader, ArtifactUuid u) {
+                return uuid;
+            }
+
+            @Override
+            public StagedStatus stat(URI adminOrigin, String authorizationHeader, ArtifactUuid u) {
+                return new StagedStatus(uuid, "READY", 5, 5, digester.digestUtf8("hello"));
+            }
+        };
+        assertThatThrownBy(() -> new ClientUploadService(badAckBytes, digester)
+            .upload(URI.create("https://approve.example.test"), "Bearer t", new RequestKey("upload-test-key-0011"), regular))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("acknowledgment count or byte total mismatch");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0495")
     @Test
     @DisplayName("HttpUploadTransport handles https origin, IO and interrupt failures, 1xx status, invalid JSON, and typed field errors")
     void httpUploadTransportErrorAndFieldValidation() {

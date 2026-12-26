@@ -5,7 +5,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 
 /**
- * The caller's own description of why a command is run and what it is for. It is a claim: it is shown to the evaluator and to the owner, labelled as not
+ * The caller's own description of why a command is run and what it is for. It is a claim: it is shown to the evaluator and to the owner, labeled as not
  * verified, and it never grants anything. It may be empty. It is refused when it is not text, when it is too long, or when it holds credential material, so
  * that a secret never travels into a request, a log or a model prompt (execution-context.mjs:40-45).
  *

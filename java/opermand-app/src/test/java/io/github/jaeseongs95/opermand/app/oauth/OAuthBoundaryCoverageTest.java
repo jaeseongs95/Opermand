@@ -50,12 +50,16 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class OAuthBoundaryCoverageTest {
 
     private static final Instant T0 = Instant.parse("2026-12-09T10:00:00Z");
     private static final Clock FIXED_CLOCK = Clock.fixed(T0, ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0408")
     @Test
     void uriPolicyValidatesAndMatchesAllEdgeCases() {
         OAuthUriPolicy policy = new OAuthUriPolicy();
@@ -244,6 +248,7 @@ class OAuthBoundaryCoverageTest {
         assertThat(OAuthTokens.verifyPkceS256("a".repeat(43), "invalid!challenge")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0409")
     @Test
     void oauthPrunerRespectsSettingsAndReapGateAndLogsNonEmptySummary() {
         Path unusedDir = Path.of("/tmp/unused");
@@ -285,6 +290,7 @@ class OAuthBoundaryCoverageTest {
         assertThat(pruneCalls.get()).isEqualTo(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0410")
     @Test
     void oauthAdminServiceCoversValidationErrorAndPersistenceBranches() {
         StubOAuthRepo repo = new StubOAuthRepo();
@@ -342,6 +348,7 @@ class OAuthBoundaryCoverageTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0411")
     @Test
     void posixPrivateStorageValidatesOwnerOnlyModesUidMismatchAndFallback(@TempDir Path tempDir) throws Exception {
         Path dir = Files.createDirectory(tempDir.resolve("privdir"));
@@ -396,6 +403,7 @@ class OAuthBoundaryCoverageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0412")
     @Test
     void accessTokenCodecValidatesMalformedHeadersSignaturesTimestampsAndSubjectClaims() throws Exception {
         var mapper = tools.jackson.databind.json.JsonMapper.shared();
@@ -496,6 +504,7 @@ class OAuthBoundaryCoverageTest {
             .isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Valid.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0413")
     @Test
     void tokenConsentBootstrapKeyAdminAndPruneServicesCoverFailureReplayReuseAndBatchBoundaries(@TempDir Path tempDir) throws Exception {
         var mapper = tools.jackson.databind.json.JsonMapper.shared();
@@ -713,6 +722,7 @@ class OAuthBoundaryCoverageTest {
         assertThat(summary.deletedUnusedDcrClients()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0414")
     @Test
     void tokenConsentKeyAdminAndPruneEdgeInvariantsCoverMismatchesRacesAndMultiBatchLoops(@TempDir Path tempDir) throws Exception {
         var mapper = tools.jackson.databind.json.JsonMapper.shared();
@@ -993,6 +1003,7 @@ class OAuthBoundaryCoverageTest {
         @Override public @NonNull T getObject() { return java.util.Objects.requireNonNull(value, "value"); }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0415")
     @Test
     void adminConsentAndTokenServicesCoverRemainingValidationAndConcurrencyBoundaries() throws Exception {
         Path unusedKeysDir = Path.of("/tmp/unused-keys");
@@ -1078,7 +1089,7 @@ class OAuthBoundaryCoverageTest {
         assertThat(raceConsent.decideConsent(startedEmptyState.rawHandoffToken(), raceConsent.pendingConsentId(startedEmptyState.rawHandoffToken()).orElse("no-pending-consent"), true, "   ", "owner"))
             .isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
 
-        // Now allow approve with blank requestedOwnerId and empty state "" -> omits &state= param cleanly
+        // Now allow approval with blank requestedOwnerId and empty state "" -> omits &state= param cleanly
         approveUpdates.set(1);
         var approvedEmptyState = (OAuthConsentService.ConsentDecisionResult.Redirect) raceConsent.decideConsent(
             startedEmptyState.rawHandoffToken(), raceConsent.pendingConsentId(startedEmptyState.rawHandoffToken()).orElse("no-pending-consent"), true, "   ", "owner"
@@ -1245,6 +1256,7 @@ class OAuthBoundaryCoverageTest {
         assertThat(stubRepo.invalidateUnconsumedAuthCodesByClient(longCid, T0)).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0416")
     @Test
     void oauthKeyBootstrapServiceHandlesNullKeyDirInsertCleanupFailuresAndKeyMismatchValidation() throws Exception {
         PlatformTransactionManager tx = noopTxManager();
@@ -1355,6 +1367,7 @@ class OAuthBoundaryCoverageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0417")
     @Test
     void uriPolicyAndServerSettingsRejectStrictBoundaryViolations() {
         OAuthUriPolicy uriPolicy = new OAuthUriPolicy();
@@ -1403,6 +1416,7 @@ class OAuthBoundaryCoverageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0418")
     @Test
     void adminServiceValidatesInputsAndIsolatesAuditFailures() {
         OAuthServerSettings enabledSettings = new OAuthServerSettings(
@@ -1444,26 +1458,11 @@ class OAuthBoundaryCoverageTest {
         assertThat(auditAttempts.get()).isEqualTo(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0419")
     @Test
     void consentAndTokenServicesRejectHiddenCharsOuterWhitespaceAndRevokeExpiredJwt() throws Exception {
-        OAuthServerSettings enabledSettings = new OAuthServerSettings(
-            true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
-            "https://mcp.example/mcp", Path.of("/tmp/unused-keys")
-        );
         OAuthServerSettings.KeyRingHolder keyRingHolder = new OAuthServerSettings.KeyRingHolder();
-        OAuthRuntimePolicy dcrEnabledPolicy = new OAuthRuntimePolicy(
-            Duration.ofSeconds(OAuthRuntimePolicy.DEFAULT_ACCESS_TOKEN_TTL_SECONDS),
-            Duration.ofSeconds(OAuthRuntimePolicy.DEFAULT_REFRESH_TOKEN_TTL_SECONDS),
-            Duration.ofSeconds(OAuthRuntimePolicy.DEFAULT_AUTH_CODE_TTL_SECONDS),
-            Duration.ofSeconds(OAuthRuntimePolicy.DEFAULT_HANDOFF_TTL_SECONDS),
-            true,
-            OAuthRuntimePolicy.DEFAULT_DCR_MAX_CLIENTS,
-            Duration.ofSeconds(OAuthRuntimePolicy.DEFAULT_PRUNE_RETENTION_SECONDS)
-        );
-        OAuthServerRuntime runtime = new OAuthServerRuntime(
-            enabledSettings, new OAuthServerSettings.RuntimePolicyHolder(dcrEnabledPolicy),
-            keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom()
-        );
+        OAuthServerRuntime runtime = dcrEnabledRuntime(keyRingHolder);
         OAuthServicesFlowTestRepo flowRepo = new OAuthServicesFlowTestRepo();
         PlatformTransactionManager tx = noopTxManager();
         AuditLog failingAudit = _ -> {
@@ -1553,6 +1552,7 @@ class OAuthBoundaryCoverageTest {
         assertThat(flowRepo.findTokenFamily(expiredFam).orElseThrow().revokedAt()).isEqualTo(T0);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0420")
     @Test
     void accessTokenCodecRejectsPaddingAndNonCanonicalBase64Url() throws Exception {
         OAuthAccessTokenCodec codec = new OAuthAccessTokenCodec(tools.jackson.databind.json.JsonMapper.shared());
@@ -1607,6 +1607,26 @@ class OAuthBoundaryCoverageTest {
             assertThat(codec.verifyClaimsIgnoringExpiry(forged, ring, "https://mcp.example", "https://mcp.example/mcp", T0))
                 .isEmpty();
         }
+    }
+
+    private static OAuthServerRuntime dcrEnabledRuntime(OAuthServerSettings.KeyRingHolder keyRingHolder) {
+        OAuthServerSettings enabledSettings = new OAuthServerSettings(
+            true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
+            "https://mcp.example/mcp", Path.of("/tmp/unused-keys")
+        );
+        OAuthRuntimePolicy dcrEnabledPolicy = new OAuthRuntimePolicy(
+            Duration.ofSeconds(OAuthRuntimePolicy.DEFAULT_ACCESS_TOKEN_TTL_SECONDS),
+            Duration.ofSeconds(OAuthRuntimePolicy.DEFAULT_REFRESH_TOKEN_TTL_SECONDS),
+            Duration.ofSeconds(OAuthRuntimePolicy.DEFAULT_AUTH_CODE_TTL_SECONDS),
+            Duration.ofSeconds(OAuthRuntimePolicy.DEFAULT_HANDOFF_TTL_SECONDS),
+            true,
+            OAuthRuntimePolicy.DEFAULT_DCR_MAX_CLIENTS,
+            Duration.ofSeconds(OAuthRuntimePolicy.DEFAULT_PRUNE_RETENTION_SECONDS)
+        );
+        return new OAuthServerRuntime(
+            enabledSettings, new OAuthServerSettings.RuntimePolicyHolder(dcrEnabledPolicy),
+            keyRingHolder, new OAuthUriPolicy(), FIXED_CLOCK, new SecureRandom()
+        );
     }
 
     private static LoadedSigningKey toLoadedKeyQuietly(OAuthKeyId id) {

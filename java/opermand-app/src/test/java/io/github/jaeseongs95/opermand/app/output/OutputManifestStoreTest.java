@@ -14,11 +14,15 @@ import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.app.storage.DiskSpace;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OutputManifestStoreTest {
 
     private static final Instant NOW = Instant.parse("2026-12-08T00:00:00Z");
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4062")
     @Test
     @DisplayName("Default knownIds returns only non-missing candidates, forwards now, and returns an unmodifiable set")
     void defaultKnownIdsFiltersMissingAndHandlesEmptyCandidates() {

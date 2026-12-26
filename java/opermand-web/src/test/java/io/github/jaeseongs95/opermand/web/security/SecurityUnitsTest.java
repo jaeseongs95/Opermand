@@ -20,14 +20,18 @@ import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpSession;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Deterministic unit tests on injected {@link Clock} for
  * {@link LoginThrottle}, {@link PreAuthSessionGuard}, {@link BrowserSessionAdapter}, {@link OwnerSubjectPolicy},
  * {@link SourceAddressKey}, and {@link UiTicketSigner}.
  */
+@VeridgerKind("SEC")
 class SecurityUnitsTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0336")
     @Test
     @DisplayName("LoginThrottle blocks on 5th failure, doubles Retry-After up to 15m, and resets on success")
     void loginThrottleDoublesBackoffAndResetsOnSuccess() {
@@ -64,6 +68,7 @@ class SecurityUnitsTest {
         assertThat(throttle.trackedSourceCount()).isLessThanOrEqualTo(LoginThrottle.MAX_TRACKED_SOURCES);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0337")
     @Test
     @DisplayName("PreAuthSessionGuard caps pre-auth sessions at 256 with 5m timeout and frees slots on promotion or destruction")
     void preAuthSessionGuardCapsAt256AndFreesOnPromote() {
@@ -88,6 +93,7 @@ class SecurityUnitsTest {
         assertThat(guard.activePreAuthCount()).isEqualTo(PreAuthSessionGuard.MAX_PRE_AUTH_SESSIONS - 2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0338")
     @Test
     @DisplayName("BrowserSessionAdapter enforces 30m idle timeout and 12h absolute lifetime")
     void browserSessionExpiresOnIdleAndAbsoluteLimit() {
@@ -111,6 +117,7 @@ class SecurityUnitsTest {
         assertThat(adapter.isExpired(longSession)).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0339")
     @Test
     @DisplayName("OwnerSubjectPolicy enforces exact issuer and subject and rejects multi-account OIDC configuration")
     void ownerSubjectPolicyEnforcesSingleIssuerAndSubject() {
@@ -133,6 +140,7 @@ class SecurityUnitsTest {
         assertThatThrownBy(() -> new OwnerSubjectPolicy(multi)).isInstanceOf(IllegalStateException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0340")
     @Test
     @DisplayName("B-2b / UiTicketSigner enforces one-time GET claim, non-consuming HEAD, target binding, and 10m TTL cap")
     void uiTicketSignerEnforcesOneTimeAndBinding() {
@@ -180,6 +188,7 @@ class SecurityUnitsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0341")
     @Test
     @DisplayName("SourceAddressKey ignores forwarding headers by default, resolves loopback proxy headers rightmost-first when opted in, and normalizes IPv6/zones")
     void sourceAddressKeyNormalizesAndResolvesForwardedHeadersSafely() {
@@ -267,6 +276,7 @@ class SecurityUnitsTest {
         assertThat(SourceAddressKey.fromRequest(unclosedQuoteForwarded, true).value()).isEqualTo("127.0.0.1");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0342")
     @Test
     @DisplayName("Covers WebSecuritySettings validation, OwnerSubjectPolicy edge checks, AdminAuthMode parsing, and ticket error branches")
     void coversSecuritySettingsPolicyTicketAndFilterEdgeBranches() throws Exception {
@@ -534,17 +544,7 @@ class SecurityUnitsTest {
         );
         LoginThrottle filterThrottle = new LoginThrottle(clock);
         java.util.List<String> recordedKeys = new java.util.ArrayList<>();
-        io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog recordingStreakLog = new io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog() {
-            @Override
-            public void record(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, String subjectKey, Instant at) {
-                recordedKeys.add(subjectKey);
-            }
-
-            @Override
-            public void closeOpen(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, Instant at) {
-            }
-        };
-        LoginRefusalRecorder recorder = new LoginRefusalRecorder(recordingStreakLog, clock);
+        LoginRefusalRecorder recorder = recordingRefusalRecorder(recordedKeys, clock);
         SourceAddressKey sampleSrc = SourceAddressKey.fromRemoteAddr("198.51.100.77");
         recorder.recordOwnerMismatch(sampleSrc, "https://idp\u0000\r\n.example/\uD800", "sub\u0000\uDC00-\uD83D\uDE00");
         String boundaryIssuer = "i".repeat(253 - "OWNER_MISMATCH:".length());
@@ -623,15 +623,12 @@ class SecurityUnitsTest {
             "application/x-www-form-urlencoded", "", "token=admin-secret-token-1234&extra=1"
         };
         for (int i = 0; i < rawCases.length; i += 3) {
-            MockHttpServletRequest rejected = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
-            rejected.setServletPath(TokenLoginFilter.LOGIN_PATH);
-            rejected.setRemoteAddr("198.51.100." + (100 + i));
-            rejected.addHeader("Origin", "https://admin.opermand.test");
-            rejected.setContentType(rawCases[i]);
-            if (!rawCases[i + 1].isEmpty()) {
-                rejected.addHeader("Content-Encoding", rawCases[i + 1]);
-            }
-            rejected.setContent(rawCases[i + 2].getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            MockHttpServletRequest rejected = rawFormLoginRequest(
+                "198.51.100." + (100 + i),
+                rawCases[i],
+                rawCases[i + 1],
+                rawCases[i + 2].getBytes(java.nio.charset.StandardCharsets.UTF_8)
+            );
             org.springframework.mock.web.MockHttpServletResponse rejectedResp = new org.springframework.mock.web.MockHttpServletResponse();
             filter.doFilter(rejected, rejectedResp, new org.springframework.mock.web.MockFilterChain());
             assertThat(rejectedResp.getStatus()).as("case %d", i / 3).isEqualTo(401);
@@ -659,6 +656,7 @@ class SecurityUnitsTest {
         org.springframework.security.core.context.SecurityContextHolder.clearContext();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0343")
     @Test
     @DisplayName("SourceAddressKey rejects hex hostnames and non-canonical IPv4 literals without DNS and preserves throttling")
     void sourceAddressKeyRejectsHexHostnamesAndNonCanonicalIpv4WithoutDns() {
@@ -736,6 +734,7 @@ class SecurityUnitsTest {
         assertThat(throttle.checkRetryAfterSeconds(SourceAddressKey.fromRemoteAddr("198.51.100.77"))).isPositive();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0344")
     @Test
     @DisplayName("CardTicketScope round-trips every wire value, exposes card metadata fields, and rejects unknown values")
     void cardTicketScopeWireValuesAndMetadataFields() {
@@ -759,6 +758,7 @@ class SecurityUnitsTest {
         assertThat(CardTicketScope.fromWireValue("TRANSFER")).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0345")
     @Test
     @DisplayName("AdminRequestPolicy rejects multiple, comma-delimited, whitespace-containing, or blank Origin headers fail-closed")
     void adminRequestPolicyRejectsMultipleOrAmbiguousOriginHeaders() {
@@ -800,6 +800,33 @@ class SecurityUnitsTest {
             assertThat(policy.hasMatchingRequiredOrigin(req)).as("required origin: %s", ambiguous).isFalse();
             assertThat(policy.isOptionalOriginAllowed(req)).as("optional origin: %s", ambiguous).isFalse();
         }
+    }
+
+    private static LoginRefusalRecorder recordingRefusalRecorder(List<String> recordedKeys, Clock clock) {
+        io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog recordingStreakLog = new io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog() {
+            @Override
+            public void record(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, String subjectKey, Instant at) {
+                recordedKeys.add(subjectKey);
+            }
+
+            @Override
+            public void closeOpen(io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind kind, String sourceKey, Instant at) {
+            }
+        };
+        return new LoginRefusalRecorder(recordingStreakLog, clock);
+    }
+
+    private static MockHttpServletRequest rawFormLoginRequest(String remoteAddr, String contentType, String contentEncoding, byte[] body) {
+        MockHttpServletRequest request = new MockHttpServletRequest("POST", TokenLoginFilter.LOGIN_PATH);
+        request.setServletPath(TokenLoginFilter.LOGIN_PATH);
+        request.setRemoteAddr(remoteAddr);
+        request.addHeader("Origin", "https://admin.opermand.test");
+        request.setContentType(contentType);
+        if (!contentEncoding.isEmpty()) {
+            request.addHeader("Content-Encoding", contentEncoding);
+        }
+        request.setContent(body);
+        return request;
     }
 
     private static final class MutableClock extends Clock {

@@ -118,8 +118,7 @@ public final class SettingsPlanner {
             notes.add("BRIDGE_TARGETS is carried over as written; the 3.0 server checks it when it starts");
         }
         if (parsed.entries().containsKey(SettingsContract.SECRET_STORE_DIR)) {
-            actions.add("the local secret store named by BRIDGE_SECRET_STORE_DIR is neither read nor moved; the file format of the 3.0 secret store is decided with the server"
-                + " settings (stage 4), until then set those secrets again with the 3.0 tool");
+            actions.add("the local secret store named by BRIDGE_SECRET_STORE_DIR is neither read nor moved; set those secrets again with the 3.0 tool");
         }
     }
 

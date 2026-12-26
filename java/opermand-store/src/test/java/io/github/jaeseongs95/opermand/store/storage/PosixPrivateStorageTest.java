@@ -23,12 +23,15 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * What the rule makes on a file store with permission bits (a Linux or macOS volume), that it leaves what exists as it is, and what it does when the file store ignores the
  * modes (the file store is a real one, and the read-back that it answers with is the value of the test, because a CI runner cannot mount a file system that
  * ignores modes; the limit is written in the case).
  */
+@VeridgerKind("SEC")
 @Tag("fs-posix")
 class PosixPrivateStorageTest {
 
@@ -45,6 +48,7 @@ class PosixPrivateStorageTest {
             "the file store of the test folder has no posix view (it is an NTFS volume); the Linux CI requires it (-Pportal.test.require=posix) and fails instead of skipping");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0561")
     @Test
     @DisplayName("a folder made by the rule is rwx------ with its new parents, and a file made by it is rw")
     void newPathsAreOwnerOnly() throws IOException {
@@ -61,6 +65,7 @@ class PosixPrivateStorageTest {
         TestStorage.assertOwnerOnly(file);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0562")
     @Test
     @DisplayName("a folder or a file that the group or others can use is left as it is by the rule: createFolder and open change no mode and refuse nothing")
     void existingPathsAreNotChangedOrJudged() throws IOException {
@@ -79,6 +84,7 @@ class PosixPrivateStorageTest {
         assertThat(Files.readString(file)).isEqualTo("bytes");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0563")
     @Test
     @DisplayName("a file store that ignores the mode of a new folder: every folder that the call created is removed and the answer is UnsafeStorageException")
     void aNewFolderWithWideRightsIsRemoved() {
@@ -91,6 +97,7 @@ class PosixPrivateStorageTest {
         assertThat(directory.resolve("outer")).doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0564")
     @Test
     @DisplayName("when only the second folder that the call created has wide rights, the first one is removed too (nothing of this call is left behind)")
     void aWideFolderTakesTheEarlierOnesOfTheCallWithIt() {
@@ -102,6 +109,7 @@ class PosixPrivateStorageTest {
         assertThat(directory.resolve("outer")).doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0565")
     @Test
     @DisplayName("a file store that ignores the mode of a new file: the file is closed and removed, and the answer is UnsafeStorageException")
     void aNewFileWithWideRightsIsRemoved() {
@@ -118,6 +126,7 @@ class PosixPrivateStorageTest {
         assertThat(file).doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0566")
     @Test
     @DisplayName("a folder with wide rights that cannot be removed again (something was put in it) is named in the message and stays; nothing is claimed to be removed that was not")
     void aWideFolderThatCannotBeRemovedIsNamed() {
@@ -135,6 +144,7 @@ class PosixPrivateStorageTest {
         assertThat(child).as("the folder that could not be removed stays").isDirectory();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0567")
     @Test
     @DisplayName("a mode that cannot be read back is not shown to be private: what the call created is removed and the cause is kept")
     void aModeThatCannotBeReadIsRefused() {
@@ -148,6 +158,7 @@ class PosixPrivateStorageTest {
         assertThat(folder).doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0568")
     @Test
     @DisplayName("the read-back is of the new path only: a folder and a file that exist are not read at all, whatever their rights")
     void existingPathsAreNeverReadBack() throws IOException {

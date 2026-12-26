@@ -13,7 +13,17 @@ builder = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(builder)
 
 
+def veridger_kind(_kind):
+    return lambda cls: cls
+
+
+def veridger_case(_case_ids):
+    return lambda fn: fn
+
+
+@veridger_kind('SEC')
 class BundleModes(unittest.TestCase):
+    @veridger_case('SSH_PORTAL-TC-SEC-0356')
     def test_source_umask_cannot_create_group_writable_archive(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
@@ -41,6 +51,7 @@ class BundleModes(unittest.TestCase):
             if (probe.stat().st_mode & 0o077) == 0:
                 self.assertEqual((source/'overlay').stat().st_mode & 0o777, 0o775)
 
+    @veridger_case('SSH_PORTAL-TC-SEC-0357')
     def test_symlink_is_rejected_instead_of_followed(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)

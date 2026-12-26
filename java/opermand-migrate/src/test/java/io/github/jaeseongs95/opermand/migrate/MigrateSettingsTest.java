@@ -23,12 +23,15 @@ import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The 2.x environment file (settings and secrets) turned into the 3.0 settings file: what is carried over as written, what 3.0 dropped, what the operator still has to set, that
  * the file is private to its owner on whichever file system the test runs, that a rerun and a dry run behave, and that nothing secret is ever printed. The 2.x files are made by
  * the test with invented values; the expected 3.0 text is written out here.
  */
+@VeridgerKind("MIG")
 class MigrateSettingsTest {
 
     private static final String EXECUTE = "{\"decision\":\"execute\",\"reasonCode\":\"command_set\",\"policyRevision\":1}";
@@ -71,6 +74,7 @@ class MigrateSettingsTest {
         assertThat(output).doesNotContain(LegacyEnvFixture.OWNER_EMAIL);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0183")
     @Test
     void theSettingsAreCarriedOverAsWrittenTheDroppedKeysAreLeftOutAndTheHistoryMovesWithThem(@TempDir Path root) {
         Path profile = LegacyEnvFixture.profileFile(root.resolve("etc").resolve("config.toml"));
@@ -100,6 +104,7 @@ class MigrateSettingsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0184")
     @Test
     void theNoteAboutTheSshProfileFileSaysItIsUsedWhereItIs(@TempDir Path root) {
         Path profile = LegacyEnvFixture.profileFile(root.resolve("etc").resolve("config.toml"));
@@ -112,6 +117,7 @@ class MigrateSettingsTest {
             .contains("BRIDGE_TARGETS is carried over as written");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0185")
     @Test
     void aMissingOrEmptyProfileFileIsNamedBecauseThe3ServerRefusesIt(@TempDir Path root) {
         Path missing = root.resolve("etc").resolve("missing.toml");
@@ -131,6 +137,7 @@ class MigrateSettingsTest {
         assertThat(emptyRun.output()).contains("the SSH profile file: it is empty, which 3.0 refuses");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0186")
     @Test
     void aDryRunWritesNoSettingsFileAndSaysWhatARealRunWouldDo(@TempDir Path root) {
         Path profile = LegacyEnvFixture.profileFile(root.resolve("etc").resolve("config.toml"));
@@ -151,6 +158,7 @@ class MigrateSettingsTest {
         assertNothingSecretWasPrinted(run.output());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0187")
     @Test
     void aRerunLeavesTheSettingsFileAndTheStoreAsTheyAre(@TempDir Path root) throws IOException {
         Path profile = LegacyEnvFixture.profileFile(root.resolve("etc").resolve("config.toml"));
@@ -173,6 +181,7 @@ class MigrateSettingsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0188")
     @Test
     void aSettingsFileTheOperatorCompletedIsNeverReplaced(@TempDir Path root) throws IOException {
         Path profile = LegacyEnvFixture.profileFile(root.resolve("etc").resolve("config.toml"));
@@ -191,6 +200,7 @@ class MigrateSettingsTest {
         assertThat(LegacyEnvFixture.read(out)).isEqualTo(completed);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0189")
     @Test
     void theSettingsAloneAreConvertedWhenTheFolderHasNoJournal(@TempDir Path root) {
         Path profile = LegacyEnvFixture.profileFile(root.resolve("etc").resolve("config.toml"));
@@ -207,6 +217,7 @@ class MigrateSettingsTest {
         assertThat(target).as("there was no history, so no store is made").doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0190")
     @Test
     void quotesStayAsWrittenAndALaterDuplicateWinsAsItDidIn2x(@TempDir Path root) {
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), "BRIDGE_DISPLAY_NAME='Single quoted # not a comment'", "BRIDGE_TARGET_DISPLAY_NAME=  padded value  ",
@@ -221,6 +232,7 @@ class MigrateSettingsTest {
         assertThat(run.output()).contains("written more than once in the 2.x file, the last one is carried over (as 2.x read it): BRIDGE_MCP_PORT");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0191")
     @Test
     void aFileSavedWithWindowsLineEndsConvertsToTheSameSettingsAndReportsWithLfOnly(@TempDir Path root) {
         Path profile = LegacyEnvFixture.profileFile(root.resolve("etc").resolve("config.toml"));
@@ -235,6 +247,7 @@ class MigrateSettingsTest {
         assertThat(run.output()).as("the report ends its lines with LF on every system").doesNotContain("\r");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0192")
     @Test
     void theOidcModeNeedsTheOwnerAccountAndTheClientSecretWhichOnlyTheOperatorCanGive(@TempDir Path root) {
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), "BRIDGE_ADMIN_AUTH_MODE=oidc", "BRIDGE_OIDC_ISSUER=https://issuer.example.test", "BRIDGE_OIDC_CLIENT_ID=client-invented-1",
@@ -252,6 +265,7 @@ class MigrateSettingsTest {
         assertThat(run.output()).doesNotContain(LegacyEnvFixture.OWNER_EMAIL);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0193")
     @Test
     void the2xAccessModeHasNoEquivalentSoItIsLeftOutAndTheOperatorIsToldToChoose(@TempDir Path root) {
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), "BRIDGE_ADMIN_AUTH_MODE=access", "BRIDGE_ACCESS_TEAM_DOMAIN=https://team.example.test",
@@ -265,6 +279,7 @@ class MigrateSettingsTest {
         assertThat(run.output()).contains("not carried over: BRIDGE_ADMIN_AUTH_MODE - 3.0 has the login modes token and oidc, not access").contains("ACTION REQUIRED choose the admin login mode");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0194")
     @Test
     void aSecretStoreFolderIsNotReadAndTheOperatorIsToldSo(@TempDir Path root) {
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), "BRIDGE_SECRET_STORE_DIR=/var/lib/example/secrets",
@@ -284,6 +299,7 @@ class MigrateSettingsTest {
             .contains("removed in 3.0, not carried over: BRIDGE_COMMAND_AUTOMATION");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0195")
     @Test
     void withoutATargetFolderTheDataFolderIsLeftToTheOperator(@TempDir Path root) {
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), "BRIDGE_MCP_PORT=39124");

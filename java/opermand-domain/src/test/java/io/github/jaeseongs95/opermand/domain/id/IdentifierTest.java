@@ -5,9 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class IdentifierTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3754")
     @Test
     @DisplayName("S2-VA-01 OperationId and ArtifactId: 48 lowercase hex characters, nothing else")
     void fortyEightHexCharacters() {
@@ -21,6 +25,7 @@ class IdentifierTest {
         assertThatThrownBy(() -> new OperationId(null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3755")
     @Test
     @DisplayName("S2-VA-01 Digest: 64 lowercase hex characters; of(byte[]) needs exactly 32 bytes")
     void digestShape() {
@@ -32,6 +37,7 @@ class IdentifierTest {
         assertThatThrownBy(() -> Digest.of(new byte[31])).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3756")
     @Test
     @DisplayName("S2-VA-01 RequestKey: 16 to 128 characters of A-Z a-z 0-9 _ . : -, and a final line break is refused")
     void requestKeyShape() {
@@ -42,6 +48,7 @@ class IdentifierTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3757")
     @Test
     @DisplayName("S2-VA-01 TargetId: a lowercase letter and up to 31 of a-z 0-9 _ -")
     void targetIdShape() {
@@ -53,6 +60,7 @@ class IdentifierTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3758")
     @Test
     @DisplayName("S2-VA-01 OwnerId: 1 to 512 characters without a control or hidden Unicode character")
     void ownerIdShape() {
@@ -66,6 +74,7 @@ class IdentifierTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3759")
     @Test
     @DisplayName("S2-VA-01 ArtifactUuid: a lowercase version 4 UUID; version 3, upper case and short forms are refused")
     void artifactUuidShape() {

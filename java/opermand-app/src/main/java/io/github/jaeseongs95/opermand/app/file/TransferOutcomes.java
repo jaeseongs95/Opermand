@@ -35,9 +35,9 @@ import io.github.jaeseongs95.opermand.domain.operation.StreamCapture;
 import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
 
 /**
- * Turns what a file transfer answered into the {@link ExecutionOutcome} that the operation settles from. This is the one place that decides which transfer result is a
- * completion, a failure or an unknown outcome, so the decision of (no completed operation without confirming evidence) and of (a read-only
- * download never leaves the target in doubt) is written once.
+ * Turns what a file transfer answered into the {@link ExecutionOutcome} that the operation settles from. It is the single place that decides whether a transfer result is a
+ * completion, a failure, or an unknown outcome. Thus no operation completes without confirming evidence, and a read-only
+ * download never leaves the target in doubt.
  *
  * <ul>
  * <li><b>Upload.</b> Only {@link UploadResult.Published} carries evidence ({@link CompletionEvidence.FilePublished}), and only when the digest it confirmed is the digest the
@@ -240,7 +240,7 @@ public class TransferOutcomes {
         return unknown(ExecutionReason.EXIT, List.of(text));
     }
 
-    /** The request never changed the target: the connection, the channel or the SFTP subsystem failed, the time ran out, the owner cancelled, or a local file failed. */
+    /** The request never changed the target: the connection, the channel or the SFTP subsystem failed, the time ran out, the owner canceled, or a local file failed. */
     public ExecutionOutcome notDispatched(TransferFailureCause cause, Duration deadline) {
         return switch (cause) {
             case CONNECT_FAILED -> readOnlyFailure(ExecutionReason.CHANNEL_OPEN_FAILED, new ExecutionFailure.Classified(ExecutionStage.SSH_CONNECT,

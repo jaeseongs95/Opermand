@@ -23,12 +23,16 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.operation.CommandInput;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OperationAttachmentPreparerTest {
 
     private static final Sha256Digester DIGESTER = new Sha256Digester();
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3951")
     @Test
     @DisplayName("prepareInput cleans up already-prepared files on failure and records cleanup failure as suppressed")
     void prepareInputCleansUpPartialFilesAndRecordsSuppressedFailure() {
@@ -50,6 +54,7 @@ class OperationAttachmentPreparerTest {
             .satisfies(ex -> assertThat(ex.getSuppressed()).containsExactly(cleanupFail));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3952")
     @Test
     @DisplayName("discard handles null store, null or empty prepared set, and swallows store discard errors")
     void discardHandlesEdgeCasesAndSwallowsErrors() {

@@ -6,9 +6,13 @@ import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class RestartGateTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4302")
     @Test
     @DisplayName("reports idle when all blockers are idle and lists every busy subsystem otherwise")
     void evaluatesAllRegisteredBlockers() {

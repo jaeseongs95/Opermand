@@ -16,9 +16,13 @@ import org.junit.jupiter.api.Test;
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class IntakeRateLimiterTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3931")
     @Test
     @DisplayName("rejects submissions exceeding the sliding window bound and recovers once the window elapses")
     void enforcesSlidingWindowAndRecovers() {
@@ -54,6 +58,7 @@ class IntakeRateLimiterTest {
         assertThatCode(limiter::acquire).doesNotThrowAnyException();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3932")
     @Test
     @DisplayName("unlimited limiter and default Spring bean constructor behave cleanly and reject invalid parameters")
     void defaultsAndValidation() {

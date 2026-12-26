@@ -40,7 +40,10 @@ import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsDirectory;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class ConfiguredFilePathPolicyTest {
 
     private static final Digester DIGESTER = new Sha256Digester();
@@ -70,6 +73,7 @@ class ConfiguredFilePathPolicyTest {
         return ResolvedTarget.of(target, profile(AccessMode.READ_ONLY), profile(AccessMode.READ_WRITE), DIGESTER);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0470")
     @Test
     @DisplayName("resolves Enforce on Windows workdir/explicit roots, NotApplicable on Linux, Bypass on testServer, and Unconfirmed fail-closed")
     void resolvesAllowedRootsAndBypassCleanly() {
@@ -143,6 +147,7 @@ class ConfiguredFilePathPolicyTest {
         };
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0471")
     @Test
     @DisplayName("enforces Linux target allowedRoot and rejects sibling-prefix escapes")
     void enforcesLinuxAllowedRootWhenConfigured() {

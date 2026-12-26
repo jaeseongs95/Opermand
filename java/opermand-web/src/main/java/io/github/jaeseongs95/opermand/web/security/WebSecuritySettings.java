@@ -2,8 +2,6 @@ package io.github.jaeseongs95.opermand.web.security;
 
 import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 
-import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -215,36 +213,11 @@ public record WebSecuritySettings(
             return;
         }
         for (SecretValue existing : seen) {
-            if (constantTimeEquals(existing, candidate)) {
+            if (existing.constantTimeEquals(candidate)) {
                 throw new IllegalArgumentException("Configured bearer tokens must be distinct");
             }
         }
         seen.add(candidate);
-    }
-
-    private static boolean constantTimeEquals(SecretValue first, SecretValue second) {
-        char[] c1 = first.reveal();
-        char[] c2 = second.reveal();
-        try {
-            byte[] b1 = encodeUtf8(c1);
-            byte[] b2 = encodeUtf8(c2);
-            try {
-                return MessageDigest.isEqual(b1, b2);
-            } finally {
-                Arrays.fill(b1, (byte) 0);
-                Arrays.fill(b2, (byte) 0);
-            }
-        } finally {
-            Arrays.fill(c1, '\0');
-            Arrays.fill(c2, '\0');
-        }
-    }
-
-    private static byte[] encodeUtf8(char[] chars) {
-        ByteBuffer buf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars));
-        byte[] bytes = new byte[buf.remaining()];
-        buf.get(bytes);
-        return bytes;
     }
 
     /** Fixed OIDC callback redirect URI derived strictly from {@code BRIDGE_ADMIN_ORIGIN}, never from request headers (B-8a). */
@@ -301,7 +274,7 @@ public record WebSecuritySettings(
             } else if (adminToken != null) {
                 char[] revealed = adminToken.reveal();
                 try {
-                    byte[] bytes = encodeUtf8(revealed);
+                    byte[] bytes = SecretValue.encodeUtf8(revealed);
                     try {
                         md.update(bytes);
                     } finally {
@@ -318,20 +291,6 @@ public record WebSecuritySettings(
     }
 
     private static boolean constantTimeEquals(SecretValue expected, String presented) {
-        if (expected == null || presented == null || presented.isEmpty()) {
-            return false;
-        }
-        char[] revealed = expected.reveal();
-        try {
-            byte[] expectedBytes = encodeUtf8(revealed);
-            byte[] presentedBytes = presented.getBytes(StandardCharsets.UTF_8);
-            try {
-                return MessageDigest.isEqual(expectedBytes, presentedBytes);
-            } finally {
-                Arrays.fill(expectedBytes, (byte) 0);
-            }
-        } finally {
-            Arrays.fill(revealed, '\0');
-        }
+        return expected != null && expected.constantTimeEquals(presented);
     }
 }

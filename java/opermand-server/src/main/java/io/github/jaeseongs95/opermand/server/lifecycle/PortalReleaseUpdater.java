@@ -31,7 +31,6 @@ import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.jar.Attributes;
 import java.util.jar.Manifest;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -46,6 +45,7 @@ import org.springframework.scheduling.TaskScheduler;
 
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.domain.id.StreamDigest;
+import io.github.jaeseongs95.opermand.domain.release.SemanticVersion;
 import io.github.jaeseongs95.opermand.server.lifecycle.service.SystemdEntry;
 import io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceState;
 import io.github.jaeseongs95.opermand.store.storage.PrivateFileVault;
@@ -760,31 +760,20 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
         if (trimmed.startsWith("v") || trimmed.startsWith("V")) {
             trimmed = trimmed.substring(1);
         }
-        return SEMVER.matcher(trimmed).matches() ? trimmed : null;
+        if (!SEMVER.matcher(trimmed).matches()) {
+            return null;
+        }
+        return SemanticVersion.parse(trimmed)
+            .map(SemanticVersion::normalized)
+            .orElse(null);
     }
 
     private static int compareSemver(String left, String right) {
-        int[] a = parseSemverParts(left);
-        int[] b = parseSemverParts(right);
-        for (int i = 0; i < 3; i++) {
-            int cmp = Integer.compare(a[i], b[i]);
-            if (cmp != 0) {
-                return cmp;
-            }
-        }
-        return 0;
-    }
-
-    private static int[] parseSemverParts(String version) {
-        Matcher m = SEMVER.matcher(version);
-        if (!m.matches()) {
-            throw new IllegalArgumentException("Invalid semver: " + version);
-        }
-        return new int[]{
-            Integer.parseInt(m.group(1)),
-            Integer.parseInt(m.group(2)),
-            Integer.parseInt(m.group(3))
-        };
+        SemanticVersion a = SemanticVersion.parse(left)
+            .orElseThrow(() -> new IllegalArgumentException("Invalid semver: " + left));
+        SemanticVersion b = SemanticVersion.parse(right)
+            .orElseThrow(() -> new IllegalArgumentException("Invalid semver: " + right));
+        return a.compareTo(b);
     }
 
     private sealed interface JarResolution permits JarResolution.Ready, JarResolution.Unavailable {

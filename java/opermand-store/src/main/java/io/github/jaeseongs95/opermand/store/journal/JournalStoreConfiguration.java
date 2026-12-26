@@ -6,12 +6,14 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
 import org.springframework.data.jdbc.core.JdbcAggregateOperations;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentStore;
 import io.github.jaeseongs95.opermand.app.attachment.OperationAttachmentPreparer;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
 import io.github.jaeseongs95.opermand.domain.id.OperationIdGenerator;
+import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 import tools.jackson.databind.json.JsonMapper;
 
 /** Explicit bean registrations for writable journal storage adapters while keeping internal helpers package-private. */
@@ -72,9 +74,11 @@ public class JournalStoreConfiguration {
     @Bean
     JdbcExecutionTimelineStore jdbcExecutionTimelineStore(
         OperationResultRowRepository results,
-        OperationExecutionTimelineRowRepository timelines
+        OperationExecutionTimelineRowRepository timelines,
+        JdbcOperations jdbcOperations,
+        UtcTimestamps timestamps
     ) {
-        return new JdbcExecutionTimelineStore(results, timelines);
+        return new JdbcExecutionTimelineStore(results, timelines, jdbcOperations, timestamps);
     }
 
     @Bean

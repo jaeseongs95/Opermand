@@ -35,7 +35,7 @@ public class SystemdEntry {
                 "/var/lib/opermand",
                 "/etc/opermand/opermand.env",
                 "/usr/bin/java",
-                "/usr/share/opermand/opermand-server.jar"
+                "/usr/lib/opermand/opermand.jar"
             );
         }
     }
@@ -70,7 +70,7 @@ public class SystemdEntry {
             Group=%s
             WorkingDirectory=%s
             EnvironmentFile=%s
-            ExecStart=%s -jar %s
+            ExecStart=%s --enable-native-access=ALL-UNNAMED -jar %s
             Restart=on-failure
             RestartSec=2s
             SuccessExitStatus=143

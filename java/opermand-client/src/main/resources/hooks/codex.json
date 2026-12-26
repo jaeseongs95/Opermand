@@ -6,9 +6,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "java -jar \"${PLUGIN_ROOT}/opermand-client.jar\" --host codex",
+            "command": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar \"${PLUGIN_ROOT}/opermand-client.jar\" --host codex",
             "timeout": 10,
-            "commandWindows": "java -jar \"$env:PLUGIN_ROOT\\opermand-client.jar\" --host codex"
+            "commandWindows": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar \"$env:PLUGIN_ROOT\\opermand-client.jar\" --host codex"
           }
         ]
       }
@@ -18,9 +18,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "java -jar \"${PLUGIN_ROOT}/opermand-client.jar\" --host codex",
+            "command": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar \"${PLUGIN_ROOT}/opermand-client.jar\" --host codex",
             "timeout": 10,
-            "commandWindows": "java -jar \"$env:PLUGIN_ROOT\\opermand-client.jar\" --host codex"
+            "commandWindows": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar \"$env:PLUGIN_ROOT\\opermand-client.jar\" --host codex"
           }
         ]
       }
@@ -30,9 +30,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "java -jar \"${PLUGIN_ROOT}/opermand-client.jar\" --host codex",
+            "command": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar \"${PLUGIN_ROOT}/opermand-client.jar\" --host codex",
             "timeout": 10,
-            "commandWindows": "java -jar \"$env:PLUGIN_ROOT\\opermand-client.jar\" --host codex"
+            "commandWindows": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar \"$env:PLUGIN_ROOT\\opermand-client.jar\" --host codex"
           }
         ]
       }
@@ -42,9 +42,9 @@
         "hooks": [
           {
             "type": "command",
-            "command": "java -jar \"${PLUGIN_ROOT}/opermand-client.jar\" --host codex",
+            "command": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar \"${PLUGIN_ROOT}/opermand-client.jar\" --host codex",
             "timeout": 10,
-            "commandWindows": "java -jar \"$env:PLUGIN_ROOT\\opermand-client.jar\" --host codex"
+            "commandWindows": "java -XX:+UseSerialGC -XX:TieredStopAtLevel=1 -XX:-UsePerfData -Xlog:disable -Xmx64m -jar \"$env:PLUGIN_ROOT\\opermand-client.jar\" --host codex"
           }
         ]
       }

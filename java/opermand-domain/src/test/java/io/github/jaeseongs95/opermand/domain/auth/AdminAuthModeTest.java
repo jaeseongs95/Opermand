@@ -5,9 +5,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class AdminAuthModeTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0222")
     @Test
     @DisplayName("parse defaults null/blank to TOKEN, normalizes case and whitespace, and rejects unknown values")
     void parseHandlesDefaultsCaseAndRejection() {
@@ -26,6 +30,7 @@ class AdminAuthModeTest {
             .hasMessageContaining("Unsupported admin auth mode");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0223")
     @Test
     @DisplayName("fromWireValue strictly matches canonical lowercase wire values only")
     void fromWireValueStrictMatching() {

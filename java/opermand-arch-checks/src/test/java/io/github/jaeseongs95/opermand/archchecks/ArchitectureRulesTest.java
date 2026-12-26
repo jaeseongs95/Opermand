@@ -20,11 +20,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The design rules over the product: every class of every product module (opermand-domain ... opermand-migrate), their Java sources and their build files.
  * Cases A-* ; RuleFixturesTest proves that each rule can fail.
  */
+@VeridgerKind("INT")
 @TestInstance(Lifecycle.PER_CLASS)
 class ArchitectureRulesTest {
 
@@ -36,6 +39,8 @@ class ArchitectureRulesTest {
     private JavaClasses nonMainProduct;
     private Path root;
     private List<String> modules;
+    private List<SourceRules.Violation> cachedSourceViolations;
+    private List<SourceRules.Violation> cachedBuildFileViolations;
 
     @BeforeAll
     void importProduct() {
@@ -51,8 +56,27 @@ class ArchitectureRulesTest {
         nonMainProduct = nonMainDirectories.length == 0
             ? new ClassFileImporter().importClasses()
             : new ClassFileImporter().importPaths(nonMainDirectories);
+        List<SourceRules.Violation> sourceAll = new ArrayList<>();
+        modules.forEach(module -> sourceAll.addAll(SOURCES.scanSources(root.resolve(module))));
+        cachedSourceViolations = List.copyOf(sourceAll);
+        List<SourceRules.Violation> buildAll = new ArrayList<>(SOURCES.scanBuildFile(root.resolve("build.gradle.kts"), null));
+        Path settingsFile = root.resolve("settings.gradle.kts");
+        if (Files.isRegularFile(settingsFile)) {
+            buildAll.addAll(SOURCES.scanBuildFile(settingsFile, null));
+        }
+        Path buildLogicBuild = root.resolve("build-logic").resolve("build.gradle.kts");
+        if (Files.isRegularFile(buildLogicBuild)) {
+            buildAll.addAll(SOURCES.scanBuildFile(buildLogicBuild, null));
+        }
+        Path buildLogicSettings = root.resolve("build-logic").resolve("settings.gradle.kts");
+        if (Files.isRegularFile(buildLogicSettings)) {
+            buildAll.addAll(SOURCES.scanBuildFile(buildLogicSettings, null));
+        }
+        modules.forEach(module -> buildAll.addAll(SOURCES.scanBuildFile(root.resolve(module).resolve("build.gradle.kts"), module.substring("opermand-".length()))));
+        cachedBuildFileViolations = List.copyOf(buildAll);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0299")
     @Test
     void theProductClassesWereImported() {
         assertThat(modules).contains("opermand-domain", "opermand-app", "opermand-store", "opermand-ssh", "opermand-desktop", "opermand-web", "opermand-server", "opermand-client", "opermand-migrate");
@@ -65,6 +89,7 @@ class ArchitectureRulesTest {
      * {@link #check} lets a rule pass over no class at all.
      * This test first proves that each module's package holds imported classes, then runs the three rules on those classes alone with no empty pass.
      */
+    @VeridgerCase("SSH_PORTAL-TC-INT-0300")
     @Test
     @DisplayName("S2-AR-01: the classes of opermand-domain, opermand-app and opermand-store are in the scope of A-UTIL, A-DOMAIN and A-OPTIONAL-SLOT, and the three rules find no violation in them")
     void s2_ar_01_stage2ModulesAreUnderUtilDomainAndOptionalSlot() {
@@ -86,41 +111,49 @@ class ArchitectureRulesTest {
         rules.forEach(rule -> rule.check(stage2));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0301")
     @Test
     void a_out_noStandardStreams() {
         check(PortalRules.out());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0302")
     @Test
     void a_stack_noPrintStackTrace() {
         check(PortalRules.stack());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0303")
     @Test
     void a_value_noValueAnnotation() {
         check(PortalRules.value());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0304")
     @Test
     void a_env_noEnvironmentOrSystemProperty() {
         check(PortalRules.env());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0305")
     @Test
     void a_json_noOwnJsonMapper() {
         check(PortalRules.json());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0306")
     @Test
     void a_string_noStringCopyOrIntern() {
         check(PortalRules.string());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0307")
     @Test
     void a_jdbc_noOwnJdbcAccess() {
         check(PortalRules.jdbc());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0308")
     @Test
     void a_web_oneAdviceAndRecordBoundaries() {
         check(PortalRules.web());
@@ -129,57 +162,67 @@ class ArchitectureRulesTest {
         assertThat(advices).as("at most one controller advice (Principles 3.8)").isLessThanOrEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0309")
     @Test
     void a_util_noStaticOnlyBusinessHelpers() {
         check(PortalRules.util());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0310")
     @Test
     void a_dip_noGetBean() {
         check(PortalRules.dependencyInjection());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0311")
     @Test
     void a_encap_noPublicMutableFields() {
         check(PortalRules.encapsulation());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0312")
     @Test
     @DisplayName("S3-AB-05: A-NO-UOE is the rule A-LSP: no class of any module, opermand-ssh and opermand-app included, throws UnsupportedOperationException")
     void a_lsp_noUnsupportedOperation() {
         check(PortalRules.unsupported());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0313")
     @Test
     @DisplayName("S3-AB-02: A-MINA: only the classes of opermand-ssh use org.apache.sshd")
     void a_mina_onlyPortalSshUsesMina() {
         check(PortalRules.mina(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0314")
     @Test
     @DisplayName("S3-AB-03: A-NO-LOCAL-PROCESS: no class of opermand-ssh starts a local process")
     void a_noLocalProcess_portalSshStartsNoProcess() {
         check(PortalRules.noLocalProcess(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0315")
     @Test
     @DisplayName("S3-AB-04: A-NO-RETRY-EXEC: ssh.exec and the RemoteExecutor implementations use no @Retryable, RetryTemplate or @ConcurrencyLimit")
     void a_noRetryExec_execIsNeverSentAgain() {
         check(PortalRules.noRetryExec(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0316")
     @Test
     @DisplayName("S3-AB-09: A-SSH-NO-PLATFORM-BRANCH: opermand-ssh does not branch on TargetOs outside a TargetPlatform")
     void a_sshNoPlatformBranch_theOsIsChosenByThePlatformList() {
         check(PortalRules.noPlatformBranch(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0317")
     @Test
     @DisplayName("S3-AB-06: A-REMOTE-RESULT: the ports of app.remote answer with sealed results or records, not Optional or boolean")
     void a_remoteResult_portsAnswerWithSealedResults() {
         check(PortalRules.remoteResult(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0318")
     @Test
     @DisplayName("S3-AB-10: A-AUDIT-BOUNDARY: a public method of app.execution or app.file does not declare AuditFailedException")
     void a_auditBoundary_auditFailureIsConvertedAtTheUseCase() {
@@ -191,6 +234,7 @@ class ArchitectureRulesTest {
      * {@code package-info}; so this test says the other half: as soon as opermand-ssh has a Java source besides package-info, its compiled classes are among the
      * imported ones, and the rules that name the ssh package are run over exactly those classes.
      */
+    @VeridgerCase("SSH_PORTAL-TC-INT-0319")
     @Test
     @DisplayName("S3-AB-08: when opermand-ssh has Java sources, its compiled classes are in the scope of A-MINA, A-NO-LOCAL-PROCESS, A-NO-RETRY-EXEC and A-SSH-NO-PLATFORM-BRANCH")
     void s3_ab_08_portalSshClassesAreInScope() throws IOException {
@@ -213,11 +257,13 @@ class ArchitectureRulesTest {
         PortalRules.mina(TABLE).forEach(rule -> rule.allowEmptyShould(true).check(product));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0320")
     @Test
     void a_time_noWallClockWithoutClock() {
         check(PortalRules.time());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0321")
     @Test
     void a_os_noOperatingSystemJudgement() {
         check(PortalRules.os());
@@ -226,39 +272,46 @@ class ArchitectureRulesTest {
         assertThat(buildFileViolations(RuleIds.OS)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0322")
     @Test
     void a_native_onlyAllowlistedClassesUseNativeOrFfm() {
         check(PortalRules.nativeAccess(PortalRules.NATIVE_ALLOWED));
         checkNonMain(PortalRules.nativeAccess(PortalRules.NON_MAIN_NATIVE_ALLOWED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0323")
     @Test
     void a_thread_noOwnThreads() {
         check(PortalRules.thread());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0324")
     @Test
     void a_process_onlyListedClassesStartProcesses() {
         check(PortalRules.process(PortalRules.PROCESS_ALLOWED));
         checkNonMain(PortalRules.process(PortalRules.NON_MAIN_PROCESS_ALLOWED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0325")
     @Test
     void a_dir_moduleDependencyDirection() {
         check(PortalRules.direction(TABLE));
         assertThat(buildFileViolations(RuleIds.DIR)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0326")
     @Test
     void a_domain_domainDependsOnTheJdkOnly() {
         check(PortalRules.domain(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0327")
     @Test
     void a_cycle_noPackageCycleInAnyModule() {
         check(PortalRules.cycles(TABLE.mayUse().keySet().stream().sorted().map(TABLE::packageOf).toList()));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0328")
     @Test
     void a_lombok_noLombok() {
         check(PortalRules.lombok());
@@ -266,33 +319,39 @@ class ArchitectureRulesTest {
         assertThat(buildFileViolations(RuleIds.LOMBOK)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0329")
     @Test
     void a_reflect_noSetAccessibleAddOpensOrPreview() {
         check(PortalRules.reflect());
         assertThat(buildFileViolations(RuleIds.REFLECT)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0330")
     @Test
     void a_optionalSlot_optionalIsOnlyAReturnType() {
         check(PortalRules.optionalSlot());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0331")
     @Test
     void a_optionalGet_noOptionalGet() {
         check(PortalRules.optionalGet());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0332")
     @Test
     @DisplayName("S3-AB-07: A-NO-CHARSET-DEFAULT is the rule A-CHARSET: no class of any module, opermand-ssh included, converts bytes and text without a Charset")
     void a_charset_noDefaultCharset() {
         check(PortalRules.charset());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0333")
     @Test
     void a_sleep_noThreadSleep() {
         check(PortalRules.sleep());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0334")
     @Test
     @DisplayName("A-TX-BOUNDARY & A-SWALLOWED-CATCH: TX boundaries belong only in app and no @Transactional method performs file I/O or swallows exceptions")
     void a_txBoundary_storeSetsNoTransactionBoundary() {
@@ -300,6 +359,7 @@ class ArchitectureRulesTest {
         assertThat(sourceViolations(RuleIds.SWALLOWED_CATCH)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0335")
     @Test
     @DisplayName("A-MCP-TOOL: every MCP tool is a dedicated final *McpTool class in web.mcp.tool and no class registers SyncToolSpecification outside Public/UiToolDefinitions")
     void a_mcpTool_toolsFollowSingleClassContract() {
@@ -313,18 +373,21 @@ class ArchitectureRulesTest {
         check(PortalRules.mcpTools(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0336")
     @Test
     @DisplayName("A-RFB-ISOLATION: only opermand-desktop.rfb accesses com.shinyhut.vernacular")
     void a_rfbIsolation() {
         check(PortalRules.rfb(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0337")
     @Test
     @DisplayName("A-STARTUP-SEQUENCE: only StartupSequence implements SmartInitializingSingleton")
     void a_singleSmartInitializingSingleton() {
         check(PortalRules.startupSequence(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0338")
     @Test
     @DisplayName("A-OAUTH-APP-ISOLATION: no class in opermand-app outside app.oauth depends on app.oauth")
     void a_oauthAppIsolation() {
@@ -338,6 +401,7 @@ class ArchitectureRulesTest {
         check(PortalRules.oauthAppIsolation(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0339")
     @Test
     @DisplayName("A-WEB-PORT-ISOLATION: web.mcp and web.admin never depend on each other in either direction")
     void a_webPortIsolation() {
@@ -358,18 +422,21 @@ class ArchitectureRulesTest {
         check(PortalRules.webPortIsolation(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0340")
     @Test
     @DisplayName("A-EXPLICIT-WIRING: domain/app/ssh/desktop/migrate and concrete store classes avoid stereotypes, @Autowired, and @ComponentScan")
     void a_explicitWiring() {
         check(PortalRules.explicitWiring(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0341")
     @Test
     @DisplayName("A-WEB-NO-STORE: McpWebConfiguration and AdminWebConfiguration never depend on opermand-store")
     void a_noStoreInWebChildContexts() {
         check(PortalRules.noStoreInWebChildContexts(TABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0342")
     @Test
     @DisplayName("audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, MERGE, TRUNCATE, DROP, ALTER, GRANT, REVOKE, COPY FROM, ON CONFLICT DO UPDATE, POLICY, RULE, or TRIGGER mutations against audit_record")
     void s4_as_02_auditRecordIsAppendOnly() throws IOException {
@@ -405,6 +472,7 @@ class ArchitectureRulesTest {
         return AuditRecordSqlScanner.hasAuditRecordMutationInJava(javaSource);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0343")
     @Test
     @DisplayName("hasAuditRecordMutation catches schema-qualified, 3-part, quoted, nested-comment, multi-table, trigger, ONLY, and chained DDL mutations while sparing append-only SQL")
     void s4_as_02_auditRecordMutationDetectorCatchesEvasions() {
@@ -632,26 +700,10 @@ class ArchitectureRulesTest {
     }
 
     private List<SourceRules.Violation> sourceViolations(RuleIds rule) {
-        List<SourceRules.Violation> all = new ArrayList<>();
-        modules.forEach(module -> all.addAll(SOURCES.scanSources(root.resolve(module))));
-        return all.stream().filter(v -> Objects.equals(rule, v.rule())).toList();
+        return cachedSourceViolations.stream().filter(v -> Objects.equals(rule, v.rule())).toList();
     }
 
     private List<SourceRules.Violation> buildFileViolations(RuleIds rule) {
-        List<SourceRules.Violation> all = new ArrayList<>(SOURCES.scanBuildFile(root.resolve("build.gradle.kts"), null));
-        Path settingsFile = root.resolve("settings.gradle.kts");
-        if (Files.isRegularFile(settingsFile)) {
-            all.addAll(SOURCES.scanBuildFile(settingsFile, null));
-        }
-        Path buildLogicBuild = root.resolve("build-logic").resolve("build.gradle.kts");
-        if (Files.isRegularFile(buildLogicBuild)) {
-            all.addAll(SOURCES.scanBuildFile(buildLogicBuild, null));
-        }
-        Path buildLogicSettings = root.resolve("build-logic").resolve("settings.gradle.kts");
-        if (Files.isRegularFile(buildLogicSettings)) {
-            all.addAll(SOURCES.scanBuildFile(buildLogicSettings, null));
-        }
-        modules.forEach(module -> all.addAll(SOURCES.scanBuildFile(root.resolve(module).resolve("build.gradle.kts"), module.substring("opermand-".length()))));
-        return all.stream().filter(v -> Objects.equals(rule, v.rule())).toList();
+        return cachedBuildFileViolations.stream().filter(v -> Objects.equals(rule, v.rule())).toList();
     }
 }

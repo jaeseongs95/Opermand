@@ -96,7 +96,10 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DirectTransferServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -149,6 +152,7 @@ class DirectTransferServiceTest {
             StagingTimes.defaults(), DIGESTER, fixedOpIds(), CLOCK, admission, journal);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4007")
     @Test
     @DisplayName("beginUpload enforces maintenance, handles 9-arg overload, stale key cache, and transfer begin mismatch branches")
     void beginUploadHandlesMaintenanceOverloadAndConflictBranches() {
@@ -221,6 +225,7 @@ class DirectTransferServiceTest {
             .isEqualTo(new DirectTransferService.DirectBegin.Begun(keyedCreated));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4008")
     @Test
     @DisplayName("appendChunk validates chunk size limits, prior chunk conflicts, non-transfer origins, and wrong direction")
     void appendChunkValidatesBoundsPriorChunksAndTransferOrigin() {
@@ -282,6 +287,7 @@ class DirectTransferServiceTest {
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4009")
     @Test
     @DisplayName("status checks submitted operation owner, retention expiry, and missing journal")
     void statusChecksOperationOwnerExpiryAndMissingJournal() {
@@ -312,6 +318,7 @@ class DirectTransferServiceTest {
         assertThat(service.status(ART_ID).expired()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4010")
     @Test
     @DisplayName("finishUpload covers owner check on submitted op, unassigned destination, READY/DELETING states, zero-byte hash, IO error, and unavailable ports")
     void finishUploadCoversAllEdgePaths() {
@@ -440,6 +447,7 @@ class DirectTransferServiceTest {
             .isEqualTo(RequestErrorCode.OPERATIONS_UNAVAILABLE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4011")
     @Test
     @DisplayName("readDownloadPage, requireVerifiedDownload, and parseRemotePath cover range limits, state guards, seekable and non-seekable skipping, EOF, and IO errors")
     void downloadReadingAndPathParsingCoverAllBranches() throws IOException {
@@ -610,6 +618,7 @@ class DirectTransferServiceTest {
         assertThat(second).isEqualTo(first);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4012")
     @Test
     void concurrentDuplicateOperationKeyResolvesToSameWinningArtifact() throws Exception {
         RequestKey duplicateKey = new RequestKey("race-transfer-key-01");
@@ -654,6 +663,7 @@ class DirectTransferServiceTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4013")
     @Test
     void validatesChunkBoundsEarlyAndCompensatesDiskOnDbCommitFailure() {
         // sequence = -1 refused before hashing or DB access
@@ -684,6 +694,7 @@ class DirectTransferServiceTest {
         org.mockito.Mockito.verify(payloads).delete(ART_ID);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4014")
     @Test
     @DisplayName("Covers beginUpload race conflict branches, keyed finishUpload request key, appendChunk cleanup suppression, and requireVerifiedDownload beforeOpen gate")
     void coversConcurrentBeginConflictBranchesKeyedFinishCleanupSuppressionAndBeforeOpenGate() throws IOException {

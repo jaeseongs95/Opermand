@@ -285,10 +285,15 @@ public class DirectTransferService {
                 "appended");
         } catch (RuntimeException ex) {
             try {
-                if (previousBytes == 0L) {
-                    payloads.delete(id);
-                } else {
-                    payloads.truncate(id, previousBytes);
+                // Only roll back bytes if the DB write truly failed without advancing chunkCount/receivedBytes
+                // (prevents truncating data committed by a winning concurrent chunk or post-commit exception).
+                ArtifactRecord current = readTx.execute(_ -> registry.find(id).orElse(null));
+                if (current != null && current.chunkCount() == sequence && current.receivedBytes() == previousBytes) {
+                    if (previousBytes == 0L) {
+                        payloads.delete(id);
+                    } else {
+                        payloads.truncate(id, previousBytes);
+                    }
                 }
             } catch (RuntimeException cleanupEx) {
                 ex.addSuppressed(cleanupEx);

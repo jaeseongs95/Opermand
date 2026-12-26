@@ -83,13 +83,9 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
     private final JdbcOperations jdbcOperations;
     private final UtcTimestamps timestamps;
 
-    public JdbcManagedTargetStore(JdbcClient jdbc, UtcTimestamps timestamps) {
-        this(jdbc, null, timestamps);
-    }
-
     public JdbcManagedTargetStore(JdbcClient jdbc, JdbcOperations jdbcOperations, UtcTimestamps timestamps) {
         this.jdbc = Objects.requireNonNull(jdbc, "jdbc");
-        this.jdbcOperations = jdbcOperations;
+        this.jdbcOperations = Objects.requireNonNull(jdbcOperations, "jdbcOperations");
         this.timestamps = Objects.requireNonNull(timestamps, "timestamps");
     }
 
@@ -365,30 +361,7 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
     }
 
     private boolean tryInsertProfile(ManagedProfileRecord profile) {
-        if (jdbcOperations != null) {
-            return tryInsertWithSavepoint(INSERT_PROFILE_PS_SQL, ps -> bindProfileInsert(ps, profile, timestamps));
-        }
-        try {
-            bindProfileNamed(jdbc.sql("""
-                INSERT INTO managed_profile (
-                    alias, owner_target_id, origin, host, port, username, trusted_host_key, via_alias,
-                    auth_method, key_ref, keychain_entry, workdir, access_mode, tty_mode, cert_flag,
-                    key_secret_id, password_secret_id, passphrase_secret_id, updated_at
-                ) VALUES (
-                    :alias, :ownerTargetId, :origin, :host, :port, :username, :trustedHostKey, :viaAlias,
-                    :authMethod, :keyRef, :keychainEntry, :workdir, :accessMode, :ttyMode, :certFlag,
-                    :keySecretId, :passwordSecretId, :passphraseSecretId, :updatedAt
-                )
-                """), toProfileColumns(profile)).update();
-            return true;
-        } catch (DuplicateKeyException concurrent) {
-            return false;
-        } catch (DataIntegrityViolationException ex) {
-            if (SAVEPOINTS.hasUniqueViolationSqlState(ex)) {
-                return false;
-            }
-            throw ex;
-        }
+        return tryInsertWithSavepoint(INSERT_PROFILE_PS_SQL, ps -> bindProfileInsert(ps, profile, timestamps));
     }
 
     @Override
@@ -497,32 +470,7 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
     }
 
     private boolean tryInsertTarget(ManagedTargetRecord targetRecord) {
-        if (jdbcOperations != null) {
-            return tryInsertWithSavepoint(INSERT_TARGET_PS_SQL, ps -> bindTargetInsert(ps, targetRecord, timestamps));
-        }
-        try {
-            bindTargetNamed(jdbc.sql("""
-                INSERT INTO managed_target (
-                    id, display_name, origin, read_profile, write_profile, credential_revision, enabled_flag,
-                    os, posix_python, allowed_root, windows_workdir, windows_python, queue_capacity, max_concurrency,
-                    desktop_backend, desktop_enabled, desktop_port, desktop_width, desktop_height, desktop_credential_ref,
-                    updated_at
-                ) VALUES (
-                    :id, :displayName, :origin, :readProfile, :writeProfile, :credentialRevision, :enabledFlag,
-                    :os, :posixPython, :allowedRoot, :windowsWorkdir, :windowsPython, :queueCapacity, :maxConcurrency,
-                    :desktopBackend, :desktopEnabled, :desktopPort, :desktopWidth, :desktopHeight, :desktopCredRef,
-                    :updatedAt
-                )
-                """), toTargetColumns(targetRecord)).update();
-            return true;
-        } catch (DuplicateKeyException concurrent) {
-            return false;
-        } catch (DataIntegrityViolationException ex) {
-            if (SAVEPOINTS.hasUniqueViolationSqlState(ex)) {
-                return false;
-            }
-            throw ex;
-        }
+        return tryInsertWithSavepoint(INSERT_TARGET_PS_SQL, ps -> bindTargetInsert(ps, targetRecord, timestamps));
     }
 
     @FunctionalInterface

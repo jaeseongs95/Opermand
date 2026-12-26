@@ -21,7 +21,7 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
  * transaction: it reads the files first and then calls the manifest store, whose methods are short transactions of their own (Principles 4.4). It is not wired to an
  * {@code ApplicationRunner} here; the assembly of stage 3 calls it.
  *
- * <p>It is split in two so that a caller can honour a maintenance window: {@link #recover} never deletes an output, {@link #reap} does, and {@link #reconcile} runs both.
+ * <p>It is split in two so that a caller can honor a maintenance window: {@link #recover} never deletes an output, {@link #reap} does, and {@link #reconcile} runs both.
  * A file or a row that cannot be handled is logged and skipped: one bad output must not stop the start of the portal, and a restart never re-executes a command.
  */
 public class OutputStartupCheck {

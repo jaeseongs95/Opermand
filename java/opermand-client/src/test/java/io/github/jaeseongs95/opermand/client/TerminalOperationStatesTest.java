@@ -6,11 +6,15 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class TerminalOperationStatesTest {
 
     private final TerminalOperationStates states = new TerminalOperationStates();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3902")
     @Test
     @DisplayName("UNKNOWN and the five settled states are terminal; non-terminal states stay watchable")
     void matchesDomainOperationStateTerminality() {

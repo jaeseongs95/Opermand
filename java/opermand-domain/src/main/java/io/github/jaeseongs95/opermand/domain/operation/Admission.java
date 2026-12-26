@@ -5,7 +5,7 @@ import java.util.Objects;
 /**
  * What the approval decided at intake, and so the state the operation is first stored in: a rule that lets the operation run puts it in the queue
  * ({@link Queue}, state {@code QUEUED}), a rule that forbids it ends it at once ({@link Deny}, state {@code DENIED}), and anything else waits for the owner
- * ({@link Review}, state {@code PENDING}). There is no stored state before the judgement.
+ * ({@link Review}, state {@code PENDING}). There is no stored state before the judgment.
  */
 public sealed interface Admission permits Admission.Queue, Admission.Deny, Admission.Review {
 

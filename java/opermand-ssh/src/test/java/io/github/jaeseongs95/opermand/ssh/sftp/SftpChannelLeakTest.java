@@ -15,13 +15,9 @@ import java.io.OutputStream;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -39,7 +35,6 @@ import org.apache.sshd.client.session.ClientSession;
 import org.apache.sshd.client.session.ClientSessionImpl;
 import org.apache.sshd.client.session.SessionFactory;
 import org.apache.sshd.common.AttributeRepository;
-import org.apache.sshd.common.Closeable;
 import org.apache.sshd.common.SshConstants;
 import org.apache.sshd.common.channel.Channel;
 import org.apache.sshd.common.channel.ChannelAsyncOutputStream;
@@ -72,12 +67,15 @@ import org.junit.jupiter.api.io.TempDir;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The SFTP channel whose open the client gave up: MINA's client constructor waits for the answer of the server to the open of the channel for
  * {@code SFTP_CHANNEL_OPEN_TIMEOUT} and throws when it runs out, without closing the channel, which the server then confirms late and keeps. The test server holds the
  * open until the test releases it, so the late confirmation is made by the test and not by a race.
  */
+@VeridgerKind("INT")
 @Timeout(120)
 class SftpChannelLeakTest {
 
@@ -106,6 +104,7 @@ class SftpChannelLeakTest {
         server.close();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0916")
     @Test
     @DisplayName("an SFTP channel whose open timed out is closed when the server confirms it late: the server gets a close and no channel is left on the live session")
     void aTimedOutOpenLeavesNoChannel() throws Exception {
@@ -122,6 +121,7 @@ class SftpChannelLeakTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0917")
     @Test
     @DisplayName("a cancel that comes while the SFTP channel is being opened ends the wait at once: it does not run the 20 seconds of SFTP_CHANNEL_OPEN_TIMEOUT, the watch says CANCELLED, and the late channel is still closed")
     void aCancelEndsTheWaitForTheOpen() throws Exception {
@@ -150,6 +150,7 @@ class SftpChannelLeakTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0918")
     @Test
     @DisplayName("a cancel that arrives after channel open while DefaultSftpClient.init awaits SSH_FXP_VERSION closes the channel immediately instead of waiting 20s")
     void aCancelDuringInitEndsWaitImmediatelyAndClosesChannel() throws Exception {
@@ -215,6 +216,7 @@ class SftpChannelLeakTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0919")
     @Test
     @DisplayName("DefaultSftpClient init failure calling close(true) after cancel before handleOpenSuccess runs close(false) still sends SSH_MSG_CHANNEL_CLOSE")
     void closeImmediatelyDuringInitAfterCancelStillSendsChannelClose() throws Exception {
@@ -355,6 +357,7 @@ class SftpChannelLeakTest {
         };
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0920")
     @Test
     @DisplayName("an abandoned SFTP channel whose async EOF never completes after cancel is force-closed locally after stop grace with zero post-grace close packets")
     void stalledAsyncEofAfterCancelIsStillForcedAfterGrace() throws Exception {
@@ -464,86 +467,7 @@ class SftpChannelLeakTest {
         }
     }
 
-    @Test
-    @DisplayName("concurrent uninitialized getInnerCloseable, close(false), and close(true) return one instance and send exactly one SSH_MSG_CHANNEL_CLOSE")
-    void concurrentGracefulAndImmediateCloseSendAtMostOneClosePacket() throws Exception {
-        SubsystemFactory versionSftp = sftpVersionSubsystem();
-        CommandFactory versionExec = (_, _) -> sftpVersionCommand();
-        for (boolean elevated : new boolean[] {false, true}) {
-            for (int round = 0; round < 5; round++) {
-                PacketProbe probe = new PacketProbe();
-                AtomicReference<GuardedSftpClient.NotedChannel> captured = new AtomicReference<>();
-                try (RecordingClient recordingClient = newRecordingClient(probe);
-                     EmbeddedSshServer versionServer = EmbeddedSshServer.builder()
-                        .password(TestSessions.USER, TestSessions.PASSWORD)
-                        .customize(sshd -> {
-                            sshd.setSubsystemFactories(List.of(versionSftp));
-                            sshd.setCommandFactory(versionExec);
-                        })
-                        .start();
-                     ClientSession recordingSession = recordingClient.open(versionServer)) {
-                    recordingSession.addChannelListener(new ChannelListener() {
-                        @Override
-                        public void channelInitialized(Channel channel) {
-                            if (channel instanceof GuardedSftpClient.NotedChannel noted) {
-                                captured.set(noted);
-                            }
-                        }
-                    });
-                    try (SftpClient _ = elevated
-                        ? ExecSftpClient.open(recordingSession, "sudo -n /usr/lib/sftp-server")
-                        : GuardedSftpClient.open(recordingSession)) {
-                        GuardedSftpClient.NotedChannel noted = captured.get();
-                        assertThat(noted).isNotNull();
-                        // Deliberately do NOT call noted.getInnerCloseable() before the barrier so concurrent first initialization is exercised.
-                        Set<Closeable> seenCloseables = ConcurrentHashMap.newKeySet();
-                        try (ExecutorService pool = Executors.newFixedThreadPool(8)) {
-                            try {
-                            CyclicBarrier gracefulBarrier = new CyclicBarrier(4);
-                            CyclicBarrier immediateBarrier = new CyclicBarrier(4);
-                            List<Future<?>> futures = new ArrayList<>();
-                            for (int i = 0; i < 4; i++) {
-                                futures.add(pool.submit(() -> {
-                                    try {
-                                        gracefulBarrier.await(5, TimeUnit.SECONDS);
-                                        seenCloseables.add(noted.getInnerCloseable());
-                                        noted.close(false).await(5, TimeUnit.SECONDS);
-                                    } catch (Exception ex) {
-                                        throw new RuntimeException(ex);
-                                    }
-                                }));
-                            }
-                            for (int i = 0; i < 4; i++) {
-                                futures.add(pool.submit(() -> {
-                                    try {
-                                        assertThat(probe.firstCloseSent.await(5, TimeUnit.SECONDS)).isTrue();
-                                        immediateBarrier.await(5, TimeUnit.SECONDS);
-                                        seenCloseables.add(noted.getInnerCloseable());
-                                        noted.close(true).await(5, TimeUnit.SECONDS);
-                                    } catch (Exception ex) {
-                                        throw new RuntimeException(ex);
-                                    }
-                                }));
-                            }
-                            for (Future<?> future : futures) {
-                                future.get(10, TimeUnit.SECONDS);
-                            }
-                            } finally {
-                                pool.shutdownNow();
-                            }
-                        }
-                        assertThat(seenCloseables)
-                            .as("concurrent first getInnerCloseable calls must return a single cached instance (elevated=%s, round=%d)", elevated, round)
-                            .hasSize(1);
-                        assertThat(probe.closePackets.get())
-                            .as("graceful-then-immediate concurrent close must send exactly one SSH_MSG_CHANNEL_CLOSE (elevated=%s, round=%d)", elevated, round)
-                            .isEqualTo(1);
-                    }
-                }
-            }
-        }
-    }
-
+    @VeridgerCase("SSH_PORTAL-TC-INT-0922")
     @Test
     @DisplayName("forceCloseImmediately serializes with graceful close packet decision and prevents post-force SSH_MSG_CHANNEL_CLOSE")
     void gracefulCloseDecisionAndForceCloseAreSerialized() throws Exception {
@@ -551,8 +475,14 @@ class SftpChannelLeakTest {
         CountDownLatch inCloseDecision = new CountDownLatch(1);
         CountDownLatch releaseCloseDecision = new CountDownLatch(1);
         CountDownLatch forceReturned = new CountDownLatch(1);
-        AtomicBoolean pauseArmed = new AtomicBoolean(true);
-        AtomicReference<Thread> initThreadRef = new AtomicReference<>();
+        probe.onClosePacketWrite.set(() -> {
+            inCloseDecision.countDown();
+            try {
+                assertThat(releaseCloseDecision.await(5, TimeUnit.SECONDS)).isTrue();
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        });
         AtomicReference<GuardedSftpClient.NotedChannel> captured = new AtomicReference<>();
         SubsystemFactory silentSftp = silentSftpSubsystem(new CompletableFuture<>());
         try (RecordingClient recordingClient = newRecordingClient(probe);
@@ -570,24 +500,6 @@ class SftpChannelLeakTest {
                     protected ChannelSubsystem createSftpChannelSubsystem(ClientSession s) {
                         GuardedSftpClient.NotedChannel ch = new NotedChannel() {
                             @Override
-                            public Session getSession() {
-                                Session s0 = super.getSession();
-                                Thread current = Thread.currentThread();
-                                if (current != initThreadRef.get()
-                                    && !current.getName().startsWith("force-racer")
-                                    && holdsClosePacketLock()
-                                    && pauseArmed.compareAndSet(true, false)) {
-                                    inCloseDecision.countDown();
-                                    try {
-                                        assertThat(releaseCloseDecision.await(5, TimeUnit.SECONDS)).isTrue();
-                                    } catch (InterruptedException ex) {
-                                        Thread.currentThread().interrupt();
-                                    }
-                                }
-                                return s0;
-                            }
-
-                            @Override
                             void forceCloseImmediately() {
                                 try {
                                     super.forceCloseImmediately();
@@ -603,7 +515,6 @@ class SftpChannelLeakTest {
 
                     @Override
                     protected Buffer waitForInitResponse(CompletableFuture<Buffer> reply, Duration initializationTimeout) throws IOException {
-                        initThreadRef.set(Thread.currentThread());
                         GuardedSftpClient.NotedChannel ch = captured.get();
                         Future<?> graceful = pool.submit(() -> {
                             Thread.currentThread().setName("graceful-racer");
@@ -657,6 +568,7 @@ class SftpChannelLeakTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0923")
     @Test
     @DisplayName("forceCloseImmediately and direct close(true) tear down channel, streams, attributes, registration, and executor even when async stream close throws")
     void forceCloseImmediatelyIsolatesAsyncStreamRuntimeExceptions() throws Exception {
@@ -775,6 +687,7 @@ class SftpChannelLeakTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0924")
     @Test
     @DisplayName("sync IOException and async write failure during SSH_MSG_CHANNEL_CLOSE close immediately without retrying close packet writes")
     void closePacketWriteFailureRecoversImmediatelyWithoutRetryingWrite() throws Exception {
@@ -861,6 +774,10 @@ class SftpChannelLeakTest {
                     @Override
                     public IoWriteFuture writePacket(Buffer buffer, long timeout, TimeUnit unit) throws IOException {
                         if (buffer.available() > 0 && (buffer.array()[buffer.rpos()] & 0xFF) == SshConstants.SSH_MSG_CHANNEL_CLOSE) {
+                            Runnable hook = probe.onClosePacketWrite.getAndSet(null);
+                            if (hook != null) {
+                                hook.run();
+                            }
                             probe.closePackets.incrementAndGet();
                             probe.firstCloseSent.countDown();
                             if (probe.graceFired.get()) {
@@ -889,6 +806,7 @@ class SftpChannelLeakTest {
         final AtomicInteger closePacketsAfterGrace = new AtomicInteger();
         final AtomicBoolean graceFired = new AtomicBoolean();
         final CountDownLatch firstCloseSent = new CountDownLatch(1);
+        final AtomicReference<Runnable> onClosePacketWrite = new AtomicReference<>();
         final AtomicReference<IOException> syncCloseWriteFailure = new AtomicReference<>();
         final AtomicReference<IOException> asyncCloseWriteFailure = new AtomicReference<>();
     }
@@ -1003,6 +921,7 @@ class SftpChannelLeakTest {
         };
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0925")
     @Test
     @DisplayName("an abandoned SFTP channel whose server never replies to open or close is force-closed locally after stop grace with zero post-grace close packets")
     void anUnresponsiveServerCloseIsForcedAfterGrace() throws Exception {

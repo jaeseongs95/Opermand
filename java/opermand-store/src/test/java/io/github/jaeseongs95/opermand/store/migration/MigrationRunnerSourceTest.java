@@ -13,12 +13,15 @@ import java.util.stream.Stream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * the runner has no sleep, no poll and no retry: the database makes a second runner wait (a lock wait on the claim row) and the duplicate key it then gets is the
  * answer. The check reads the main sources of the package ({@code src/main/java}, relative to the module directory, which is the working directory of a Gradle test task)
  * with the comments removed.
  */
+@VeridgerKind("UNIT")
 class MigrationRunnerSourceTest {
 
     private static final Path SOURCES = Path.of("src/main/java/io/github/jaeseongs95/opermand/store/migration");
@@ -26,6 +29,7 @@ class MigrationRunnerSourceTest {
     private static final Pattern LINE_COMMENT = Pattern.compile("//[^\\n]*");
     private static final Pattern WAITING = Pattern.compile("\\bsleep\\b|\\bThread\\.|\\bRetry|\\bTimeUnit\\b|\\bExecutor|\\bTimer\\b|\\bAwaitility\\b|\\bScheduled|\\bwait\\s*\\(|\\bLockSupport\\b");
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4146")
     @Test
     @DisplayName("the sources of the migration package have no sleep, thread, retry, timer or executor")
     void noSleepNoPollNoRetry() throws IOException {
@@ -45,9 +49,10 @@ class MigrationRunnerSourceTest {
         assertThat(offenders).isEmpty();
     }
 
-    private static final String PRODUCTS = "(?:H2|POSTGRESQL|ORACLE|DB2|SQLSERVER|MARIADB|MYSQL)";
-    private static final Pattern DBMS_SPECIFIC = Pattern.compile("\\bScriptDialect\\b|\\bLongTextType\\b|\\bgetTypeInfo\\b|\\bcase\\s+" + PRODUCTS + "\\b|\\bDatabase\\." + PRODUCTS + "\\b");
+    private static final String PRODUCTS = "H2|POSTGRESQL|ORACLE|DB2|SQLSERVER|MARIADB|MYSQL";
+    private static final Pattern DBMS_SPECIFIC = Pattern.compile("\\bScriptDialect\\b|\\bLongTextType\\b|\\bgetTypeInfo\\b|\\bcase\\s+(?:" + PRODUCTS + ")\\b|\\bDatabase\\.(?:" + PRODUCTS + ")\\b");
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4147")
     @Test
     @DisplayName("the sources of the migration package have no DBMS-specific branch (no ScriptDialect, no getTypeInfo choice, no case or constant of a product): the dialect is SqlBuilder's")
     void noDbmsSpecificBranch() throws IOException {

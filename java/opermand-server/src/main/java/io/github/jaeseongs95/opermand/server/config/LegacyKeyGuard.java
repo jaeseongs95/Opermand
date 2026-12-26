@@ -75,7 +75,7 @@ public class LegacyKeyGuard implements EnvironmentPostProcessor, Ordered {
             }
             boolean hasPrefix = normalized.startsWith(catalog.keyPrefix())
                 || rawName.toLowerCase(java.util.Locale.ROOT).startsWith(lowerPrefix);
-            if (hasPrefix && !catalog.isAllowed(normalized)) {
+            if (hasPrefix && catalog.isDisallowed(normalized)) {
                 problems.add(rawName + " (unknown key outside allowedKeys; see " + UPGRADE_GUIDE_SECTION + ")");
             }
         }

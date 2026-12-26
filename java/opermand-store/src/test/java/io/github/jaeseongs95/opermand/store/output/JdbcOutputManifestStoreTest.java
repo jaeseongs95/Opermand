@@ -32,14 +32,18 @@ import io.github.jaeseongs95.opermand.domain.error.ExecutionErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The manifest part of the output store on the test database (the migration runner applies the real scripts). Time comes from a fixed clock, never from the machine. */
+@VeridgerKind("INT")
 @StoreTest
 @Import({OutputMapper.class, OutputWorldFactory.class})
 class JdbcOutputManifestStoreTest {
 
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-11-12T00:00:00Z"), ZoneOffset.UTC);
     private static final Instant T0 = CLOCK.instant();
+    private static final long MAX_OUTPUT = 1024L;
 
     private final OutputWorldFactory factory;
     private final OutputFixture fixture;
@@ -49,8 +53,8 @@ class JdbcOutputManifestStoreTest {
         this.fixture = new OutputFixture(dataSource);
     }
 
-    private OutputLimits limits(long maxOutput, long budget, int maxCount, long diskMargin) {
-        return new OutputLimits(Duration.ofHours(1), maxOutput, budget, maxCount, diskMargin);
+    private OutputLimits limits(long budget, int maxCount, long diskMargin) {
+        return new OutputLimits(Duration.ofHours(1), MAX_OUTPUT, budget, maxCount, diskMargin);
     }
 
     private byte[] utf8(String text) {
@@ -62,10 +66,11 @@ class JdbcOutputManifestStoreTest {
         return type.cast(reservation);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0721")
     @Test
     @DisplayName("S2-OUT-01: a reservation is refused as too large and then by the count, in that order, and a refusal creates no row")
     void tooLargeAndCountAreRefused(@TempDir Path folder) {
-        OutputWorld w = factory.create(folder, limits(1024, 2048, 2, 0L));
+        OutputWorld w = factory.create(folder, limits(2048, 2, 0L));
         OutputBinding binding = fixture.unbound();
 
         assertThat(refusal(w.manifests.reserve(binding, 1025, T0, w.payloads.usable()), OutputReservation.TooLarge.class).limitBytes()).isEqualTo(1024L);
@@ -77,10 +82,11 @@ class JdbcOutputManifestStoreTest {
         assertThat(w.manifests.budget().count()).isEqualTo(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0722")
     @Test
     @DisplayName("S2-OUT-01: a reservation is refused when the charges plus the request pass the budget, and the budget reports the charges")
     void budgetIsRefused(@TempDir Path folder) {
-        OutputWorld w = factory.create(folder, limits(1024, 2048, 10, 0L));
+        OutputWorld w = factory.create(folder, limits(2048, 10, 0L));
         OutputBinding binding = fixture.unbound();
         w.reserve(binding, 1024, T0);
         w.reserve(binding, 1000, T0);
@@ -97,10 +103,11 @@ class JdbcOutputManifestStoreTest {
         w.reserve(binding, 24, T0);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0723")
     @Test
     @DisplayName("S2-OUT-01: a reservation is refused when the disk of the payload folder lacks the per-output limit plus the margin")
     void diskSpaceIsRefused(@TempDir Path folder) {
-        OutputWorld w = factory.create(folder, limits(1024, 2048, 10, Long.MAX_VALUE));
+        OutputWorld w = factory.create(folder, limits(2048, 10, Long.MAX_VALUE));
         OutputBinding binding = fixture.unbound();
 
         OutputReservation.DiskSpaceInsufficient refused = refusal(w.manifests.reserve(binding, 10, T0, w.payloads.usable()), OutputReservation.DiskSpaceInsufficient.class);
@@ -110,6 +117,7 @@ class JdbcOutputManifestStoreTest {
         assertThat(w.manifests.budget().count()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0724")
     @Test
     @DisplayName("S2-OUT-02: find tells missing, pending, ready, unavailable and expired apart; the expiry derives from expires_at (now equal to it is expired)")
     void findAnswersTheFiveStates(@TempDir Path folder) {
@@ -148,6 +156,7 @@ class JdbcOutputManifestStoreTest {
         assertThat(w.row(given).targetId()).isNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0725")
     @Test
     @Tag("zone")
     @DisplayName("an output that was given up before the hour that daylight saving time repeats is listed as expired when its time is over, not an hour later")
@@ -163,6 +172,7 @@ class JdbcOutputManifestStoreTest {
         assertThat(w.row(id).expiresAt()).isEqualTo(Instant.parse("2027-11-07T08:45:00Z"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0726")
     @Test
     @DisplayName("the cleaner lists an output that was given up or is ready once its expiry has passed, and never one that is still being written")
     void theCleanerSkipsAnOutputThatIsBeingWritten(@TempDir Path folder) {
@@ -179,6 +189,7 @@ class JdbcOutputManifestStoreTest {
         assertThat(w.manifests.expired(T0.plus(Duration.ofMinutes(59)))).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0727")
     @Test
     @DisplayName("an output that becomes ready is readable for the retention time from that moment, not from its reservation")
     void aReadyOutputIsRetainedFromTheMomentItIsReady(@TempDir Path folder) {
@@ -196,6 +207,7 @@ class JdbcOutputManifestStoreTest {
         assertThat(w.manifests.expired(T0.plus(Duration.ofMinutes(70)))).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0728")
     @Test
     @DisplayName("S2-OUT-03: a change that does not fit the state is refused: ready twice, a stream after ready, a completed stream reopened, a ready output given up, an unknown output")
     void changesThatDoNotFitTheStateAreRefused(@TempDir Path folder) {
@@ -219,11 +231,12 @@ class JdbcOutputManifestStoreTest {
         assertThat(w.row(id).version()).isEqualTo(3L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0729")
     @Test
     @DisplayName("the capacity of an output is checked when it is reserved, before dispatch; the refused reservation leaves no row and no stream "
         + "and the output that was accepted still becomes ready")
     void capacityIsCheckedBeforeDispatch(@TempDir Path folder) {
-        OutputWorld w = factory.create(folder, limits(1024, 1024, 10, 0L));
+        OutputWorld w = factory.create(folder, limits(1024, 10, 0L));
         OutputBinding binding = fixture.unbound();
         OutputId accepted = w.reserve(binding, 1024, T0);
 
@@ -237,6 +250,7 @@ class JdbcOutputManifestStoreTest {
         assertThat(w.manifests.budget().chargedBytes()).isEqualTo(8L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0730")
     @Test
     @DisplayName("S2-OUT-04: expired lists the outputs whose expiry is not after now; delete removes the rows of the output, its renderings and its pages, and is repeatable")
     void expiredAndDelete(@TempDir Path folder) {

@@ -18,11 +18,14 @@ import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * What the conversion of the settings does when something is wrong: nothing is written (not the settings file, not the store), the report names the line and never a value,
  * the 2.x files stay as they were, and a failure after the history was moved is repaired by running the command again.
  */
+@VeridgerKind("MIG")
 class MigrateSettingsFailureTest {
 
     private static final String EXECUTE = "{\"decision\":\"execute\",\"reasonCode\":\"command_set\",\"policyRevision\":1}";
@@ -44,6 +47,7 @@ class MigrateSettingsFailureTest {
         return job(number).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0176")
     @Test
     void aLineThat2xRefusedStopsTheWholeRunNamesTheLineAndPrintsNoValue(@TempDir Path root) {
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), "BRIDGE_MCP_TOKEN=" + SECRET_ONE, "NOT_A_SETTING=" + SECRET_TWO,
@@ -62,6 +66,7 @@ class MigrateSettingsFailureTest {
         assertThat(kit.fingerprint(root)).as("nothing was written anywhere: no settings file, no store, no change of the 2.x files").isEqualTo(before);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0177")
     @Test
     void aHistoryConflictWritesNoSettingsFileEither(@TempDir Path root) {
         Path profile = LegacyEnvFixture.profileFile(root.resolve("etc").resolve("config.toml"));
@@ -80,6 +85,7 @@ class MigrateSettingsFailureTest {
         LegacyEnvFixture.SECRETS.forEach(secret -> assertThat(run.output()).doesNotContain(secret));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0178")
     @Test
     void aMoveThatWouldUseTheUnknownBudgetUpWritesNoSettingsFileAndNoStore(@TempDir Path root) {
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), "BRIDGE_MCP_PORT=39124");
@@ -104,6 +110,7 @@ class MigrateSettingsFailureTest {
         assertThat(out).isRegularFile();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0179")
     @Test
     void theEnvironmentFileCannotBeTheOutputAndTheTwoOptionsGoTogether(@TempDir Path root) {
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), "BRIDGE_MCP_TOKEN=" + SECRET_ONE);
@@ -123,6 +130,7 @@ class MigrateSettingsFailureTest {
         assertThat(same.output() + spelledDifferently.output() + alone.output()).doesNotContain(SECRET_ONE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0180")
     @Test
     void aMissingOversizedOrNotUtf8EnvironmentFileIsAConflictNotAGuess(@TempDir Path root) throws IOException {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy"));
@@ -146,6 +154,7 @@ class MigrateSettingsFailureTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0181")
     @Test
     void aSettingsFileThatCannotBeWrittenFailsTheRunAfterTheHistoryIsMovedAndARerunRepairsIt(@TempDir Path root) throws IOException {
         Path env = LegacyEnvFixture.write(root.resolve("etc").resolve("bridge.env"), "BRIDGE_MCP_TOKEN=" + SECRET_ONE);
@@ -178,6 +187,7 @@ class MigrateSettingsFailureTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0182")
     @Test
     void settingsPlannerRejectsUncMixedSlashAndDevicePathsBeforeFilesystemIo(@TempDir Path root) {
         var planner = new io.github.jaeseongs95.opermand.migrate.settings.SettingsPlanner();

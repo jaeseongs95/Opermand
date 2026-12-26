@@ -5,6 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { initCard } from '../../main/js/card-app.mjs';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UI');
+
+
 const currentDir = path.dirname(fileURLToPath(import.meta.url));
 const cardAppPath = path.resolve(currentDir, '../../main/js/card-app.mjs');
 const cardHtmlPath = path.resolve(currentDir, '../../main/resources/mcp/card.html');
@@ -176,7 +181,7 @@ function assertUploadDetails(elements, remotePath, expectedLabel) {
   assert.equal(elements.get('controls').queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Upload File').length, 1);
 }
 
-test('card.html postMessage ignores non-parent sources and non-JSON-RPC messages', () => {
+test('card.html postMessage ignores non-parent sources and non-JSON-RPC messages', veridgerCase('SSH_PORTAL-TC-UI-0149', () => {
   const { onMessage, parentWin, elements } = harness();
   const initialTitle = elements.get('title').textContent;
   assert.equal(elements.get('status').getAttribute('data-state'), undefined);
@@ -224,9 +229,9 @@ test('card.html postMessage ignores non-parent sources and non-JSON-RPC messages
   assert.equal(elements.get('status').getAttribute('data-state'), 'completed');
   assert.equal(elements.get('details').children.length, 1);
   assert.notEqual(elements.get('title').textContent, initialTitle);
-});
+}));
 
-test('card.html ensurePoll updates jobId on job switch, guards overlapping ticks, and calls clearInterval on RPC error', async () => {
+test('card.html ensurePoll updates jobId on job switch, guards overlapping ticks, and calls clearInterval on RPC error', veridgerCase('SSH_PORTAL-TC-UI-0150', async () => {
   const { onMessage, parentWin, parentMessages, intervals, getClearIntervalCalls } = harness();
 
   onMessage({
@@ -269,9 +274,9 @@ test('card.html ensurePoll updates jobId on job switch, guards overlapping ticks
   await tick1;
   assert.ok(getClearIntervalCalls() >= 2);
   assert.equal(intervals.size, 0);
-});
+}));
 
-test('card.html handles 0-byte upload without chunks, connects file label for/id, and localizes format aria-label', async () => {
+test('card.html handles 0-byte upload without chunks, connects file label for/id, and localizes format aria-label', veridgerCase('SSH_PORTAL-TC-UI-0151', async () => {
   const { onMessage, parentWin, parentMessages, elements } = harness();
 
   // Localized format aria-label on output panel
@@ -343,9 +348,9 @@ test('card.html handles 0-byte upload without chunks, connects file label for/id
   const toolNames = parentMessages.filter(m => m.msg?.method === 'tools/call').map(m => m.msg.params.name);
   assert.equal(toolNames.includes('ui-upload-chunk'), false, '0-byte upload must never call ui-upload-chunk');
   assert.equal(toolNames.includes('ui-upload-finish'), true);
-});
+}));
 
-test('card.html dynamically localizes #lang-toggle aria-label across English and Korean without static English markup', async () => {
+test('card.html dynamically localizes #lang-toggle aria-label across English and Korean without static English markup', veridgerCase('SSH_PORTAL-TC-UI-0152', async () => {
   assert.equal(html.includes('aria-label="Language"'), false, 'Static HTML must not hardcode English aria-label="Language"');
   const { elements } = harness();
   const langToggle = elements.get('lang-toggle');
@@ -357,9 +362,9 @@ test('card.html dynamically localizes #lang-toggle aria-label across English and
 
   await langToggle.trigger('click');
   assert.equal(langToggle.getAttribute('aria-label'), 'Language');
-});
+}));
 
-test('card.html logs a warning when MCP host ui/initialize fails instead of silently swallowing the rejection', async () => {
+test('card.html logs a warning when MCP host ui/initialize fails instead of silently swallowing the rejection', veridgerCase('SSH_PORTAL-TC-UI-0153', async () => {
   const { onMessage, parentWin, parentMessages, warnings } = harness();
   const initReq = parentMessages.find(m => m.msg?.method === 'ui/initialize');
   assert.ok(initReq, 'Expected ui/initialize JSON-RPC request on iframe boot');
@@ -374,9 +379,9 @@ test('card.html logs a warning when MCP host ui/initialize fails instead of sile
   await new Promise(r => setTimeout(r, 10));
   assert.equal(warnings.length, 1);
   assert.match(String(warnings[0][0]), /ui\/initialize failed/);
-});
+}));
 
-test('card.html resists Object.prototype keys for state and kind without throwing TypeError', () => {
+test('card.html resists Object.prototype keys for state and kind without throwing TypeError', veridgerCase('SSH_PORTAL-TC-UI-0154', () => {
   const { onMessage, parentWin, elements } = harness();
   assert.doesNotThrow(() => {
     onMessage({
@@ -394,9 +399,9 @@ test('card.html resists Object.prototype keys for state and kind without throwin
   assert.equal(elements.get('status').textContent, 'Unknown');
   const dds = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
   assert.ok(dds.includes('constructor'));
-});
+}));
 
-test('card.html resets job-scoped tickets, output buffer, and message banner when switching jobs or transfers', async () => {
+test('card.html resets job-scoped tickets, output buffer, and message banner when switching jobs or transfers', veridgerCase('SSH_PORTAL-TC-UI-0155', async () => {
   const { onMessage, parentWin, parentMessages, elements } = harness();
 
   // Receive Job A with decisionTicket and outputTicket, then read its output (including multibyte UTF-8)
@@ -501,9 +506,9 @@ test('card.html resets job-scoped tickets, output buffer, and message banner whe
   await elements.get('lang-toggle').trigger('click');
   const ddsKo = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
   assert.ok(ddsKo.includes('업로드'), 'Transfer direction must be localized in Korean');
-});
+}));
 
-test('card.html isolates stale async poll errors, stale output reads, download banners, and ABA poll responses across job switches', async () => {
+test('card.html isolates stale async poll errors, stale output reads, download banners, and ABA poll responses across job switches', veridgerCase('SSH_PORTAL-TC-UI-0156', async () => {
   // 1. Job A delayed poll error must not stop Job B polling or pollute Job B banner
   const h1 = harness();
   h1.onMessage({
@@ -618,9 +623,9 @@ test('card.html isolates stale async poll errors, stale output reads, download b
   await firstTickPromise;
   assert.equal(h4.elements.get('status').getAttribute('data-state'), 'terminating', 'Stale ABA poll response must not revert terminating back to pending');
   assert.equal(h4.elements.get('controls').queryAll(n => n.tagName === 'BUTTON').length, 0);
-});
+}));
 
-test('card.html keeps live progress bar visible and updated across multi-chunk uploads', async () => {
+test('card.html keeps live progress bar visible and updated across multi-chunk uploads', veridgerCase('SSH_PORTAL-TC-UI-0157', async () => {
   const { onMessage, parentWin, parentMessages, elements } = harness();
   onMessage({
     source: parentWin,
@@ -673,7 +678,7 @@ test('card.html keeps live progress bar visible and updated across multi-chunk u
   }
   await uploadPromise;
   assert.deepEqual(observedWidths, ['50%', '100%']);
-});
+}));
 
 function parseCssCustomProps(block) {
   const vars = new Map();
@@ -706,7 +711,7 @@ function contrastRatio(hexA, hexB) {
   return (l1 + 0.05) / (l2 + 0.05);
 }
 
-test('card.html surfaces poll errors, blocks unsafe download URL schemes, surfaces open-link failures, and defines expired/reduced-motion CSS', async () => {
+test('card.html surfaces poll errors, blocks unsafe download URL schemes, surfaces open-link failures, and defines expired/reduced-motion CSS', veridgerCase('SSH_PORTAL-TC-UI-0158', async () => {
   assert.match(html, /\.status\[data-state="expired"]/);
   assert.match(html, /@media\s*\(prefers-reduced-motion:\s*reduce\)/);
   assert.match(html, /word-break:\s*keep-all/);
@@ -805,9 +810,9 @@ test('card.html surfaces poll errors, blocks unsafe download URL schemes, surfac
   await new Promise(r => setTimeout(r, 15));
   assert.ok(openFailH.warnings.some(w => String(w[0]).includes('ui/open-link failed')));
   assert.match(openFailH.elements.get('message').className, /error/);
-});
+}));
 
-test('card.html preserves active transfer state and displays an error banner on isError tool-result notifications', async () => {
+test('card.html preserves active transfer state and displays an error banner on isError tool-result notifications', veridgerCase('SSH_PORTAL-TC-UI-0159', async () => {
   const { onMessage, parentWin, elements } = harness();
   onMessage({
     source: parentWin,
@@ -862,9 +867,9 @@ test('card.html preserves active transfer state and displays an error banner on 
   assert.equal(elements.get('message').hidden, false);
   assert.match(elements.get('message').className, /error/);
   assert.ok(elements.get('message').textContent.length > 0);
-});
+}));
 
-test('card.html ignores unrecognized partial tool-result payloads in transfer mode without crashing or corrupting state', async () => {
+test('card.html ignores unrecognized partial tool-result payloads in transfer mode without crashing or corrupting state', veridgerCase('SSH_PORTAL-TC-UI-0160', async () => {
   const { onMessage, parentWin, elements } = harness();
   onMessage({
     source: parentWin,
@@ -909,9 +914,9 @@ test('card.html ignores unrecognized partial tool-result payloads in transfer mo
   const ddsKo = elements.get('details').queryAll(n => n.tagName === 'DD').map(n => n.textContent);
   assert.ok(ddsKo.includes('업로드'));
   assert.ok(ddsKo.includes('/tmp/payload.bin'));
-});
+}));
 
-test('card.html ignores partial job tool-result payloads missing an id and preserves existing job state and controls', async () => {
+test('card.html ignores partial job tool-result payloads missing an id and preserves existing job state and controls', veridgerCase('SSH_PORTAL-TC-UI-0161', async () => {
   const { onMessage, parentWin, elements } = harness();
   onMessage({
     source: parentWin,
@@ -948,9 +953,9 @@ test('card.html ignores partial job tool-result payloads missing an id and prese
   await assert.doesNotReject(() => elements.get('lang-toggle').trigger('click'));
   const buttonsKo = elements.get('controls').queryAll(n => n.tagName === 'BUTTON').map(n => n.textContent);
   assert.deepEqual(buttonsKo, ['승인', '거부']);
-});
+}));
 
-test('card.html disables output format select while busy and preserves output buffer until idle', async () => {
+test('card.html disables output format select while busy and preserves output buffer until idle', veridgerCase('SSH_PORTAL-TC-UI-0162', async () => {
   const { onMessage, parentWin, parentMessages, elements } = harness();
   onMessage({
     source: parentWin,
@@ -989,9 +994,9 @@ test('card.html disables output format select while busy and preserves output bu
   const idleSelect = elements.get('output-panel').queryAll(n => n.tagName === 'SELECT')[0];
   assert.equal(idleSelect.disabled, false, 'formatSelect must re-enable after RPC finishes');
   assert.equal(elements.get('output-panel').queryAll(n => n.tagName === 'PRE')[0].textContent, 'hello');
-});
+}));
 
-test('card.html preserves upload file input DOM node and selected files across language toggle and resets on transfer switch', async () => {
+test('card.html preserves upload file input DOM node and selected files across language toggle and resets on transfer switch', veridgerCase('SSH_PORTAL-TC-UI-0163', async () => {
   const { onMessage, parentWin, elements } = harness();
   onMessage({
     source: parentWin,
@@ -1035,9 +1040,9 @@ test('card.html preserves upload file input DOM node and selected files across l
   });
   const inputAfterSwitch = elements.get('controls').queryAll(n => n.tagName === 'INPUT' && n.getAttribute('type') === 'file')[0];
   assert.notEqual(inputAfterSwitch, inputBefore, 'switching transfers must create a fresh file input node');
-});
+}));
 
-test('card.html surfaces localized error when ui-upload-begin omits transferId or uploadTicket', async () => {
+test('card.html surfaces localized error when ui-upload-begin omits transferId or uploadTicket', veridgerCase('SSH_PORTAL-TC-UI-0164', async () => {
   const { onMessage, parentWin, parentMessages, elements } = harness();
   onMessage({
     source: parentWin,
@@ -1081,9 +1086,9 @@ test('card.html surfaces localized error when ui-upload-begin omits transferId o
   assert.equal(elements.get('message').hidden, false);
   assert.match(elements.get('message').className, /error/);
   assert.equal(elements.get('message').textContent, 'Upload initialization response was incomplete.');
-});
+}));
 
-test('card.html clears active poll interval on pagehide and pins non-opaque parent origin', () => {
+test('card.html clears active poll interval on pagehide and pins non-opaque parent origin', veridgerCase('SSH_PORTAL-TC-UI-0165', () => {
   const { onMessage, onPageHide, parentWin, parentMessages, elements, intervals, getClearIntervalCalls } = harness();
   const initReq = parentMessages.find(m => m.msg?.method === 'ui/initialize');
   assert.equal(initReq.origin, '*');
@@ -1114,9 +1119,9 @@ test('card.html clears active poll interval on pagehide and pins non-opaque pare
   onPageHide();
   assert.equal(intervals.size, 0, 'pagehide must clear active poll timer');
   assert.ok(getClearIntervalCalls() >= 1);
-});
+}));
 
-test('card.html rejects pending RPC cleanly on pagehide without leaving buttons disabled, unifies elevate/overwrite transfer switch, guards null maxBytes, separates light/dark --focus, and detaches listeners on dispose', async () => {
+test('card.html rejects pending RPC cleanly on pagehide without leaving buttons disabled, unifies elevate/overwrite transfer switch, guards null maxBytes, separates light/dark --focus, and detaches listeners on dispose', veridgerCase('SSH_PORTAL-TC-UI-0166', async () => {
   // 1. Light and dark focus ring tokens remain distinct and both dark blocks agree
   const lightVars = parseCssCustomProps(html.match(/:root\s*\{([^}]+)}/)[1]);
   const darkMediaVars = parseCssCustomProps(html.match(/:root:not\(\[data-theme="light"]\)\s*\{([^}]+)}/)[1]);
@@ -1285,9 +1290,9 @@ test('card.html rejects pending RPC cleanly on pagehide without leaving buttons 
   assert.deepEqual(nullMax.getListenerCounts(), { message: 1, pagehide: 1, pageshow: 1 });
   nullMax.dispose();
   assert.deepEqual(nullMax.getListenerCounts(), { message: 0, pagehide: 0, pageshow: 0 });
-});
+}));
 
-test('card.html resumes active job polling on bfcache pageshow(persisted=true) and ignores non-persisted or terminal jobs', async () => {
+test('card.html resumes active job polling on bfcache pageshow(persisted=true) and ignores non-persisted or terminal jobs', veridgerCase('SSH_PORTAL-TC-UI-0167', async () => {
   const h = harness();
   h.onMessage({
     source: h.parentWin,
@@ -1326,9 +1331,9 @@ test('card.html resumes active job polling on bfcache pageshow(persisted=true) a
   h.onPageShow({ persisted: true });
   assert.equal(h.intervals.size, 0, 'persisted pageshow must not poll completed jobs');
   h.dispose();
-});
+}));
 
-test('card.html increments contextSeq on pagehide so late arrayBuffer resolution cannot start stale upload or unlock a new upload', async () => {
+test('card.html increments contextSeq on pagehide so late arrayBuffer resolution cannot start stale upload or unlock a new upload', veridgerCase('SSH_PORTAL-TC-UI-0168', async () => {
   const h = harness();
   h.onMessage({
     source: h.parentWin,
@@ -1399,4 +1404,4 @@ test('card.html increments contextSeq on pagehide so late arrayBuffer resolution
   h.dispose();
   deferreds[1]();
   await uploadPromise2;
-});
+}));

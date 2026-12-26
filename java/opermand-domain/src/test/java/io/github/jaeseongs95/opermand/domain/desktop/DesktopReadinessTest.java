@@ -22,12 +22,16 @@ import io.github.jaeseongs95.opermand.domain.desktop.DesktopOsSessionId.NoOsSess
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopOsSessionId.OsSessionNumber;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopSessionRef.NoSessionRef;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopSessionRef.SessionRefName;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The status a trusted host adapter reports about a desktop (2.x desktop-state.mjs:7-30). A status is a fact; the lease that uses it belongs to stage 5. */
+@VeridgerKind("UNIT")
 class DesktopReadinessTest {
 
     private final DesktopReadinessBuilder builder = new DesktopReadinessBuilder();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3716")
     @Test
     @DisplayName("S2-DE-10 the plain transport status has no generation, no session, an unknown lock, nothing verified and one blocker")
     void transportStatusIsTheHandshakeOnly() {
@@ -48,6 +52,7 @@ class DesktopReadinessTest {
         assertThat(status.resourceGeneration()).isEqualTo(new NoGeneration());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3717")
     @Test
     @DisplayName("S2-DE-11 a complete ready status is accepted and keeps every part")
     void acceptsAReadyStatus() {
@@ -62,6 +67,7 @@ class DesktopReadinessTest {
         assertThat(status.ownerOnly()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3718")
     @Test
     @DisplayName("S2-DE-12 a ready status needs the session binding, the display binding and the input all verified")
     void readyNeedsThreeVerifications() {
@@ -80,6 +86,7 @@ class DesktopReadinessTest {
         assertThatCode(builder::build).doesNotThrowAnyException();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3719")
     @Test
     @DisplayName("S2-DE-13 a ready status cannot be locked")
     void readyCannotBeLocked() {
@@ -88,6 +95,7 @@ class DesktopReadinessTest {
         assertThatThrownBy(builder::build).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3720")
     @Test
     @DisplayName("S2-DE-14 a ready status needs a session reference, or an operating-system session that is known to be unlocked")
     void readyNeedsASessionIdentity() {
@@ -106,6 +114,7 @@ class DesktopReadinessTest {
         assertThatCode(builder::build).as("session reference alone").doesNotThrowAnyException();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3721")
     @Test
     @DisplayName("S2-DE-15 a ready status needs a resource generation or a generation")
     void readyNeedsAGeneration() {
@@ -121,6 +130,7 @@ class DesktopReadinessTest {
         assertThatCode(builder::build).as("generation only").doesNotThrowAnyException();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3722")
     @Test
     @DisplayName("S2-DE-16 a status whose capture is unavailable cannot allow input")
     void captureUnavailableCannotAllowInput() {
@@ -132,6 +142,7 @@ class DesktopReadinessTest {
         assertThatCode(builder::build).doesNotThrowAnyException();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3723")
     @Test
     @DisplayName("S2-DE-16 a status that needs a login keeps the readiness rules off and may allow input")
     void authRequiredHasNoReadyRules() {
@@ -147,6 +158,7 @@ class DesktopReadinessTest {
         assertThatCode(builder::build).doesNotThrowAnyException();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3724")
     @Test
     @DisplayName("S2-DE-17 the observation time may not lie before the epoch")
     void checksTheObservationTime() {
@@ -160,6 +172,7 @@ class DesktopReadinessTest {
         assertThatThrownBy(builder::build).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3725")
     @Test
     @DisplayName("S2-DE-18 up to 8 blockers are accepted, more are refused, and the list is copied")
     void checksTheBlockers() {
@@ -181,6 +194,7 @@ class DesktopReadinessTest {
         assertThatThrownBy(() -> status.blockers().add(DesktopBlocker.DESKTOP_AUTH_REQUIRED)).isInstanceOf(UnsupportedOperationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3726")
     @Test
     @DisplayName("S2-DE-19 the six blocker codes and the three lock states are the 2.x sets")
     void blockerAndLockSets() {
@@ -190,6 +204,7 @@ class DesktopReadinessTest {
         assertThat(LockState.values()).containsExactly(LockState.LOCKED, LockState.UNLOCKED, LockState.UNKNOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3727")
     @Test
     @DisplayName("S2-DE-19 the four states have the 2.x wire names, and any other name is refused")
     void stateWireNames() {
@@ -201,6 +216,7 @@ class DesktopReadinessTest {
         assertThatThrownBy(() -> DesktopState.parse(null)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3728")
     @ParameterizedTest(name = "[{index}] {0}")
     @MethodSource("badGenerations")
     @DisplayName("S2-DE-20 a generation that is not 64 lowercase hex characters is refused")
@@ -212,6 +228,7 @@ class DesktopReadinessTest {
         return Stream.of("", "A", "a".repeat(63), "a".repeat(65), "g".repeat(64), "a".repeat(64) + "\n");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3729")
     @Test
     @DisplayName("S2-DE-20 a generation is 64 lowercase hex characters, upper case is refused, and a missing one is not present")
     void checksTheGeneration() {
@@ -221,6 +238,7 @@ class DesktopReadinessTest {
         assertThatThrownBy(() -> new GenerationHex(null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3730")
     @Test
     @DisplayName("S2-DE-21 an operating-system session id is a positive number")
     void checksTheOsSessionId() {
@@ -231,6 +249,7 @@ class DesktopReadinessTest {
         assertThatThrownBy(() -> new OsSessionNumber(9_007_199_254_740_992L)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3731")
     @Test
     @DisplayName("S2-DE-22 a session reference is 1 to 256 characters of letters, digits and _ . : - with nothing after")
     void checksTheSessionReference() {

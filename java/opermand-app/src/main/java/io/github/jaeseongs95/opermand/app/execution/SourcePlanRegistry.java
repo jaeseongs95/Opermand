@@ -20,7 +20,7 @@ import io.github.jaeseongs95.opermand.domain.text.SourceText;
  *
  * <p>Source text is never written to the database or disk: it lives only here for the lifetime of an open operation, is consumed once when
  * {@link SourceOperationRunner} dispatches the operation, and is removed automatically when an operation reaches any terminal state (expired, denied,
- * cancelled, settled). Total memory is strictly bounded to {@code requestCapacity * SourceText.MAX_BYTES} (request capacity x 16 KiB).
+ * canceled, settled). Total memory is strictly bounded to {@code requestCapacity * SourceText.MAX_BYTES} (request capacity x 16 KiB).
  */
 public class SourcePlanRegistry implements TerminalOperationListener {
 

@@ -49,14 +49,18 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * through encrypted single-blob PAT1 attachment storage, schema invariants (no old body columns, no foreign keys on/to attachment, column bounds),
  * key rotation with permanent retired-key retention, tamper/missing detection, rollback orphan cleanup, and AttachmentReaper safety.
  */
+@VeridgerKind("INT")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({AttachmentStoreTest.Beans.class, AttachmentStoreConfiguration.class})
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class AttachmentStoreTest {
 
     private static final Instant T0 = Instant.parse("2026-11-26T00:00:00Z");
@@ -119,6 +123,7 @@ class AttachmentStoreTest {
         FileSystemUtils.deleteRecursively(roots.attachments());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0637")
     @Test
     @DisplayName("all six AttachmentRole values round-trip encrypted on disk as PAT1, owner-only, and remain decryptable after key rotation (RETIRED key retained)")
     void allSixRolesRoundTripAndSurviveKeyRotation() throws IOException {
@@ -163,6 +168,7 @@ class AttachmentStoreTest {
         assertThat(store.readUtf8(afterRotate.metadata(), AttachmentRole.COMMAND_TEXT)).isEqualTo("after rotation");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0638")
     @Test
     @DisplayName("explicit AttachmentKeyLocation override stores and loads keys outside the default keyring folder")
     void explicitKeyLocationOverrideWorks(@TempDir Path customDir) throws IOException {
@@ -177,6 +183,7 @@ class AttachmentStoreTest {
         assertThat(new String(customEnvelope.decrypt(id, AttachmentRole.COMMAND_TEXT, ciphertext), StandardCharsets.UTF_8)).isEqualTo("secret");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0639")
     @Test
     @DisplayName("after V1..V8 none of the 10 old long-text columns exist, all 10 *_attachment_id CHAR(48) NOT NULL exist, and attachment has no path column")
     void schemaMatchesAttachmentContract() {
@@ -210,6 +217,7 @@ class AttachmentStoreTest {
         assertThat(attachmentCols).containsExactly("id", "role", "size_bytes", "sha256", "created_at");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0640")
     @Test
     @DisplayName("attachment table has zero outgoing foreign keys and zero incoming foreign keys from any other table")
     void attachmentHasZeroForeignKeys() {
@@ -224,6 +232,7 @@ class AttachmentStoreTest {
         assertThat(incoming).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0641")
     @Test
     @DisplayName("mid-write DB failure rolls back metadata leaving only an orphan file on disk until quarantined after grace window")
     void midWriteFailureLeavesNoMetadataAndOrphanIsQuarantinedAfterGrace() throws IOException {
@@ -246,6 +255,7 @@ class AttachmentStoreTest {
         assertThat(files.quarantinePathOf(orphanId)).isRegularFile();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0642")
     @Test
     @DisplayName("tampered ciphertext, swapped file (AAD mismatch), wrong role, wrong metadata sha256, missing file, and unknown key all throw AttachmentUnreadableException")
     void unreadableAndTamperedAttachmentsFailClosed() throws IOException {
@@ -293,6 +303,7 @@ class AttachmentStoreTest {
             .isInstanceOfSatisfying(AttachmentUnreadableException.class, e -> assertThat(e.reason()).isEqualTo(AttachmentUnreadableException.Reason.MISSING_FILE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0643")
     @Test
     @DisplayName("AttachmentStore rejects bodies exceeding AttachmentLimits.maxBytes without writing a file")
     void bodyExceedingMaxBytesIsRefused() {
@@ -303,6 +314,7 @@ class AttachmentStoreTest {
         assertThat(files.storedFilesOlderThan(T0.plus(Duration.ofDays(1)))).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0644")
     @Test
     @DisplayName("AttachmentReaper never deletes or quarantines files that have a row in attachment, protects <1h orphans, and quarantines >1h orphans")
     void reaperNeverTouchesReferencedAttachmentsAndProtectsGraceWindow() throws IOException {
@@ -325,6 +337,7 @@ class AttachmentStoreTest {
         assertThat(files.quarantinePathOf(staleOrphan.metadata().id())).as("stale orphan preserved in quarantine").isRegularFile();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0645")
     @Test
     @DisplayName("findMetadata and existingMetadataIds chunk batches exceeding 500 keys cleanly")
     void batchMetadataLookupsChunkBeyondFiveHundredKeys() {

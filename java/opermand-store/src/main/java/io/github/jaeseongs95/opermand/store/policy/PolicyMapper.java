@@ -22,7 +22,7 @@ import io.github.jaeseongs95.opermand.domain.target.TargetOs;
  * Converts between the domain {@link CommandPolicyDocument} and the rows of the two child tables ({@code command_policy_rule} and {@code command_policy_name}).
  * The domain keeps no Spring Data annotation (rule A-DOMAIN), so the rows are separate records and this component is the only place that knows both.
  */
-class PolicyMapper {
+public class PolicyMapper {
 
     /** One row per target rule, using each target's computed monotonic {@code ruleRevision}. */
     List<PolicyRuleRow> ruleRows(CommandPolicyDocument document, Map<TargetId, Long> ruleRevisions) {

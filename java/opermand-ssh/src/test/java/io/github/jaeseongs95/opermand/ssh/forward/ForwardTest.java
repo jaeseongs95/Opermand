@@ -39,6 +39,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.util.unit.DataSize;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The local forward of the SSH adapter (stage 3 design 2.2) with the cases of 2.x it replaces: the real
@@ -48,6 +50,7 @@ import org.springframework.util.unit.DataSize;
  * test lets go, and the test acts only after the server has recorded the request ({@code channelOpenRequests}), so the open is known to be pending when the test cancels it,
  * lets its time pass or cuts the session. Every wait is an event wait.
  */
+@VeridgerKind("INT")
 @Timeout(120)
 class ForwardTest {
 
@@ -145,9 +148,12 @@ class ForwardTest {
         return socket;
     }
 
-    /** The threads of the adapter's task executor that are alive now (the fixture names them {@code adapter-test-<n>}; its scheduler has another prefix). */
-    private static List<Thread> executorThreads() {
-        return Thread.getAllStackTraces().keySet().stream().filter(thread -> thread.isAlive() && thread.getName().matches("adapter-test-\\d+")).toList();
+    /** The threads of this test's adapter task executor that are alive now (scoped by this fixture's unique prefix). */
+    private List<Thread> executorThreads() {
+        String prefix = adapter.threadNamePrefix();
+        return Thread.getAllStackTraces().keySet().stream()
+            .filter(thread -> thread.isAlive() && thread.getName().startsWith(prefix))
+            .toList();
     }
 
     /** Waits (an event wait: the end of the thread) for the threads and says whether every one of them ended. */
@@ -159,6 +165,7 @@ class ForwardTest {
         return ended;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0814")
     @Test
     @DisplayName("a forward carries bytes both ways to the fixed target, only the first client gets it, and its release confirms the listener, the channel and the threads closed")
     void bytesBothWaysAndAConfirmedClose() throws Exception {
@@ -202,6 +209,7 @@ class ForwardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0815")
     @Test
     @DisplayName("a forward that nobody connected to is released too: listener closed, target connection ended, threads gone")
     void releaseWithoutAClient() throws Exception {
@@ -224,6 +232,7 @@ class ForwardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0816")
     @Test
     @DisplayName("a target that refuses the connection is Refused(CHANNEL_OPEN_FAILED) at the open, with no listener and no thread, the session is kept and the slot is back")
     void aTargetThatRefuses() throws Exception {
@@ -239,6 +248,7 @@ class ForwardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0817")
     @Test
     @DisplayName("the server not allowing forwards is a refused channel too, and no unknown profile or session is a connection failure")
     void forbiddenAndUnreachable() throws Exception {
@@ -253,6 +263,7 @@ class ForwardTest {
             .isEqualTo(new ForwardOpenResult.Refused(TransferFailureCause.CONNECT_FAILED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0818")
     @Test
     @DisplayName("the time limit of the open: Refused(DEADLINE), not a lost transport; the session is kept, and the channel the server opens later is closed, then the slot is back")
     void theOpenTimesOut() throws Exception {
@@ -282,6 +293,7 @@ class ForwardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0819")
     @Test
     @DisplayName("the owner's cancel of a pending open: Refused(CANCELLED), not a lost transport; the session is kept, the late channel is closed and nothing stays open")
     void theOpenIsCancelled() throws Exception {
@@ -311,6 +323,7 @@ class ForwardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0820")
     @Test
     @DisplayName("a cancel before the open sends nothing and connects to nothing")
     void cancelledBeforeTheOpen() throws Exception {
@@ -322,6 +335,7 @@ class ForwardTest {
         assertThat(server.acceptedConnections().size()).as("not even a connection to the server was made").isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0821")
     @Test
     @DisplayName("a session lost while the open is pending is Unconfirmed(TransportLost): the one case that is a lost transport, and the next forward makes a new session")
     void theSessionIsLostDuringTheOpen() throws Exception {
@@ -340,6 +354,7 @@ class ForwardTest {
         assertThat(next.release()).isEqualTo(CleanupState.COMPLETE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0822")
     @Test
     @DisplayName("a session that goes away first: the listener and the threads of the forward end by themselves, and the release that follows says COMPLETE")
     void theSessionGoesAwayFirst() throws Exception {
@@ -364,6 +379,7 @@ class ForwardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0823")
     @Test
     @DisplayName("a close that the server does not answer in time is INCOMPLETE, never COMPLETE: the owner learns that the channel is not confirmed closed")
     void aCloseThatIsNotConfirmed() throws Exception {
@@ -384,6 +400,7 @@ class ForwardTest {
         assertThat(server.openForwardChannelCount()).as("the server did close both channels once it read the closes").isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0824")
     @Test
     @DisplayName("a guard that refuses and a failing open give the slot back at once: the next forward opens with the only permit, and nothing was sent for the refused one")
     void theSlotIsReturnedOnEveryPath() throws Exception {
@@ -404,6 +421,7 @@ class ForwardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0825")
     @Test
     @DisplayName("LocalForward preserves TCP half-close: client shutdownOutput forwards EOF to the target while keeping the return direction open for the target's response")
     void halfClosePreservesReturnDirection() throws Exception {

@@ -14,6 +14,8 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The commands of the target platforms on a real server (S3-RW-01, S3-RO-05 side): what the shell of the server does with the prepared
@@ -21,6 +23,7 @@ import org.junit.jupiter.api.Timeout;
  * system is data, so a test sends the commands of that system and states the same expectations: text round trip, exit code, standard error without progress records, the
  * owner's text as it was written.
  */
+@VeridgerKind("INT")
 @Timeout(300)
 class RealPlatformTest {
 
@@ -50,6 +53,7 @@ class RealPlatformTest {
         return path;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0767")
     @Test
     @DisplayName("S3-RW-01 text with Korean letters and both kinds of quotes comes back as it was written, and the exit code and the standard error are the command's own")
     void textExitCodeAndStandardError() throws IOException {
@@ -66,6 +70,7 @@ class RealPlatformTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0768")
     @Test
     @DisplayName("S3-RW-01 a command of several lines with tabs reaches the shell whole")
     void multilineCommand() throws IOException {
@@ -77,6 +82,7 @@ class RealPlatformTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0769")
     @Test
     @DisplayName("a Python source runs with its arguments as literal text and ends with its own exit code (needs python3, or the configured Python of a Windows server, on the account's path)")
     void pythonSource() throws IOException {

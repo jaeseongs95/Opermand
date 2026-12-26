@@ -26,7 +26,7 @@ import java.util.Objects;
  * Asks a target whether elevated file work is allowed (stage 3 design 6.1, decision Q8): it runs the fixed probe of the plan with the {@link RemoteExecutor} and reads
  * the exit code. A POSIX target's probe is {@code sudo -n} with a command that only succeeds when no password is needed; a Windows target's is a read-only query that
  * ends with 0 when the connection is the administrator's. The exit code is the whole answer: 0 grants, anything else denies, and a probe that did not end with an exit
- * code (the connection failed, the time ran out, the owner cancelled) is {@code Unavailable} with the reason, because "could not be asked" is not "no".
+ * code (the connection failed, the time ran out, the owner canceled) is {@code Unavailable} with the reason, because "could not be asked" is not "no".
  *
  * <p>The probe is an external program on the target and not on this server, which is why Java cannot replace it: the target has no JVM (docs/external-programs). It
  * holds no user input. A plan without elevation is answered without a connection: {@code NotApplicable} with the operating system of the target, which the target source
@@ -89,7 +89,7 @@ public class ElevationProbe {
      * @param outcome what the executor reported
      * @return the cause; a lost connection when the outcome has no better reason
      */
-    TransferFailureCause causeOf(ExecutionOutcome outcome) {
+    public static TransferFailureCause causeOf(ExecutionOutcome outcome) {
         if (outcome.failure().code() == ExecutionErrorCode.SSH_CONNECT_FAILED) {
             return TransferFailureCause.CONNECT_FAILED;
         }

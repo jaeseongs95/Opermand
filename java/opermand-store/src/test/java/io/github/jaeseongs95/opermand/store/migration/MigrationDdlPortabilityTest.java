@@ -16,17 +16,21 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
 import io.github.jaeseongs95.opermand.store.sql.SqlBuilder.Database;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies runtime DDL dialect translation in {@link SqlBuilder#translateMigrationDdl} across all seven DBMS products
  * without modifying raw {@code db/expand/V1..V14} script bytes or SHA-256 digests.
  */
+@VeridgerKind("MIG")
 class MigrationDdlPortabilityTest {
 
     private static final Pattern BARE_RESERVED = Pattern.compile("(?<![\"`\\[])\\b(?:position|scope)\\b(?![\"`\\]])", Pattern.CASE_INSENSITIVE);
     private static final Pattern ADD_COLUMN = Pattern.compile("(?i)\\bADD\\s+COLUMN\\b");
     private static final Pattern ANY_TIMESTAMP = Pattern.compile("(?i)\\bTIMESTAMP(?:\\s*\\(\\s*6\\s*\\))?");
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0217")
     @Test
     @DisplayName("V1..V22 scripts translate cleanly for all seven Database dialects without altering raw script digests")
     void translatesAllExpandScriptsAcrossSevenDialects() {
@@ -141,6 +145,7 @@ class MigrationDdlPortabilityTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0218")
     @Test
     @DisplayName("String literals and compound identifiers are never altered by dialect DDL translation")
     void preservesLiteralsCommentsAndCompoundNames() {
@@ -154,6 +159,7 @@ class MigrationDdlPortabilityTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0219")
     @Test
     @DisplayName("V1..V14 translated DDL executes end-to-end on H2 while preserving unquoted DML queries and script digests")
     void h2ExecutesTranslatedDdlAndUnquotedQueries() {

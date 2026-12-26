@@ -7,11 +7,15 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class AuditEventTest {
 
     private static final OperationId OP = new OperationId("a".repeat(48));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3953")
     @Test
     @DisplayName("operation, device, and none subjects enforce their invariants and match AuditAction subjectKind")
     void subjectsEnforceInvariantsAndMatchActions() {
@@ -48,6 +52,7 @@ class AuditEventTest {
         assertThatThrownBy(noneEvent::operationId).isInstanceOf(IllegalStateException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3954")
     @Test
     @DisplayName("mismatched action/subjectKind, oversized notes/correlation keys, and invalid device ids are rejected")
     void rejectsInvalidSubjectAndBounds() {

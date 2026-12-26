@@ -82,12 +82,15 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * What the judge hands to the rule: (a read-only command runs by rule only on the read profile, and the owner's deny list reaches it),
- * (the elevation and the overwrite of a file operation are the arguments of the judgement), (an agent CLI operation is always the owner's)
+ * (the elevation and the overwrite mode of a file operation are the arguments of the judgment), (an agent CLI operation is always the owner's)
  * and the deny list read by the target's platform (D5).
  */
+@VeridgerKind("SEC")
 class ApprovalJudgeTest {
 
     private static final Digester DIGESTER = new Sha256Digester();
@@ -130,6 +133,7 @@ class ApprovalJudgeTest {
         return spec(profile, new CommandInput(new CommandText(text), new Utf8Text(""), new Utf8Text("")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0457")
     @Test
     @DisplayName("a read-only command runs by rule on the read profile only; on the write profile it is judged like any other command")
     void readOnlyRunsOnTheReadProfileOnly() {
@@ -142,6 +146,7 @@ class ApprovalJudgeTest {
         assertThat(reasonOf(judge.judge(command(WRITE, "cat /tmp/a"), target))).as("the allow list still lets it run").isEqualTo(DecisionReason.COMMAND_SET);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0458")
     @Test
     @DisplayName("the owner's deny list is looked up with the write profile and stops a read-only command on the read profile")
     void theDenyListReachesTheReadProfile() {
@@ -152,6 +157,7 @@ class ApprovalJudgeTest {
         assertThat(reasonOf(judge.judge(command(WRITE, "cat /tmp/a"), target))).isEqualTo(DecisionReason.POLICY_DENIED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0459")
     @Test
     @DisplayName("sensitive targets, path globs, /proc/<pid>/*, /etc/opermand, and recursive grep never receive READ_ONLY auto-approval")
     void sensitiveReadCommandsRequireOwnerReview() {
@@ -233,6 +239,7 @@ class ApprovalJudgeTest {
             .isEqualTo(DecisionReason.READ_ONLY);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0460")
     @Test
     @DisplayName("D5 the deny list is read by the target's platform: the judge asks the platform, which for Windows compares the last path segment in lower case")
     void theDenyListIsReadByThePlatform() {
@@ -243,6 +250,7 @@ class ApprovalJudgeTest {
         assertThat(admission).as("the stub platform denies a line that has remove-item, whatever the rule lists").isInstanceOf(Admission.Deny.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0461")
     @Test
     @DisplayName("the elevation and the overwrite of an upload are the arguments of the judgement")
     void anUploadIsJudgedByItsElevationAndOverwrite() {
@@ -253,6 +261,7 @@ class ApprovalJudgeTest {
         assertThat(reasonOf(judge.judge(spec(WRITE, upload(OverwriteMode.FAIL_IF_EXISTS, Elevation.SUDO)), confined))).isEqualTo(DecisionReason.NO_MATCHING_RULE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0462")
     @Test
     @DisplayName("the elevation of a download is the argument of the judgement: elevation also needs the sudo switch")
     void aDownloadIsJudgedByItsElevation() {
@@ -264,6 +273,7 @@ class ApprovalJudgeTest {
         assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.SUDO)), confined))).isEqualTo(DecisionReason.AUTOMATIC_DOWNLOAD);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0463")
     @Test
     @DisplayName("automatic uploads and downloads fail closed when a target lacks a confined transfer root unless testServer is enabled")
     void automaticTransfersFailClosedWithoutConfinedRoot() {
@@ -293,6 +303,7 @@ class ApprovalJudgeTest {
         assertThat(reasonOf(judge.judge(spec(WRITE, download(Elevation.NONE)), target))).isEqualTo(DecisionReason.TEST_SERVER_BYPASS);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0464")
     @Test
     @DisplayName("the decision keeps the target rule's own ruleRevision, or 0 when no rule applies")
     void theDecisionKeepsThePolicyRevision() {
@@ -302,6 +313,7 @@ class ApprovalJudgeTest {
         assertThat(judge.judge(command(WRITE, "touch x"), target).decision().policyRevision()).isEqualTo(9L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0465")
     @Test
     @DisplayName("checkBeforeDispatch and checkBeforeOwnerApprove enforce POLICY_DENIED (unless testServer=ON) and POLICY_CHANGED while preserving READ_ONLY")
     void preDispatchAndOwnerApproveReevaluateCurrentRule() {

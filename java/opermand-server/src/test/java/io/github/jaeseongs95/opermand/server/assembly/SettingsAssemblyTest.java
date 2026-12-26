@@ -47,11 +47,14 @@ import io.github.jaeseongs95.opermand.server.lifecycle.ExitCodeRestartRequester;
 import io.github.jaeseongs95.opermand.server.lifecycle.PortalLifecycle;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartGate;
 import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * verifies {@link SettingsAssembly} binds all {@code BRIDGE_*} properties into the real product beans
  * without any test-only defaults class.
  */
+@VeridgerKind("INT")
 class SettingsAssemblyTest {
 
     private static final String FINGERPRINT = "SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU";
@@ -75,6 +78,7 @@ class SettingsAssemblyTest {
             );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1145")
     @Test
     @DisplayName("binds BRIDGE_* properties into StorageSettings, SshSettings, ConcurrencyLimits, TargetSource (with jump host), SecretResolver, AuditLog, and PortalLifecycle")
     void bindsCompleteProductContextFromBridgeProperties(@TempDir Path root) throws Exception {
@@ -170,6 +174,7 @@ class SettingsAssemblyTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1146")
     @Test
     @DisplayName("Fails startup cleanly when BRIDGE_DATA_DIR or BRIDGE_CONFIG_PATH is missing, or when a target references an unknown or cyclic jump profile")
     void failsWhenRequiredPathsOrProfilesAreInvalid(@TempDir Path root) throws Exception {

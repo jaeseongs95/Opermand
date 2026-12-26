@@ -20,7 +20,7 @@ import java.util.Optional;
  *
  * <p>Fairness is computed from data instead of kept in a ring (2.x kept the order of ready targets in a mutable list, operation-scheduler.mjs:12, and stage 2 design
  * 3.2 turns it into data): a target that never started an operation goes first, then the target that started its last operation longest ago; the places in line
- * break a tie. Inside a target the order is first come, first served. The result is the same round robin 2.x showed (case B-186).
+ * break a tie. Inside a target the order is first come, first served. The result is the same round-robin 2.x showed (case B-186).
  */
 public final class OperationScheduler {
 

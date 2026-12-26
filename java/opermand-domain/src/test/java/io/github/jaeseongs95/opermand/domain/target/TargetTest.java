@@ -10,9 +10,13 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class TargetTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3824")
     @Test
     @DisplayName("S2-VA-06 a Target takes all twelve settings of 2.x: id, name, two profiles, credential revision, switch, platform, Windows runtime, two capacities, desktop")
     void allSettings() {
@@ -29,6 +33,7 @@ class TargetTest {
         assertThat(TargetFixtures.linux("beta").queueCapacity().orElse(new Capacity(9))).as("an unset capacity inherits the default").isEqualTo(new Capacity(9));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3825")
     @Test
     @DisplayName("S2-VA-06 the read and the write profile must differ, and the aliases are short lowercase names")
     void profileRules() {
@@ -46,6 +51,7 @@ class TargetTest {
         assertThatThrownBy(() -> new ProfileAlias("a".repeat(81))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3826")
     @Test
     @DisplayName("S2-VA-06 Windows runtime settings are only for a Windows target; a Python executable has a python name")
     void windowsSettingsOnLinux() {
@@ -85,6 +91,7 @@ class TargetTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3827")
     @Test
     @DisplayName("S2-VA-06 the desktop backend must fit the platform: Xvnc on Linux, RDP on Windows, a port from 1 to 65535, a geometry within limits")
     void desktopRules() {
@@ -108,6 +115,7 @@ class TargetTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3828")
     @Test
     @DisplayName("S2-VA-06 a secret reference is secret://provider/name and never a secret")
     void secretReferences() {
@@ -120,6 +128,7 @@ class TargetTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3829")
     @Test
     @DisplayName("S2-VA-06 a display name is at most 80 characters as written, trimmed, without control, format or separator characters")
     void displayNames() {
@@ -134,6 +143,7 @@ class TargetTest {
         assertThatThrownBy(() -> new TargetDisplayName(" padded")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3830")
     @Test
     @DisplayName("S2-VA-06 the targets are at least one and each id is there once; a default target is an enabled one")
     void targetsList() {
@@ -147,6 +157,7 @@ class TargetTest {
         assertThatThrownBy(() -> targets.requireEnabledDefault(new TargetId("gamma"))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3831")
     @Test
     @DisplayName("S2-VA-06 a resolved target needs a read only reader, a writer, the same connection, a pinned host key, and on Windows no workdir and no terminal")
     void resolvedTargets() {
@@ -173,6 +184,7 @@ class TargetTest {
         assertThat(registry.lookup(new TargetId("none"))).isEqualTo(new TargetLookup.NotRegistered(new TargetId("none")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3832")
     @Test
     @DisplayName("TargetConnection stays equal across non-connection target edits and changes when any of the seven connection fields changes")
     void targetConnectionTracksOnlyTheSevenConnectionFields() {
@@ -212,6 +224,7 @@ class TargetTest {
         assertThat(TargetConnection.of(bastion, List.of(bastionHost), digester)).as("a jump host is a change of the connection").isNotEqualTo(original.connection());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3833")
     @Test
     @DisplayName("S2-CO-04 the wire values of the target enums and of the switch are those of 2.x")
     void wireValues() {
@@ -255,6 +268,7 @@ class TargetTest {
         assertThat(AuthMethod.fromWireIgnoreCase("token")).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3834")
     @Test
     @DisplayName("PosixPythonExecutable and TargetDisplayName reject hidden Unicode format, BiDi, and invisible filler characters")
     void posixPythonExecutableAndDisplayNameRejectHiddenUnicode() {

@@ -178,6 +178,15 @@ public final class PythonSourceReceiver {
         if (!FIXED_ARGUMENTS.matcher(fixedArguments).matches()) {
             throw new IllegalStateException("The fixed Python receiver for Windows has a character the command line cannot carry");
         }
+        String line = buildWindowsCommandLine(interpreter, fixedArguments, executionTag);
+        if (line.length() > MAX_WINDOWS_COMMAND_LINE_CHARS) {
+            // Refused before it is sent, so nothing was attempted on the target; the default of a TransferErrorCode says UNKNOWN.
+            throw new RequestRefusedException(TransferErrorCode.WINDOWS_COMMAND_TOO_LARGE, false, ExecutionAttempt.NOT_ATTEMPTED);
+        }
+        return new PreparedCommand(line, new StdinBytes(frame), CommandKind.SOURCE);
+    }
+
+    private String buildWindowsCommandLine(WindowsPythonExecutable interpreter, String fixedArguments, String executionTag) {
         String launcher = scripts.fill(RemoteScript.WINDOWS_SOURCE_LAUNCHER, Map.of(
             "STDIN_READER", scripts.line(RemoteScript.WINDOWS_STDIN_READER),
             "INTERPRETER_BASE64", Base64.getEncoder().encodeToString(interpreter.value().getBytes(StandardCharsets.UTF_8)),
@@ -185,12 +194,7 @@ public final class PythonSourceReceiver {
             "ERROR_REPORT", scripts.line(RemoteScript.WINDOWS_ERROR_REPORT)));
         String bootstrap = scripts.fill(RemoteScript.WINDOWS_SOURCE_BOOTSTRAP, Map.of("PACKED", scripts.gzipBase64(launcher)));
         String tagPrefix = executionTag != null && !executionTag.isBlank() ? "$__opermandTag='" + executionTag + "';" : "";
-        String line = WINDOWS_COMMAND_PREFIX + tagPrefix + bootstrap + "\"";
-        if (line.length() > MAX_WINDOWS_COMMAND_LINE_CHARS) {
-            // Refused before it is sent, so nothing was attempted on the target; the default of a TransferErrorCode says UNKNOWN.
-            throw new RequestRefusedException(TransferErrorCode.WINDOWS_COMMAND_TOO_LARGE, false, ExecutionAttempt.NOT_ATTEMPTED);
-        }
-        return new PreparedCommand(line, new StdinBytes(frame), CommandKind.SOURCE);
+        return WINDOWS_COMMAND_PREFIX + tagPrefix + bootstrap + "\"";
     }
 
     /** The revision of the environment a POSIX receiver gives the source: the SHA-256 of the policy text (2.x PYTHON_SOURCE_ENVIRONMENT_REVISION). */

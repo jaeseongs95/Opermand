@@ -20,7 +20,7 @@ public record FrameData(String sessionId, long epoch, String targetId, String ta
 
     /** Pixels are physical, not scaled. */
     public static final String COORDINATE_SPACE = "physical-pixels";
-    /** The only image type of a frame. */
+    /** The only image type for a frame. */
     public static final String MIME_TYPE = "image/png";
     /** The position of the image among the content items of the answer: the data is item 0, the image item 1. */
     public static final long IMAGE_CONTENT_INDEX = 1L;

@@ -51,7 +51,9 @@ case "${1:-}" in
 
         refuse_symlink /etc/opermand/opermand.env
         if [ ! -f /etc/opermand/opermand.env ]; then
-            cat <<'EOF' > /etc/opermand/opermand.env
+            (
+                umask 077
+                cat <<'EOF' > /etc/opermand/opermand.env
 # Opermand environment configuration
 # Set distinct high-entropy tokens (minimum 16 characters each) before starting the service.
 # BRIDGE_MCP_TOKEN=
@@ -60,6 +62,7 @@ BRIDGE_MCP_PORT=39124
 BRIDGE_ADMIN_PORT=39125
 BRIDGE_DATA_DIR=/var/lib/opermand
 EOF
+            )
         fi
         refuse_symlink /etc/opermand/opermand.env
         chown -h root:root /etc/opermand/opermand.env

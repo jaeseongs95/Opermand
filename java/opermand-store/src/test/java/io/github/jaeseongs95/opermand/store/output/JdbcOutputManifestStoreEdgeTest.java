@@ -26,11 +26,14 @@ import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.store.storage.StorageBudgetRowRepository;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Focused unit tests for boundary validation, unmeasured charges, version conflicts, and missing-budget errors
  * in {@link JdbcOutputManifestStore}.
  */
+@VeridgerKind("UNIT")
 class JdbcOutputManifestStoreEdgeTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -38,6 +41,7 @@ class JdbcOutputManifestStoreEdgeTest {
     private static final OutputId OUT_ID = new OutputId("a".repeat(48));
     private static final OperationId OP_ID = new OperationId("b".repeat(48));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4149")
     @Test
     @DisplayName("Validates negative expectedBytes/sizeBytes, unmeasured unavailable charges, idempotent unavailable calls, version conflicts, and missing budget rows")
     void validatesOutputManifestStoreEdgeCases() {

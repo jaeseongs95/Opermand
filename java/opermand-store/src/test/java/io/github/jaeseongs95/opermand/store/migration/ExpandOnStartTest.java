@@ -24,15 +24,18 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.simple.JdbcClient;
 
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * (start-up half), the product has one database account (the {@code spring.datasource.*} of Boot), so the expand scripts are applied at
- * every start by the {@link ExpandOnStart} bean, before any bean that uses the database is initialised; the contract scripts are never applied at start. The context is the
+ * (startup half), the product has one database account (the {@code spring.datasource.*} of Boot), so the expand scripts are applied at
+ * every start by the {@link ExpandOnStart} bean, before any bean that uses the database is initialized; the contract scripts are never applied at start. The context is the
  * one a Boot application gets: the auto-configured pool and {@link JdbcClient} and the configuration of the migration.
  */
+@VeridgerKind("MIG")
 class ExpandOnStartTest {
 
-    /** Reads the schema in its own initialisation, like a start-up check does. It is registered before the migration configuration, so only the declared dependency can put the migration first. */
+    /** Reads the schema in its own initialization, like a startup check does. It is registered before the migration configuration, so only the declared dependency can put the migration first. */
     @Configuration(proxyBeanMethods = false)
     static class ReaderBeforeMigration {
         @Bean
@@ -43,6 +46,16 @@ class ExpandOnStartTest {
         @Bean
         Clock clock() {
             return Clock.fixed(MigrationTestSupport.NOW, java.time.ZoneOffset.UTC);
+        }
+
+        @Bean
+        Migrations migrations(Clock clock, DataSource dataSource) {
+            return new Migrations(clock, dataSource);
+        }
+
+        @Bean
+        ExpandOnStart expandOnStart(Migrations migrations) {
+            return new ExpandOnStart(migrations);
         }
     }
 
@@ -64,10 +77,11 @@ class ExpandOnStartTest {
         return new ApplicationContextRunner()
             .withConfiguration(AutoConfigurations.of(DataSourceAutoConfiguration.class, DataSourceInitializationAutoConfiguration.class, JdbcTemplateAutoConfiguration.class,
                 JdbcClientAutoConfiguration.class))
-            .withUserConfiguration(ReaderBeforeMigration.class, MigrationConfiguration.class)
+            .withUserConfiguration(ReaderBeforeMigration.class)
             .withPropertyValues("spring.datasource.url=" + url);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0212")
     @Test
     @DisplayName("every start applies the expand scripts of the jar (22 the first time, 0 on a start after that), over the one data source, and never makes a contract history")
     void everyStartAppliesExpand() {
@@ -88,6 +102,7 @@ class ExpandOnStartTest {
         });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0213")
     @Test
     @DisplayName("a bean that reads the schema while it is initialised finds it: the migration runs before the beans that use the database")
     void theMigrationRunsBeforeTheBeansThatUseTheDatabase() {

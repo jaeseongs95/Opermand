@@ -2,12 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeElement } from './helpers/fake-dom.mjs';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UI');
+
+
 const rawSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...args) => {
   const handle = rawSetTimeout(fn, ms, ...args);
   if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
   return handle;
 };
+test.after(() => { globalThis.setTimeout = rawSetTimeout; });
 
 
 const storage = new Map();
@@ -29,7 +35,7 @@ globalThis.document = {
 const { COMMAND_IMPORT_DRAFT_KEY } = await import('../../main/resources/static/assets/command-line-import.js');
 const { renderCommandPolicyPanel } = await import('../../main/resources/static/assets/command-policy.js');
 
-test('renderVisualForm processes pending import draft before building target select and add buttons', () => {
+test('renderVisualForm processes pending import draft before building target select and add buttons', veridgerCase('SSH_PORTAL-TC-UI-0169', () => {
   globalThis.sessionStorage.setItem(COMMAND_IMPORT_DRAFT_KEY, JSON.stringify({
     targetId: 'alpha',
     command: 'uptime',
@@ -53,9 +59,9 @@ test('renderVisualForm processes pending import draft before building target sel
 
   const details = root.queryAll(n => n.tagName === 'DETAILS' && n.open === true);
   assert.ok(details.length >= 1, 'Command importer details should open automatically');
-});
+}));
 
-test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-retry and shows error toast on failure', async () => {
+test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-retry and shows error toast on failure', veridgerCase('SSH_PORTAL-TC-UI-0170', async () => {
   toastRegion.replaceChildren();
   let stepUpDone = false;
   let forceError = false;
@@ -188,9 +194,9 @@ test('renderCommandPolicyPanel handles OWNER_REAUTH_REQUIRED with step-up auto-r
   const ruleSelectAfterRemove = root2.queryAll(n => n.tagName === 'SELECT')[0];
   assert.equal(ruleSelectAfterRemove.children.length, 1);
   assert.ok(ruleSelectAfterRemove.children[0].textContent.includes('alpha'));
-});
+}));
 
-test('renderCommandPolicyPanel covers visual edits, rule switching, cancel remove, valid JSON apply, invalid draft/review/submit guards', async () => {
+test('renderCommandPolicyPanel covers visual edits, rule switching, cancel remove, valid JSON apply, invalid draft/review/submit guards', veridgerCase('SSH_PORTAL-TC-UI-0171', async () => {
   toastRegion.replaceChildren();
   // Malformed sessionStorage import draft is ignored gracefully
   globalThis.sessionStorage.setItem(COMMAND_IMPORT_DRAFT_KEY, '{not-json');
@@ -287,4 +293,4 @@ test('renderCommandPolicyPanel covers visual edits, rule switching, cancel remov
   await reviewBtn.click();
   await new Promise(r => setTimeout(r, 15));
   assert.ok(root.queryAll(n => n.textContent.includes('Revision mismatch')).length > 0);
-});
+}));

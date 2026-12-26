@@ -83,6 +83,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     private final SshConnectionTester connectionTester;
     private final AuditLog auditLog;
     private final TransactionTemplate transactions;
+    private final TransactionTemplate readTx;
     private final Digester digester;
     private final Clock clock;
     private final ManagedTargetSnapshot bootstrapSnapshot;
@@ -110,6 +111,8 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
         this.connectionTester = Objects.requireNonNull(connectionTester, "connectionTester");
         this.auditLog = Objects.requireNonNull(auditLog, "auditLog");
         this.transactions = new TransactionTemplate(Objects.requireNonNull(transactionManager, "transactionManager"));
+        this.readTx = new TransactionTemplate(transactionManager);
+        this.readTx.setReadOnly(true);
         this.digester = Objects.requireNonNull(digester, "digester");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.bootstrapSnapshot = Objects.requireNonNull(bootstrapSnapshot, "bootstrapSnapshot");
@@ -564,7 +567,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     private ManagedTargetSnapshot loadCurrentLocked() {
         mutationLock.lock();
         try {
-            return store.loadAll();
+            return Objects.requireNonNull(readTx.execute(_ -> store.loadAll()), "Managed target catalog snapshot missing");
         } finally {
             mutationLock.unlock();
         }

@@ -660,10 +660,9 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             incomplete = true;
         }
 
-        private boolean failWithScan(List<Word> words, int fromIndex) {
+        private void failWithScan(List<Word> words, int fromIndex) {
             scanForPrivilegeWrappers(words, fromIndex);
             markIncomplete();
-            return false;
         }
 
         private boolean withinLimit() {
@@ -691,7 +690,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             String baseName = basename(headText);
             usesSudo |= PRIVILEGE_WRAPPERS.contains(baseName);
             if (head.dynamic() || !PROGRAM_NAME.matcher(headText).matches() || RESERVED.contains(headText)) {
-                return failWithScan(words, 1);
+                failWithScan(words, 1);
+                return false;
             }
             names.add(headText);
             if (PRIVILEGE_WRAPPERS.contains(headText)) {
@@ -762,13 +762,17 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 case "run0" -> unwrapPrivilegeWithFlags(words, depth, RUN0_PLAIN_FLAGS, RUN0_VALUE_FLAGS, RUN0_ASSIGNED_PREFIXES);
                 case "setpriv" -> unwrapPrivilegeWithFlags(words, depth, SETPRIV_PLAIN_FLAGS, SETPRIV_VALUE_FLAGS, SETPRIV_ASSIGNED_PREFIXES);
                 case "gosu", "su-exec" -> unwrapUserSpecPrivilege(words, depth);
-                default -> failWithScan(words, 1);
+                default -> {
+                    failWithScan(words, 1);
+                    yield false;
+                }
             };
         }
 
         private boolean unwrapUserSpecPrivilege(List<Word> words, int depth) {
             if (words.size() < 3 || words.get(1).dynamic() || words.get(1).text().startsWith("-")) {
-                return failWithScan(words, 1);
+                failWithScan(words, 1);
+                return false;
             }
             return invocation(words.subList(2, words.size()), depth + 1);
         }
@@ -777,7 +781,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             int n = 1;
             while (n < words.size() && words.get(n).text().startsWith("-")) {
                 if (words.get(n).dynamic()) {
-                    return failWithScan(words, n);
+                    failWithScan(words, n);
+                    return false;
                 }
                 String flag = words.get(n).text();
                 n++;
@@ -794,7 +799,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     }
                     continue;
                 }
-                return failWithScan(words, n);
+                failWithScan(words, n);
+                return false;
             }
             if (n == words.size()) {
                 markIncomplete();
@@ -847,7 +853,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         }
                         if (text.startsWith("-")) {
                             if (current.dynamic()) {
-                                return failWithScan(words, n);
+                                failWithScan(words, n);
+                                return false;
                             }
                             if (ENV_PLAIN_FLAGS.contains(text) || text.startsWith("--unset=") || text.startsWith("--chdir=")) {
                                 n++;
@@ -855,13 +862,15 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                             }
                             if (ENV_VALUE_FLAGS.contains(text)) {
                                 if (n + 1 >= words.size() || words.get(n + 1).dynamic()) {
-                                    return failWithScan(words, n);
+                                    failWithScan(words, n);
+                                    return false;
                                 }
                                 n += 2;
                                 continue;
                             }
                             // Flags such as -S/--split-string or -P alter parsing/lookup and must fail closed.
-                            return failWithScan(words, n);
+                            failWithScan(words, n);
+                            return false;
                         }
                         if (ENV_ASSIGNMENT.matcher(text).matches()) {
                             unsafeEffect = true;
@@ -878,7 +887,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     while (n < words.size() && words.get(n).text().startsWith("-")) {
                         Word current = words.get(n);
                         if (current.dynamic()) {
-                            return failWithScan(words, n);
+                            failWithScan(words, n);
+                            return false;
                         }
                         String flag = current.text();
                         n++;
@@ -890,16 +900,19 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         }
                         if (TIMEOUT_VALUE_FLAGS.contains(flag)) {
                             if (n >= words.size() || words.get(n).dynamic()) {
-                                return failWithScan(words, n);
+                                failWithScan(words, n);
+                                return false;
                             }
                             n++;
                             continue;
                         }
-                        return failWithScan(words, n);
+                        failWithScan(words, n);
+                        return false;
                     }
                     // Consume the duration positional operand before the wrapped command.
                     if (n >= words.size() || words.get(n).dynamic()) {
-                        return failWithScan(words, n);
+                        failWithScan(words, n);
+                        return false;
                     }
                     n++;
                     if (n >= words.size()) {
@@ -911,7 +924,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     while (n < words.size() && words.get(n).text().startsWith("-")) {
                         Word current = words.get(n);
                         if (current.dynamic()) {
-                            return failWithScan(words, n);
+                            failWithScan(words, n);
+                            return false;
                         }
                         String flag = current.text();
                         n++;
@@ -923,12 +937,14 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         }
                         if ("-n".equals(flag) || "--adjustment".equals(flag)) {
                             if (n >= words.size() || words.get(n).dynamic()) {
-                                return failWithScan(words, n);
+                                failWithScan(words, n);
+                                return false;
                             }
                             n++;
                             continue;
                         }
-                        return failWithScan(words, n);
+                        failWithScan(words, n);
+                        return false;
                     }
                     if (n >= words.size()) {
                         return true; // plain `nice` prints current niceness
@@ -939,7 +955,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     while (n < words.size() && words.get(n).text().startsWith("-")) {
                         Word current = words.get(n);
                         if (current.dynamic()) {
-                            return failWithScan(words, n);
+                            failWithScan(words, n);
+                            return false;
                         }
                         String flag = current.text();
                         n++;
@@ -951,7 +968,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         }
                         if (IONICE_VALUE_FLAGS.contains(flag)) {
                             if (n >= words.size() || words.get(n).dynamic()) {
-                                return failWithScan(words, n);
+                                failWithScan(words, n);
+                                return false;
                             }
                             n++;
                             continue;
@@ -959,12 +977,14 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         if (IONICE_PID_FLAGS.contains(flag)) {
                             targetsExistingProcess = true;
                             if (n >= words.size() || words.get(n).dynamic()) {
-                                return failWithScan(words, n);
+                                failWithScan(words, n);
+                                return false;
                             }
                             n++;
                             continue;
                         }
-                        return failWithScan(words, n);
+                        failWithScan(words, n);
+                        return false;
                     }
                     if (targetsExistingProcess || n >= words.size()) {
                         return true;
@@ -974,7 +994,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     while (n < words.size() && words.get(n).text().startsWith("-")) {
                         Word current = words.get(n);
                         if (current.dynamic()) {
-                            return failWithScan(words, n);
+                            failWithScan(words, n);
+                            return false;
                         }
                         String flag = current.text();
                         n++;
@@ -987,12 +1008,14 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         }
                         if (STDBUF_VALUE_FLAGS.contains(flag)) {
                             if (n >= words.size() || words.get(n).dynamic()) {
-                                return failWithScan(words, n);
+                                failWithScan(words, n);
+                                return false;
                             }
                             n++;
                             continue;
                         }
-                        return failWithScan(words, n);
+                        failWithScan(words, n);
+                        return false;
                     }
                     if (n >= words.size()) {
                         markIncomplete();
@@ -1012,7 +1035,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     while (n < words.size() && words.get(n).text().startsWith("-")) {
                         Word current = words.get(n);
                         if (current.dynamic()) {
-                            return failWithScan(words, n);
+                            failWithScan(words, n);
+                            return false;
                         }
                         String flag = current.text();
                         n++;
@@ -1022,7 +1046,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         if (SETSID_PLAIN_FLAGS.contains(flag)) {
                             continue;
                         }
-                        return failWithScan(words, n);
+                        failWithScan(words, n);
+                        return false;
                     }
                     if (n >= words.size()) {
                         markIncomplete();
@@ -1034,7 +1059,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     while (n < words.size() && words.get(n).text().startsWith("-")) {
                         Word current = words.get(n);
                         if (current.dynamic()) {
-                            return failWithScan(words, n);
+                            failWithScan(words, n);
+                            return false;
                         }
                         String flag = current.text();
                         n++;
@@ -1048,7 +1074,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                             queryOnly = true;
                             continue;
                         }
-                        return failWithScan(words, n);
+                        failWithScan(words, n);
+                        return false;
                     }
                     if (queryOnly) {
                         return true;
@@ -1062,7 +1089,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     while (n < words.size() && words.get(n).text().startsWith("-")) {
                         Word current = words.get(n);
                         if (current.dynamic()) {
-                            return failWithScan(words, n);
+                            failWithScan(words, n);
+                            return false;
                         }
                         String flag = current.text();
                         n++;
@@ -1074,12 +1102,14 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                         }
                         if ("-a".equals(flag)) {
                             if (n >= words.size() || words.get(n).dynamic()) {
-                                return failWithScan(words, n);
+                                failWithScan(words, n);
+                                return false;
                             }
                             n++;
                             continue;
                         }
-                        return failWithScan(words, n);
+                        failWithScan(words, n);
+                        return false;
                     }
                     if (n >= words.size()) {
                         markIncomplete();
@@ -1087,7 +1117,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                     }
                 }
                 default -> {
-                    return failWithScan(words, 1);
+                    failWithScan(words, 1);
+                    return false;
                 }
             }
             return invocation(words.subList(n, words.size()), depth + 1);
@@ -1443,7 +1474,8 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
             for (int n = 1; n < words.size(); n++) {
                 Word flag = words.get(n);
                 if (flag.dynamic()) {
-                    return failWithScan(words, n);
+                    failWithScan(words, n);
+                    return false;
                 }
                 String text = flag.text();
                 if ("--".equals(text)) {
@@ -1464,36 +1496,42 @@ public final class PosixCommandLineGrammar implements CommandLineGrammar {
                 if ("-o".equals(text) || "+o".equals(text)
                     || ("bash".equals(shellName) && ("-O".equals(text) || "+O".equals(text)))) {
                     if (n + 1 >= words.size() || words.get(n + 1).dynamic()) {
-                        return failWithScan(words, n);
+                        failWithScan(words, n);
+                        return false;
                     }
                     n++;
                     continue;
                 }
                 boolean hasC = text.indexOf('c') >= 0;
                 if (!SHELL_FLAG.matcher(text).matches() || (text.startsWith("+") && hasC)) {
-                    return failWithScan(words, n);
+                    failWithScan(words, n);
+                    return false;
                 }
                 if (hasC) {
                     if (sawC) {
-                        return failWithScan(words, n);
+                        failWithScan(words, n);
+                        return false;
                     }
                     sawC = true;
                 }
             }
             if (code < 0) {
                 if (sawC) {
-                    return failWithScan(words, 1);
+                    failWithScan(words, 1);
+                    return false;
                 }
                 return true;
             }
             if (code >= words.size() || words.get(code).dynamic() || depth >= MAX_NESTING) {
-                return failWithScan(words, Math.min(code, words.size()));
+                failWithScan(words, Math.min(code, words.size()));
+                return false;
             }
             Reading inner = new Reader(words.get(code).text(), nesting + depth + 1).read();
             names.addAll(inner.names());
             usesSudo |= inner.usesSudo();
             if (!inner.complete()) {
-                return failWithScan(words, code + 1);
+                failWithScan(words, code + 1);
+                return false;
             }
             return true;
         }

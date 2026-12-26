@@ -4,11 +4,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -30,9 +28,13 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.store.H2LockWaits;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 @StoreTest
 @Import(JdbcMaintenanceStore.class)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcMaintenanceStoreTest {
 
     private static final Instant T1 = Instant.parse("2026-11-19T00:00:00Z");
@@ -56,6 +58,7 @@ class JdbcMaintenanceStoreTest {
             e -> assertThat(e.code()).isEqualTo(RequestErrorCode.MAINTENANCE_ACTIVE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0703")
     @Test
     @DisplayName("TC-D0124-01: a single reservation excludes duplicates with MAINTENANCE_ACTIVE, and release frees it for reuse")
     void reservationExcludesDuplicatesAndReleasesCleanly() {
@@ -78,6 +81,7 @@ class JdbcMaintenanceStoreTest {
         assertThat(store.reservedAt()).contains(T2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0704")
     @Test
     @DisplayName("TC-D0124-02 / S2-DB-17: a refused reservation leaves the same transaction usable: it reads, releases and reserves again")
     void aRefusedReservationLeavesTheTransactionUsable() {
@@ -108,6 +112,7 @@ class JdbcMaintenanceStoreTest {
         assertThat(store.occupied()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0705")
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @DisplayName("concurrent release blocks on the row lock and allows exactly one transaction to succeed")
@@ -141,38 +146,6 @@ class JdbcMaintenanceStoreTest {
                 );
                 assertThat(outcomes.stream().filter(Optional::isEmpty).count()).isEqualTo(1L);
                 assertThat(outcomes.stream().flatMap(Optional::stream).toList()).containsExactly(RequestErrorCode.REQUEST_REFUSED);
-                assertThat(store.occupied()).isFalse();
-            }
-        } finally {
-            jdbc.update("DELETE FROM maintenance_reservation");
-        }
-    }
-
-    @Test
-    @Transactional(propagation = Propagation.NOT_SUPPORTED)
-    @DisplayName("multi-threaded simultaneous release calls allow exactly one winner per round")
-    void multiThreadedSimultaneousReleaseAllowsExactlyOneWinnerPerRound() throws Exception {
-        int threads = 4;
-        int rounds = 10;
-        try (ExecutorService pool = Executors.newFixedThreadPool(threads)) {
-            for (int round = 0; round < rounds; round++) {
-                tx.executeWithoutResult(status -> store.reserve(T1));
-                CyclicBarrier barrier = new CyclicBarrier(threads);
-                List<Future<Optional<ErrorCode>>> futures = new ArrayList<>(threads);
-                for (int i = 0; i < threads; i++) {
-                    futures.add(pool.submit(() -> {
-                        barrier.await(WAIT_SECONDS, TimeUnit.SECONDS);
-                        return attemptRelease();
-                    }));
-                }
-                List<Optional<ErrorCode>> outcomes = new ArrayList<>(threads);
-                for (Future<Optional<ErrorCode>> future : futures) {
-                    outcomes.add(future.get(WAIT_SECONDS, TimeUnit.SECONDS));
-                }
-                long winners = outcomes.stream().filter(Optional::isEmpty).count();
-                List<ErrorCode> refusals = outcomes.stream().flatMap(Optional::stream).toList();
-                assertThat(winners).as("round %d winners", round).isEqualTo(1L);
-                assertThat(refusals).as("round %d refusals", round).hasSize(threads - 1).containsOnly(RequestErrorCode.REQUEST_REFUSED);
                 assertThat(store.occupied()).isFalse();
             }
         } finally {

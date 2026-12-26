@@ -12,7 +12,7 @@ import org.springframework.data.repository.query.Param;
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseState;
 
 /** Spring Data JDBC repository for {@code desktop_lease}. */
-interface DesktopLeaseRowRepository extends CrudRepository<DesktopLeaseRow, String> {
+public interface DesktopLeaseRowRepository extends CrudRepository<DesktopLeaseRow, String> {
 
     Optional<DesktopLeaseRow> findByOperationKey(String operationKey);
 

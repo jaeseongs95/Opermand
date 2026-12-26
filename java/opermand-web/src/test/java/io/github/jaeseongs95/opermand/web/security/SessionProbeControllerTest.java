@@ -39,7 +39,10 @@ import io.github.jaeseongs95.opermand.domain.target.TargetDisplayName;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class SessionProbeControllerTest {
 
     private static final String ADMIN_TOKEN = "admin-token-0123456789";
@@ -74,6 +77,7 @@ class SessionProbeControllerTest {
         return auth;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0346")
     @Test
     @DisplayName("GET /api/session reports unauthenticated for missing, unauthenticated, or expired sessions and includes CSRF/step-up when valid")
     void probeSessionBoundaries() {
@@ -115,6 +119,7 @@ class SessionProbeControllerTest {
         assertThat(laterController.probe(validReq, ownerAuth()).authenticated()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0347")
     @Test
     @DisplayName("POST /api/session/reauth enforces OIDC step-up freshness and validates TOKEN re-auth payloads strictly")
     void reauthAllErrorAndSuccessPaths() throws Exception {
@@ -220,6 +225,7 @@ class SessionProbeControllerTest {
         assertProblem(tokenController.reauth(gzipReauthReq, ownerAuth()), HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0348")
     @Test
     @DisplayName("Persistent session API: throttles failed reauth, records streaks, updates policy, revokes individual or all sessions")
     void reauthThrottlingAndSessionPolicyRevokeEndpoints() throws Exception {
@@ -382,6 +388,7 @@ class SessionProbeControllerTest {
         assertThat(attrOnlySession.isInvalid()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0349")
     @Test
     @DisplayName("Rejects malformed reauth, policy, and revoke payloads, query strings, wrong media types, stale step-up, and unauthenticated callers")
     void sessionApiInputAndAuthBoundaries() throws Exception {
@@ -709,6 +716,7 @@ class SessionProbeControllerTest {
         assertThat(r12.maxLifetimeSeconds()).isEqualTo(86400L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0350")
     @Test
     @DisplayName("GET /api/session computes multiTarget dynamically from live ConfiguredTargets instead of stale startup settings")
     void probeReflectsLiveConfiguredTargetsMultiTarget() {
@@ -746,6 +754,7 @@ class SessionProbeControllerTest {
         assertThat(controller.probe(req, ownerAuth()).multiTarget()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0351")
     @Test
     @DisplayName("POST /api/session/reauth records refusal streaks while throttled and enforces session/persistent combinations")
     void reauthThrottledRefusalRecordingAndSessionCombinations() throws Exception {
@@ -851,6 +860,7 @@ class SessionProbeControllerTest {
         assertProblem(controller.reauth(revokedFamOnlyReq, new MockHttpServletResponse(), ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0352")
     @Test
     @DisplayName("Rejects trailing JSON smuggling payloads, int32 underflow, and handles policy/revoke session edge states")
     void rejectsTrailingJsonSmugglingAndExercisesPolicyRevokeEdges() throws Exception {
@@ -971,6 +981,7 @@ class SessionProbeControllerTest {
         assertThat(revokeSelfNoSessRes.revokedCurrent()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0353")
     @Test
     @DisplayName("Self-revoke, revoke-all, and revokeCurrentSession clear both __Host- cookies with Secure even when request.isSecure() is false")
     void sessionRevocationsClearBothHostCookiesWithSecureOnInsecureRequests() throws Exception {
@@ -1011,6 +1022,7 @@ class SessionProbeControllerTest {
         assertDualHostCookieDeletion(revokeCurrRes.getHeaders("Set-Cookie"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0354")
     @Test
     @DisplayName("POST /api/session/reauth, /policy, and /revoke reject duplicate, blank+compressed, and hidden/control Content-Encoding variants with 415")
     void postEndpointsRejectAmbiguousOrHiddenContentEncodingVariants() throws Exception {
@@ -1059,6 +1071,7 @@ class SessionProbeControllerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0355")
     @Test
     @DisplayName("POST /api/session/reauth, /policy, and /revoke reject duplicate Content-Type, non-UTF-8 charset, extra params, invalid UTF-8 bytes, duplicate token keys, and non-canonical UUIDs")
     void postEndpointsEnforceSingleContentTypeStrictUtf8DuplicateTokenAndCanonicalUuid() throws Exception {

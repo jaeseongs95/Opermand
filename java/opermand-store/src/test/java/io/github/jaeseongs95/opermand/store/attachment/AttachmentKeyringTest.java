@@ -18,11 +18,15 @@ import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class AttachmentKeyringTest {
 
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0508")
     @Test
     @DisplayName("findKey returns empty before keyring exists, reloads external rotations from disk, and keeps retired keys")
     void rotatesAndReloadsKeysFromDisk(@TempDir Path dir) {
@@ -49,6 +53,7 @@ class AttachmentKeyringTest {
         assertThat(writer.findKey(third.keyId())).isPresent();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0509")
     @Test
     @DisplayName("Parses comments/blank lines and rejects malformed headers, part counts, key lengths, active counts, and duplicate ids")
     void validatesKeyringFileFormatStrictly(@TempDir Path dir) throws IOException {

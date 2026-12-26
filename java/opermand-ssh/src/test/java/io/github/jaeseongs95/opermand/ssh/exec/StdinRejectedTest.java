@@ -27,12 +27,15 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.core.task.TaskExecutor;
 import org.springframework.util.unit.DataSize;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * An executor that refuses to run the writer of the standard input: the input is never written, so a command that waits for it waits for ever,
+ * An executor that refuses to run the writer of the standard input: the input is never written, so a command that waits for it waits forever,
  * and the run used to go on as if the input had been delivered. The real {@link MinaRemoteExecutor} over the MINA test server; the task executor of the command executor
  * accepts the two readers of the output and refuses the third task, the writer of the input.
  */
+@VeridgerKind("INT")
 @Timeout(120)
 class StdinRejectedTest {
 
@@ -65,6 +68,7 @@ class StdinRejectedTest {
         };
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0813")
     @Test
     @DisplayName("an executor that refuses the writer of the standard input stops the run as INPUT_FAILED with the end of the command unknown; it is not a run whose input was delivered")
     void aRefusedInputWriterStopsTheRun() throws Exception {

@@ -38,12 +38,16 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class WatchRouteConfigTest {
 
     private static final JsonMapper JSON = new JsonMapper();
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-03T12:00:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0397")
     @Test
     @DisplayName("Routes test and prod MCP calls across Claude Code, Codex, and Antigravity and rejects literal tokens in config")
     void parsesAndMatchesRoutesSafely(@TempDir Path tempDir) throws Exception {
@@ -211,6 +215,7 @@ class WatchRouteConfigTest {
         assertThat(String.join(" ", spawned.get(1))).doesNotContain("prod-secret-token-value");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0398")
     @Test
     @DisplayName("Blocks cross-origin global token fallback, supports custom MCP aliases, validates --token-env, and degrades gracefully on invalid watch config")
     void enforcesCredentialIsolationAndCustomAliasSafety(@TempDir Path tempDir) throws Exception {
@@ -332,6 +337,7 @@ class WatchRouteConfigTest {
         assertThat(brokenErr.toString(StandardCharsets.UTF_8)).contains("WATCH_CONFIG_INVALID");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0399")
     @Test
     @DisplayName("Validates WatchRouteConfig error boundaries, default naming, cloudflared propagation, and route prefix matching")
     void validatesConfigErrorBoundariesAndCloudflaredPropagation(@TempDir Path tempDir) throws Exception {
@@ -465,6 +471,7 @@ class WatchRouteConfigTest {
         assertThat(docJson.path("routes").get(0).path("cloudflaredConfigured").booleanValue()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0400")
     @Test
     @DisplayName("Executes real watch --route, upload, and status through default HTTP transport with Cloudflare Service Token headers")
     void executesRealWatchAndUploadWithServiceTokenHeaders(@TempDir Path tempDir) throws Exception {
@@ -497,7 +504,7 @@ class WatchRouteConfigTest {
                 body = ("{\"uuid\":\"" + artifactUuid + "\"}").getBytes(StandardCharsets.UTF_8);
             } else if ("PUT".equals(method) && path.contains("/chunks/")) {
                 int seq = Integer.parseInt(path.substring(path.lastIndexOf('/') + 1));
-                body = ("{\"uuid\":\"" + artifactUuid + "\",\"sequence\":" + seq + ",\"received\":5}").getBytes(StandardCharsets.UTF_8);
+                body = ("{\"uuid\":\"" + artifactUuid + "\",\"sequence\":" + (seq + 1) + ",\"received\":5}").getBytes(StandardCharsets.UTF_8);
             } else if ("POST".equals(method) && path.endsWith("/complete")) {
                 body = ("{\"uuid\":\"" + artifactUuid + "\"}").getBytes(StandardCharsets.UTF_8);
             } else {
@@ -671,6 +678,7 @@ class WatchRouteConfigTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0401")
     @Test
     @DisplayName("Rejects symbolic links (POSIX) and NTFS junctions (Windows) for watch config, token files, and cloudflared binaries with zero skips")
     void rejectsSymbolicLinksForConfigTokenAndCloudflared(@TempDir Path tempDir) throws Exception {
@@ -722,6 +730,7 @@ class WatchRouteConfigTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0402")
     @Test
     @DisplayName("matchTool fails closed on normalization collisions, rejects single-underscore prefix hijacking, and prioritizes explicit mcpServerName")
     void matchToolRejectsAmbiguousNormalizationSingleUnderscoreHijackAndHonorsMcpServerPriority() {
@@ -825,6 +834,7 @@ class WatchRouteConfigTest {
             .isPresent().get().extracting(WatchRouteConfig.Route::name).isEqualTo("fallback");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0403")
     @Test
     @DisplayName("load rejects directory, symlink/junction, and oversized watch configs via bounded NOFOLLOW_LINKS reads")
     void loadRejectsDirectoryJunctionAndOversizedConfig(@TempDir Path tempDir) throws Exception {

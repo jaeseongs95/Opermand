@@ -16,8 +16,11 @@ import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
 import org.junit.jupiter.api.AfterAll;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The {@code ProfileSource} of the SSH adapter (stage 3 design 3.6): the profiles of a real profile file, by name. */
+@VeridgerKind("UNIT")
 class ProfileRegistryTest {
 
     private static final ValidatorFactory VALIDATOR_FACTORY = Validation.buildDefaultValidatorFactory();
@@ -45,6 +48,7 @@ class ProfileRegistryTest {
         return new ProfileRegistry(new TomlProfileLoader(VALIDATOR).load(file));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4205")
     @Test
     @DisplayName("VR-352, VR-464 (value half): a configured name is found, the first of two of one name wins, and two lookups give equal profiles")
     void aConfiguredNameIsFound() throws IOException {
@@ -57,6 +61,7 @@ class ProfileRegistryTest {
         assertThat(second).as("the profile of a request can be compared with the profile at dispatch time by value").isEqualTo(first);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4206")
     @Test
     @DisplayName("VR-353: a name that no profile has is NotConfigured and names the alias")
     void anUnknownNameIsNotConfigured() throws IOException {

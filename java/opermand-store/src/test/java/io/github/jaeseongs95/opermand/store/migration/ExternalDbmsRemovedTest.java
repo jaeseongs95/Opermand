@@ -11,14 +11,18 @@ import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * the product does not test other DBMSs (Principles 7.3: "other DBMS support is not tested; the driver is the user's part"). The tests run on the
  * embedded H2 database only: there is no PostgreSQL driver on the test class path, no external-DBMS test support, and no test launcher listener or environment
  * post-processor that points the tests at another database.
  */
+@VeridgerKind("UNIT")
 class ExternalDbmsRemovedTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4145")
     @Test
     @DisplayName("no external-DBMS test class, no PostgreSQL driver, no session listener or environment post-processor of the external run, no portal.test.dbms setting")
     void theExternalRunIsGone() throws IOException {

@@ -27,7 +27,10 @@ import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class VaultSecretStoreTest {
 
     private static Path createPrivateSecretDir(Path root) throws IOException {
@@ -48,6 +51,7 @@ class VaultSecretStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0970")
     @Test
     @DisplayName("resolves KV v2 secrets over HTTP using X-Vault-Token loaded from LocalFileSecretStore")
     void resolvesKvV2SecretsOverHttp(@TempDir Path dir) throws Exception {
@@ -94,6 +98,7 @@ class VaultSecretStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0971")
     @Test
     @DisplayName("fails closed on HTTP errors, bad JSON, missing data, or bad config without fallback or token leakage")
     void failsClosedOnErrorsWithoutFallbackOrTokenLeak(@TempDir Path dir) throws Exception {

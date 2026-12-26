@@ -60,7 +60,10 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DispatchChecksTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -90,6 +93,7 @@ class DispatchChecksTest {
         checks = new DispatchChecks(journal, targets, maintenance, new ApprovalPolicy(new Capacity(100)), judge, audit, events, CLOCK);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3973")
     @Test
     @DisplayName("beforeDispatch refuses non-STARTING state, unregistered target, active maintenance, and start persistence errors")
     void beforeDispatchRefusesStateTargetMaintenanceAndPersistenceFailures() {

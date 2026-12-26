@@ -7,11 +7,14 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Case F-03: the test JVM that Gradle forks is isolated from the host session that started the build (the root build.gradle.kts sets it up for every module).
  * The agent session that runs the build has CLAUDE*, CODEX* ... variables and a real home folder; none of it may reach a test.
  */
+@VeridgerKind("SEC")
 class TestIsolationTest {
 
     private static final Pattern HOST_SESSION_VARIABLE = Pattern.compile(
@@ -19,12 +22,14 @@ class TestIsolationTest {
         Pattern.CASE_INSENSITIVE
     );
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0208")
     @Test
     void noHostSessionVariableReachesTheTest() {
         // System.getenv is allowed here: a JUnit test outside Spring checks the environment of the test JVM; A-ENV binds the product code.
         assertThat(System.getenv().keySet()).noneMatch(name -> HOST_SESSION_VARIABLE.matcher(name).matches());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0209")
     @Test
     void homeAndTemporaryFoldersLieInsideTheModuleBuildFolder() throws IOException {
         // System.getProperty and System.getenv are allowed in this class: a JUnit test outside Spring checks what Gradle's test JVM setup hands over; A-ENV binds the product code.
@@ -39,6 +44,7 @@ class TestIsolationTest {
     }
 
     /** Git stops looking for a repository at the isolated folders and does not read the system configuration. */
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0210")
     @Test
     void gitIsKeptOutOfTheCheckoutAndTheSystemConfiguration() throws IOException {
         // System.getProperty and System.getenv are allowed in this class: a JUnit test outside Spring checks what Gradle's test JVM setup hands over; A-ENV binds the product code.
@@ -49,6 +55,7 @@ class TestIsolationTest {
     }
 
     /** The host's JAVA_TOOL_OPTIONS and JDK_JAVA_OPTIONS do not reach the test JVM (they could add -Xmx or -XX:ActiveProcessorCount to it). */
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0211")
     @Test
     void hostJavaOptionsDoNotReachTheTest() {
         // System.getenv is allowed here: a JUnit test outside Spring checks the environment of the test JVM; A-ENV binds the product code.

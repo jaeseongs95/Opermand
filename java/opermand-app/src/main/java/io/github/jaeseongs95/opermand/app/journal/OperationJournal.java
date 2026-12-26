@@ -31,9 +31,9 @@ public interface OperationJournal {
      * The same, for a caller that made the id and the time itself, because it has to write the audit of the new operation <em>before</em> the row exists (an operation that
      * can be dispatched is never stored without its audit). A key that is already stored answers {@link JournalInsert.Existing} before anything else, so {@code beforeInsert}
      * runs only for a new operation, inside the transaction of the insert and before it: the check that has to hold at the moment of the insert (the room in the queue) goes
-     * there, and what it throws stops the insert. Two operations queued in the same instant meet at the ready position; the one that loses throws
-     * {@code RequestRefusedException(OPERATION_VERSION_CONFLICT)} that is retryable and not attempted (nothing was stored, so the same key may be sent again), as a transition
-     * into queued does, and the caller decides again.
+     * there, and what it throws stops the insert. Two operations queued in the same instant meet at the ready position. The loser throws a retryable, not-attempted
+     * {@code RequestRefusedException(OPERATION_VERSION_CONFLICT)} (nothing was stored, so the same key may be sent again), just like a transition
+     * into queued, and the caller decides again.
      */
     JournalInsert accept(NewOperation spec, Admission admission, OperationId id, Instant at, Runnable beforeInsert);
 

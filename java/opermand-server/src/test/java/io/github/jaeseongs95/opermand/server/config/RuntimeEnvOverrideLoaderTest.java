@@ -28,10 +28,13 @@ import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+@VeridgerKind("UNIT")
 class RuntimeEnvOverrideLoaderTest {
 
     private static PrivateStorages privateStorages() {
@@ -59,6 +62,7 @@ class RuntimeEnvOverrideLoaderTest {
         return file;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4361")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader overrides systemEnvironment for editable keys only and preserves CLI/explicit precedence")
     void overridesSystemEnvironmentForEditableKeysOnly(@TempDir Path dataDir) throws IOException {
@@ -96,6 +100,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(env.getProperty("BRIDGE_DATA_DIR")).isEqualTo(dataDir.toString());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4362")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader applies the admin console's OAuth state keys but never the terminal-only force-off or key directory")
     void appliesOAuthConsoleKeysButNotTerminalOnlyKeys(@TempDir Path dataDir) throws IOException {
@@ -131,6 +136,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(env.getProperty("BRIDGE_OAUTH_KEY_DIRECTORY")).as("key directory stays terminal-only").isEqualTo("/var/lib/opermand/oauth-keys");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4363")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader decodes POSIX single-quote escapes written by EnvironmentFileEditor")
     void decodesPosixSingleQuoteEscapesOnLoad(@TempDir Path dataDir) throws IOException {
@@ -150,6 +156,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(env.getProperty("BRIDGE_TARGET_DISPLAY_NAME")).isEqualTo("It's 'quoted' & ''done''");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4364")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader drops editable values containing Spring ${...} placeholders to prevent secret expansion and startup crashes")
     void ignoresDisallowedSpringPlaceholderValues(@TempDir Path dataDir) throws IOException {
@@ -175,6 +182,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(env.getProperty("BRIDGE_UI_ENABLED")).isEqualTo("true");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4365")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader skips when disabled, when explicit opermand.env.file is set, or when override file is absent")
     void skipsWhenDisabledExplicitOrAbsent(@TempDir Path dataDir) throws IOException {
@@ -208,6 +216,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(explicitEnv.getPropertySources().contains(RuntimeEnvOverrideLoader.PROPERTY_SOURCE_NAME)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4366")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader rejects directory, oversized file, and world-readable permissions")
     void rejectsUnsafeOverrideFiles(@TempDir Path dataDir) throws Exception {
@@ -246,6 +255,7 @@ class RuntimeEnvOverrideLoaderTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4367")
     @Test
     @Tag("windows-only")
     @DisplayName("RuntimeEnvOverrideLoader rejects unprivileged Windows NTFS junctions on ancestor directories")
@@ -264,6 +274,7 @@ class RuntimeEnvOverrideLoaderTest {
             .hasMessageContaining("unsafe");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4368")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader rejects UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device BRIDGE_DATA_DIR values before any OS I/O")
     void rejectsUncMixedSlashAndDeviceDataDirsBeforeIo() {
@@ -294,6 +305,7 @@ class RuntimeEnvOverrideLoaderTest {
             .hasCauseInstanceOf(UnsafeStorageException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4369")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader ignores empty numeric/boolean overrides so BridgeProperties binds cleanly on restart")
     void ignoresEmptyScalarOverridesDuringRestartBinding(@TempDir Path dataDir) throws Exception {
@@ -323,6 +335,7 @@ class RuntimeEnvOverrideLoaderTest {
         assertThat(bound.oauth().enabled()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4267")
     @Test
     @DisplayName("RuntimeEnvOverrideLoader rejects malformed UTF-8 and drops values containing control characters")
     void rejectsMalformedUtf8AndIgnoresControlChars(@TempDir Path dataDir) throws Exception {

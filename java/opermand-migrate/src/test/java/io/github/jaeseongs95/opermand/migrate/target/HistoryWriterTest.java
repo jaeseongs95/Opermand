@@ -24,7 +24,10 @@ import io.github.jaeseongs95.opermand.migrate.plan.ImportPlan;
 import io.github.jaeseongs95.opermand.migrate.plan.LegacyTranslator;
 import io.github.jaeseongs95.opermand.migrate.plan.Translation;
 import io.github.jaeseongs95.opermand.migrate.source.LegacyRow;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class HistoryWriterTest {
 
     private static ImportPlan completedPlan(String id) {
@@ -39,6 +42,7 @@ class HistoryWriterTest {
         return ((Translation.Import) translated).plan();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3600")
     @Test
     @DisplayName("HistoryWriter threads returned Operation through accept, claim, and save with zero re-fetch lookups")
     void writeThreadsReturnedOperationWithoutRefetching() {
@@ -56,6 +60,7 @@ class HistoryWriterTest {
         assertThat(store.savedExpectedVersions).isSorted();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3601")
     @Test
     @DisplayName("HistoryWriter throws IllegalStateException when claim refuses an operation")
     void writeThrowsWhenClaimDoesNotSucceed() {

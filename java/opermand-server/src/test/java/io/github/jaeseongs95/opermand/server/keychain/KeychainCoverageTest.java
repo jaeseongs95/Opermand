@@ -23,9 +23,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.env.MockEnvironment;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class KeychainCoverageTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0939")
     @Test
     @DisplayName("LinuxSecretToolKeychain handles default constructor, blank D-Bus, non-zero exit, newline-only stdout, IO and interrupt errors")
     void linuxSecretToolKeychainBoundaries() {
@@ -69,6 +73,7 @@ class KeychainCoverageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0940")
     @Test
     @DisplayName("WindowsCredReadKeychain.decodeCredentialBlob handles even/odd UTF-8 without NULs, 1-byte blobs, and NUL-only blobs")
     void windowsCredReadDecodeBoundaries() {
@@ -78,6 +83,7 @@ class KeychainCoverageTest {
         assertThat(WindowsCredReadKeychain.decodeCredentialBlob(new byte[0])).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0941")
     @Test
     @Tag("fs-acl")
     @DisplayName("WindowsCredReadKeychain reports Unavailable when Win32 CredReadW returns a non-NOT_FOUND error")
@@ -88,6 +94,7 @@ class KeychainCoverageTest {
             .isInstanceOf(KeychainLookupResult.Unavailable.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0942")
     @Test
     @DisplayName("LinuxSecretToolKeychain.runProcess and readBoundedUtf8 capture output, enforce timeout, and cap stdout size")
     void linuxSecretToolProcessAndBoundedRead() throws Exception {
@@ -111,6 +118,7 @@ class KeychainCoverageTest {
         assertThat(capped).hasSize(128 * 1024);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0943")
     @Test
     @DisplayName("KeychainConfiguration.selectProvider chooses Windows, POSIX Linux, or UNAVAILABLE in order")
     void keychainConfigurationSelectsProviderByCapability() {
@@ -125,6 +133,7 @@ class KeychainCoverageTest {
             .isSameAs(KeychainCredentialProvider.UNAVAILABLE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0944")
     @Test
     @DisplayName("WindowsCredReadKeychain handles null credential pointer, oversized blob, null blob pointer, and native handle throw")
     void windowsCredReadDefensiveBranches() throws Throwable {

@@ -59,12 +59,15 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.domain.path.PathSyntax;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The file operations through the whole use case path with the real journal, artifact registry and payload stores: a copy of a staged file is admitted by
  * {@link OperationUploadAdmission} (the request entrance and the intake every request goes through), approved, dispatched to the upload runner, and settled from what
  * the SFTP boundary answers (stage 3 design 8.5: S3-SF-04 to S3-SF-06, S3-SF-09). Only the SFTP and the SSH boundaries are plain test classes.
  */
+@VeridgerKind("INT")
 @UseCaseTest
 class FileOperationsTest {
 
@@ -127,6 +130,7 @@ class FileOperationsTest {
         return kit.awaitTerminal(id);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1069")
     @Test
     @DisplayName("S3-SF-01 S3-UC-01 a copy of a staged file is admitted as a pending upload, approved, dispatched, published once with the staged bytes, and completed; the audit lines are written")
     void anUploadIsAdmittedDispatchedPublishedAndCompleted() throws Exception {
@@ -146,6 +150,7 @@ class FileOperationsTest {
             .containsExactly(AuditAction.SUBMITTED, AuditAction.EXECUTION_QUEUED, AuditAction.APPROVED, AuditAction.COMPLETED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1070")
     @Test
     @DisplayName("S3-SF-01 the same copy request is the same operation: placing it again answers the operation that exists and admits nothing twice")
     void theSameCopyIsOneOperation() {
@@ -166,6 +171,7 @@ class FileOperationsTest {
         intake.deny(((StagedPlacement.Placed) first).operation());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1071")
     @Test
     @DisplayName("S3-SF-04 S3-SF-05 a failure after the replacement is never a completion: rolled back is FAILED, an original that cannot be confirmed back or a content that is not the approved one is UNKNOWN to reconcile, and no COMPLETED is ever written")
     void aFailureAfterTheReplacementIsNeverCompleted() throws Exception {
@@ -192,6 +198,7 @@ class FileOperationsTest {
         assertThat(journal.events(id).stream().map(OperationEvent::state).toList()).doesNotContain(OperationState.COMPLETED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1072")
     @Test
     @DisplayName("S3-SF-06 a small file (850 bytes) is read, stored and verified: the download completes")
     void aSmallDownloadCompletes() throws Exception {
@@ -207,6 +214,7 @@ class FileOperationsTest {
         assertThat(transfer.downloadsSent()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1073")
     @Test
     @DisplayName("S3-SF-09 a connection lost while a file is read is FAILED with nothing to reconcile, not UNKNOWN: a download changes nothing on the target; it is not sent again")
     void aDownloadThatLosesItsConnectionIsFailedNotUnknown() throws Exception {
@@ -223,6 +231,7 @@ class FileOperationsTest {
         assertThat(transfer.downloadsSent()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1074")
     @Test
     @DisplayName("a download whose adapter throws a runtime exception after the guard settles as FAILED and NOT_DISPATCHED, with nothing to reconcile and never UNKNOWN")
     void aDownloadWhoseAdapterThrowsARuntimeExceptionSettlesAsFailed() throws Exception {
@@ -246,6 +255,7 @@ class FileOperationsTest {
         assertThat(transfer.downloadsSent()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1075")
     @Test
     @DisplayName("a runtime exception thrown inside the dispatch guard (START_AUDIT) settles the download as FAILED directly from STARTING without entering RUNNING")
     void aDownloadWhoseDispatchGuardThrowsARuntimeExceptionSettlesFromStarting() throws Exception {
@@ -267,6 +277,7 @@ class FileOperationsTest {
         assertThat(transfer.downloadsSent()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1076")
     @Test
     @DisplayName("S3-SS-03 the admission is the intake of every request: in a maintenance window it is MAINTENANCE_ACTIVE and writes nothing, after the window the same upload is accepted once, and only an upload is admitted")
     void theAdmissionIsTheIntakeOfEveryRequest() {
@@ -304,6 +315,7 @@ class FileOperationsTest {
         return intake.submit(spec).id();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1077")
     @Test
     @DisplayName("a Windows download runs the link probe and then the SFTP read under one start check: completed once, one RUNNING event, one start audit")
     void aWindowsDownloadPassesBothGuardCallsAndCompletes() {
@@ -328,6 +340,7 @@ class FileOperationsTest {
             .containsExactly(AuditAction.SUBMITTED, AuditAction.EXECUTION_QUEUED, AuditAction.APPROVED, AuditAction.COMPLETED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1078")
     @Test
     @DisplayName("an elevated Windows upload runs the link probe, the administrator probe and the SFTP write under one start check: completed once, one RUNNING event, one start audit")
     void anElevatedWindowsUploadPassesAllThreeGuardCallsAndCompletes() {
@@ -348,6 +361,7 @@ class FileOperationsTest {
             .containsExactly(AuditAction.SUBMITTED, AuditAction.EXECUTION_QUEUED, AuditAction.APPROVED, AuditAction.COMPLETED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1079")
     @Test
     @DisplayName("a cancel after the first step entered RUNNING moves the operation to TERMINATING and the second step's guard passes so the adapter settles from the cancel token")
     void aCancelBetweenTwoStepsDoesNotThrowRequestStateAtTheSecondGuard() throws Exception {

@@ -103,7 +103,10 @@ import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class OperationsCallerScopeTest {
 
     private static final Digester DIGESTER = new Sha256Digester();
@@ -255,6 +258,7 @@ class OperationsCallerScopeTest {
         };
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0466")
     @Test
     @DisplayName("intake tags createdBy and rate-limits bursts; OperationsService enforces caller scoping; ReadCommandService blocks sensitive files")
     void enforcesCallerScopeRateLimitAndSensitiveReadGuard() throws Exception {

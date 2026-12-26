@@ -2,12 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UI');
+
+
 const rawSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...args) => {
   const handle = rawSetTimeout(fn, ms, ...args);
   if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
   return handle;
 };
+test.after(() => { globalThis.setTimeout = rawSetTimeout; });
 
 class FakeElement extends BaseFakeElement {
   setAttribute(k, v) {
@@ -108,7 +114,7 @@ function basePolicy(adminOAuthEnabled = true) {
   };
 }
 
-test('renderOAuthView preserves one-time client_secret across reload and allows multi-URI text input', async () => {
+test('renderOAuthView preserves one-time client_secret across reload and allows multi-URI text input', veridgerCase('SSH_PORTAL-TC-UI-0179', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-1');
   let clients = [];
@@ -166,9 +172,9 @@ test('renderOAuthView preserves one-time client_secret across reload and allows 
   assert.match(fullText, /oc_new_1/, 'newly created client must appear in reloaded table');
 
   cleanupFn?.();
-});
+}));
 
-test('renderOAuthView mutually locks approve/deny buttons during consent submission and awaits step-up prompt', async () => {
+test('renderOAuthView mutually locks approve/deny buttons during consent submission and awaits step-up prompt', veridgerCase('SSH_PORTAL-TC-UI-0180', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-2');
   let resolveConsentPost = null;
@@ -230,9 +236,9 @@ test('renderOAuthView mutually locks approve/deny buttons during consent submiss
   assert.equal(denyBtn.disabled, false);
 
   cleanupFn?.();
-});
+}));
 
-test('renderOAuthView sends consentId, labels DCR name as unverified, names host on approve, and reloads on 409 OAUTH_CONSENT_CHANGED', async () => {
+test('renderOAuthView sends consentId, labels DCR name as unverified, names host on approve, and reloads on 409 OAUTH_CONSENT_CHANGED', veridgerCase('SSH_PORTAL-TC-UI-0181', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-consent-id');
   const postedBodies = [];
@@ -288,9 +294,9 @@ test('renderOAuthView sends consentId, labels DCR name as unverified, names host
   assert.ok(toastRegion.children.some(n => String(n.className).includes('warn')), 'a warning toast must explain the change');
 
   cleanupFn?.();
-});
+}));
 
-test('renderOAuthView renders disabled notice when adminOAuthEnabled is false', async () => {
+test('renderOAuthView renders disabled notice when adminOAuthEnabled is false', veridgerCase('SSH_PORTAL-TC-UI-0182', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-3');
   let fetchedClients = false;
@@ -308,9 +314,9 @@ test('renderOAuthView renders disabled notice when adminOAuthEnabled is false', 
   const root = new FakeElement('div');
   await renderOAuthView(root, {});
   assert.equal(fetchedClients, false, 'should not fetch clients when admin OAuth is disabled');
-});
+}));
 
-test('renderOAuthView step-up reauth automatically retries consent POST without lock deadlock', async () => {
+test('renderOAuthView step-up reauth automatically retries consent POST without lock deadlock', veridgerCase('SSH_PORTAL-TC-UI-0183', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-4');
   let consentPostCount = 0;
@@ -380,9 +386,9 @@ test('renderOAuthView step-up reauth automatically retries consent POST without 
   assert.equal(assignedUrl, 'http://127.0.0.1:4567/cb?code=after_stepup');
 
   cleanupFn?.();
-});
+}));
 
-test('renderOAuthView follows dom.js contracts for createEmptyState, makeCopyButton, closePanel, and makeStatusPill', async () => {
+test('renderOAuthView follows dom.js contracts for createEmptyState, makeCopyButton, closePanel, and makeStatusPill', veridgerCase('SSH_PORTAL-TC-UI-0184', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-5');
 
@@ -451,9 +457,9 @@ test('renderOAuthView follows dom.js contracts for createEmptyState, makeCopyBut
   // Clicking Close must clear the one-time secret banner from DOM
   await secretBtns[1].click();
   assert.equal(secretSlot.children.length, 0, 'dismissing secret banner must clear secretSlot');
-});
+}));
 
-test('renderOAuthView places consent card before status card when pending, and status card first when idle', async () => {
+test('renderOAuthView places consent card before status card when pending, and status card first when idle', veridgerCase('SSH_PORTAL-TC-UI-0185', async () => {
   const runCase = async (pending) => {
     const prevFetch = globalThis.fetch;
     globalThis.fetch = async (url) => {
@@ -503,9 +509,9 @@ test('renderOAuthView places consent card before status card when pending, and s
   assert.equal(withoutConsent.tablistIndex, 0);
   assert.equal(withoutConsent.hasConsentKv, false);
   assert.equal(withoutConsent.hasStatusCard, true);
-});
+}));
 
-test('renderOAuthView enforces policy TTL invariant, saves policy, revokes client/connection, rotates/force-retires keys, and handles consent deny without redirectUrl', async () => {
+test('renderOAuthView enforces policy TTL invariant, saves policy, revokes client/connection, rotates/force-retires keys, and handles consent deny without redirectUrl', veridgerCase('SSH_PORTAL-TC-UI-0186', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-6');
   const calls = [];
@@ -683,9 +689,9 @@ test('renderOAuthView enforces policy TTL invariant, saves policy, revokes clien
   }
   assert.ok(toastRegion.children.some(n => String(n.className).includes('toast success')), 'OAuth success toasts must use .toast.success');
   assert.equal(toastRegion.children.some(n => String(n.className).split(/\s+/).includes('ok')), false, 'OAuth toasts must never emit unstyled .toast.ok');
-});
+}));
 
-test('renderOAuthView surfaces initial load failure and action failure cleanly and falls back when consent probe rejects', async () => {
+test('renderOAuthView surfaces initial load failure and action failure cleanly and falls back when consent probe rejects', veridgerCase('SSH_PORTAL-TC-UI-0187', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-7');
 
@@ -724,9 +730,9 @@ test('renderOAuthView surfaces initial load failure and action failure cleanly a
   await revokeBtn.click();
   await flush();
   assert.match(rootActionFail.children[0].allText(), /Client already removed/);
-});
+}));
 
-test('renderOAuthView control card switches mode, locks URLs while on, needs a reason for revoke-all, and maps refusals', async () => {
+test('renderOAuthView control card switches mode, locks URLs while on, needs a reason for revoke-all, and maps refusals', veridgerCase('SSH_PORTAL-TC-UI-0188', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-control');
   let control = baseControl('ON');
@@ -810,7 +816,7 @@ test('renderOAuthView control card switches mode, locks URLs while on, needs a r
   const forcedOn = forcedCard.queryAll(n => n.getAttribute('data-oauth-control-action') === 'mode-ON')[0];
   assert.notEqual(forcedOn.getAttribute('disabled'), null, 'force-off disables turning on');
   assert.match(forcedCard.allText(), /forced off/);
-});
+}));
 
 function commonOAuthGetResponse(url, method, { control = null, policy = null, consent = null } = {}) {
   if (method !== 'GET') return null;
@@ -853,7 +859,7 @@ function tabState(root) {
   };
 }
 
-test('renderOAuthView groups OAuth sections into pill tabs that reuse the shared tab styles', async () => {
+test('renderOAuthView groups OAuth sections into pill tabs that reuse the shared tab styles', veridgerCase('SSH_PORTAL-TC-UI-0189', async () => {
   const prevFetch = globalThis.fetch;
   globalThis.fetch = tabFetch();
   try {
@@ -882,9 +888,9 @@ test('renderOAuthView groups OAuth sections into pill tabs that reuse the shared
   } finally {
     globalThis.fetch = prevFetch;
   }
-});
+}));
 
-test('renderOAuthView opens the tab named by initialTab and ignores unknown names', async () => {
+test('renderOAuthView opens the tab named by initialTab and ignores unknown names', veridgerCase('SSH_PORTAL-TC-UI-0190', async () => {
   const prevFetch = globalThis.fetch;
   globalThis.fetch = tabFetch();
   try {
@@ -898,9 +904,9 @@ test('renderOAuthView opens the tab named by initialTab and ignores unknown name
   } finally {
     globalThis.fetch = prevFetch;
   }
-});
+}));
 
-test('renderOAuthView moves between OAuth tabs with arrow, Home and End keys and focuses the selected tab', async () => {
+test('renderOAuthView moves between OAuth tabs with arrow, Home and End keys and focuses the selected tab', veridgerCase('SSH_PORTAL-TC-UI-0191', async () => {
   const prevFetch = globalThis.fetch;
   globalThis.fetch = tabFetch();
   globalThis.document.activeElement = null;
@@ -937,9 +943,9 @@ test('renderOAuthView moves between OAuth tabs with arrow, Home and End keys and
   } finally {
     globalThis.fetch = prevFetch;
   }
-});
+}));
 
-test('renderOAuthView keeps the open tab after an action reloads the page data', async () => {
+test('renderOAuthView keeps the open tab after an action reloads the page data', veridgerCase('SSH_PORTAL-TC-UI-0192', async () => {
   const prevFetch = globalThis.fetch;
   let controlLoads = 0;
   globalThis.fetch = tabFetch({ onControl: () => { controlLoads += 1; } });
@@ -957,9 +963,9 @@ test('renderOAuthView keeps the open tab after an action reloads the page data',
   } finally {
     globalThis.fetch = prevFetch;
   }
-});
+}));
 
-test('renderOAuthView shows only control and policy tabs, with the notice above them, when admin OAuth is off', async () => {
+test('renderOAuthView shows only control and policy tabs, with the notice above them, when admin OAuth is off', veridgerCase('SSH_PORTAL-TC-UI-0193', async () => {
   const prevFetch = globalThis.fetch;
   globalThis.fetch = tabFetch({ adminOAuthEnabled: false });
   try {
@@ -975,9 +981,9 @@ test('renderOAuthView shows only control and policy tabs, with the notice above 
   } finally {
     globalThis.fetch = prevFetch;
   }
-});
+}));
 
-test('renderOAuthView covers capacity cleanup actions, control notices, unmapped control errors, and memory-only saves', async () => {
+test('renderOAuthView covers capacity cleanup actions, control notices, unmapped control errors, and memory-only saves', veridgerCase('SSH_PORTAL-TC-UI-0194', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-cap');
   const calls = [];
@@ -1066,9 +1072,9 @@ test('renderOAuthView covers capacity cleanup actions, control notices, unmapped
   await offBtn.click();
   await flush();
   assert.ok(calls.includes('PUT /api/oauth/control/mode'));
-});
+}));
 
-test('renderOAuthView preserves disabled mode buttons after error, resists prototype error codes, and surfaces consent fetch failures', async () => {
+test('renderOAuthView preserves disabled mode buttons after error, resists prototype error codes, and surfaces consent fetch failures', veridgerCase('SSH_PORTAL-TC-UI-0195', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-preserve');
   const origWarn = console.warn;
@@ -1121,9 +1127,9 @@ test('renderOAuthView preserves disabled mode buttons after error, resists proto
   } finally {
     console.warn = origWarn;
   }
-});
+}));
 
-test('renderOAuthView mode switch step-up Verify & Retry succeeds even when current mode button is disabled', async () => {
+test('renderOAuthView mode switch step-up Verify & Retry succeeds even when current mode button is disabled', veridgerCase('SSH_PORTAL-TC-UI-0196', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oauth-csrf-mode-stepup');
   let control = baseControl('ON');
@@ -1194,4 +1200,4 @@ test('renderOAuthView mode switch step-up Verify & Retry succeeds even when curr
   assert.equal(reauthCalls, 2);
   assert.equal(modePutCalls, 2);
   assert.equal(control.mode, 'PAUSED');
-});
+}));

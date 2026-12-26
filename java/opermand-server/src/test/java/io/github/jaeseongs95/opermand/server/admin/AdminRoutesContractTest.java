@@ -35,8 +35,10 @@ import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
 import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 import io.github.jaeseongs95.opermand.web.security.AdminRouteMatchers;
-import io.github.jaeseongs95.opermand.web.security.AdminSecurityConfiguration;
+import io.github.jaeseongs95.opermand.web.security.AdminSessionCsrfTokenRepository;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies the live Admin child context route table, exact device scope, OAuth 2.1 admin route
@@ -44,6 +46,7 @@ import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
  * {@code /api/session/start|logout}, 404 on unconfigured optional services ({@code /api/desktop/*}, {@code /api/environment*}),
  * and strictly read-only {@code GET} semantics against {@code contract/http/admin-routes.json}.
  */
+@VeridgerKind("INT")
 class AdminRoutesContractTest {
 
     private static final String MCP_TOKEN = "mcp-routes-contract-token";
@@ -96,6 +99,7 @@ class AdminRoutesContractTest {
     private record Reply(int status, HttpHeaders headers, String body) {
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1010")
     @Test
     @DisplayName("verifies admin route registration, device scope, OAuth session/step-up contracts, absent optional routes, and read-only GETs")
     void verifiesAdminRoutesContractAndDeviceScope(@TempDir Path root) throws Exception {
@@ -548,7 +552,7 @@ class AdminRoutesContractTest {
                 req = req.header(HttpHeaders.ORIGIN, origin);
             }
             if (csrfToken != null) {
-                req = req.header(AdminSecurityConfiguration.CSRF_HEADER_NAME, csrfToken);
+                req = req.header(AdminSessionCsrfTokenRepository.CSRF_HEADER_NAME, csrfToken);
             }
             reply = req.body(body != null ? body : "{}")
                 .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
@@ -561,7 +565,7 @@ class AdminRoutesContractTest {
                 req = req.header(HttpHeaders.ORIGIN, origin);
             }
             if (csrfToken != null) {
-                req = req.header(AdminSecurityConfiguration.CSRF_HEADER_NAME, csrfToken);
+                req = req.header(AdminSessionCsrfTokenRepository.CSRF_HEADER_NAME, csrfToken);
             }
             reply = req.body(body != null ? body : "{}")
                 .exchange((r, res) -> new Reply(res.getStatusCode().value(), res.getHeaders(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);

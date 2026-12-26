@@ -24,11 +24,15 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OperationInputTest {
 
     private final Digest digest = new Digest("d".repeat(64));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3762")
     @Test
     @DisplayName("S2-ST-05 every input has the kind of its variant and writes its own fields into the contract form")
     void kindsAndForms() {
@@ -46,6 +50,7 @@ class OperationInputTest {
         assertThat(forms).doesNotHaveDuplicates();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3763")
     @Test
     @DisplayName("S2-ST-05 a request for any kind is accepted with its own kind; two requests that differ only in the file binding or the elevation are different contracts")
     void bindingAndElevationAreContract() {
@@ -62,6 +67,7 @@ class OperationInputTest {
         assertThat(spec(elevated).contractDigest()).isNotEqualTo(first.contractDigest());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3764")
     @Test
     @DisplayName("S2-VA-02 a source is 1 to 16384 bytes, its working directory at most 512 UTF-8 bytes; an upload is at most 64 MiB")
     void bounds() {
@@ -79,6 +85,7 @@ class OperationInputTest {
             OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, new FileBinding.Unbound(), UploadProtocol.UNSPECIFIED)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3765")
     @Test
     @DisplayName("S2-CO-04 TC-D0122-01 the wire values of the kind, approval mode, decision kind, 11 rule-based decision reasons, and review reason are lowercase names")
     void wireValues() {
@@ -95,6 +102,7 @@ class OperationInputTest {
         assertThat(mapper.writeValueAsString(DecisionReason.SOURCE_EXECUTION_NOT_ENABLED)).isEqualTo("\"source_execution_not_enabled\"");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3766")
     @Test
     @DisplayName("S2-SC-02 the state counts: a state that is not listed has none, a negative count is refused, open and active are summed from the states")
     void stateCounts() {

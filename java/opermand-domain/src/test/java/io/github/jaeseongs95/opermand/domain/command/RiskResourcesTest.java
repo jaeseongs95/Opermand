@@ -12,15 +12,19 @@ import java.util.HexFormat;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * S2-RE-01: the command risk catalogue resource is preserved and loads into {@link CommandRiskCatalog}.
  * The dead 2.x model-evaluation question files were removed in.
  */
+@VeridgerKind("UNIT")
 class RiskResourcesTest {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3665")
     @Test
     @DisplayName("S2-RE-01 command-risks.json is the 2.x file: 22238 bytes (LF), SHA-256 85dd68f8..., and 22856 bytes with eb65ce4e... as CRLF")
     void commandRisksBytes() {
@@ -32,6 +36,7 @@ class RiskResourcesTest {
         assertThat(sha256(crlf)).isEqualTo("eb65ce4e1e1f73259a405afd5e4741fda1f529d1a64d2227bb33faff03c47d83");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3666")
     @Test
     @DisplayName("S2-RE-01 the risk catalogue loads into the record: 64 names (12 low, 10 moderate, 42 high), sudo excluded, a name it does not know is unknown")
     void catalogueLoads() {

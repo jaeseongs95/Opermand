@@ -50,12 +50,15 @@ import io.github.jaeseongs95.opermand.domain.desktop.DesktopActions;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopReadiness;
 import io.github.jaeseongs95.opermand.domain.desktop.DesktopState;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class VernacularRfbClientTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(VernacularRfbClientTest.class);
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
-    private final VernacularRfbClientFactory factory = new VernacularRfbClientFactory(classifier);
+    private final VernacularRfbClientFactory factory = new VernacularRfbClientFactory(classifier, VernacularRfbClientFactory::defaultConnect, 50);
 
     private record RecordedKey(boolean down, int keysym) {
     }
@@ -63,6 +66,7 @@ class VernacularRfbClientTest {
     private record RecordedPointer(int buttonMask, int x, int y) {
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3516")
     @Test
     @DisplayName("Connects via Vernacular 1.21 RFB 3.8, observes valid PNG framebuffer, dispatches inputs, and releases held keys/buttons on close")
     void connectsObservesInputsAndReleasesHeldInputs() throws Exception {
@@ -124,6 +128,7 @@ class VernacularRfbClientTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3517")
     @Test
     @DisplayName("separates handshake timeout (DESKTOP_START_TIMEOUT) from observe timeout (DESKTOP_TIMEOUT)")
     void separatesHandshakeTimeoutFromObserveTimeout() throws Exception {
@@ -144,6 +149,7 @@ class VernacularRfbClientTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3518")
     @Test
     @DisplayName("Maps protocol version, security type, frame limit, cancel, and closed transport errors cleanly")
     void mapsRfbProtocolAndConfigFailures() throws Exception {
@@ -317,11 +323,12 @@ class VernacularRfbClientTest {
                 assertThatThrownBy(() -> client.observe(Duration.ofSeconds(2)))
                     .isInstanceOf(DesktopFailureException.class)
                     .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
-                        .isIn(DesktopErrorCode.DESKTOP_INVALID_FRAME, DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED, DesktopErrorCode.DESKTOP_TIMEOUT));
+                        .isIn(DesktopErrorCode.DESKTOP_INVALID_FRAME, DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED));
             }
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3519")
     @Test
     @DisplayName("Covers post-connect cancel, defaultConnect IO error, socket close error, unsupported security types, resize revision, interrupt, and unconnected guards")
     void coversRfbFactoryAndClientEdgeBranches() throws Exception {
@@ -459,6 +466,7 @@ class VernacularRfbClientTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3520")
     @Test
     @DisplayName("GuardedRfbSocket blocks SecurityType.NONE downgrade and oversized pre-allocation headers")
     void blocksRfbNoneSecurityAndOversizedHeadersOnWire() throws Exception {
@@ -561,6 +569,7 @@ class VernacularRfbClientTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3521")
     @Test
     @DisplayName("Handles guarded socket setup IO errors, closeQuietSocket errors, setSoTimeout IO failures, and timeout clamping")
     void handlesGuardedSocketSetupFailureAndSetSoTimeoutErrors() {
@@ -589,34 +598,7 @@ class VernacularRfbClientTest {
 
         // 3. Streams succeed, setSoTimeout throws SocketException, and close() throws IOException -> exercises clampMillis > MAX_VALUE, connect IOException catch, and close() catch
         AtomicBoolean closeAttempted = new AtomicBoolean();
-        Socket failingSetSoSocket = new Socket() {
-            @Override
-            public InputStream getInputStream() {
-                return new ByteArrayInputStream(new byte[0]);
-            }
-
-            @Override
-            public OutputStream getOutputStream() {
-                return new ByteArrayOutputStream();
-            }
-
-            @Override
-            public synchronized void setSoTimeout(int timeout) throws SocketException {
-                throw new SocketException("setSoTimeout failed with " + timeout);
-            }
-
-            @Override
-            public boolean isClosed() {
-                return false;
-            }
-
-            @Override
-            public synchronized void close() throws IOException {
-                closeAttempted.set(true);
-                throw new IOException("close failed after setSoTimeout");
-            }
-        };
-        VernacularRfbClientFactory setSoFailFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> failingSetSoSocket);
+        VernacularRfbClientFactory setSoFailFactory = createFailingSetSoFactory(closeAttempted);
         RfbSessionOptions hugeTimeout = new RfbSessionOptions(
             true,
             4_194_304,
@@ -628,6 +610,7 @@ class VernacularRfbClientTest {
         assertThat(closeAttempted.get()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3522")
     @Test
     @DisplayName("Preserves primary connect exception and attaches runtime cleanup failures as suppressed exceptions")
     void preservesPrimaryConnectExceptionWhenCleanupThrowsRuntimeException() {
@@ -648,33 +631,7 @@ class VernacularRfbClientTest {
             });
 
         // 2. VernacularRfbClientFactory.open() RuntimeException path: connect() throws RuntimeException and client.close() throws RuntimeException
-        Socket runtimePrimaryRuntimeCleanupSocket = new Socket() {
-            @Override
-            public InputStream getInputStream() {
-                return new ByteArrayInputStream(new byte[0]);
-            }
-
-            @Override
-            public OutputStream getOutputStream() {
-                return new ByteArrayOutputStream();
-            }
-
-            @Override
-            public synchronized void setSoTimeout(int timeout) {
-                throw new IllegalStateException("primary runtime connect failure");
-            }
-
-            @Override
-            public boolean isClosed() {
-                return false;
-            }
-
-            @Override
-            public synchronized void close() {
-                throw new IllegalArgumentException("factory cleanup close failure");
-            }
-        };
-        VernacularRfbClientFactory runtimeFailFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> runtimePrimaryRuntimeCleanupSocket);
+        VernacularRfbClientFactory runtimeFailFactory = createRuntimeFailFactory();
         assertThatThrownBy(() -> {
             try (RfbClientPort client = runtimeFailFactory.open("127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource())) {
                 throw new AssertionError("Expected connect failure, got " + client);
@@ -818,6 +775,7 @@ class VernacularRfbClientTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3523")
     @Test
     @DisplayName("Maps RFB SecurityTypeFailed, post-init write IOException/SocketTimeoutException, and disconnect releaseHeldInputs")
     void mapsSecurityTypeFailedAndRuntimeWriteErrorsAndDisconnectRelease() throws Exception {
@@ -918,6 +876,7 @@ class VernacularRfbClientTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3524")
     @Test
     @DisplayName("Caches PNG encoding across identical snapshots and re-encodes on pixel, height, or width changes")
     void cachesIdenticalPngFramesAndReencodesOnPixelOrGeometryChanges() throws Exception {
@@ -973,6 +932,7 @@ class VernacularRfbClientTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3525")
     @Test
     @DisplayName("Skips full-frame pixel array copies during idle screen updates and snapshots on demand when observe is called")
     void skipsFullFrameCopiesDuringIdleScreenUpdatesAndSnapshotsOnDemand() throws Exception {
@@ -1023,6 +983,7 @@ class VernacularRfbClientTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3526")
     @Test
     @DisplayName("Delivers tear-free snapshots during concurrent in-place framebuffer updates while preserving zero idle copies")
     void deliversTearFreeSnapshotsDuringConcurrentUpdatesAndPreservesZeroIdleCopies() throws Exception {
@@ -1201,6 +1162,67 @@ class VernacularRfbClientTest {
             }
         };
         return new VernacularRfbClientFactory(classifier, (h, p, t) -> timeoutOnSetSo);
+    }
+
+    private VernacularRfbClientFactory createFailingSetSoFactory(AtomicBoolean closeAttempted) {
+        Socket failingSetSoSocket = new Socket() {
+            @Override
+            public InputStream getInputStream() {
+                return new ByteArrayInputStream(new byte[0]);
+            }
+
+            @Override
+            public OutputStream getOutputStream() {
+                return new ByteArrayOutputStream();
+            }
+
+            @Override
+            public synchronized void setSoTimeout(int timeout) throws SocketException {
+                throw new SocketException("setSoTimeout failed with " + timeout);
+            }
+
+            @Override
+            public boolean isClosed() {
+                return false;
+            }
+
+            @Override
+            public synchronized void close() throws IOException {
+                closeAttempted.set(true);
+                throw new IOException("close failed after setSoTimeout");
+            }
+        };
+        return new VernacularRfbClientFactory(classifier, (h, p, t) -> failingSetSoSocket);
+    }
+
+    private VernacularRfbClientFactory createRuntimeFailFactory() {
+        Socket runtimePrimaryRuntimeCleanupSocket = new Socket() {
+            @Override
+            public InputStream getInputStream() {
+                return new ByteArrayInputStream(new byte[0]);
+            }
+
+            @Override
+            public OutputStream getOutputStream() {
+                return new ByteArrayOutputStream();
+            }
+
+            @Override
+            public synchronized void setSoTimeout(int timeout) {
+                throw new IllegalStateException("primary runtime connect failure");
+            }
+
+            @Override
+            public boolean isClosed() {
+                return false;
+            }
+
+            @Override
+            public synchronized void close() {
+                throw new IllegalArgumentException("factory cleanup close failure");
+            }
+        };
+        return new VernacularRfbClientFactory(classifier, (h, p, t) -> runtimePrimaryRuntimeCleanupSocket);
     }
 
     private static CancelToken cancelOnThirdCheck() {

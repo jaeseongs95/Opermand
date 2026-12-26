@@ -8,9 +8,13 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class OAuthDomainTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0258")
     @Test
     void ownerIdFormatEnforcesOAuthPrefixAndCharset() {
         OwnerId parsed = OAuthOwnerIdFormat.parse("oauth:claude-desktop_1");
@@ -24,6 +28,7 @@ class OAuthDomainTest {
         assertThatThrownBy(() -> OAuthOwnerIdFormat.parse("oauth:bad:colon")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0259")
     @Test
     void scopeParsingAndFormattingIsDeterministic() {
         Set<OAuthScope> scopes = OAuthScope.parseSpaceDelimited("offline_access mcp:tools");
@@ -42,6 +47,7 @@ class OAuthDomainTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0260")
     @Test
     void clientAuthMethodParsesWireValues() {
         assertThat(OAuthClientAuthMethod.fromWire("none")).isEqualTo(OAuthClientAuthMethod.NONE);
@@ -52,6 +58,7 @@ class OAuthDomainTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0261")
     @Test
     void valueIdsValidateFormat() {
         assertThat(new OAuthClientId("oc_abc12345").value()).isEqualTo("oc_abc12345");
@@ -69,6 +76,7 @@ class OAuthDomainTest {
         assertThatThrownBy(() -> new OAuthClientId("bad id!")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0262")
     @Test
     void protocolErrorsRevocationReasonsAndKeyStatesExposeWireValues() {
         for (OAuthProtocolError err : OAuthProtocolError.values()) {

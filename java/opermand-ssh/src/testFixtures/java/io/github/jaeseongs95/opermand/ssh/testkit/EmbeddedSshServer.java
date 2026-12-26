@@ -222,7 +222,7 @@ public final class EmbeddedSshServer implements AutoCloseable {
         return new Builder();
     }
 
-    /** A new EC P-256 key pair: a host key or a client identity for the tests (what {@code SshSpikeTest} used). */
+    /** A new EC P-256 key pair: a host key or a client identity for the tests. */
     public static KeyPair newKeyPair() {
         try {
             KeyPairGenerator generator = KeyPairGenerator.getInstance("EC");

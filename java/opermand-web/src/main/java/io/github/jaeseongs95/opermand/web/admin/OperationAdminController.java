@@ -323,10 +323,6 @@ public class OperationAdminController {
         );
     }
 
-    public ResponseEntity<AdminOperationView> approve(String id, HttpServletRequest request) {
-        return approve(id, request, SecurityContextHolder.getContext().getAuthentication());
-    }
-
     @PostMapping("/api/{id:[a-f0-9]{48}}/approve")
     public ResponseEntity<AdminOperationView> approve(
         @PathVariable("id") String id,
@@ -366,20 +362,20 @@ public class OperationAdminController {
      * ({@code GET /api/{id}}) and other devices' operations stay strictly isolated.
      */
     private void requireDeviceObservable(Operation operation, Authentication authentication) {
-        if (!isDeviceObservable(operation, authentication)) {
+        if (isDeviceUnobservable(operation, authentication)) {
             throw new RequestRefusedException(RequestErrorCode.OPERATION_NOT_FOUND);
         }
     }
 
-    private boolean isDeviceObservable(Operation operation, Authentication authentication) {
+    private boolean isDeviceUnobservable(Operation operation, Authentication authentication) {
         OwnerId deviceOwner = helper.deviceOwnerOrNull(authentication);
         if (deviceOwner == null || deviceOwner.equals(operation.owner())) {
-            return true;
+            return false;
         }
         String opOwner = operation.owner().value();
-        return "owner".equals(opOwner)
-            || opOwner.startsWith("mcp:")
-            || opOwner.startsWith(OAuthOwnerIdFormat.PREFIX);
+        return !"owner".equals(opOwner)
+            && !opOwner.startsWith("mcp:")
+            && !opOwner.startsWith(OAuthOwnerIdFormat.PREFIX);
     }
 
     private DeferredResult<Envelope<OperationData>> observeAndReverifyAsync(
@@ -510,7 +506,7 @@ public class OperationAdminController {
             Optional<Operation> foundOpt = item.id() != null
                 ? journal.find(item.id())
                 : journal.findByRequestKey(item.operationKey());
-            if (foundOpt.isEmpty() || !isDeviceObservable(foundOpt.orElseThrow(), authentication)) {
+            if (foundOpt.isEmpty() || isDeviceUnobservable(foundOpt.orElseThrow(), authentication)) {
                 results.add(new WatchItemResult(
                     item.id() != null ? item.id().value() : null,
                     item.operationKey() != null ? item.operationKey().value() : null,

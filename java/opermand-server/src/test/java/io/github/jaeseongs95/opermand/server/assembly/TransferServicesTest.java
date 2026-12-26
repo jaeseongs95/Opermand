@@ -76,12 +76,15 @@ import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import io.github.jaeseongs95.opermand.domain.target.AccessMode;
 import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The upload and the download use cases on the real artifact store (H2 and real files) with the SSH boundary faked: cases of (no completed operation without
  * the evidence) and (a read-only download never leaves the target in doubt) (the reservation refusal and its numbers), and design 4.6 (permission
  * bits are never set on a target that cannot set them, and never ignored silently).
  */
+@VeridgerKind("INT")
 @AssemblyTest
 class TransferServicesTest {
 
@@ -121,6 +124,7 @@ class TransferServicesTest {
 
     // ---- upload ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1160")
     @Test
     @DisplayName("S3-SF-01 / G4: a published upload completes only with the FilePublished evidence of the approved digest; the target got exactly the stored bytes, once")
     void aPublishedUploadCompletesWithItsEvidence() {
@@ -138,6 +142,7 @@ class TransferServicesTest {
         assertThat(remote.permissions).as("a request without a mode sets none").isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1161")
     @Test
     @DisplayName("the answers of an upload that is not a confirmed publication are never a completion: the digest that does not match the approved one, a failure after the replacement, a refusal, a result that is not known")
     void onlyAConfirmedPublicationCompletes() {
@@ -176,6 +181,7 @@ class TransferServicesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1162")
     @Test
     @DisplayName("S3-SF-11 / design 4.6: an explicit permission mode on a target that cannot set it is refused with TARGET_CAPABILITY_UNSUPPORTED before anything is sent; the default publication skips the step")
     void permissionBitsAreRefusedOnWindowsAndSkippedByDefault() {
@@ -193,6 +199,7 @@ class TransferServicesTest {
         assertThat(remote.permissions).as("the default publication of a Windows target sets no bits").isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1163")
     @Test
     @DisplayName("S3-SF-12: an explicit mode on a Linux target is applied after the publication; Unsupported/Refused/NotDispatched settle as FAILED while only Unconfirmed settles as UNKNOWN")
     void anExplicitModeIsAppliedAfterThePublication() {
@@ -226,6 +233,7 @@ class TransferServicesTest {
         assertThat(unconfirmed.verdict()).as("only Unconfirmed settles as UNKNOWN").isEqualTo(OperationState.UNKNOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1164")
     @Test
     @DisplayName("G4 / an artifact that is no longer what was approved is refused as a file guard with the reason authority before any byte is sent: another digest, a file that is not ready, and a missing one")
     void anArtifactThatChangedIsRefusedBeforeDispatch() {
@@ -244,6 +252,7 @@ class TransferServicesTest {
         assertThat(remote.uploads).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1165")
     @Test
     @DisplayName("G4: an elevated upload needs an elevation plan: a Linux target gets an elevated access, a Windows target is refused with TARGET_CAPABILITY_UNSUPPORTED")
     void elevationNeedsAPlan() {
@@ -259,6 +268,7 @@ class TransferServicesTest {
 
     // ---- download ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1166")
     @Test
     @DisplayName("S3-SF-06: an 850 byte download is stored, verified and ready with its real size and digest; the outcome completes with FileRead(verified), at the read profile")
     void aSmallDownloadIsStoredAndVerified() {
@@ -279,6 +289,7 @@ class TransferServicesTest {
         assertThat(payloads.length(artifact.id())).isEqualTo(850);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1167")
     @Test
     @DisplayName("S3-SF-08 / S3-SF-09 / every failure of a download is NOT_DISPATCHED, needs no reconciliation and is FAILED, and gives the reserved bytes back; a refusal, a too large file and a lost connection alike")
     void aFailedDownloadLeavesNothingToReconcile() {
@@ -299,6 +310,7 @@ class TransferServicesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1168")
     @Test
     @DisplayName("(S3-AR-02 replaced): a small file is downloaded although less than a whole file (10,000) of the budget is left: the target is asked for the size first and the budget judges that size")
     void aSmallDownloadFitsWhereTheLargestFileWouldNot() {
@@ -315,6 +327,7 @@ class TransferServicesTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(95_000L + 1_000L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1169")
     @Test
     @DisplayName("(S3-AR-02 replaced): a download whose announced size the budget refuses is FAILED with ARTIFACT_QUOTA (retryable) at the operation stage, NOT_STARTED, the numbers in the text; no row and no charge is left")
     void anAnnouncedSizeTheBudgetRefusesIsAClassifiedFailure() {
@@ -336,6 +349,7 @@ class TransferServicesTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(95_000L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1170")
     @Test
     @DisplayName("bytes whose digest is not the one the adapter confirmed are not delivered: the artifact, its bytes and its charge are gone")
     void bytesThatDoNotMatchWhatTheAdapterConfirmedAreNotDelivered() {
@@ -351,6 +365,7 @@ class TransferServicesTest {
         assertThat(registry.budget().chargedBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1171")
     @Test
     @DisplayName("an exception of the adapter (the dispatch guard) discards the artifact and goes on to the caller; nothing stays reserved")
     void anExceptionOfTheAdapterDiscardsTheArtifact() {

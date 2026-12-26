@@ -29,7 +29,10 @@ import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionFamily;
 import io.github.jaeseongs95.opermand.app.session.AdminSessionRevocationReason;
 import io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class AdminPersistentSessionServiceTest {
 
     private static final Instant T0 = Instant.parse("2026-12-02T00:00:00Z");
@@ -78,6 +81,7 @@ class AdminPersistentSessionServiceTest {
         throw new AssertionError("Expected Set-Cookie header for " + BrowserSessionAdapter.COOKIE_NAME);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0312")
     @Test
     @DisplayName("Issues 256-bit opaque cookie, rotates via atomic CAS across restarts, allows 5s grace, and revokes entire family on replay/mismatch")
     void issueRotateGraceReplayAndMismatchKillSwitch() {
@@ -142,6 +146,7 @@ class AdminPersistentSessionServiceTest {
             .isEqualTo(AdminPersistentSessionService.AuthOutcome.INVALID);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0313")
     @Test
     @DisplayName("Enforces downward TTL cap immediately, blocks retroactive extension, and supports overview/revoke/revoke-all")
     void policyCapRevokeAndOverview() {
@@ -189,6 +194,7 @@ class AdminPersistentSessionServiceTest {
         assertThat(service.overview(null).activeSessions()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0314")
     @Test
     @DisplayName("Covers absent/malformed/ambiguous cookies, active HttpSession checks, config rotation invalidation, step-up freshness, and pruning")
     void authenticationEdgeCasesAndLifecycleHelpers() {
@@ -600,6 +606,7 @@ class AdminPersistentSessionServiceTest {
             .isEqualTo(AdminPersistentSessionService.AuthOutcome.ABSENT);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0315")
     @Test
     @DisplayName("maybePruneExpired executes store.pruneExpired inside PlatformTransactionManager transaction and rolls back on failure")
     void pruneExpiredRunsInsideTransactionBoundaryWhenConfigured() {

@@ -18,8 +18,11 @@ import io.github.jaeseongs95.opermand.domain.error.DispatchReason;
 import io.github.jaeseongs95.opermand.domain.error.DispatchRefusedException;
 import io.github.jaeseongs95.opermand.domain.error.DispatchStage;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** An audit failure does not leave a use case as itself. */
+@VeridgerKind("UNIT")
 class AuditGateTest {
 
     private static final AuditEvent EVENT = new AuditEvent(AuditAction.EXECUTION_QUEUED, new OperationId("c".repeat(48)), "authority owner");
@@ -35,6 +38,7 @@ class AuditGateTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4045")
     @Test
     @DisplayName("S3-UC-02 an audit that must come first and fails stops the operation with StepFailed(DECISION_AUDIT, AUDIT_FAILED) and keeps the cause")
     void decisionAuditFailureIsADispatchRefusal() {
@@ -48,6 +52,7 @@ class AuditGateTest {
         assertThat(audit.attempts).containsExactly(EVENT);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4046")
     @Test
     @DisplayName("S3-UC-02 the same conversion at the start step: StepFailed(START_AUDIT, AUDIT_FAILED); no other stage is an audit stage")
     void startAuditFailureAndTheStageCheck() {
@@ -57,6 +62,7 @@ class AuditGateTest {
         assertThatThrownBy(() -> gate.appendBefore(DispatchStage.TARGET_GUARD, EVENT)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4047")
     @Test
     @DisplayName("S3-UC-02 an audit of an outcome that is already stored answers false when it fails, and true when it is written; the exception does not leave")
     void outcomeAuditCannotUndoTheOutcome() {
@@ -67,6 +73,7 @@ class AuditGateTest {
         assertThat(new AuditGate(new FailingAudit()).appendAfter(EVENT)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4048")
     @Test
     @DisplayName("S3-UC-02 a working audit lets the step go on without a conversion")
     void workingAuditChangesNothing() {

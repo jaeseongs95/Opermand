@@ -10,9 +10,13 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import java.time.Duration;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class AdmissionLimitsTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3805")
     @Test
     @DisplayName("the request entrance has 8 active, 32 waiting, 5 seconds and 64 detached by default, and refuses invalid numbers")
     void defaultsAndValidation() {
@@ -27,6 +31,7 @@ class AdmissionLimitsTest {
         assertThatThrownBy(() -> new AdmissionLimits(null, 0, Duration.ofSeconds(1), 0)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3806")
     @Test
     @DisplayName("S2-SC-01 only a queued operation waits in the queue; its entry carries the version the claim is made against")
     void queueEntryComesFromAQueuedOperation() {

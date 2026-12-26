@@ -31,12 +31,16 @@ import org.junit.jupiter.api.Test;
 import org.springframework.boot.json.JsonParseException;
 import org.springframework.boot.json.JsonParser;
 import org.springframework.boot.json.JsonParserFactory;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class MigratePlanUnitTest {
 
     private final JsonParser parser = JsonParserFactory.getJsonParser();
     private final Sha256Digester digester = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3576")
     @Test
     @DisplayName("JsonObject enforces strict types, rejects malformed JSON and non-string map keys, and accepts whole numbers")
     void jsonObjectTypeEnforcement() {
@@ -73,6 +77,7 @@ class MigratePlanUnitTest {
         assertThatThrownBy(() -> syntheticObj.object("badMap")).isInstanceOf(RowRejectedException.class).hasMessageContaining("not text");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3577")
     @Test
     @DisplayName("DecisionReader maps policy denial, negative policy revision, read-only, bypass, and owner modes")
     void decisionReaderBranches() {
@@ -104,6 +109,7 @@ class MigratePlanUnitTest {
         assertThat(reviewReadOnly.reason()).isEqualTo(DecisionReason.NO_MATCHING_RULE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3578")
     @Test
     @DisplayName("OutcomeReader handles defaults, signals, capture/timeout states, dispatch failures, and malformed fields")
     void outcomeReaderBranches() {
@@ -174,6 +180,7 @@ class MigratePlanUnitTest {
             .hasMessageContaining("failure.stage is missing");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3579")
     @Test
     @DisplayName("LegacyTranslator translates denied, cancelled, failed, unknown, accepted, and fallback fields accurately")
     void legacyTranslatorStateAndFallbackCoverage() {
@@ -247,7 +254,7 @@ class MigratePlanUnitTest {
         assertThat(downgradedPlan.spec().targetId().value()).isEqualTo("prod-web-1");
         assertThat(downgradedPlan.spec().profile().value()).isEqualTo("ops");
 
-        // 8. Cancelled WITH execution -> settles; Failed with dispatchFailure -> Step.Refuse; Failed without execution/dispatchFailure -> Step.Refuse(Unclassified)
+        // 8. Canceled WITH execution -> settles; Failed with dispatchFailure -> Step.Refuse; Failed without execution/dispatchFailure -> Step.Refuse(Unclassified)
         String id14 = opId(14);
         Translation cancelledWithExec = translator.translate(row(id14,
             "{\"id\":\"" + id14 + "\",\"kind\":\"command\",\"state\":\"cancelled\",\"createdAt\":" + t0 + ",\"command\":\"sleep 10\","

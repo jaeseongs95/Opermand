@@ -1,11 +1,20 @@
 package io.github.jaeseongs95.opermand.store.journal;
 
+import java.sql.PreparedStatement;
+import java.sql.SQLException;
+import java.sql.Savepoint;
+import java.sql.Types;
 import java.time.Instant;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.jdbc.core.ConnectionCallback;
+import org.springframework.jdbc.core.JdbcOperations;
 
 import io.github.jaeseongs95.opermand.app.history.ExecutionTimelineStore;
 import io.github.jaeseongs95.opermand.app.remote.ExecutionPhase;
@@ -13,21 +22,37 @@ import io.github.jaeseongs95.opermand.app.remote.ExecutionTimeline;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
+import io.github.jaeseongs95.opermand.store.JdbcSavepoints;
+import io.github.jaeseongs95.opermand.store.UtcTimestamps;
 
 /**
  * Append-only {@link ExecutionTimelineStore} over {@code operation_execution_timeline} (V14), falling back to legacy V7 columns on
- * {@code operation_result} only when reading older rows. Inserts one row per reached phase without mutating {@code operation_result}.
+ * {@code operation_result} only when reading older rows. Inserts one row per reached phase without mutating {@code operation_result},
+ * guarding concurrent idempotent inserts with JDBC savepoints so PostgreSQL transactions are never aborted by {@code 23505}.
  */
 public class JdbcExecutionTimelineStore implements ExecutionTimelineStore {
 
+    private static final Logger LOG = LoggerFactory.getLogger(JdbcExecutionTimelineStore.class);
+    private static final JdbcSavepoints SAVEPOINTS = new JdbcSavepoints(LOG);
     private static final List<ExecutionPhase> STORED_PHASES = List.of(ExecutionPhase.CONNECTED, ExecutionPhase.REQUEST_SENT, ExecutionPhase.CLOSED);
+    private static final String INSERT_PHASE_PS_SQL =
+        "INSERT INTO operation_execution_timeline (operation_id, phase, occurred_at) VALUES (?, ?, ?)";
 
     private final OperationResultRowRepository results;
     private final OperationExecutionTimelineRowRepository timelines;
+    private final JdbcOperations jdbcOperations;
+    private final UtcTimestamps timestamps;
 
-    JdbcExecutionTimelineStore(OperationResultRowRepository results, OperationExecutionTimelineRowRepository timelines) {
+    JdbcExecutionTimelineStore(
+        OperationResultRowRepository results,
+        OperationExecutionTimelineRowRepository timelines,
+        JdbcOperations jdbcOperations,
+        UtcTimestamps timestamps
+    ) {
         this.results = results;
         this.timelines = timelines;
+        this.jdbcOperations = Objects.requireNonNull(jdbcOperations, "jdbcOperations");
+        this.timestamps = Objects.requireNonNull(timestamps, "timestamps");
     }
 
     @Override
@@ -35,10 +60,7 @@ public class JdbcExecutionTimelineStore implements ExecutionTimelineStore {
         Objects.requireNonNull(operationId, "operationId");
         Objects.requireNonNull(timeline, "timeline");
         results.findById(operationId.value()).orElseThrow(() -> new RequestRefusedException(OperationErrorCode.INVALID_OPERATION_RECORD));
-        Map<String, Instant> existing = new HashMap<>();
-        for (OperationExecutionTimelineRow row : timelines.findByOperationId(operationId.value())) {
-            existing.put(row.phase(), row.occurredAt());
-        }
+        Map<String, Instant> existing = loadPhaseMap(operationId.value());
         for (ExecutionPhase phase : STORED_PHASES) {
             Instant occurredAt = timeline.at(phase).orElse(null);
             if (occurredAt == null) {
@@ -51,8 +73,44 @@ public class JdbcExecutionTimelineStore implements ExecutionTimelineStore {
                 }
                 continue;
             }
-            timelines.insertPhase(operationId.value(), phase.name(), occurredAt);
+            if (!insertPhaseSafely(operationId.value(), phase.name(), occurredAt)) {
+                Instant winner = loadPhaseMap(operationId.value()).get(phase.name());
+                if (winner == null || !winner.equals(occurredAt)) {
+                    throw new RequestRefusedException(OperationErrorCode.INVALID_OPERATION_RECORD);
+                }
+            }
         }
+    }
+
+    private boolean insertPhaseSafely(String operationId, String phase, Instant occurredAt) {
+        LocalDateTime writtenAt = timestamps.write(occurredAt);
+        Boolean inserted = jdbcOperations.execute((ConnectionCallback<Boolean>) conn -> {
+            Savepoint savepoint = conn.getAutoCommit() ? null : conn.setSavepoint();
+            try (PreparedStatement ps = conn.prepareStatement(INSERT_PHASE_PS_SQL)) {
+                ps.setString(1, operationId);
+                ps.setString(2, phase);
+                ps.setObject(3, writtenAt, Types.TIMESTAMP);
+                int rows = ps.executeUpdate();
+                SAVEPOINTS.releaseIfPresent(conn, savepoint);
+                return rows == 1;
+            } catch (SQLException ex) {
+                if (SAVEPOINTS.hasUniqueViolationSqlState(ex)) {
+                    SAVEPOINTS.rollbackAndRelease(conn, savepoint);
+                    return false;
+                }
+                SAVEPOINTS.rollbackAndReleaseOnError(conn, savepoint, ex);
+                throw ex;
+            }
+        });
+        return Boolean.TRUE.equals(inserted);
+    }
+
+    private Map<String, Instant> loadPhaseMap(String operationId) {
+        Map<String, Instant> existing = new HashMap<>();
+        for (OperationExecutionTimelineRow row : timelines.findByOperationId(operationId)) {
+            existing.put(row.phase(), row.occurredAt());
+        }
+        return existing;
     }
 
     @Override

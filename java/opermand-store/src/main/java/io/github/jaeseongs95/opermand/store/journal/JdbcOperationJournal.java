@@ -22,7 +22,9 @@ import io.github.jaeseongs95.opermand.domain.operation.Admission;
 import io.github.jaeseongs95.opermand.domain.operation.NewOperation;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationEvent;
+import io.github.jaeseongs95.opermand.domain.operation.OperationInput;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
+import io.github.jaeseongs95.opermand.domain.operation.RecordedResult;
 
 /**
  * {@link OperationJournal} over the journal tables (design 8.2 V1, 2.x {@code operation-store.mjs}). Transaction boundaries belong to the calling service
@@ -59,9 +61,36 @@ public class JdbcOperationJournal implements OperationJournal {
         return accept(spec, admission, id, at, null, beforeInsert);
     }
 
+    /** Prepares encrypted input body attachments outside any database transaction for {@link #acceptForImport}. */
+    public PreparedImportAttachments prepareInputForImport(OperationInput input) {
+        return new PreparedImportAttachments(storage.prepareInput(input));
+    }
+
+    /** Prepares encrypted result body attachment outside any database transaction for {@link #saveForImport}. */
+    public PreparedImportAttachments prepareResultForImport(RecordedResult result) {
+        return new PreparedImportAttachments(storage.prepareResult(result));
+    }
+
+    /** Best-effort deletion of import attachments prepared outside a transaction that was never committed. */
+    public void discardPreparedForImport(PreparedImportAttachments prepared) {
+        if (prepared != null) {
+            storage.discardPrepared(prepared.unwrap());
+        }
+    }
+
     /** Admits a migrated operation and returns the persisted domain {@link Operation} directly. */
     public Operation acceptForImport(NewOperation spec, Admission admission, OperationId id, Instant at) {
         return accept(spec, admission, id, at, () -> { }).operation();
+    }
+
+    /** Admits a migrated operation using attachments already prepared outside the database transaction. */
+    public Operation acceptForImport(NewOperation spec, Admission admission, OperationId id, Instant at, PreparedImportAttachments prepared) {
+        return accept(spec, admission, id, at, prepared == null ? null : prepared.unwrap(), () -> { }).operation();
+    }
+
+    /** Persists a migrated operation step using an optional result attachment already prepared outside the database transaction. */
+    public Operation saveForImport(Operation next, long expectedVersion, PreparedImportAttachments prepared) {
+        return save(next, expectedVersion, prepared == null ? null : prepared.unwrap(), () -> { });
     }
 
     @Override

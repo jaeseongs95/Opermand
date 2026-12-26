@@ -14,9 +14,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class StorageLocationTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4281")
     @Test
     @DisplayName("accepts local filesystem supporting POSIX or ACL views (including non-existent child directory)")
     void acceptsLocalFilesystem(@TempDir Path dir) {
@@ -26,6 +30,7 @@ class StorageLocationTest {
         assertThat(result.networkFilesystem()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4282")
     @Test
     @DisplayName("refuses filesystem supporting neither posix nor acl with store name, type, missing views, and remediation")
     void refusesUnsupportedFilesystem(@TempDir Path dir) {
@@ -40,6 +45,7 @@ class StorageLocationTest {
             .hasMessageContaining("remediation");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4283")
     @Test
     @DisplayName("flags network filesystems (NFS/CIFS) as networkFilesystem=true and wraps IOException in UnsafeStorageException")
     void detectsNetworkFilesystemsAndWrapsIoFailure(@TempDir Path dir) {
@@ -59,6 +65,7 @@ class StorageLocationTest {
             .hasMessageContaining("IOException");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4284")
     @Test
     @DisplayName("rejects UNC, mixed-slash UNC, and Win32 device paths before any filesystem I/O")
     void rejectsUncAndDevicePathsBeforeFilesystemIo(@TempDir Path dir) {
@@ -96,6 +103,7 @@ class StorageLocationTest {
         assertThat(StorageLocationValidator.isUncOrDevicePath("\\relative\\path")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4285")
     @Test
     @DisplayName("validate(String) rejects null or blank values and trims valid local directory strings")
     void validatesRawStringDataDir(@TempDir Path dir) {

@@ -10,9 +10,13 @@ import org.junit.jupiter.api.Test;
 import io.github.jaeseongs95.opermand.domain.capacity.Capacity;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class CommandNamesAndConcurrencyLimitsTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3653")
     @Test
     @DisplayName("CommandNames enforces null-safe containsKey, containsAllKeys, equals, hashCode, and toString")
     void commandNamesKeyLookupAndValueSemantics() {
@@ -26,10 +30,12 @@ class CommandNamesAndConcurrencyLimitsTest {
         assertThat(first.containsAllKeys(List.of("git", "rm"))).isFalse();
         assertThat(first).isEqualTo(same).hasSameHashCodeAs(same);
         assertThat(first).isNotEqualTo(other);
-        assertThat(first.equals("not-command-names")).isFalse();
+        Object notCommandNames = new Object();
+        assertThat(first.equals(notCommandNames)).isFalse();
         assertThat(first.toString()).startsWith("CommandNames[names=").contains("git");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3654")
     @Test
     @DisplayName("ConcurrencyLimits withoutTargetQueueCapacity removes existing override and returns self when absent")
     void concurrencyLimitsWithoutTargetQueueCapacity() {

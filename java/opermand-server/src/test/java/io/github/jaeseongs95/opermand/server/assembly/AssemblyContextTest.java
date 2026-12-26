@@ -65,6 +65,8 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * S3-UC-08: the minimal assembly of the server. The store and the use cases are in one context; the four values that the store asks for are made from the settings; the
@@ -72,6 +74,7 @@ import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
  * faked: the staged file, its copy, the admitted upload, the transfer, the settlement in the journal, the timeline, the release of the pinned artifact; the read of a file into
  * a ready artifact. The execution of a command through the real dispatcher and the real SSH adapter is {@link FullAssemblyFlowTest}.
  */
+@VeridgerKind("INT")
 @AssemblyTest
 class AssemblyContextTest {
 
@@ -142,6 +145,7 @@ class AssemblyContextTest {
         jdbc.update("UPDATE storage_budget SET charged_bytes = 0, item_count = 0 WHERE scope = 'ARTIFACT'");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1030")
     @Test
     @DisplayName("S3-UC-08: StorageRoots and ArtifactLimits are made from the settings, the DB AuditLog bean is wired, the transfer limit is the artifact limit, and the folders are protected")
     void theValueBeansAreMadeFromTheSettings() {
@@ -153,6 +157,7 @@ class AssemblyContextTest {
         assertThat(protection.check()).isEqualTo(new ProtectionCheck.Protected());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1031")
     @Test
     @DisplayName("S3-UC-08 / design 4.4: the file I/O of the stores (usable space of both stores) is done outside a transaction, and the reaper of the artifacts runs on the real store")
     void theFileIoIsOutsideATransaction() {
@@ -163,6 +168,7 @@ class AssemblyContextTest {
         assertThat(reaper.reap()).isNotNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1032")
     @Test
     @DisplayName("S3-UC-08: one upload runs from the staged file to the settled operation: stage, copy, admit, transfer, settle in the journal as COMPLETED, record the timeline, unpin the copy")
     void anUploadRunsFromTheStagedFileToTheSettledOperation() {
@@ -196,6 +202,7 @@ class AssemblyContextTest {
         assertThat(staged.stat(OWNER, uuid).artifact().state()).as("a copy keeps the staged file").isNotNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1033")
     @Test
     @DisplayName("S3-UC-08: one download runs to a verified, ready artifact whose digest and size are the bytes the target served")
     void aDownloadRunsToAReadyArtifact() {

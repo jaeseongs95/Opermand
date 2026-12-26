@@ -7,6 +7,8 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * the processors and the heap of the test JVM that Gradle forked are the ones the run stated with -Pportal.test.cpus and
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.Test;
  * (its command line and Runtime), not at the build script. The build hands over what the run stated as the system properties portal.test.stated.cpus and
  * portal.test.stated.heap, and leaves them out when the run stated nothing.
  */
+@VeridgerKind("INT")
 class TestJvmSizeTest {
 
     private static final Pattern SIZE = Pattern.compile("([1-9][0-9]*)([kKmMgG]?)");
@@ -26,6 +29,7 @@ class TestJvmSizeTest {
         return ManagementFactory.getRuntimeMXBean().getInputArguments();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0393")
     @Test
     void theProcessorCountIsTheStatedOneAndOtherwiseNotLimited() {
         List<String> flags = jvmArguments().stream().filter(argument -> argument.startsWith("-XX:ActiveProcessorCount")).toList();
@@ -37,6 +41,7 @@ class TestJvmSizeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0394")
     @Test
     void theHeapIsTheStatedOneAndOtherwiseGradlesOwnDefault() {
         List<String> flags = jvmArguments().stream().filter(argument -> argument.startsWith("-Xmx")).toList();

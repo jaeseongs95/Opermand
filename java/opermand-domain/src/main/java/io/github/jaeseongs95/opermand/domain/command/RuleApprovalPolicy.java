@@ -18,7 +18,7 @@ import java.util.Objects;
  *       privileged account, a read-only command is judged like any other (it could print secrets, or run a program an automatic upload put in a repository).</li>
  *   <li>The kind's own screening of the rule (sudo switch, approved names, the source conditions): a command whose names are all approved runs
  *       ({@link DecisionReason#COMMAND_SET}); a screening that stops it names its reason and leaves it to the owner.</li>
- *   <li>Otherwise: the owner decides ({@link DecisionReason#NO_MATCHING_RULE}). Submitted source never runs by rule alone, since no model judges it any more.</li>
+ *   <li>Otherwise: the owner decides ({@link DecisionReason#NO_MATCHING_RULE}). Submitted source never runs by rule alone, since no model judges it anymore.</li>
  * </ol>
  * An upload or a download is never refused by a rule; it runs only under its switch, otherwise the owner decides (2.x files.mjs:34, app.mjs:273-284).
  */

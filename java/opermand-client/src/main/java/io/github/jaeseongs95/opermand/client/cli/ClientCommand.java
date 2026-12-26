@@ -84,6 +84,8 @@ public final class ClientCommand {
     private static final Logger LOG = LoggerFactory.getLogger(ClientCommand.class);
     public static final long MAX_WAIT_TIMEOUT_MS = 86_340_000L;
     public static final long DEFAULT_DAEMON_WAIT_SLICE_MS = 30_000L;
+    static final long HOOK_IPC_TIMEOUT_MS = 1_000L;
+    static final long HOOK_REGISTER_IPC_TIMEOUT_MS = 2_000L;
     private static final long DAEMON_STOP_WAIT_TIMEOUT_MS = 5_000L;
     private static final long DAEMON_STOP_POLL_INTERVAL_MS = 25L;
     private static final int MAX_STDIN_BYTES = 262_144;
@@ -153,6 +155,9 @@ public final class ClientCommand {
     private final OperationObserver operationObserver;
     private final boolean customUploadTransport;
     private final boolean customOperationObserver;
+    private volatile HttpClient defaultHttpClient;
+    private volatile UploadTransport defaultUploadTransport;
+    private volatile OperationObserver defaultOperationObserver;
     private final Digester digester;
     private final CommandRunner commandRunner;
     private final OperationWatcher.Sleeper watcherSleeper;
@@ -163,15 +168,14 @@ public final class ClientCommand {
     private static final SafeFilesystem SHARED_SAFE_FS = new SafeFilesystem();
 
     public ClientCommand(Environment environment, JsonMapper jsonMapper, Clock clock, PrintStream out, PrintStream err, InputStream in) {
-        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
         this.environment = Objects.requireNonNull(environment, "environment");
         this.jsonMapper = Objects.requireNonNull(jsonMapper, "jsonMapper");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.out = Objects.requireNonNull(out, "out");
         this.err = Objects.requireNonNull(err, "err");
         this.in = Objects.requireNonNull(in, "in");
-        this.uploadTransport = new HttpUploadTransport(httpClient, jsonMapper);
-        this.operationObserver = new HttpOperationObserver(httpClient, jsonMapper);
+        this.uploadTransport = null;
+        this.operationObserver = null;
         this.customUploadTransport = false;
         this.customOperationObserver = false;
         this.digester = new Sha256Digester();
@@ -310,6 +314,20 @@ public final class ClientCommand {
         this.watcherSleeper = Objects.requireNonNull(watcherSleeper, "watcherSleeper");
         this.daemonWaitSliceMs = Math.clamp(daemonWaitSliceMs, 1L, 60_000L);
         this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
+    }
+
+    static boolean isFastHookInvocation(String[] args) {
+        try {
+            ParsedArgs parsed = parseArgs(args == null ? new String[0] : args);
+            return parsed.subcommand == null
+                && !parsed.help
+                && parsed.host != null
+                && !parsed.host.isBlank()
+                && !parsed.wait
+                && !parsed.tokenStdin;
+        } catch (IllegalArgumentException ex) {
+            return false;
+        }
     }
 
     public int run(String[] args) {
@@ -764,13 +782,52 @@ public final class ClientCommand {
         return new CloudflareAccessHeaderProvider(cfPath, svcId, svcSecret, commandRunner, clock);
     }
 
+    private HttpClient lazyHttpClient() {
+        HttpClient existing = defaultHttpClient;
+        if (existing != null) {
+            return existing;
+        }
+        synchronized (this) {
+            if (defaultHttpClient == null) {
+                defaultHttpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
+            }
+            return defaultHttpClient;
+        }
+    }
+
+    private OperationObserver lazyOperationObserver() {
+        OperationObserver existing = defaultOperationObserver;
+        if (existing != null) {
+            return existing;
+        }
+        synchronized (this) {
+            if (defaultOperationObserver == null) {
+                defaultOperationObserver = new HttpOperationObserver(lazyHttpClient(), jsonMapper);
+            }
+            return defaultOperationObserver;
+        }
+    }
+
+    private UploadTransport lazyUploadTransport() {
+        UploadTransport existing = defaultUploadTransport;
+        if (existing != null) {
+            return existing;
+        }
+        synchronized (this) {
+            if (defaultUploadTransport == null) {
+                defaultUploadTransport = new HttpUploadTransport(lazyHttpClient(), jsonMapper);
+            }
+            return defaultUploadTransport;
+        }
+    }
+
     private OperationObserver resolveOperationObserver(ParsedArgs parsed, String routeCloudflared) {
         if (customOperationObserver) {
             return operationObserver;
         }
         CloudflareAccessHeaderProvider provider = buildAccessHeaderProvider(parsed, routeCloudflared);
         if (!provider.isConfigured()) {
-            return operationObserver;
+            return lazyOperationObserver();
         }
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
         return new HttpOperationObserver(httpClient, jsonMapper, provider);
@@ -782,7 +839,7 @@ public final class ClientCommand {
         }
         CloudflareAccessHeaderProvider provider = buildAccessHeaderProvider(parsed, null);
         if (!provider.isConfigured()) {
-            return uploadTransport;
+            return lazyUploadTransport();
         }
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(15)).build();
         return new HttpUploadTransport(httpClient, jsonMapper, provider);
@@ -960,7 +1017,7 @@ public final class ClientCommand {
             Path safeWatchConfig = CompletionInbox.validateSafePath(watchConfigRaw);
             Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
             SafeFilesystem fs = new SafeFilesystem();
-            DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, fs);
+            DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, fs, HOOK_IPC_TIMEOUT_MS);
             Optional<JsonNode> status = ipcClient.send(DaemonIpcCommand.STATUS, Map.of());
             if (status.isPresent() && status.orElseThrow().path("ok").asBoolean(false)) {
                 return;
@@ -1289,7 +1346,7 @@ public final class ClientCommand {
         PendingOperation op
     ) {
         Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
-        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem());
+        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem(), HOOK_REGISTER_IPC_TIMEOUT_MS);
         String routeName = parsed.routeName;
         if ((routeName == null || routeName.isBlank()) && routeConfig != null && !routeConfig.routes().isEmpty()) {
             WatchRouteConfig.Route matched = routeConfig.matchTool(context.toolName, context.mcpServerName, context.mcpToolName).orElse(null);
@@ -1379,7 +1436,7 @@ public final class ClientCommand {
             return Optional.empty();
         }
         Path stateDir = resolveStateDir(parsed, inbox.inboxFile());
-        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem());
+        DaemonIpcClient ipcClient = new DaemonIpcClient(stateDir, jsonMapper, new SafeFilesystem(), HOOK_IPC_TIMEOUT_MS);
         Map<String, Object> req = new LinkedHashMap<>();
         req.put("host", host);
         req.put("sessionId", sessionId);

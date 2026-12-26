@@ -52,11 +52,14 @@ import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The registry with the 2.x default limits (512 MiB budget, 64 MiB per file, 10 minute staging) and no disk margin, so that these cases never depend on how full the
  * disk of the machine is. The slice rolls every test back.
  */
+@VeridgerKind("INT")
 @StoreTest
 @Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactTestStorage.class})
 class JdbcArtifactRegistryTest {
@@ -86,6 +89,7 @@ class JdbcArtifactRegistryTest {
         return registry.reserve(spec, fixtures.at(), ArtifactFixtures.UNLIMITED_DISK);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0608")
     @Test
     @DisplayName("eight files of the 64 MiB limit fill the 512 MiB budget with no content allocated; the ninth is refused; releasing all gives it back")
     void eightLimitFilesFillTheDefaultBudget() {
@@ -105,6 +109,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.holding()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0609")
     @Test
     @DisplayName("a staging upload expires after 10 minutes and is listed from that instant on; a submitted upload is pinned and never listed")
     void aStagingUploadExpiresAndASubmittedOneIsPinned() {
@@ -125,6 +130,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.expired(ArtifactFixtures.T0.plus(Duration.ofHours(2)))).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0610")
     @Test
     @DisplayName("S3-AR-07: a submitted upload is pinned and not listed; once its operation settled, unpin gives it back to the expiry, and a second unpin changes nothing")
     void anUnpinnedArtifactExpiresAgain() {
@@ -141,6 +147,7 @@ class JdbcArtifactRegistryTest {
         assertRefused(() -> registry.unpin(new ArtifactId("9".repeat(48)), UnpinReason.OPERATION_SETTLED), ArtifactErrorCode.ARTIFACT_NOT_FOUND);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0611")
     @Test
     @DisplayName("a download reserves the largest size, receives fewer bytes and completes with the real size, so the charge falls to what was received; an upload cannot complete this way")
     void aCompletedDownloadChargesWhatItReceived() {
@@ -161,6 +168,7 @@ class JdbcArtifactRegistryTest {
         assertRefused(() -> registry.completeDownload(upload, fixtures.digest(bytes)), ArtifactErrorCode.ARTIFACT_NOT_WRITABLE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0612")
     @Test
     @DisplayName("(store half): a download is reserved with no bytes and sized to what the target announced, before any byte; a download that has received a byte, an upload, a negative size and an unknown id are refused")
     void aDownloadIsSizedToTheAnnouncedSize() {
@@ -182,6 +190,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.budget().chargedBytes()).as("the refusals changed nothing: 12 and 4").isEqualTo(16);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0613")
     @Test
     @DisplayName("chunks are acknowledged in order, the registry keeps the received count and every chunk digest, and a repeated or skipped chunk number is a conflict")
     void chunksAreAcknowledgedInOrder() {
@@ -207,6 +216,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(5);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0614")
     @Test
     @DisplayName("a completed download keeps its expiry (+1 hour) and its charge in the metadata; the row is released only after the bytes are marked for deletion")
     void aCompletedDownloadKeepsExpiryAndCharge() {
@@ -227,6 +237,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.budget().chargedBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0615")
     @Test
     @DisplayName("the operation made from an upload is bound to it; the same operation is answered again, another one is refused, a partial upload cannot be submitted")
     void theSubmissionIsBoundToTheArtifact() {
@@ -241,6 +252,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.find(ready).orElseThrow().submission()).isEqualTo(new ArtifactSubmission.SubmittedAs(OPERATION_A));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0616")
     @Test
     @DisplayName("an expired partial upload accepts no more bytes once it is marked for deletion, and its release gives the budget back")
     void anExpiredPartialUploadIsReleased() {
@@ -257,6 +269,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.chunks(id)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0617")
     @Test
     @DisplayName("the budget is counted in bytes, not in items: 101 empty files are accepted and each charges one byte")
     void theBudgetIsInBytesNotItems() {
@@ -269,6 +282,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(101);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0618")
     @Test
     @DisplayName("pending (pinned) and partial artifacts keep every field; only the finished artifact is listed as expired and its release leaves the others' charge")
     void pendingAndPartialArtifactsAreKept() {
@@ -292,6 +306,7 @@ class JdbcArtifactRegistryTest {
         assertThat(partialBefore.state()).isEqualTo(ArtifactState.STAGING);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0619")
     @Test
     @DisplayName("releasing an unknown or already released artifact is a repeatable no-op; the artifact is gone from find")
     void releasingAnUnknownArtifactRepeats() {
@@ -305,6 +320,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.budget().chargedBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0620")
     @Test
     @DisplayName("a chunk past the declared size is refused, nothing is written after READY, an empty file is accepted, and a second digest for a READY file is a hash mismatch")
     void binaryAndEmptyUploadsAreBoundToTheirDigest() {
@@ -323,6 +339,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.find(id).orElseThrow().spec().fileName().value()).isEqualTo("한글.bin");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0621")
     @Test
     @DisplayName("a file that has not received all its bytes cannot be marked ready; a reserved file that received nothing is released with its budget")
     void anIncompleteUploadCannotBeMarkedReady() {
@@ -335,6 +352,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.budget().chargedBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0622")
     @Test
     @DisplayName("S3-AR-08: a staged file keeps its public UUID, owner and key, has no target and no path, the registry port finds it by owner and key (the retry of a begin gets the same UUID), and the same owner and key (or the same UUID) cannot be reserved twice")
     void aStagedFileIsBoundToItsOwnerAndKey() {
@@ -365,6 +383,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.actions(id)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0623")
     @Test
     @DisplayName("findStagedByKey and findTransferByKey expose cross-purpose (owner, operationKey) collisions while reserve enforces uq_artifact_owner_key")
     void crossPurposeOwnerAndKeyCollisionsAreDetectedAndRefused() {
@@ -394,6 +413,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(chargedBeforeConflict);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0624")
     @Test
     @DisplayName("a staged operation key with a trailing CR or LF is refused at the store, a digest or UUID with one is no value, and nothing is stored")
     void lineBreakSuffixesAreRefused() {
@@ -411,6 +431,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.findStaged(uuid).orElseThrow().id()).isEqualTo(id);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0625")
     @Test
     @DisplayName("an empty file charges one byte, and a file whose expiry equals the instant is listed as expired")
     void anEmptyFileChargesOneByteAndTheExpiryIsInclusive() {
@@ -425,6 +446,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.budget().chargedBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0626")
     @Test
     @DisplayName("a consumed staged file keeps its size and digest, charges one byte once, answers a repeated completion with the same row and refuses another reason")
     void theConsumeTombstoneChargesOneByte() {
@@ -460,6 +482,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.budget().chargedBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0627")
     @Test
     @DisplayName("a staging file cannot be moved, an already marked-for-deletion file cannot be consumed, a state that is not CONSUMING cannot be completed, and a staging file may begin removal")
     void consumeNeedsAReadyFile() {
@@ -473,6 +496,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.beginConsume(staging, ConsumeReason.REMOVED).state()).isEqualTo(ArtifactState.CONSUMING);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0628")
     @Test
     @DisplayName("the Windows path and the POSIX path, the target id, the revision and the binding of a transfer are kept as given; an invalid Windows path is no value at all")
     void bothPathSyntaxesAreKept() {
@@ -496,6 +520,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.holding()).hasSize(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0629")
     @Test
     @DisplayName("(store half): a download keeps the target, revision and binding it was bound to and its one hour retention; an upload keeps overwrite mode, elevation and protocol")
     void theBindingFieldsAreKept() {
@@ -516,6 +541,7 @@ class JdbcArtifactRegistryTest {
         assertThat(destination.binding()).isEqualTo(BindingKind.BOUND);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0630")
     @Test
     @DisplayName("staged actions: one use per (artifact, operation key), the state moves forward only, an unknown artifact is refused, and the release removes the actions")
     void stagedActionsMoveForwardOnly() {
@@ -542,6 +568,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.actions(id)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0631")
     @Test
     @DisplayName("staged actions: the use of a staged file is found by the operation it was submitted for; another operation finds nothing, and the release of the artifact takes the answer away")
     void anActionIsFoundByItsOperation() {
@@ -558,6 +585,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.actionOf(OPERATION_A)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0632")
     @Test
     @DisplayName("deletion: an artifact marked for deletion charges nothing (its bytes are being removed), and it is not in the listing of expired artifacts")
     void aDeletingArtifactChargesNothing() {
@@ -569,6 +597,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.holding()).extracting(ArtifactRecord::state).containsExactly(ArtifactState.DELETING);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0633")
     @Test
     @DisplayName("beginDeleteIfPresent answers an unknown id with false and changes nothing; a STAGING or READY row becomes DELETING; a DELETING row is answered as it is; a row in use or consumed is refused")
     void beginDeleteIfPresentAnswersAnUnknownIdWithoutAnException() {
@@ -605,6 +634,7 @@ class JdbcArtifactRegistryTest {
         assertThat(registry.find(consuming).orElseThrow().state()).isEqualTo(ArtifactState.CONSUMING);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0634")
     @Test
     @DisplayName("an artifact that the reap listed as expired and that a submit pinned afterwards is not marked for deletion; it stays READY and pinned, and it charges its bytes")
     void aReapCannotDeleteWhatASubmitPinnedAfterTheList() {

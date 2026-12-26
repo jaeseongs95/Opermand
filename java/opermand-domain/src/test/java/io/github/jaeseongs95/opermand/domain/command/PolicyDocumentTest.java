@@ -13,10 +13,14 @@ import java.util.ArrayList;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** S2-PO-01: the invariants of the policy document, the rule, the policy snapshot and the rule lookup. */
+@VeridgerKind("UNIT")
 class PolicyDocumentTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3655")
     @Test
     @DisplayName("S2-PO-01 a policy has at most 32 target rules, one per target")
     void atMostThirtyTwoTargetsOnePerTarget() {
@@ -30,6 +34,7 @@ class PolicyDocumentTest {
         assertThatThrownBy(() -> new CommandPolicyDocument(List.of(ruleFor("same"), ruleFor("same")))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3656")
     @Test
     @DisplayName("S2-PO-01 a side of a rule lists at most 128 names, each once; Windows names are the same name in another letter case")
     void namesAreBoundedAndUnique() {
@@ -46,6 +51,7 @@ class PolicyDocumentTest {
         assertThat(new CommandNames(List.of(new LinuxPolicyName("Ls"), new LinuxPolicyName("ls"))).names()).hasSize(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3657")
     @Test
     @DisplayName("S2-PO-01 a POSIX name starts with a letter, digit or underscore and has at most 80 characters of the allowed set")
     void posixNames() {
@@ -57,6 +63,7 @@ class PolicyDocumentTest {
         assertThat(LinuxPolicyName.parse("python3.12")).isEqualTo(new NormalizedName.Accepted(new LinuxPolicyName("python3.12")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3658")
     @Test
     @DisplayName("S2-PO-01 a Windows name is a module-qualified cmdlet, an executable name or an absolute executable path, in normal form lower case with backslashes")
     void windowsNames() {
@@ -71,6 +78,7 @@ class PolicyDocumentTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3659")
     @Test
     @DisplayName("S2-PO-01 a rule for a Linux target lists POSIX names and a rule for a Windows target lists Windows names, not mixed")
     void namesFollowThePlatform() {
@@ -79,6 +87,7 @@ class PolicyDocumentTest {
         assertThat(rule(TargetOs.WINDOWS, new CommandNames(List.of(new WindowsPolicyName("tool.exe")))).os()).isEqualTo(TargetOs.WINDOWS);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3660")
     @Test
     @DisplayName("a rule applies to its own target, connection identity, write profile and OS; any mismatch returns NoRule")
     void ruleLookup() {
@@ -99,6 +108,7 @@ class PolicyDocumentTest {
         assertThat(stored.ruleFor(RuleFixture.TARGET, TargetConnection.of("b".repeat(64)), RuleFixture.PROFILE, TargetOs.LINUX)).isInstanceOf(RuleLookup.NoRule.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3661")
     @Test
     @DisplayName("S2-PO-01 a policy is replaced only by someone who saw the current revision; the second of two writers of one revision gets the conflict")
     void snapshotReplacement() {
@@ -116,6 +126,7 @@ class PolicyDocumentTest {
         assertThatThrownBy(() -> new PolicySnapshot(-1, CommandPolicyDocument.empty())).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3662")
     @Test
     @DisplayName("a denied name is found among the names of the line and among the words of the text, even inside a path")
     void deniedNamesInWords() {
@@ -130,6 +141,7 @@ class PolicyDocumentTest {
         assertThat(RuleFixture.rule().build().denies(names, new CommandText("rm x"))).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3663")
     @Test
     @DisplayName("S2-PO-01 sudo is approved by name only when the switch is on; the preapproved names leave sudo out otherwise")
     void preapprovedNames() {
@@ -143,6 +155,7 @@ class PolicyDocumentTest {
         assertThat(on.approves(new CommandLineAnalysis(List.of("id"), Completeness.INCOMPLETE, SudoUse.NO_SUDO))).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3664")
     @Test
     @DisplayName("S2-PO-01 a rule needs every part: a missing value is a programming error, and a switch left out is off")
     void everyPartIsRequired() {

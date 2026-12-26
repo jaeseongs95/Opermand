@@ -72,10 +72,13 @@ import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * End-to-end functional integration tests for the U6 Admin HTTP API over real embedded Tomcat.
  */
+@VeridgerKind("INT")
 class AdminApiFunctionalTest {
 
     private static final String MCP_TOKEN = "mcp-admin-func-token";
@@ -115,9 +118,10 @@ class AdminApiFunctionalTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1008")
     @Test
     @DisplayName("exercises devices, reconciliation, approve/deny, transfers, staged uploads, capability downloads, capacity, policy, and maintenance")
-    void exercisesAdminApiEndToEnd(@TempDir Path root) throws Exception {
+    void exercisesAdminApiEndToEnd(@TempDir Path root) throws java.io.IOException {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), PROFILES_TOML, StandardCharsets.UTF_8);
 
@@ -382,6 +386,7 @@ class AdminApiFunctionalTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1009")
     @Test
     @DisplayName("isolates direct upload staging, operation observation, and download links by device token owner without blocking owner access")
     void enforcesDeviceOwnershipIsolationAcrossTransfersOperationsAndDownloads(@TempDir Path root) throws Exception {

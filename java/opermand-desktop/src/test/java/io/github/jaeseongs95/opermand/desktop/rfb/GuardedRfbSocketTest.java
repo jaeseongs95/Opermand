@@ -22,7 +22,10 @@ import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.desktop.model.DesktopFailureClassifier;
 import io.github.jaeseongs95.opermand.domain.error.DesktopErrorCode;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class GuardedRfbSocketTest {
 
     private static final byte[] BANNER_33 = "RFB 003.003\n".getBytes(StandardCharsets.US_ASCII);
@@ -32,6 +35,7 @@ class GuardedRfbSocketTest {
 
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0200")
     @Test
     @DisplayName("Delegates socket options, addresses, half-close operations, and close state to underlying TCP socket")
     void delegatesSocketPropertiesAndHalfCloseOperations() throws Exception {
@@ -67,6 +71,7 @@ class GuardedRfbSocketTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0201")
     @Test
     @DisplayName("Handles single-byte reads, zero-length reads, partial pending-buffer reads, EOF, and split banner writes")
     void handlesSingleByteZeroLengthPartialPendingAndEofBannerReads() throws Exception {
@@ -119,6 +124,7 @@ class GuardedRfbSocketTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0202")
     @Test
     @DisplayName("Enforces RFB 3.3 security types, reason-length boundaries, VNC auth, and passthrough fallback")
     void handlesRfb33SecurityNegotiationAndBoundaries() throws Exception {
@@ -209,6 +215,7 @@ class GuardedRfbSocketTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0203")
     @Test
     @DisplayName("Enforces RFB 3.7 and 3.8 security list filtering, choice sequencing, client NONE block, and SecurityResult bounds")
     void handlesRfb37And38SecurityNegotiationFilteringAndSecurityChoiceGuards() throws Exception {
@@ -328,6 +335,7 @@ class GuardedRfbSocketTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0204")
     @Test
     @DisplayName("Enforces ServerInit zero/oversized dimensions, exact pixel and name caps, and truncated readExact EOF")
     void enforcesServerInitPixelAndNameBoundariesAndExactEof() throws Exception {
@@ -386,6 +394,7 @@ class GuardedRfbSocketTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0205")
     @Test
     @DisplayName("Blocks post-ServerInit DesktopSize, ExtendedDesktopSize, ServerCutText, ZLib, RRE, and CopyRect OOM/overflow attacks before allocation")
     void blocksPostServerInitOversizedResizeClipboardAndRectAttacks() throws Exception {
@@ -528,6 +537,7 @@ class GuardedRfbSocketTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0206")
     @Test
     @DisplayName("Streams all valid post-ServerInit RFB messages and encodings cleanly while tracking SetPixelFormat bpp changes")
     void streamsAllValidPostServerInitMessagesAndEncodingsWithoutCorruption() throws Exception {
@@ -693,6 +703,7 @@ class GuardedRfbSocketTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0207")
     @Test
     @DisplayName("Tracks unsigned ClientCutText lengths >= 2^31 without sign-flipping and defers SetPixelFormat bpp until raw write succeeds")
     void clientCutTextUnsignedLengthAndDeferredSetPixelFormat() throws Exception {

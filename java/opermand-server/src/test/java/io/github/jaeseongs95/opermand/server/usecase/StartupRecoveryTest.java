@@ -27,12 +27,15 @@ import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.operation.StartAuthority;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * What the start does about the operations that were in flight (stage 3 design 8.2 group G8, S3-UC-05; cases B-493 to B-495): what ran or was being evaluated is
  * unknown and never sent again, what waited for the owner expires, what only queued is dispatched as usual, what ended is not touched, nobody is audited or announced
  * twice. The rows are written to the real journal the way the last run left them.
  */
+@VeridgerKind("INT")
 @UseCaseTest
 class StartupRecoveryTest {
 
@@ -90,6 +93,7 @@ class StartupRecoveryTest {
         return journal.save(running.settle(ExecutionOutcome.exited(0, List.of()), clock.instant()), running.version());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1124")
     @Test
     @DisplayName("S3-UC-05 an operation that was running is unknown and never sent again, a pending one expires, a finished one is not touched, and a queued one is dispatched once; each ended one is announced once and nobody is audited")
     void inFlightOperationsAreClosedAndNothingIsReplayed() throws Exception {
@@ -127,6 +131,7 @@ class StartupRecoveryTest {
         assertThat(audit.actionsOf(wasCompleted.id())).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1125")
     @Test
     @DisplayName("S3-UC-05 a second recovery over the same journal changes nothing")
     void aSecondRecoveryChangesNothing() {

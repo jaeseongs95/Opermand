@@ -18,10 +18,14 @@ import io.github.jaeseongs95.opermand.app.storage.StorageArea;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The guard of the file stores as the use cases ask it: a folder is created private, one that exists is used, one that cannot be is the answer "unprotected". */
+@VeridgerKind("SEC")
 class PrivateStorageProtectionTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0583")
     @Test
     @DisplayName("S3-UC-06, folders that do not exist yet are created private to their owner and are accepted; a second check accepts them too")
     void missingFoldersAreCreatedPrivate(@TempDir Path base) throws IOException {
@@ -39,6 +43,7 @@ class PrivateStorageProtectionTest {
         assertThat(protection.check()).isEqualTo(new ProtectionCheck.Protected());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0584")
     @Test
     @DisplayName("folders that others can use are accepted as they are, so the start and the reapers are not held back by their rights")
     void anOpenFolderIsProtected(@TempDir Path base) throws IOException {
@@ -55,6 +60,7 @@ class PrivateStorageProtectionTest {
         assertThat(protection.check()).isEqualTo(new ProtectionCheck.Protected());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0585")
     @Test
     @DisplayName("a plain file where a folder should be is the answer unprotected, named by its area, with the cause kept; the answer is a value and nothing is thrown")
     void aFileInPlaceOfAFolderIsUnprotected(@TempDir Path base) throws IOException {
@@ -70,6 +76,7 @@ class PrivateStorageProtectionTest {
         assertThat(Files.readString(outputs)).isEqualTo("keep");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0586")
     @Test
     @DisplayName("a file store that cannot make a folder private is the answer unprotected and the folders are not created")
     void aFileStoreWithoutARuleIsUnprotected(@TempDir Path base) {
@@ -83,6 +90,7 @@ class PrivateStorageProtectionTest {
         assertThat(base.resolve("outputs")).doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0587")
     @Test
     @DisplayName("propagates unexpected programming exceptions instead of wrapping them as Unprotected")
     void propagatesUnexpectedRuntimeExceptions(@TempDir Path base) {
@@ -97,6 +105,7 @@ class PrivateStorageProtectionTest {
             .hasMessage("unexpected bug");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0588")
     @Test
     @DisplayName("refuses linked data directory (NTFS junction on Windows, symlink on POSIX) with zero directories created inside external target")
     void linkedDataDirectoryIsRejectedWithoutCreatingSubdirectories(@TempDir Path base) throws Exception {
@@ -119,6 +128,7 @@ class PrivateStorageProtectionTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0589")
     @Test
     @DisplayName("refuses linked area folder before creating any sibling area folders")
     void linkedAreaFolderIsRejectedBeforeCreatingEarlierAreas(@TempDir Path base) throws Exception {

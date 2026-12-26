@@ -8,17 +8,22 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Requirement 6: the history may be longer than anything 2.x allowed (its journal stopped at 10,000 rows and 64 MiB), and the migration moves all of it in one
  * run: no row is dropped to make room, no row is refused for the size of the history, and no limit on the number of operations is applied.
  */
+@VeridgerKind("MIG")
+@Tag("scale")
 class MigrateScaleTest {
 
     private static final int DENIED = 10_000;
@@ -26,6 +31,7 @@ class MigrateScaleTest {
 
     private final MigrationKit kit = new MigrationKit();
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0175")
     @Test
     void moreOperationsThanTheTwoXJournalCouldHoldAreAllMoved(@TempDir Path root) {
         List<LegacyJob> jobs = new ArrayList<>();

@@ -6,9 +6,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class CommandTextTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3835")
     @Test
     @DisplayName("a multiline command is accepted as written: LF, CR LF, here-documents, tabs")
     void multilineInputIsAccepted() {
@@ -19,6 +23,7 @@ class CommandTextTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3836")
     @Test
     @DisplayName("line breaks, tabs and outer white space stay part of the text, so each variant is another command")
     void textIsNeverNormalized() {
@@ -29,6 +34,7 @@ class CommandTextTest {
         assertThat(new CommandText("printf first").isMultiline()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3837")
     @Test
     @DisplayName("S2-VA-02 32768 UTF-8 bytes are accepted for one-, three- and four-byte characters, 32769 is refused")
     void thirtyTwoKibiBytesBoundary() {
@@ -39,6 +45,7 @@ class CommandTextTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3838")
     @Test
     @DisplayName("the control characters and lone surrogates between two lines are refused, as are blank commands")
     void hiddenCharactersAreRefused() {
@@ -56,6 +63,7 @@ class CommandTextTest {
         assertThatThrownBy(() -> new CommandText(null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3839")
     @Test
     @DisplayName("S2-VA-02 a SourceText is 1 to 16384 UTF-8 bytes without NUL or hidden characters besides layout")
     void sourceTextBoundary() {
@@ -73,6 +81,7 @@ class CommandTextTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3840")
     @Test
     @DisplayName("S2-VA-02 Utf8Text refuses a lone surrogate and trims the way JavaScript does, including the no-break space")
     void utf8TextRules() {

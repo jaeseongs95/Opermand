@@ -11,11 +11,15 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class MaintenancePolicyTest {
 
     private final MaintenancePolicy policy = new MaintenancePolicy();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3610")
     @Test
     @DisplayName("S2-ST-01 a queued operation that waits when maintenance begins is refused before dispatch for maintenance, and nothing ran")
     void queuedOperationIsClosed() {

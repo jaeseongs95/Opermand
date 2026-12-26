@@ -25,15 +25,19 @@ import io.github.jaeseongs95.opermand.app.storage.ReapReport;
 import io.github.jaeseongs95.opermand.app.storage.StorageArea;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentId;
 import io.github.jaeseongs95.opermand.domain.attachment.AttachmentRole;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Unit tests for {@link AttachmentReaper}: ReapGate suspension, 1-hour grace window, referenced-attachment immunity, and quarantine fault isolation.
  */
+@VeridgerKind("UNIT")
 class AttachmentReaperTest {
 
     private static final Instant NOW = Instant.parse("2026-11-26T12:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3948")
     @Test
     @DisplayName("AttachmentReaper suspends without touching any files when maintenance is active or storage protection fails")
     void suspendsWhenReapGateDenies() {
@@ -53,6 +57,7 @@ class AttachmentReaperTest {
         assertThat(store.quarantined).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3949")
     @Test
     @DisplayName("AttachmentReaper never quarantines referenced files or files inside the 1-hour grace window, and isolates individual quarantine errors")
     void quarantinesOnlyStaleUnreferencedFilesAndIsolatesErrors() {
@@ -77,6 +82,7 @@ class AttachmentReaperTest {
         assertThat(store.quarantined).doesNotContain(referenced, recent);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3950")
     @Test
     @DisplayName("AttachmentReaper rejects negative gracePeriod, returns empty report when no stale candidates exist, and runs reapOnSchedule")
     void validatesGracePeriodHandlesEmptyCandidatesAndSchedule() {

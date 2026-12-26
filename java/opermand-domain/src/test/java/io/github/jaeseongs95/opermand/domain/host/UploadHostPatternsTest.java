@@ -9,9 +9,13 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class UploadHostPatternsTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0253")
     @Test
     @DisplayName("every shared upload host vector, and a null or 65537 character setting")
     void sharedUploadHostVectors() throws IOException {
@@ -34,6 +38,7 @@ class UploadHostPatternsTest {
         assertThatThrownBy(() -> UploadHostPatterns.parse("x".repeat(65537))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0254")
     @Test
     @DisplayName("every shared match vector: an exact host matches itself, a wildcard matches every host below its domain and nothing else")
     void sharedMatchVectors() throws IOException {
@@ -49,6 +54,7 @@ class UploadHostPatternsTest {
         assertThat(UploadHostPatterns.parse("").allows("files.example.test")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0255")
     @Test
     @DisplayName("the fourteen wrong upload hosts are all refused")
     void wrongUploadHostsAreRefused() {
@@ -60,6 +66,7 @@ class UploadHostPatternsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0256")
     @Test
     @DisplayName("a host label that is Punycode must be a canonical one")
     void punycodeLabels() {
@@ -68,6 +75,7 @@ class UploadHostPatternsTest {
         assertThatThrownBy(() -> UploadHostPatterns.parse("xn--abc-.example")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0257")
     @Test
     @DisplayName("the host name rules that decide the vectors: a numeric last label is an address, the IPv6 and IPv4 canonical forms")
     void hostNameRules() {

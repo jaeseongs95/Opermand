@@ -16,7 +16,7 @@ import tools.jackson.databind.json.JsonMapper;
  */
 public class CommandRiskCatalogLoader {
 
-    static final String RESOURCE = "risk/command-risks.json";
+    public static final String RESOURCE = "risk/command-risks.json";
 
     private final CommandRiskCatalog catalog;
 

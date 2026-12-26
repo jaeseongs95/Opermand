@@ -29,7 +29,10 @@ import io.github.jaeseongs95.opermand.domain.target.TargetCapabilities;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.SourceText;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class TargetPlatformRegistryTest {
 
     /** A platform that only knows which operating system it answers for; the registry calls nothing else. */
@@ -91,6 +94,7 @@ class TargetPlatformRegistryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0524")
     @Test
     @DisplayName("S2-AP-02: one platform per operating system is found by its operating system")
     void everyOsHasOnePlatform() {
@@ -101,12 +105,14 @@ class TargetPlatformRegistryTest {
         assertThat(registry.platformOf(TargetOs.WINDOWS)).isSameAs(windows);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0525")
     @Test
     @DisplayName("S2-AP-02: a missing platform stops the start with IllegalStateException")
     void aMissingPlatformIsRefused() {
         assertThatThrownBy(() -> new TargetPlatformRegistry(List.of(new OnlyOs(TargetOs.LINUX)))).isInstanceOf(IllegalStateException.class).hasMessageContaining("WINDOWS");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0526")
     @Test
     @DisplayName("S2-AP-02: two platforms for one operating system stop the start with IllegalStateException")
     void aDoubledPlatformIsRefused() {
@@ -114,6 +120,7 @@ class TargetPlatformRegistryTest {
             .isInstanceOf(IllegalStateException.class).hasMessageContaining("LINUX");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0527")
     @Test
     @DisplayName("S2-AP-02: in a Spring context the registry collects the platform beans, and a missing one fails the context start")
     void theContextCollectsTheBeans() {

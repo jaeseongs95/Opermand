@@ -7,9 +7,13 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.modelcontextprotocol.spec.McpSchema;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UI")
 class CardResourceTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0139")
     @Test
     @DisplayName("CardResource uses injected Digester for resource URI and serves card HTML")
     void cardResourceUsesDigesterAndBuildsSpecification() {

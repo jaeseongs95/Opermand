@@ -63,7 +63,7 @@ public sealed interface DownloadResult permits DownloadResult.Fetched, DownloadR
     }
 
     /**
-     * The read did not finish: the connection failed or was lost, the time ran out, the owner cancelled or the sink failed. Nothing on the target changed.
+     * The read did not finish: the connection failed or was lost, the time ran out, the owner canceled or the sink failed. Nothing on the target changed.
      *
      * @param cause why
      */

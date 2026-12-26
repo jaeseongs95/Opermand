@@ -8,9 +8,9 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 
 /**
  * Tells every {@link TerminalOperationListener} that an operation ended, in the order of the listeners, when the operation ends. A listener that fails does not stop the others.
- * The call is made in memory, so it is not the only way a listener hears of an end: an application that stops before the call, or a listener that fails, would leave what the
- * listener settles undone. {@code SettlementRecovery} finds those leftovers in the stored state (a pinned artifact, a submitted action of a staged file, whose operation is in a
- * final state) at the start and every minute, and tells the listeners again through this class, so a listener has to be idempotent.
+ * The call is made in memory, so it is not the only way a listener hears of an end: if the application stops before the call, or a listener fails, its work would remain undone.
+ * {@code SettlementRecovery} finds those leftovers in the stored state (such as a pinned artifact or a submitted staged-file action for a final operation) at startup and every minute.
+ * It notifies the listeners again through this class, so every listener must be idempotent.
  */
 public class TerminalNotifier {
 

@@ -26,12 +26,16 @@ import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
 import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * how a failed attempt is recorded. The first case fails the driver's call at the last statement of an attempt (the {@code UPDATE} that turns the claim to
- * SUCCEEDED) and at the {@code commit()} after it, through {@link InterceptingDataSource}, which injects the error of a lost connection and lets every other call reach the real H2
- * database. The second runs on the real H2 behaviour that a DDL statement commits the transaction before it, the claim row included.
+ * How a failed attempt is recorded. The first case uses {@link InterceptingDataSource} to simulate a lost connection at the final {@code UPDATE} (marking the claim SUCCEEDED)
+ * and at the subsequent {@code commit()}, while forwarding all other calls to H2.
+ * The second case relies on H2's real behavior, where a DDL statement commits the preceding transaction, including the claim row.
  */
+@VeridgerKind("MIG")
+@org.junit.jupiter.api.parallel.ResourceLock("logback")
 class MigrationFailureRecordTest {
 
     private static final String MARKER_ROW = "INSERT INTO marker (n) VALUES (1)";
@@ -78,18 +82,21 @@ class MigrationFailureRecordTest {
         assertThat(count(jdbc, "SELECT COUNT(*) FROM marker")).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0222")
     @Test
     @DisplayName("a SQLException at the last statement (the UPDATE of the claim) stops with MIGRATION_FAILED, rolls the script back and leaves the attempt as FAILED; the next start is attempt 2")
     void aFailureOfTheLastStatementIsRecorded() {
         assertTheFailedAttemptIsRecordedAndTheNextSucceeds("prepareStatement");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0223")
     @Test
     @DisplayName("a SQLException at the commit of the attempt stops with MIGRATION_FAILED, rolls the script back and leaves the attempt as FAILED; the next start is attempt 2")
     void aFailureOfTheCommitIsRecorded() {
         assertTheFailedAttemptIsRecordedAndTheNextSucceeds("commit");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0224")
     @Test
     @DisplayName("a non-transactional DDL failure compensates created objects in reverse order so the next attempt with a fixed script succeeds automatically")
     void aHalfAppliedDdlScriptIsCompensatedAutomatically() {
@@ -117,6 +124,7 @@ class MigrationFailureRecordTest {
         assertThat(count(jdbc, "SELECT COUNT(*) FROM half")).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0225")
     @Test
     @DisplayName("crash-resume: if a prior crashed attempt left a FAILED history row and an already-created table, the next attempt resumes cleanly")
     void aCrashedNonTransactionalDdlAttemptResumesCleanly() {

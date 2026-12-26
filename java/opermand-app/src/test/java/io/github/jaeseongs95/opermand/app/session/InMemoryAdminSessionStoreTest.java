@@ -9,7 +9,10 @@ import java.util.List;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class InMemoryAdminSessionStoreTest {
 
     private static final Instant T0 = Instant.parse("2026-12-02T00:00:00Z");
@@ -35,6 +38,7 @@ class InMemoryAdminSessionStoreTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4110")
     @Test
     @DisplayName("Validates policy TTL/timeout bounds, family invariants, and token CAS/pruning lifecycle")
     void exercisesPolicyFamilyAndInMemoryStoreContracts() {

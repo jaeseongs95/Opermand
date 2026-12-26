@@ -9,7 +9,7 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 
 /** Spring Data JDBC repository of append-only {@code operation_execution_timeline} rows (composite key). */
-interface OperationExecutionTimelineRowRepository extends CrudRepository<OperationExecutionTimelineRow, String> {
+public interface OperationExecutionTimelineRowRepository extends CrudRepository<OperationExecutionTimelineRow, String> {
 
     List<OperationExecutionTimelineRow> findByOperationId(String operationId);
 

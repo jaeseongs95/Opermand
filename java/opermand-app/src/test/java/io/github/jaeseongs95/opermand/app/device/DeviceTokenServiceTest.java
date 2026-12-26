@@ -26,11 +26,14 @@ import io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary;
 import io.github.jaeseongs95.opermand.domain.device.IssuedDeviceToken;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.Digester;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * verifies {@link DeviceTokenService} token issuance, constant-time secret verification,
  * idempotent revocation, audit emission, and secret redaction.
  */
+@VeridgerKind("SEC")
 class DeviceTokenServiceTest {
 
     private static final Instant START = Instant.parse("2026-11-30T00:00:00Z");
@@ -50,6 +53,7 @@ class DeviceTokenServiceTest {
         return new DeviceTokenService(store, audit, digester, Clock.fixed(START, ZoneOffset.UTC), new SecureRandom());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0405")
     @Test
     @DisplayName("issues pdt1.<id>.<secret>, verifies valid token, rejects 1-char tampered secret")
     void issuesAndVerifiesWithConstantTimeDigestMatch() {
@@ -81,6 +85,7 @@ class DeviceTokenServiceTest {
         assertThat(listed.getFirst().isRevoked()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0406")
     @Test
     @DisplayName("double revoke is idempotent with one audit entry; revoked token is refused; malformed/unknown return typed failures")
     void revokesIdempotentlyAndRejectsMalformedOrUnknown() {
@@ -105,6 +110,7 @@ class DeviceTokenServiceTest {
         assertThat(svc.revoke(new DeviceTokenId("A".repeat(22)), "owner")).isInstanceOf(DeviceTokenRevocationResult.NotFound.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0407")
     @Test
     @DisplayName("handles null/malformed token formats and concurrent revocation races cleanly")
     void handlesMalformedTokensAndConcurrentRevocationRace() {

@@ -14,11 +14,8 @@ import org.springframework.scheduling.config.IntervalTask;
 
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactReaper;
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentReaper;
-import io.github.jaeseongs95.opermand.app.config.CoreAppConfiguration;
-import io.github.jaeseongs95.opermand.app.oauth.OAuthAppConfiguration;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthPruner;
 import io.github.jaeseongs95.opermand.app.output.OutputReaper;
-import io.github.jaeseongs95.opermand.store.StoreConfiguration;
 
 /**
  * The part of the assembly that has no remote side and no execution side: the explicit storage configuration,
@@ -30,7 +27,7 @@ import io.github.jaeseongs95.opermand.store.StoreConfiguration;
  * supplies them, and {@link SettingsAssembly} binds them from {@code bridge.*}.
  */
 @Configuration(proxyBeanMethods = false)
-@Import({StoreConfiguration.class, CoreAppConfiguration.class, OAuthAppConfiguration.class, StorageBeans.class, StorageStartup.class})
+@Import({StoreAssembly.class, CoreAppAssembly.class, OAuthAppAssembly.class, StorageBeans.class, StorageStartup.class})
 @EnableScheduling
 public class CoreAssembly {
 

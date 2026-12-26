@@ -27,19 +27,22 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
 import io.github.jaeseongs95.opermand.store.journal.OperationRow;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * S2-DB-11 to S2-DB-15 and S2-DB-17 (the savepoint helper; the stores that use it are tested with their own cases): what the storage must do on every DBMS the product supports (H2, PostgreSQL, MariaDB, MySQL), written as the part of the behaviour that these DBMSs
+ * S2-DB-11 to S2-DB-15 and S2-DB-17 (the savepoint helper; the stores that use it are tested with their own cases): what the storage must do on every DBMS the product supports (H2, PostgreSQL, MariaDB, MySQL), written as the part of the behavior that these DBMSs
  * agree on, and run on the embedded H2 database only (the product does not test other DBMSs: Principles 7.3, the driver is the user's part). Each test asserts what the migration
  * scripts and the adapters rely on, not what one DBMS happens to do; where DBMSs differ (case folding, padding of CHAR, rounding below a microsecond) the assertion is the part
  * they agree on, and the difference is named in the test.
  *
- * <p>Neighbouring cases of the store suite, by their ids, that state the same agreement of the DBMSs and run on H2 only like this class (the suite has no external DBMS since
+ * <p>Neighboring cases of the store suite, by their ids, that state the same agreement of the DBMSs and run on H2 only like this class (the suite has no external DBMS since
  * ): S2-DB-02 ({@code SchemaChecksTest}: the CASE form of CHECK refuses a value that is in no list, on every enum column), S2-DB-03
  * ({@code JdbcOperationJournalTest}: the second writer of a version loses, optimistic locking by the version check), S2-DB-05 and S2-DB-06 ({@code JdbcClaimStoreTest},
  * {@code JdbcClaimStoreConcurrencyTest}: slot and fence collisions between claims). Where a case reads what the driver says about its database (the folding of unquoted names in
  * {@code unquotedNamesAreFoldedAndFound}), only the branch of H2 is run here; the other branch is written for the user's driver and is not tested.
  */
+@VeridgerKind("INT")
 @StoreTest
 class DbmsPortabilityTest {
 
@@ -76,6 +79,7 @@ class DbmsPortabilityTest {
 
     // ---- S2-DB-11: unquoted names ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0529")
     @Test
     @DisplayName("S2-DB-11: tables and columns are created from unquoted names, so the DBMS folds them by its own rule and every statement, written or generated, finds them")
     void unquotedNamesAreFoldedAndFound() {
@@ -98,11 +102,21 @@ class DbmsPortabilityTest {
         });
         assertThat(folding).isNotNull().hasSize(2);
         String foldedTable = switch (folding[0]) {
-            case "OPERATION", "\"OPERATION\"", "`OPERATION`", "operation", "\"operation\"", "`operation`" -> folding[0];
+            case "OPERATION" -> "OPERATION";
+            case "\"OPERATION\"" -> "\"OPERATION\"";
+            case "`OPERATION`" -> "`OPERATION`";
+            case "operation" -> "operation";
+            case "\"operation\"" -> "\"operation\"";
+            case "`operation`" -> "`operation`";
             default -> throw new IllegalStateException("Unexpected folded table identifier: " + folding[0]);
         };
         String foldedColumn = switch (folding[1]) {
-            case "REQUEST_KEY", "\"REQUEST_KEY\"", "`REQUEST_KEY`", "request_key", "\"request_key\"", "`request_key`" -> folding[1];
+            case "REQUEST_KEY" -> "REQUEST_KEY";
+            case "\"REQUEST_KEY\"" -> "\"REQUEST_KEY\"";
+            case "`REQUEST_KEY`" -> "`REQUEST_KEY`";
+            case "request_key" -> "request_key";
+            case "\"request_key\"" -> "\"request_key\"";
+            case "`request_key`" -> "`request_key`";
             default -> throw new IllegalStateException("Unexpected folded column identifier: " + folding[1]);
         };
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM " + foldedTable + " WHERE " + foldedColumn + " = 'request-key-000001'", Long.class)).isEqualTo(1L);
@@ -122,6 +136,7 @@ class DbmsPortabilityTest {
 
     // ---- S2-DB-12: savepoint ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0530")
     @Test
     @DisplayName("S2-DB-12: a slot collision inside a nested transaction is rolled back to its savepoint, and the surrounding transaction goes on (on PostgreSQL it would be aborted otherwise)")
     void aSlotCollisionIsRolledBackToItsSavepoint() {
@@ -143,6 +158,7 @@ class DbmsPortabilityTest {
         assertThat(slots).containsExactly(1, 2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0531")
     @Test
     @DisplayName("S2-DB-17: Savepoints undoes all statements of a refused body and no others, rethrows the refusal, and the surrounding transaction goes on")
     void savepointsUndoOnlyTheRefusedBody() {
@@ -162,6 +178,7 @@ class DbmsPortabilityTest {
 
     // ---- S2-DB-13: TIMESTAMP(6) ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0532")
     @Test
     @DisplayName("S2-DB-13: an Instant with microseconds is stored in TIMESTAMP(6) and read back unchanged, found by equality, and ordered by the microsecond")
     void microsecondsSurviveTheRoundTrip() {
@@ -178,6 +195,7 @@ class DbmsPortabilityTest {
         assertThat(ascending).containsExactly(OP_A, OP_B);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0533")
     @Test
     @DisplayName("S2-DB-13: a time finer than a microsecond is cut to the microsecond (H2 and PostgreSQL round it, MariaDB cuts it): the stored value is within one microsecond")
     void belowAMicrosecondIsCut() {
@@ -190,6 +208,7 @@ class DbmsPortabilityTest {
 
     // ---- S2-DB-14: CHAR ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0534")
     @Test
     @DisplayName("S2-DB-14: a CHAR column keeps a short value and compares equal to it: the padding is blanks only, equality and a join ignore it, and a value over the width is refused")
     void shortValuesInCharColumnsCompareByTheirContent() {
@@ -215,6 +234,7 @@ class DbmsPortabilityTest {
 
     // ---- S2-DB-15: migration scripts and schema ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0535")
     @Test
     @DisplayName("S2-DB-15: the migration applied the 22 scripts of db/expand once each and in order (one folder for every DBMS), in the schema the connection works in")
     void theMigrationAndTheSchemaAreTheOnesInUse() {

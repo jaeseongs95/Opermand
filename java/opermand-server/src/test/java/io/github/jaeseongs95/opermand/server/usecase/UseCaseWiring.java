@@ -16,7 +16,6 @@ import java.util.Set;
 import javax.sql.DataSource;
 
 import org.jspecify.annotations.NonNull;
-import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.BeansException;
@@ -44,7 +43,8 @@ import io.github.jaeseongs95.opermand.app.attachment.AttachmentReaper;
 import io.github.jaeseongs95.opermand.app.attachment.AttachmentStore;
 import io.github.jaeseongs95.opermand.app.audit.AuditLog;
 import io.github.jaeseongs95.opermand.app.config.DomainBeans;
-import io.github.jaeseongs95.opermand.app.config.ExecutionAppConfiguration;
+import io.github.jaeseongs95.opermand.server.assembly.ExecutionAppAssembly;
+import io.github.jaeseongs95.opermand.server.assembly.StoreAssembly;
 import io.github.jaeseongs95.opermand.app.file.DownloadService;
 import io.github.jaeseongs95.opermand.app.file.StagedFileService;
 import io.github.jaeseongs95.opermand.app.file.UploadAdmission;
@@ -70,27 +70,12 @@ import io.github.jaeseongs95.opermand.domain.id.OperationIdGenerator;
 import io.github.jaeseongs95.opermand.domain.schedule.AdmissionLimits;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
-import io.github.jaeseongs95.opermand.store.StoreJdbcConfiguration;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.artifact.ArtifactLimits;
-import io.github.jaeseongs95.opermand.store.artifact.ArtifactStoreConfiguration;
-import io.github.jaeseongs95.opermand.store.attachment.AttachmentStoreConfiguration;
-import io.github.jaeseongs95.opermand.store.desktop.DesktopStoreConfiguration;
-import io.github.jaeseongs95.opermand.store.device.DeviceStoreConfiguration;
-import io.github.jaeseongs95.opermand.store.journal.JournalStoreConfiguration;
-import io.github.jaeseongs95.opermand.store.maintenance.MaintenanceStoreConfiguration;
-import io.github.jaeseongs95.opermand.store.migration.MigrationConfiguration;
-import io.github.jaeseongs95.opermand.store.oauth.OAuthStoreConfiguration;
-import io.github.jaeseongs95.opermand.store.output.OutputStoreConfiguration;
-import io.github.jaeseongs95.opermand.store.policy.PolicyStoreConfiguration;
-import io.github.jaeseongs95.opermand.store.session.SessionStoreConfiguration;
-import io.github.jaeseongs95.opermand.store.sql.SqlStoreConfiguration;
-import io.github.jaeseongs95.opermand.store.storage.StorageStoreConfiguration;
-import io.github.jaeseongs95.opermand.store.target.TargetStoreConfiguration;
 
 /**
  * The wiring of the use case slice using explicit {@code @Import} configurations (without component scanning): the execution/intake/recovery beans of
- * {@link ExecutionAppConfiguration}, storage adapters (excluding audit and capacity stores, which no use case of this slice touches), and the helper beans of
+ * {@link ExecutionAppAssembly}, storage adapters (excluding audit and capacity stores, which no use case of this slice touches), and the helper beans of
  * {@link DomainBeans}. Plain test classes: the SSH executor ({@link ScriptedExecutor}), the audit port ({@link RecordingAudit}), the two target platforms
  * ({@link TestPlatform}), the targets ({@link FixedTargets}) and a listener of terminal operations. The limits are small numbers a test can reach: four operations at
  * once, two on one target.
@@ -100,28 +85,13 @@ import io.github.jaeseongs95.opermand.store.target.TargetStoreConfiguration;
     DomainBeans.class,
     PrivateStorageConfiguration.class,
     AttachmentPrepConfiguration.class,
-    ExecutionAppConfiguration.class,
-    StoreJdbcConfiguration.class,
-    ArtifactStoreConfiguration.class,
-    AttachmentStoreConfiguration.class,
-    DesktopStoreConfiguration.class,
-    DeviceStoreConfiguration.class,
-    JournalStoreConfiguration.class,
-    MaintenanceStoreConfiguration.class,
-    MigrationConfiguration.class,
-    OAuthStoreConfiguration.class,
-    OutputStoreConfiguration.class,
-    PolicyStoreConfiguration.class,
-    SessionStoreConfiguration.class,
-    SqlStoreConfiguration.class,
-    StorageStoreConfiguration.class,
-    TargetStoreConfiguration.class,
+    ExecutionAppAssembly.class,
+    StoreAssembly.class,
     TransferSupport.class,
     TransferOutcomes.class,
     QuarantineNotice.class,
     StartupSequence.class
 })
-@EnableJdbcRepositories(basePackages = "io.github.jaeseongs95.opermand.store")
 class UseCaseWiring {
 
     private static final Logger LOG = LoggerFactory.getLogger(UseCaseWiring.class);
@@ -298,6 +268,7 @@ class UseCaseWiring {
     }
 
     @Bean
+    @org.springframework.context.annotation.Primary
     RecordingAudit audit() {
         return new RecordingAudit();
     }
@@ -339,7 +310,7 @@ class UseCaseWiring {
         Set<String> executors = Set.of("execute", "executeQuery", "executeUpdate", "executeBatch", "executeLargeUpdate", "executeLargeBatch");
         return new BeanPostProcessor() {
             @Override
-            public @Nullable Object postProcessAfterInitialization(@NonNull Object bean, @NonNull String beanName) throws BeansException {
+            public @NonNull Object postProcessAfterInitialization(@NonNull Object bean, @NonNull String beanName) throws BeansException {
                 if (!(bean instanceof DataSource dataSource)) {
                     return bean;
                 }

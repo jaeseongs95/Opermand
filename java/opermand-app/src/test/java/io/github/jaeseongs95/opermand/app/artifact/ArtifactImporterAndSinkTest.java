@@ -39,7 +39,10 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.domain.operation.Elevation;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ArtifactImporterAndSinkTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -60,6 +63,7 @@ class ArtifactImporterAndSinkTest {
         importer = new ArtifactImporter(registry, payloads, DIGESTER, CLOCK);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3944")
     @Test
     @DisplayName("ArtifactImporter covers IO failure, size/local failure mapping, digest verification, runtime discard, and discard error logging")
     void artifactImporterCoversFailureAndDiscardPaths() {
@@ -132,6 +136,7 @@ class ArtifactImporterAndSinkTest {
             .isEqualTo(new ImportResult.Failed(ImportResult.Reason.SOURCE_FAILED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3945")
     @Test
     @DisplayName("ArtifactSink handles declared factory, duplicate expect, expect runtime error, sticky failure state, and multi-chunk splitting")
     void artifactSinkCoversExpectFailureAndChunkSplitting() {

@@ -36,11 +36,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The probe for the links that a Windows SFTP server does not show (S3-RW-04): what it sends and how it reads the end of the command. What the command does on a real
  * Windows server is shown by the real-server test; here the executor is a plain class that ends the command as the test says and keeps what it was sent.
  */
+@VeridgerKind("SEC")
 class WindowsReparseProbeTest {
 
     private static final RemoteTarget TARGET = new RemoteTarget(new TargetId("windows"), TargetRevision.of("a".repeat(64)), new ProfileAlias("writer"), AccessMode.READ_WRITE);
@@ -69,6 +72,7 @@ class WindowsReparseProbeTest {
         return probe.check(TARGET, PATH, TransferLimits.defaults(), new ExecutionControl(new CancelSource(), () -> { }));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0785")
     @Test
     @DisplayName("S3-RW-04 only a Windows path is looked at")
     void appliesToWindowsPathsOnly() {
@@ -78,6 +82,7 @@ class WindowsReparseProbeTest {
         assertThat(probe.applies(new PosixRemotePath("/home/user/x.bin"))).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0786")
     @Test
     @DisplayName("S3-RW-04 the path travels as base64 inside the script and never as text; the command line is the fixed PowerShell line, sent once")
     void pathIsData() {
@@ -93,6 +98,7 @@ class WindowsReparseProbeTest {
         assertThat(executor.commandLines.getFirst()).doesNotContain("linkdir");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0787")
     @Test
     @DisplayName("S3-RW-04 the end of the command is the answer: 0 clear, 3 linked, any other code is not an answer")
     void exitCodes() {
@@ -102,12 +108,14 @@ class WindowsReparseProbeTest {
         assertThat(check(new Executor(ExecutionOutcome.exited(255, List.of())))).isEqualTo(new HiddenLinkProbe.Unverified());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0788")
     @Test
     @DisplayName("S3-RW-04 the exit code of a component that could not be looked at (access denied, I/O error) is not Clear and not Linked: it is Unverified")
     void unreadableComponentIsUnverified() {
         assertThat(check(new Executor(ExecutionOutcome.exited(4, List.of())))).isEqualTo(new HiddenLinkProbe.Unverified());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0789")
     @Test
     @DisplayName("S3-RW-04 the script stops the walk with 0 only for a component that is not there, never for any error; every other error ends with 4; a path without a drive form ends with 4")
     void scriptFailsClosed() {
@@ -123,6 +131,7 @@ class WindowsReparseProbeTest {
         assertThat(script).contains("-notmatch '^[A-Za-z]:\\\\.'){exit 4}");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0790")
     @Test
     @DisplayName("S3-RW-04 a command that did not start or whose end was not seen is NotRun with the reason, never Clear")
     void commandThatDidNotEnd() {
@@ -132,6 +141,7 @@ class WindowsReparseProbeTest {
         assertThat(check(new Executor(ExecutionOutcome.transportLost(lost, List.of())))).isEqualTo(new HiddenLinkProbe.NotRun(TransferFailureCause.TRANSPORT_LOST));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0791")
     @Test
     @Tag("windows-only")
     @DisplayName("Real WindowsReparseProbe PowerShell execution detects NTFS directory junction as Linked and regular directory as Clear")
@@ -141,24 +151,7 @@ class WindowsReparseProbeTest {
         Path junctionDir = tempDir.resolve("junctiondir");
         io.github.jaeseongs95.opermand.ssh.profile.TestFiles.createNtfsJunction(junctionDir, realDir);
         try {
-            RemoteExecutor localPowershellExecutor = (request, sink, control) -> {
-                try {
-                    io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
-                        io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
-                            new ProcessBuilder("cmd.exe", "/c", request.command().commandLine()),
-                            request.command().stdin().bytes(),
-                            20
-                        );
-                    assertThat(result.finished()).as("WindowsReparseProbe helper output: %s", result.output()).isTrue();
-                    return new ExecutionReport(ExecutionOutcome.exited(result.exitCode(), List.of()), ExecutionTimeline.empty());
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new AssertionError("Interrupted executing local WindowsReparseProbe script", e);
-                } catch (IOException e) {
-                    throw new AssertionError("Failed executing local WindowsReparseProbe script", e);
-                }
-            };
-            WindowsReparseProbe realProbe = new WindowsReparseProbe(new WindowsCommandWrapper(new RemoteScripts()), localPowershellExecutor);
+            WindowsReparseProbe realProbe = new WindowsReparseProbe(new WindowsCommandWrapper(new RemoteScripts()), localPowerShellExecutor());
             ExecutionControl control = new ExecutionControl(new CancelSource(), () -> { });
 
             assertThat(realProbe.check(TARGET, new WindowsRemotePath(junctionDir.resolve("x.bin").toString()), TransferLimits.defaults(), control))
@@ -168,5 +161,25 @@ class WindowsReparseProbeTest {
         } finally {
             Files.deleteIfExists(junctionDir);
         }
+    }
+
+    private static RemoteExecutor localPowerShellExecutor() {
+        return (request, sink, control) -> {
+            try {
+                io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
+                    io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
+                        new ProcessBuilder("cmd.exe", "/c", request.command().commandLine()),
+                        request.command().stdin().bytes(),
+                        20
+                    );
+                assertThat(result.finished()).as("WindowsReparseProbe helper output: %s", result.output()).isTrue();
+                return new ExecutionReport(ExecutionOutcome.exited(result.exitCode(), List.of()), ExecutionTimeline.empty());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("Interrupted executing local WindowsReparseProbe script", e);
+            } catch (IOException e) {
+                throw new AssertionError("Failed executing local WindowsReparseProbe script", e);
+            }
+        };
     }
 }

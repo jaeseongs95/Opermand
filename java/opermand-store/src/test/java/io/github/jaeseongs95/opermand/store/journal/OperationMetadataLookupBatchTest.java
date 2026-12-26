@@ -28,12 +28,16 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.OutcomeCertainty;
 import io.github.jaeseongs95.opermand.domain.operation.Reconciliation;
 import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OperationMetadataLookupBatchTest {
 
     private static final Instant NOW = Instant.parse("2026-12-10T00:00:00Z");
     private static final String DIGEST_HEX = "a".repeat(64);
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4144")
     @Test
     @DisplayName("findByRequestKeys and findByIds chunk large inputs into bounded IN queries and short-circuit empty collections")
     void chunksLargeInputsAndShortCircuitsEmptyCollections() {

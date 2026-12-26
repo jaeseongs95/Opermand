@@ -18,7 +18,7 @@ public class JdbcStagedRemoveStore implements StagedRemoveStore {
 
     private final StagedRemoveRowRepository rows;
 
-    JdbcStagedRemoveStore(StagedRemoveRowRepository rows) {
+    public JdbcStagedRemoveStore(StagedRemoveRowRepository rows) {
         this.rows = rows;
     }
 

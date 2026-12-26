@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.properties.bind.Binder;
@@ -20,15 +21,19 @@ import org.springframework.core.env.SystemEnvironmentPropertySource;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * verifies the product settings key catalog ({@code settings/settings-keys.json}) matches the Stage 4 contract baseline
  * ({@code settings-contract.json}) and that every one of the 54 allowed keys binds cleanly into {@link BridgeProperties}.
  */
+@VeridgerKind("UNIT")
 class SettingsContractTest {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4279")
     @Test
     @DisplayName("product settings-keys.json matches contract baseline settings-contract.json in prefix, auth modes, 54 allowed keys, defaults, and 12 removed keys")
     void productCatalogMatchesContractBaseline() throws Exception {
@@ -57,6 +62,7 @@ class SettingsContractTest {
         assertThat(catalog.removedKeys()).containsExactlyEntriesOf(expectedRemoved).hasSize(12);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4280")
     @Test
     @DisplayName("every single key in allowedKeys binds cleanly into BridgeProperties with no unbound keys")
     void everyAllowedKeyBindsIntoBridgeProperties() {
@@ -124,7 +130,7 @@ class SettingsContractTest {
         conversion.addConverter(new BridgeTargetsConverter());
         StandardEnvironment isolated = new StandardEnvironment() {
             @Override
-            protected void customizePropertySources(MutablePropertySources propertySources) {
+            protected void customizePropertySources(@NonNull MutablePropertySources propertySources) {
                 // Keep test binding isolated from host OS environment and JVM system properties.
             }
         };

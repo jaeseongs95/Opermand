@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UI');
+
+
 const rawSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...args) => {
   const handle = rawSetTimeout(fn, ms, ...args);
@@ -10,6 +15,7 @@ globalThis.setTimeout = (fn, ms, ...args) => {
   }
   return handle;
 };
+test.after(() => { globalThis.setTimeout = rawSetTimeout; });
 
 class FakeElement extends BaseFakeElement {
   get childElementCount() {
@@ -68,7 +74,7 @@ function htmlResponse(html, status = 200) {
   };
 }
 
-test('work view retries /deny after step-up reauth inline in card and updates CSRF token', async () => {
+test('work view retries /deny after step-up reauth inline in card and updates CSRF token', veridgerCase('SSH_PORTAL-TC-UI-0238', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('initial-csrf-token');
   const opId = 'c'.repeat(48);
@@ -144,9 +150,9 @@ test('work view retries /deny after step-up reauth inline in card and updates CS
     { url: '/api/session/reauth', csrf: 'initial-csrf-token' },
     { url: `/api/${opId}/deny`, csrf: 'rotated-stepup-csrf' },
   ]);
-});
+}));
 
-test('work view step-up prompt uses ?stepUp=1 inline inside card for OIDC mode', async () => {
+test('work view step-up prompt uses ?stepUp=1 inline inside card for OIDC mode', veridgerCase('SSH_PORTAL-TC-UI-0239', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('oidc-csrf');
   const opId = 'd'.repeat(48);
@@ -176,9 +182,9 @@ test('work view step-up prompt uses ?stepUp=1 inline inside card for OIDC mode',
   assert.equal(oidcLink.href, '/oauth2/authorization/oidc?stepUp=1');
   assert.ok(cardFeedback.scrollCalls.length > 0, 'Expected cardFeedback.scrollIntoView on OIDC step-up');
   assert.ok(toastRegion.children.some(t => t.className.includes('warn')), 'Expected step-up warning toast');
-});
+}));
 
-test('apiRequest recovers once from 403 CSRF_REJECTED on approve and deny and bounds retries', async () => {
+test('apiRequest recovers once from 403 CSRF_REJECTED on approve and deny and bounds retries', veridgerCase('SSH_PORTAL-TC-UI-0240', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('stale-csrf-1');
   const opApprove = '1'.repeat(48);
@@ -251,9 +257,9 @@ test('apiRequest recovers once from 403 CSRF_REJECTED on approve and deny and bo
   const reloadBtn = cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Reload page')[0];
   assert.ok(reloadBtn, 'Expected inline Reload page CTA after bounded CSRF refusal');
   assert.ok(toastRegion.children.some(t => t.className.includes('error')), 'Expected error toast on CSRF refusal');
-});
+}));
 
-test('403 CSRF_REJECTED on expired session converts to UNAUTHENTICATED and renders inline OIDC sign-in CTA', async () => {
+test('403 CSRF_REJECTED on expired session converts to UNAUTHENTICATED and renders inline OIDC sign-in CTA', veridgerCase('SSH_PORTAL-TC-UI-0241', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('expired-csrf');
   const opId = '4'.repeat(48);
@@ -293,9 +299,9 @@ test('403 CSRF_REJECTED on expired session converts to UNAUTHENTICATED and rende
   assert.equal(signInLink.href, '/oauth2/authorization/oidc');
   assert.ok(cardFeedback.scrollCalls.length > 0);
   assert.ok(toastRegion.children.some(t => t.className.includes('error')));
-});
+}));
 
-test('200 text/html proxy intercept on /approve triggers SESSION_RELOAD_REQUIRED and never shows success', async () => {
+test('200 text/html proxy intercept on /approve triggers SESSION_RELOAD_REQUIRED and never shows success', veridgerCase('SSH_PORTAL-TC-UI-0242', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('live-csrf');
   const opId = '5'.repeat(48);
@@ -322,9 +328,9 @@ test('200 text/html proxy intercept on /approve triggers SESSION_RELOAD_REQUIRED
   const cardFeedback = root.queryAll(n => n.className === 'card-feedback' && n.parentNode?.tagName === 'ARTICLE')[0];
   const reloadBtn = cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Reload page')[0];
   assert.ok(reloadBtn, 'Expected inline Reload page button');
-});
+}));
 
-test('pending Approve and Deny buttons mutually lock while a decision is in flight', async () => {
+test('pending Approve and Deny buttons mutually lock while a decision is in flight', veridgerCase('SSH_PORTAL-TC-UI-0243', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('lock-csrf');
   const opId = '6'.repeat(48);
@@ -374,9 +380,9 @@ test('pending Approve and Deny buttons mutually lock while a decision is in flig
   await new Promise(r => setTimeout(r, 15));
   assert.equal(approveCount, 1);
   assert.equal(denyCount, 0);
-});
+}));
 
-test('auto-refresh pauses while an inline card prompt is active so user input is preserved', async () => {
+test('auto-refresh pauses while an inline card prompt is active so user input is preserved', veridgerCase('SSH_PORTAL-TC-UI-0244', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('auto-csrf');
   const opId = '7'.repeat(48);
@@ -435,9 +441,9 @@ test('auto-refresh pauses while an inline card prompt is active so user input is
     globalThis.setInterval = origSetInterval;
     globalThis.clearInterval = origClearInterval;
   }
-});
+}));
 
-test('auto-refresh pauses while a non-step-up inline decision error is visible until manual refresh', async () => {
+test('auto-refresh pauses while a non-step-up inline decision error is visible until manual refresh', veridgerCase('SSH_PORTAL-TC-UI-0245', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('err-pause-csrf');
   const opId = 'a'.repeat(48);
@@ -487,9 +493,9 @@ test('auto-refresh pauses while a non-step-up inline decision error is visible u
     globalThis.setInterval = origSetInterval;
     globalThis.clearInterval = origClearInterval;
   }
-});
+}));
 
-test('step-up wrong token and 429 throttle preserve input/buttons, while expired 401 and SESSION_RELOAD_REQUIRED recover cleanly', async () => {
+test('step-up wrong token and 429 throttle preserve input/buttons, while expired 401 and SESSION_RELOAD_REQUIRED recover cleanly', veridgerCase('SSH_PORTAL-TC-UI-0246', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('stepup-err-csrf');
   const opId = '8'.repeat(48);
@@ -577,9 +583,9 @@ test('step-up wrong token and 429 throttle preserve input/buttons, while expired
   await verifyBtn2.click();
   await new Promise(r => setTimeout(r, 20));
   assert.equal(cardFeedback.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Reload page').length, 1);
-});
+}));
 
-test('work view step-up checks live session expiry before mounting prompt and mutually locks Approve/Deny during Verify', async () => {
+test('work view step-up checks live session expiry before mounting prompt and mutually locks Approve/Deny during Verify', veridgerCase('SSH_PORTAL-TC-UI-0247', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('live-stepup-csrf');
   const opId = '9'.repeat(48);
@@ -653,9 +659,9 @@ test('work view step-up checks live session expiry before mounting prompt and mu
   await new Promise(r => setTimeout(r, 15));
   assert.equal(approveBtn.disabled, false);
   assert.equal(denyBtn.disabled, false);
-});
+}));
 
-test('work view aborts prior in-flight load on superseded target change and aborts on route leave', async () => {
+test('work view aborts prior in-flight load on superseded target change and aborts on route leave', veridgerCase('SSH_PORTAL-TC-UI-0248', async () => {
   toastRegion.replaceChildren();
   const pendingSignals = [];
   let loadCount = 0;
@@ -730,9 +736,9 @@ test('work view aborts prior in-flight load on superseded target change and abor
   await pending2;
   assert.equal(leaveSignal.aborted, true);
   cleanupFn?.();
-});
+}));
 
-test('work view handles inspectSource success/error, refresh, unknown metric, generic errors, and 401 probe fallback', async () => {
+test('work view handles inspectSource success/error, refresh, unknown metric, generic errors, and 401 probe fallback', veridgerCase('SSH_PORTAL-TC-UI-0249', async () => {
   toastRegion.replaceChildren();
   const docListeners = new Map();
   globalThis.document.addEventListener = (t, fn) => {
@@ -832,4 +838,4 @@ test('work view handles inspectSource success/error, refresh, unknown metric, ge
   await new Promise(r => setTimeout(r, 15));
   assert.equal(countsSeen.at(-1), 0);
   cleanup?.();
-});
+}));

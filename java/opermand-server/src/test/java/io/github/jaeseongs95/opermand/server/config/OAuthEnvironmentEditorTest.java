@@ -29,11 +29,15 @@ import io.github.jaeseongs95.opermand.server.lifecycle.RestartOutcome;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartRefusalReason;
 import io.github.jaeseongs95.opermand.server.lifecycle.StartupFailureGuard;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OAuthEnvironmentEditorTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4356")
     @Test
-    void sevenOAuthKeysAreEditableAndLiveSyncRuntimePolicyWhileSixBoundaryKeysAreReadOnly(@TempDir Path tmp) throws Exception {
+    void sevenOAuthKeysAreEditableAndLiveSyncRuntimePolicyWhileSixBoundaryKeysAreReadOnly(@TempDir Path tmp) throws java.io.IOException {
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
         Path envFile = tmp.resolve("opermand.env");
         Path backupDir = tmp.resolve("backups");
@@ -156,6 +160,7 @@ class OAuthEnvironmentEditorTest {
             .as("a generic save keeps the console-managed OAuth keys").contains("BRIDGE_OAUTH_ENABLED=false", "BRIDGE_DISPLAY_NAME=Renamed");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4357")
     @Test
     void bridgePropertiesAndEnvironmentEditorValidateRequiredUrlsNullDefaultsEmptyClearsAndInvalidBooleans(@TempDir Path tmp) throws Exception {
         // 1. BridgeProperties.OAuth and Admin.AdminOAuth null component defaults
@@ -369,6 +374,7 @@ class OAuthEnvironmentEditorTest {
         assertThat(Files.readString(env4, StandardCharsets.UTF_8)).doesNotContain("BRIDGE_ADMIN_TOKEN");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4358")
     @Test
     void bridgePropertiesRejectsStartupOAuthUrlCrossInvariantViolations() {
         var adminForMcpB = new BridgeProperties.Admin(
@@ -420,6 +426,7 @@ class OAuthEnvironmentEditorTest {
         assertThat(forcedOff.oauth().force().off()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4359")
     @Test
     void editableEnvKeyCatalogAndCrossFieldOAuthValidationBeforeDiskWrite(@TempDir Path tmp) throws Exception {
         // EditableEnvKey catalog metadata contract
@@ -455,6 +462,7 @@ class OAuthEnvironmentEditorTest {
         assertThat(Files.readString(envBadPolicy, StandardCharsets.UTF_8)).isEqualTo("BRIDGE_DISPLAY_NAME=BeforeBadPolicy\n");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4360")
     @Test
     void invalidPreExistingDcrRedirectHostsMapsToBadRequestAdminApiException(@TempDir Path tmp) throws Exception {
         PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));

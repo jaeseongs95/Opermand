@@ -22,7 +22,10 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ChangeWaitersBatchTest {
 
     private final ThreadPoolTaskScheduler scheduler = new ThreadPoolTaskScheduler();
@@ -37,6 +40,7 @@ class ChangeWaitersBatchTest {
         scheduler.shutdown();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3962")
     @Test
     @DisplayName("awaitAny consumes a single observer slot across multiple operations and wakes when any advances")
     void awaitAnyConsumesOneSlotAndWakesOnAnyChange() throws Exception {
@@ -71,6 +75,7 @@ class ChangeWaitersBatchTest {
         assertThat(waiters.waiting()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3963")
     @Test
     @DisplayName("awaitAny immediately frees observer slot when CancelSource is cancelled")
     void awaitAnyReleasesSlotOnCancel() {
@@ -94,6 +99,7 @@ class ChangeWaitersBatchTest {
         assertThat(waiters.waiting()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3964")
     @Test
     @DisplayName("awaitAny with empty map completes immediately without consuming an observer slot")
     void awaitAnyEmptyCompletesImmediately() throws Exception {

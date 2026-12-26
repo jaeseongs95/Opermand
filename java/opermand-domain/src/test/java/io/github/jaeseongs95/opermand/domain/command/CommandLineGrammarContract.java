@@ -6,6 +6,8 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The contract every {@link CommandLineGrammar} keeps (stage 2 design 6.3), as a test frame. The POSIX and the PowerShell grammar are built in stage 3; each
@@ -14,6 +16,7 @@ import org.junit.jupiter.api.Test;
  *
  * <p>This class has no implementation of its own to run against, so JUnit does not run it here; stage 3 makes it visible to the SSH module's tests.
  */
+@VeridgerKind("UNIT")
 public abstract class CommandLineGrammarContract {
 
     /** The grammar under test. */
@@ -31,6 +34,7 @@ public abstract class CommandLineGrammarContract {
     /** Texts that are not names in this grammar. */
     protected abstract List<String> unacceptablePolicyNames();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3648")
     @Test
     @DisplayName("grammar contract: a complete line names at least one program and every name is a comparison key")
     public void completeLinesNameTheirPrograms() {
@@ -45,6 +49,7 @@ public abstract class CommandLineGrammarContract {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3649")
     @Test
     @DisplayName("grammar contract: what the grammar does not know is incomplete, not an exception, and the line is left to the full evaluation")
     public void unsupportedLinesAreIncomplete() {
@@ -55,6 +60,7 @@ public abstract class CommandLineGrammarContract {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3650")
     @Test
     @DisplayName("grammar contract: the answer depends on the command text only")
     public void theAnswerIsDeterministic() {
@@ -66,6 +72,7 @@ public abstract class CommandLineGrammarContract {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3651")
     @Test
     @DisplayName("grammar contract: a name is accepted or refused as an answer; a refusal is not an exception")
     public void namesAreAcceptedOrRefused() {
@@ -77,6 +84,7 @@ public abstract class CommandLineGrammarContract {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3652")
     @Test
     @DisplayName("grammar contract: the grammar states the operating system whose shell it reads")
     public void thePlatformIsStated() {

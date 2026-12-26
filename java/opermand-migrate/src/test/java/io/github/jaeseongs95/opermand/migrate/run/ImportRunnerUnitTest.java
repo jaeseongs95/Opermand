@@ -39,11 +39,15 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
 import org.springframework.transaction.TransactionStatus;
 import org.springframework.transaction.support.SimpleTransactionStatus;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ImportRunnerUnitTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(ImportRunnerUnitTest.class);
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3580")
     @Test
     @DisplayName("ImportRunner rolls back and cleans up newly created attachments on failure while preserving prior files")
     void rollbackCleansNewAttachmentsAndPreservesExisting(@TempDir Path tempDir) throws Exception {
@@ -56,20 +60,7 @@ class ImportRunnerUnitTest {
         Files.writeString(preExisting, "keep", StandardCharsets.UTF_8);
 
         MigrationReport report = new MigrationReport(MigrationReport.Mode.IMPORT);
-        LegacyDirectory directory = new LegacyDirectory(legacyDir);
-        LegacyTranslator translator = new LegacyTranslator(JsonParserFactory.getJsonParser(), new Sha256Digester());
-        // Intentional fingerprint mismatch so requireSourcesUnchanged() throws inside the transaction
-        MigrationInput input = new MigrationInput(directory, List.of(), translator, List.of(), Map.of("operations.sqlite", "stale"), 10, report);
-
-        PlatformTransactionManager txManager = writingTxManager(() -> {
-            try {
-                Files.writeString(roots.attachments().resolve("orphan-from-this-run.bin"), "tmp", StandardCharsets.UTF_8);
-            } catch (IOException e) {
-                throw new UncheckedIOException(e);
-            }
-        });
-
-        ImportRunner runner = new ImportRunner(input, () -> { }, new EmptyHistory(), null, txManager, roots);
+        ImportRunner runner = createRollbackImportRunner(legacyDir, roots, report);
         runner.run(new DefaultApplicationArguments());
 
         assertThat(report.errorMessage()).contains("rolled back").contains("changed while the migration read it");
@@ -77,6 +68,7 @@ class ImportRunnerUnitTest {
         assertThat(Files.exists(roots.attachments().resolve("orphan-from-this-run.bin"))).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3581")
     @Test
     @DisplayName("ImportRunner handles missing attachments directory on failure and DryRunRunner captures store read failures")
     void missingAttachmentsDirectoryAndDryRunError(@TempDir Path tempDir) throws Exception {
@@ -97,23 +89,7 @@ class ImportRunnerUnitTest {
         assertThat(importReport.errorMessage()).contains("schema unreadable");
 
         MigrationReport dryReport = new MigrationReport(MigrationReport.Mode.DRY_RUN);
-        MigrationInput dryInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of(), 10, dryReport);
-        DryRunRunner dryRunner = new DryRunRunner(dryInput, new ExistingHistory() {
-            @Override
-            public Optional<OperationMetadataLookup.Entry> byRequestKey(RequestKey key) {
-                return Optional.empty();
-            }
-
-            @Override
-            public Optional<OperationMetadataLookup.Entry> byId(OperationId id) {
-                return Optional.empty();
-            }
-
-            @Override
-            public int unknownOperations() {
-                throw new IllegalStateException("store corrupt");
-            }
-        });
+        DryRunRunner dryRunner = createCorruptHistoryDryRunner(directory, translator, dryReport);
         dryRunner.run(new DefaultApplicationArguments());
         assertThat(dryReport.errorMessage()).contains("could not be read for the dry run").contains("store corrupt");
 
@@ -129,6 +105,7 @@ class ImportRunnerUnitTest {
         assertThat(Files.readString(badRoots.attachments())).isEqualTo("not-a-directory");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3582")
     @Test
     @DisplayName("ImportRunner skips linked directories during snapshot and rollback cleanup without traversing or deleting external files")
     void skipsLinkedDirectoriesDuringSnapshotAndRollbackCleanup(@TempDir Path tempDir) throws Exception {
@@ -179,6 +156,7 @@ class ImportRunnerUnitTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3583")
     @Test
     @DisplayName("ImportRunner tolerates unsafe attachments root during rollback cleanup and surfaces unreadable subdirectory failures during snapshot")
     void rollbackCleanupToleratesUnsafeRootAndSnapshotSurfacesUnreadableSubdir(@TempDir Path tempDir) throws Exception {
@@ -255,6 +233,7 @@ class ImportRunnerUnitTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3584")
     @Test
     @DisplayName("ImportRunner deterministically aborts on snapshot visitFileFailed and continues deleting remaining orphans on cleanup visitFileFailed")
     void deterministicVisitFileFailedDuringSnapshotAndCleanup(@TempDir Path tempDir) throws Exception {
@@ -300,6 +279,45 @@ class ImportRunnerUnitTest {
         assertThat(cleanReport.errorMessage()).contains("rolled back");
         assertThat(preExisting).exists();
         assertThat(orphan).doesNotExist();
+    }
+
+    private static ImportRunner createRollbackImportRunner(Path legacyDir, StorageRoots roots, MigrationReport report) {
+        LegacyDirectory directory = new LegacyDirectory(legacyDir);
+        LegacyTranslator translator = new LegacyTranslator(JsonParserFactory.getJsonParser(), new Sha256Digester());
+        // Intentional fingerprint mismatch so requireSourcesUnchanged() throws inside the transaction
+        MigrationInput input = new MigrationInput(directory, List.of(), translator, List.of(), Map.of("operations.sqlite", "stale"), 10, report);
+        PlatformTransactionManager txManager = writingTxManager(() -> {
+            try {
+                Files.writeString(roots.attachments().resolve("orphan-from-this-run.bin"), "tmp", StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        });
+        return new ImportRunner(input, () -> { }, new EmptyHistory(), null, txManager, roots);
+    }
+
+    private static DryRunRunner createCorruptHistoryDryRunner(
+        LegacyDirectory directory,
+        LegacyTranslator translator,
+        MigrationReport dryReport
+    ) {
+        MigrationInput dryInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of(), 10, dryReport);
+        return new DryRunRunner(dryInput, new ExistingHistory() {
+            @Override
+            public Optional<OperationMetadataLookup.Entry> byRequestKey(RequestKey key) {
+                return Optional.empty();
+            }
+
+            @Override
+            public Optional<OperationMetadataLookup.Entry> byId(OperationId id) {
+                return Optional.empty();
+            }
+
+            @Override
+            public int unknownOperations() {
+                throw new IllegalStateException("store corrupt");
+            }
+        });
     }
 
     private static PlatformTransactionManager writingTxManager(Runnable onBegin) {

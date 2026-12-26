@@ -5,7 +5,7 @@ import java.util.Objects;
 import java.util.regex.Pattern;
 
 /**
- * A SHA-256 digest as 64 lowercase hex characters (2.x validation.mjs:5, public-contract.mjs:8). A digest is computed by a {@link Digester}; this type only
+ * An SHA-256 digest as 64 lowercase hex characters (2.x validation.mjs:5, public-contract.mjs:8). A digest is computed by a {@link Digester}; this type only
  * guarantees the shape.
  */
 public record Digest(String hex) {
@@ -35,7 +35,7 @@ public record Digest(String hex) {
         return new Digest(label.substring(SHA256_PREFIX.length()));
     }
 
-    /** The digest of the 32 raw bytes a SHA-256 computation returns. */
+    /** The digest of the 32 raw bytes an SHA-256 computation returns. */
     public static Digest of(byte[] raw) {
         Objects.requireNonNull(raw, "raw");
         if (raw.length != RAW_LENGTH) {

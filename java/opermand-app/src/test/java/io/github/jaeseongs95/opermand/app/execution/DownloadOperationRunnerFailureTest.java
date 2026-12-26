@@ -17,6 +17,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.slf4j.LoggerFactory;
 
 import ch.qos.logback.classic.Level;
@@ -98,6 +99,8 @@ import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * What a download answers when something goes wrong that is not a result of the SFTP adapter: a download only reads, so a failure of the portal's own store or code is a
@@ -105,6 +108,8 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
  * sorts the exceptions. The registry and the payload store are JDK proxies that record their calls, the target source and the remote transfer are plain classes (there is no
  * mocking library in this project).
  */
+@VeridgerKind("UNIT")
+@ResourceLock("logback")
 class DownloadOperationRunnerFailureTest {
 
     private static final Sha256Digester DIGEST = new Sha256Digester();
@@ -132,6 +137,7 @@ class DownloadOperationRunnerFailureTest {
         logger.detachAppender(appender);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3974")
     @Test
     @DisplayName("a store failure that is no refusal (a runtime exception of the database) while the artifact is reserved is a read-only failure, not an exception that settles as UNKNOWN")
     void aStoreFailureAtTheReservationIsAReadOnlyFailure() {
@@ -147,6 +153,7 @@ class DownloadOperationRunnerFailureTest {
         assertCauseLogged(storeFailure);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3975")
     @Test
     @DisplayName("an unexpected runtime exception of the adapter is a read-only failure; the reserved artifact is discarded and the cause is logged")
     void anAdapterRuntimeExceptionIsAReadOnlyFailure() {
@@ -163,6 +170,7 @@ class DownloadOperationRunnerFailureTest {
         assertCauseLogged(adapterFailure);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3976")
     @Test
     @DisplayName("a DispatchRefusedException of the adapter leaves the runner as it is, a RequestRefusedException becomes a refusal before dispatch, and the artifact is discarded in both cases")
     void theRefusalsPassThrough() {
@@ -188,6 +196,7 @@ class DownloadOperationRunnerFailureTest {
         assertThat(appender.list).as("a refusal is not logged as a failure").isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3977")
     @Test
     @DisplayName("an exception before the transfer (the target lookup, the platform's path policy) is a read-only failure too; a target that is gone is still a refusal before dispatch")
     void anExceptionBeforeTheTransferIsAReadOnlyFailure() {

@@ -22,7 +22,7 @@ import io.github.jaeseongs95.opermand.domain.schedule.AdmissionLimits;
 /**
  * The entrance of the requests, the first of the three layers (2.x {@code request-admission.mjs}, cases B-372 to B-378): at most {@code maxActive} requests hold a place,
  * at most {@code maxQueued} wait for one in the order they came, a waiter gives up after {@code maxWait}, and at most {@code maxDetached} requests run on after they
- * gave their place back. A request that is granted a place keeps it even if it is cancelled at that moment; it gives the place back by {@link AdmissionTicket#release}.
+ * gave their place back. A request that is granted a place keeps it even if it is canceled at that moment; it gives the place back by {@link AdmissionTicket#release}.
  * Time comes from the injected clock and the timers from the injected scheduler, so nothing sleeps.
  *
  * <p>Why {@code TaskScheduler} + {@code Clock} FIFO queue rather than {@link java.util.concurrent.Semaphore#tryAcquire}:

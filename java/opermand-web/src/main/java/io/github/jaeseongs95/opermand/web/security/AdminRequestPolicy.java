@@ -1,5 +1,8 @@
 package io.github.jaeseongs95.opermand.web.security;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -7,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.Enumeration;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -22,6 +26,7 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 public class AdminRequestPolicy {
 
     private static final Set<String> SAFE_METHODS = Set.of("GET", "HEAD", "OPTIONS");
+    private static final int MAX_BODY_BUFFER_BYTES = 8192;
 
     private final WebSecuritySettings settings;
 
@@ -216,6 +221,58 @@ public class AdminRequestPolicy {
             .onUnmappableCharacter(CodingErrorAction.REPORT)
             .decode(ByteBuffer.wrap(bytes))
             .toString();
+    }
+
+    /** Strictly decodes UTF-8 bytes without replacement characters; returns empty on malformed sequences. */
+    public static Optional<String> decodeStrictUtf8Optional(byte[] bytes) {
+        try {
+            return Optional.of(decodeUtf8Strict(bytes));
+        } catch (CharacterCodingException ex) {
+            return Optional.empty();
+        }
+    }
+
+    /**
+     * Reads up to {@code maxBytes} from {@code request}, checking declared {@code Content-Length} first.
+     * Returns {@code null} when the body exceeds {@code maxBytes}.
+     */
+    public static byte[] readBoundedBytes(HttpServletRequest request, int maxBytes) throws IOException {
+        Objects.requireNonNull(request, "request");
+        validateMaxBytes(maxBytes);
+        if (request.getContentLengthLong() > maxBytes) {
+            return null;
+        }
+        try (InputStream in = request.getInputStream()) {
+            return readBoundedBytes(in, maxBytes);
+        }
+    }
+
+    /**
+     * Reads up to {@code maxBytes} from {@code in} without closing it.
+     * Returns {@code null} when the stream yields more than {@code maxBytes}.
+     */
+    public static byte[] readBoundedBytes(InputStream in, long maxBytes) throws IOException {
+        Objects.requireNonNull(in, "in");
+        validateMaxBytes(maxBytes);
+        int bufSize = (int) Math.max(512L, Math.min(maxBytes, MAX_BODY_BUFFER_BYTES));
+        ByteArrayOutputStream out = new ByteArrayOutputStream((int) Math.min(maxBytes, 4096L));
+        byte[] buf = new byte[bufSize];
+        long total = 0L;
+        int read;
+        while ((read = in.read(buf)) != -1) {
+            total += read;
+            if (total > maxBytes) {
+                return null;
+            }
+            out.write(buf, 0, read);
+        }
+        return out.toByteArray();
+    }
+
+    private static void validateMaxBytes(long maxBytes) {
+        if (maxBytes < 0L) {
+            throw new IllegalArgumentException("maxBytes must be non-negative");
+        }
     }
 
     /** Returns {@code true} if {@code value} contains any Unicode whitespace or space separator character. */

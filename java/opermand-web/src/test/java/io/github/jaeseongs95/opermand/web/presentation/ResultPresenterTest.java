@@ -27,16 +27,20 @@ import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RemoteOutcome;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * B-9: verifies {@link ResultPresenter} translates {@link io.github.jaeseongs95.opermand.domain.error.PortalException}, {@link ArtifactRefusal},
  * and {@code DataAccessException} identically across MCP envelopes and admin {@link ProblemDetail} while exposing
  * artifact refusal numbers only in admin {@link ProblemDetail}.
  */
+@VeridgerKind("UNIT")
 class ResultPresenterTest {
 
     private final ResultPresenter presenter = new ResultPresenter(new HttpStatusTable());
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3861")
     @Test
     @DisplayName("ArtifactRefusal numbers appear in admin ProblemDetail but never in 3-field MCP ErrorData")
     void artifactRefusalNumbersAppearOnlyInProblemDetail() {
@@ -73,6 +77,7 @@ class ResultPresenterTest {
         assertThat(size.getProperties()).containsEntry("code", ArtifactErrorCode.FILE_TOO_LARGE.name());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3862")
     @Test
     @DisplayName("same PortalException variants yield identical code, retryable, and executionAttempted in MCP and HTTP")
     void sameExceptionProducesConsistentMcpAndHttpMetadata() {
@@ -104,6 +109,7 @@ class ResultPresenterTest {
         assertThat(presenter.toProblemDetail(dbFail).getStatus()).isEqualTo(500);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3863")
     @Test
     @DisplayName("B-9: SourceOffer resolves configured https URL or falls back to the public release tag URL")
     void sourceOfferResolvesDefaultAndRejectsNonHttps() {
@@ -115,6 +121,7 @@ class ResultPresenterTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3864")
     @Test
     @DisplayName("RefusalResult maps every DispatchReason and RemoteOutcome variant deterministically")
     void refusalResultMapsAllDispatchReasonsAndRemoteOutcomes() {

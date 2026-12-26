@@ -10,9 +10,13 @@ import org.junit.jupiter.api.Test;
 import org.springframework.http.HttpStatus;
 
 import io.github.jaeseongs95.opermand.domain.error.ExecutionAttempt;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class AdminApiExceptionTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3856")
     @Test
     @DisplayName("constructors without cause default cause to null")
     void constructorsWithoutCauseDefaultToNull() {
@@ -41,6 +45,7 @@ class AdminApiExceptionTest {
         assertThat(fiveArg.getCause()).isNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3857")
     @Test
     @DisplayName("cause-accepting constructors preserve the underlying cause and fields")
     void causeConstructorsPreserveUnderlyingCause() {
@@ -79,17 +84,22 @@ class AdminApiExceptionTest {
         assertThat(sixArg.getCause()).isSameAs(root);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3858")
     @Test
     @DisplayName("null required arguments are rejected")
     void rejectsNullRequiredArguments() {
-        assertThatThrownBy(() -> new AdminApiException(null, "CODE", new RuntimeException("x")))
-            .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new AdminApiException(HttpStatus.BAD_REQUEST, null, new RuntimeException("x")))
-            .isInstanceOf(NullPointerException.class);
-        assertThatThrownBy(() -> new AdminApiException(HttpStatus.BAD_REQUEST, "CODE", null, false, null, new RuntimeException("x")))
-            .isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> {
+            throw new AdminApiException(null, "CODE", new RuntimeException("x"));
+        }).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, null, new RuntimeException("x"));
+        }).isInstanceOf(NullPointerException.class);
+        assertThatThrownBy(() -> {
+            throw new AdminApiException(HttpStatus.BAD_REQUEST, "CODE", null, false, null, new RuntimeException("x"));
+        }).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3859")
     @Test
     @DisplayName("AdminApiErrorCode enum constants match exact HTTP API wire strings")
     void adminApiErrorCodeWireContract() {

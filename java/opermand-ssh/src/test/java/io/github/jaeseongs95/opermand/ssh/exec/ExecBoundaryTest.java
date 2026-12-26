@@ -91,7 +91,10 @@ import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.Trigger;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import org.springframework.util.unit.DataSize;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 @Timeout(60)
 class ExecBoundaryTest {
 
@@ -101,6 +104,7 @@ class ExecBoundaryTest {
 
     // ---- SupervisedExecChannel ----
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4177")
     @Test
     @DisplayName("SupervisedExecChannel configures PTY when requested and normalizes exit signals")
     void supervisedExecChannelPtyAndExitSignals() throws Exception {
@@ -128,6 +132,7 @@ class ExecBoundaryTest {
 
     // ---- ExecOutcomes ----
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4178")
     @Test
     @DisplayName("ExecOutcomes covers every Facts combination for stop reasons, cleanup, truncation, and capture failure")
     void execOutcomesCoversAllFactsBranches() {
@@ -253,6 +258,7 @@ class ExecBoundaryTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4179")
     @Test
     @DisplayName("ExecSupervisor reports channelOpenFailed and marks session lost when registerChannel throws")
     void execSupervisorRegisterChannelFailure() {
@@ -274,6 +280,7 @@ class ExecBoundaryTest {
         assertThat(handle.retired()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4180")
     @Test
     @DisplayName("ExecSupervisor handles openFailed rejection, dead-session loss, post-write open failure, reply timeout, and rejected executor")
     void execSupervisorInternalLifecycleAndErrorPaths() {
@@ -416,6 +423,7 @@ class ExecBoundaryTest {
         assertThat(repliedScheduled).as("replyTimedOut after replyReceived must not start stop timers").hasSize(timersBeforeTimeout);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4181")
     @Test
     @DisplayName("ExecSupervisor runProcessTreeKill records confirmation for exit 0/3 and handles non-zero/IO errors")
     void execSupervisorProcessTreeKillVariants() {
@@ -470,6 +478,7 @@ class ExecBoundaryTest {
         assertThat(sup.isProcessTreeCleanupConfirmed()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4182")
     @Test
     @DisplayName("ProcessTreeKill normal exit settles immediately without waiting stopGrace, respects single-permit sessions, and cancels post-settle timers")
     void processTreeKillNormalExitDoesNotWaitStopGraceAndRespectsPermits() throws Exception {
@@ -595,6 +604,7 @@ class ExecBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4183")
     @Test
     @DisplayName("Single-permit ProcessTreeKill waits past forceClose when main channel ignores signals and runs remote cleanup")
     void singlePermitProcessTreeKillWaitsPastForceCloseAndRunsCleanup() throws Exception {
@@ -724,6 +734,7 @@ class ExecBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4184")
     @Test
     @DisplayName("ProcessTreeKill cancellation waits for active cleanup confirmation even after the main channel closes and output drains")
     void processTreeKillCancelWaitsForCleanupAfterMainChannelCloses() throws Exception {

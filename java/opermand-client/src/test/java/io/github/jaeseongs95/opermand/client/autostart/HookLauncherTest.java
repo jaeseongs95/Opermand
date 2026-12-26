@@ -30,9 +30,13 @@ import io.github.jaeseongs95.opermand.client.TestClientFsLinks;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("CLI")
 class HookLauncherTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0057")
     @Test
     @DisplayName("HookLauncher verifies structured identity, resists PID reuse, respects kernel alive locks, and serializes concurrent launches")
     void ensureResidentStartsOnceResistsPidReuseAndSerializesConcurrency(@TempDir Path tempDir) throws Exception {
@@ -300,6 +304,7 @@ class HookLauncherTest {
         assertThat(afterCrossRelease.startedNew()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0058")
     @Test
     @DisplayName("closeLockQuietly always closes FileChannel when FileLock.release fails, and lock files receive owner-only ACLs")
     void closeLockQuietlyAndOwnerAclBoundaries(@TempDir Path tempDir) throws Exception {
@@ -355,6 +360,7 @@ class HookLauncherTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0059")
     @Test
     @DisplayName("ensureResident rejects symlink or NTFS junction planted at sibling .alive or .spawn.lock paths")
     void ensureResidentRejectsPlantedLinkAtSiblingAliveAndSpawnLocks(@TempDir Path tempDir) throws Exception {

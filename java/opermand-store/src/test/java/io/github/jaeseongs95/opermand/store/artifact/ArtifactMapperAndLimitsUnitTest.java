@@ -24,10 +24,13 @@ import io.github.jaeseongs95.opermand.domain.operation.Elevation;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Unit tests for {@link ArtifactMapper}, {@link ArtifactLimits}, {@link ArtifactRow}, {@link RetainedPayloads.Held}, and {@link StorageRoots}.
  */
+@VeridgerKind("UNIT")
 class ArtifactMapperAndLimitsUnitTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -38,6 +41,7 @@ class ArtifactMapperAndLimitsUnitTest {
 
     private final ArtifactMapper mapper = new ArtifactMapper();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4124")
     @Test
     @DisplayName("ArtifactMapper rejects non-positive TTL, partial destination, and partial provenance, and maps full provenance")
     void artifactMapperValidatesRowInvariantsAndMapsProvenance() {
@@ -83,6 +87,7 @@ class ArtifactMapperAndLimitsUnitTest {
                 new ArtifactProvenance.DerivedFrom(ArtifactUuid.parse(UUID_TEXT), new OwnerId("owner-1"), new OperationId(opId)));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4125")
     @Test
     @DisplayName("ArtifactRow.withExtendedExpiry only advances expiry when nextExpiresAt is strictly later")
     void artifactRowWithExtendedExpiryAdvancesOnlyWhenLater() {
@@ -95,6 +100,7 @@ class ArtifactMapperAndLimitsUnitTest {
         assertThat(base.withExtendedExpiry(later, 2L).expiresAt()).isEqualTo(later);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4126")
     @Test
     @DisplayName("ArtifactLimits rejects out-of-range file size, chunk size, and upload TTL bounds")
     void artifactLimitsRejectsInvalidBounds() {
@@ -112,6 +118,7 @@ class ArtifactMapperAndLimitsUnitTest {
                 .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4127")
     @Test
     @DisplayName("RetainedPayloads.Held rejects negative file count or byte count")
     void retainedPayloadsHeldRejectsNegativeCounts() {
@@ -120,6 +127,7 @@ class ArtifactMapperAndLimitsUnitTest {
         assertThat(new RetainedPayloads.Held(0L, 0L)).isEqualTo(new RetainedPayloads.Held(0L, 0L));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4128")
     @Test
     @DisplayName("StorageRoots derives sibling folders when artifacts is named 'artifacts' and child folders otherwise")
     void storageRootsDerivesSiblingOrChildFolders() {

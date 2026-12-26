@@ -200,11 +200,14 @@ import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProv
 import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Direct unit tests for {@link UiToolDefinitions} covering caller role enforcement, owner isolation,
  * outputId verification, and strict numeric bounds/type validation.
  */
+@VeridgerKind("INT")
 class UiToolDefinitionsTest {
 
     private static final Instant NOW = Instant.parse("2026-12-01T00:00:00Z");
@@ -222,6 +225,7 @@ class UiToolDefinitionsTest {
         SecurityContextHolder.clearContext();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0415")
     @Test
     @DisplayName("Without ROLE_OWNER (empty context or ROLE_MCP), show-* omits all tickets with uiEnabled=false and ui-* tools refuse")
     void suppressesTicketsAndRefusesInteractiveToolsWithoutOwnerRole() {
@@ -292,6 +296,7 @@ class UiToolDefinitionsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0416")
     @Test
     @DisplayName("With ROLE_OWNER and uiEnabled=true: succeeds for UI_OWNER, enforces cross-owner isolation, validates outputId, and rejects overflow/float numbers")
     void enforcesOwnerIsolationOutputIdAndNumericValidationWithOwnerRole() {
@@ -315,7 +320,7 @@ class UiToolDefinitionsTest {
         assertThat(showPending.isError()).isFalse();
         Map<?, ?> pendingMeta = sshApprovalMeta(showPending);
         assertThat(pendingMeta.get("uiEnabled")).isEqualTo(true);
-        String decideTicket = metaString(showPending, "sshApproval", "decisionTicket");
+        String decideTicket = sshApprovalMetaString(showPending, "decisionTicket");
         assertThat(decideTicket).isNotBlank();
 
         CallToolResult decided = invokeRaw(f.uiSpecs, "ui-decide-request", Map.of(
@@ -326,7 +331,7 @@ class UiToolDefinitionsTest {
 
         CallToolResult showOut = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", ownerOut.operation().id().value()));
         assertThat(showOut.isError()).isFalse();
-        String outputTicket = metaString(showOut, "sshApproval", "outputTicket");
+        String outputTicket = sshApprovalMetaString(showOut, "outputTicket");
         assertThat(outputTicket).isNotBlank();
 
         CallToolResult readOut = invokeRaw(f.uiSpecs, "ui-read-command-output", Map.of(
@@ -338,7 +343,7 @@ class UiToolDefinitionsTest {
         // Omitted maxBytes defaults to 4096 bytes per ui-read-command-output.json schema
         SeededOutput largeOut = f.seedCompletedCommandWithOutput(UI_OWNER, "ui-owner-large-out-01", "x".repeat(5000));
         CallToolResult showLarge = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", largeOut.operation().id().value()));
-        String largeTicket = metaString(showLarge, "sshApproval", "outputTicket");
+        String largeTicket = sshApprovalMetaString(showLarge, "outputTicket");
         assertThat(largeTicket).isNotNull();
         CallToolResult readDefault = invokeRaw(f.uiSpecs, "ui-read-command-output", Map.of(
             "id", largeOut.operation().id().value(), "outputId", largeOut.outputId().value(), "ticket", largeTicket
@@ -349,7 +354,7 @@ class UiToolDefinitionsTest {
 
         CallToolResult showDl = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", ownerDl.id().value()));
         assertThat(showDl.isError()).isFalse();
-        String downloadTicket = metaString(showDl, "sshApproval", "downloadTicket");
+        String downloadTicket = sshApprovalMetaString(showDl, "downloadTicket");
         assertThat(downloadTicket).isNotBlank();
 
         CallToolResult dlLink = invokeRaw(f.uiSpecs, "ui-download-link", Map.of(
@@ -385,7 +390,7 @@ class UiToolDefinitionsTest {
         CallToolResult showFt = invokeRaw(f.uiSpecs, "show-file-transfer", Map.of(
             "direction", "upload", "remotePath", "/tmp/ui-num.txt", "target", "default", "elevate", false, "overwrite", false
         ));
-        String ftTicket = metaString(showFt, "sshApproval", "bootstrapTicket");
+        String ftTicket = sshApprovalMetaString(showFt, "bootstrapTicket");
         assertThat(ftTicket).isNotNull();
         byte[] upBytes = "num-check".getBytes(StandardCharsets.UTF_8);
         String upSha = DIGESTER.digest(upBytes).hex();
@@ -405,7 +410,7 @@ class UiToolDefinitionsTest {
         ));
         assertThat(begun.isError()).isFalse();
         String transferId = textJson(begun).path("transferId").asString();
-        String uploadTicket = metaString(begun, "sshApproval", "uploadTicket");
+        String uploadTicket = sshApprovalMetaString(begun, "uploadTicket");
         assertThat(uploadTicket).isNotNull();
         String chunkB64 = Base64.getEncoder().encodeToString(upBytes);
 
@@ -431,6 +436,7 @@ class UiToolDefinitionsTest {
         ), "INVALID_OPERATION_INPUT");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0417")
     @Test
     @DisplayName("Covers show-ui-probe, all job input kinds, ticket error branches, upload finish, numeric types, and multi-target resolution")
     void coversRemainingUiToolBranchesAndNumericTypes() {
@@ -447,7 +453,7 @@ class UiToolDefinitionsTest {
             "direction", "upload", "remotePath", "/tmp/no-target.txt", "target", "  ", "elevate", true, "overwrite", true
         ));
         assertThat(ftNoTarget.isError()).isFalse();
-        String noTargetTicket = metaString(ftNoTarget, "sshApproval", "bootstrapTicket");
+        String noTargetTicket = sshApprovalMetaString(ftNoTarget, "bootstrapTicket");
         assertThat(noTargetTicket).isNotBlank();
 
         // 3. ui-upload-begin -> ui-upload-chunk (with Short/Byte/BigInteger) -> ui-upload-finish (PENDING op -> decisionTicket)
@@ -469,7 +475,7 @@ class UiToolDefinitionsTest {
         ));
         assertThat(begun.isError()).isFalse();
         String transferId = textJson(begun).path("transferId").asString();
-        String uploadTicket = metaString(begun, "sshApproval", "uploadTicket");
+        String uploadTicket = sshApprovalMetaString(begun, "uploadTicket");
         assertThat(uploadTicket).isNotNull();
 
         CallToolResult chunkOk = invokeRaw(f.uiSpecs, "ui-upload-chunk", Map.of(
@@ -491,7 +497,7 @@ class UiToolDefinitionsTest {
         assertThat(finished.isError()).isFalse();
         String uploadOpId = textJson(finished).path("id").asString();
         assertThat(textJson(finished).path("kind").asString()).isEqualTo("upload");
-        String uploadDecisionTicket = metaString(finished, "sshApproval", "decisionTicket");
+        String uploadDecisionTicket = sshApprovalMetaString(finished, "decisionTicket");
         assertThat(uploadDecisionTicket).isNotBlank();
 
         // Approve the upload operation via ui-decide-request, then verify invalid action / non-pending / invalid ticket
@@ -554,7 +560,7 @@ class UiToolDefinitionsTest {
         assertUiRefused(f.uiSpecs, "show-approval", Map.of("id", 12345), "INVALID_OPERATION_INPUT");
 
         // SourceInput presentation via show-approval
-        Operation sourceOp = f.seedSourceCommand(UI_OWNER, "ui-source-op-0000001");
+        Operation sourceOp = f.seedSourceCommand();
         CallToolResult showSource = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", sourceOp.id().value()));
         assertThat(showSource.isError()).isFalse();
         assertThat(textJson(showSource).path("kind").asString()).isEqualTo("command");
@@ -663,6 +669,7 @@ class UiToolDefinitionsTest {
         assertThat(multiDefRes.isError()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0418")
     @Test
     @DisplayName("SubmitKind and TransferDirection round-trip wire values and reject null or unknown inputs")
     void submitKindAndTransferDirectionRoundTripWireValues() {
@@ -702,8 +709,8 @@ class UiToolDefinitionsTest {
         return (Map<?, ?>) sectionObj;
     }
 
-    private static String metaString(CallToolResult result, String section, String key) {
-        Object sectionObj = result.meta() != null ? result.meta().get(section) : null;
+    private static String sshApprovalMetaString(CallToolResult result, String key) {
+        Object sectionObj = result.meta() != null ? result.meta().get("sshApproval") : null;
         if (sectionObj instanceof Map<?, ?> map && map.get(key) instanceof String s) {
             return s;
         }
@@ -917,11 +924,11 @@ class UiToolDefinitionsTest {
             return created;
         }
 
-        Operation seedSourceCommand(OwnerId owner, String key) {
+        Operation seedSourceCommand() {
             OperationId id = new OperationId(String.format("%048x", opSeq.incrementAndGet()));
             Digest sha = DIGESTER.digestUtf8("print(1)");
             NewOperation spec = NewOperation.of(
-                DIGESTER, new RequestKey(key), owner, TARGET_ID, resolvedTarget.revision(), resolvedTarget.target().writeProfile(),
+                DIGESTER, new RequestKey("ui-source-op-0000001"), UI_OWNER, TARGET_ID, resolvedTarget.revision(), resolvedTarget.target().writeProfile(),
                 new io.github.jaeseongs95.opermand.domain.operation.SourceInput(
                     new CommandText("python3 -"), sha, sha, 8, new Utf8Text("[]"), new Utf8Text("/tmp"),
                     Elevation.NONE, resolvedTarget.revision().value(), new Utf8Text(""), new Utf8Text("")

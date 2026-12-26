@@ -411,7 +411,7 @@ public class AttachmentKeyring {
         private final Instant createdAt;
         private final byte[] rawKey;
 
-        private KeyRecord(String keyId, KeyStatus status, Instant createdAt, byte[] rawKey) {
+        KeyRecord(String keyId, KeyStatus status, Instant createdAt, byte[] rawKey) {
             this.keyId = keyId;
             this.status = status;
             this.createdAt = createdAt;

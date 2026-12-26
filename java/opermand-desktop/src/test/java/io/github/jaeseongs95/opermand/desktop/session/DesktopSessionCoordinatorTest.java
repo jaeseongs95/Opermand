@@ -31,6 +31,7 @@ import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.slf4j.LoggerFactory;
 
 import io.github.jaeseongs95.opermand.app.desktop.DesktopLeaseBackend;
@@ -85,7 +86,11 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
+@ResourceLock("logback")
 class DesktopSessionCoordinatorTest {
 
     private static final Instant T0 = Instant.parse("2026-11-30T10:00:00Z");
@@ -97,6 +102,7 @@ class DesktopSessionCoordinatorTest {
     private final Digester digester = new Sha256Digester();
     private final DesktopFailureClassifier classifier = new DesktopFailureClassifier();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3535")
     @Test
     @DisplayName("Full lifecycle: open, idempotent recovery, observe, input deduplication, authenticate, and CLEAN close teardown")
     void fullDesktopLifecycleAndInputValidation(@TempDir Path tmpDir) {
@@ -216,6 +222,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(coordinator.activeSessionCount()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3536")
     @Test
     @DisplayName("Xvnc open fails preflight on 0755 /tmp with DESKTOP_XVNC_START_FAILED before creating forward; passes preflight when 1777")
     void xvncOpenFailsPreflightOnNonStickyTmp(@TempDir Path tmpDir) {
@@ -275,6 +282,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(xvncCoordinator.close(OWNER_1, snap.sessionId(), 1L).teardown().isClean()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3537")
     @Test
     @DisplayName("close reports PARTIAL teardown and closeOwner isolates owners")
     void closeReportsPartialTeardownAndCloseOwnerIsolatesOwners(@TempDir Path tmpDir) {
@@ -334,6 +342,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(coordinator.activeSessionCount()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3538")
     @Test
     @DisplayName("separates lease expiration (DESKTOP_EXPIRED) from start timeout (DESKTOP_START_TIMEOUT) and observe timeout (DESKTOP_TIMEOUT)")
     void separatesLeaseExpirationFromStartAndObserveTimeouts(@TempDir Path tmpDir) {
@@ -390,6 +399,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(coordinator.activeSessionCount()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3539")
     @Test
     @DisplayName("Enforces target availability, capacity, resource busy, and stale target guards")
     void enforcesTargetAndCapacityGuards(@TempDir Path tmpDir) {
@@ -589,6 +599,7 @@ class DesktopSessionCoordinatorTest {
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3540")
     @Test
     @DisplayName("reapExpiredSessions re-checks idleExpiresAt inside ioLock so concurrent activity extensions are never evicted")
     void reapSkipsSessionsExtendedConcurrentlyUnderIoLock(@TempDir Path tmpDir) throws Exception {
@@ -755,6 +766,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(coordinator.reapExpiredSessions()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3541")
     @Test
     @DisplayName("closeAll atomically fences admissionLock so concurrent open never leaves ghost sessions, forwards, or OPEN leases")
     void closeAllFencesConcurrentOpenAtomically(@TempDir Path tmpDir) throws Exception {
@@ -838,6 +850,7 @@ class DesktopSessionCoordinatorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3542")
     @Test
     @org.junit.jupiter.api.Timeout(10)
     @DisplayName("closeAll waits for pre-reserve open to roll back DB lease so dbOpenCount is zero upon return, and supports same-thread re-entry")
@@ -946,6 +959,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(reentryStore.countOpen()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3543")
     @Test
     @DisplayName("close between open closed check and OwnedForwardRegistry.openAndTrack preserves closed tombstone so no forward is ever opened")
     void closeBetweenClosedCheckAndForwardTrackPreservesTombstone(@TempDir Path tmpDir) throws Exception {
@@ -1005,6 +1019,7 @@ class DesktopSessionCoordinatorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3544")
     @Test
     @DisplayName("close during in-flight open preserves OwnedForwardRegistry closed tombstone until open finishes so late forwards are never leaked")
     void closeDuringInFlightOpenDoesNotLeakLateForward(@TempDir Path tmpDir) throws Exception {
@@ -1087,6 +1102,7 @@ class DesktopSessionCoordinatorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3545")
     @Test
     @DisplayName("close while forwarder.open is blocked immediately releases late ForwardHandle when open resumes")
     void closeDuringForwardOpenReleasesLateHandle(@TempDir Path tmpDir) throws Exception {
@@ -1500,6 +1516,7 @@ class DesktopSessionCoordinatorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3546")
     @Test
     @DisplayName("Covers RDP/NoDesktop/disabled target guards, input send failure cleanup, stale lease recovery errors, and client close error tolerance")
     void exercisesCoordinatorEdgeFailurePaths(@TempDir Path tmpDir) {
@@ -1639,6 +1656,7 @@ class DesktopSessionCoordinatorTest {
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3547")
     @Test
     @DisplayName("Persistent lease ownership isolation: attributes lease to caller owner and refuses cross-owner status/observe/close while live, absent, expired, or closed")
     void enforcesPersistentLeaseOwnershipIsolationAcrossLiveAndEvictedStates(@TempDir Path tmpDir) {
@@ -1738,6 +1756,7 @@ class DesktopSessionCoordinatorTest {
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_NOT_FOUND));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3548")
     @Test
     @DisplayName("Covers default Xvnc resolver failure, race during open, dispatch guard refusal, observe error teardown, and capacity/validation edges")
     void coversCoordinatorRaceGuardAndValidationBranches(@TempDir Path tmpDir) {
@@ -2151,6 +2170,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(quietCloseCoord.close(OWNER_1, sQ.sessionId(), sQ.epoch()).teardown().isClean()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3549")
     @Test
     @DisplayName("reapExpiredSessions eagerly reclaims expired and idle desktop sessions without client close()")
     void reapsExpiredAndIdleSessionsEagerly(@TempDir Path tmpDir) {
@@ -2198,8 +2218,7 @@ class DesktopSessionCoordinatorTest {
 
         // Advance past full lease TTL (10m) -> DesktopSessionReaper invokes reapExpiredSessions() and closes lease
         clock.advance(Duration.ofMinutes(11));
-        new io.github.jaeseongs95.opermand.desktop.runtime.DesktopRuntimeConfiguration()
-            .desktopSessionReaper(coord)
+        new io.github.jaeseongs95.opermand.desktop.runtime.DesktopSessionReaper(coord)
             .reapExpiredSessions();
         assertThat(coord.reapExpiredSessions()).isZero();
         DesktopSessionSnapshot third = coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-4-0000000001"));
@@ -2209,6 +2228,7 @@ class DesktopSessionCoordinatorTest {
             .hasValueSatisfying(rec -> assertThat(rec.state()).isEqualTo(DesktopLeaseState.EXPIRED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3550")
     @Test
     @DisplayName("Duplicate open awaits OPENING handshake and inputWithSnapshot returns atomic updated sequence")
     void duplicateOpenAwaitsOpeningHandshakeAndInputWithSnapshot(@TempDir Path tmpDir) throws Exception {
@@ -2269,6 +2289,7 @@ class DesktopSessionCoordinatorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3551")
     @Test
     @DisplayName("Xvnc authenticated endpoint disables NONE security, normalizes null authDir, skips local preflight when remote, and tolerates releaseEndpoint failures")
     void handlesAuthenticatedXvncEndpointAndReleaseFailure(@TempDir Path tmpDir) {
@@ -2350,6 +2371,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(coordinator.activeSessionCount()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3552")
     @Test
     @DisplayName("Persists EXPIRED leases on status/input/close expiry, maps lease refusals, and tolerates expireIfOpen store errors")
     void persistsExpiryAcrossStatusInputCloseAndMapsLeaseRefusals(@TempDir Path tmpDir) {
@@ -2489,6 +2511,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(coordinator.activeSessionCount()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3553")
     @Test
     @DisplayName("Handles observe mid-flight expiration, exception classification, concurrent close, and unchecked runtime cleanup")
     void handlesObserveMidFlightExpiryAndFailureEdgePaths(@TempDir Path tmpDir) {
@@ -2607,6 +2630,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(coordinator.activeSessionCount()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3554")
     @Test
     @DisplayName("Covers concurrent recoverExistingSession failure/timeout/interrupt/owner/expiry paths and ioLock close/reap races")
     void coversConcurrentOpenRecoveryAndReapLockRaces(@TempDir Path tmpDir) throws Exception {
@@ -2942,6 +2966,7 @@ class DesktopSessionCoordinatorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3555")
     @Test
     @DisplayName("Closes persistent DB lease on transport closed across status, observe, input, and open recovery, and expires absent overdue OPEN leases")
     void closesPersistentLeaseOnTransportClosedAndExpiresAbsentOverdueLeases(@TempDir Path tmpDir) {
@@ -3034,6 +3059,7 @@ class DesktopSessionCoordinatorTest {
         coordinator.closeAll();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3556")
     @Test
     @DisplayName("Releases resolved Xvnc endpoint immediately when session is closed or shut down concurrently during resolveEndpoint")
     void releasesXvncEndpointWhenClosedConcurrentlyDuringResolveEndpoint(@TempDir Path tmpDir) throws Exception {
@@ -3122,6 +3148,7 @@ class DesktopSessionCoordinatorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3557")
     @Test
     @DisplayName("open() does not block on slow remote Xvnc releaseEndpoint when reaping an expired session")
     void openDoesNotBlockOnSlowRemoteXvncTeardownOfExpiredSession(@TempDir Path tmpDir) throws Exception {
@@ -3201,6 +3228,7 @@ class DesktopSessionCoordinatorTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3558")
     @Test
     @DisplayName("openTransport concurrent explicit close classifies DESKTOP_CLOSED with CLOSED lease while concurrent expiration classifies DESKTOP_EXPIRED with EXPIRED lease")
     void openTransportDistinguishesConcurrentCloseFromExpirationAndPersistsMatchingLeaseState(@TempDir Path tmpDir) throws Exception {
@@ -3452,6 +3480,7 @@ class DesktopSessionCoordinatorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3559")
     @Test
     @DisplayName("DesktopLeaseSynchronizer logs expected RequestRefusedException at DEBUG and unexpected store RuntimeException at WARN with stack")
     void leaseSynchronizerLogsExpectedRefusalAtDebugAndUnexpectedErrorsAtWarnWithException(@TempDir Path tmpDir) {
@@ -3538,6 +3567,7 @@ class DesktopSessionCoordinatorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3560")
     @Test
     @DisplayName("open cleans up unreserved leases on admission refusal or immediate expiration and joins concurrent same-key opens")
     void openCleansUpUnreservedLeasesAndJoinsConcurrentSameOperationKey(@TempDir Path tmpDir) throws Exception {
@@ -3697,6 +3727,7 @@ class DesktopSessionCoordinatorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3561")
     @Test
     @DisplayName("concurrent same-key open never resurrects a closed or idle-reaped lease")
     void concurrentSameKeyOpenNeverResurrectsClosedOrIdleReapedLease(@TempDir Path tmpDir) throws Exception {
@@ -3949,6 +3980,7 @@ class DesktopSessionCoordinatorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3562")
     @Test
     @DisplayName("bounded retired-session eviction falls back to persistent lease verification and admission refusal retires unreserved leases")
     void boundedRetiredSessionEvictionFallsBackToPersistentLeaseVerificationAndUnreservedRefusalRetiresLease(@TempDir Path tmpDir) throws Exception {
@@ -4295,6 +4327,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(threadRef.get().getState()).isEqualTo(expected);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3563")
     @Test
     @org.junit.jupiter.api.Timeout(10)
     @DisplayName("Rejects hidden ownerId, drains concurrent closeAll callers behind leader, and cleans session state when teardown throws Error")
@@ -4434,6 +4467,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(errEndpointReleases.get()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3564")
     @Test
     @org.junit.jupiter.api.Timeout(10)
     @DisplayName("closeAll propagates leader failure to concurrent followers and isolates teardown across remaining sessions")
@@ -4466,29 +4500,7 @@ class DesktopSessionCoordinatorTest {
         CountDownLatch leaderEnteredRelease = new CountDownLatch(1);
         CountDownLatch allowLeaderFail = new CountDownLatch(1);
         AtomicInteger clientCloses = new AtomicInteger();
-        AtomicInteger createdClients = new AtomicInteger();
-        RfbClientFactory factory = (h, p, o, c) -> {
-            boolean failThisClient = createdClients.incrementAndGet() == 1;
-            FakeRfbClient delegate = new FakeRfbClient(classifier);
-            return new RfbClientPort() {
-                @Override public DesktopFrame observe(Duration timeout) { return delegate.observe(timeout); }
-                @Override public void sendInput(DesktopActions actions) { delegate.sendInput(actions); }
-                @Override public DesktopReadiness readState(Instant observedAt) { return delegate.readState(observedAt); }
-                @Override public boolean isClosed() { return delegate.isClosed(); }
-                @Override public boolean releaseHeldInputs() {
-                    if (failThisClient) {
-                        leaderEnteredRelease.countDown();
-                        awaitLatch(allowLeaderFail);
-                        throw new AssertionError("leader teardown fatal error");
-                    }
-                    return delegate.releaseHeldInputs();
-                }
-                @Override public void close() {
-                    clientCloses.incrementAndGet();
-                    delegate.close();
-                }
-            };
-        };
+        RfbClientFactory factory = createLeaderFailRfbFactory(leaderEnteredRelease, allowLeaderFail, clientCloses);
         DesktopRuntimeSettings settings = new DesktopRuntimeSettings(
             Duration.ofMinutes(15), Duration.ofMinutes(2), Duration.ofSeconds(5),
             Duration.ofSeconds(5), Duration.ofSeconds(2), 4, 2, 4_194_304, true, tmpDir
@@ -4534,6 +4546,7 @@ class DesktopSessionCoordinatorTest {
         assertThat(registry.activeForwardCount(s2.sessionId())).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3565")
     @Test
     @DisplayName("closeAll wait timeout clamps large connectTimeout values without long overflow")
     void closeAllWaitTimeoutDoesNotOverflowOnLargeConnectTimeout(@TempDir Path tmpDir) {
@@ -4580,5 +4593,35 @@ class DesktopSessionCoordinatorTest {
         assertThat(c2.closeAllWaitTimeoutNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(120_000L));
         assertThat(c3.closeAllWaitTimeoutNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(30_000L));
         assertThat(c4.closeAllWaitTimeoutNanos()).isEqualTo(TimeUnit.MILLISECONDS.toNanos(40_000L));
+    }
+
+    private RfbClientFactory createLeaderFailRfbFactory(
+        CountDownLatch leaderEnteredRelease,
+        CountDownLatch allowLeaderFail,
+        AtomicInteger clientCloses
+    ) {
+        AtomicInteger createdClients = new AtomicInteger();
+        return (h, p, o, c) -> {
+            boolean failThisClient = createdClients.incrementAndGet() == 1;
+            FakeRfbClient delegate = new FakeRfbClient(classifier);
+            return new RfbClientPort() {
+                @Override public DesktopFrame observe(Duration timeout) { return delegate.observe(timeout); }
+                @Override public void sendInput(DesktopActions actions) { delegate.sendInput(actions); }
+                @Override public DesktopReadiness readState(Instant observedAt) { return delegate.readState(observedAt); }
+                @Override public boolean isClosed() { return delegate.isClosed(); }
+                @Override public boolean releaseHeldInputs() {
+                    if (failThisClient) {
+                        leaderEnteredRelease.countDown();
+                        awaitLatch(allowLeaderFail);
+                        throw new AssertionError("leader teardown fatal error");
+                    }
+                    return delegate.releaseHeldInputs();
+                }
+                @Override public void close() {
+                    clientCloses.incrementAndGet();
+                    delegate.close();
+                }
+            };
+        };
     }
 }

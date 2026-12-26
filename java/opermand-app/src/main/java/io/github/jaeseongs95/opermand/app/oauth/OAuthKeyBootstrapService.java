@@ -38,6 +38,7 @@ public final class OAuthKeyBootstrapService implements StartupStep {
     private final OAuthRepository repository;
     private final OAuthServerSettings.KeyRingHolder keyRingHolder;
     private final TransactionTemplate tx;
+    private final TransactionTemplate readTx;
     private final Clock clock;
     private final SecureRandom random;
     private final ReentrantLock keyRingLock = new ReentrantLock();
@@ -56,6 +57,8 @@ public final class OAuthKeyBootstrapService implements StartupStep {
         this.repository = Objects.requireNonNull(repository, "repository");
         this.keyRingHolder = Objects.requireNonNull(keyRingHolder, "keyRingHolder");
         this.tx = new TransactionTemplate(Objects.requireNonNull(txManager, "txManager"));
+        this.readTx = new TransactionTemplate(txManager);
+        this.readTx.setReadOnly(true);
         this.clock = Objects.requireNonNull(clock, "clock");
         this.random = Objects.requireNonNull(random, "random");
     }
@@ -91,6 +94,15 @@ public final class OAuthKeyBootstrapService implements StartupStep {
         }
     }
 
+    void runWithKeyRingLock(Runnable action) {
+        keyRingLock.lock();
+        try {
+            action.run();
+        } finally {
+            keyRingLock.unlock();
+        }
+    }
+
     /**
      * Reloads committed signing key metadata from the database and key files from disk under a single serialization
      * lock, publishing an atomic snapshot so older snapshots can never overwrite a newer key retirement or rotation.
@@ -105,7 +117,7 @@ public final class OAuthKeyBootstrapService implements StartupStep {
             // Read latest committed DB state first, then load disk keys outside any DB transaction.
             // Because replacement keys are persisted before DB commit and retired key files are removed only after
             // publication, DB-then-disk under keyRingLock keeps active keys present and prevents retired key resurrection.
-            List<SigningKeyRow> latestRows = tx.execute(status -> repository.listSigningKeys());
+            List<SigningKeyRow> latestRows = readTx.execute(status -> repository.listSigningKeys());
             Map<String, LoadedSigningKey> onDisk = keyStore.loadAllKeys(keyDir);
             publishSnapshotLocked(latestRows == null ? List.of() : latestRows, onDisk);
         } finally {
@@ -119,7 +131,7 @@ public final class OAuthKeyBootstrapService implements StartupStep {
         Map<String, LoadedSigningKey> onDisk = new LinkedHashMap<>(keyStore.loadAllKeys(keyDir));
 
         // Phase 2 (short read DB tx): inspect persisted key metadata.
-        List<SigningKeyRow> dbRows = tx.execute(status -> repository.listSigningKeys());
+        List<SigningKeyRow> dbRows = readTx.execute(status -> repository.listSigningKeys());
         SigningKeyRow activeDbRow = dbRows == null ? null : dbRows.stream()
             .filter(r -> r.state() == OAuthKeyState.ACTIVE)
             .findFirst()

@@ -83,7 +83,7 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
 
     /** Attempts to bind {@code Advapi32.dll} via FFM; returns {@code null} when running on a non-Windows host. */
     public static WindowsCredReadKeychain tryCreate() {
-        return tryCreate(CAPTURED_STATE_LAYOUT, () -> libraryLookup("Advapi32", Arena.global()));
+        return tryCreate(CAPTURED_STATE_LAYOUT, () -> libraryLookup(Arena.global()));
     }
 
     static WindowsCredReadKeychain tryCreate(StructLayout capturedStateLayout, Supplier<SymbolLookup> lookupSupplier) {
@@ -127,8 +127,8 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
      * Wraps the JDK 25 JEP 472 {@code @Restricted} FFM library lookup; Java 25 provides no non-restricted API for loading native libraries.
      */
     @SuppressWarnings("restricted")
-    static SymbolLookup libraryLookup(String name, Arena arena) {
-        return SymbolLookup.libraryLookup(name, arena);
+    static SymbolLookup libraryLookup(Arena arena) {
+        return SymbolLookup.libraryLookup("Advapi32", arena);
     }
 
     /**

@@ -9,7 +9,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.context.MessageSource;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class PortalMessagesTest {
 
     private static final List<String> REQUIRED_KEYS = List.of(
@@ -47,6 +50,7 @@ class PortalMessagesTest {
         "portal.auth.refused"
     );
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0519")
     @Test
     @DisplayName("resolves English and Korean messages from MessageSource without hardcoded fallback")
     void resolvesEnglishAndKoreanMessages() {
@@ -65,6 +69,7 @@ class PortalMessagesTest {
         assertThat(messages.get("portal.unknown.key", Locale.ENGLISH)).isEqualTo("portal.unknown.key");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0520")
     @Test
     @DisplayName("MessagesConfiguration registers MessageSource and PortalMessages beans")
     void registersBeansInContext() {

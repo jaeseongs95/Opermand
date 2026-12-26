@@ -208,6 +208,7 @@ import io.github.jaeseongs95.opermand.domain.operation.ConflictKey;
 import io.github.jaeseongs95.opermand.domain.operation.Deadline;
 import io.github.jaeseongs95.opermand.domain.operation.DecisionRecord;
 import io.github.jaeseongs95.opermand.domain.operation.DownloadInput;
+import io.github.jaeseongs95.opermand.domain.operation.ExecutionOutcome;
 import io.github.jaeseongs95.opermand.domain.operation.Elevation;
 import io.github.jaeseongs95.opermand.domain.operation.NewOperation;
 import io.github.jaeseongs95.opermand.domain.operation.Operation;
@@ -263,8 +264,11 @@ import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.UiTicketSigner;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** Standalone MockMvc behavioral and boundary tests for admin controllers. */
+@VeridgerKind("INT")
 class AdminControllersCoverageTest {
 
     private static final Instant NOW = Instant.parse("2026-12-01T00:00:00Z");
@@ -274,35 +278,16 @@ class AdminControllersCoverageTest {
     private static final String ADMIN_TOKEN = "admin-test-secret-token-1234";
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0395")
     @Test
     @DisplayName("AdminSystemController validates capacity, command-policy, maintenance, and per-target automation metrics")
     void exercisesAdminSystemControllerBranches() throws Exception {
-        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ResolvedTarget defTarget = resolvedLinuxTarget();
         ConfiguredTargets ct = () -> List.of(defTarget.target());
         TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
 
         InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
-        AtomicReference<CapacityState> capRow = new AtomicReference<>();
-        RuntimeCapacityStore capStore = new RuntimeCapacityStore() {
-            @Override
-            public Optional<CapacityState> read() {
-                return Optional.ofNullable(capRow.get());
-            }
-
-            @Override
-            public CapacityState initialize(CapacityState initial) {
-                capRow.compareAndSet(null, initial);
-                return capRow.get();
-            }
-
-            @Override
-            public CapacityState compareAndSet(long expectedVersion, CapacityState next) {
-                CapacityState saved = new CapacityState(expectedVersion + 1L, next.queueCapacity(), next.maxConcurrency(), next.targets());
-                capRow.set(saved);
-                return saved;
-            }
-        };
-        CapacityService capacityService = new CapacityService(capStore, maintStore, ct, () -> 4);
+        CapacityService capacityService = newCapacityService(maintStore, ct);
 
         AtomicReference<PolicySnapshot> policyRef = new AtomicReference<>(new PolicySnapshot(0L, CommandPolicyDocument.empty()));
         CommandPolicyStore policyStore = new CommandPolicyStore() {
@@ -551,10 +536,11 @@ class AdminControllersCoverageTest {
             .andExpect(jsonPath("$.unknown").value(1));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0396")
     @Test
     @DisplayName("Covers FileTransferAdminController, StagedFileAdminController, and DownloadCapabilityController branches")
     void exercisesFileTransferStagedAndDownloadControllers() throws Exception {
-        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ResolvedTarget defTarget = resolvedLinuxTarget();
         ConfiguredTargets ct = () -> List.of(defTarget.target());
         TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
         CurrentTargets currentTargets = new CurrentTargets(source);
@@ -914,10 +900,11 @@ class AdminControllersCoverageTest {
             .andExpect(status().isOk());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0397")
     @Test
     @DisplayName("Covers Operation, Reconciliation, Output, DeviceToken, and History admin controllers")
     void exercisesOperationReconciliationOutputDeviceAndHistoryControllers() throws Exception {
-        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ResolvedTarget defTarget = resolvedLinuxTarget();
         ConfiguredTargets ct = () -> List.of(defTarget.target());
         TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
         CurrentTargets currentTargets = new CurrentTargets(source);
@@ -1042,18 +1029,7 @@ class AdminControllersCoverageTest {
         };
 
         List<Operation> historyList = List.of(opCmd, opSrc, opUp, opDl);
-        HistoryQuery historyQuery = new HistoryQuery() {
-            @Override
-            public HistoryPage page(HistoryFilter filter, HistoryCursor after, int pageSize) {
-                return new HistoryPage(historyList, new HistoryCursor.End());
-            }
-
-            @Override
-            public Optional<Operation> publicMetadata(OperationId id) {
-                return journal.find(id);
-            }
-        };
-        HistoryService historyService = new HistoryService(historyQuery, source);
+        HistoryService historyService = newFixedHistoryService(historyList, journal, source);
 
         WebSecuritySettings sec = new WebSecuritySettings(
             AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test",
@@ -1416,7 +1392,7 @@ class AdminControllersCoverageTest {
                 ts,
                 ApprovalMode.NOT_DECIDED,
                 new DecisionRecord.NoDecision(),
-                new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, ts),
+                new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, ts),
                 RecoveryReason.NONE,
                 new CancellationRequest.NotRequested(),
                 defTarget.target().writeProfile(),
@@ -1462,7 +1438,7 @@ class AdminControllersCoverageTest {
             defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
             new CommandInput(new CommandText("echo mcp"), new Utf8Text(""), new Utf8Text("")), SHA, NOW,
             new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW, ApprovalMode.OWNER,
-            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
+            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
         ));
         journal.put(mcpScopedOp);
@@ -1475,7 +1451,7 @@ class AdminControllersCoverageTest {
             defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
             new CommandInput(new CommandText("echo oauth"), new Utf8Text(""), new Utf8Text("")), SHA, NOW,
             new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW, ApprovalMode.OWNER,
-            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
+            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
         ));
         journal.put(oauthScopedOp);
@@ -1489,7 +1465,7 @@ class AdminControllersCoverageTest {
             defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
             new CommandInput(new CommandText("echo other"), new Utf8Text(""), new Utf8Text("")), SHA, NOW,
             new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW, ApprovalMode.OWNER,
-            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
+            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
         ));
         journal.put(otherDevOp);
@@ -1502,7 +1478,7 @@ class AdminControllersCoverageTest {
             defTarget.target().id(), defTarget.revision(), OperationKind.COMMAND,
             new CommandInput(new CommandText("echo dev"), new Utf8Text(""), new Utf8Text("")), SHA, NOW,
             new Deadline.None(), new ConflictKey.None(), OperationState.COMPLETED, 1L, NOW, ApprovalMode.OWNER,
-            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
+            new DecisionRecord.NoDecision(), new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             RecoveryReason.NONE, new CancellationRequest.NotRequested(), defTarget.target().writeProfile(), AuditState.NONE, null
         ));
         journal.put(devOp);
@@ -1551,35 +1527,16 @@ class AdminControllersCoverageTest {
             .content("{\"items\":[{\"id\":\"" + opSrcId.value() + "\",\"afterVersion\":18446744073709551617}],\"waitMs\":0}")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("INVALID_OPERATION_OBSERVER"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0398")
     @Test
     @DisplayName("AdminSystemController handles self-update capability/tag boundaries, maintenance release without compare header, and policy target fallback combinations")
     void adminSystemControllerVersionUpdateAndPolicyFallbackBoundaries() throws Exception {
-        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ResolvedTarget defTarget = resolvedLinuxTarget();
         ConfiguredTargets ct = () -> List.of(defTarget.target());
         TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
 
         InMemoryMaintenanceStore maintStore = new InMemoryMaintenanceStore();
-        AtomicReference<CapacityState> capRow = new AtomicReference<>();
-        RuntimeCapacityStore capStore = new RuntimeCapacityStore() {
-            @Override
-            public Optional<CapacityState> read() {
-                return Optional.ofNullable(capRow.get());
-            }
-
-            @Override
-            public CapacityState initialize(CapacityState initial) {
-                capRow.compareAndSet(null, initial);
-                return capRow.get();
-            }
-
-            @Override
-            public CapacityState compareAndSet(long expectedVersion, CapacityState next) {
-                CapacityState saved = new CapacityState(expectedVersion + 1L, next.queueCapacity(), next.maxConcurrency(), next.targets());
-                capRow.set(saved);
-                return saved;
-            }
-        };
-        CapacityService capacityService = new CapacityService(capStore, maintStore, ct, () -> 4);
+        CapacityService capacityService = newCapacityService(maintStore, ct);
         AtomicReference<PolicySnapshot> policyRef = new AtomicReference<>(new PolicySnapshot(0L, CommandPolicyDocument.empty()));
         CommandPolicyStore policyStore = new CommandPolicyStore() {
             @Override
@@ -1745,10 +1702,11 @@ class AdminControllersCoverageTest {
         mvc.perform(post("/api/maintenance/release").header("X-Maintenance-Owner", "op-2")).andExpect(status().isOk());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0399")
     @Test
     @DisplayName("OperationAdminController enforces watch/observe async timeout/error cleanup, revision conflicts, post-wait reauth, and input schema edges")
     void operationAdminControllerWatchAndObserveBoundaries() throws Exception {
-        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ResolvedTarget defTarget = resolvedLinuxTarget();
         ConfiguredTargets ct = () -> List.of(defTarget.target());
         TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
         CurrentTargets currentTargets = new CurrentTargets(source);
@@ -2046,56 +2004,24 @@ class AdminControllersCoverageTest {
             .hasMessage("sync-await-failure");
         assertThat(controller.trackedWatchPrincipalCount()).isZero();
 
-        // 2-argument approve overload delegates via SecurityContextHolder and treats blank Prefer header as synchronous 200 OK
+        // Blank Prefer header is treated as synchronous 200 OK
         MockHttpServletRequest blankPreferReq = new MockHttpServletRequest("POST", "/api/" + opPendingId.value() + "/approve");
         blankPreferReq.addHeader("Prefer", "   ");
-        SecurityContextHolder.getContext().setAuthentication(ownerAuth);
-        try {
-            var response = controller.approve(opPendingId.value(), blankPreferReq);
-            assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
-        } finally {
-            SecurityContextHolder.clearContext();
-        }
+        var response = controller.approve(opPendingId.value(), blankPreferReq, ownerAuth);
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0400")
     @Test
     @DisplayName("HistoryAdminController advances across multiple filtered pages, computes exact resume cursors, and enforces MAX_FILTER_SCAN_PAGES")
     void exercisesHistoryAdminControllerPaginationResumeAndScanCap() throws Exception {
-        ResolvedTarget defTarget = resolvedLinuxTarget("default");
+        ResolvedTarget defTarget = resolvedLinuxTarget();
         ConfiguredTargets ct = () -> List.of(defTarget.target());
         TargetSource source = id -> "default".equals(id.value()) ? new TargetLookup.Found(defTarget) : new TargetLookup.NotRegistered(id);
         InMemoryJournal journal = new InMemoryJournal();
         AtomicReference<List<Operation>> dataset = new AtomicReference<>(List.of());
 
-        HistoryQuery pagingQuery = new HistoryQuery() {
-            @Override
-            public HistoryPage page(HistoryFilter filter, HistoryCursor after, int pageSize) {
-                List<Operation> all = dataset.get();
-                int start = 0;
-                if (after instanceof HistoryCursor.After cursor) {
-                    start = all.size();
-                    for (int i = 0; i < all.size(); i++) {
-                        if (all.get(i).id().equals(cursor.id())) {
-                            start = i + 1;
-                            break;
-                        }
-                    }
-                }
-                int end = Math.min(all.size(), start + pageSize);
-                List<Operation> slice = start < end ? all.subList(start, end) : List.of();
-                HistoryCursor next = end < all.size()
-                    ? new HistoryCursor.After(slice.getLast().createdAt(), slice.getLast().id())
-                    : new HistoryCursor.End();
-                return new HistoryPage(slice, next);
-            }
-
-            @Override
-            public Optional<Operation> publicMetadata(OperationId id) {
-                return dataset.get().stream().filter(o -> o.id().equals(id)).findFirst();
-            }
-        };
-
-        HistoryService historyService = new HistoryService(pagingQuery, source);
+        HistoryService historyService = newPagingHistoryService(dataset, source);
         OperationViewPresenter presenter = new OperationViewPresenter(
             ct, source, (_, _) -> new PathPolicyDecision.NotApplicable(),
             new InMemoryArtifactRegistry(), new EmptyOutputManifestStore(), new EmptyOutputPayloadStore(),
@@ -2179,7 +2105,7 @@ class AdminControllersCoverageTest {
             createdAt,
             ApprovalMode.OWNER,
             new DecisionRecord.NoDecision(),
-            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, createdAt),
+            new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, createdAt),
             RecoveryReason.NONE,
             new CancellationRequest.NotRequested(),
             target.target().writeProfile(),
@@ -2277,7 +2203,8 @@ class AdminControllersCoverageTest {
         Settlement settlement = switch (state) {
             case PENDING, QUEUED, STARTING, RUNNING, TERMINATING -> new Settlement.Unsettled();
             case UNKNOWN -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.UNKNOWN, Reconciliation.REQUIRED, NOW);
-            case COMPLETED, FAILED, CANCELLED, EXPIRED, DENIED -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
+            case COMPLETED -> new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
+            case FAILED, CANCELLED, EXPIRED, DENIED -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
         };
         ApprovalMode mode = (state == OperationState.PENDING || state == OperationState.DENIED || state == OperationState.EXPIRED)
             ? ApprovalMode.NOT_DECIDED : ApprovalMode.OWNER;
@@ -2291,7 +2218,77 @@ class AdminControllersCoverageTest {
         ));
     }
 
-    private static ResolvedTarget resolvedLinuxTarget(String id) {
+    private static CapacityService newCapacityService(MaintenanceStore maintStore, ConfiguredTargets ct) {
+        AtomicReference<CapacityState> capRow = new AtomicReference<>();
+        RuntimeCapacityStore capStore = new RuntimeCapacityStore() {
+            @Override
+            public Optional<CapacityState> read() {
+                return Optional.ofNullable(capRow.get());
+            }
+
+            @Override
+            public CapacityState initialize(CapacityState initial) {
+                capRow.compareAndSet(null, initial);
+                return capRow.get();
+            }
+
+            @Override
+            public CapacityState compareAndSet(long expectedVersion, CapacityState next) {
+                CapacityState saved = new CapacityState(expectedVersion + 1L, next.queueCapacity(), next.maxConcurrency(), next.targets());
+                capRow.set(saved);
+                return saved;
+            }
+        };
+        return new CapacityService(capStore, maintStore, ct, () -> 4);
+    }
+
+    private static HistoryService newFixedHistoryService(List<Operation> historyList, OperationJournal journal, TargetSource source) {
+        HistoryQuery historyQuery = new HistoryQuery() {
+            @Override
+            public HistoryPage page(HistoryFilter filter, HistoryCursor after, int pageSize) {
+                return new HistoryPage(historyList, new HistoryCursor.End());
+            }
+
+            @Override
+            public Optional<Operation> publicMetadata(OperationId id) {
+                return journal.find(id);
+            }
+        };
+        return new HistoryService(historyQuery, source);
+    }
+
+    private static HistoryService newPagingHistoryService(AtomicReference<List<Operation>> dataset, TargetSource source) {
+        HistoryQuery pagingQuery = new HistoryQuery() {
+            @Override
+            public HistoryPage page(HistoryFilter filter, HistoryCursor after, int pageSize) {
+                List<Operation> all = dataset.get();
+                int start = 0;
+                if (after instanceof HistoryCursor.After cursor) {
+                    start = all.size();
+                    for (int i = 0; i < all.size(); i++) {
+                        if (all.get(i).id().equals(cursor.id())) {
+                            start = i + 1;
+                            break;
+                        }
+                    }
+                }
+                int end = Math.min(all.size(), start + pageSize);
+                List<Operation> slice = start < end ? all.subList(start, end) : List.of();
+                HistoryCursor next = end < all.size()
+                    ? new HistoryCursor.After(slice.getLast().createdAt(), slice.getLast().id())
+                    : new HistoryCursor.End();
+                return new HistoryPage(slice, next);
+            }
+
+            @Override
+            public Optional<Operation> publicMetadata(OperationId id) {
+                return dataset.get().stream().filter(o -> o.id().equals(id)).findFirst();
+            }
+        };
+        return new HistoryService(pagingQuery, source);
+    }
+
+    private static ResolvedTarget resolvedLinuxTarget() {
         ConnectionProfile ro = new ConnectionProfile("127.0.0.1", 22, "ops",
             Setting.given("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"),
             Setting.unset(), AuthMethod.KEY, Setting.given("key-ref"), Setting.given("/home/ops"), AccessMode.READ_ONLY, TtyMode.NO_TTY);
@@ -2299,7 +2296,7 @@ class AdminControllersCoverageTest {
             Setting.given("SHA256:47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU"),
             Setting.unset(), AuthMethod.KEY, Setting.given("key-ref"), Setting.given("/home/ops"), AccessMode.READ_WRITE, TtyMode.NO_TTY);
         Target target = new Target(
-            new TargetId(id), new TargetDisplayName(id), new ProfileAlias("ro"), new ProfileAlias("rw"), new ProfileAlias("rev1"),
+            new TargetId("default"), new TargetDisplayName("default"), new ProfileAlias("ro"), new ProfileAlias("rw"), new ProfileAlias("rev1"),
             Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
             new CapacityOverride.Inherited(), new CapacityOverride.Inherited(), new DesktopSettings.NoDesktop()
         );

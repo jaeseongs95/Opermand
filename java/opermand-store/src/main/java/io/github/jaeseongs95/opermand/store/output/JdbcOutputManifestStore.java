@@ -54,7 +54,7 @@ public class JdbcOutputManifestStore implements OutputManifestStore {
     private final OutputLimits limits;
     private final Clock clock;
 
-    JdbcOutputManifestStore(CommandOutputRowRepository outputs, CommandOutputFormatRowRepository formats, CommandOutputPageRowRepository pages,
+    public JdbcOutputManifestStore(CommandOutputRowRepository outputs, CommandOutputFormatRowRepository formats, CommandOutputPageRowRepository pages,
                             StorageBudgetRowRepository budgets, JdbcAggregateOperations aggregates, OutputMapper mapper, OperationIdGenerator ids,
                             OutputLimits limits, Clock clock) {
         this.outputs = outputs;

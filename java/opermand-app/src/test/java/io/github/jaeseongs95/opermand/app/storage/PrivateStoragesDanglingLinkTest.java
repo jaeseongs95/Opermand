@@ -13,15 +13,19 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * A link whose target is missing, standing where a private file should be (the known-hosts file, the audit file), is answered as what it is: not a regular file. The file
  * store of a path is the file store of its target, so asking it for the one of such a link used to fail with {@code NoSuchFileException}.
  */
+@VeridgerKind("SEC")
 class PrivateStoragesDanglingLinkTest {
 
     private final PrivateStorages storages = new PrivateStorages(List.of(new PosixPrivateStorage(), new AclPrivateStorage()));
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0483")
     @Test
     @Tag("fs-links")
     @DisplayName("a link without a target where the private file should be is left as it is and then refused as 'not a regular file', not as NoSuchFileException")

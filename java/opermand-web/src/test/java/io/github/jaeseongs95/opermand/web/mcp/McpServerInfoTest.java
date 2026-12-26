@@ -14,15 +14,19 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies {@code mcp/server.json} instructions templating with {@link SourceOffer}
  * and the {@link CardResource} MCP Apps URI, MIME type, and CSP {@code _meta}.
  */
+@VeridgerKind("INT")
 class McpServerInfoTest {
 
     private final JsonMapper json = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0409")
     @Test
     @DisplayName("server instructions substitute {sourceUrl} cleanly and card resource matches baseline CSP _meta")
     void serverInstructionsAndCardResourceMatchBaseline() {

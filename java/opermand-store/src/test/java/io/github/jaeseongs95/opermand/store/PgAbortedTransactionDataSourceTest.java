@@ -13,10 +13,13 @@ import javax.sql.DataSource;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.datasource.DriverManagerDataSource;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies that {@link PgAbortedTransactionDataSource} rejects follow-up SQL inside an aborted transaction with PostgreSQL SQLState {@code 25P02} until rollback.
  */
+@VeridgerKind("INT")
 class PgAbortedTransactionDataSourceTest {
 
     private static DataSource freshProxyDataSource(String name) {
@@ -24,6 +27,7 @@ class PgAbortedTransactionDataSourceTest {
         return PgAbortedTransactionDataSource.wrap(raw);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0536")
     @Test
     @DisplayName("Any SQL statement executed after a SQLException in a non-autocommit transaction fails with SQLState 25P02 until rollback")
     void rejectsFollowUpSqlUntilRollback() throws SQLException {
@@ -51,6 +55,7 @@ class PgAbortedTransactionDataSourceTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0537")
     @Test
     @DisplayName("Rolling back to a savepoint clears the aborted state for the surrounding test transaction")
     void savepointRollbackClearsAbortedState() throws SQLException {

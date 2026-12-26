@@ -25,6 +25,8 @@ import tools.jackson.databind.json.JsonMapper;
 import tools.jackson.databind.node.ObjectNode;
 
 import io.github.jaeseongs95.opermand.web.mcp.McpToolFingerprintCalculator.ToolFingerprint;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Per-tool SHA-256 implementation and contract review gate for all 24 Opermand MCP tools.
@@ -38,6 +40,7 @@ import io.github.jaeseongs95.opermand.web.mcp.McpToolFingerprintCalculator.ToolF
  * reviewers and agents cannot blindly copy-paste a replacement hash without inspecting the tool's
  * description and contract via {@code :opermand-web:inspectMcpToolDescription -Ptool=<name>}.
  */
+@VeridgerKind("UNIT")
 class McpToolFingerprintGateTest {
 
     private static final Path MODULE_MAIN_JAVA = Path.of("src", "main", "java");
@@ -56,6 +59,7 @@ class McpToolFingerprintGateTest {
         json, MODULE_MAIN_JAVA, MODULE_MAIN_RESOURCES
     );
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3848")
     @Test
     @DisplayName("all 24 MCP tools have dedicated McpTool classes matching mcp/tools/*.json 1:1")
     void allToolsHaveDedicatedMcpToolImplementationsMatchingCatalog() throws IOException {
@@ -104,6 +108,7 @@ class McpToolFingerprintGateTest {
             .isEqualTo(toolClassFiles);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3849")
     @Test
     @DisplayName("every MCP tool pins descriptionSha256 immediately below description and matches its implementation/schema/DTO fingerprint")
     void allTwentyFourToolsMatchReviewedSha256Fingerprints() {
@@ -155,6 +160,7 @@ class McpToolFingerprintGateTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3850")
     @Test
     @DisplayName("mismatch failure message intentionally omits newly computed SHA-256 hashes to prevent blind copy-paste")
     void mismatchFailureMessageNeverLeaksComputedHashes() {
@@ -179,6 +185,7 @@ class McpToolFingerprintGateTest {
             .doesNotContain(actual.dtoContractSha256());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3851")
     @Test
     @DisplayName("descriptionSha256 placement check rejects detached or misplaced fingerprint lines")
     void descriptionSha256MustImmediatelyFollowDescriptionLine() {
@@ -211,6 +218,7 @@ class McpToolFingerprintGateTest {
         assertThat(hasDescriptionShaImmediatelyBelowDescription(missing)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3852")
     @Test
     @DisplayName("fingerprint detects tool source edits while isolating unchanged axes")
     void sourceChangeMutatesOnlySourceAndCombinedHash() {
@@ -228,6 +236,7 @@ class McpToolFingerprintGateTest {
         assertThat(after.dtoContractSha256()).isEqualTo(before.dtoContractSha256());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3853")
     @Test
     @DisplayName("fingerprint detects downstream nested DTO field or enum additions without touching tool source")
     void nestedDtoFieldOrEnumChangeMutatesDtoAndCombinedHash() {
@@ -253,6 +262,7 @@ class McpToolFingerprintGateTest {
         assertThat(v3AddedNestedEnum.combinedSha256()).isNotEqualTo(v1.combinedSha256());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3854")
     @Test
     @DisplayName("fingerprint detects schema structural edits while ignoring description prose and recorded descriptionSha256")
     void schemaStructureMutatesHashWhileDescriptionProseAndRecordedHashDoNot() {
@@ -294,6 +304,7 @@ class McpToolFingerprintGateTest {
         assertThat(descParam.combinedSha256()).isNotEqualTo(base.combinedSha256());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3855")
     @Test
     @DisplayName("single-tool description inspector renders full review report and rejects bulk or unknown tool arguments")
     void inspectorRendersSingleToolContractAndRejectsBulkArgs() {

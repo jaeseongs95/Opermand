@@ -24,11 +24,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * S2-CO-01 (stage 2 design 5.3): the eight error code enums against the contract baseline {@code contract/mcp/envelope.schema.json} ({@code x-portal-errorCodes}).
  * The baseline lists every UPPER_SNAKE literal 2.x raises. Four groups are not codes of the public contract and are named here with their reason; one code is new.
  */
+@VeridgerKind("UNIT")
 class ErrorCodeBaselineTest {
 
     /** 2.x storage and Node internals: SQLite file opening, schema versions, transaction poisoning (they become the migration runner and JDBC transactions). */
@@ -55,6 +58,7 @@ class ErrorCodeBaselineTest {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3685")
     @Test
     @DisplayName("S2-CO-01 every constant of every category is a valid wire code and no code is in two categories")
     void everyConstantIsAWireCodeOnce() {
@@ -65,6 +69,7 @@ class ErrorCodeBaselineTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3686")
     @Test
     @DisplayName("S2-CO-01 S3-UC-07 the categories hold the counted number of codes: 31, 24, 45, 9, 13, 69, 17 and 8 (removed MAINTENANCE_OWNER_USED, contract 3.0 removed the three open request codes and INSTALL_FAILED)")
     void categoriesHoldTheCountedCodes() {
@@ -79,6 +84,7 @@ class ErrorCodeBaselineTest {
         assertThat(allNames()).hasSize(216);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3687")
     @Test
     @DisplayName("S3-UC-07 S3-AR-03 the three stored-state codes of are in the baseline's stage3Additions and in their enums; ARTIFACT_STORAGE_FULL is a 2.x code in ExecutionErrorCode only")
     void theStageThreeCodesAreInTheBaselineAndTheEnums() {
@@ -96,6 +102,7 @@ class ErrorCodeBaselineTest {
         assertThat(baselineCodes()).contains("ARTIFACT_STORAGE_FULL");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3688")
     @Test
     @DisplayName("S2-CO-01 the union of the eight enums is the baseline codes, less the four groups that are not public codes and the contract 3.0 removals, plus REQUEST_CAPACITY_EXCEEDED (D-07)")
     void unionIsTheBaselineMinusNonCodesPlusTheNewCode() {
@@ -110,6 +117,7 @@ class ErrorCodeBaselineTest {
         assertThat(baselineCodes()).doesNotContain("REQUEST_CAPACITY_EXCEEDED");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3689")
     @Test
     @DisplayName("the contract 3.0 removals are the three desktop open request codes and INSTALL_FAILED: listed in the baseline with a 2.x source and a reason, and in no enum")
     void theContractThreeRemovalsAreInNoEnum() {
@@ -130,6 +138,7 @@ class ErrorCodeBaselineTest {
         return codes;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3690")
     @Test
     @DisplayName("S2-CO-01 the eleven codes of decision D-19 are in the baseline and in an enum")
     void theElevenAddedCodesAreInTheBaselineAndTheEnums() {
@@ -143,6 +152,7 @@ class ErrorCodeBaselineTest {
         assertThat(allNames()).containsAll(D19);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3691")
     @Test
     @DisplayName("S2-CO-01 the 24 message-to-code rows of 2.x answer with a code that exists (the mapping itself is gone: every throw site owns its code)")
     void everyTransferRefusalRowAnswersWithAKnownCode() {

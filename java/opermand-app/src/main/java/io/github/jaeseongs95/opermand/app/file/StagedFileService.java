@@ -153,7 +153,7 @@ public class StagedFileService {
 
     // ---- begin, append, complete, stat ----
 
-    /** Starts a staged upload, or answers the one that the same owner and key started before (the retry of a begin gets the same UUID). */
+    /** Starts a staged upload, or answers the one that the same owner and key started before (the retry of a begin call gets the same UUID). */
     public StagedBegin begin(OwnerId owner, String operationKey, FileName fileName, long sizeBytes) {
         return begin(owner, operationKey, fileName, sizeBytes, null);
     }
@@ -256,10 +256,14 @@ public class StagedFileService {
             writeTx.executeWithoutResult(_ -> registry.appendIdempotent(record.id(), sequence, chunk, clock.instant().plus(times.upload())));
         } catch (RuntimeException ex) {
             try {
-                if (previousBytes == 0L) {
-                    payloads.delete(record.id());
-                } else {
-                    payloads.truncate(record.id(), previousBytes);
+                // Only roll back bytes if the DB write truly failed without advancing chunkCount/receivedBytes.
+                ArtifactRecord current = readTx.execute(_ -> registry.find(record.id()).orElse(null));
+                if (current != null && current.chunkCount() == sequence && current.receivedBytes() == previousBytes) {
+                    if (previousBytes == 0L) {
+                        payloads.delete(record.id());
+                    } else {
+                        payloads.truncate(record.id(), previousBytes);
+                    }
                 }
             } catch (RuntimeException cleanupEx) {
                 ex.addSuppressed(cleanupEx);

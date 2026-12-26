@@ -26,9 +26,13 @@ import io.github.jaeseongs95.opermand.migrate.report.MigrationReport;
 import io.github.jaeseongs95.opermand.migrate.source.LegacyDirectory;
 import io.github.jaeseongs95.opermand.migrate.target.ExistingHistory;
 import io.github.jaeseongs95.opermand.store.journal.OperationMetadataLookup;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class TargetCheckBatchTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3585")
     @Test
     @DisplayName("TargetCheck uses batched byRequestKeys and byIds queries instead of per-row N+1 lookups")
     void targetCheckUsesBatchedLookupsInsteadOfPerRowQueries(@TempDir Path tempDir) {
@@ -120,6 +124,7 @@ class TargetCheckBatchTest {
         assertThat(report.issues()).anyMatch(issue -> "ID_IN_TARGET".equals(issue.code()));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3586")
     @Test
     @DisplayName("ExistingHistory default batch methods delegate to single-row lookups and omit missing entries")
     void existingHistoryDefaultBatchMethodsDelegateCleanly() {

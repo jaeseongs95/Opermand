@@ -9,7 +9,7 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 
 /** Spring Data JDBC repository of the staged-action rows (composite key: insert with {@code JdbcAggregateOperations}, change and remove by statement). */
-interface StagedActionRowRepository extends CrudRepository<StagedActionRow, String> {
+public interface StagedActionRowRepository extends CrudRepository<StagedActionRow, String> {
 
     List<StagedActionRow> findByArtifactIdOrderByOperationKey(String artifactId);
 

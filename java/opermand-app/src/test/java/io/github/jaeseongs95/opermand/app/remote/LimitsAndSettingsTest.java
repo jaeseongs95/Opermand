@@ -11,10 +11,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.util.unit.DataSize;
 
 import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The invariants of the limit and settings values of the SSH ports. */
+@VeridgerKind("UNIT")
 class LimitsAndSettingsTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4080")
     @Test
     @DisplayName("S3-EX-02 S3-EX-06 the default execution limits are the 2.x values: 120 seconds, a grace of 5 seconds and 1 MiB per stream")
     void executionDefaultsAreTheTwoXValues() {
@@ -24,6 +28,7 @@ class LimitsAndSettingsTest {
         assertThat(defaults.outputPerStream()).isEqualTo(DataSize.ofBytes(1024 * 1024));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4081")
     @Test
     @DisplayName("S3-EX-02 an execution limit below 1 millisecond or above 2^31-1 milliseconds is refused, and so is an output cap outside 1 to 2^31-1 bytes")
     void executionLimitsAreBounded() {
@@ -39,6 +44,7 @@ class LimitsAndSettingsTest {
         assertThat(edge.deadline()).isEqualTo(Duration.ofMillis(1));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4082")
     @Test
     @DisplayName("S3-SF-07 a transfer holds at most the 64 MiB of the contract and takes the deadline rule of an execution")
     void transferLimitsAreBounded() {
@@ -51,6 +57,7 @@ class LimitsAndSettingsTest {
         assertThatThrownBy(() -> new TransferLimits(Duration.ZERO, DataSize.ofBytes(1))).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4083")
     @Test
     @DisplayName("S3-SS-06 S3-SS-11 the session defaults are the 2.x values: connect 20 s, heartbeat 15 s three times, probe after 10 s, exec reply 10 s, 8 channels, 3 refusals")
     void sshSettingsDefaultsAreTheTwoXValues() {
@@ -67,6 +74,7 @@ class LimitsAndSettingsTest {
         assertThat(settings.knownHosts()).isEqualTo(knownHosts);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4084")
     @Test
     @DisplayName("S3-SS-06 S3-SS-11 a session setting that is not positive is refused, and the known hosts path is an argument, not a default")
     void sshSettingsAreChecked() {

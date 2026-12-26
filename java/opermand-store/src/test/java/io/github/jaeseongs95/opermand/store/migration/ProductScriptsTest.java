@@ -24,12 +24,15 @@ import org.springframework.core.io.support.PathMatchingResourcePatternResolver;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * the scripts of the product as they are in the jar. They are ANSI SQL in one folder ({@code db/expand}, no folder per DBMS),
  * numbered from 1 without a gap, and the whole set applies on an embedded H2 database without a compatibility mode. There are zero
  * {@code ${long_text}}, CLOB, BLOB, BYTEA, or unbounded text columns, and every string column has length at most 4096.
  */
+@VeridgerKind("MIG")
 class ProductScriptsTest {
 
     private static final PathMatchingResourcePatternResolver RESOURCES = new PathMatchingResourcePatternResolver();
@@ -42,6 +45,7 @@ class ProductScriptsTest {
         return text.replaceAll("--[^\\n]*", "").replaceAll("'[^']*'", "''");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0251")
     @Test
     @DisplayName("the scripts are directly under db/expand, numbered 1 to 22 without a gap; there is no db/migration, no folder per DBMS, and no contract script yet")
     void theScriptsAreOneFolderOfConsecutiveNumbers() throws IOException {
@@ -56,6 +60,7 @@ class ProductScriptsTest {
         assertThat(MigrationScript.load(Phase.CONTRACT.location())).as("the product has no contract script yet").isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0252")
     @Test
     @DisplayName("on an embedded H2 database without a compatibility mode the whole set applies: mode REGULAR, 22 scripts, 43 tables, and no Flyway table")
     void theWholeSetAppliesOnPlainH2() {
@@ -75,6 +80,7 @@ class ProductScriptsTest {
         assertThat(tableExists(jdbc, "PUBLIC", "flyway_schema_history")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0253")
     @Test
     @DisplayName("upgrading from V1..V16 to V17 drops agent_cli_request, removes legacy AGENT_CLI rows, normalizes surviving decision/result rows, and preserves COMMAND rows")
     void upgradingFromV16ToV17RemovesAgentCliDataSafely() {
@@ -140,6 +146,7 @@ class ProductScriptsTest {
         assertThat(jdbc.queryForObject("SELECT dispatch_stage FROM operation_result WHERE operation_id = ?", String.class, cmdOp)).isEqualTo("UNKNOWN");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0254")
     @Test
     @DisplayName("upgrading from V21 to V22 backfills first_authorized_at for clients with families or issued codes and leaves never-authorized clients null")
     void upgradingFromV21ToV22BackfillsFirstAuthorizedAt() {
@@ -172,6 +179,7 @@ class ProductScriptsTest {
         assertThat(jdbc.queryForObject("SELECT first_authorized_at FROM oauth_client WHERE client_id = 'oc_v22_pend'", Object.class)).isNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0255")
     @Test
     @DisplayName("product scripts contain zero ${long_text}/CLOB/BLOB/BYTEA columns and every remaining character column has max length <= 4096")
     void noLongTextOrLobColumnsRemainInProductScripts() throws IOException {

@@ -29,14 +29,18 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies shared owner-only file operations in {@link PrivateFileVault}: temp cleanup on write failure,
  * non-overwriting quarantine moves, atomic-move fallback, transient {@link AccessDeniedException} retries,
  * and unsafe folder/file rejection.
  */
+@VeridgerKind("SEC")
 class PrivateFileVaultTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0569")
     @Test
     @DisplayName("writePrivateTempAndReplace publishes atomically with owner-only rights and cleans temp files on failure")
     void writePrivateTempAndReplacePublishesAndCleansTemp(@TempDir Path dir) throws IOException {
@@ -65,6 +69,7 @@ class PrivateFileVaultTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0570")
     @Test
     @DisplayName("moveReplacingWithSync falls back from ATOMIC_MOVE, retries transient AccessDeniedException, and tolerates sync refusal")
     void moveReplacingFallsBackRetriesAndBestEffortSyncs(@TempDir Path dir) throws IOException {
@@ -96,6 +101,7 @@ class PrivateFileVaultTest {
         assertThat(src).doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0571")
     @Test
     @DisplayName("quarantineUnique avoids overwriting existing quarantined files and rejects directories in place of regular files")
     void quarantineUniquePreservesPriorEntriesAndValidatesFiles(@TempDir Path dir) throws IOException {
@@ -137,6 +143,7 @@ class PrivateFileVaultTest {
         assertThat(attempts.get()).isEqualTo(10_000);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0572")
     @Test
     @DisplayName("createNewOwnerOnly, readBoundedRegularFile, and storages() enforce creation exclusivity and byte bounds")
     void createNewOwnerOnlyReadBoundedAndStoragesEnforceContracts(@TempDir Path dir) throws IOException {
@@ -212,6 +219,7 @@ class PrivateFileVaultTest {
             .hasCauseInstanceOf(UnsafeStorageException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0573")
     @Test
     @DisplayName("createPrivateFolderIo and openPrivateIo translate storage policy refusals to IOException and transient retry rethrows after max attempts")
     void ioWrappersTranslateUnsafeStorageAndRetryExhaustionRethrows(@TempDir Path dir) throws IOException {
@@ -249,6 +257,7 @@ class PrivateFileVaultTest {
         assertThat(delays).containsExactly(10L, 20L, 40L, 80L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0574")
     @Test
     @DisplayName("Rejects directory links and ancestor links (NTFS junction on Windows, symlink on POSIX) across vault validation and bounded reads")
     void rejectsDirectoryLinksAndAncestorLinksAcrossVaultChecks(@TempDir Path dir) throws Exception {
@@ -284,6 +293,7 @@ class PrivateFileVaultTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0575")
     @Test
     @DisplayName("ensureDirectory rejects regular-file ancestors and creates nested owner-only directories step-by-step")
     void ensureDirectoryRejectsRegularFileAncestorsAndCreatesNestedFolders(@TempDir Path dir) throws IOException {
@@ -303,6 +313,7 @@ class PrivateFileVaultTest {
         TestStorage.assertOwnerOnly(nested);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0576")
     @Test
     @Tag("windows-only")
     @DisplayName("ensureDirectory refuses Windows NTFS junction ancestors before creating any child folder inside the external target")
@@ -328,6 +339,7 @@ class PrivateFileVaultTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0577")
     @Test
     @Tag("fs-links")
     @DisplayName("ensureDirectory refuses POSIX symbolic-link ancestors before creating any child folder inside the external target")
@@ -348,6 +360,7 @@ class PrivateFileVaultTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0578")
     @Test
     @DisplayName("rejects Windows UNC, mixed-slash UNC, Win32 device, drive-relative, and reserved device paths before any OS I/O")
     void rejectsUncMixedSlashAndDevicePathsBeforeIo(@TempDir Path dir) {
@@ -410,6 +423,7 @@ class PrivateFileVaultTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0579")
     @Test
     @DisplayName("openPrivate and requireRegularFile reject directory links without following or modifying targets")
     void openPrivateAndRequireRegularFileRejectDirectoryLinks(@TempDir Path dir) throws Exception {
@@ -436,6 +450,7 @@ class PrivateFileVaultTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0580")
     @Test
     @Tag("fs-links")
     @DisplayName("openPrivate and requireRegularFile reject file symbolic links without truncating or overwriting target")
@@ -463,6 +478,7 @@ class PrivateFileVaultTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0581")
     @Test
     @DisplayName("rejects unnormalized parent traversal through directory links before lexical normalization collapses segments")
     void rejectsParentTraversalThroughDirectoryLinks(@TempDir Path dir) throws Exception {
@@ -504,6 +520,7 @@ class PrivateFileVaultTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0582")
     @Test
     @DisplayName("validates safe unnormalized dot/parent paths, propagates openPrivate I/O errors, tolerates temp cleanup failure, and translates IO wrappers")
     void validatesSafeUnnormalizedPathsOpenPrivateErrorsTempCleanupAndIoWrappers(@TempDir Path dir) throws IOException {
@@ -531,29 +548,7 @@ class PrivateFileVaultTest {
         }
         assertThat(Files.readString(existingFile, StandardCharsets.UTF_8)).isEqualTo("second");
 
-        PrivateStorages realRules = TestStorage.rules();
-        PrivateStorages failingOpenRules = new PrivateStorages(List.of(new io.github.jaeseongs95.opermand.app.storage.PrivateStorage() {
-            @Override
-            public boolean supports(java.nio.file.FileStore store) {
-                return true;
-            }
-
-            @Override
-            public void createFolder(Path folder) throws IOException {
-                realRules.createFolder(folder);
-            }
-
-            @Override
-            public FileChannel open(Path file, Set<? extends java.nio.file.OpenOption> options) throws IOException {
-                throw new IOException("simulated open failure");
-            }
-
-            @Override
-            public void verifyOwnerOnly(Path file) throws IOException {
-                realRules.requireOwnerOnlyFile(file);
-            }
-        }));
-        PrivateFileVault failingOpenVault = new PrivateFileVault(failingOpenRules);
+        PrivateFileVault failingOpenVault = createFailingOpenVault();
         assertThatThrownBy(() -> {
             try (FileChannel opened = failingOpenVault.openPrivate(
                 existingDir,
@@ -622,5 +617,31 @@ class PrivateFileVaultTest {
 
     private static Path createDirectoryLink(Path link, Path target) throws Exception {
         return io.github.jaeseongs95.opermand.store.TestStorage.createDirectoryLink(link, target);
+    }
+
+    private static PrivateFileVault createFailingOpenVault() {
+        PrivateStorages realRules = TestStorage.rules();
+        PrivateStorages failingOpenRules = new PrivateStorages(List.of(new io.github.jaeseongs95.opermand.app.storage.PrivateStorage() {
+            @Override
+            public boolean supports(java.nio.file.FileStore store) {
+                return true;
+            }
+
+            @Override
+            public void createFolder(Path folder) throws IOException {
+                realRules.createFolder(folder);
+            }
+
+            @Override
+            public FileChannel open(Path file, Set<? extends java.nio.file.OpenOption> options) throws IOException {
+                throw new IOException("simulated open failure");
+            }
+
+            @Override
+            public void verifyOwnerOnly(Path file) throws IOException {
+                realRules.requireOwnerOnlyFile(file);
+            }
+        }));
+        return new PrivateFileVault(failingOpenRules);
     }
 }

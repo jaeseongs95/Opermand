@@ -32,13 +32,17 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("CLI")
 class ClientMainTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(ClientMainTest.class);
     private static final JsonMapper JSON = new JsonMapper();
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-02T03:15:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0081")
     @Test
     @DisplayName("Supports hook record, poll, Claude asyncRewake exit 2, explicit ack, and watch subcommands")
     void hookAndInboxLifecycle(@TempDir Path tempDir) {
@@ -93,6 +97,7 @@ class ClientMainTest {
         assertThat(wake.err).contains("[Opermand completion notice]", "\"receipt\":\"r-cc-9\"");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0082")
     @Test
     @DisplayName("doctor redacts tokens and upload/status delegate cleanly to UploadTransport")
     void doctorUploadAndStatus(@TempDir Path tempDir) throws Exception {
@@ -130,6 +135,7 @@ class ClientMainTest {
         assertThat(status.out).contains("\"state\":\"READY\"", "\"receivedBytes\":" + content.length);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0083")
     @Test
     @DisplayName("Rejects unknown hosts, bad flags, and runs Spring non-web Boot CLI cleanly")
     void validationAndBootRunner(@TempDir Path tempDir) {
@@ -151,6 +157,7 @@ class ClientMainTest {
         assertThat(outBuf.toString(StandardCharsets.UTF_8)).contains("\"ok\":true");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0084")
     @Test
     @DisplayName("Supports --help, =value flags, env inbox fallback resolution, hook JSON stdin, and rejects invalid CLI flags/origins")
     void cliFlagsEnvFallbackAndErrorBoundaries(@TempDir Path tempDir) throws Exception {
@@ -493,6 +500,7 @@ class ClientMainTest {
             "watch", "req-none", "--host", "codex", "--session", "s1").exitCode).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0085")
     @Test
     @DisplayName("Server watch mode long-polls until terminal, records notice with summary, and PostToolUse auto-spawns deduplicated watcher without leaking tokens")
     void serverWatchAndPostToolUseAutoSpawn(@TempDir Path tempDir) throws Exception {
@@ -514,20 +522,7 @@ class ClientMainTest {
             createPendingThenFailedObserver(opId, opKey, polls);
 
         ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
-        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
-        ClientCommand watchCmd = new ClientCommand(
-            env,
-            JSON,
-            FIXED_CLOCK,
-            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
-            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
-            InputStream.nullInputStream(),
-            new StubTransport(),
-            observer,
-            new Sha256Digester(),
-            new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
-            ms -> {}
-        );
+        ClientCommand watchCmd = createWatchCommand(env, outBuf, observer);
         int watchExit = watchCmd.run(new String[] {
             "--inbox", inboxFile.toString(),
             "watch", opId, "--host", "claude-code", "--session", "cc-live", "--poll-wait-ms", "5000"
@@ -624,6 +619,7 @@ class ClientMainTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0086")
     @Test
     @DisplayName("Supports real Antigravity camelCase PostToolUse by operationKey and injectSteps/Stop output contracts")
     void handlesAntigravityRealHookInputAndOutputContracts(@TempDir Path tempDir) throws Exception {
@@ -895,6 +891,7 @@ class ClientMainTest {
         assertThat(cxUpsRes.out).contains("\"hookSpecificOutput\"", "\"hookEventName\":\"UserPromptSubmit\"", "DENIED", "rcpt-cx-1");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0087")
     @Test
     @DisplayName("Covers doctor route/daemon status, watch --route validation, autostart register/unregister, waiter PID slot, and daemon-backed ack")
     void doctorWatchRouteAutostartAndDaemonAckBoundaries(@TempDir Path tempDir) throws Exception {
@@ -1067,6 +1064,7 @@ class ClientMainTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0088")
     @Test
     @DisplayName("Covers hook tool_response envelope variants, token source validation, origin guards, waiter PID slots, and custom event output")
     void hookEnvelopesTokenSourcesWaiterSlotsAndCustomEventBoundaries(@TempDir Path tempDir) throws Exception {
@@ -1373,6 +1371,7 @@ class ClientMainTest {
         return new InvocationResult(code, outBuf.toString(StandardCharsets.UTF_8), errBuf.toString(StandardCharsets.UTF_8));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0089")
     @Test
     @org.junit.jupiter.api.Tag("windows-only")
     @DisplayName("selectBackgroundJavaBinary rejects Windows NTFS junction ancestors and UNC/device paths without admin privileges")
@@ -1398,6 +1397,7 @@ class ClientMainTest {
         assertThat(ClientCommand.selectBackgroundJavaBinary(tempDir.resolve("CON.exe"))).isNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0090")
     @Test
     @DisplayName("selectBackgroundJavaBinary rejects mixed-slash UNC and drive-relative paths even when getParent() is null")
     void selectBackgroundJavaBinaryRejectsUnsafeParentlessPaths() {
@@ -1418,6 +1418,7 @@ class ClientMainTest {
         assertThat(ClientCommand.selectBackgroundJavaBinary(benignBare)).isEqualTo(benignBare);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0091")
     @Test
     @org.junit.jupiter.api.Tag("fs-links")
     @DisplayName("selectBackgroundJavaBinary rejects POSIX symlink ancestors and symlinked javaw")
@@ -1430,6 +1431,7 @@ class ClientMainTest {
         assertThat(ClientCommand.selectBackgroundJavaBinary(linkBin.resolve("java"))).isNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0092")
     @Test
     @DisplayName("ClientCommand uses monotonic nanoClock immune to wall-clock jumps and bounds daemon --stop timeout cleanly")
     void daemonWaitNextIsImmuneToWallClockJumpAndDaemonStopTimesOutCleanly(@TempDir Path tempDir) throws Exception {
@@ -1774,6 +1776,7 @@ class ClientMainTest {
         assertThat(dirLockJson.path("timedOut").asBoolean()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0093")
     @Test
     @DisplayName("isDaemonLockReleased and waiter slot reject NTFS junctions and symlinks fail-closed")
     void daemonLockProbeAndWaiterSlotRejectReparsePointsAndJunctions(@TempDir Path tempDir) throws Exception {
@@ -1819,6 +1822,7 @@ class ClientMainTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0094")
     @Test
     @DisplayName("CLI upload, autostart, and --token-file enforce safe paths, size caps, and script wrapper restrictions")
     void cliUploadAutostartAndTokenFileBoundaries(@TempDir Path tempDir) throws Exception {
@@ -1870,6 +1874,63 @@ class ClientMainTest {
     }
 
     private record InvocationResult(int exitCode, String out, String err) {
+    }
+
+    private static ClientCommand createWatchCommand(
+        StandardEnvironment env,
+        ByteArrayOutputStream outBuf,
+        io.github.jaeseongs95.opermand.client.watch.OperationObserver observer
+    ) {
+        return new ClientCommand(
+            env,
+            JSON,
+            FIXED_CLOCK,
+            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+            new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8),
+            InputStream.nullInputStream(),
+            new StubTransport(),
+            observer,
+            new Sha256Digester(),
+            new io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunner(),
+            ms -> {}
+        );
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0095")
+    @Test
+    @DisplayName("Routes only lightweight non-waiting hook invocations through fast path and keeps subcommands and --wait on full runner")
+    void fastHookPathClassificationAndExecution(@TempDir Path tempDir) {
+        Path inboxFile = tempDir.resolve("fast-inbox.jsonl");
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"--host", "claude-code", "--inbox", inboxFile.toString()})).isTrue();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"--host", "claude-code", "--wait", "--inbox", inboxFile.toString()})).isFalse();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"--host", "claude-code", "--token-stdin"})).isFalse();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"--host", "claude-code", "--help"})).isFalse();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"doctor"})).isFalse();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"daemon", "status"})).isFalse();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"--inbox", inboxFile.toString()})).isFalse();
+        assertThat(ClientCommand.isFastHookInvocation(new String[] {"--host"})).isFalse();
+
+        // Record a notice via standard runner, then consume via fast-path ClientCliRunner hook invocation.
+        StandardEnvironment env = testEnv(Map.of());
+        InvocationResult rec = invoke(env, InputStream.nullInputStream(), new StubTransport(),
+            "--inbox", inboxFile.toString(),
+            "record", "--host", "claude-code", "--session", "fast-cc-1", "--request-id", "req-fast-1",
+            "--receipt", "r-fast-1", "--claim", "c-fast-1", "--outcome", "COMPLETED"
+        );
+        assertThat(rec.exitCode).isZero();
+
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        byte[] stdin = "{\"session_id\":\"fast-cc-1\",\"hook_event_name\":\"UserPromptSubmit\"}".getBytes(StandardCharsets.UTF_8);
+        int code = new ClientCliRunner(
+            new PrintStream(outBuf, true, StandardCharsets.UTF_8),
+            new PrintStream(errBuf, true, StandardCharsets.UTF_8),
+            new ByteArrayInputStream(stdin)
+        ).run(new String[] {"--host", "claude-code", "--inbox", inboxFile.toString()});
+        assertThat(code).isZero();
+        assertThat(outBuf.toString(StandardCharsets.UTF_8))
+            .contains("\"hookEventName\":\"UserPromptSubmit\"", "r-fast-1", "c-fast-1");
+        assertThat(errBuf.toString(StandardCharsets.UTF_8)).isBlank();
     }
 
     private static io.github.jaeseongs95.opermand.client.watch.OperationObserver createPendingThenFailedObserver(

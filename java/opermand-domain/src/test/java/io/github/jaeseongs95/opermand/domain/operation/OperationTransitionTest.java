@@ -32,11 +32,15 @@ import java.util.Arrays;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OperationTransitionTest {
 
     private static final Instant HOUR_AFTER_T0 = T0.plus(Duration.ofHours(1));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3773")
     @Test
     @DisplayName("a request no rule covers is stored as pending (there is no accepted), is queued by the owner's start, then claimed, run and completed with its evidence")
     void lifeOfAnOwnerApprovedCommand() {
@@ -62,6 +66,7 @@ class OperationTransitionTest {
         });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3774")
     @Test
     @DisplayName("the default deadline is one hour after the request; a requested deadline at or before the request, or later than one hour, is refused")
     void deadlineOfTheApproval() {
@@ -75,6 +80,7 @@ class OperationTransitionTest {
         assertThatThrownBy(() -> new Deadline.At(null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3775")
     @Test
     @DisplayName("S2-ST-06 an operation expires exactly at its deadline, not a nanosecond before; a restored operation keeps its original deadline")
     void expiryBoundary() {
@@ -91,6 +97,7 @@ class OperationTransitionTest {
         assertThat(expired.settlement()).isInstanceOfSatisfying(Settlement.Settled.class, settled -> assertThat(settled.certainty()).isEqualTo(OutcomeCertainty.NOT_DISPATCHED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3776")
     @Test
     @DisplayName("a final operation never moves again, and an expired one cannot be started")
     void finalStatesAreFinal() {
@@ -102,6 +109,7 @@ class OperationTransitionTest {
         assertInvalidTransition(() -> pending().enqueue(new StartAuthority.Owner(), HOUR_AFTER_T0));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3777")
     @Test
     @DisplayName("S2-ST-01 every transition method refuses a state the table does not allow, with INVALID_OPERATION_TRANSITION")
     void methodsRefuseWrongStates() {
@@ -118,6 +126,7 @@ class OperationTransitionTest {
         assertInvalidTransition(() -> running().reconcile(new ReconciliationEvidence.Failed(), T0));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3778")
     @Test
     @DisplayName("S2-ST-01 a policy authority starts only the kind of operation it covers, and the owner starts every kind")
     void authorityCoversTheKind() {
@@ -128,6 +137,7 @@ class OperationTransitionTest {
         assertThat(pending().enqueue(new StartAuthority.Policy(StartAuthority.PolicyScope.READ), T0.plusSeconds(2)).approvalMode()).isEqualTo(ApprovalMode.AUTOMATIC);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3779")
     @Test
     @DisplayName("S2-ST-02 settle follows the decision table: incomplete cleanup, unknown remote state and required reconciliation give unknown")
     void settleRowsOneAndTwo() {
@@ -142,6 +152,7 @@ class OperationTransitionTest {
         assertUnknown(reconcile);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3780")
     @Test
     @DisplayName("S2-ST-02 settle follows the decision table: a cancel is cancelled, a failure of any kind is failed, a clean exit with evidence is completed")
     void settleRowsThreeToFive() {
@@ -172,6 +183,7 @@ class OperationTransitionTest {
             .isEqualTo(OperationState.COMPLETED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3781")
     @Test
     @DisplayName("S2-ST-03 completion needs confirming evidence: none is unknown, an exit code other than 0 is failed, file evidence completes a transfer")
     void completionNeedsEvidence() {
@@ -196,6 +208,7 @@ class OperationTransitionTest {
             new CompletionEvidence.CommandExited(3))).as("evidence and exit status name different codes").isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3782")
     @Test
     @DisplayName("an uncertain execution is unknown and reconciliation is required; nothing starts it again and the same key finds the same operation")
     void uncertainExecutionIsNeverReplayed() {
@@ -213,6 +226,7 @@ class OperationTransitionTest {
         assertThat(unknown.hasContract(pending().contractDigest())).as("the same request is the same operation").isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3783")
     @Test
     @DisplayName("S2-ST-04 a restart makes in-flight operations unknown, an owner step expires, a queued one stays queued (and the scheduler expires it past its deadline)")
     void recoverAfterRestart() {
@@ -241,6 +255,7 @@ class OperationTransitionTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3784")
     @Test
     @DisplayName("an owner's denial before dispatch ends the operation without any start")
     void denialBeforeDispatch() {
@@ -255,6 +270,7 @@ class OperationTransitionTest {
         assertInvalidTransition(() -> running().deny(T0));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3785")
     @Test
     @DisplayName("an operation that expires while its dispatch guard runs is expired and never runs")
     void expiryDuringTheDispatchGuard() {
@@ -263,6 +279,7 @@ class OperationTransitionTest {
         assertInvalidTransition(() -> expired.markRunning(HOUR_AFTER_T0));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3786")
     @Test
     @DisplayName("a guard that refuses before dispatch ends the operation as failed without an effect, once")
     void guardRefusal() {
@@ -280,6 +297,7 @@ class OperationTransitionTest {
         assertThat(queued().refuseBeforeDispatch(new MaintenancePolicy().failureForQueuedOperation(), T0.plusSeconds(3)).state()).isEqualTo(OperationState.FAILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3787")
     @Test
     @DisplayName("a failure before dispatch and a failure after it are told apart: not dispatched and certain, against unknown and to be reconciled")
     void certaintyAfterAFailure() {
@@ -291,6 +309,7 @@ class OperationTransitionTest {
         assertCertainty(after, OutcomeCertainty.UNKNOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3788")
     @Test
     @DisplayName("S2-ST-01 a cancel before dispatch cancels at once; while starting or running it is terminating until the executor settles")
     void cancellation() {
@@ -305,6 +324,7 @@ class OperationTransitionTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3789")
     @Test
     @DisplayName("S2-ST-01 only the owner's reconciliation moves an unknown operation, to what the evidence says")
     void reconciliation() {
@@ -324,6 +344,7 @@ class OperationTransitionTest {
         assertInvalidTransition(() -> completed.reconcile(new ReconciliationEvidence.Failed(), T0.plusSeconds(61)));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3790")
     @Test
     @DisplayName("S2-ST-05 the contract does not change in any transition, every transition adds one to the version, and the contract digest stays")
     void contractIsImmutable() {
@@ -353,6 +374,7 @@ class OperationTransitionTest {
         assertThat(chain.get(4).state()).isEqualTo(OperationState.COMPLETED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3791")
     @Test
     @DisplayName("the identity of a submission is kept in the operation: id, key, owner and the contract digest")
     void submissionIdentity() {
@@ -367,6 +389,7 @@ class OperationTransitionTest {
         assertThat(Operation.restore(operation.snapshot()).snapshot()).isEqualTo(operation.snapshot());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3792")
     @Test
     @DisplayName("the same request has the same contract digest, and a changed input, owner, target, conflict key or deadline has another")
     void contractDigest() {
@@ -381,6 +404,7 @@ class OperationTransitionTest {
         assertThat(command("same-request-key-001", text, "alpha", new ConflictKey.None(), new Deadline.At(T0.plusSeconds(10))).contractDigest()).isNotEqualTo(base);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3793")
     @Test
     @DisplayName("S2-ST-05 a stored operation that breaks an invariant is refused when it is restored")
     void restoreChecksInvariants() {
@@ -405,6 +429,7 @@ class OperationTransitionTest {
         assertThat(Operation.restore(good).snapshot()).isEqualTo(good);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3794")
     @Test
     @DisplayName("an operation is stored once, in the state its admission decided: queued under a policy, denied by a rule, or pending for the owner")
     void admissionDecidesTheFirstState() {
@@ -432,6 +457,7 @@ class OperationTransitionTest {
         assertThat(Arrays.stream(OperationState.values()).map(OperationState::name)).as("there is no state before the judgement").doesNotContain("ACCEPTED", "EVALUATING");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3795")
     @Test
     @DisplayName("the authority of a queued operation covers its kind; the admission of a reason fixes the kind of decision")
     void admissionKindsAndAuthority() {
@@ -447,6 +473,7 @@ class OperationTransitionTest {
         assertThat(Arrays.stream(DecisionReason.values()).filter(reason -> reason.kind() == DecisionKind.DENY)).containsExactly(DecisionReason.POLICY_DENIED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3796")
     @Test
     @DisplayName("S2-ST-05 the audit failure is a flag that does not change the state or the decision")
     void auditFailure() {

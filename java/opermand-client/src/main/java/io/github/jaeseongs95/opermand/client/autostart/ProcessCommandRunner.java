@@ -18,6 +18,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,21 +39,37 @@ public final class ProcessCommandRunner implements CommandRunner {
 
     private final TaskExecutor streamExecutor;
     private final long timeoutMillis;
+    private final LongConsumer cleanupWaiter;
 
     public ProcessCommandRunner() {
-        this(defaultStreamExecutor(), TIMEOUT_SECONDS * 1_000L);
+        this(defaultStreamExecutor(), TIMEOUT_SECONDS * 1_000L, ProcessCommandRunner::defaultCleanupWait);
     }
 
     public ProcessCommandRunner(TaskExecutor streamExecutor) {
-        this(streamExecutor, TIMEOUT_SECONDS * 1_000L);
+        this(streamExecutor, TIMEOUT_SECONDS * 1_000L, ProcessCommandRunner::defaultCleanupWait);
     }
 
     ProcessCommandRunner(TaskExecutor streamExecutor, long timeoutMillis) {
+        this(streamExecutor, timeoutMillis, ProcessCommandRunner::defaultCleanupWait);
+    }
+
+    ProcessCommandRunner(TaskExecutor streamExecutor, long timeoutMillis, LongConsumer cleanupWaiter) {
         this.streamExecutor = Objects.requireNonNull(streamExecutor, "streamExecutor");
         if (timeoutMillis <= 0L) {
             throw new IllegalArgumentException("timeoutMillis must be positive");
         }
         this.timeoutMillis = timeoutMillis;
+        this.cleanupWaiter = Objects.requireNonNull(cleanupWaiter, "cleanupWaiter");
+    }
+
+    private static void defaultCleanupWait(long millis) {
+        try {
+            if (new CountDownLatch(1).await(millis, TimeUnit.MILLISECONDS)) {
+                throw new IllegalStateException("Unexpected latch release during process cleanup");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override
@@ -140,7 +157,7 @@ public final class ProcessCommandRunner implements CommandRunner {
         return process.descendants().anyMatch(ProcessHandle::isAlive);
     }
 
-    private static void destroyAndAwaitTermination(Process process) {
+    private void destroyAndAwaitTermination(Process process) {
         long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(3);
         Set<ProcessHandle> tracked = new LinkedHashSet<>();
         boolean interrupted = Thread.interrupted();
@@ -199,11 +216,8 @@ public final class ProcessCommandRunner implements CommandRunner {
                     }
                     break;
                 }
-                try {
-                    if (new CountDownLatch(1).await(20L, TimeUnit.MILLISECONDS)) {
-                        throw new IllegalStateException("Unexpected latch release during process cleanup");
-                    }
-                } catch (InterruptedException ex) {
+                cleanupWaiter.accept(20L);
+                if (Thread.currentThread().isInterrupted()) {
                     interrupted = true;
                 }
             }

@@ -32,10 +32,13 @@ import org.junit.jupiter.api.io.TempDir;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec.Scope;
 import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayloadException.Reason;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Edge-case, boundary, and error-path tests for {@link ChunkedAeadCodec}.
  */
+@VeridgerKind("SEC")
 class ChunkedAeadCodecEdgeCasesTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -45,6 +48,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         return new AttachmentKeyring(dir.resolve("keyring").resolve("attachment.keys"), TestStorage.rules(), new SecureRandom(), Clock.fixed(T0, ZoneOffset.UTC));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0510")
     @Test
     @DisplayName("plaintextLengthOrRawSize handles empty files, valid PAE1 files, and corrupted files")
     void plaintextLengthOrRawSizeHandlesEmptyValidAndCorruptedFiles(@TempDir Path dir) throws IOException {
@@ -63,6 +67,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         assertThat(codec.plaintextLengthOrRawSize(corrupt, Scope.ARTIFACT, FILE_ID)).isEqualTo(5L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0511")
     @Test
     @DisplayName("plaintextLengthOrRawSize rejects directory links, NTFS junctions, and non-regular directories")
     void plaintextLengthOrRawSizeRejectsDirectoryLinksAndDirectories(@TempDir Path dir) throws Exception {
@@ -85,6 +90,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0512")
     @Test
     @Tag("fs-links")
     @DisplayName("plaintextLengthOrRawSize rejects file symbolic links without following target")
@@ -100,6 +106,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0513")
     @Test
     @DisplayName("append validates negative offset, mismatched offsets, and zero-length writes")
     void appendValidatesOffsetsAndEmptyPayload(@TempDir Path dir) throws IOException {
@@ -126,6 +133,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0514")
     @Test
     @DisplayName("writeAll handles exact chunk-size multiple with zero trailing partial chunk")
     void writeAllHandlesExactChunkMultiple(@TempDir Path dir) throws IOException {
@@ -145,6 +153,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0515")
     @Test
     @DisplayName("truncate handles empty files, no-op lengths, negative lengths, and over-length targets")
     void truncateHandlesBoundaryConditions(@TempDir Path dir) throws IOException {
@@ -169,6 +178,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0516")
     @Test
     @DisplayName("readRange validates negative parameters, empty files, and out-of-bounds ranges")
     void readRangeValidatesBoundaries(@TempDir Path dir) throws IOException {
@@ -193,6 +203,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0517")
     @Test
     @DisplayName("openDecryptingChannel supports empty files, zero-capacity reads, closed-channel rejection, and suppressed close failures")
     void openDecryptingChannelHandlesEmptyStreamAndLifecycleErrors(@TempDir Path dir) throws IOException {
@@ -230,6 +241,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0518")
     @Test
     @DisplayName("Rejects malformed headers: bad version, bad chunk size, zero key length, truncated key id, and unknown key")
     void rejectsMalformedHeadersAndUnknownKey(@TempDir Path dir) throws IOException {
@@ -259,6 +271,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         assertHeaderError(codec, unknownKey, Reason.UNKNOWN_KEY);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0519")
     @Test
     @DisplayName("Rejects corrupted frame lengths, truncated trailing frames, and mid-read EOF")
     void rejectsCorruptedFrameFramingAndUnexpectedEof(@TempDir Path dir) throws IOException {
@@ -374,6 +387,7 @@ class ChunkedAeadCodecEdgeCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0520")
     @Test
     @DisplayName("Rejects out-of-range keyring ids and invalid cipher keys during encryption and decryption")
     void rejectsInvalidKeyIdLengthsAndInvalidCipherKeys(@TempDir Path dir) throws IOException {

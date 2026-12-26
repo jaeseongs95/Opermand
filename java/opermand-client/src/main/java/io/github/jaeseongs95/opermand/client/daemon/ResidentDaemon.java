@@ -57,13 +57,19 @@ public final class ResidentDaemon implements Closeable {
 
     private static final Logger LOG = LoggerFactory.getLogger(ResidentDaemon.class);
     private static final long DEFAULT_BATCH_WAIT_MS = 25_000L;
-    private static final long IDLE_POLL_SLEEP_MS = 500L;
+    private static final long IDLE_POLL_SLEEP_MS = 5_000L;
     private static final long SIDECAR_HEARTBEAT_TTL_MS = 30_000L;
     private static final long CODEX_LEASE_MS = 30_000L;
     private static final long CODEX_RETRY_DELAY_MS = 1_500L;
     private static final int MAX_TRANSIENT_WAKE_ATTEMPTS = 4;
     private static final int MAX_BATCH_SIZE = 64;
     private static final Duration BATCH_UNSUPPORTED_BACKOFF = Duration.ofMinutes(5);
+    private static final Duration INITIAL_ROUTE_BACKOFF = Duration.ofSeconds(1);
+    private static final Duration AUTH_ROUTE_BACKOFF = Duration.ofSeconds(30);
+    private static final Duration MAX_ROUTE_BACKOFF = Duration.ofSeconds(60);
+    private static final long MIN_BACKOFF_SLEEP_MS = 50L;
+
+    private static final long DEFAULT_ASYNC_CLOSE_DELAY_MS = 15L;
 
     private final Path stateDir;
     private final WatchRouteConfig routeConfig;
@@ -82,6 +88,7 @@ public final class ResidentDaemon implements Closeable {
     private final DaemonIpcServer ipcServer;
     private final AtomicBoolean running = new AtomicBoolean(true);
     private final AtomicBoolean asyncCloseScheduled = new AtomicBoolean(false);
+    private final long asyncCloseDelayMs;
     private final CountDownLatch closeDelayLatch = new CountDownLatch(1);
     private final CountDownLatch watchLoopDone = new CountDownLatch(1);
     private boolean closed;
@@ -89,7 +96,17 @@ public final class ResidentDaemon implements Closeable {
     private final Object pollSignal = new Object();
     private final ConcurrentHashMap<String, Instant> routeBatchRetryAfter = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Integer> routeBatchOffset = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, RouteBackoffState> routeBackoffs = new ConcurrentHashMap<>();
     private final AtomicReference<Instant> lastSidecarHeartbeat = new AtomicReference<>();
+
+    private record RouteBackoffState(int failures, Instant retryAfter) {
+    }
+
+    private enum RoutePollOutcome {
+        OK,
+        TRANSIENT_FAILURE,
+        AUTH_OR_CONFIG_FAILURE
+    }
 
     private ResidentDaemon(
         Path stateDir,
@@ -105,6 +122,25 @@ public final class ResidentDaemon implements Closeable {
         JsonMapper jsonMapper,
         DaemonStateStore store
     ) {
+        this(stateDir, routeConfig, observer, routeObserverResolver, waker, legacyInboxMirror, environment, clock, fs, executor, jsonMapper, store,
+            DEFAULT_ASYNC_CLOSE_DELAY_MS);
+    }
+
+    private ResidentDaemon(
+        Path stateDir,
+        WatchRouteConfig routeConfig,
+        OperationObserver observer,
+        Function<WatchRouteConfig.Route, OperationObserver> routeObserverResolver,
+        CompletionWaker waker,
+        CompletionInbox legacyInboxMirror,
+        Environment environment,
+        Clock clock,
+        SafeFilesystem fs,
+        TaskExecutor executor,
+        JsonMapper jsonMapper,
+        DaemonStateStore store,
+        long asyncCloseDelayMs
+    ) {
         this.stateDir = stateDir;
         this.routeConfig = routeConfig;
         this.observer = observer;
@@ -117,6 +153,7 @@ public final class ResidentDaemon implements Closeable {
         this.executor = executor;
         this.jsonMapper = jsonMapper;
         this.store = store;
+        this.asyncCloseDelayMs = Math.max(0L, asyncCloseDelayMs);
         this.ipcServer = new DaemonIpcServer(stateDir, jsonMapper, fs, executor, this::handleIpc);
         try {
             this.executor.execute(this::watchLoop);
@@ -188,11 +225,21 @@ public final class ResidentDaemon implements Closeable {
 
     /** Executes one poll cycle synchronously (also useful for deterministic tests). */
     public void pollOnce(long waitMs) {
+        pollOnceWithNextDelayMs(waitMs);
+    }
+
+    /**
+     * Executes one poll cycle for routes not currently in backoff. Returns {@code 0L} when at least one route
+     * was polled cleanly or no active routes remain; otherwise returns the positive delay until the earliest
+     * backed-off route becomes eligible again so {@link #watchLoop()} sleeps instead of hot-looping.
+     */
+    long pollOnceWithNextDelayMs(long waitMs) {
         drainPendingCodexWakes();
         List<DaemonStateStore.WatchEntry> active = store.activeWatches();
         if (active.isEmpty()) {
-            return;
+            return 0L;
         }
+        Instant now = clock.instant();
         Map<String, List<DaemonStateStore.WatchEntry>> byRoute = new LinkedHashMap<>();
         for (DaemonStateStore.WatchEntry w : active) {
             if (isExpired(w)) {
@@ -201,20 +248,78 @@ public final class ResidentDaemon implements Closeable {
             }
             byRoute.computeIfAbsent(w.routeName(), ignored -> new ArrayList<>()).add(w);
         }
+        if (byRoute.isEmpty()) {
+            return 0L;
+        }
+        boolean polledAnyHealthy = false;
+        long earliestWaitMs = Long.MAX_VALUE;
         for (Map.Entry<String, List<DaemonStateStore.WatchEntry>> entry : byRoute.entrySet()) {
+            String routeName = entry.getKey();
+            RouteBackoffState existing = routeBackoffs.get(routeName);
+            if (existing != null && now.isBefore(existing.retryAfter())) {
+                earliestWaitMs = Math.min(earliestWaitMs, remainingMillis(now, existing.retryAfter()));
+                continue;
+            }
             try {
-                pollRoute(entry.getKey(), entry.getValue(), waitMs);
+                RoutePollOutcome outcome = pollRoute(routeName, entry.getValue(), waitMs);
+                if (outcome == RoutePollOutcome.OK) {
+                    routeBackoffs.remove(routeName);
+                    polledAnyHealthy = true;
+                } else {
+                    Instant retryAfter = recordRouteFailure(routeName, outcome == RoutePollOutcome.AUTH_OR_CONFIG_FAILURE, now);
+                    earliestWaitMs = Math.min(earliestWaitMs, remainingMillis(now, retryAfter));
+                }
             } catch (RuntimeException ex) {
+                boolean authFailure = isAuthOrAccessFailure(ex);
+                Instant retryAfter = recordRouteFailure(routeName, authFailure, now);
+                long delayMs = remainingMillis(now, retryAfter);
+                earliestWaitMs = Math.min(earliestWaitMs, delayMs);
                 // Isolate per-route failures (e.g. bad token file/reparse point or transient observer crash)
-                // so sibling healthy routes continue polling in the same cycle.
+                // so sibling healthy routes continue polling in the same cycle while failing routes back off.
                 LOG.warn(
-                    "Polling route '{}' failed ({}): {}; continuing with remaining routes",
-                    entry.getKey(),
+                    "Polling route '{}' failed ({}): {}; backing off {}ms and continuing with remaining routes",
+                    routeName,
                     ex.getClass().getSimpleName(),
-                    BearerTokens.sanitizeExceptionMessage(ex.getMessage())
+                    BearerTokens.sanitizeExceptionMessage(ex.getMessage()),
+                    delayMs
                 );
             }
         }
+        if (polledAnyHealthy || earliestWaitMs == Long.MAX_VALUE) {
+            return 0L;
+        }
+        return earliestWaitMs;
+    }
+
+    private Instant recordRouteFailure(String routeName, boolean authOrConfig, Instant now) {
+        RouteBackoffState updated = routeBackoffs.compute(routeName, (ignored, prev) -> {
+            int failures = prev == null ? 1 : Math.min(prev.failures() + 1, 16);
+            Duration delay = authOrConfig
+                ? (failures <= 1 ? AUTH_ROUTE_BACKOFF : MAX_ROUTE_BACKOFF)
+                : boundedExponentialBackoff(failures);
+            return new RouteBackoffState(failures, now.plus(delay));
+        });
+        return updated.retryAfter();
+    }
+
+    private static Duration boundedExponentialBackoff(int failures) {
+        long baseMs = INITIAL_ROUTE_BACKOFF.toMillis();
+        long shift = Math.min(Math.max(failures - 1, 0), 6);
+        long delayMs = Math.min(baseMs << shift, MAX_ROUTE_BACKOFF.toMillis());
+        return Duration.ofMillis(delayMs);
+    }
+
+    private static boolean isAuthOrAccessFailure(RuntimeException ex) {
+        if (ex instanceof OperationObserver.OperationObserveException obs) {
+            int status = obs.statusCode();
+            return status == 302 || status == 401 || status == 403
+                || "CLOUDFLARE_ACCESS_AUTH_REQUIRED".equals(obs.errorCode());
+        }
+        return false;
+    }
+
+    private static long remainingMillis(Instant now, Instant target) {
+        return Math.max(MIN_BACKOFF_SLEEP_MS, Duration.between(now, target).toMillis());
     }
 
     private void watchLoop() {
@@ -228,7 +333,10 @@ public final class ResidentDaemon implements Closeable {
                         awaitSignal(IDLE_POLL_SLEEP_MS);
                         continue;
                     }
-                    pollOnce(DEFAULT_BATCH_WAIT_MS);
+                    long nextDelayMs = pollOnceWithNextDelayMs(DEFAULT_BATCH_WAIT_MS);
+                    if (nextDelayMs > 0L) {
+                        awaitSignal(Math.clamp(nextDelayMs, MIN_BACKOFF_SLEEP_MS, MAX_ROUTE_BACKOFF.toMillis()));
+                    }
                     backoffMs = 1_000L;
                 } catch (RuntimeException ex) {
                     LOG.warn(
@@ -246,14 +354,14 @@ public final class ResidentDaemon implements Closeable {
         }
     }
 
-    private void pollRoute(String routeName, List<DaemonStateStore.WatchEntry> watches, long waitMs) {
+    private RoutePollOutcome pollRoute(String routeName, List<DaemonStateStore.WatchEntry> watches, long waitMs) {
         WatchRouteConfig.Route route = resolveStaticRoute(routeName);
         if (route == null) {
-            return;
+            return RoutePollOutcome.AUTH_OR_CONFIG_FAILURE;
         }
         String token = resolveRouteToken(route);
         if (token == null || token.isBlank()) {
-            return;
+            return RoutePollOutcome.AUTH_OR_CONFIG_FAILURE;
         }
         OperationObserver routeObserver = resolveRouteObserver(route);
         String authHeader = BearerTokens.formatBearerHeader(token);
@@ -265,7 +373,7 @@ public final class ResidentDaemon implements Closeable {
             if (watches.size() <= MAX_BATCH_SIZE) {
                 if (pollBatchChunk(routeName, origin, authHeader, routeObserver, watches, waitMs)) {
                     routeBatchRetryAfter.remove(routeName);
-                    return;
+                    return RoutePollOutcome.OK;
                 }
             } else {
                 int total = watches.size();
@@ -288,16 +396,23 @@ public final class ResidentDaemon implements Closeable {
                 routeBatchOffset.put(routeName, (startOffset + MAX_BATCH_SIZE) % total);
                 if (batchOk) {
                     routeBatchRetryAfter.remove(routeName);
-                    return;
+                    return RoutePollOutcome.OK;
                 }
             }
             routeBatchRetryAfter.put(routeName, now.plus(BATCH_UNSUPPORTED_BACKOFF));
         }
         // Graceful fallback for <= v4.2.2 servers without POST /api/operations/watch.
         long perOpWait = watches.size() == 1 ? waitMs : Math.min(waitMs, 2_000L);
+        RoutePollOutcome aggregate = RoutePollOutcome.OK;
         for (DaemonStateStore.WatchEntry w : watches) {
-            pollSingleLegacy(routeName, origin, authHeader, routeObserver, w, perOpWait);
+            RoutePollOutcome opOutcome = pollSingleLegacy(routeName, origin, authHeader, routeObserver, w, perOpWait);
+            if (opOutcome == RoutePollOutcome.AUTH_OR_CONFIG_FAILURE) {
+                aggregate = RoutePollOutcome.AUTH_OR_CONFIG_FAILURE;
+            } else if (opOutcome == RoutePollOutcome.TRANSIENT_FAILURE && aggregate == RoutePollOutcome.OK) {
+                aggregate = RoutePollOutcome.TRANSIENT_FAILURE;
+            }
         }
+        return aggregate;
     }
 
     private OperationObserver resolveRouteObserver(WatchRouteConfig.Route route) {
@@ -377,7 +492,7 @@ public final class ResidentDaemon implements Closeable {
         }
     }
 
-    private void pollSingleLegacy(
+    private RoutePollOutcome pollSingleLegacy(
         String routeName,
         URI origin,
         String authHeader,
@@ -390,10 +505,13 @@ public final class ResidentDaemon implements Closeable {
                 ? routeObserver.observeById(origin, authHeader, watch.requestId(), waitMs)
                 : routeObserver.observeByKey(origin, authHeader, watch.operationKey(), waitMs);
             handleObservedOperation(routeName, watch, obs, watch.lastSeenVersion() + 1L);
+            return RoutePollOutcome.OK;
         } catch (OperationObserver.OperationObserveException ex) {
             if (!ex.retryable() && ex.statusCode() != 404 && ex.statusCode() != 409) {
                 store.updateWatchProgress(watch.watchId(), watch.requestId(), watch.operationKey(), watch.target(), watch.lastSeenVersion(), WatchState.ABANDONED);
+                return isAuthOrAccessFailure(ex) ? RoutePollOutcome.AUTH_OR_CONFIG_FAILURE : RoutePollOutcome.OK;
             }
+            return isAuthOrAccessFailure(ex) ? RoutePollOutcome.AUTH_OR_CONFIG_FAILURE : RoutePollOutcome.TRANSIENT_FAILURE;
         }
     }
 
@@ -789,12 +907,14 @@ public final class ResidentDaemon implements Closeable {
             return;
         }
         executor.execute(() -> {
-            try {
-                if (!closeDelayLatch.await(15L, TimeUnit.MILLISECONDS)) {
-                    LOG.debug("Async shutdown close delay elapsed before explicit close");
+            if (asyncCloseDelayMs > 0L) {
+                try {
+                    if (!closeDelayLatch.await(asyncCloseDelayMs, TimeUnit.MILLISECONDS)) {
+                        LOG.debug("Async shutdown close delay elapsed before explicit close");
+                    }
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
                 }
-            } catch (InterruptedException ex) {
-                Thread.currentThread().interrupt();
             }
             try {
                 close();

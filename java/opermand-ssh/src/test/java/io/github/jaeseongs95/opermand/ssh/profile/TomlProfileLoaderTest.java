@@ -27,12 +27,15 @@ import jakarta.validation.Validation;
 import jakarta.validation.Validator;
 import jakarta.validation.ValidatorFactory;
 import org.junit.jupiter.api.AfterAll;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The profile file of the SSH adapter (vendor rules PF-01 to PF-28, cases VR-319 to VR-374 of vendor-ssh-mcp-rules.md, section 3.6). The expectations were traced from the
  * vendor source (config/loader.js, config/schema.js) before the first run. The parser is Jackson's TOML module and the schema is Jakarta Validation; the files are real files
  * in a temporary folder.
  */
+@VeridgerKind("UNIT")
 class TomlProfileLoaderTest {
 
     private static final ValidatorFactory VALIDATOR_FACTORY = Validation.buildDefaultValidatorFactory();
@@ -75,6 +78,7 @@ class TomlProfileLoaderTest {
             .hasMessageContainingAll(fragments);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4208")
     @Test
     @DisplayName("PF-01: a file that uses every key of the schema loads, and every key reaches the profile or the defaults")
     void aFileWithEveryKeyLoads() throws IOException {
@@ -97,12 +101,14 @@ class TomlProfileLoaderTest {
         assertThat(catalog.entries().get(2).options().keychainEntry()).isEqualTo(Setting.given("ssh-mcp/db"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4209")
     @Test
     @DisplayName("Legacy [policy] table is rejected cleanly as an unrecognized configuration key")
     void thePolicyTableIsRejectedAsUnknownKey() throws IOException {
         assertValidationError(document("") + "\n[policy]\ndenylist = [\"rm -rf /\"]\n", "policy");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4210")
     @Test
     @DisplayName("(replaces VR-319, VR-325 to VR-329): a file and a folder that other accounts may read and change load, nothing is refused and nothing is reported for the rights")
     void aFileThatOthersMayUseLoads() throws IOException {
@@ -115,6 +121,7 @@ class TomlProfileLoaderTest {
         assertThat(catalog.entries()).extracting(entry -> entry.alias().value()).containsExactly("a");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4211")
     @Test
     @Tag("fs-links")
     @DisplayName("a profile path that is a symbolic link to the profile file is followed and the profiles load (runs where symbolic links can be made)")
@@ -127,6 +134,7 @@ class TomlProfileLoaderTest {
         assertThat(loader.load(link).entries()).extracting(entry -> entry.alias().value()).containsExactly("a");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4212")
     @Test
     @DisplayName("a folder in place of the profile file is UNREADABLE and a file that is not TOML is reported for its text, never for its rights")
     void aFolderInPlaceOfTheFileIsUnreadable() throws IOException {
@@ -139,6 +147,7 @@ class TomlProfileLoaderTest {
             .hasMessageContaining("Failed to parse");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4213")
     @Test
     @DisplayName("an empty profile file is refused for what it is (UNREADABLE, the file is empty), not reported as a missing profile; a file with a comment only is not empty")
     void anEmptyProfileFileIsRefused() throws IOException {
@@ -150,6 +159,7 @@ class TomlProfileLoaderTest {
             .isInstanceOfSatisfying(ProfileConfigException.class, e -> assertThat(e.code()).isNotEqualTo(ProfileConfigException.Code.UNREADABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4214")
     @Test
     @Tag("fs-posix")
     @DisplayName("a FIFO in place of the profile file is refused before any read starts (it would block); runs where permission bits exist, the FIFO made by mkfifo")
@@ -161,12 +171,13 @@ class TomlProfileLoaderTest {
         Process made = new ProcessBuilder("mkfifo", fifo.toString()).inheritIO().start();
         assertThat(made.waitFor()).as("mkfifo").isZero();
 
-        // Preemptive: a loader that starts reading the FIFO would block for ever, and the test must fail instead of hanging.
+        // Preemptive: a loader that starts reading the FIFO would block forever, and the test must fail instead of hanging.
         assertTimeoutPreemptively(Duration.ofSeconds(20), () -> assertThatThrownBy(() -> loader.load(fifo))
             .isInstanceOfSatisfying(ProfileConfigException.class, e -> assertThat(e.code()).isEqualTo(ProfileConfigException.Code.UNREADABLE))
             .hasMessageEndingWith("is not a regular file"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4215")
     @Test
     @DisplayName("VR-320: a path with a ~ is used as it is: the file is not found and the error names the path as given")
     void aTildeIsNotExpanded() {
@@ -175,6 +186,7 @@ class TomlProfileLoaderTest {
         assertThatThrownBy(() -> loader.load(tilde)).isInstanceOfSatisfying(ConfigNotFoundException.class, e -> assertThat(e.path()).startsWith("~").endsWith("c.toml"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4216")
     @Test
     @DisplayName("VR-323: a path that does not exist is a ConfigNotFoundException that names the path")
     void aMissingFileIsNotFound() {
@@ -183,6 +195,7 @@ class TomlProfileLoaderTest {
         assertThatThrownBy(() -> loader.load(missing)).isInstanceOf(ConfigNotFoundException.class).hasMessageContaining(missing.toString());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4217")
     @Test
     @DisplayName("VR-324: a path that is a folder is refused, and it is not a not-found error")
     void aFolderCannotBeRead() {
@@ -190,6 +203,7 @@ class TomlProfileLoaderTest {
             .hasMessageStartingWith("Config file " + directory).hasMessageEndingWith("is not a regular file");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4218")
     @Test
     @DisplayName("VR-330: a file that is not TOML is reported as Failed to parse TOML config at <path>")
     void aSyntaxErrorIsReported() throws IOException {
@@ -198,6 +212,7 @@ class TomlProfileLoaderTest {
         assertThatThrownBy(() -> loader.load(path)).isInstanceOf(ProfileConfigException.class).hasMessageStartingWith("Failed to parse TOML config at " + path + ":");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4219")
     @Test
     @DisplayName("Known legacy [defaults] and deprecated profile keys load for upgrade compatibility while unknown keys fail strictly")
     void anUnknownDefaultsTableOrRemovedProfileKeyIsRefused() throws IOException {
@@ -207,24 +222,28 @@ class TomlProfileLoaderTest {
         assertValidationError(document("unknownProfileKey = \"auto\""), "profiles.0.unknownProfileKey");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4220")
     @Test
     @DisplayName("VR-332: an unknown table at the root is refused")
     void anUnknownRootTableIsRefused() throws IOException {
         assertValidationError(document("") + "\n[extra]\nx = 1\n", "extra");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4221")
     @Test
     @DisplayName("VR-333: an unknown key in a profile is refused with the index of the profile")
     void anUnknownProfileKeyIsRefused() throws IOException {
         assertValidationError(document("nme = \"x\""), "profiles.0.nme");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4222")
     @Test
     @DisplayName("An unknown key in a legacy [policy] section is refused")
     void anUnknownPolicyKeyIsRefused() throws IOException {
         assertValidationError(document("") + "\n[policy]\nfoo = 1\n", "policy");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4223")
     @Test
     @DisplayName("VR-335: a file without [[profiles]] and a file with profiles = [] are refused")
     void thereMustBeAProfile() throws IOException {
@@ -232,6 +251,7 @@ class TomlProfileLoaderTest {
         assertValidationError("profiles = []\n", "profiles");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4224")
     @Test
     @DisplayName("VR-336: a minimal profile with name, host and user loads with default connection attributes")
     void aMinimalFileLoadsWithTheDefaults() throws IOException {
@@ -242,6 +262,7 @@ class TomlProfileLoaderTest {
             AccessMode.READ_WRITE, TtyMode.NO_TTY));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4225")
     @ParameterizedTest(name = "VR-337: the profile without {0} is refused")
     @ValueSource(strings = {"name", "host", "user"})
     @DisplayName("VR-337")
@@ -252,6 +273,7 @@ class TomlProfileLoaderTest {
         assertValidationError(body, "profiles.0." + missing);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4226")
     @Test
     @DisplayName("VR-344: a port that is left out is 22; 0, 65536 and 22.5 are refused (2.x와 다름: a TOML float is never taken for an integer, so 22.0 is refused too, where 2.x's JavaScript number took it; stricter, no value is converted)")
     void thePortHasADefaultAndABound() throws IOException {
@@ -261,6 +283,7 @@ class TomlProfileLoaderTest {
         assertValidationError(document("port = 22.5"), "profiles.0.port");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4227")
     @Test
     @DisplayName("VR-345: auth is agent when left out, the four methods are accepted and token is refused")
     void theAuthenticationMethodIsOneOfFour() throws IOException {
@@ -272,6 +295,7 @@ class TomlProfileLoaderTest {
         assertValidationError(document("auth = \"token\""), "profiles.0.auth");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4228")
     @Test
     @DisplayName("VR-346, VR-402 (profile half): tty, readOnly and cert are false when left out")
     void theSwitchesHaveTheirDefaults() throws IOException {
@@ -283,6 +307,7 @@ class TomlProfileLoaderTest {
         assertThat(optionsOfFirst(load(document("cert = true"))).cert()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4229")
     @Test
     @DisplayName("VR-348: readOnly = \"true\" (a text) is refused, a TOML boolean is accepted")
     void aBooleanIsATomlBoolean() throws IOException {
@@ -290,6 +315,7 @@ class TomlProfileLoaderTest {
         assertThat(connectionOfFirst(load(document("readOnly = true"))).access()).isEqualTo(AccessMode.READ_ONLY);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4230")
     @ParameterizedTest(name = "VR-349: trustedHostKey = \"{0}\" is refused")
     @ValueSource(strings = {"", "   "})
     @DisplayName("VR-349")
@@ -297,12 +323,14 @@ class TomlProfileLoaderTest {
         assertValidationError(document("trustedHostKey = \"" + pin + "\""), "profiles.0.trustedHostKey", "trustedHostKey cannot be empty");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4231")
     @Test
     @DisplayName("VR-350: the blanks around a pinned host key are removed")
     void thePinIsTrimmed() throws IOException {
         assertThat(connectionOfFirst(load(document("trustedHostKey = \"  SHA256:abc  \""))).pinnedHostKey()).isEqualTo(Setting.given("SHA256:abc"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4232")
     @ParameterizedTest(name = "VR-351: {0} = \"\" is refused")
     @ValueSource(strings = {"name", "host", "user"})
     @DisplayName("VR-351")
@@ -313,6 +341,7 @@ class TomlProfileLoaderTest {
         assertValidationError(body, "profiles.0." + key);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4233")
     @Test
     @DisplayName("VR-352: two profiles of one name load, and find takes the first")
     void twoProfilesOfOneNameLoad() throws IOException {
@@ -323,12 +352,14 @@ class TomlProfileLoaderTest {
         assertThat(catalog.wantsCertificate(new ProfileAlias("missing"))).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4234")
     @Test
     @DisplayName("VR-353: a via that names no profile is not checked when the file is loaded")
     void aViaIsNotCheckedAtLoad() throws IOException {
         assertThat(connectionOfFirst(load(document("via = \"no-such-profile\""))).via()).isEqualTo(Setting.given(new ProfileAlias("no-such-profile")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4235")
     @Test
     @DisplayName("EV-01, (2.x와 다름: 2.x let a-b and a_b read each other's SSH_MCP_ variables; refused at load so no credential is read by the wrong profile): two profile names that give one credential prefix are refused when the file is loaded")
     void namesWithOneCredentialPrefixAreRefused() throws IOException {
@@ -336,12 +367,14 @@ class TomlProfileLoaderTest {
         assertThatThrownBy(() -> loader.load(path)).isInstanceOf(ProfileConfigException.class).hasMessageContainingAll("SSH_MCP_A_B", "a-b", "a_b");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4236")
     @Test
     @DisplayName("PF-11 (2.x와 다름: the vendor schema took any text as a name; the domain type ProfileAlias is the rule, so a name with a blank or a symbol is refused at load, not at the first use): a profile name that is not a valid ProfileAlias is refused with its index")
     void aNameThatIsNotAnAliasIsRefused() throws IOException {
         assertValidationError("[[profiles]]\nname = \"a b\"\nhost = \"h\"\nuser = \"u\"\n", "profiles.0");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4237")
     @Test
     @DisplayName("Legacy [defaults] and deprecated profile keys (group, role, timeouts, etc.) load cleanly for upgrades while rejecting unknown keys and bad types")
     void legacyDefaultsAndProfileKeysRemainBackwardsCompatible() throws IOException {

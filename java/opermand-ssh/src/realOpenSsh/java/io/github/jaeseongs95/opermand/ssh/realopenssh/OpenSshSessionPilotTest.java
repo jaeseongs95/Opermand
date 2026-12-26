@@ -18,12 +18,15 @@ import org.apache.sshd.common.util.buffer.Buffer;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Case S3-RO-05 of migration notes, the real-server half of the session cases of the pool (S3-SS-01, S3-SS-04): what a real OpenSSH server does when a
  * session asks for more channels than the server's {@code MaxSessions} allows, and whether it answers the liveness probe {@code keepalive@openssh.com} that the session pool
  * sends before it reuses an idle session. They run only through the Gradle task {@code realOpenSshTest}; nothing here was run on the machine that wrote it.
  */
+@VeridgerKind("INT")
 @Timeout(300)
 class OpenSshSessionPilotTest {
 
@@ -51,6 +54,7 @@ class OpenSshSessionPilotTest {
         return false;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0775")
     @Test
     @DisplayName("S3-RO-05 a real server refuses the channel that is over MaxSessions with an open failure, and the session stays usable")
     void channelsOverMaxSessionsAreRefused() throws Exception {
@@ -92,6 +96,7 @@ class OpenSshSessionPilotTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0776")
     @Test
     @DisplayName("S3-RO-05 a real server answers the liveness probe (success or failure, both prove it alive); after the connection is cut the probe fails with an I/O error")
     void theLivenessProbe() throws Exception {

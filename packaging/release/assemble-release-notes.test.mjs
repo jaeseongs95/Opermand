@@ -20,6 +20,13 @@ import {
     writeOutputFileSafely
 } from './assemble-release-notes.mjs';
 
+// Declares the Veridger TEST_CASE_KIND code and test case markers (no-op at runtime).
+function veridgerKind(_kind) {}
+function veridgerCase(_caseIds, fn) { return fn; }
+
+veridgerKind('SEC');
+
+
 const THIS_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(THIS_DIR, '..', '..');
 const SCRIPT_PATH = path.join(THIS_DIR, 'assemble-release-notes.mjs');
@@ -57,7 +64,7 @@ function writeSampleReleaseDocs(rootDir, {
     );
 }
 
-test('assembles real v4.5.4, v4.5.3, v4.5.2, v4.5.1, and v4.5.0 repository release notes with tag-pinned links', () => {
+test('assembles real v4.5.4, v4.5.3, v4.5.2, v4.5.1, and v4.5.0 repository release notes with tag-pinned links', veridgerCase('SSH_PORTAL-TC-SEC-0358', () => {
     for (const tag of ['v4.5.4', 'v4.5.3', 'v4.5.2', 'v4.5.1', 'v4.5.0']) {
         const result = assembleReleaseNotes({
             rootDir: REPO_ROOT,
@@ -73,9 +80,9 @@ test('assembles real v4.5.4, v4.5.3, v4.5.2, v4.5.1, and v4.5.0 repository relea
         assert.equal(result.body.includes('\r'), false);
         assert.equal(result.body.endsWith('\n'), true);
     }
-});
+}));
 
-test('validateTag and validateRepo enforce strict formats and reject traversal or injection', () => {
+test('validateTag and validateRepo enforce strict formats and reject traversal or injection', veridgerCase('SSH_PORTAL-TC-SEC-0359', () => {
     assert.equal(validateTag('v4.5.2'), 'v4.5.2');
     assert.equal(validateTag('v4.6.0-rc.1'), 'v4.6.0-rc.1');
     assert.equal(validateTag('v4.5.4-alpha-beta.1'), 'v4.5.4-alpha-beta.1');
@@ -94,9 +101,9 @@ test('validateTag and validateRepo enforce strict formats and reject traversal o
     for (const badRepo of ['', 'Opermand', 'a/b/c', '../Opermand', 'owner/..', 'owner/repo;ls']) {
         assert.throws(() => validateRepo(badRepo), /Invalid GitHub repository slug/);
     }
-});
+}));
 
-test('assertSafeLocalPath rejects UNC, mixed-slash UNC, drive-relative, ADS, control chars, and trailing-space Windows reserved names', () => {
+test('assertSafeLocalPath rejects UNC, mixed-slash UNC, drive-relative, ADS, control chars, and trailing-space Windows reserved names', veridgerCase('SSH_PORTAL-TC-SEC-0360', () => {
     for (const badPath of [
         '',
         '   ',
@@ -120,9 +127,9 @@ test('assertSafeLocalPath rejects UNC, mixed-slash UNC, drive-relative, ADS, con
     ]) {
         assert.throws(() => assertSafeLocalPath(badPath, 'path'), `expected rejection for ${JSON.stringify(badPath)}`);
     }
-});
+}));
 
-test('rejects mismatched EN/KO dates, wrong version heading, invalid calendar date, and unbalanced fences', () => {
+test('rejects mismatched EN/KO dates, wrong version heading, invalid calendar date, and unbalanced fences', veridgerCase('SSH_PORTAL-TC-SEC-0361', () => {
     withTempDir((dir) => {
         writeSampleReleaseDocs(dir, { tag: 'v1.2.3', enDate: '2026-12-13', koDate: '2026-12-12' });
         assert.throws(
@@ -154,9 +161,9 @@ test('rejects mismatched EN/KO dates, wrong version heading, invalid calendar da
         ),
         /Unbalanced fenced code block/
     );
-});
+}));
 
-test('rejects UTF-8 BOM, invalid UTF-8 bytes, replacement char U+FFFD, and disallowed control chars', () => {
+test('rejects UTF-8 BOM, invalid UTF-8 bytes, replacement char U+FFFD, and disallowed control chars', veridgerCase('SSH_PORTAL-TC-SEC-0362', () => {
     withTempDir((dir) => {
         writeSampleReleaseDocs(dir, { tag: 'v1.2.4' });
         const enPath = path.join(dir, 'docs', 'releases', 'v1.2.4.md');
@@ -205,11 +212,12 @@ test('rejects UTF-8 BOM, invalid UTF-8 bytes, replacement char U+FFFD, and disal
             /control or replacement characters/
         );
     });
-});
+}));
 
-test('rejects public security hygiene leaks in release notes and spares benign public text', () => {
+test('rejects public security hygiene leaks in release notes and spares benign public text', veridgerCase('SSH_PORTAL-TC-SEC-0363', () => {
     const forbiddenSamples = [
         'Fixed ' + 'SSH_' + 'PORTAL-I' + '-0581',
+        'Tracked ' + 'SSH_' + 'PORTAL-TC-' + 'UNIT-0001',
         'Tracked as ' + 'AD' + 'R-0014',
         'Fixed ' + 'SE' + 'C-01 bypass',
         'Fixture ' + 'se' + 'c01_off',
@@ -272,9 +280,9 @@ test('rejects public security hygiene leaks in release notes and spares benign p
             `unexpected hygiene violation for benign text: ${benign}`
         );
     }
-});
+}));
 
-test('refuses symlink and Windows NTFS junction escapes including existing subdirectories and non-regular output targets', () => {
+test('refuses symlink and Windows NTFS junction escapes including existing subdirectories and non-regular output targets', veridgerCase('SSH_PORTAL-TC-SEC-0364', () => {
     withTempDir((dir) => {
         const outside = path.join(dir, 'outside');
         const outsideExistingSub = path.join(outside, 'existing_sub');
@@ -351,9 +359,9 @@ test('refuses symlink and Windows NTFS junction escapes including existing subdi
             assert.equal(fs.readFileSync(outsideFile, 'utf8'), 'original\n');
         }
     });
-});
+}));
 
-test('CLI writes BOM-free UTF-8 LF release notes file and rejects option-like values on every flag', () => {
+test('CLI writes BOM-free UTF-8 LF release notes file and rejects option-like values on every flag', veridgerCase('SSH_PORTAL-TC-SEC-0365', () => {
     withTempDir((dir) => {
         writeSampleReleaseDocs(dir, { tag: 'v3.9.0' });
         const outPath = path.join(dir, 'out', 'release-notes.md');
@@ -383,9 +391,9 @@ test('CLI writes BOM-free UTF-8 LF release notes file and rejects option-like va
         }
         assert.equal(fs.existsSync(path.join(dir, '-evil.md')), false);
     });
-});
+}));
 
-test('evaluateReleaseGate and shouldVerifyReleaseNotes enforce dry-run safety, main-only publishing, and single-note detection', () => {
+test('evaluateReleaseGate and shouldVerifyReleaseNotes enforce dry-run safety, main-only publishing, and single-note detection', veridgerCase('SSH_PORTAL-TC-SEC-0366', () => {
     // workflow_dispatch with publish_release=false MUST NEVER publish on any ref (including v* tag refs)
     assert.deepEqual(
         evaluateReleaseGate({
@@ -503,9 +511,9 @@ test('evaluateReleaseGate and shouldVerifyReleaseNotes enforce dry-run safety, m
     assert.equal(shouldVerifyReleaseNotes({ shouldPublish: false, enExists: true, koExists: false }), true);
     assert.equal(shouldVerifyReleaseNotes({ shouldPublish: false, enExists: false, koExists: true }), true);
     assert.equal(shouldVerifyReleaseNotes({ shouldPublish: true, enExists: false, koExists: false }), true);
-});
+}));
 
-test('release.yml enforces CI-only atomic publishing, SHA pinning, main-ancestry check, dry-run safety, and privilege separation', () => {
+test('release.yml enforces CI-only atomic publishing, SHA pinning, main-ancestry check, dry-run safety, and privilege separation', veridgerCase('SSH_PORTAL-TC-SEC-0367', () => {
     const workflow = fs.readFileSync(RELEASE_WORKFLOW_PATH, 'utf8').replace(/\r\n/g, '\n');
 
     // Top-level zero permissions
@@ -580,4 +588,4 @@ test('release.yml enforces CI-only atomic publishing, SHA pinning, main-ancestry
     assert.match(publishSection, /sha256sum -c SHA256SUMS\.txt/);
     assert.match(publishSection, /sha256sum -c release-meta\.sha256/);
     assert.match(publishSection, /"draft":\s*False|"draft":false|'draft':\s*False/);
-});
+}));

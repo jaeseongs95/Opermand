@@ -10,12 +10,16 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** S2-CO-04 (the state wire values) and S2-CO-05 (the limits an agent reads from {@code targets}). */
+@VeridgerKind("UNIT")
 class ContractConstantsTest {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3667")
     @Test
     @DisplayName("S2-CO-04 OperationState writes the 11 lowercase values of public-contract.mjs:15 without accepted and evaluating, in that order")
     void operationStateWireValues() {
@@ -27,6 +31,7 @@ class ContractConstantsTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3668")
     @Test
     @DisplayName("S2-CO-05 the limits of targets.limits are the 2.x constants: 32768, 16384, 262144, 16384 and 60000 milliseconds, artifacts up to 64 MiB")
     void limitsAreTheContractConstants() {

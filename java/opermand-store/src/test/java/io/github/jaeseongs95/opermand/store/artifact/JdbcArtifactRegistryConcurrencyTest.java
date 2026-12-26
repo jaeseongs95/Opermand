@@ -38,14 +38,18 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.store.H2LockWaits;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Two callers on two connections: the optimistic lock of {@code artifact.version} decides who wins. The slice's rollback transaction would hide the race, so the
  * class runs without it ({@code NOT_SUPPORTED}) and removes its rows itself.
  */
+@VeridgerKind("INT")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactTestStorage.class})
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcArtifactRegistryConcurrencyTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(JdbcArtifactRegistryConcurrencyTest.class);
@@ -85,6 +89,7 @@ class JdbcArtifactRegistryConcurrencyTest {
         tx.executeWithoutResult(status -> registry.reconcileBudget());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0603")
     @Test
     @DisplayName("two callers that complete the same consumption at once: second waits on DB lock, both get tombstone, and storage_budget charges one byte once")
     void aDuplicateRemovalChargesOnce() throws Exception {
@@ -104,6 +109,7 @@ class JdbcArtifactRegistryConcurrencyTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0604")
     @Test
     @DisplayName("two callers that acknowledge the same chunk number at once: second waits on DB lock then gets ARTIFACT_CHUNK_CONFLICT")
     void theSameChunkNumberIsAcknowledgedOnce() throws Exception {
@@ -123,6 +129,7 @@ class JdbcArtifactRegistryConcurrencyTest {
         assertThat(registry.chunks(id)).hasSize(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0605")
     @Test
     @DisplayName("two operations submitted from one upload at once: second waits on DB lock then gets ARTIFACT_ALREADY_SUBMITTED")
     void onlyOneOperationIsBoundToAnUpload() throws Exception {

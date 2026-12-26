@@ -30,7 +30,10 @@ import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.schedule.SaturationReason;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 @JournalTest
 class JdbcClaimStoreTest {
 
@@ -78,6 +81,7 @@ class JdbcClaimStoreTest {
         return Objects.requireNonNull(jdbc.queryForObject("SELECT COUNT(*) FROM operation_slot", Long.class));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0660")
     @Test
     @DisplayName("a claim at an old version is not a claim; the right version moves the operation to STARTING and stores it; the same version cannot claim twice")
     void aClaimNeedsTheVersionItWasDecidedAt() {
@@ -94,6 +98,7 @@ class JdbcClaimStoreTest {
             e -> assertThat(e.code()).isEqualTo(OperationErrorCode.OPERATION_VERSION_CONFLICT));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0661")
     @Test
     @DisplayName("S2-DB-05: the global limit is a count of slots: exactly the limit is claimed, the next claim is Saturated(GLOBAL_CONCURRENCY), a finished operation frees its slot")
     void theGlobalLimitIsKept() {
@@ -112,6 +117,7 @@ class JdbcClaimStoreTest {
         assertThat(claims.claim(c.id(), c.version(), two, AT)).isInstanceOf(ClaimResult.Claimed.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0662")
     @Test
     @DisplayName("S2-DB-05: the limit of a target is kept apart from the global limit: Saturated(TARGET_CONCURRENCY) while the global limit has room")
     void theTargetLimitIsKept() {
@@ -125,6 +131,7 @@ class JdbcClaimStoreTest {
         assertThat(claims.claim(other.id(), other.version(), limits, AT)).isInstanceOf(ClaimResult.Claimed.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0663")
     @Test
     @DisplayName("a limit that was lowered is applied to the next claim: slots above the new limit stay until they are freed but never count as free")
     void aLoweredLimitApplies() {
@@ -137,6 +144,7 @@ class JdbcClaimStoreTest {
         assertThat(claims.claim(c.id(), c.version(), limits(1, 1), AT)).isEqualTo(new ClaimResult.Saturated(SaturationReason.GLOBAL_CONCURRENCY));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0664")
     @Test
     @DisplayName("S2-DB-05: the unknown budget is a bound on new claims: an operation whose outcome is unknown keeps its place in the budget")
     void theUnknownBudgetBoundsNewClaims() {
@@ -150,6 +158,7 @@ class JdbcClaimStoreTest {
         assertThat(claims.claim(second.id(), second.version(), limits, AT)).isEqualTo(new ClaimResult.Saturated(SaturationReason.UNKNOWN_BUDGET));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0665")
     @Test
     @DisplayName("a conflict key is held by one live operation per target revision; an unknown operation keeps holding it until it is reconciled")
     void aConflictKeySerializesOperations() {
@@ -173,6 +182,7 @@ class JdbcClaimStoreTest {
         assertThat(claims.claim(second.id(), second.version(), limits, AT)).as("a reconciled operation frees its key").isInstanceOf(ClaimResult.Claimed.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0666")
     @Test
     @DisplayName("a conflict key of another target revision is another fence")
     void theFenceIsPerTargetRevision() {
@@ -185,6 +195,7 @@ class JdbcClaimStoreTest {
         assertThat(claims.claim(other.id(), other.version(), limits, AT)).isInstanceOf(ClaimResult.Claimed.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0667")
     @Test
     @DisplayName("B4-TX: claiming with an instant slightly behind updatedAt clamps to updatedAt so clock skew does not fail the claim")
     void claimClampsInstantBehindUpdatedAt() {

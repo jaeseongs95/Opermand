@@ -30,7 +30,10 @@ import io.github.jaeseongs95.opermand.server.lifecycle.RestartOutcome;
 import io.github.jaeseongs95.opermand.server.lifecycle.RestartReason;
 import io.github.jaeseongs95.opermand.server.lifecycle.ShutdownHandler;
 import io.github.jaeseongs95.opermand.server.lifecycle.SupervisorKind;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("CLI")
 class WindowsServiceEntryTest {
 
     @AfterEach
@@ -38,6 +41,7 @@ class WindowsServiceEntryTest {
         WindowsServiceEntry.registerActive(null);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0113")
     @Test
     @DisplayName("procrun start(args) blocks until stop(args), sets Windows service active state, and closes handle cleanly")
     void procrunStartBlocksUntilStopAndClosesHandle() throws InterruptedException, ExecutionException, TimeoutException {
@@ -73,6 +77,7 @@ class WindowsServiceEntryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0114")
     @Test
     @DisplayName("procrun start(args) auto-registers a default runner when none is registered, sets service mode, and closes cleanly on stop")
     void autoRegistersDefaultRunnerWhenNoneRegistered() throws Exception {
@@ -109,6 +114,7 @@ class WindowsServiceEntryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0115")
     @Test
     @DisplayName("cleanly handles close errors on signalStop")
     void throwsWhenNotRegisteredAndHandlesCloseError() throws Exception {
@@ -123,6 +129,7 @@ class WindowsServiceEntryTest {
         assertThat(failingClose.isRunning()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0116")
     @Test
     @DisplayName("default Windows service portal startup enables exit-jvm-on-shutdown, executes restart off caller thread, and releases service stop latch with exit code 75")
     void defaultPortalStartupWiresAsyncRestartAndReleasesStopLatch() throws Exception {
@@ -211,6 +218,7 @@ class WindowsServiceEntryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0117")
     @Test
     @DisplayName("overlapping start() calls keep Windows service active flag true until all invocations exit and wait timeout covers shutdown phase")
     void overlappingStartsKeepServiceModeActiveUntilLastExits() throws Exception {
@@ -221,14 +229,12 @@ class WindowsServiceEntryTest {
                     + 5L
             );
 
-        java.util.concurrent.atomic.AtomicInteger invocation = new java.util.concurrent.atomic.AtomicInteger();
         CountDownLatch bothEntered = new CountDownLatch(2);
         CountDownLatch releaseFirst = new CountDownLatch(1);
         CountDownLatch releaseSecond = new CountDownLatch(1);
         WindowsServiceEntry entry = new WindowsServiceEntry(args -> {
-            int id = invocation.incrementAndGet();
             bothEntered.countDown();
-            if (id == 1) {
+            if ("first".equals(args[0])) {
                 releaseFirst.await();
             } else {
                 releaseSecond.await();
@@ -242,14 +248,14 @@ class WindowsServiceEntryTest {
             try {
                 Future<?> first = pool.submit(() -> {
                     try {
-                        WindowsServiceEntry.start(new String[0]);
+                        WindowsServiceEntry.start(new String[] { "first" });
                     } catch (Exception ex) {
                         throw new RuntimeException(ex);
                     }
                 });
                 Future<?> second = pool.submit(() -> {
                     try {
-                        WindowsServiceEntry.start(new String[0]);
+                        WindowsServiceEntry.start(new String[] { "second" });
                     } catch (Exception ex) {
                         throw new RuntimeException(ex);
                     }

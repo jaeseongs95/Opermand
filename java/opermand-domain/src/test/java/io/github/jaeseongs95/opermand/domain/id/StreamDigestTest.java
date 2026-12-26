@@ -13,9 +13,13 @@ import java.util.HexFormat;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class StreamDigestTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3760")
     @Test
     @DisplayName("Streams byte slices and multi-buffer files into SHA-256 and SHA-512 digests and resets cleanly")
     void digestsBytesSlicesAndLargeFiles(@TempDir Path tempDir) throws Exception {

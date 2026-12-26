@@ -10,9 +10,13 @@ import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class RestartRequesterTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4303")
     @Test
     @DisplayName("accepts restart when supervised and idle, invoking shutdown with exit code 75")
     void acceptsRestartWhenSupervisedAndIdle() {
@@ -28,6 +32,7 @@ class RestartRequesterTest {
         assertThat(exitCode.get()).isEqualTo(75);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4304")
     @Test
     @DisplayName("refuses restart when unsupervised (NO_SUPERVISOR) or when blockers are busy (BUSY)")
     void refusesWhenUnsupervisedOrBusy() {
@@ -63,6 +68,7 @@ class RestartRequesterTest {
         assertThat(exitCode.get()).isEqualTo(-1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4305")
     @Test
     @DisplayName("PortalLifecycle clears pending rollback marker on ApplicationReady and shuts down with code 0 on requestStop")
     void portalLifecycleReadyAndStop(@TempDir Path dir) throws Exception {

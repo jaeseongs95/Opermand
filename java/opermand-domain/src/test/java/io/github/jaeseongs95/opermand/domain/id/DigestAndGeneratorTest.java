@@ -7,11 +7,15 @@ import java.nio.charset.StandardCharsets;
 import java.util.Random;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DigestAndGeneratorTest {
 
     private final Digester digester = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3750")
     @Test
     @DisplayName("S2-VA-07 Sha256Digester gives the SHA-256 of FIPS 180-4 for the empty text and for abc")
     void knownVectors() {
@@ -20,6 +24,7 @@ class DigestAndGeneratorTest {
         assertThat(digester.digest("abc".getBytes(StandardCharsets.UTF_8))).isEqualTo(digester.digestUtf8("abc"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3751")
     @Test
     @DisplayName("S2-VA-07 CanonicalForm: the same fields give the same digest, a value cannot pass for two fields, absent differs from empty")
     void canonicalForm() {
@@ -34,6 +39,7 @@ class DigestAndGeneratorTest {
         assertThatThrownBy(() -> new CanonicalForm().field("bad name", "x")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3752")
     @Test
     @DisplayName("S2-VA-01 the generators make well formed identifiers, repeatable from a seed and different from one call to the next")
     void generators() {
@@ -50,6 +56,7 @@ class DigestAndGeneratorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3753")
     @Test
     @DisplayName("Digest.prefixed and parsePrefixed format and validate canonical sha256: labels")
     void digestPrefixedRoundTripAndValidation() {

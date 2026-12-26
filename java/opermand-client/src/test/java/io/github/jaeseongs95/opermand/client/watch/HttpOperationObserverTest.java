@@ -36,13 +36,17 @@ import io.github.jaeseongs95.opermand.client.watch.OperationObserver.BatchWatchR
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver.BatchWatchTarget;
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver.ObservedOperation;
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver.OperationObserveException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class HttpOperationObserverTest {
 
     private static final String OP_ID = "a".repeat(48);
     private static final String OP_KEY = "obs_boundary_key_0001";
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0498")
     @Test
     @DisplayName("Enforces HTTPS or loopback HTTP origin and validates 48-hex requestId and operationKey format")
     void originAndIdentifierValidation() {
@@ -103,6 +107,7 @@ class HttpOperationObserverTest {
             .hasMessageNotContaining("X-Injected");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0499")
     @Test
     @DisplayName("Parses observeById and observeByKey envelopes, flat payloads, HTTP errors, and malformed responses")
     void observeSingleResponsesAndErrorCodes() throws Exception {
@@ -209,6 +214,7 @@ class HttpOperationObserverTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0500")
     @Test
     @DisplayName("watchBatch handles mixed targets, legacy 404/405 fallback, CHANGED/UNCHANGED items, and batch error contracts")
     void watchBatchContracts() throws Exception {
@@ -343,6 +349,7 @@ class HttpOperationObserverTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0501")
     @Test
     @DisplayName("Invalidates Cloudflare Access token once on 302 redirect and preserves interrupt/network error contracts")
     void cloudflareRedirectRefreshAndNetworkInterruptBoundaries(@TempDir Path dir) throws Exception {
@@ -423,6 +430,7 @@ class HttpOperationObserverTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0502")
     @Test
     @DisplayName("Enforces strict origin parity, reserved/duplicate extra-header blocking, bounded response reads, and sanitized NETWORK_ERROR messages")
     void enforcesHttpOriginHeadersBoundsAndErrorSanitization() throws Exception {

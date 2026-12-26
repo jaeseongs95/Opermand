@@ -37,12 +37,15 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.OperationKind;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.schedule.OperationScheduler;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The life of the dispatcher itself: it is closed until the recovery of the journal has finished (decision on the recovery moment, S3-UC-05), and the runners are keyed
  * by the kind they run, so two runners for one kind stop the start (S3-UC-01). The dispatchers here are built by hand from the real beans of the context, with an
  * executor that only counts, so that the order of the steps is what the test looks at.
  */
+@VeridgerKind("INT")
 @UseCaseTest
 class DispatcherLifecycleTest {
 
@@ -59,6 +62,7 @@ class DispatcherLifecycleTest {
             context.getBean(DispatchChecks.class), context.getBean(ExecutionTimelineStore.class), executor, context.getBean(Clock.class), runners);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1052")
     @Test
     @DisplayName("S3-UC-05 the dispatcher does nothing until it is opened, the recovery of the journal runs first, and the first dispatch comes after it")
     void theRecoveryFinishesBeforeTheFirstDispatch() {
@@ -79,6 +83,7 @@ class DispatcherLifecycleTest {
         assertThat(order).containsExactly("recovered", "dispatch");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1053")
     @Test
     @DisplayName("S3-UC-05 a recovery that fails leaves the dispatcher closed: nothing is dispatched")
     void aFailedRecoveryKeepsTheDispatcherClosed() {
@@ -97,6 +102,7 @@ class DispatcherLifecycleTest {
         assertThat(order).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1054")
     @Test
     @DisplayName("an executor that refuses the drain does not leave the dispatcher busy for good: the next wake is handed to the executor again")
     void aRefusedDrainDoesNotStopTheDispatcherForGood() {
@@ -117,6 +123,7 @@ class DispatcherLifecycleTest {
         assertThat(order).as("the second wake reached the executor").containsExactly("dispatch");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1055")
     @Test
     @DisplayName("S3-UC-01 two runners for one kind of operation stop the start with IllegalStateException")
     void twoRunnersForOneKindAreRefused() {

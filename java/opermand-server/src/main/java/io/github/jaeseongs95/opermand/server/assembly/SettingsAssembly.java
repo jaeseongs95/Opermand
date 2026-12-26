@@ -106,10 +106,14 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
     PortalAssembly.class,
     SecretValueConverter.class,
     BridgeTargetsConverter.class,
-    StorageLocationValidator.class,
     KeychainConfiguration.class
 })
 public class SettingsAssembly {
+
+    @Bean
+    public StorageLocationValidator storageLocationValidator() {
+        return new StorageLocationValidator();
+    }
 
     @Bean
     @ConditionalOnMissingBean
@@ -366,6 +370,17 @@ public class SettingsAssembly {
         scheduler.setPoolSize(8);
         scheduler.setThreadNamePrefix("portal-timer-");
         scheduler.setDaemon(true);
+        scheduler.setThreadFactory(new org.springframework.scheduling.concurrent.CustomizableThreadFactory("portal-timer-") {
+            @Override
+            public Thread createThread(Runnable runnable) {
+                Thread thread = super.createThread(runnable);
+                thread.setDaemon(true);
+                thread.setContextClassLoader(SettingsAssembly.class.getClassLoader());
+                return thread;
+            }
+        });
+        scheduler.setContinueExistingPeriodicTasksAfterShutdownPolicy(false);
+        scheduler.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
         scheduler.setWaitForTasksToCompleteOnShutdown(true);
         scheduler.setAwaitTerminationSeconds(Math.toIntExact(io.github.jaeseongs95.opermand.server.PortalServerApplication.PARENT_SHUTDOWN_SECONDS));
         return scheduler;
@@ -376,6 +391,7 @@ public class SettingsAssembly {
     public TaskExecutor taskExecutor() {
         SimpleAsyncTaskExecutor executor = new SimpleAsyncTaskExecutor("portal-work-");
         executor.setVirtualThreads(true);
+        executor.setTaskTerminationTimeout(5_000L);
         return executor;
     }
 

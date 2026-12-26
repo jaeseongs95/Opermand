@@ -9,9 +9,13 @@ import org.junit.jupiter.api.Test;
 import io.github.jaeseongs95.opermand.client.watch.BatchWatchItemStatus;
 import io.github.jaeseongs95.opermand.client.watch.OperationObserver;
 import io.github.jaeseongs95.opermand.client.watch.WakeOutcome;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DaemonEnumsTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3903")
     @Test
     @DisplayName("WakeState round-trips wire values, enforces reportability, and maps bi-directionally with WakeOutcome")
     void wakeStateRoundTripsAndMappings() {
@@ -69,6 +73,7 @@ class DaemonEnumsTest {
             .isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3904")
     @Test
     @DisplayName("WatchState round-trips all wire values and rejects invalid values")
     void watchStateRoundTripsAndValidates() {
@@ -95,6 +100,7 @@ class DaemonEnumsTest {
             .hasMessage("Unsupported watch status: null");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3905")
     @Test
     @DisplayName("DaemonIpcCommand round-trips all 11 wire values and rejects unknown or null commands")
     void daemonIpcCommandRoundTripsAndValidates() {
@@ -140,6 +146,7 @@ class DaemonEnumsTest {
             .hasMessage("Unknown IPC command: null");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3906")
     @Test
     @DisplayName("DaemonIpcTransport, DaemonWalOp, and BatchWatchItemStatus round-trip wire values and reject unknown inputs")
     void closedSetEnumsRoundTripAndRejectUnknownValues() {

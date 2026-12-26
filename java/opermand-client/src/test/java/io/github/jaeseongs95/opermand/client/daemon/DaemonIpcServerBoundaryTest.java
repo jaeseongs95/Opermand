@@ -36,7 +36,10 @@ import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class DaemonIpcServerBoundaryTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(DaemonIpcServerBoundaryTest.class);
@@ -45,6 +48,7 @@ class DaemonIpcServerBoundaryTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final SafeFilesystem fs = new SafeFilesystem();
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0440")
     @Test
     @DisplayName("writeFrame rejects payloads above MAX_FRAME_BYTES and times out when peer stops reading")
     void writeFrameRejectsOversizedPayloadAndTimesOutOnBackpressure() throws Exception {
@@ -93,6 +97,7 @@ class DaemonIpcServerBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0441")
     @Test
     @DisplayName("DaemonIpcServer drops excess connections above 64 slots and survives malformed JSON frames")
     void dropsExcessConnectionsBeyondSlotCapAndSurvivesMalformedJson(@TempDir Path dir) throws Exception {
@@ -144,6 +149,7 @@ class DaemonIpcServerBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0442")
     @Test
     @DisplayName("DaemonIpcServer replaces stale regular d.sock file and fails closed without loopback fallback when d.sock is a directory")
     void handlesStaleRegularSocketAndDirectoryFallbackUnderShortPath(@TempDir Path dir) throws Exception {
@@ -218,6 +224,7 @@ class DaemonIpcServerBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0443")
     @Test
     @DisplayName("DaemonIpcServer.close() propagates endpoint cleanup IOException while still closing the listener")
     void closePropagatesEndpointCleanupFailureWhileClosingListener(@TempDir Path dir) throws Exception {
@@ -241,6 +248,7 @@ class DaemonIpcServerBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0444")
     @Test
     @DisplayName("awaitAcceptBackoff returns true on timeout, false on shutdown signal, and restores interrupt; closeQuietly handles close IOException")
     void backoffAndCloseQuietlyHandleShutdownInterruptAndCloseFailure() {
@@ -274,6 +282,7 @@ class DaemonIpcServerBoundaryTest {
         DaemonIpcServer.closeQuietly(null);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0445")
     @Test
     @DisplayName("closeAll attaches secondary delete failures via addSuppressed when server channel and socket paths fail together")
     void closeAllPreservesAllSuppressedFailures(@TempDir Path dir) throws IOException {
@@ -298,6 +307,7 @@ class DaemonIpcServerBoundaryTest {
         )).isInstanceOf(IOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0446")
     @Test
     @DisplayName("DaemonIpcClient logs sanitized WARN without path or secrets when daemon.endpoint is a directory or link")
     void ipcClientWarnsWhenEndpointMetadataIsNotRegularFile(@TempDir Path dir) throws Exception {
@@ -337,6 +347,7 @@ class DaemonIpcServerBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0447")
     @Test
     @DisplayName("DaemonIpcClient refuses blank unix paths, directories at socket path, and out-of-range loopback ports")
     void ipcClientRejectsMalformedUnixAndLoopbackEndpoints(@TempDir Path dir) throws IOException {
@@ -359,6 +370,7 @@ class DaemonIpcServerBoundaryTest {
         assertThat(client.send("status", Map.of())).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0448")
     @Test
     @DisplayName("DaemonIpcServer drops malformed JSON frames cleanly and awaitAcceptBackoff honors shutdown, timeout, and interrupt")
     void malformedJsonFrameAndAcceptBackoffBoundaries(@TempDir Path dir) throws Exception {

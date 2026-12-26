@@ -46,12 +46,16 @@ import io.github.jaeseongs95.opermand.domain.id.RequestKey;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("CLI")
 class ClientCommandBoundaryTest {
 
     private static final JsonMapper JSON = new JsonMapper();
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-06T10:00:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0068")
     @Test
     @DisplayName("CLI entrypoint handles null args, blank host, -h help, null-host http origin, broken token stdin, and route token boundaries")
     void cliEntrypointOriginAndRouteTokenBoundaries(@TempDir Path tempDir) throws Exception {
@@ -120,6 +124,7 @@ class ClientCommandBoundaryTest {
         assertThat(docJson.path("routes").get(2).path("tokenConfigured").asBoolean()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0069")
     @Test
     @DisplayName("Foreground daemon subcommand starts with default and configured watch routes, serves IPC status, and exits 0 on IPC shutdown")
     void foregroundDaemonSubcommandStartAndShutdownLifecycle(@TempDir Path dir) throws Exception {
@@ -195,6 +200,7 @@ class ClientCommandBoundaryTest {
         assertThat(out2.toString(StandardCharsets.UTF_8)).contains("\"started\":true");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0070")
     @Test
     @DisplayName("Foreground daemon resolves default, per-route cloudflared override, and custom OperationObserver on live registered watches")
     void foregroundDaemonRoutesWatchObserversForDefaultOverrideAndCustomObserver(@TempDir Path dir) throws Exception {
@@ -345,6 +351,7 @@ class ClientCommandBoundaryTest {
         throw new AssertionError("Timed out waiting for " + expectedCount + " pending completion notice(s)");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0071")
     @Test
     @DisplayName("Hook mode handles whitespace/non-object stdin, event formatting, Stop guards, control-char sanitization, invalid watch-config, and SessionStart cloudflared autostart")
     void hookStdinEventFormattingSanitizationAndSessionStartBoundaries(@TempDir Path dir) throws Exception {
@@ -440,6 +447,7 @@ class ClientCommandBoundaryTest {
         assertThat(spawned.getFirst()).contains("--cloudflared", fakeCf.toAbsolutePath().normalize().toString(), "daemon");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0072")
     @ParameterizedTest
     @ValueSource(strings = {"submit", "a-submit", "a:submit", "a.submit", "a/submit"})
     @DisplayName("PostToolUse recognizes all submit tool delimiter variants via stringified tool_input")
@@ -474,6 +482,7 @@ class ClientCommandBoundaryTest {
         assertThat(spawned.getFirst()).contains("--operation-key", "submit_variant_key_0001");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0073")
     @ParameterizedTest
     @ValueSource(strings = {"files", "a-files", "a:files", "a.files", "a/files"})
     @DisplayName("PostToolUse spawns watcher for files(action=move) across delimiter variants and ignores files(action=list)")
@@ -516,6 +525,7 @@ class ClientCommandBoundaryTest {
         assertThat(spawned.getFirst()).contains("--operation-key", "files_move_spawned_0001");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0074")
     @Test
     @DisplayName("PostToolUse handles malformed tool responses, blank tool names, missing JAR, and propagates route tokenFile/tokenEnv/cloudflared")
     void postToolUseMalformedEnvelopesMissingJarAndRouteArgs(@TempDir Path dir) throws Exception {
@@ -606,6 +616,7 @@ class ClientCommandBoundaryTest {
         assertThat(spawned.get(1)).contains("--token-env", "OPERMAND_STAGING_ROUTE_TOKEN");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0075")
     @Test
     @org.junit.jupiter.api.Tag("fs-links")
     @DisplayName("resolveClientJarPath returns null without throwing when java.class.path points to a symlink JAR")
@@ -632,6 +643,7 @@ class ClientCommandBoundaryTest {
         assertThat(ClientCommand.validateRegularJarCandidate(realJar)).isEqualTo(realJar.toAbsolutePath().normalize());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0076")
     @Test
     @DisplayName("ClientCommand handles corrupt wait cursors, malformed daemon pending arrays, server/local watch outcomes, and autostart directory/env boundaries")
     void waitCursorMalformedDaemonPendingWatchOutcomesAndAutostartBoundaries(@TempDir Path dir) throws Exception {
@@ -789,6 +801,7 @@ class ClientCommandBoundaryTest {
         assertThat(bareEnvAuto.out()).contains("\"registered\":true");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0077")
     @Test
     @DisplayName("Validates PostToolUse watcher guards, JAR candidate safety, daemon preserved env keys, strict boolean parsing, and unknown flags")
     void postToolUseGuardsJarValidationPreservedEnvKeysAndFlagParsing(@TempDir Path dir) throws Exception {
@@ -888,6 +901,7 @@ class ClientCommandBoundaryTest {
             .doesNotContain("SENSITIVE_VALUE_99");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0078")
     @Test
     @DisplayName("SessionStart daemon autostart falls back to default env keys on corrupt watch config, TerminalOperationStates rejects unknown outcomes, and HttpUploadTransport blocks restricted headers")
     void sessionStartCorruptWatchConfigTerminalStateAndRestrictedUploadHeader(@TempDir Path dir) throws Exception {
@@ -942,6 +956,7 @@ class ClientCommandBoundaryTest {
             .hasMessageNotContaining("keep-alive-secret-val");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0079")
     @Test
     @DisplayName("Sanitizes all writeError paths, rejects NUL-wrapped tokens, prevents LD_PRELOAD tokenEnv injection, trims custom tokenEnv, and maps UncheckedIOException to IO_ERROR")
     void sanitizesErrorsBlocksNulTokensPreventsInjectionTrimsTokenEnvAndHandlesUncheckedIo(@TempDir Path dir) throws Exception {
@@ -1287,6 +1302,7 @@ class ClientCommandBoundaryTest {
         throw new AssertionError("Timed out waiting for foreground daemon IPC status");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0080")
     @Test
     @DisplayName("Rejects extended Windows device prefix paths before Path.of normalization across inbox, jar, and java.home resolution")
     void rejectsExtendedDevicePrefixBeforePathOf(@TempDir Path dir) throws Exception {

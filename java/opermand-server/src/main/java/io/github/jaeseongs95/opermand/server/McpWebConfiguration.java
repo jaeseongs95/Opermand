@@ -37,7 +37,8 @@ import org.springframework.core.env.Environment;
 import io.github.jaeseongs95.opermand.server.config.BridgeProperties;
 import io.github.jaeseongs95.opermand.server.health.AdmissionHealthIndicator;
 import io.github.jaeseongs95.opermand.server.health.StorageHealthIndicator;
-import io.github.jaeseongs95.opermand.web.mcp.McpServerConfiguration;
+import io.github.jaeseongs95.opermand.server.web.mcp.McpSecurityAssembly;
+import io.github.jaeseongs95.opermand.server.web.mcp.McpServerAssembly;
 import java.time.Clock;
 import org.springframework.beans.factory.ObjectProvider;
 import io.github.jaeseongs95.opermand.app.oauth.OAuthAccessTokenCodec;
@@ -47,7 +48,6 @@ import io.github.jaeseongs95.opermand.app.oauth.OAuthUriPolicy;
 import io.github.jaeseongs95.opermand.web.mcp.oauth.OAuthMetadataController;
 import io.github.jaeseongs95.opermand.web.mcp.oauth.OAuthTokenController;
 import io.github.jaeseongs95.opermand.web.security.LoginThrottle;
-import io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration;
 import io.github.jaeseongs95.opermand.web.security.OAuthBearerAuthenticator;
 import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
@@ -83,7 +83,7 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
     McpServerJsonMapperAutoConfiguration.class,
     McpServerStreamableHttpWebMvcAutoConfiguration.class
 })
-@Import({McpSecurityConfiguration.class, McpServerConfiguration.class})
+@Import({McpSecurityAssembly.class, McpServerAssembly.class})
 public class McpWebConfiguration {
 
     public static final String PORT_OVERRIDE_PROPERTY = "opermand.server.mcp.port-override";
@@ -146,16 +146,21 @@ public class McpWebConfiguration {
     }
 
     @Bean
+    public LoginThrottle mcpLoginThrottle(ObjectProvider<Clock> clockProvider) {
+        return new LoginThrottle(clockProvider.getIfAvailable(Clock::systemUTC));
+    }
+
+    @Bean
     public OAuthTokenController oauthTokenController(
         OAuthTokenService tokenService,
         WebSecuritySettings securitySettings,
-        ObjectProvider<Clock> clockProvider,
+        LoginThrottle mcpLoginThrottle,
         OAuthDcrRateLimiter oauthDcrRateLimiter
     ) {
         return new OAuthTokenController(
             tokenService,
             securitySettings,
-            new LoginThrottle(clockProvider.getIfAvailable(Clock::systemUTC)),
+            mcpLoginThrottle,
             oauthDcrRateLimiter
         );
     }

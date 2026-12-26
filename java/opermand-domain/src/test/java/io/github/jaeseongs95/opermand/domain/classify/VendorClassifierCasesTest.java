@@ -14,12 +14,15 @@ import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.MethodSource;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The cases VR-001 to VR-273 (VR-013, VR-014, VR-133, VR-134, VR-192, VR-204 are in {@link VendorClassifierRulesTest}), VR-488, VR-514 and VR-515 of
  * prior architecture notes, read from {@code vendor/classifier-cases.tsv}. The expected values were traced from the vendor source by hand, not run
  * (the document, section 9, U-01): this test is the first run. A row marked CHANGED expects a stricter class than the vendor gives (stage 2 design 13.4).
  */
+@VeridgerKind("UNIT")
 @TestInstance(Lifecycle.PER_CLASS)
 class VendorClassifierCasesTest {
 
@@ -35,6 +38,7 @@ class VendorClassifierCasesTest {
         return table.read("classifier-cases.tsv").stream();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3619")
     @ParameterizedTest(name = "{0}")
     @MethodSource("rows")
     @DisplayName("VR-001~273, VR-488, VR-514, VR-515: a command line gets the class, the binary and the rejection of the vendor rules")
@@ -55,6 +59,7 @@ class VendorClassifierCasesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3620")
     @Test
     @DisplayName("VR-001~273: every case id has a row here or a test in VendorClassifierRulesTest, and no row is lost")
     void theTableHasEveryCase() {

@@ -12,9 +12,13 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("CLI")
 class ClientAutostartManagerTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0048")
     @Test
     @DisplayName("Windows HKCU Run enforces 260-char ceiling and invokes reg.exe add/delete")
     void windowsRunRespects260CharCeiling(@TempDir Path tempDir) {
@@ -56,6 +60,7 @@ class ClientAutostartManagerTest {
             .hasMessageContaining("260");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0049")
     @Test
     @DisplayName("Linux systemd --user installs WantedBy=default.target unit and cleans up on unregister")
     void linuxSystemdUserRegistersWantedByDefaultTarget(@TempDir Path tempDir) throws Exception {
@@ -88,6 +93,7 @@ class ClientAutostartManagerTest {
         assertThat(runner.commands.get(3)).containsExactly("systemctl", "--user", "daemon-reload");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0050")
     @Test
     @DisplayName("AutostartConfig and command runner reject malformed entry names, relative paths, and non-zero command exits")
     void configAndFailureValidation(@TempDir Path tempDir) {
@@ -111,6 +117,7 @@ class ClientAutostartManagerTest {
         assertThatThrownBy(() -> failingManager.renderSystemdUserUnit(quoted)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0051")
     @Test
     @DisplayName("AutostartConfig rejects dotted traversal names, relative working directories, CR and NUL arguments, and manager wraps Linux IO errors")
     void autostartAdditionalBoundariesAndIoErrors(@TempDir Path tempDir) throws Exception {
@@ -147,6 +154,7 @@ class ClientAutostartManagerTest {
             .hasMessageContaining("Expected regular file");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0052")
     @Test
     @DisplayName("Autostart quotes trailing Windows backslashes, escapes systemd syntax tokens, and uses SystemRoot for reg.exe")
     void quotesBackslashesSystemdSyntaxAndResolvesSystemRoot(@TempDir Path tempDir) {
@@ -210,6 +218,7 @@ class ClientAutostartManagerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0053")
     @Test
     @DisplayName("resolveWindowsRegExe normalizes blank/root/slash SystemRoot values and rejects control chars, UNC, traversal, and non-rooted paths")
     void resolveWindowsRegExeValidatesSystemRootBoundariesAndRejectsUnsafePaths() {
@@ -245,6 +254,7 @@ class ClientAutostartManagerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0054")
     @Test
     @DisplayName("AutostartConfig rejects null arguments and control characters across executable, home, workdir, and arguments")
     void autostartConfigRejectsNullArgsAndControlCharsInPaths(@TempDir Path tempDir) {
@@ -282,6 +292,7 @@ class ClientAutostartManagerTest {
             .hasMessageContaining("control characters");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0055")
     @Test
     @DisplayName("renderSystemdUserUnit rejects WorkingDirectory with trailing backslash, outer whitespace, systemd prefix chars, empty, or control chars")
     void renderSystemdUserUnitRejectsLineContinuationAndUnsafeWorkingDirectories(@TempDir Path tempDir) {
@@ -341,6 +352,7 @@ class ClientAutostartManagerTest {
             .isEqualTo("/opt/app 100%% dir");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0056")
     @Test
     @DisplayName("Enforces autostart hardening: leading-dash entry names, Unicode format/line-sep chars, ADS/non-ASCII SystemRoot, systemd quoting, and symlinked unit dir refusal")
     void autostartHardeningBoundaries(@TempDir Path tempDir) throws Exception {

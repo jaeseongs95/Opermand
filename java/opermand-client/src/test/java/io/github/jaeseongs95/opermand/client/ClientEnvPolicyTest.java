@@ -10,7 +10,10 @@ import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class ClientEnvPolicyTest {
 
     private static final List<String> FORBIDDEN_PRESERVED_KEYS = List.of(
@@ -251,6 +254,7 @@ class ClientEnvPolicyTest {
         "NO_PROXY"
     );
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0375")
     @Test
     @DisplayName("Enforces unified preserved-env and token-env security policy across injection, secret, OS base, and malformed keys")
     void enforcesUnifiedPreservedAndTokenEnvPolicy() {
@@ -362,6 +366,7 @@ class ClientEnvPolicyTest {
         assertThat(policy.isForbiddenPreservedEnvKey("opermand_dev_route_token")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0376")
     @Test
     @DisplayName("scrubEnvironment preserves base OS allowlist including ProgramFiles(x86) and valid requested keys while blocking forbidden and malformed requests")
     void scrubEnvironmentPreservesBaseAndValidKeysOnly() {
@@ -473,6 +478,7 @@ class ClientEnvPolicyTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0377")
     @Test
     @DisplayName("Separates trusted Antigravity wake env allowlist from untrusted preserveEnvKeys scrubbing")
     void separatesAntigravityWakeAllowlistFromUntrustedPreserve() {

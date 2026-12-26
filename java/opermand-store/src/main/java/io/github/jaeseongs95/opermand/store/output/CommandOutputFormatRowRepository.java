@@ -9,7 +9,7 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 
 /** Spring Data JDBC repository of the renderings of an output; the key is composite, so rows are read by output and removed by statement. */
-interface CommandOutputFormatRowRepository extends CrudRepository<CommandOutputFormatRow, String> {
+public interface CommandOutputFormatRowRepository extends CrudRepository<CommandOutputFormatRow, String> {
 
     List<CommandOutputFormatRow> findByOutputId(String outputId);
 

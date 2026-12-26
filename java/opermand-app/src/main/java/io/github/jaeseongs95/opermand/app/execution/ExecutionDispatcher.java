@@ -390,7 +390,7 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
     }
 
     /**
-     * Stops an operation that no runner took across in a single write attempt (Principles 4.4: no whole-transaction retry): a cancel that came first settles as cancelled
+     * Stops an operation that no runner took across in a single write attempt (Principles 4.4: no whole-transaction retry): a cancel that came first settles as canceled
      * (nothing ran), any other refusal as failed before dispatch with the reason and the step. A version conflict is reported as {@code OPERATION_DISPATCH_PERSISTENCE_FAILED}
      * and leaves the operation as the journal has it for recovery after a restart.
      */

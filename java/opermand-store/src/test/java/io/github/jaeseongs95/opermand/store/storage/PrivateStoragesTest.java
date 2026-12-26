@@ -21,6 +21,7 @@ import java.util.concurrent.Future;
 import java.util.Set;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -28,8 +29,11 @@ import io.github.jaeseongs95.opermand.app.storage.PrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PrivateStorages;
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The choice of the rule by what the file store offers, and what is the same for every rule: a path must be a regular file or a folder, nothing else is asked. */
+@VeridgerKind("SEC")
 class PrivateStoragesTest {
 
     /** A rule that supports what it is told to; it creates with the plain calls of the JDK. */
@@ -51,6 +55,7 @@ class PrivateStoragesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0597")
     @Test
     @DisplayName("S2-DB-10: the first rule that supports the file store is the one used; a rule that does not support it is not asked")
     void theFirstSupportingRuleIsChosen(@TempDir Path directory) throws IOException {
@@ -63,6 +68,7 @@ class PrivateStoragesTest {
         assertThat(storages.ruleFor(directory.resolve("not").resolve("there").resolve("yet"))).as("the file store of the nearest folder that exists").isSameAs(first);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0598")
     @Test
     @DisplayName(", S2-DB-10: a file store that no rule supports is refused, never accepted as not checked, and nothing is created with the rights of the parent")
     void aFileStoreWithoutARuleIsRefused(@TempDir Path directory) {
@@ -84,6 +90,7 @@ class PrivateStoragesTest {
         assertThat(file).doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0599")
     @Test
     @DisplayName("what is not a regular file is refused as a file and what is not a folder as a folder; a missing path is neither; the reason says nothing of rights or owners")
     void kindsAreChecked(@TempDir Path directory) throws IOException {
@@ -99,6 +106,7 @@ class PrivateStoragesTest {
         assertThatCode(() -> storages.requireFolder(directory)).doesNotThrowAnyException();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0600")
     @Test
     @DisplayName("a file is created only with CREATE_NEW (CREATE alone is refused and creates nothing), and an existing file that is opened with CREATE_NEW is not taken for created: it stays as it is, with its rights")
     void theFileSystemDecidesWhetherTheCallCreatedTheFile(@TempDir Path directory) throws IOException {
@@ -127,7 +135,9 @@ class PrivateStoragesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0601")
     @Test
+    @Tag("stress")
     @DisplayName("several first starts that create the same new folder at the same moment all succeed (the one that loses a creation does not fail, and does not judge what the other made); the folder is owner only")
     void severalCreationsOfTheSameFolderAllSucceed(@TempDir Path directory) throws Exception {
         PrivateStorages storages = TestStorage.rules();
@@ -156,6 +166,7 @@ class PrivateStoragesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0602")
     @Test
     @DisplayName("a file and a folder that others can use are accepted, and so is an empty file (an empty payload is a normal state)")
     void wideAndEmptyPathsAreAccepted(@TempDir Path directory) throws IOException {
@@ -169,6 +180,7 @@ class PrivateStoragesTest {
         assertThatCode(() -> storages.requireRegularFile(file)).doesNotThrowAnyException();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0603")
     @Test
     @DisplayName("a file that another account owns is accepted")
     void aForeignOwnedFileIsAccepted() throws IOException {

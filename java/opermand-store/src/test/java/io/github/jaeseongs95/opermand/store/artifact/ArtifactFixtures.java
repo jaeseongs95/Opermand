@@ -53,7 +53,7 @@ final class ArtifactFixtures {
         return upload(size, new PosixRemotePath("/tmp/upload.bin"), new TargetId("alpha"));
     }
 
-    /** An upload bound to {@code path} on {@code target}, expiring after the 10 minute staging time. */
+    /** An upload bound to {@code path} on {@code target}, expiring after the 10-minute staging time. */
     ArtifactSpec upload(long size, RemotePath path, TargetId target) {
         return new ArtifactSpec(ArtifactDirection.UPLOAD, new FileName("한글.bin"), size, new ArtifactOrigin.Transfer(),
             new ArtifactDestination.Assigned(path, target, revision, BindingKind.BOUND), OverwriteMode.REPLACE, Elevation.NONE, UploadProtocol.MCP_JSON_V1,

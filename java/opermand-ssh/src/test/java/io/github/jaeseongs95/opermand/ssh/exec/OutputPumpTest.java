@@ -29,12 +29,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.jspecify.annotations.NonNull;
 import org.slf4j.LoggerFactory;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The pump of one output stream and what the outcome says of a stream that was not read to its end: an {@code IOException} of the read used to
  * be swallowed and the capture and the outcome were the same as for a stream that ended normally.
  */
+@VeridgerKind("UNIT")
 @Timeout(60)
+@org.junit.jupiter.api.parallel.ResourceLock("logback")
 class OutputPumpTest {
 
     /** A stream that gives {@code first} bytes and then fails with an I/O error, as a channel does that ends abnormally. */
@@ -72,6 +76,7 @@ class OutputPumpTest {
         return pump;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4185")
     @Test
     @DisplayName("a stream that fails while it is read is done, says that it was not read to its end, and keeps what arrived before the failure")
     void aFailingReadIsKnown() {
@@ -86,6 +91,7 @@ class OutputPumpTest {
         assertThat(pump.capture()).isEqualTo(new StreamCapture.Captured(7, 7, 7, Truncation.COMPLETE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4186")
     @Test
     @DisplayName("a stream that ends at its end is not a failed read: the capture of a normal end is unchanged")
     void aNormalEndIsNotAFailure() {
@@ -98,6 +104,7 @@ class OutputPumpTest {
         assertThat(accepted.get()).isEqualTo(100);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4187")
     @Test
     @DisplayName("an executor that refuses to read a stream leaves a pump that is done and says that the stream was not read, not one that saw an empty stream")
     void aRefusedReaderIsNotAnEmptyStream() {
@@ -111,6 +118,7 @@ class OutputPumpTest {
         assertThat(pump.readFailed()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4188")
     @Test
     @DisplayName("an execution whose command exited and whose output was not read to its end is PARTIAL with a text that says so, never COMPLETE")
     void anOutcomeWithAnUnreadEndIsPartial() {
@@ -132,6 +140,7 @@ class OutputPumpTest {
         assertThat(partial.cleanup()).isEqualTo(CleanupState.COMPLETE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4189")
     @Test
     @DisplayName("a sink that throws a runtime exception or returns Failed marks sinkFailed, drains remaining bytes, and logs WARN with stream kind and cause")
     void sinkRuntimeFailureAndReturnedFailureAreLoggedWithCause() {

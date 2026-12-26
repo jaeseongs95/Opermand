@@ -22,8 +22,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.migrate.settings.OwnerOnlyFile;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The file that holds secrets is private to its owner on the file system the test runs on (permission bits on Linux, an access control list on Windows), written whole or not at all. */
+@VeridgerKind("SEC")
 class OwnerOnlyFileTest {
 
     private final OwnerOnlyFile files = new OwnerOnlyFile();
@@ -36,6 +39,7 @@ class OwnerOnlyFileTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0212")
     @Test
     void aNewFileHasTheContentAndOnlyItsOwnerCanUseIt(@TempDir Path root) throws IOException {
         Path file = root.resolve("settings.env");
@@ -62,6 +66,7 @@ class OwnerOnlyFileTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0213")
     @Test
     void theMissingFoldersAreMadeAndTheFileIsStillPrivate(@TempDir Path root) throws IOException {
         Path file = root.resolve("a").resolve("b").resolve("settings.env");
@@ -74,6 +79,7 @@ class OwnerOnlyFileTest {
         assertOwnerOnlyFolder(root.resolve("a").resolve("b"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0214")
     @Test
     @Tag("fs-links")
     void aBrokenSymbolicLinkAtThePathIsRefusedAndLeftAlone(@TempDir Path root) throws IOException {
@@ -93,6 +99,7 @@ class OwnerOnlyFileTest {
         assertOnlyThese(root, "settings.env");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0215")
     @Test
     void aFileThatIsThereIsNeverReplacedAndNothingIsLeftBeside(@TempDir Path root) throws IOException {
         Path file = root.resolve("settings.env");
@@ -104,6 +111,7 @@ class OwnerOnlyFileTest {
         assertOnlyThese(root, "settings.env");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0216")
     @Test
     void aFolderAtThePathFailsAndLeavesNoStagingFile(@TempDir Path root) throws IOException {
         Path file = root.resolve("settings.env");
@@ -115,6 +123,7 @@ class OwnerOnlyFileTest {
         assertThat(file).isDirectory();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0217")
     @Test
     void aLargeContentIsWrittenWhole(@TempDir Path root) throws IOException {
         Path file = root.resolve("settings.env");
@@ -125,6 +134,7 @@ class OwnerOnlyFileTest {
         assertThat(Files.readAllBytes(file)).isEqualTo(large);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0218")
     @Test
     @Tag("windows-only")
     void anNtfsJunctionParentIsRefusedWithoutFollowing(@TempDir Path root) throws Exception {

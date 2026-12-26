@@ -22,11 +22,14 @@ import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
 import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * End-to-end HTTP integration test verifying the staged artifact chunked upload wire contract
  * against a live {@link PortalServerApplication} {@code /api/artifacts} endpoint using a real device token.
  */
+@VeridgerKind("E2E")
 class ClientStagedUploadIntegrationTest {
 
     private static final String PROFILES_TOML = """
@@ -49,6 +52,7 @@ class ClientStagedUploadIntegrationTest {
         readOnly = false
         """;
 
+    @VeridgerCase("SSH_PORTAL-TC-E2E-0007")
     @Test
     @DisplayName("Staged upload HTTP contract round-trips multi-chunk upload, complete, and stat against live StagedFileAdminController")
     void clientUploadRoundTripsAgainstRealServer(@TempDir Path root) throws Exception {

@@ -59,12 +59,15 @@ import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.domain.operation.OverwriteMode;
 import io.github.jaeseongs95.opermand.domain.operation.ReconciliationEvidence;
 import io.github.jaeseongs95.opermand.domain.path.PathSyntax;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Tests how a cut-off copy or move of a staged file behaves when the same key is retried or the server restarts.
  * The real journal (acting as the queue), artifact registry, payload stores, intake, and dispatcher run; only the SFTP boundary is a plain test class.
  * A cut-off is simulated by wrapping admission (admitting then failing, or failing before admitting) and using a journal whose key lookup fails temporarily.
  */
+@VeridgerKind("INT")
 @UseCaseTest
 class StagedPlacementRecoveryTest {
 
@@ -133,6 +136,7 @@ class StagedPlacementRecoveryTest {
 
     // an action whose outcome is not known stops a move ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1117")
     @Test
     @DisplayName("after a copy whose operation is UNKNOWN a move with another key is OPAQUE_ACTION_RECONCILIATION_REQUIRED, remove is busy, the same copy answers the same operation; once the owner reconciled, the move is accepted")
     void anUnknownCopyStopsANewMoveUntilTheOwnerReconciles() throws Exception {
@@ -157,6 +161,7 @@ class StagedPlacementRecoveryTest {
         intake.deny(move);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1118")
     @Test
     @DisplayName("a submitted copy that is not in the journal stops a move as well; a copy that is only pending does not (each action has a copy of its own)")
     void aMissingCopyStopsAMoveAndAPendingCopyDoesNot() {
@@ -180,6 +185,7 @@ class StagedPlacementRecoveryTest {
 
     // the order, and a key that is sent again ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1119")
     @Test
     @DisplayName("a call cut off after the admission leaves the action reserved; the same key again is the same operation, the action is submitted and the copy is pinned by it, and no second operation exists")
     void theSameKeyAfterACutOffCallConvergesOnTheSameOperation() {
@@ -205,6 +211,7 @@ class StagedPlacementRecoveryTest {
         intake.deny(reserved.requestId());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1120")
     @Test
     @DisplayName("the start settles a reserved action by the journal: the one whose operation is there is submitted and pins its copy, the one whose operation never reached the journal is refused and nothing is sent")
     void theStartSettlesReservedActionsByTheJournal() {
@@ -236,6 +243,7 @@ class StagedPlacementRecoveryTest {
 
     // the settlement does not depend on the call in memory ----
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1121")
     @Test
     @DisplayName("an operation that ended while nobody told the listeners leaves its copy pinned and its action submitted; the settlement finds both in the stored state and gives the copy back and settles the action")
     void anEndedOperationWhoseListenersWereNotToldIsSettledFromTheStoredState() {
@@ -256,6 +264,7 @@ class StagedPlacementRecoveryTest {
         assertThat(onlyAction(uuid).state()).isEqualTo(StagedActionState.SETTLED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1122")
     @Test
     @DisplayName("the sweep of every minute leaves an operation that ended a moment ago to the call that ended it; the settlement of the start does not wait")
     void aYoungEndIsLeftToTheCallThatMadeIt() {
@@ -271,6 +280,7 @@ class StagedPlacementRecoveryTest {
         assertThat(copyOf(id).spec().retention()).isEqualTo(ArtifactRetention.RELEASABLE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1123")
     @Test
     @DisplayName("a copy whose operation is still pending stays pinned and its action submitted whatever the settlement does")
     void aPendingOperationKeepsItsCopyPinned() {

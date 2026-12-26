@@ -2,12 +2,18 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeElement } from './helpers/fake-dom.mjs';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UI');
+
+
 const rawSetTimeout = globalThis.setTimeout;
 globalThis.setTimeout = (fn, ms, ...args) => {
   const handle = rawSetTimeout(fn, ms, ...args);
   if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
   return handle;
 };
+test.after(() => { globalThis.setTimeout = rawSetTimeout; });
 
 
 const toastRegion = new FakeElement('div');
@@ -36,7 +42,7 @@ function jsonResponse(obj, status = 200) {
 
 const flush = () => new Promise(resolve => setTimeout(resolve, 20));
 
-test('renderDevicesView handles OWNER_REAUTH_REQUIRED on issue and revoke with step-up auto-retry', async () => {
+test('renderDevicesView handles OWNER_REAUTH_REQUIRED on issue and revoke with step-up auto-retry', veridgerCase('SSH_PORTAL-TC-UI-0172', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('dev-csrf-1');
   let issueStepUpDone = false;
@@ -133,9 +139,9 @@ test('renderDevicesView handles OWNER_REAUTH_REQUIRED on issue and revoke with s
       '/api/devices/dev-1/revoke',
     ]
   );
-});
+}));
 
-test('renderDevicesView scrolls feedback into view and emits error toast on issue and revoke failures', async () => {
+test('renderDevicesView scrolls feedback into view and emits error toast on issue and revoke failures', veridgerCase('SSH_PORTAL-TC-UI-0173', async () => {
   toastRegion.replaceChildren();
   setCsrfToken('dev-csrf-err');
   globalThis.fetch = async (url, opts = {}) => {
@@ -172,4 +178,4 @@ test('renderDevicesView scrolls feedback into view and emits error toast on issu
   await flush();
   assert.equal(feedbackSlot.scrollCalls.length, 2);
   assert.ok(toastRegion.children.some(n => n.className.includes('error')));
-});
+}));

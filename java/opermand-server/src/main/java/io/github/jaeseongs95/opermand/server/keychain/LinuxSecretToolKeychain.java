@@ -93,7 +93,7 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
     public KeychainLookupResult lookup(String service, String account) {
         Objects.requireNonNull(service, "service");
         Objects.requireNonNull(account, "account");
-        if (!isSafeAttributeValue(service) || !isSafeAttributeValue(account)) {
+        if (isUnsafeAttributeValue(service) || isUnsafeAttributeValue(account)) {
             return new KeychainLookupResult.Unavailable("Invalid keychain attribute value");
         }
         if (!posixSupported) {
@@ -139,17 +139,17 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         return runner.run(command, TIMEOUT_SECONDS);
     }
 
-    static boolean isSafeAttributeValue(String value) {
+    static boolean isUnsafeAttributeValue(String value) {
         if (value.isBlank() || value.charAt(0) == '-') {
-            return false;
+            return true;
         }
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
             if (c < 0x20 || c == 0x7f) {
-                return false;
+                return true;
             }
         }
-        return true;
+        return false;
     }
 
     static CommandOutput runProcess(List<String> command, long timeoutSeconds) throws IOException, InterruptedException {
@@ -236,7 +236,7 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
                 int remaining = MAX_STDOUT_BYTES - out.size();
                 if (remaining > 0) {
                     int toWrite = Math.min(n, remaining);
-                    out.write(buf, 0, toWrite);
+                    out.write(buf, toWrite);
                     if (n > remaining) {
                         truncated = true;
                     }
@@ -277,12 +277,12 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
             return buf;
         }
 
-        void write(byte[] src, int off, int len) {
+        void write(byte[] src, int len) {
             if (len <= 0) {
                 return;
             }
             ensureCapacity(count + len);
-            System.arraycopy(src, off, buf, count, len);
+            System.arraycopy(src, 0, buf, count, len);
             count += len;
         }
 

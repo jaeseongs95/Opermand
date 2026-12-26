@@ -121,6 +121,8 @@ import io.github.jaeseongs95.opermand.web.mcp.UiToolDefinitions;
 import io.github.jaeseongs95.opermand.web.presentation.OperationViewPresenter;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProvider;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Comprehensive integration test covering all 9 MCP Apps {@code show-*} / {@code ui-*} tools,
@@ -128,6 +130,7 @@ import io.github.jaeseongs95.opermand.web.security.BearerTokenAuthenticationProv
  * {@code desktop-status/observe/input/close}, Admin outputs/source/history/capacity/policy edge cases,
  * {@link DirectTransferService} conflict/replay paths, and {@link OperationViewPresenter} outcome variants.
  */
+@VeridgerKind("INT")
 class McpAndAdminEdgeIntegrationTest {
 
     private static final String MCP_TOKEN = "mcp-cov-token-1234567890";
@@ -146,9 +149,10 @@ class McpAndAdminEdgeIntegrationTest {
     private record Reply(int status, String body) {
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1011")
     @Test
     @DisplayName("Exercises all 9 MCP UI tools, source/download/output/desktop MCP tools, Admin edge routes, DirectTransferService, and OperationViewPresenter")
-    void exercisesFullMcpAndAdminEdgeSurface(@TempDir Path root) throws Exception {
+    void exercisesFullMcpAndAdminEdgeSurface(@TempDir Path root) throws java.io.IOException {
         Path dataDir = root.resolve("data");
         Path profiles = Files.writeString(root.resolve("profiles.toml"), """
             [[profiles]]
@@ -446,7 +450,8 @@ class McpAndAdminEdgeIntegrationTest {
                 new CommandInput(new CommandText("ls"), new Utf8Text(""), new Utf8Text("")),
                 new ConflictKey.None(), new Deadline.At(now.plusSeconds(60))
             ));
-            Operation running = baseCmd.enqueue(new StartAuthority.Owner(), now).claim(now).markRunning(now);
+            Instant at = baseCmd.createdAt();
+            Operation running = baseCmd.enqueue(new StartAuthority.Owner(), at).claim(at).markRunning(at);
             ExecutionOutcome richOutcome = new ExecutionOutcome(
                 ExecutionReason.DEADLINE,
                 RemoteState.EXITED,
@@ -464,11 +469,11 @@ class McpAndAdminEdgeIntegrationTest {
                 List.of("timed out"),
                 new CompletionEvidence.NoEvidence()
             );
-            Operation settledRich = running.settle(richOutcome, now);
+            Operation settledRich = running.settle(richOutcome, at);
             assertThat(presenter.presentAdminOperationView(settledRich, false, null).execution()).isNotNull();
             assertThat(presenter.presentAdminOperationView(settledRich, false, null).execution().signal()).isEqualTo("TERM");
 
-            Operation refusedOp = baseCmd.refuseBeforeDispatch(DispatchFailure.refused(DispatchReason.POLICY_DENIED, DispatchStage.POLICY_GUARD), now);
+            Operation refusedOp = baseCmd.refuseBeforeDispatch(DispatchFailure.refused(DispatchReason.POLICY_DENIED, DispatchStage.POLICY_GUARD), at);
             assertThat(presenter.presentOperation(refusedOp, false, null).diagnostic().policyReason()).isEqualTo("POLICY_DENIED");
 
             // ---- 10. Extended PublicToolDefinitions, UiToolDefinitions, AdminSystemController, FileTransferAdminController, HistoryAdminController edge coverage ----
@@ -489,7 +494,7 @@ class McpAndAdminEdgeIntegrationTest {
         Digester digester,
         Operation cmdWithOut,
         Operation completedDl
-    ) throws Exception {
+    ) throws java.io.IOException {
         OwnerId ownerA = new OwnerId("owner");
         OwnerId ownerB = new OwnerId("other-owner");
         byte[] payload = "direct-edge-payload-1234".getBytes(StandardCharsets.UTF_8);
@@ -1194,6 +1199,7 @@ class McpAndAdminEdgeIntegrationTest {
             .exchange((req, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1012")
     @Test
     @DisplayName("Fails closed when BRIDGE_UI_ENABLED=false, maintenance is active, or non-owner MCP requests owner-scoped resources")
     void blocksUiTicketsAndInteractiveToolsWhenUiDisabledOrInMaintenance(@TempDir Path root) throws Exception {

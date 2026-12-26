@@ -7,9 +7,13 @@ import java.time.Duration;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ArtifactLimitsTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4121")
     @Test
     @DisplayName("the default limits are 512 MiB budget, 64 MiB per file, 256 KiB chunk and 10 minutes of staging")
     void theDefaultsAreThose2xProduct() {
@@ -22,6 +26,7 @@ class ArtifactLimitsTest {
         assertThat(defaults.diskMarginBytes()).isEqualTo(ArtifactLimits.DEFAULT_DISK_MARGIN_BYTES);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4122")
     @Test
     @DisplayName("a limit that the table could not hold (a file over 64 MiB), a chunk over 256 KiB, a zero budget, a zero or negative time and a negative margin are refused")
     void impossibleLimitsAreRefused() {
@@ -34,6 +39,7 @@ class ArtifactLimitsTest {
         assertThatThrownBy(() -> new ArtifactLimits(1, 1, 1, ttl, -1)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4123")
     @Test
     @DisplayName("a budget below the largest file is refused (no file of that size could ever be let in, as OutputLimits refuses a budget below one output); equal is accepted")
     void aBudgetBelowOneFileIsRefused() {

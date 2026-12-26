@@ -29,16 +29,20 @@ import com.zaxxer.hikari.HikariDataSource;
 
 import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Edge-case tests for {@link MigrationRunner}, {@link MigrationScript}, and {@link Migrations}:
  * SQL statement splitting, schema/table creation races, peer digest conflicts, compensating DDL cleanup errors,
  * and schema-qualified resume detection.
  */
+@VeridgerKind("MIG")
 class MigrationRunnerEdgeTest {
 
     private static final Clock CLOCK = Clock.fixed(Instant.parse("2026-12-01T00:00:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0227")
     @Test
     @DisplayName("splitStatements handles escaped quotes, comments at EOF, single hyphens/slashes, and empty statements")
     void splitStatementsCoversLexicalEdgeCases() {
@@ -60,6 +64,7 @@ class MigrationRunnerEdgeTest {
                 "SELECT 'open;quote");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0228")
     @Test
     @DisplayName("Wraps top-level connection SQLException as MIGRATION_FAILED and exposes Migrations.contract()")
     void wrapsConnectionSqlExceptionAndRunsContractPhase() throws SQLException {
@@ -76,6 +81,7 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0229")
     @Test
     @DisplayName("Recovers when a peer creates the history schema/table concurrently and fails when the object still does not exist")
     void handlesConcurrentCreateRaceInEnsureHistory() {
@@ -105,6 +111,7 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0230")
     @Test
     @DisplayName("Resumes schema-qualified tables after a prior failure and captures compensating DDL and rollback failures as suppressed exceptions")
     void resumesSchemaQualifiedTablesAndCapturesCompensationFailures() {
@@ -137,6 +144,7 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0231")
     @Test
     @DisplayName("Resumes existing indexes and duplicate seed inserts after a prior failure while failing on non-duplicate insert errors")
     void resumesExistingIndexesAndDuplicateSeedInsertsWhileFailingOnNonDuplicateInsertError() throws Exception {
@@ -183,6 +191,7 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0232")
     @Test
     @DisplayName("Resumes already-applied ALTER TABLE ADD COLUMN and DROP CONSTRAINT statements after a prior non-transactional failure")
     void resumesAlterTableAddColumnAndDropConstraintAfterPriorFailure() throws Exception {
@@ -215,6 +224,7 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0233")
     @Test
     @DisplayName("Transactional-DDL dialect skips non-transactional object tracking, resume skips, and compensating DROP statements")
     void transactionalDdlDialectSkipsNonTransactionalTrackingAndCompensation() {
@@ -237,6 +247,7 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0234")
     @Test
     @DisplayName("Refuses with MIGRATION_CHANGED when a peer succeeds on the same version with a different script digest, and propagates non-duplicate record errors")
     void refusesPeerDigestMismatchAndNonDuplicateRecordErrors() {
@@ -273,6 +284,7 @@ class MigrationRunnerEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0235")
     @Test
     @DisplayName("MigrationScript equals, hashCode, and toString compare version, file, bytes, and digest")
     void migrationScriptValueSemantics() {
@@ -282,7 +294,8 @@ class MigrationRunnerEdgeTest {
 
         assertThat(a).isEqualTo(b).hasSameHashCodeAs(b);
         assertThat(a).isNotEqualTo(c);
-        assertThat(a.equals("other")).isFalse();
+        Object otherType = new Object();
+        assertThat(a.equals(otherType)).isFalse();
         assertThat(a.toString()).contains("V1__a.sql");
     }
 

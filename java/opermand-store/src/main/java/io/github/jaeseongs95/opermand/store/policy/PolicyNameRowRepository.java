@@ -8,7 +8,7 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 
 /** Spring Data JDBC repository of the command names (composite key: only the statements below are used). */
-interface PolicyNameRowRepository extends CrudRepository<PolicyNameRow, String> {
+public interface PolicyNameRowRepository extends CrudRepository<PolicyNameRow, String> {
 
     /** Every name, ordered by the key so that the lists keep their positions. */
     @Query("SELECT * FROM command_policy_name ORDER BY target_id, list_kind, position")

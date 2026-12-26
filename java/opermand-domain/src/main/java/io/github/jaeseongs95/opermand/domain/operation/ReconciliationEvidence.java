@@ -23,7 +23,7 @@ public sealed interface ReconciliationEvidence permits ReconciliationEvidence.Co
     record Failed() implements ReconciliationEvidence {
     }
 
-    /** The operation never took effect on the target; it is cancelled. */
+    /** The operation never took effect on the target; it is canceled. */
     record NeverRan() implements ReconciliationEvidence {
     }
 }

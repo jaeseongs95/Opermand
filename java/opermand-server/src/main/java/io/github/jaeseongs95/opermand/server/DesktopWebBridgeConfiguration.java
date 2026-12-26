@@ -13,19 +13,20 @@ import org.springframework.scheduling.config.IntervalTask;
 
 import io.github.jaeseongs95.opermand.desktop.runtime.DesktopActionOutcome;
 import io.github.jaeseongs95.opermand.desktop.runtime.DesktopAdminHandler;
-import io.github.jaeseongs95.opermand.desktop.runtime.DesktopRuntimeConfiguration;
+import io.github.jaeseongs95.opermand.desktop.runtime.DesktopSessionReaper;
 import io.github.jaeseongs95.opermand.desktop.session.DesktopSessionCoordinator;
+import io.github.jaeseongs95.opermand.server.assembly.DesktopAssembly;
 import io.github.jaeseongs95.opermand.web.admin.DesktopAdminPort;
 import io.github.jaeseongs95.opermand.web.desktop.DesktopMcpPort;
 
 /**
- * Optional integration bridge wiring {@link DesktopRuntimeConfiguration} to both {@link DesktopAdminPort}
+ * Optional integration bridge wiring {@link DesktopAssembly} to both {@link DesktopAdminPort}
  * and {@link DesktopMcpPort} when {@code opermand.desktop.enabled=true}. Left inactive by default so
  * {@code /api/desktop/*} returns 404 when the desktop runtime is not enabled.
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "opermand.desktop", name = "enabled", havingValue = "true")
-@Import(DesktopRuntimeConfiguration.class)
+@Import(DesktopAssembly.class)
 public class DesktopWebBridgeConfiguration {
 
     @Bean
@@ -53,7 +54,7 @@ public class DesktopWebBridgeConfiguration {
     @Bean
     public SchedulingConfigurer desktopSchedulingConfigurer(
         ObjectProvider<TaskScheduler> taskScheduler,
-        DesktopRuntimeConfiguration.DesktopSessionReaper reaper
+        DesktopSessionReaper reaper
     ) {
         return registrar -> {
             taskScheduler.ifAvailable(registrar::setTaskScheduler);

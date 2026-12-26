@@ -26,7 +26,10 @@ import io.github.jaeseongs95.opermand.domain.operation.Reconciliation;
 import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 @JournalTest
 class JdbcRestartRecoveryTest {
 
@@ -51,6 +54,7 @@ class JdbcRestartRecoveryTest {
         return ((ClaimResult.Claimed) claimed).operation();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0698")
     @Test
     @DisplayName("S2-ST-04: a restart closes every operation that was in flight: waiting for the owner expires, everything else becomes unknown, nothing is replayed")
     void aRestartClosesWhatWasInFlight() {
@@ -93,6 +97,7 @@ class JdbcRestartRecoveryTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM operation_fence", Long.class)).as("an unknown operation keeps its fence; only the finished one released it").isEqualTo(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0699")
     @Test
     @DisplayName("S2-ST-04: a second recovery changes nothing and writes no event")
     void aSecondRecoveryChangesNothing() {
@@ -106,6 +111,7 @@ class JdbcRestartRecoveryTest {
         assertThat(journal.find(waiting.id()).orElseThrow().state()).isEqualTo(OperationState.EXPIRED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0700")
     @Test
     @DisplayName("a request key submitted again after the restart gives the same operation in the state unknown, and it is not queued again")
     void theSameKeyAfterTheRestartIsTheUnknownOperation() {
@@ -149,6 +155,7 @@ class JdbcRestartRecoveryTest {
      * states that are terminal, and a queued operation (T19 withdrawn: it stays queued), are what a restart
      * must leave untouched. The 2.x trigger that refused every UPDATE is replaced by a comparison of every stored row before and after, which runs the same on every DBMS.
      */
+    @VeridgerCase("SSH_PORTAL-TC-INT-0701")
     @Test
     @DisplayName("a restart writes nothing for operations that are final, unknown or queued: every row of the journal, its result, slots, fences and the policy keeps its value")
     void aRestartLeavesUnchangedOperationsAlone() {
@@ -188,6 +195,7 @@ class JdbcRestartRecoveryTest {
      * row to close. 2.x kept a result on the rows
      * it changed; in 3.0 an operation has no result before it is settled, so the retained result is the one of the completed operation.
      */
+    @VeridgerCase("SSH_PORTAL-TC-INT-0702")
     @Test
     @DisplayName("a restart closes only what was in flight (a running one is unknown, a pending one expires; queued and completed stay), keeps identity, input and results, and a second recovery changes no row")
     void aRestartChangesOnlyWhatWasInFlightAndTheSecondRecoveryNothing() {

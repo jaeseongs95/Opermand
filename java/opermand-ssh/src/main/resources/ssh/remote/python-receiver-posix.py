@@ -1,6 +1,7 @@
 import hashlib,os,sys,types
 sys.stdout.reconfigure(encoding='utf-8')
 sys.stderr.reconfigure(encoding='utf-8')
+n=0
 try:
  if len(sys.argv)<4: raise ValueError()
  n=int(sys.argv[1])

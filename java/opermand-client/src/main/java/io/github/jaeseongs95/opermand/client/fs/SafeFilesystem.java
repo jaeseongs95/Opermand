@@ -31,7 +31,11 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongConsumer;
 import java.util.regex.Pattern;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Cross-platform safe filesystem primitives enforcing {@link LinkOption#NOFOLLOW_LINKS},
@@ -40,6 +44,7 @@ import java.util.regex.Pattern;
  */
 public final class SafeFilesystem {
 
+    private static final Logger LOG = LoggerFactory.getLogger(SafeFilesystem.class);
     public static final int MAX_TOKEN_FILE_BYTES = 65_536;
     private static final int ATOMIC_MOVE_MAX_ATTEMPTS = 5;
     private static final long ATOMIC_MOVE_RETRY_BASE_MS = 25L;
@@ -65,6 +70,27 @@ public final class SafeFilesystem {
         PosixFilePermission.OWNER_READ,
         PosixFilePermission.OWNER_WRITE
     );
+
+    private final LongConsumer retryWaiter;
+
+    public SafeFilesystem() {
+        this(SafeFilesystem::defaultRetryWait);
+    }
+
+    public SafeFilesystem(LongConsumer retryWaiter) {
+        this.retryWaiter = Objects.requireNonNull(retryWaiter, "retryWaiter");
+    }
+
+    private static void defaultRetryWait(long millis) {
+        try {
+            if (new CountDownLatch(1).await(millis, TimeUnit.MILLISECONDS)) {
+                throw new IllegalStateException("Unexpected latch release during atomic move retry");
+            }
+        } catch (InterruptedException ie) {
+            Thread.currentThread().interrupt();
+            throw new UncheckedIOException(new IOException("Interrupted during atomic move retry", ie));
+        }
+    }
 
     public Path validateSafePath(String rawPath) {
         validatePathSyntax(rawPath);
@@ -346,7 +372,7 @@ public final class SafeFilesystem {
             }
         } catch (NoSuchFileException missing) {
             // Missing file is safe; dangling symlinks are caught by readAttributes(NOFOLLOW_LINKS) above.
-            return;
+            LOG.debug("Path does not exist during reparse-point inspection: {} ({})", path, missing.getClass().getSimpleName());
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed inspecting path attributes: " + path, ex);
         }
@@ -375,7 +401,7 @@ public final class SafeFilesystem {
             }
         } catch (NoSuchFileException missing) {
             // Missing socket path is safe; dangling symlinks are caught by readAttributes(NOFOLLOW_LINKS) above.
-            return;
+            LOG.debug("Socket path does not exist during attribute inspection: {} ({})", socketPath, missing.getClass().getSimpleName());
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed inspecting socket path attributes: " + socketPath, ex);
         }
@@ -490,12 +516,9 @@ public final class SafeFilesystem {
                     throw ex;
                 }
                 try {
-                    if (new CountDownLatch(1).await(ATOMIC_MOVE_RETRY_BASE_MS * attempt, TimeUnit.MILLISECONDS)) {
-                        throw new IllegalStateException("Unexpected latch release during atomic move retry");
-                    }
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    throw new IOException("Interrupted during atomic move retry", ie);
+                    retryWaiter.accept(ATOMIC_MOVE_RETRY_BASE_MS * attempt);
+                } catch (UncheckedIOException wrapped) {
+                    throw wrapped.getCause();
                 }
             }
         }

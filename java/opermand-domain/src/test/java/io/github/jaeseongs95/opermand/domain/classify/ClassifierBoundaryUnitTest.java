@@ -8,7 +8,10 @@ import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ClassifierBoundaryUnitTest {
 
     private final ShellText text = new ShellText();
@@ -19,6 +22,7 @@ class ClassifierBoundaryUnitTest {
     private final AwkReader awkReader = new AwkReader(text, tokenizer, prefixes, carriers);
     private final NestedCommands nested = new NestedCommands(text, tokenizer, carriers, awkReader, new EncodedCommandDecoder(text));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3613")
     @Test
     @DisplayName("AwkReader exercises option parsing, lexer escapes, regex/number/comment boundaries, and pipe/system/redirection walking")
     void awkReaderComprehensiveBoundaries() {
@@ -55,6 +59,7 @@ class ClassifierBoundaryUnitTest {
         assertThat(AwkToken.NUMBER.isPunct("(")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3614")
     @Test
     @DisplayName("CommandTokenizer handles double-quote escapes, PowerShell non-backslash dialect, and unquoted glob words")
     void commandTokenizerBoundaries() {
@@ -76,6 +81,7 @@ class ClassifierBoundaryUnitTest {
         assertThat(tokenizer.firstUnquotedGlobWord("ls \"a\\*\" ok", true, Dialect.WINDOWS)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3615")
     @Test
     @DisplayName("ProgramCarriers resolves flag values, subcommand skipping, stdin flags, attached flags, and short flag clusters")
     void programCarriersBoundaries() {
@@ -87,7 +93,7 @@ class ClassifierBoundaryUnitTest {
         assertThat(carriers.hasUnreadableProgram("customcmd -e perl -e 'print 1'", Dialect.POSIX)).isFalse();
         assertThat(carriers.hasUnreadableProgram("customcmd -x perl -e 'print 1'", Dialect.POSIX)).isTrue();
 
-        // programAfterFlag: non-hyphen subcommand (e.g. deno eval) skipping intermediate flags, missing program at end
+        // programAfterFlag: non-hyphen subcommand (e.g. 'deno eval') skipping intermediate flags, missing program at end
         assertThat(carriers.programAfterFlag(List.of("deno", "eval", "--quiet", "console.log(1)"), 0, List.of("eval"), false, false))
             .isPresent()
             .get().extracting(ProgramCarriers.ProgramRef::program).isEqualTo("console.log(1)");
@@ -113,6 +119,7 @@ class ClassifierBoundaryUnitTest {
         assertThat(carriers.readsProgramFromStdin(List.of("sh", "script.sh"))).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3616")
     @Test
     @DisplayName("ReaderGrammar handles negative numeric shorts, ambiguous flags, missing values, and exact style")
     void readerGrammarBoundaries() {
@@ -150,6 +157,7 @@ class ClassifierBoundaryUnitTest {
         assertThat(exact.match(List.of("-out")).accepted()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3617")
     @Test
     @DisplayName("CommandClassification and NestedCommands cover multiline CR, equality/toString, find -exec without terminator, and arithmetic skipped")
     void classificationAndNestedCommandsBoundaries() {
@@ -160,7 +168,8 @@ class ClassifierBoundaryUnitTest {
         assertThat(safe.forMultiline("ls\ndir")).isSameAs(safe);
 
         assertThat(ro).isEqualTo(new CommandClassification(CommandClass.READ_ONLY, "ls", "ls", null));
-        assertThat(ro.equals("other")).isFalse();
+        Object otherType = new Object();
+        assertThat(ro.equals(otherType)).isFalse();
         assertThat(ro).isNotEqualTo(safe);
         assertThat(ro).isNotEqualTo(new CommandClassification(CommandClass.READ_ONLY, "cat", "ls", null));
         assertThat(ro).isNotEqualTo(new CommandClassification(CommandClass.READ_ONLY, "ls", "ls -l", null));
@@ -184,6 +193,7 @@ class ClassifierBoundaryUnitTest {
         assertThat(nested.of("custom -x sh -c 'echo hi'", false, Dialect.POSIX)).contains("echo hi");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3618")
     @Test
     @Timeout(5)
     @DisplayName("NestedCommands and VendorCommandClassifier handle 32 KiB repeated unclosed substitutions in linear time")

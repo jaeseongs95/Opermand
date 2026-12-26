@@ -14,15 +14,18 @@ import org.junit.jupiter.api.Test;
 import org.springframework.jdbc.core.JdbcTemplate;
 
 import io.github.jaeseongs95.opermand.store.migration.Migrations;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * Verifies the real product migration runner ({@code ...store.migration}, {@code db/expand} V1..V22) on an empty
- * embedded H2 database: all 43 schema tables exist, the history records V1..V22 as attempt 1, and a second run changes nothing.
+ * Verifies the real product migration runner ({@code ...store.migration}, {@code db/expand} V1 through V22) on an empty
+ * embedded H2 database: all 43 schema tables exist, the history records V1 through V22 as attempt 1, and a second run changes nothing.
  */
+@VeridgerKind("MIG")
 @StoreTest
 class SchemaMigrationTest {
 
-    /** All 43 tables present after applying V1..V22. */
+    /** All 43 tables present after applying V1 through V22. */
     static final Set<String> TABLES = Set.of("operation", "operation_event", "attachment", "operation_command", "operation_source", "operation_upload", "operation_download",
         "operation_decision", "operation_result", "operation_reconciliation", "operation_execution_timeline", "operation_slot", "operation_fence",
         "artifact", "artifact_chunk", "staged_action", "staged_remove", "command_output", "command_output_format", "command_output_page", "command_policy", "command_policy_rule",
@@ -40,6 +43,7 @@ class SchemaMigrationTest {
         this.dataSource = dataSource;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0208")
     @Test
     @DisplayName("Migration of an empty database creates all 43 tables")
     void createsAllSchemaTables() {
@@ -51,6 +55,7 @@ class SchemaMigrationTest {
         assertThat(product).isEqualTo(new TreeSet<>(TABLES));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0209")
     @Test
     @DisplayName("Applied scripts are V1 to V22, each once as attempt 1, and a second migration runs nothing")
     void aSecondRunChangesNothing() {
@@ -64,12 +69,14 @@ class SchemaMigrationTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM portal_meta.expand_history", Long.class)).isEqualTo(22L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0210")
     @Test
     @DisplayName("S2-DB-01: the command policy exists after the migration at revision 0")
     void thePolicySeedRowExists() {
         assertThat(jdbc.queryForObject("SELECT revision FROM command_policy WHERE id = 1", Long.class)).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0211")
     @Test
     @DisplayName("S2-DB-01: every table of the schema is empty except the policy seed and the two rows of the budget gate (V8)")
     void theTablesAreEmpty() {

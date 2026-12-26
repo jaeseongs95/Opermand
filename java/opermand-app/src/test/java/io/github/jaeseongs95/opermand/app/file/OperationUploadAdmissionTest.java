@@ -44,12 +44,16 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OperationUploadAdmissionTest {
 
     private static final Sha256Digester DIGESTER = new Sha256Digester();
     private static final OperationId OP_ID = new OperationId("e".repeat(48));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4017")
     @Test
     @DisplayName("admit rejects non-upload operations, unwraps RuntimeException from entrance, preserves checked CompletionException, and releases ticket")
     void admitCoversErrorUnwrappingAndTicketRelease() {

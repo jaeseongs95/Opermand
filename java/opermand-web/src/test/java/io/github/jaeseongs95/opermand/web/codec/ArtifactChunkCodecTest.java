@@ -21,10 +21,14 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.web.mcp.CardResource;
 import io.github.jaeseongs95.opermand.web.mcp.McpToolCatalog;
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** Unit tests for {@link ArtifactChunkCodec} and {@link McpToolCatalog}. */
+@VeridgerKind("UNIT")
 class ArtifactChunkCodecTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3844")
     @Test
     @DisplayName("ArtifactChunkCodec encodes canonically and rejects empty, malformed, oversized, and non-canonical chunks")
     void validatesCanonicalChunkEncodingAndDecoding() {
@@ -63,6 +67,7 @@ class ArtifactChunkCodecTest {
             .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(ArtifactErrorCode.ARTIFACT_INVALID_CHUNK));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3845")
     @Test
     @DisplayName("McpToolCatalog loads all tool specs, substitutes runtime card URI, and fails cleanly on missing resources")
     void loadsCatalogToolsAndFailsOnMissingTool() {

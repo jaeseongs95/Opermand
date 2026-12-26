@@ -13,7 +13,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("CLI")
 class HookContractTest {
 
     private static final JsonMapper JSON = new JsonMapper();
@@ -26,6 +29,7 @@ class HookContractTest {
         "codex-plugin.json"
     );
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0096")
     @Test
     @DisplayName("Shipped hook and plugin manifests use Java opermand-client.jar, preserve Contract 3.0 fields, and stay synced")
     void shippedHooksPreserveContractAndEliminateNodeScripts() throws IOException {
@@ -87,6 +91,7 @@ class HookContractTest {
         assertThat(agySidecar.path("agent_permissions").path("allows_user_interactions").booleanValue()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0097")
     @Test
     @DisplayName("selectBackgroundJavaBinary prefers sibling javaw.exe on Windows while preserving java.exe/java fallback")
     void selectBackgroundJavaBinaryPrefersJavawWhenPresent(@org.junit.jupiter.api.io.TempDir Path dir) throws Exception {

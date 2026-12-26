@@ -76,11 +76,14 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.springframework.util.unit.DataSize;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * Cases S3-EX-01.. S3-EX-14 of migration notes, with the vendor cases they stand for and the cases of defect
+ * Cases S3-EX-01 to S3-EX-14 of migration notes, with the vendor cases they stand for and the cases of defect
  * rewritten for: the real {@link MinaRemoteExecutor}, session pool and MINA client against the MINA test server.
  */
+@VeridgerKind("INT")
 @Timeout(120)
 class MinaRemoteExecutorTest {
 
@@ -140,6 +143,7 @@ class MinaRemoteExecutorTest {
         return (ExecutionFailure.Classified) outcome.failure();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0787")
     @Test
     @DisplayName("S3-EX-01 an exit 0 command: stdout, EXITED, CommandExited(0), COMPLETED, and the seven timeline marks in order")
     void aCommandThatExits() throws Exception {
@@ -165,6 +169,7 @@ class MinaRemoteExecutorTest {
         assertThat(server.execRequestCount()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0788")
     @Test
     @DisplayName("S3-EX-01 a non-zero exit is FAILED with the code, and stderr is kept apart from stdout")
     void aNonZeroExit() throws Exception {
@@ -178,6 +183,7 @@ class MinaRemoteExecutorTest {
         assertThat(outcome.verdict()).isEqualTo(OperationState.FAILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0789")
     @Test
     @DisplayName("S3-EX-02 the deadline: the partial output is kept, INT, TERM and KILL are requested in order, and without an exit the result is UNKNOWN with the time limit reported")
     void theDeadline() throws Exception {
@@ -196,6 +202,7 @@ class MinaRemoteExecutorTest {
         assertThat(server.destroyedCommands().await(1, WAIT)).containsExactly("hang");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0790")
     @Test
     @DisplayName("S3-EX-03 b a cancel before the run starts: nothing is dispatched and the server accepts no connection")
     void aCancelBeforeConnecting() throws Exception {
@@ -212,6 +219,7 @@ class MinaRemoteExecutorTest {
         assertThat(server.execRequestCount()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0791")
     @Test
     @DisplayName("S3-EX-04 a the cancel of a command that ignores signals: INT, TERM, KILL in order, SignalDelivery REQUESTED, and no exit evidence means UNKNOWN, not CANCELLED")
     void aCancelWithoutEvidence() throws Exception {
@@ -232,6 +240,7 @@ class MinaRemoteExecutorTest {
         assertThat(server.receivedSignals().await(3, WAIT)).extracting(ReceivedSignal::signal).containsExactly(Signal.INT, Signal.TERM, Signal.KILL);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0792")
     @Test
     @DisplayName("S3-EX-04 a command that ends on INT: the cancel sends INT after the input was closed, the exit status is the evidence, and the result is CANCELLED")
     void aCancelWithEvidence() throws Exception {
@@ -250,9 +259,10 @@ class MinaRemoteExecutorTest {
         assertThat(server.receivedSignals().snapshot()).extracting(ReceivedSignal::signal).startsWith(Signal.INT);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0793")
     @Test
     @DisplayName("S3-EX-05 a sink that fails on the second frame: capture FAILED, output PARTIAL, the channel is emptied to its end, and the next command on the same session works")
-    void aSinkThatFails() throws Exception {
+    void aSinkThatFails() throws IOException {
         startAll(serverBuilder().script("big", ScriptedCommand.emitsBytes(100_000, 0, 0)).script("echo ok", ScriptedCommand.exits(0, "ok\n", "")));
         CollectingSink sink = CollectingSink.failingFromFrame(2);
         ExecutionOutcome outcome = run("big", ExecutionLimits.defaults(), ExecReply.NOT_AWAITED, sink).outcome();
@@ -270,6 +280,7 @@ class MinaRemoteExecutorTest {
         assertThat(server.acceptedConnections().size()).as("the same session served both commands").isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0794")
     @Test
     @DisplayName("S3-EX-06 the output cap is per stream: 2 MiB on stdout is cut at 1 MiB and counted, stderr below the cap is whole")
     void theOutputCap() throws Exception {
@@ -290,6 +301,7 @@ class MinaRemoteExecutorTest {
         assertThat(outcome.exit()).isEqualTo(new ExitStatus.Exited(0));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0795")
     @Test
     @DisplayName("S3-EX-07 a command that ends on a signal: ExitStatus.Signaled with the name, FAILED")
     void anExitSignal() throws Exception {
@@ -300,6 +312,7 @@ class MinaRemoteExecutorTest {
         assertThat(outcome.verdict()).isEqualTo(OperationState.FAILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0796")
     @Test
     @DisplayName("S3-EX-08 a failure while writing the standard input is INPUT_FAILED while the session lives, and the run is settled after the channel is gone")
     void aFailedInput() throws Exception {
@@ -316,6 +329,7 @@ class MinaRemoteExecutorTest {
         assertThat(server.acceptedConnections().size()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0797")
     @Test
     @DisplayName("S3-EX-08 when the session is lost while the input is being written, the cause is the lost transport, not the failed write: TRANSPORT_LOST wins over INPUT_FAILED")
     void aLostSessionWinsOverAFailedInput() throws Exception {
@@ -332,6 +346,7 @@ class MinaRemoteExecutorTest {
         assertThat(outcome.verdict()).isEqualTo(OperationState.UNKNOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0798")
     @Test
     @DisplayName("S3-EX-08 the standard input of a source command reaches the command, and the end of the input is sent")
     void theStandardInputIsDelivered() throws Exception {
@@ -344,6 +359,7 @@ class MinaRemoteExecutorTest {
         assertThat(outcome.exit()).isEqualTo(new ExitStatus.Exited(0));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0799")
     @Test
     @DisplayName("S3-EX-09 no resend: the connection is cut when the exec request arrives; the result is UNKNOWN, the server got the request exactly once, and only a separate request uses a new session")
     void aRequestIsNeverSentAgain() throws Exception {
@@ -360,6 +376,7 @@ class MinaRemoteExecutorTest {
         assertThat(server.acceptedConnections().size()).as("a new session for the next request").isEqualTo(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0800")
     @Test
     @DisplayName("S3-EX-10 the server refuses a channel: NOT_STARTED with SSH_CHANNEL_OPEN_FAILED, one attempt, the session lives and the next command runs on it")
     void aRefusedChannelOpen() throws Exception {
@@ -379,6 +396,7 @@ class MinaRemoteExecutorTest {
         assertThat(server.acceptedConnections().size()).as("the refusal did not cost the session").isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0801")
     @Test
     @DisplayName("S3-EX-10 a refused open, a non-zero exit and a zero exit in a row never replace the session")
     void refusalsAndFailuresKeepTheSession() throws Exception {
@@ -392,6 +410,7 @@ class MinaRemoteExecutorTest {
         assertThat(server.acceptedConnections().size()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0802")
     @Test
     @DisplayName("S3-EX-10 a command that is running is not touched by a refused open on its session, and no special rule blocks the next command after it")
     void aRunningCommandSurvivesARefusedOpen() throws Exception {
@@ -411,6 +430,7 @@ class MinaRemoteExecutorTest {
         assertThat(server.acceptedConnections().size()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0803")
     @Test
     @DisplayName("S3-EX-11 the server cuts the connection while the command runs: transport lost, UNKNOWN, reconciliation required, the bytes read so far are kept")
     void aTransportLostWhileRunning() throws Exception {
@@ -433,6 +453,7 @@ class MinaRemoteExecutorTest {
         assertThat(server.acceptedConnections().size()).isEqualTo(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0804")
     @Test
     @DisplayName("S3-EX-12 the exec reply boundary (P4/P5): a FAILURE reply is NOT_STARTED, a connection cut before the reply is UNKNOWN, and without the reply a refusal is not told from silence")
     void theExecReplyBoundary() throws Exception {
@@ -454,6 +475,7 @@ class MinaRemoteExecutorTest {
         assertThat(silent.remoteState()).isEqualTo(RemoteState.UNKNOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0805")
     @Test
     @DisplayName("S3-EX-13 a multibyte character cut between two packets is kept as bytes and is whole when the bytes are decoded together")
     void aMultibyteCharacterCutBetweenFrames() throws Exception {
@@ -469,6 +491,7 @@ class MinaRemoteExecutorTest {
         assertThat(outcome.outputState()).isEqualTo(OutputState.COMPLETE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0806")
     @Test
     @DisplayName("S3-EX-14 a command of 32768 bytes reaches the server whole, in ASCII and in multibyte text; 32769 is refused by CommandText (use case, not here)")
     void aCommandOf32KiB() throws Exception {
@@ -482,6 +505,7 @@ class MinaRemoteExecutorTest {
         assertThat(server.execRequests().snapshot()).containsExactly(ascii, multibyte);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0807")
     @Test
     @DisplayName("cancelling a Windows execution invokes ProcessTreeKill on a separate SSH channel and observes COMPLETE cleanup")
     void windowsCancelRunsProcessTreeKillAndObservesCleanup() throws Exception {
@@ -523,6 +547,7 @@ class MinaRemoteExecutorTest {
         assertThat(platform.stopPolicy(taggedSource, "win-src-1")).isInstanceOf(RemoteStopPolicy.ProcessTreeKill.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0808")
     @Test
     @DisplayName("when remote ProcessTreeKill fails with non-zero exit code, cleanup stays INCOMPLETE")
     void windowsCancelCleanupFailureReportsIncomplete() throws Exception {
@@ -554,6 +579,7 @@ class MinaRemoteExecutorTest {
         assertThat(outcome.cleanup()).isEqualTo(CleanupState.INCOMPLETE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0809")
     @Test
     @DisplayName("OpenSSH certificate attached to a private key credential is presented and accepted by the SSH server")
     void opensshCertificateAuthenticatesAgainstServer() throws Exception {
@@ -595,6 +621,7 @@ class MinaRemoteExecutorTest {
         assertThat(sink.stdout()).isEqualTo("cert-ok\n");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0810")
     @Test
     @DisplayName("non-certificate entry supplied as certificate is rejected by HopIdentities without fallback")
     void nonCertificateEntryIsRejected() throws Exception {
@@ -626,6 +653,7 @@ class MinaRemoteExecutorTest {
         assertThat(outcome.verdict()).isEqualTo(OperationState.FAILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0811")
     @Test
     @DisplayName("KeyAndPassword tries private key first and falls back cleanly to password auth when server rejects the key")
     void keyAndPasswordFallsBackToPasswordOnKeyRejection() throws Exception {
@@ -702,33 +730,49 @@ class MinaRemoteExecutorTest {
         return certType + " " + Base64.getEncoder().encodeToString(certBuf.getCompactData()) + " test@opermand";
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0812")
     @Test
-    @DisplayName("ExecSupervisor handles ExecReply.AWAITED timeout, session close before open, and non-matching exec failure")
+    @DisplayName("ExecSupervisor handles ExecReply.AWAITED timeout, refused exec, and command factory failure")
     void execSupervisorAwaitedTimeoutAndRefusalEdges() throws Exception {
-        // Channel refuses exec request with ExecReply.AWAITED -> immediate channel failure
+        java.util.concurrent.CountDownLatch releaseHang = new java.util.concurrent.CountDownLatch(1);
         startAll(serverBuilder().script("refuse-exec", ScriptedCommand.exits(1, "", "refused"))
             .customize(sshd -> sshd.setCommandFactory((session, command) -> {
                 if ("missing-cmd".equals(command)) {
                     throw new RuntimeException("command factory failure");
                 }
-                return new org.apache.sshd.server.command.AbstractCommandSupport(command, null) {
-                    @Override
-                    public void run() {
-                        if ("hang-silent".equals(command)) {
+                if ("hang-silent".equals(command)) {
+                    return new org.apache.sshd.server.command.AbstractCommandSupport(command, null) {
+                        @Override
+                        public void run() {
                             try {
-                                Thread.sleep(10_000L);
+                                releaseHang.await(2L, java.util.concurrent.TimeUnit.SECONDS);
                             } catch (InterruptedException e) {
                                 Thread.currentThread().interrupt();
                             }
-                            return;
                         }
-                        getExitCallback().onExit(0);
+                    };
+                }
+                return new org.apache.sshd.server.command.AbstractCommandSupport(command, null) {
+                    @Override
+                    public void run() {
+                        getExitCallback().onExit(1, "refused");
                     }
                 };
             })));
 
-        ExecutionOutcome hangTimeout = run("hang-silent", limits(250, 150), ExecReply.AWAITED, CollectingSink.accepting()).outcome();
-        assertThat(hangTimeout.verdict()).isEqualTo(OperationState.UNKNOWN);
-        assertThat(hangTimeout.reason()).isEqualTo(ExecutionReason.DEADLINE);
+        try {
+            ExecutionOutcome refused = run("refuse-exec", limits(1_000, 500), ExecReply.AWAITED, CollectingSink.accepting()).outcome();
+            assertThat(refused.verdict()).isEqualTo(OperationState.FAILED);
+            assertThat(refused.exit()).isEqualTo(new ExitStatus.Exited(1));
+
+            ExecutionOutcome missingCmd = run("missing-cmd", limits(1_000, 500), ExecReply.AWAITED, CollectingSink.accepting()).outcome();
+            assertThat(missingCmd.verdict()).isEqualTo(OperationState.FAILED);
+
+            ExecutionOutcome hangTimeout = run("hang-silent", limits(250, 150), ExecReply.AWAITED, CollectingSink.accepting()).outcome();
+            assertThat(hangTimeout.verdict()).isEqualTo(OperationState.UNKNOWN);
+            assertThat(hangTimeout.reason()).isEqualTo(ExecutionReason.DEADLINE);
+        } finally {
+            releaseHang.countDown();
+        }
     }
 }

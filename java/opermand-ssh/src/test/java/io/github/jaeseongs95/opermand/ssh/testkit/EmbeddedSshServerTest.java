@@ -27,14 +27,18 @@ import org.apache.sshd.sftp.common.SftpException;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * The test tool tests itself (cases S3-TK-01 .. S3-TK-14, new in stage 3): what the other opermand-ssh tests rely on from {@link EmbeddedSshServer}, {@link SshTestClient},
+ * The test tool tests itself (cases S3-TK-01 to S3-TK-14, new in stage 3): what the other opermand-ssh tests rely on from {@link EmbeddedSshServer}, {@link SshTestClient},
  * {@link ScriptedCommand}, {@link SftpFault} and {@link EventLog}.
  */
+@VeridgerKind("INT")
 @Timeout(120)
 class EmbeddedSshServerTest {
 
@@ -65,6 +69,7 @@ class EmbeddedSshServerTest {
         return SftpClientFactory.instance().createSftpClient(session);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0979")
     @Test
     @DisplayName("S3-TK-01 password login: the right password is accepted, a wrong one is refused, and both attempts are recorded without the secret")
     void passwordAuthentication() throws IOException {
@@ -77,6 +82,7 @@ class EmbeddedSshServerTest {
         assertThat(server.authAttempts().snapshot()).extracting(AuthAttempt::toString).noneMatch(text -> text.contains(PASSWORD) || text.contains("wrong"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0980")
     @Test
     @DisplayName("S3-TK-02 public-key login: the registered key is accepted, another key is refused")
     void publicKeyAuthentication() throws IOException {
@@ -90,6 +96,7 @@ class EmbeddedSshServerTest {
         assertThat(server.authAttempts().snapshot()).extracting(AuthAttempt::method).containsOnly("publickey");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0981")
     @Test
     @DisplayName("S3-TK-03 the server presents the host key it was given, and its fingerprint is the one MINA prints")
     void hostKey() throws IOException {
@@ -101,6 +108,7 @@ class EmbeddedSshServerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0982")
     @Test
     @DisplayName("S3-TK-04 scripted commands: exit status, stdout and stderr; an unscripted command exits 127; every request is counted")
     void scriptedCommands() throws Exception {
@@ -125,6 +133,7 @@ class EmbeddedSshServerTest {
         assertThat(server.destroyedCommands().await(3, LIMIT)).containsExactly("echo hello", "fail 3", "nope");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0983")
     @Test
     @DisplayName("S3-TK-05 a large output arrives complete on both streams, with the exit status after it")
     void largeOutput() throws IOException {
@@ -140,6 +149,7 @@ class EmbeddedSshServerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0984")
     @Test
     @DisplayName("S3-TK-06 dropConnections cuts every session without a disconnect message; the client sees its session closed")
     void dropConnections() throws Exception {
@@ -153,6 +163,7 @@ class EmbeddedSshServerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0985")
     @Test
     @DisplayName("S3-TK-07 disconnectIdleSessions ends the session that has no channel and leaves the one that runs a command")
     void disconnectIdleSessions() throws Exception {
@@ -167,6 +178,7 @@ class EmbeddedSshServerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0986")
     @Test
     @DisplayName("S3-TK-08 SFTP on a temporary root: upload and download; posix-rename@openssh.com is advertised by default")
     void sftpRootAndDefaultExtensions() throws IOException {
@@ -184,6 +196,7 @@ class EmbeddedSshServerTest {
         assertThat(server.sftpRoot()).contains(root);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0987")
     @Test
     @DisplayName("S3-TK-09 SFTP with posix-rename@openssh.com hidden: the other extensions are still advertised")
     void sftpWithoutPosixRename() throws IOException {
@@ -193,6 +206,7 @@ class EmbeddedSshServerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0988")
     @Test
     @DisplayName("S3-TK-10 an injected permission failure on opening for write fails the client with status 3, creates no file, fires once with times(1) and can be cleared")
     void permissionDeniedFault() throws IOException {
@@ -218,6 +232,7 @@ class EmbeddedSshServerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0989")
     @Test
     @DisplayName("S3-TK-11 an injected 'no space' failure in the middle of an upload fails the client with status 14 after at least the budget has been written")
     void noSpaceInTheMiddleOfAnUpload() throws IOException {
@@ -233,6 +248,7 @@ class EmbeddedSshServerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0990")
     @Test
     @DisplayName("S3-TK-12 an injected rename failure leaves the source in place and the client gets an SftpException")
     void renameFault() throws IOException {
@@ -246,6 +262,7 @@ class EmbeddedSshServerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0991")
     @Test
     @DisplayName("S3-TK-13 a connection dropped in the middle of a download fails the read with an IOException and closes the client's session")
     void dropInTheMiddleOfADownload() throws Exception {
@@ -265,7 +282,9 @@ class EmbeddedSshServerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0992")
     @Test
+    @Tag("stress")
     @DisplayName("S3-TK-15 a plain SFTP rename of two files onto one new name at the same moment: exactly one wins in every round, as OpenSSH's sftp-server (link, then unlink) does")
     void aPlainRenameOntoANewNameHasOneWinner() throws Exception {
         server = EmbeddedSshServer.builder().password(USER, PASSWORD).sftp(root).start();
@@ -309,6 +328,7 @@ class EmbeddedSshServerTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0993")
     @Test
     @DisplayName("S3-TK-14 the event log completes a waiter when the count is reached, and a wait that is not satisfied reports how many events it saw")
     void eventLog() throws Exception {

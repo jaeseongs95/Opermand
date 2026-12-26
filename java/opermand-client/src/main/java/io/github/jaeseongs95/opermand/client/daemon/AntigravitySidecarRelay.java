@@ -5,6 +5,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.function.LongSupplier;
 import java.util.regex.Pattern;
 
 import tools.jackson.databind.JsonNode;
@@ -37,9 +38,12 @@ public final class AntigravitySidecarRelay {
     private final CompletionWaker waker;
     private final String explicitExecutable;
     private final long retryBackoffMs;
+    private final long linkageErrorRetryMs;
+    private final long transientWakeRetryMs;
+    private final LongSupplier nanoClock;
 
     public AntigravitySidecarRelay(DaemonIpcClient ipcClient, CompletionWaker waker, String explicitExecutable) {
-        this(ipcClient, waker, explicitExecutable, DISCONNECTED_RETRY_MS);
+        this(ipcClient, waker, explicitExecutable, DISCONNECTED_RETRY_MS, 500L, TRANSIENT_WAKE_RETRY_DELAY_MS, System::nanoTime);
     }
 
     AntigravitySidecarRelay(
@@ -48,10 +52,25 @@ public final class AntigravitySidecarRelay {
         String explicitExecutable,
         long retryBackoffMs
     ) {
+        this(ipcClient, waker, explicitExecutable, retryBackoffMs, 500L, TRANSIENT_WAKE_RETRY_DELAY_MS, System::nanoTime);
+    }
+
+    AntigravitySidecarRelay(
+        DaemonIpcClient ipcClient,
+        CompletionWaker waker,
+        String explicitExecutable,
+        long retryBackoffMs,
+        long linkageErrorRetryMs,
+        long transientWakeRetryMs,
+        LongSupplier nanoClock
+    ) {
         this.ipcClient = Objects.requireNonNull(ipcClient, "ipcClient");
         this.waker = Objects.requireNonNull(waker, "waker");
         this.explicitExecutable = explicitExecutable;
         this.retryBackoffMs = Math.clamp(retryBackoffMs, 10L, 10_000L);
+        this.linkageErrorRetryMs = Math.max(0L, linkageErrorRetryMs);
+        this.transientWakeRetryMs = Math.max(0L, transientWakeRetryMs);
+        this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
         // Eagerly resolve wake result types at startup before claiming any wake lease
         Objects.requireNonNull(CompletionWaker.WakeResult.deferred("WARMUP"));
     }
@@ -66,12 +85,12 @@ public final class AntigravitySidecarRelay {
 
     private PollOutcome pollOnce(long waitMs) {
         long clampedWait = Math.clamp(waitMs, 0L, 25_000L);
-        long startNanos = System.nanoTime();
+        long startNanos = nanoClock.getAsLong();
         Optional<JsonNode> replyOpt = ipcClient.send(
             DaemonIpcCommand.CLAIM_WAKE,
             Map.of("host", HostKind.ANTIGRAVITY.wireValue(), "leaseMs", DEFAULT_LEASE_MS, "waitMs", clampedWait)
         );
-        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, System.nanoTime() - startNanos));
+        long elapsedMs = TimeUnit.NANOSECONDS.toMillis(Math.max(0L, nanoClock.getAsLong() - startNanos));
         if (replyOpt.isEmpty()) {
             return new PollOutcome(true, false);
         }
@@ -101,7 +120,7 @@ public final class AntigravitySidecarRelay {
             try {
                 ipcClient.send(
                     DaemonIpcCommand.RELEASE_WAKE,
-                    Map.of("receipt", receipt, "retryAfterMs", 500L, "reason", err.getClass().getSimpleName())
+                    Map.of("receipt", receipt, "retryAfterMs", linkageErrorRetryMs, "reason", err.getClass().getSimpleName())
                 );
             } catch (Throwable releaseErr) {
                 err.addSuppressed(releaseErr);
@@ -111,7 +130,7 @@ public final class AntigravitySidecarRelay {
         if (result.state() == WakeOutcome.UNKNOWN && wakeAttempts < MAX_TRANSIENT_WAKE_ATTEMPTS) {
             Map<String, Object> releaseReq = new java.util.LinkedHashMap<>();
             releaseReq.put("receipt", receipt);
-            releaseReq.put("retryAfterMs", TRANSIENT_WAKE_RETRY_DELAY_MS);
+            releaseReq.put("retryAfterMs", transientWakeRetryMs);
             if (result.reasonCode() != null) {
                 releaseReq.put("reason", result.reasonCode());
             }

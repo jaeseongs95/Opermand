@@ -26,11 +26,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import io.github.jaeseongs95.opermand.app.storage.AclPrivateStorage;
 import io.github.jaeseongs95.opermand.app.storage.PosixPrivateStorage;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Regression tests for {@link HopRouting} must fail closed on unidentified sessions instead of falling back to {@link HopRouting#target} and leaking
  * target credentials or applying target host-key verification.
  */
+@VeridgerKind("SEC")
 class HopRoutingTest {
 
     private static Hop hop(String alias, String host, int port, String user, String secret) {
@@ -59,6 +62,7 @@ class HopRoutingTest {
         });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0865")
     @Test
     @DisplayName("unidentified session (null address, wrong host/port/user, or non-ClientSession) returns empty and never leaks target credentials")
     void unidentifiedSessionFailsClosedAndWithholdsTargetCredentials(@TempDir Path tempDir) throws Exception {
@@ -67,12 +71,7 @@ class HopRoutingTest {
         HopRouting routing = new HopRouting(List.of(jump, target));
         ConnectAttempt attempt = new ConnectAttempt();
         HopIdentities identities = new HopIdentities(routing, attempt);
-        SshSettings tofuSettings = new SshSettings(
-            SshSettings.DEFAULT_CONNECT_TIMEOUT, SshSettings.DEFAULT_HEARTBEAT_INTERVAL, SshSettings.DEFAULT_HEARTBEAT_NO_REPLY_MAX,
-            SshSettings.DEFAULT_IDLE_PROBE_AFTER, SshSettings.DEFAULT_EXEC_REPLY_TIMEOUT, SshSettings.DEFAULT_CHANNEL_PERMITS,
-            SshSettings.DEFAULT_CONSECUTIVE_OPEN_REJECTIONS, HostKeyMode.TOFU, tempDir.resolve("known_hosts"));
-        ServerKeyPolicy policy = new ServerKeyPolicy(tofuSettings, new PrivateFiles(List.of(new PosixPrivateStorage(), new AclPrivateStorage())));
-        HopHostKeyVerifier verifier = new HopHostKeyVerifier(routing, policy, attempt);
+        HopHostKeyVerifier verifier = tofuHostKeyVerifier(routing, attempt, tempDir.resolve("known_hosts"));
 
         ClientSession nullAddress = stubSession(null, "prod-user");
         ClientSession wrongHost = stubSession(InetSocketAddress.createUnresolved("rogue.example", 22), "prod-user");
@@ -91,6 +90,16 @@ class HopRoutingTest {
         assertThat(identities.loadKeys(plainContext)).isEmpty();
     }
 
+    private static HopHostKeyVerifier tofuHostKeyVerifier(HopRouting routing, ConnectAttempt attempt, Path knownHosts) {
+        SshSettings tofuSettings = new SshSettings(
+            SshSettings.DEFAULT_CONNECT_TIMEOUT, SshSettings.DEFAULT_HEARTBEAT_INTERVAL, SshSettings.DEFAULT_HEARTBEAT_NO_REPLY_MAX,
+            SshSettings.DEFAULT_IDLE_PROBE_AFTER, SshSettings.DEFAULT_EXEC_REPLY_TIMEOUT, SshSettings.DEFAULT_CHANNEL_PERMITS,
+            SshSettings.DEFAULT_CONSECUTIVE_OPEN_REJECTIONS, HostKeyMode.TOFU, knownHosts);
+        ServerKeyPolicy policy = new ServerKeyPolicy(tofuSettings, new PrivateFiles(List.of(new PosixPrivateStorage(), new AclPrivateStorage())));
+        return new HopHostKeyVerifier(routing, policy, attempt);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0866")
     @Test
     @DisplayName("verified jump and forwarded target sessions bind to their own hops and reveal only their own credentials")
     void verifiedSessionsBindToTheirOwnHops() {
@@ -110,6 +119,7 @@ class HopRoutingTest {
         assertThat(identities.loadPasswords(targetSession)).containsExactly("prod-secret");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0867")
     @Test
     @DisplayName("ambiguous multi-hop loopback sessions without TARGET_SERVER fail closed instead of guessing target")
     void ambiguousMultiHopLoopbackFailsClosed() {

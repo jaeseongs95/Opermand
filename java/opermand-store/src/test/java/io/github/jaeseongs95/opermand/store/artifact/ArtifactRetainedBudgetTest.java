@@ -34,6 +34,8 @@ import io.github.jaeseongs95.opermand.app.storage.DiskCheck;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The staging budget with bytes in quarantine (the held bytes of recovered legacy payloads are shown apart and are not charged to the staging budget,
@@ -45,9 +47,11 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
  * counts the bytes it really holds; the live part is the rows' ({@link ArtifactRegistry#holding()}), the held part is the files'. The inode and the change time of
  * the 2.x case are not compared: the Java file API gives neither on every file system, so the bytes and the modification time stand for "not rewritten".
  */
+@VeridgerKind("INT")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactStartupCheck.class, QuarantineNotice.class, ArtifactTestStorage.class})
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class ArtifactRetainedBudgetTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(ArtifactRetainedBudgetTest.class);
@@ -101,6 +105,7 @@ class ArtifactRetainedBudgetTest {
         return roots.artifacts().resolve("orphans");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0555")
     @Test
     @DisplayName("(replaces): a recovered legacy payload over the budget is shown as 33 retained bytes and charges nothing: a 1 byte begin is accepted, a reap and a second start keep the bytes")
     void quarantinedBytesOverTheBudgetAreShownAndDoNotBlock() throws IOException {
@@ -123,6 +128,7 @@ class ArtifactRetainedBudgetTest {
         assertThat(registry.budget().retainedBytes()).as("and still holds 33").isEqualTo(33);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0556")
     @Test
     @DisplayName("(replaces): eight one byte legacy payloads are 8 retained bytes and charge nothing: two live begins of 16 fill the budget of 32, a third is refused with the live 32 only, and a second start, a release and a reap leave the 8 and the files as they were")
     void quarantinedBytesAreChargedWithTheLiveReservationAndNotRewritten() throws IOException {

@@ -45,7 +45,7 @@ public final class DaemonIpcClient {
         this(stateDir, jsonMapper, fs, DEFAULT_READ_TIMEOUT_BUFFER_MS);
     }
 
-    DaemonIpcClient(Path stateDir, JsonMapper jsonMapper, SafeFilesystem fs, long readTimeoutBufferMs) {
+    public DaemonIpcClient(Path stateDir, JsonMapper jsonMapper, SafeFilesystem fs, long readTimeoutBufferMs) {
         this.fs = Objects.requireNonNull(fs, "fs");
         Objects.requireNonNull(stateDir, "stateDir");
         this.fs.validatePathSyntax(stateDir);

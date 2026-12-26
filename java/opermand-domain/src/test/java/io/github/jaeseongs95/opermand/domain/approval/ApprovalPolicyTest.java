@@ -49,7 +49,10 @@ import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ApprovalPolicyTest {
 
     private static final Instant NOW = T0.plusSeconds(10);
@@ -57,6 +60,7 @@ class ApprovalPolicyTest {
     private final MaintenanceState open = new MaintenanceState.Open();
     private final MaintenanceState reserved = new MaintenanceState.Reserved();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3602")
     @Test
     @DisplayName("S2-SC-03 a request enters until the store holds as many open requests as the capacity; then it is refused with REQUEST_CAPACITY_EXCEEDED")
     void requestStoreCapacity() {
@@ -69,6 +73,7 @@ class ApprovalPolicyTest {
         assertThatThrownBy(() -> new ApprovalPolicy(null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3603")
     @Test
     @DisplayName("S2-SC-03 a request is refused during maintenance, retryably, before the capacity is looked at")
     void maintenanceRefusesFirst() {
@@ -78,6 +83,7 @@ class ApprovalPolicyTest {
         assertThat(policy.admit(reserved, counts(OperationState.PENDING, 100))).isEqualTo(new AdmissionDecision.RejectedMaintenance());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3604")
     @Test
     @DisplayName("S2-SC-03 the three capacity kinds have three distinct reasons: request store, queue, reconciliation budget")
     void capacityKindsHaveTheirOwnCodes() {
@@ -87,6 +93,7 @@ class ApprovalPolicyTest {
         assertThat(CapacityKind.RECONCILIATION.errorCode()).isEqualTo(OperationErrorCode.OPERATION_RECONCILIATION_CAPACITY);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3605")
     @Test
     @DisplayName("the owner may start a pending operation; the guards refuse in the order maintenance, state, deadline, authority")
     void startGuards() {
@@ -102,6 +109,7 @@ class ApprovalPolicyTest {
         assertThat(policy.checkStart(pending, new StartAuthority.Owner(), reserved, expiry)).as("maintenance is asked first").isEqualTo(refused(DispatchReason.MAINTENANCE, DispatchStage.MAINTENANCE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3606")
     @Test
     @DisplayName("S2-SC-03 a server policy starts a command only with a decision to execute; a file policy refuses at the file guard")
     void policyAuthorityNeedsADecision() {
@@ -115,6 +123,7 @@ class ApprovalPolicyTest {
         assertThat(policy.checkStart(upload, new StartAuthority.Owner(), open, NOW)).isEqualTo(new StartDecision.Startable());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3607")
     @Test
     @DisplayName("the guards are asked again after the claim: a claimed operation past its deadline, or under maintenance, is refused before dispatch")
     void dispatchGuards() {
@@ -128,6 +137,7 @@ class ApprovalPolicyTest {
             .isEqualTo(refused(DispatchReason.AUTHORITY, DispatchStage.AUTHORITY));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3608")
     @Test
     @DisplayName("the start authority is derived from the stored decision reason and the kind, never from the profile or a missing decision")
     void theAuthorityFollowsFromTheStoredDecision() {
@@ -149,6 +159,7 @@ class ApprovalPolicyTest {
         assertThat(policy.checkDispatch(owner, open, NOW)).as("an owner start is judged as before").isEqualTo(new StartDecision.Startable());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3609")
     @Test
     @DisplayName("a command that the server started without a decision to execute is never dispatched, whatever its profile")
     void theCommandAuthorityStillNeedsTheDecision() {

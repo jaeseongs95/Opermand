@@ -13,7 +13,6 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
-import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
@@ -30,7 +29,7 @@ import tools.jackson.core.ObjectReadContext;
 import tools.jackson.core.StreamReadFeature;
 import tools.jackson.core.json.JsonFactory;
 
-import io.github.jaeseongs95.opermand.web.admin.AdminApiConfiguration;
+import io.github.jaeseongs95.opermand.domain.release.SemanticVersion;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckStatus;
 
@@ -80,7 +79,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
             ownedHttpClient,
             clock,
             DEFAULT_RELEASE_API_URL,
-            AdminApiConfiguration.CURRENT_VERSION,
+            ReleaseCheckPort.CURRENT_VERSION,
             DEFAULT_CACHE_TTL
         );
     }
@@ -160,8 +159,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
                 created.complete(live);
                 return live;
             } catch (RuntimeException ex) {
-                ReleaseStatusView fallback = unavailable(now);
-                created.complete(fallback);
+                created.completeExceptionally(ex);
                 throw ex;
             } finally {
                 inFlight.compareAndSet(created, null);
@@ -344,27 +342,11 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
     }
 
     private static int compareSemver(String left, String right) {
-        int[] a = parseSemverParts(left);
-        int[] b = parseSemverParts(right);
-        for (int i = 0; i < 3; i++) {
-            int cmp = Integer.compare(a[i], b[i]);
-            if (cmp != 0) {
-                return cmp;
-            }
-        }
-        return 0;
-    }
-
-    private static int[] parseSemverParts(String version) {
-        Matcher m = SEMVER.matcher(version);
-        if (!m.matches()) {
-            throw new IllegalArgumentException("Invalid semver: " + version);
-        }
-        return new int[]{
-            Integer.parseInt(m.group(1)),
-            Integer.parseInt(m.group(2)),
-            Integer.parseInt(m.group(3))
-        };
+        SemanticVersion a = SemanticVersion.parse(left)
+            .orElseThrow(() -> new IllegalArgumentException("Invalid semver: " + left));
+        SemanticVersion b = SemanticVersion.parse(right)
+            .orElseThrow(() -> new IllegalArgumentException("Invalid semver: " + right));
+        return a.compareTo(b);
     }
 
     private record ReleasePayload(String tagName, String htmlUrl, String publishedAt, boolean draft, boolean prerelease) {

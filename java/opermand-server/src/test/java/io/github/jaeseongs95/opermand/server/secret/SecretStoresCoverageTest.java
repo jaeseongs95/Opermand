@@ -30,7 +30,10 @@ import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class SecretStoresCoverageTest {
 
     private static PrivateStorages storages() {
@@ -48,6 +51,7 @@ class SecretStoresCoverageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0968")
     @Test
     @DisplayName("LocalFileSecretStore rejects oversized files, invalid UTF-8, and non-owner-only ACL directories")
     void localFileSecretStoreAdditionalBoundaries(@TempDir Path tempDir) throws Exception {
@@ -102,6 +106,7 @@ class SecretStoresCoverageTest {
             .hasMessageContaining("owner-only");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0969")
     @Test
     @DisplayName("VaultSecretStore validates config URLs, mounts, token references, HTTP/transport failures, and KV v2 JSON shapes")
     void vaultSecretStoreBoundaries(@TempDir Path tempDir) throws Exception {

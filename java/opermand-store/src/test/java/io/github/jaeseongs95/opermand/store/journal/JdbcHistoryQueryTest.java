@@ -29,7 +29,10 @@ import io.github.jaeseongs95.opermand.domain.operation.Operation;
 import io.github.jaeseongs95.opermand.domain.operation.StartAuthority;
 import io.github.jaeseongs95.opermand.domain.operation.OperationState;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentFiles;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 @JournalTest
 class JdbcHistoryQueryTest {
 
@@ -60,6 +63,7 @@ class JdbcHistoryQueryTest {
         throw new AssertionError("The pages did not end");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0673")
     @Test
     @DisplayName("the pages of the history cover every operation once, newest first, although all of them were created at the same instant")
     void keysetPagingCoversEveryOperationOnce() {
@@ -74,6 +78,7 @@ class JdbcHistoryQueryTest {
         assertThat(history.page(new HistoryFilter(Set.of(), new TargetFilter.AnyTarget()), new HistoryCursor.FirstPage(), 25).next()).isInstanceOf(HistoryCursor.End.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0674")
     @Test
     @DisplayName("the filter by target and by state is applied on every page")
     void theFilterAppliesOnEveryPage() {
@@ -90,6 +95,7 @@ class JdbcHistoryQueryTest {
         assertThat(allPages(new HistoryFilter(Set.of(), new TargetFilter.OnlyTarget(new TargetId("alpha"))), 3)).hasSize(4);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0675")
     @Test
     @DisplayName("the end cursor is not a position; asking from it is refused as an invalid cursor")
     void theEndCursorIsNotAPosition() {
@@ -97,6 +103,7 @@ class JdbcHistoryQueryTest {
             .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(HistoryErrorCode.HISTORY_INVALID_CURSOR));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0676")
     @Test
     @DisplayName("the metadata of one operation is read by its id; an unknown id answers nothing")
     void publicMetadataByIdOrNothing() {
@@ -105,6 +112,7 @@ class JdbcHistoryQueryTest {
         assertThat(history.publicMetadata(new OperationId("f".repeat(48)))).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0677")
     @Test
     @DisplayName("a corrupted attachment fails strict journal.find but read-only history masks only the damaged body per row")
     void historyMasksUnreadableAttachmentPerRow() throws Exception {

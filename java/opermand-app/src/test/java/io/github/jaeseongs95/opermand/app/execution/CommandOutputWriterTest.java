@@ -39,13 +39,17 @@ import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class CommandOutputWriterTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
     private static final Clock CLOCK = Clock.fixed(NOW, ZoneOffset.UTC);
     private static final Sha256Digester DIGESTER = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3972")
     @Test
     @DisplayName("open maps every OutputReservation outcome to Opened or classified ExecutionErrorCode")
     void openMapsAllReservationOutcomes() {

@@ -362,7 +362,7 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
             if (settingsKeys.removalReason(key) != null) {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.ENV_KEY_REMOVED.wireCode());
             }
-            if (!settingsKeys.isAllowed(key)) {
+            if (settingsKeys.isDisallowed(key)) {
                 throw new AdminApiException(HttpStatus.BAD_REQUEST, AdminApiErrorCode.ENV_KEY_DISALLOWED.wireCode());
             }
             if (!EDITABLE_KEYS.contains(key)) {
@@ -431,12 +431,18 @@ public class EnvironmentFileEditor implements EnvironmentEditorPort, OAuthPolicy
     }
 
     private static void requireBooleanString(String value) {
+        if (value.isEmpty()) {
+            return;
+        }
         if (!"true".equals(value) && !"false".equals(value)) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }
     }
 
     private static void requireHostKeyMode(String value) {
+        if (value.isEmpty()) {
+            return;
+        }
         if (HostKeyMode.fromWireValue(value.toLowerCase(Locale.ROOT)).isEmpty()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, RequestErrorCode.INVALID_OPERATION_INPUT.name());
         }

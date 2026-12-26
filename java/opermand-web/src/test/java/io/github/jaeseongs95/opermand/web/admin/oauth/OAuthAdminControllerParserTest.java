@@ -11,9 +11,13 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyId;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OAuthAdminControllerParserTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3841")
     @Test
     @DisplayName("parseClientId accepts valid id and rejects null or invalid format with BAD_REQUEST")
     void parseClientIdHandlesValidNullAndInvalid() {
@@ -39,6 +43,7 @@ class OAuthAdminControllerParserTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3842")
     @Test
     @DisplayName("parseFamilyId accepts valid id and rejects null or invalid format with BAD_REQUEST")
     void parseFamilyIdHandlesValidNullAndInvalid() {
@@ -65,6 +70,7 @@ class OAuthAdminControllerParserTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3843")
     @Test
     @DisplayName("parseKeyId accepts valid id and rejects null or invalid format with BAD_REQUEST")
     void parseKeyIdHandlesValidNullAndInvalid() {

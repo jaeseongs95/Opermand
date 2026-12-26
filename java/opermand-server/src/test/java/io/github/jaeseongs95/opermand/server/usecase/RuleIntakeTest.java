@@ -50,11 +50,14 @@ import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The rule judgment at intake with the real journal: the first stored state is the judgment, a read-only
  * command runs by rule on the read profile only (and the deny list stops it there), a full queue stores nothing, and the owner's button works on a pending operation only.
  */
+@VeridgerKind("INT")
 @UseCaseTest
 class RuleIntakeTest {
 
@@ -115,6 +118,7 @@ class RuleIntakeTest {
         return new CommandNames(names);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1102")
     @Test
     @DisplayName("a command on the allow list is stored once as queued, automatic, with its decision and one event, audited submitted then queued, and it runs without the owner")
     void anAllowedCommandIsQueuedAtIntake() throws Exception {
@@ -135,6 +139,7 @@ class RuleIntakeTest {
         assertThat(executor.sentLines()).containsExactly("touch allowed");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1103")
     @Test
     @DisplayName("a denied command is stored as denied, never runs, is audited submitted then denied, and the same key gives the same denied operation")
     void aDeniedCommandIsRefusedAtIntake() {
@@ -154,6 +159,7 @@ class RuleIntakeTest {
         assertThat(executor.requestsSent()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1104")
     @Test
     @DisplayName("a command no rule covers, and a target without a rule, is stored as pending for the owner and audited submitted only")
     void aCommandNoRuleCoversWaitsForTheOwner() {
@@ -171,6 +177,7 @@ class RuleIntakeTest {
         assertThat(executor.requestsSent()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1105")
     @Test
     @DisplayName("the owner's button works on a pending operation only: a queued operation is refused at REQUEST_STATE for approve and for deny, and stays as it is")
     void theButtonIsForPendingOperationsOnly() throws Exception {
@@ -190,6 +197,7 @@ class RuleIntakeTest {
         assertThat(kit.awaitTerminal(pending.id()).state()).isEqualTo(OperationState.COMPLETED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1106")
     @Test
     @DisplayName("with the queue full an execute judgement stores nothing and fails with OPERATION_QUEUE_FULL; the same key is judged again once there is room")
     void aFullQueueStoresNothing() throws Exception {
@@ -229,6 +237,7 @@ class RuleIntakeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1107")
     @Test
     @DisplayName("a read-only command runs by rule on the read profile only; on the write profile it waits for the owner like any other command")
     void aReadOnlyCommandRunsByRuleOnTheReadProfileOnly() throws Exception {
@@ -244,6 +253,7 @@ class RuleIntakeTest {
         assertThat(executor.sentLines()).containsExactly("cat /tmp/a");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1108")
     @Test
     @DisplayName("the deny list stops a read-only command on the read tool: READ_COMMAND_NOT_STARTED, the operation is stored as denied and nothing runs (the rule is found by the write profile)")
     void theDenyListStopsTheReadTool() {
@@ -258,6 +268,7 @@ class RuleIntakeTest {
         assertThat(executor.requestsSent()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1109")
     @Test
     @DisplayName("the audit of a new operation is durable before its row exists: submitted and then execution-queued or denied are written while the journal does not yet hold it")
     void theAuditComesBeforeTheRow() throws Exception {
@@ -285,6 +296,7 @@ class RuleIntakeTest {
         intake.deny(pending.id());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1110")
     @Test
     @DisplayName("an audit that does not become durable stores nothing and refuses at DECISION_AUDIT, on every path: queued, denied and pending")
     void anAuditThatFailsStoresNothing() {
@@ -306,6 +318,7 @@ class RuleIntakeTest {
         assertThat(executor.requestsSent()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1111")
     @Test
     @DisplayName("an audit that was written for a row that could not be stored gets one more line that ends it: the room in the queue was gone at the moment of the insert")
     void aRowThatIsNotStoredAfterItsAuditEndsItsLines() throws Exception {
@@ -351,6 +364,7 @@ class RuleIntakeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1112")
     @Test
     @DisplayName("a second audit line that fails is ended by a not-stored line and nothing is stored; when that line fails too, its failure is added to the refusal")
     void aFailedSecondLineIsEndedByANotStoredLine() {
@@ -396,6 +410,7 @@ class RuleIntakeTest {
         assertThat(executor.requestsSent()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1113")
     @Test
     @DisplayName("an approval whose queue room is gone at the write is refused with OPERATION_QUEUE_FULL, the operation stays pending and the lines end with not-stored: the check of the write is really connected")
     void anApprovalThatLosesTheRoomAtTheWriteStaysPending() throws Exception {
@@ -406,8 +421,9 @@ class RuleIntakeTest {
         executor.when("hold", executor.blocksUntil(release));
         List<Operation> held = new ArrayList<>();
         try {
-            // The limits are read from the configuration of the test, not assumed: the running places are taken, the queue is left one place short.
-            for (int number = 0; number < limits.globalConcurrency().value(); number++) {
+            // The limits are read from the configuration of the test, not assumed: the running places of the target are taken, the queue is left one place short.
+            int blockersToHold = Math.min(limits.globalConcurrency().value(), limits.concurrencyOf(FixedTargets.ID).value());
+            for (int number = 0; number < blockersToHold; number++) {
                 held.add(intake.submit(kit.command("touch hold running " + number)));
             }
             for (Operation running : held) {
@@ -439,6 +455,7 @@ class RuleIntakeTest {
         intake.deny(waiting.id());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1114")
     @Test
     @DisplayName("editing another target's policy or adding another allowed command keeps queued automatic operations running, while revoking the command refuses with POLICY_CHANGED")
     void unrelatedPolicyEditsKeepQueuedAutomaticOperationsRunningWhileRevocationRefuses() throws Exception {
@@ -446,8 +463,9 @@ class RuleIntakeTest {
         CountDownLatch firstHold = new CountDownLatch(1);
         executor.when("hold-one", executor.blocksUntil(firstHold));
         List<Operation> blockers = new ArrayList<>();
+        int blockersToHold = Math.min(limits.globalConcurrency().value(), limits.concurrencyOf(FixedTargets.ID).value());
         try {
-            for (int number = 0; number < limits.globalConcurrency().value(); number++) {
+            for (int number = 0; number < blockersToHold; number++) {
                 blockers.add(intake.submit(kit.command("touch hold-one " + number)));
             }
             for (Operation running : blockers) {
@@ -477,7 +495,7 @@ class RuleIntakeTest {
         CountDownLatch secondHold = new CountDownLatch(1);
         executor.when("hold-two", executor.blocksUntil(secondHold));
         try {
-            for (int number = 0; number < limits.globalConcurrency().value(); number++) {
+            for (int number = 0; number < blockersToHold; number++) {
                 blockers.add(intake.submit(kit.command("touch hold-two " + number)));
             }
             for (Operation running : blockers) {
@@ -501,6 +519,7 @@ class RuleIntakeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1115")
     @Test
     @DisplayName("a newly denied command is refused with POLICY_DENIED on owner approve and before dispatch across owner and read-only paths")
     void newlyDeniedCommandsAreRefusedOnApproveAndBeforeDispatch() throws Exception {
@@ -517,8 +536,9 @@ class RuleIntakeTest {
         CountDownLatch hold = new CountDownLatch(1);
         executor.when("hold-deny", executor.blocksUntil(hold));
         List<Operation> blockers = new ArrayList<>();
+        int blockersToHold = Math.min(limits.globalConcurrency().value(), limits.concurrencyOf(FixedTargets.ID).value());
         try {
-            for (int number = 0; number < limits.globalConcurrency().value(); number++) {
+            for (int number = 0; number < blockersToHold; number++) {
                 blockers.add(intake.submit(kit.command("touch hold-deny " + number)));
             }
             for (Operation running : blockers) {
@@ -545,6 +565,7 @@ class RuleIntakeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1116")
     @Test
     @DisplayName("renaming a target keeps its allow and deny lists active, while changing the SSH host invalidates the old rule")
     void nonConnectionTargetChangePreservesRuleWhileHostChangeInvalidatesRule() throws Exception {

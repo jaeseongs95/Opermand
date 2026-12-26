@@ -72,7 +72,6 @@ public final class TestStorage {
 
     private static final Pattern SID_PATTERN = Pattern.compile("S-1-[0-9]+(-[0-9]+)+");
     private static final long SID_TIMEOUT_SECONDS = 5L;
-    private static final long JUNCTION_TIMEOUT_SECONDS = 10L;
     private static final int MAX_STREAM_BYTES = 64 * 1024;
     private static final Pattern CMD_META_PATTERN = Pattern.compile("[&|^<>%!\"();,=\\x00-\\x1F\\x7F]");
     private static final Map<String, String> SID_ACCOUNT_CACHE = new ConcurrentHashMap<>();
@@ -484,56 +483,12 @@ public final class TestStorage {
     }
 
     public static FileStore fileStoreOfExistingAncestor(Path path) throws IOException {
-        for (Path cursor = path.toAbsolutePath().normalize(); cursor != null; cursor = cursor.getParent()) {
-            if (Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
-                return Files.getFileStore(cursor);
-            }
-        }
-        return null;
+        return io.github.jaeseongs95.opermand.testing.TestFsLinks.fileStoreOfExistingAncestor(path);
     }
 
-    /** Creates an unprivileged Windows NTFS junction through the single isolated fixture boundary. */
+    /** Creates an unprivileged Windows NTFS junction through the shared {@code TestFsLinks} fixture boundary. */
     public static Path createNtfsJunction(Path link, Path target) throws IOException, InterruptedException {
-        Path absLink = link.toAbsolutePath();
-        Path absTarget = target.toAbsolutePath();
-        rejectCmdMetacharacters(absLink.toString(), "link");
-        rejectCmdMetacharacters(absLink.normalize().toString(), "link");
-        rejectCmdMetacharacters(absTarget.toString(), "target");
-        String linkStr = absLink.normalize().toString();
-        String targetStr = absTarget.normalize().toString();
-        rejectCmdMetacharacters(targetStr, "target");
-        Path cmdExe = resolveCmdExecutable(System.getenv("SystemRoot"));
-        Process p = new ProcessBuilder(cmdExe.toString(), "/d", "/c", "mklink", "/J", linkStr, targetStr)
-            .redirectErrorStream(false)
-            .start();
-        StreamCollector stdoutCollector = startStreamCollector(p.getInputStream(), "mklink-stdout");
-        StreamCollector stderrCollector = startStreamCollector(p.getErrorStream(), "mklink-stderr");
-        try {
-            closeQuietly(p.getOutputStream());
-            boolean finished = p.waitFor(JUNCTION_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-            if (!finished) {
-                p.destroyForcibly();
-                p.waitFor(2, TimeUnit.SECONDS);
-                throw new IOException("mklink /J timed out after " + JUNCTION_TIMEOUT_SECONDS + "s (stdout="
-                    + stdoutCollector.awaitBestEffort() + ", stderr=" + stderrCollector.awaitBestEffort() + ")");
-            }
-            String out = stdoutCollector.awaitBestEffort();
-            String err = stderrCollector.awaitBestEffort();
-            if (p.exitValue() != 0) {
-                throw new IOException("mklink /J failed (exit=" + p.exitValue() + ", stdout=" + out + ", stderr=" + err + ")");
-            }
-            BasicFileAttributes attrs = Files.readAttributes(absLink, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (!attrs.isOther() && !attrs.isSymbolicLink()) {
-                throw new IOException("mklink /J exited 0 but did not create a junction or link at " + absLink);
-            }
-            return link;
-        } catch (InterruptedException e) {
-            p.destroyForcibly();
-            Thread.currentThread().interrupt();
-            throw e;
-        } finally {
-            cleanupProcessAndCollectors(p, stdoutCollector, stderrCollector);
-        }
+        return io.github.jaeseongs95.opermand.testing.TestFsLinks.createNtfsJunction(link, target);
     }
 
     private static void rejectCmdMetacharacters(String value, String label) {
@@ -551,21 +506,18 @@ public final class TestStorage {
         if (!rootPath.isAbsolute()) {
             throw new IOException("SystemRoot environment variable must be an absolute path: " + systemRoot);
         }
-        Path candidate = rootPath.resolve("System32").resolve("cmd.exe").toAbsolutePath().normalize();
-        rejectCmdMetacharacters(candidate.toString(), "cmd.exe");
-        if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("cmd.exe not found at expected system path: " + candidate);
-        }
-        return candidate;
+        return io.github.jaeseongs95.opermand.testing.TestFsLinks.resolveWindowsCmdExe(systemRoot);
     }
 
     private static final class StreamCollector {
         private final Thread thread;
-        private final AtomicReference<String> value = new AtomicReference<>("");
-        private final AtomicReference<RuntimeException> error = new AtomicReference<>();
+        private final AtomicReference<String> value;
+        private final AtomicReference<RuntimeException> error;
 
-        private StreamCollector(Thread thread) {
+        private StreamCollector(Thread thread, AtomicReference<String> value, AtomicReference<RuntimeException> error) {
             this.thread = thread;
+            this.value = value;
+            this.error = error;
         }
 
         String await(String streamLabel) {
@@ -622,23 +574,16 @@ public final class TestStorage {
     }
 
     private static StreamCollector startStreamCollector(InputStream stream, String name) {
-        AtomicReference<StreamCollector> holder = new AtomicReference<>();
+        AtomicReference<String> value = new AtomicReference<>("");
+        AtomicReference<RuntimeException> error = new AtomicReference<>();
         Thread thread = Thread.ofVirtual().name(name).start(() -> {
-            StreamCollector collector = holder.get();
             try {
-                String text = readStreamUtf8(stream);
-                if (collector != null) {
-                    collector.value.set(text);
-                }
+                value.set(readStreamUtf8(stream));
             } catch (RuntimeException ex) {
-                if (collector != null) {
-                    collector.error.set(ex);
-                }
+                error.set(ex);
             }
         });
-        StreamCollector collector = new StreamCollector(thread);
-        holder.set(collector);
-        return collector;
+        return new StreamCollector(thread, value, error);
     }
 
     private static void cleanupProcessAndCollectors(Process process, StreamCollector stdoutCollector, StreamCollector stderrCollector) {

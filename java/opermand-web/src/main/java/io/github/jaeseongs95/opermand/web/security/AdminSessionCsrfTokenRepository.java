@@ -18,17 +18,19 @@ import org.springframework.security.web.csrf.HttpSessionCsrfTokenRepository;
  */
 public final class AdminSessionCsrfTokenRepository implements CsrfTokenRepository {
 
+    public static final String CSRF_HEADER_NAME = "X-CSRF-TOKEN";
+
     private final HttpSessionCsrfTokenRepository delegate = new HttpSessionCsrfTokenRepository();
 
     public AdminSessionCsrfTokenRepository() {
-        delegate.setHeaderName(AdminSecurityConfiguration.CSRF_HEADER_NAME);
+        delegate.setHeaderName(CSRF_HEADER_NAME);
     }
 
     @Override
     public @NonNull CsrfToken generateToken(@NonNull HttpServletRequest request) {
         Objects.requireNonNull(request, "request");
         return AdminPersistentSessionService.currentCsrfToken(request)
-            .<CsrfToken>map(tok -> new DefaultCsrfToken(AdminSecurityConfiguration.CSRF_HEADER_NAME, "_csrf", tok))
+            .<CsrfToken>map(tok -> new DefaultCsrfToken(CSRF_HEADER_NAME, "_csrf", tok))
             .orElseGet(() -> delegate.generateToken(request));
     }
 
@@ -44,7 +46,7 @@ public final class AdminSessionCsrfTokenRepository implements CsrfTokenRepositor
     public @Nullable CsrfToken loadToken(@NonNull HttpServletRequest request) {
         Objects.requireNonNull(request, "request");
         return AdminPersistentSessionService.currentCsrfToken(request)
-            .<CsrfToken>map(tok -> new DefaultCsrfToken(AdminSecurityConfiguration.CSRF_HEADER_NAME, "_csrf", tok))
+            .<CsrfToken>map(tok -> new DefaultCsrfToken(CSRF_HEADER_NAME, "_csrf", tok))
             .orElseGet(() -> delegate.loadToken(request));
     }
 }

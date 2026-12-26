@@ -91,11 +91,14 @@ import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckStatus;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort;
 import io.github.jaeseongs95.opermand.web.security.OidcAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * {@code }: Real headless Chromium Playwright UI tests driven end-to-end
  * against a live {@link PortalServerApplication} behind an embedded TLS reverse proxy.
  */
+@VeridgerKind("UI")
 class AdminUiPlaywrightTest {
 
     private static final String MCP_TOKEN = "mcp-playwright-secret-token-01";
@@ -124,6 +127,7 @@ class AdminUiPlaywrightTest {
 
     private static final String TARGETS_JSON = "[{\"id\":\"alpha\",\"readProfile\":\"alpha_ro\",\"writeProfile\":\"alpha_rw\"}]";
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0250")
     @Test
     @DisplayName("exercises token login, pre-auth modules, device tokens, reconciliation banners & actions, and footer source URL in real Chromium")
     void exercisesTokenModeAndAdminWorkflowsEndToEnd(@TempDir Path root) throws Exception {
@@ -599,6 +603,7 @@ class AdminUiPlaywrightTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0251")
     @Test
     @DisplayName("renders OIDC login button without session cookies and falls back footer URL to version tag when BRIDGE_SOURCE_URL is blank")
     void exercisesOidcLoginScreenAndDefaultFooterFallback(@TempDir Path root) throws Exception {
@@ -663,6 +668,7 @@ class AdminUiPlaywrightTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0252")
     @Test
     @DisplayName("persists rotating browser session across real server restart, enforces TTL policy & revoke-all, and keeps mobile /history responsive")
     void persistsBrowserSessionAcrossRestartEnforcesPolicyRevokeAndMobileHistory(@TempDir Path root) throws Exception {
@@ -775,6 +781,7 @@ class AdminUiPlaywrightTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0253")
     @Test
     @DisplayName("triggers one-click self-update from /updates and displays completion status")
     void triggersOneClickSelfUpdateFromAdminUpdatesView(@TempDir Path root) throws Exception {
@@ -834,6 +841,7 @@ class AdminUiPlaywrightTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0254")
     @Test
     @DisplayName("handles mobile touch approve/deny, transparent CSRF recovery, inline step-up reauth, and session expiry CTA in real Chromium")
     void exercisesMobileTouchApproveDenyCsrfRecoveryStepUpAndSessionExpiry(@TempDir Path root) throws Exception {

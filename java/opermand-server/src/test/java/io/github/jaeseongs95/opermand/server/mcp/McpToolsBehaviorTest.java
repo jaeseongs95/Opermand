@@ -56,11 +56,14 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
 import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * end-to-end Streamable HTTP verification of the 24 MCP tools
  * and MCP Apps card resource running inside the real two-port {@link PortalServerApplication}.
  */
+@VeridgerKind("INT")
 class McpToolsBehaviorTest {
 
     private static final String MCP_TOKEN = "mcp-behavior-test-token-1234567890";
@@ -77,6 +80,7 @@ class McpToolsBehaviorTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1046")
     @Test
     @DisplayName("exercises live MCP tools, idempotency, strict schemas, and card resource over HTTP")
     void fullMcpToolLifecycleAndContracts(@TempDir Path root) throws Exception {

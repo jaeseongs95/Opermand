@@ -10,9 +10,7 @@ import org.springframework.scheduling.TaskScheduler;
 import org.springframework.scheduling.annotation.SchedulingConfigurer;
 import org.springframework.scheduling.config.IntervalTask;
 
-import io.github.jaeseongs95.opermand.app.config.ExecutionAppConfiguration;
 import io.github.jaeseongs95.opermand.app.recovery.SettlementRecovery;
-import io.github.jaeseongs95.opermand.ssh.SshConfiguration;
 
 /**
  * Complete product assembly combining {@link CoreAssembly}, execution services, and the SSH adapter.
@@ -20,7 +18,7 @@ import io.github.jaeseongs95.opermand.ssh.SshConfiguration;
  * {@link SettingsAssembly} in production or by test configurations.
  */
 @Configuration(proxyBeanMethods = false)
-@Import({CoreAssembly.class, ExecutionAppConfiguration.class, SshConfiguration.class})
+@Import({CoreAssembly.class, ExecutionAppAssembly.class, SshAssembly.class})
 public class PortalAssembly {
 
     @Bean

@@ -28,7 +28,7 @@ public sealed interface ElevationResult permits ElevationResult.Granted, Elevati
     }
 
     /**
-     * The probe could not be run: the connection failed, the time ran out or the owner cancelled.
+     * The probe could not be run: the connection failed, the time ran out or the owner canceled.
      *
      * @param cause why
      */

@@ -187,8 +187,8 @@ final class TransferBed implements AutoCloseable {
     }
 
     /**
-     * The scheduler of the bed. It schedules as {@link ThreadPoolTaskScheduler} does and also keeps the task of the last time limit, so that a test can let the limit run at
-     * the moment of an event it waits for ({@link #expireDeadline}) instead of guessing a duration that is longer than the steps before it.
+     * The scheduler of the bed. It schedules like {@link ThreadPoolTaskScheduler} and keeps the task of the last time limit.
+     * A test can then trigger the limit at a waited event ({@link #expireDeadline}) instead of guessing a longer duration.
      */
     private static final class HeldDeadlineScheduler extends ThreadPoolTaskScheduler {
         @Serial

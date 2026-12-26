@@ -1,6 +1,12 @@
 // Shared build of the Java product. Module-specific dependencies live in each module's build.gradle.kts;
 // versions come from the Spring Boot BOM and the Spring AI BOM, and a build file names a version only for a library that neither BOM manages.
 
+import org.gradle.api.provider.Property
+import org.gradle.api.provider.SetProperty
+import org.gradle.api.provider.ValueSource
+import org.gradle.api.provider.ValueSourceParameters
+import org.gradle.testing.jacoco.plugins.JacocoTaskExtension
+
 plugins {
     jacoco
     id("org.sonarqube") version "7.5.0.8588"
@@ -70,87 +76,107 @@ val testRequire: String? = providers.gradleProperty("portal.test.require").orNul
 }
 val requiredAbilities: Set<String> = testRequire?.split(',')?.toSet() ?: emptySet()
 
-// Detect file-system abilities once per build configuration so tests tagged for unsupported abilities are excluded via JUnit Platform tags instead of skipped via Assumptions.assumeTrue.
+// Detect file-system abilities through a ValueSource so Configuration Cache stores the result instead of re-probing on every configuration.
 // Any ability explicitly requested through -Pportal.test.require is never excluded, so a runner lacking a required ability fails the test.
-val excludedFsTags: Set<String> = run {
-    val tags = mutableSetOf<String>()
-    val probeBase = layout.buildDirectory.asFile.get().toPath()
-    java.nio.file.Files.createDirectories(probeBase)
-    val store = java.nio.file.Files.getFileStore(probeBase)
-    val supportsPosix = store.supportsFileAttributeView("posix")
-    val supportsAcl = store.supportsFileAttributeView("acl")
-    val probeDir = java.nio.file.Files.createTempDirectory(probeBase, "fs-probe-")
-    var supportsLinks: Boolean
-    var supportsAclDeleteBlocked = false
-    try {
-        val target = probeDir.resolve("t")
-        val link = probeDir.resolve("l")
-        java.nio.file.Files.writeString(target, "x")
-        supportsLinks = try {
-            java.nio.file.Files.createSymbolicLink(link, target)
-            true
-        } catch (_: java.io.IOException) {
-            false
-        } catch (_: UnsupportedOperationException) {
-            false
-        } catch (_: SecurityException) {
-            false
-        }
-        if (supportsAcl) {
-            val aclDir = java.nio.file.Files.createDirectory(probeDir.resolve("acl"))
-            val view = java.nio.file.Files.getFileAttributeView(aclDir, java.nio.file.attribute.AclFileAttributeView::class.java)
-            if (view != null) {
-                val owner = view.owner
-                val withoutDelete = java.util.EnumSet.complementOf(
-                    java.util.EnumSet.of(
-                        java.nio.file.attribute.AclEntryPermission.DELETE,
-                        java.nio.file.attribute.AclEntryPermission.DELETE_CHILD
-                    )
-                )
-                view.acl = listOf(
-                    java.nio.file.attribute.AclEntry.newBuilder()
-                        .setType(java.nio.file.attribute.AclEntryType.ALLOW)
-                        .setPrincipal(owner)
-                        .setPermissions(withoutDelete)
-                        .setFlags(
-                            java.nio.file.attribute.AclEntryFlag.FILE_INHERIT,
-                            java.nio.file.attribute.AclEntryFlag.DIRECTORY_INHERIT
+abstract class FsAbilitiesValueSource : ValueSource<Set<String>, FsAbilitiesValueSource.Params> {
+    interface Params : ValueSourceParameters {
+        val probeBasePath: Property<String>
+        val requiredAbilities: SetProperty<String>
+    }
+
+    override fun obtain(): Set<String> {
+        val required = parameters.requiredAbilities.get()
+        val tags = mutableSetOf<String>()
+        val probeBase = java.nio.file.Path.of(parameters.probeBasePath.get())
+        java.nio.file.Files.createDirectories(probeBase)
+        val store = java.nio.file.Files.getFileStore(probeBase)
+        val supportsPosix = store.supportsFileAttributeView("posix")
+        val supportsAcl = store.supportsFileAttributeView("acl")
+        val probeDir = java.nio.file.Files.createTempDirectory(probeBase, "fs-probe-")
+        var supportsLinks: Boolean
+        var supportsAclDeleteBlocked = false
+        try {
+            val target = probeDir.resolve("t")
+            val link = probeDir.resolve("l")
+            java.nio.file.Files.writeString(target, "x")
+            supportsLinks = try {
+                java.nio.file.Files.createSymbolicLink(link, target)
+                true
+            } catch (_: java.io.IOException) {
+                false
+            } catch (_: UnsupportedOperationException) {
+                false
+            } catch (_: SecurityException) {
+                false
+            }
+            if (supportsAcl) {
+                val aclDir = java.nio.file.Files.createDirectory(probeDir.resolve("acl"))
+                val view = java.nio.file.Files.getFileAttributeView(aclDir, java.nio.file.attribute.AclFileAttributeView::class.java)
+                if (view != null) {
+                    val owner = view.owner
+                    val withoutDelete = java.util.EnumSet.complementOf(
+                        java.util.EnumSet.of(
+                            java.nio.file.attribute.AclEntryPermission.DELETE,
+                            java.nio.file.attribute.AclEntryPermission.DELETE_CHILD
                         )
-                        .build()
-                )
-                val probe = java.nio.file.Files.createFile(aclDir.resolve("p"))
-                supportsAclDeleteBlocked = try {
-                    java.nio.file.Files.delete(probe)
-                    false
-                } catch (_: java.nio.file.AccessDeniedException) {
-                    true
-                } finally {
+                    )
                     view.acl = listOf(
                         java.nio.file.attribute.AclEntry.newBuilder()
                             .setType(java.nio.file.attribute.AclEntryType.ALLOW)
                             .setPrincipal(owner)
-                            .setPermissions(java.util.EnumSet.allOf(java.nio.file.attribute.AclEntryPermission::class.java))
+                            .setPermissions(withoutDelete)
                             .setFlags(
                                 java.nio.file.attribute.AclEntryFlag.FILE_INHERIT,
                                 java.nio.file.attribute.AclEntryFlag.DIRECTORY_INHERIT
                             )
                             .build()
                     )
-                    java.nio.file.Files.deleteIfExists(probe)
+                    val probe = java.nio.file.Files.createFile(aclDir.resolve("p"))
+                    supportsAclDeleteBlocked = try {
+                        java.nio.file.Files.delete(probe)
+                        false
+                    } catch (_: java.nio.file.AccessDeniedException) {
+                        true
+                    } finally {
+                        view.acl = listOf(
+                            java.nio.file.attribute.AclEntry.newBuilder()
+                                .setType(java.nio.file.attribute.AclEntryType.ALLOW)
+                                .setPrincipal(owner)
+                                .setPermissions(java.util.EnumSet.allOf(java.nio.file.attribute.AclEntryPermission::class.java))
+                                .setFlags(
+                                    java.nio.file.attribute.AclEntryFlag.FILE_INHERIT,
+                                    java.nio.file.attribute.AclEntryFlag.DIRECTORY_INHERIT
+                                )
+                                .build()
+                        )
+                        java.nio.file.Files.deleteIfExists(probe)
+                    }
                 }
             }
+        } finally {
+            probeDir.toFile().deleteRecursively()
         }
-    } finally {
-        probeDir.toFile().deleteRecursively()
+        val supportsWindowsNtfs = supportsAcl && !supportsPosix
+        if (!supportsPosix && "posix" !in required) tags.add("fs-posix")
+        if (!supportsAcl && "acl" !in required) tags.add("fs-acl")
+        if (!supportsLinks && "links" !in required) tags.add("fs-links")
+        if (!supportsAclDeleteBlocked) tags.add("fs-acl-delete-blocked")
+        if (!supportsWindowsNtfs && "acl" !in required) tags.add("windows-only")
+        return tags.toSet()
     }
-    val supportsWindowsNtfs = supportsAcl && !supportsPosix
-    if (!supportsPosix && "posix" !in requiredAbilities) tags.add("fs-posix")
-    if (!supportsAcl && "acl" !in requiredAbilities) tags.add("fs-acl")
-    if (!supportsLinks && "links" !in requiredAbilities) tags.add("fs-links")
-    if (!supportsAclDeleteBlocked) tags.add("fs-acl-delete-blocked")
-    if (!supportsWindowsNtfs && "acl" !in requiredAbilities) tags.add("windows-only")
-    tags.toSet()
 }
+
+val excludedFsTags: Set<String> = providers.of(FsAbilitiesValueSource::class.java) {
+    parameters.probeBasePath.set(layout.buildDirectory.asFile.get().absolutePath)
+    parameters.requiredAbilities.set(requiredAbilities)
+}.get()
+
+// Enable JaCoCo bytecode instrumentation only when coverage or Sonar tasks are requested, or via -Pportal.test.coverage=true.
+val coverageEnabled: Boolean =
+    providers.gradleProperty("portal.test.coverage").map { it.equals("true", ignoreCase = true) }.getOrElse(false) ||
+    gradle.startParameter.taskNames.any {
+        it.contains("jacoco", ignoreCase = true) || it.equals("sonar", ignoreCase = true) || it.endsWith(":sonar", ignoreCase = true)
+    }
 
 /** The variables the host agents set in their session (a test must not see them): agent host variables and this product's BRIDGE_* / PORTAL_* / OPERMAND_* / legacy JEV_* settings. */
 val hostSessionVariable = Regex("(CLAUDE|CODEX|GEMINI|ANTHROPIC|OPENAI|BRIDGE_|PORTAL_|OPERMAND_|JEV_).*", RegexOption.IGNORE_CASE)
@@ -168,29 +194,63 @@ subprojects {
     configurations.configureEach {
         // Unmaintained 2013 repackage with uncontrolled-recursion DoS (unused by repository tests; excluded across all configurations).
         exclude(group = "com.vaadin.external.google", module = "android-json")
+        resolutionStrategy.eachDependency {
+            when (requested.group) {
+                "org.apache.tomcat.embed" -> if (requested.name in setOf("tomcat-embed-core", "tomcat-embed-el", "tomcat-embed-websocket")) {
+                    useVersion("11.0.30")
+                    because("align patched Tomcat across all configurations including testFixtures")
+                }
+                "ch.qos.logback" -> if (requested.name in setOf("logback-classic", "logback-core")) {
+                    useVersion("1.6.8")
+                    because("align patched Logback across all configurations including testFixtures")
+                }
+                "net.minidev" -> if (requested.name == "json-smart") {
+                    useVersion("2.6.1")
+                    because("align patched json-smart across all configurations including testFixtures")
+                }
+                "org.apache.commons" -> if (requested.name == "commons-lang3") {
+                    useVersion("3.20.0")
+                    because("align patched commons-lang3 across all configurations including testFixtures")
+                }
+                "org.bouncycastle" -> if (requested.name == "bcprov-jdk18on") {
+                    useVersion("1.87")
+                    because("align patched Bouncy Castle across all configurations including testFixtures")
+                }
+                "com.h2database" -> if (requested.name == "h2") {
+                    useVersion("2.6.260")
+                    because("align patched H2 across all configurations including testFixtures")
+                }
+                "com.fasterxml.jackson.core" -> when (requested.name) {
+                    "jackson-annotations" -> {
+                        useVersion("2.23")
+                        because("align Jackson 2 annotations across all configurations including testFixtures")
+                    }
+                    "jackson-core", "jackson-databind" -> {
+                        useVersion("2.23.1")
+                        because("align patched Jackson 2 across all configurations including testFixtures")
+                    }
+                }
+                "tools.jackson.core" -> if (requested.name in setOf("jackson-core", "jackson-databind")) {
+                    useVersion("3.3.1")
+                    because("align patched Jackson 3 across all configurations including testFixtures")
+                }
+                "tools.jackson.dataformat" -> if (requested.name in setOf("jackson-dataformat-yaml", "jackson-dataformat-toml")) {
+                    useVersion("3.3.1")
+                    because("align patched Jackson 3 dataformats across all configurations including testFixtures")
+                }
+                "org.objenesis" -> if (requested.name == "objenesis") {
+                    useVersion("3.6")
+                    because("align patched Objenesis across all configurations including testFixtures")
+                }
+            }
+        }
     }
 
     dependencies {
         "implementation"(platform("org.springframework.boot:spring-boot-dependencies:$springBootVersion"))
         "testImplementation"(platform("org.springframework.boot:spring-boot-dependencies:$springBootVersion"))
-        constraints {
-            "implementation"("org.apache.tomcat.embed:tomcat-embed-core:11.0.30")
-            "implementation"("org.apache.tomcat.embed:tomcat-embed-el:11.0.30")
-            "implementation"("org.apache.tomcat.embed:tomcat-embed-websocket:11.0.30")
-            "implementation"("ch.qos.logback:logback-classic:1.6.8")
-            "implementation"("ch.qos.logback:logback-core:1.6.8")
-            "implementation"("net.minidev:json-smart:2.6.1")
-            "implementation"("org.apache.commons:commons-lang3:3.20.0")
-            "implementation"("org.bouncycastle:bcprov-jdk18on:1.87")
-            "implementation"("com.h2database:h2:2.6.260")
-            "implementation"("com.fasterxml.jackson.core:jackson-annotations:2.23")
-            "implementation"("com.fasterxml.jackson.core:jackson-core:2.23.1")
-            "implementation"("com.fasterxml.jackson.core:jackson-databind:2.23.1")
-            "implementation"("tools.jackson.core:jackson-core:3.3.1")
-            "implementation"("tools.jackson.core:jackson-databind:3.3.1")
-            "implementation"("tools.jackson.dataformat:jackson-dataformat-yaml:3.3.1")
-            "implementation"("tools.jackson.dataformat:jackson-dataformat-toml:3.3.1")
-            "testImplementation"("org.objenesis:objenesis:3.6")
+        if (project.name != "opermand-domain") {
+            "testImplementation"(testFixtures(project(":opermand-domain")))
         }
         "testImplementation"("org.junit.jupiter:junit-jupiter")
         "testImplementation"("org.assertj:assertj-core")
@@ -256,6 +316,9 @@ subprojects {
                 excludeTags(*excludedFsTags.toTypedArray())
             }
         }
+        extensions.configure<JacocoTaskExtension> {
+            isEnabled = coverageEnabled
+        }
         isolateFromHost()
         // A test run is run again and not replayed from the build cache (org.gradle.caching): the tests start real processes and read the machine, and their point is that they ran
         // here and now. Task.outputs.doNotCacheIf: https://docs.gradle.org/current/javadoc/org/gradle/api/tasks/TaskOutputs.html
@@ -279,6 +342,42 @@ subprojects {
         testLogging {
             events("failed")
             exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
+        }
+    }
+
+    tasks.named<Test>("test") {
+        useJUnitPlatform {
+            excludeTags("scale", "stress")
+        }
+    }
+
+    if (name != "opermand-arch-checks") {
+        val unitSourceSet = extensions.getByType<JavaPluginExtension>().sourceSets.named("test")
+        tasks.register<Test>("scaleTest") {
+            description = "Runs tests tagged @Tag(\"scale\") (excluded from default test)."
+            group = "verification"
+            testClassesDirs = unitSourceSet.get().output.classesDirs
+            classpath = unitSourceSet.get().runtimeClasspath
+            failOnNoDiscoveredTests = false
+            useJUnitPlatform {
+                includeTags("scale")
+                if (excludedFsTags.isNotEmpty()) {
+                    excludeTags(*excludedFsTags.toTypedArray())
+                }
+            }
+        }
+        tasks.register<Test>("stressTest") {
+            description = "Runs tests tagged @Tag(\"stress\") (excluded from default test)."
+            group = "verification"
+            testClassesDirs = unitSourceSet.get().output.classesDirs
+            classpath = unitSourceSet.get().runtimeClasspath
+            failOnNoDiscoveredTests = false
+            useJUnitPlatform {
+                includeTags("stress")
+                if (excludedFsTags.isNotEmpty()) {
+                    excludeTags(*excludedFsTags.toTypedArray())
+                }
+            }
         }
     }
 

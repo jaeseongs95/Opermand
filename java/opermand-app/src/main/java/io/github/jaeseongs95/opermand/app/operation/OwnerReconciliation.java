@@ -28,7 +28,7 @@ public interface OwnerReconciliation {
     List<Operation> awaiting(TargetFilter target, int limit);
 
     /**
-     * Settles the unknown operation {@code id} by the evidence of the owner. The stored operation leaves {@code UNKNOWN} for completed, failed or cancelled, the waiting
+     * Settles the unknown operation {@code id} by the evidence of the owner. The stored operation leaves {@code UNKNOWN} for completed, failed or canceled, the waiting
      * queue is woken (a freed budget lets queued operations start), and an audit line {@code reconciled} follows the stored result.
      */
     ReconcileOutcome reconcile(OperationId id, ReconciliationEvidence evidence);

@@ -44,7 +44,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class PlatformBoundaryTest {
 
     private final PosixCommandLineGrammar posixGrammar = new PosixCommandLineGrammar();
@@ -64,6 +67,7 @@ class PlatformBoundaryTest {
 
     // ---- PosixCommandLineGrammar ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0658")
     @ParameterizedTest
     @ValueSource(strings = {
         "doas -$X id",
@@ -85,6 +89,7 @@ class PlatformBoundaryTest {
         assertThat(analysis.names()).isNotEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0659")
     @Test
     @DisplayName("POSIX wrapper privilege scanning recognizes every delimiter around embedded privilege wrappers")
     void posixWrapperDelimiterScanningDetectsEmbeddedPrivilegeWrappers() {
@@ -107,6 +112,7 @@ class PlatformBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0660")
     @Test
     @DisplayName("POSIX prefix wrapper option tables cover valid plain, value, combined, and missing operand forms")
     void posixPrefixWrapperOptionsAndMissingOperands() {
@@ -181,6 +187,7 @@ class PlatformBoundaryTest {
         assertThat(posix("env").isComplete()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0661")
     @Test
     @DisplayName("POSIX find, tar, sed, awk, and utility flag rules cover safe and unsafe edge cases")
     void posixUtilityDangerousFlagRules() {
@@ -268,6 +275,7 @@ class PlatformBoundaryTest {
         assertThat(posix("git log --format=oneline").isComplete()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0662")
     @Test
     @DisplayName("POSIX shell flags, quoting, escapes, backticks, and redirection spacing edge cases")
     void posixShellQuotingAndRedirectionEdgeCases() {
@@ -296,6 +304,7 @@ class PlatformBoundaryTest {
 
     // ---- WindowsCommandLineGrammar ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0663")
     @Test
     @DisplayName("Windows grammar covers shell info flags, abbreviated unsafe flags, short flag clusters, and separators")
     void windowsGrammarBoundaryCases() {
@@ -334,6 +343,7 @@ class PlatformBoundaryTest {
 
     // ---- PythonSourceReceiver ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0664")
     @Test
     @DisplayName("PythonSourceReceiver validates Linux defaults, size limits, arguments, and cwd boundaries")
     void pythonSourceReceiverLinuxBoundaries() {
@@ -378,6 +388,7 @@ class PlatformBoundaryTest {
             .isInstanceOf(RequestRefusedException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0665")
     @Test
     @DisplayName("PythonSourceReceiver Windows tagged preparation escapes JSON control characters and validates tag")
     void pythonSourceReceiverWindowsTagAndJsonEscaping() {
@@ -385,7 +396,7 @@ class PlatformBoundaryTest {
         WindowsDirectory cwd = new WindowsDirectory("C:\\work");
         WindowsPythonExecutable py = new WindowsPythonExecutable("C:\\Python313\\python.exe");
 
-        // Control chars in arguments exercise all jsonString branches (\b, \f, \t, \u0001, ", \)
+        // Control chars in arguments exercise all jsonString branches (\b, \f, \t, \u0001, double-quote, backslash)
         SourceArguments specialArgs = new SourceArguments(List.of("a\"b\\c\bd\fe\tf\u0001g"));
         PreparedCommand tagged = receiver.prepareWindows(source, specialArgs, cwd, py, false, "exec_tag-1.2");
         assertThat(tagged.commandLine()).contains("$__opermandTag='exec_tag-1.2';");
@@ -406,6 +417,7 @@ class PlatformBoundaryTest {
 
     // ---- WindowsCommandWrapper ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0666")
     @Test
     @DisplayName("WindowsCommandWrapper handles null/blank tags, matchTokenIfTagged variants, and DriveRoot workdir")
     void windowsCommandWrapperBoundaries() {
@@ -442,6 +454,7 @@ class PlatformBoundaryTest {
 
     // ---- WindowsReparseProbe ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0667")
     @Test
     @DisplayName("WindowsReparseProbe maps connect failure, deadline, cancel, input failure, and signalled exit")
     void windowsReparseProbeFailureCauses() {

@@ -25,11 +25,14 @@ import io.github.jaeseongs95.opermand.domain.operation.RecoveryReason;
 import io.github.jaeseongs95.opermand.domain.operation.Settlement;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Run;
 import io.github.jaeseongs95.opermand.migrate.MigrationKit.Store;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Requirements 1 and 2 (the scope) and 7 (unknown operations): a 2.x folder made by the test is moved, and the 3.0 store is read back through the store's own journal and
  * compared with values the test chose. Every test makes its own folders and shares nothing with another.
  */
+@VeridgerKind("MIG")
 class MigrateImportTest {
 
     private static final String EXECUTE = "{\"decision\":\"execute\",\"reasonCode\":\"command_set\",\"policyRevision\":4}";
@@ -41,6 +44,7 @@ class MigrateImportTest {
         return String.format("%048x", number);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0157")
     @Test
     void everyStateIsMovedWithItsCommandItsDecisionAndItsTimes(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
@@ -94,6 +98,7 @@ class MigrateImportTest {
         assertThat(kit.fingerprint(legacy.folder())).as("the 2.x files are byte for byte what they were").isEqualTo(sourceBefore);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0158")
     @Test
     void unknownOperationsStayUnknownAndNeedReconciliation(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
@@ -119,6 +124,7 @@ class MigrateImportTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0159")
     @Test
     void anOperationTheOwnerApprovedKeepsTheOwnerAsStarter(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
@@ -137,6 +143,7 @@ class MigrateImportTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0160")
     @Test
     void theRequestJournalsAreMovedAndAnOperationTheFormalJournalAlsoHoldsIsMovedOnce(@TempDir Path root) {
         LegacyJob sameKey = job(1).state("completed").times(T0, T0 + 1000, T0 + 2000).exited(0).decision(EXECUTE).key("shared-key-0000000000000001");
@@ -162,6 +169,7 @@ class MigrateImportTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0161")
     @Test
     void operationsOfOtherKindsAreReportedAsNotMovedAndTheFolderIsListedCompletely(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
@@ -189,6 +197,7 @@ class MigrateImportTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0162")
     @Test
     void anOperationWhoseRecordedOutcomeDoesNotConfirmItsStateIsStoredCarefullyAndSaidSo(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
@@ -204,6 +213,7 @@ class MigrateImportTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0163")
     @Test
     void aFolderWithoutAJournalIsAnErrorAndCreatesNothing(@TempDir Path root) throws Exception {
         Path empty = Files.createDirectories(root.resolve("legacy"));
@@ -216,6 +226,7 @@ class MigrateImportTest {
         assertThat(target).doesNotExist();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0164")
     @Test
     void aWrongCommandLineIsAnErrorWithTheUsage() {
         Run run = kit.run("--source=somewhere");
@@ -224,6 +235,7 @@ class MigrateImportTest {
         assertThat(run.output()).contains("--target is required").contains("usage: opermand-migrate");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0165")
     @Test
     void importingHistoryWithAnExternalDatasourceStillRequiresTarget(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
@@ -235,6 +247,7 @@ class MigrateImportTest {
         assertThat(run.output()).contains("--target is required when importing operation history with --spring.datasource.url");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0166")
     @Test
     void importingHistoryStoresEncryptedAttachmentsAndOwnerOnlyKeyringUnderTarget(@TempDir Path root) {
         LegacyFixture legacy = new LegacyFixture(root.resolve("legacy")).operations(List.of(
@@ -247,6 +260,19 @@ class MigrateImportTest {
         Path keyFile = target.resolve("keyring").resolve("attachment.keys");
         assertThat(keyFile).isRegularFile();
         LegacyEnvFixture.assertOwnerOnly(keyFile);
-        assertThat(target.resolve("attachments")).isDirectory();
+        Path attachmentsDir = target.resolve("attachments");
+        assertThat(attachmentsDir).isDirectory();
+        try (var stream = java.nio.file.Files.walk(attachmentsDir)) {
+            List<Path> attachmentFiles = stream.filter(java.nio.file.Files::isRegularFile).toList();
+            assertThat(attachmentFiles).isNotEmpty();
+            for (Path file : attachmentFiles) {
+                byte[] bytes = java.nio.file.Files.readAllBytes(file);
+                String raw = new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1);
+                assertThat(raw).as("attachment %s must use PAT1 encrypted envelope", file).startsWith("PAT1");
+                assertThat(raw).as("attachment %s must not contain plaintext command bytes", file).doesNotContain("secret-payload-check");
+            }
+        } catch (java.io.IOException ex) {
+            throw new java.io.UncheckedIOException(ex);
+        }
     }
 }

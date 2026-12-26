@@ -32,15 +32,18 @@ import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
 import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The Windows PowerShell command line of {@link WindowsCommandWrapper} (S3-TP-04, S3-TP-05). The tests read the text the target would receive: the line is
  * {@code powershell.exe ... -EncodedCommand <base64 of UTF-16LE>}, and a user command's script is a gzip receiver that is unpacked here. The structural claims are
  * about the text, as in the 2.x tests; whether PowerShell accepts the text is the job of the Windows runs of the real-OpenSSH tests.
  *
- * <p>The 2.x checks of a plan object that was changed on the way (the manifest and the plan digest) have no counterpart: {@link PreparedCommand} is a value. Instead
+ * <p>The 2.x checks of a plan object that was changed on the way (the manifest and the plan digest) have no counterpart: {@link PreparedCommand} is a value. Instead,
  * the same input must give the same line and input, and a changed input must change the line or the input.
  */
+@VeridgerKind("SEC")
 class WindowsCommandWrapperTest {
 
     private static final String ENCODED = " -EncodedCommand ";
@@ -55,6 +58,7 @@ class WindowsCommandWrapperTest {
 
     //
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0757")
     @Test
     @DisplayName("직접 래퍼·수신기 부트스트랩·gzip 수신기 세 경로 모두 원 오류와 위치를 보고하고 일반 문구는 없다")
     void everyCatchPathReportsTheOriginalErrorAndPosition() throws IOException {
@@ -76,6 +80,7 @@ class WindowsCommandWrapperTest {
 
     //
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0758")
     @Test
     @DisplayName("진행 기록만 있는 CLIXML은 표시에서 빈 문자열이고 원문 문자열은 그대로 진행 기록을 가진다")
     void progressOnlyClixmlShowsNothing() {
@@ -83,6 +88,7 @@ class WindowsCommandWrapperTest {
         assertThat(CLIXML_PROGRESS).contains("progress");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0759")
     @Test
     @DisplayName("진행과 오류가 섞이면 오류 문구는 남고 progress는 빠지며 일반 stderr는 그대로다")
     void mixedClixmlKeepsTheErrorAndPlainStderrIsUntouched() {
@@ -94,6 +100,7 @@ class WindowsCommandWrapperTest {
         assertThat(wrapper.presentStderr("")).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0760")
     @Test
     @DisplayName("진행이 아닌 CLIXML 기록은 원문 그대로 남고 $·역슬래시도 변형되지 않으며 블록 앞뒤 글은 보존된다")
     void nonProgressRecordsStayVerbatim() {
@@ -106,6 +113,7 @@ class WindowsCommandWrapperTest {
         assertThat(wrapper.presentStderr(prefixedNotObjs)).isEqualTo("#< CLIXML\nplain\ntail");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0761")
     @Test
     @Timeout(5)
     @DisplayName("presentStderr handles large unclosed CLIXML progress and block payloads in linear time")
@@ -134,6 +142,7 @@ class WindowsCommandWrapperTest {
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofMillis(500));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0762")
     @Test
     @DisplayName("presentStderr preserves malformed CLIXML markers and unclosed tags, and processes multiple blocks in one stderr")
     void presentStderrPreservesMalformedMarkersUnclosedTagsAndHandlesMultipleBlocks() {
@@ -160,6 +169,7 @@ class WindowsCommandWrapperTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0763")
     @Test
     @DisplayName("presentStderr respects tag and attribute word boundaries and quote delimiters when stripping progress elements")
     void presentStderrRespectsTagAndAttributeWordBoundariesAndQuotes() {
@@ -187,6 +197,7 @@ class WindowsCommandWrapperTest {
         assertThat(wrapper.presentStderr(mismatchedQuotes)).isEqualTo(mismatchedQuotes);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0764")
     @Test
     @DisplayName("presentStderr collapses blocks left with only JS whitespace after stripping progress, while keeping non-whitespace")
     void presentStderrCollapsesWhitespaceOnlyBlocksAfterStrippingProgress() {
@@ -194,7 +205,7 @@ class WindowsCommandWrapperTest {
         String whitespaceOnlyAfterStrip = "#< CLIXML\n<Objs>" + allJsWhitespace + "<Obj S=\"progress\">p</Obj>" + allJsWhitespace + "</Objs>";
         assertThat(wrapper.presentStderr(whitespaceOnlyAfterStrip)).isEmpty();
 
-        // Characters just outside the U+2000..U+200A range (U+1FFF and U+200B zero-width space) are not JS whitespace and must remain visible.
+        // Characters just outside the U+2000–U+200A range (U+1FFF and U+200B zero-width space) are not JS whitespace and must remain visible.
         for (String nonWs : List.of("\u1fff", "\u200b")) {
             String block = "#< CLIXML\n<Objs>" + nonWs + "<Obj S=\"progress\">p</Obj></Objs>";
             assertThat(wrapper.presentStderr(block)).isEqualTo("#< CLIXML\n<Objs>" + nonWs + "</Objs>");
@@ -203,6 +214,7 @@ class WindowsCommandWrapperTest {
 
     //
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0765")
     @Test
     @DisplayName("정확히 32768바이트 원문은 stdin으로 가고 수신기는 길이·해시에 결속되며 원문은 시작 명령에 없다")
     void maximumCommandTravelsAsStdinBoundToLengthAndHash() throws IOException {
@@ -231,6 +243,7 @@ class WindowsCommandWrapperTest {
 
     //
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0766")
     @Test
     @DisplayName("stdin 읽기 조각은 실제 파이프 종료(109)만 EOF로 보고 핸들·작업 폴더·모듈 자동 로딩을 건드리지 않는다")
     void stdinReaderTreatsOnlyTheRealPipeEndAsEof() {
@@ -244,6 +257,7 @@ class WindowsCommandWrapperTest {
         assertThat(reader).contains("-Scope Local -Force -ErrorAction Stop").contains("$PSHOME,'Modules','Microsoft.PowerShell.Utility'");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0767")
     @Test
     @DisplayName("509개 작은따옴표 작업 폴더로 준비해도 시작 명령은 8000자 미만이고 stdin 읽기는 해시 앞, 길이 검사는 소스 생성 앞이다")
     void receiverReadsBeforeHashingAndChecksLengthBeforeCompiling() throws IOException {
@@ -262,6 +276,7 @@ class WindowsCommandWrapperTest {
 
     //
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0768")
     @Test
     @DisplayName("의사난수 512바이트 작업 폴더와 32KiB 원문·모듈 한정 명령 3종 모두 시작 명령 8000자 이하이고 폴더는 base64 데이터로만 있다")
     void variedMaximumDirectoryStaysInsideTheLimit() throws IOException {
@@ -292,6 +307,7 @@ class WindowsCommandWrapperTest {
 
     //
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0769")
     @Test
     @DisplayName("작업 폴더는 base64 데이터 복원식으로 결속되고 평문이 없으며 Set-Location·SetCurrentDirectory·읽기 전용 모듈 고정을 가진다")
     void directoryIsBoundAsDataAndReadOnlyModulesStayPinned() throws IOException {
@@ -308,6 +324,7 @@ class WindowsCommandWrapperTest {
         assertThat(wrapper.prepare(new CommandText("whoami.exe"), at("C:\\" + "'".repeat(509))).commandLine().length()).isLessThan(8000);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0770")
     @Test
     @DisplayName("거부 목록 9건은 WindowsRemotePath가 거절해 래퍼에 닿지 않고, 래퍼는 POSIX 경로와 512바이트 초과 경로를 거절한다")
     void badDirectoriesNeverReachTheWrapperOrAreRefused() {
@@ -322,6 +339,7 @@ class WindowsCommandWrapperTest {
             e -> assertThat(e.code()).isEqualTo(RequestErrorCode.INVALID_OPERATION_INPUT));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0771")
     @Test
     @DisplayName("일반·곡선 작은따옴표와 곡선 큰따옴표가 든 작업 폴더도 코드가 아니라 데이터로 복원되고 calc.exe 평문이 없다")
     void quotesInTheDirectoryNeverBecomeCode() throws IOException {
@@ -339,6 +357,7 @@ class WindowsCommandWrapperTest {
 
     //
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0772")
     @Test
     @DisplayName("한글·이모지·따옴표·%PATH%·!X!·$env:TEMP·역따옴표·exit 7 원문이 복원 스크립트에 정확히 한 번 있고 바깥 명령에는 평문이 없다")
     void wrappedSentenceKeepsTheTextAndOutsideHasNoPlainText() {
@@ -354,6 +373,7 @@ class WindowsCommandWrapperTest {
         assertThat(wrapped.stdin().length()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0773")
     @Test
     @DisplayName("빈 문장·공백·NUL·CR·ESC·DEL·U+0085·짝 없는 서로게이트는 래퍼가 거절한다")
     void wrapRefusesHiddenOrBlankSentences() {
@@ -362,6 +382,7 @@ class WindowsCommandWrapperTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0774")
     @Test
     @DisplayName("ASCII·한글·이모지 모두 인코딩 뒤 8000자 경계를 지키고 자르지 않으며 초과는 WINDOWS_COMMAND_TOO_LARGE다")
     void theEncodedLineBoundaryIsExactForEveryScript() {
@@ -391,6 +412,7 @@ class WindowsCommandWrapperTest {
 
     // ---------------------------------------------------------------- the two read-only modules, determinism
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0775")
     @Test
     @DisplayName("모듈 한정 Get-Date·Get-Location(대소문자·앞뒤 공백 무시)만 모듈 경로를 고정하고 다른 명령은 아니다")
     void onlyTheTwoQualifiedQueriesPinTheirModule() {
@@ -402,6 +424,7 @@ class WindowsCommandWrapperTest {
         assertThat(decodedScript(wrapper.wrap("Microsoft.PowerShell.Utility\\Get-Date -Format yyyy"))).doesNotContain("PSModuleAutoLoadingPreference");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0776")
     @Test
     @DisplayName("S3-TP-04 같은 입력은 같은 명령 줄·stdin을 내고, 원문·작업 폴더가 달라지면 명령 줄 또는 stdin이 달라진다")
     void sameInputSameOutputAndAnyChangeShowsUp() {
@@ -419,6 +442,7 @@ class WindowsCommandWrapperTest {
 
     // process-tree tagging & cleanup
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0777")
     @Test
     @DisplayName("tagged preparation embeds a 6-byte-aligned base64 match token and builds a taskkill /T /F cleanup script")
     void taggedExecutionAndProcessTreeKillCommand() {

@@ -29,16 +29,20 @@ import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.AdminPrincipal;
 import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Unit tests for optional conditional controllers ({@link DesktopAdminController}, {@link EnvironmentAdminController})
  * and {@link AdminExceptionHandler}'s {@code AdminApiException} translation.
  */
+@VeridgerKind("INT")
 class OptionalAdminControllersTest {
 
     private final JsonMapper mapper = JsonMapper.builder().build();
     private final Digester digester = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0401")
     @Test
     @DisplayName("DesktopAdminController derives ownerId server-side, rejects caller ownerId, and forwards actions")
     void desktopControllerValidatesAndForwards() throws Exception {
@@ -149,6 +153,7 @@ class OptionalAdminControllersTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0402")
     @Test
     @DisplayName("EnvironmentAdminController serves GET, save, and restart when EnvironmentEditorPort is present")
     void environmentControllerServesGetSaveRestart() throws Exception {
@@ -238,9 +243,6 @@ class OptionalAdminControllersTest {
                 .content("{\"values\":{}}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.restartRequested").value(true));
-
-        assertThat(new AdminApiConfiguration().defaultReleaseCheckPort(java.time.Clock.systemUTC()).check(false).currentVersion())
-            .isEqualTo("4.5.4");
     }
 
     private AdminRequestHelper minimalHelper() {

@@ -176,8 +176,11 @@ import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.domain.auth.AdminAuthMode;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** Comprehensive unit tests covering all wire-presentation branches in {@link OperationViewPresenter}. */
+@VeridgerKind("UI")
 class OperationViewPresenterTest {
 
     private static final Instant NOW = Instant.parse("2026-11-30T10:00:00Z");
@@ -194,6 +197,7 @@ class OperationViewPresenterTest {
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
     private final Digester digester = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0140")
     @Test
     @DisplayName("presentTargets covers empty, single, multi-default, GUI variants, and all FilePathPolicy decisions")
     void presentTargetsCoversGuiAndFilePolicyBranches() {
@@ -251,6 +255,7 @@ class OperationViewPresenterTest {
         assertThat(single.targets().getFirst().filePolicy().mode()).isEqualTo(FileAccessModeWire.SSH_ACCOUNT_PERMISSIONS);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0141")
     @Test
     @DisplayName("presentAdminOperationView and presentOperation cover UPLOAD, DOWNLOAD, reconciliations, and execution reasons")
     void presentOperationsAndReconciliations() {
@@ -289,7 +294,7 @@ class OperationViewPresenterTest {
         artifacts.byOperation.put(OP_ID, dlArt);
         Operation dlOp = restoreOp(OP_ID, OperationKind.DOWNLOAD, dlInput, OperationState.COMPLETED,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
-            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.NOT_DISPATCHED, Reconciliation.NOT_REQUIRED, NOW),
+            new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW),
             AuditState.NONE, new ReconciledAs(new ReconciliationEvidence.NeverRan(), NOW));
         AdminOperationView dlView = presenter.presentAdminOperationView(dlOp, false, null);
         assertThat(dlView.artifact()).isNotNull();
@@ -367,6 +372,7 @@ class OperationViewPresenterTest {
         assertThat(presenter.presentOperation(refusedOp, false, null).output().state()).isEqualTo(OutputReferenceStateWire.EXPIRED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0142")
     @Test
     @DisplayName("readObserveOutputPage and readAdminOutputPage handle missing, expired, pending, non-seekable skip, range errors, and IOException")
     void outputPagingAndErrorPaths() {
@@ -377,7 +383,7 @@ class OperationViewPresenterTest {
 
         Operation cmdOp = restoreOp(OP_ID, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
             OperationState.COMPLETED, ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
-            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
+            new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
 
         FormatSpan span5 = new FormatSpan(0L, 5L, SHA, List.of(SHA));
         OutputBinding outBinding = new OutputBinding(OP_ID, new OutputTarget.Bound(new TargetId("default"), REV));
@@ -429,6 +435,7 @@ class OperationViewPresenterTest {
             .isInstanceOf(RequestRefusedException.class).extracting(e -> ((RequestRefusedException) e).code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0143")
     @Test
     @DisplayName("readAdminOutputPage honors OutputFormat.JSON when present and falls back to TEXT when absent")
     void adminOutputPageSupportsFormatAndFallback() {
@@ -465,6 +472,7 @@ class OperationViewPresenterTest {
         assertThat(payloads.lastFormat).isEqualTo(OutputFormat.TEXT);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0144")
     @Test
     @DisplayName("presentStagedFile, presentTransferStatus, and presentDesktopSession/Close cover all states")
     void presentStagedTransferAndDesktopViews() {
@@ -512,7 +520,8 @@ class OperationViewPresenterTest {
             Settlement st = switch (opState) {
                 case PENDING, QUEUED, STARTING, RUNNING, TERMINATING -> new Settlement.Unsettled();
                 case UNKNOWN -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.UNKNOWN, Reconciliation.REQUIRED, NOW);
-                case COMPLETED, FAILED, CANCELLED, EXPIRED, DENIED -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
+                case COMPLETED -> new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
+                case FAILED, CANCELLED, EXPIRED, DENIED -> new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW);
             };
             ApprovalMode mode = (opState == OperationState.PENDING || opState == OperationState.DENIED || opState == OperationState.EXPIRED)
                 ? ApprovalMode.NOT_DECIDED : ApprovalMode.OWNER;
@@ -564,6 +573,7 @@ class OperationViewPresenterTest {
         assertThat(presenter.presentDesktopClose(expiredLease).sessionState()).isEqualTo(DesktopSessionStateWire.UNKNOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UI-0145")
     @Test
     @DisplayName("Covers remaining GUI/file-policy/reconciliation/output-channel/artifact presenter branches")
     void coversRemainingPresenterEdgeBranches() {
@@ -628,14 +638,14 @@ class OperationViewPresenterTest {
             0L, 0L, new OutputFormats(Map.of()), new StreamInfo.NoStream(), 1L));
         Operation cmdOp = restoreOp(OP_ID, OperationKind.COMMAND, new CommandInput(new CommandText("ls"), EMPTY_TEXT, EMPTY_TEXT),
             OperationState.COMPLETED, ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
-            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
+            new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
         assertThat(p.presentOperation(cmdOp, false, null).output().sha256()).isNull();
 
         FileBinding binding = FileBinding.of("default", REV.hex());
         DownloadInput dlInput = new DownloadInput(new PosixRemotePath("/tmp/dl.bin"), Elevation.NONE, binding, EMPTY_TEXT, EMPTY_TEXT);
         Operation dlOp = restoreOp(OP_ID, OperationKind.DOWNLOAD, dlInput, OperationState.COMPLETED,
             ApprovalMode.OWNER, new DecisionRecord.NoDecision(), new Deadline.None(),
-            new Settlement.Settled(new RecordedResult.NoResult(), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
+            new Settlement.Settled(new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of())), OutcomeCertainty.EXITED, Reconciliation.NOT_REQUIRED, NOW), AuditState.NONE, null);
         ArtifactSpec unsealedSpec = new ArtifactSpec(ArtifactDirection.DOWNLOAD, new FileName("dl.bin"), 10L, new ArtifactOrigin.Transfer(),
             new ArtifactDestination.Assigned(new PosixRemotePath("/tmp/dl.bin"), new TargetId("default"), REV, BindingKind.BOUND),
             OverwriteMode.FAIL_IF_EXISTS, Elevation.NONE, UploadProtocol.MCP_JSON_V1, ArtifactRetention.RELEASABLE, Duration.ofMinutes(5), null);

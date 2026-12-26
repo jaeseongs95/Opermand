@@ -51,11 +51,14 @@ import io.github.jaeseongs95.opermand.domain.operation.UploadInput;
 import io.github.jaeseongs95.opermand.domain.operation.UploadProtocol;
 import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The staged files of the opaque file service (design 0.3 item 5) on the real artifact store: begin, append,
  * complete, remove, and copy and move that admit an upload of a copy. {@code remove} uses no SSH at all (the fake remote is never called in this class).
  */
+@VeridgerKind("INT")
 @AssemblyTest
 class StagedFileServiceTest {
 
@@ -98,6 +101,7 @@ class StagedFileServiceTest {
         jdbc.update("DELETE FROM maintenance_reservation");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1147")
     @Test
     @DisplayName("a begin repeated with the same owner and key answers the same UUID, the same key with another size is OPERATION_KEY_CONFLICT, and a staged file is complete after its chunks and its digest")
     void aBeginIsRepeatableAndAFileCompletes() {
@@ -114,6 +118,7 @@ class StagedFileServiceTest {
         assertThat(staged.complete(OWNER, uuid)).as("complete is repeatable").isEqualTo(record);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1148")
     @Test
     @DisplayName("S3-AR-02: a begin that the budget or the file limit refuses answers the refusal with its numbers and stores nothing")
     void aRefusedBeginAnswersTheNumbers() {
@@ -126,6 +131,7 @@ class StagedFileServiceTest {
         assertThat(registry.holding()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1149")
     @Test
     @DisplayName("a wrong chunk digest changes nothing, another owner's UUID is not found, and removing twice answers the same tombstone")
     void aWrongChunkAndAnotherOwnerChangeNothing() {
@@ -149,6 +155,7 @@ class StagedFileServiceTest {
         assertThat(remote.uploads).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1150")
     @Test
     @DisplayName("after its time an upload that is still staging refuses a chunk and a completion with ARTIFACT_EXPIRED, and its received bytes do not change")
     void anExpiredUploadRefusesChunks() {
@@ -165,6 +172,7 @@ class StagedFileServiceTest {
         assertThat(staged.stat(OWNER, uuid).artifact().receivedBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1151")
     @Test
     @DisplayName("an operation key with a line break at its end is refused before any admission, for copy and for move")
     void aKeyWithALineBreakIsRefusedBeforeAdmission() {
@@ -179,6 +187,7 @@ class StagedFileServiceTest {
         assertThat(admission.admitted).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1152")
     @Test
     @DisplayName("a copy admits one upload of a bound copy and keeps the staged file; the same key and content answers the same operation without a second admission, other content is OPERATION_KEY_CONFLICT, another revision is TARGET_REVISION_CONFLICT")
     void aCopyAdmitsOneUploadOfACopyAndIsRepeatable() {
@@ -210,6 +219,7 @@ class StagedFileServiceTest {
         assertThat(admission.admitted).hasSize(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1153")
     @Test
     @DisplayName("a move consumes the staged file only when the operation completed with FilePublished of this very content; a completion without it, with another digest, or an unknown operation consumes nothing; remove is busy while an action is open")
     void aMoveConsumesTheStagedFileOnlyOnConfirmedPublication() {
@@ -243,6 +253,7 @@ class StagedFileServiceTest {
         assertThat(staged.stat(OWNER, third).actions().getFirst().state()).isEqualTo(StagedActionState.SETTLED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1154")
     @Test
     @DisplayName("while a maintenance reservation holds the installation no staged file is begun, appended or sent; after the release it works again")
     void maintenanceRefusesStagedWork() {
@@ -263,6 +274,7 @@ class StagedFileServiceTest {
         assertThat(admission.admitted).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1155")
     @Test
     @DisplayName("S3-AR-02: a copy whose bytes the budget cannot hold is answered as a refusal with its numbers, nothing is admitted and no copy is left")
     void aCopyThatTheBudgetRefusesAdmitsNothing() {
@@ -278,6 +290,7 @@ class StagedFileServiceTest {
         assertThat(registry.holding()).as("the staged file and the ten fillers").hasSize(11);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1156")
     @Test
     @DisplayName("G4: an intake that refuses the upload leaves no copy behind: the copy is removed and the budget is back")
     void aRefusedAdmissionRemovesTheCopy() {
@@ -293,6 +306,7 @@ class StagedFileServiceTest {
             .containsExactly(StagedActionState.REFUSED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1157")
     @Test
     @DisplayName("B4-TX: removing a STAGING file deletes partial bytes and leaves a REMOVED tombstone charging one byte")
     void removingAStagingFileSucceeds() {
@@ -308,6 +322,7 @@ class StagedFileServiceTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(1L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1158")
     @Test
     @DisplayName("Exercises expectedSha256 idempotency/conflicts, duplicate chunk replay/conflict, oversize/incomplete/not-writable, and keyed remove/place edge cases")
     void exercisesStagedExpectedDigestChunkAndRemoveEdges() {

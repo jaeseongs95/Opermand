@@ -68,6 +68,8 @@ import io.github.jaeseongs95.opermand.domain.target.ResolvedTarget;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The completion condition of the assembly: an operation that is submitted in the assembled context is dispatched by the real {@code ExecutionDispatcher}, runs through the
@@ -75,6 +77,7 @@ import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
  * real adapters over the embedded H2 database and real files, the connection is a real MINA connection with the password and the pinned host key of the profile file, and the
  * file transfers use the real SFTP subsystem of the server. The values of the assembly (limits, executors) are bound by {@link SettingsAssembly}.
  */
+@VeridgerKind("E2E")
 @FullAssemblyTest
 class FullAssemblyFlowTest {
 
@@ -109,6 +112,7 @@ class FullAssemblyFlowTest {
         this.digester = digester;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-E2E-0001")
     @Test
     @DisplayName("S3-UC-08: a command that is submitted and approved is dispatched, runs on the SSH server, completes, its output is stored and its timeline is stored")
     void aCommandIsSubmittedDispatchedAndCompleted() {
@@ -125,6 +129,7 @@ class FullAssemblyFlowTest {
             .contains(ExecutionPhase.CONNECTED, ExecutionPhase.REQUEST_SENT, ExecutionPhase.CLOSED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-E2E-0002")
     @Test
     @DisplayName("S3-UC-08: a command that the server does not know exits with 127 and the operation is FAILED, not completed")
     void aCommandThatExitsWithAFailureIsFailed() {
@@ -137,6 +142,7 @@ class FullAssemblyFlowTest {
         assertThat(server.execRequests().snapshot()).containsOnlyOnce("portal-unknown-command");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-E2E-0003")
     @Test
     @DisplayName("S3-UC-08: an upload runs from the staged file to the SFTP root of the server: the file is published byte for byte, and the copy of the staged file is released when the operation ends")
     void anUploadIsPublishedThroughSftp() throws Exception {
@@ -162,6 +168,7 @@ class FullAssemblyFlowTest {
             .as("the copy is released after its operation ended").isEqualTo(ArtifactRetention.RELEASABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-E2E-0004")
     @Test
     @DisplayName("a move that completes with the publication of this content consumes the staged file and settles its action")
     void aCompletedMoveConsumesTheStagedFile() throws Exception {
@@ -183,6 +190,7 @@ class FullAssemblyFlowTest {
         });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-E2E-0005")
     @Test
     @DisplayName("a move that fails settles its action and leaves the staged file where it was")
     void aFailedMoveKeepsTheStagedFile() throws Exception {
@@ -203,6 +211,7 @@ class FullAssemblyFlowTest {
         assertThat(registry.find(source.id()).orElseThrow().state()).as("the staged file is still there").isEqualTo(ArtifactState.READY);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-E2E-0006")
     @Test
     @DisplayName("S3-UC-08: a download reads the file from the SFTP root of the server into a verified, ready artifact")
     void aDownloadIsStoredThroughSftp() throws Exception {

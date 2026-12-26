@@ -12,11 +12,15 @@ import java.nio.file.Path;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("CLI")
 class OptionsParserAndCommandTest {
 
     private final OptionsParser parser = new OptionsParser();
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0045")
     @Test
     @DisplayName("OptionsParser validates positional arguments, unknown options, required options, flags, budgets, and env-file pairs")
     void optionsParserValidation(@TempDir Path tempDir) throws Exception {
@@ -190,6 +194,7 @@ class OptionsParserAndCommandTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0046")
     @Test
     @DisplayName("MigrateCommand reports error exit code when source path is not a directory")
     void migrateCommandNonDirectorySource(@TempDir Path tempDir) throws Exception {
@@ -233,6 +238,7 @@ class OptionsParserAndCommandTest {
         assertThat(distinctExisting.envOut()).isEqualTo(existingOut.toAbsolutePath());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-CLI-0047")
     @Test
     @DisplayName("MigrateCommand refuses a linked target ancestor (NTFS junction on Windows, symlink on POSIX) without creating directories inside external target")
     void migrateCommandRefusesLinkedTargetAncestorWithoutSideEffects(@TempDir Path tempDir) throws Exception {

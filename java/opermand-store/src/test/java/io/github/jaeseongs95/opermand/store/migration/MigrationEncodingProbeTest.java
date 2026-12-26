@@ -20,14 +20,18 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.EncodingProbe;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * the judgment of the encoding probe and the path where the probe's query fails. The embedded H2 database is always UTF-8, so a real database that
  * counts bytes or loses the text in a code page cannot be made here and other DBMS are not tested (development rule 7.3): the judgment is tested on the values such a database
  * would answer, and the failing query by an error injected at the driver call ({@link InterceptingDataSource}; every other call is the real H2's).
  */
+@VeridgerKind("MIG")
 class MigrationEncodingProbeTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0220")
     @Test
     @DisplayName("two characters and the text itself are accepted; a count of bytes, a lost value ('??') and no value are refused with DB_ENCODING_MISMATCH")
     void bothTheCountAndTheValueMustBeTheTextsOwn() {
@@ -45,6 +49,7 @@ class MigrationEncodingProbeTest {
             failure -> assertThat(failure.reason()).isEqualTo(Reason.DB_ENCODING_MISMATCH));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0221")
     @Test
     @DisplayName("a probe query that fails stops the run with DB_ENCODING_MISMATCH and the injected cause, before the schema or the history table is made")
     void aFailingProbeStopsBeforeAnythingIsMade() {

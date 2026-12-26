@@ -152,12 +152,12 @@ public record SourceAddressKey(String value) {
         }
         int lastColon = clean.lastIndexOf(':');
         if (lastColon < 0) {
-            if (!isStrictDottedQuadIpv4(clean)) {
+            if (isInvalidDottedQuadIpv4(clean)) {
                 return Optional.empty();
             }
         } else {
             String suffix = clean.substring(lastColon + 1);
-            if (suffix.indexOf('.') >= 0 && !isStrictDottedQuadIpv4(suffix)) {
+            if (suffix.indexOf('.') >= 0 && isInvalidDottedQuadIpv4(suffix)) {
                 return Optional.empty();
             }
         }
@@ -168,10 +168,10 @@ public record SourceAddressKey(String value) {
         }
     }
 
-    private static boolean isStrictDottedQuadIpv4(String text) {
+    private static boolean isInvalidDottedQuadIpv4(String text) {
         int len = text.length();
         if (len < 7 || len > 15) {
-            return false;
+            return true;
         }
         int octets = 0;
         int start = 0;
@@ -179,21 +179,21 @@ public record SourceAddressKey(String value) {
             if (i == len || text.charAt(i) == '.') {
                 int partLen = i - start;
                 if (partLen < 1 || partLen > 3) {
-                    return false;
+                    return true;
                 }
                 if (partLen > 1 && text.charAt(start) == '0') {
-                    return false;
+                    return true;
                 }
                 octets++;
                 start = i + 1;
             } else {
                 char c = text.charAt(i);
                 if (c < '0' || c > '9') {
-                    return false;
+                    return true;
                 }
             }
         }
-        return octets == 4;
+        return octets != 4;
     }
 
     private static String formatIpv6Prefix64(byte[] raw) {

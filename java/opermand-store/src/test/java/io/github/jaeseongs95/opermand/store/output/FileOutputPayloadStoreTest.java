@@ -37,8 +37,11 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.attachment.AttachmentKeyring;
 import io.github.jaeseongs95.opermand.store.attachment.ChunkedAeadCodec;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The file part of the output store on a temporary folder; no Spring and no database. */
+@VeridgerKind("INT")
 class FileOutputPayloadStoreTest {
 
     private static final byte[] E2_82 = {(byte) 0xe2, (byte) 0x82};
@@ -66,6 +69,7 @@ class FileOutputPayloadStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0707")
     @Test
     @DisplayName("partial stdout and stderr frames are on disk when append returns (kind byte, 4-byte big-endian length, data) and survive a new store "
         + "cursor paging belongs to the output-read use case")
@@ -85,6 +89,7 @@ class FileOutputPayloadStoreTest {
         assertThat(restarted.retainedBytes(id)).isEqualTo(15L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0708")
     @Test
     @DisplayName("the spool never grows beyond the per-output limit, a frame is cut to what fits, and the committed bytes stay after a capture that is too large")
     void truncationBoundsTheSpool(@TempDir Path folder) throws IOException {
@@ -112,6 +117,7 @@ class FileOutputPayloadStoreTest {
         assertThat(store.retainedBytes(id)).isEqualTo(128L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0709")
     @Test
     @DisplayName("both renderings are stored one after the other byte for byte (text blocks, UTF-8, empty), with the digest of each 16 KiB page, and read back after a restart "
         + "page assembly at UTF-8 boundaries belongs to the output-read use case")
@@ -162,6 +168,7 @@ class FileOutputPayloadStoreTest {
         assertThat(Files.exists(folder.resolve(id.value() + "00"))).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0710")
     @Test
     @DisplayName(": only verified bytes are returned: a damaged byte is refused "
         + "and an output id cannot leave the folder; the authorization check per read belongs to the output-read use case")
@@ -199,7 +206,7 @@ class FileOutputPayloadStoreTest {
         Files.write(out, original);
         assertThat(readAll(store.openFormat(id, OutputFormat.JSON, span))).isEqualTo(json);
 
-        // a second hard link and rights that others have are not reasons to refuse a read (3.0 does not look at them); what the store made is owner only.
+        // A second hard link or broader permissions do not prevent reading in 3.0; files created by the store remain owner-only.
         TestStorage.assertOwnerOnly(out);
         Path extra = folder.resolve("extra-link");
         Files.createLink(extra, out);
@@ -211,6 +218,7 @@ class FileOutputPayloadStoreTest {
         assertThatThrownBy(() -> new OutputId("../unsafe")).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0711")
     @Test
     @DisplayName("payload files without a manifest are listed by id (foreign names are not) and moved to the quarantine folder, never deleted; a second file of the same name is kept too")
     void orphansAreListedAndQuarantined(@TempDir Path folder) throws IOException {
@@ -238,6 +246,7 @@ class FileOutputPayloadStoreTest {
         store.delete(orphan);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0712")
     @Test
     @DisplayName("S3-AR-06: openStream delivers the spool as it is stored and streamDigest is the SHA-256 of those bytes; a spool changed on the disk gives another digest")
     void theSpoolIsOpenedAndHashedAsItIsStored(@TempDir Path folder) throws IOException {
@@ -264,6 +273,7 @@ class FileOutputPayloadStoreTest {
             e -> assertThat(e.code()).isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0713")
     @Test
     @DisplayName("streamDigest hashes spools exceeding 64 KiB across multiple streaming buffer iterations identically to full decrypted stream")
     void streamDigestHandlesMultiBufferSpoolsOver64KiB(@TempDir Path folder) throws IOException {
@@ -284,6 +294,7 @@ class FileOutputPayloadStoreTest {
         assertThat(digest).isEqualTo(new Sha256Digester().digest(streamed));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0714")
     @Test
     @DisplayName("OutputFiles refuses linked root and linked payload entries (NTFS junction on Windows, symlink on POSIX)")
     void outputFilesRefusesLinkedRootAndEntries(@TempDir Path folder) throws Exception {
@@ -312,6 +323,7 @@ class FileOutputPayloadStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0715")
     @Test
     @Tag("fs-links")
     @DisplayName("OutputFiles refuses file symbolic link in place of payload without reading or truncating external target")
@@ -346,6 +358,7 @@ class FileOutputPayloadStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0716")
     @Test
     @DisplayName("S3-AR-06: an output without a spool (never written, or finished and its spool removed) is refused as OUTPUT_CAPTURE_FAILED, by openStream and by streamDigest")
     void anOutputWithoutASpoolHasNoStream(@TempDir Path folder) {
@@ -367,6 +380,7 @@ class FileOutputPayloadStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0717")
     @Test
     @DisplayName("moveIntoPlace replaces an existing target file and falls back to REPLACE_EXISTING when ATOMIC_MOVE is unsupported")
     void moveIntoPlaceReplacesExistingTargetAcrossOperatingSystems(@TempDir Path folder) throws IOException {
@@ -392,6 +406,7 @@ class FileOutputPayloadStoreTest {
         assertThat(Files.readString(target)).isEqualTo("fresh");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0718")
     @Test
     @DisplayName("syncDirectory continues after rename when a filesystem rejects directory fsync with IOException or UnsupportedOperationException")
     void syncDirectoryDegradesGracefullyWhenUnsupported(@TempDir Path folder) throws IOException {
@@ -416,6 +431,7 @@ class FileOutputPayloadStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0719")
     @Test
     @DisplayName("moveIntoPlace retries boundedly on transient AccessDeniedException and succeeds once the lock clears, or fails after the attempt cap")
     void moveIntoPlaceRetriesOnTransientAccessDenied(@TempDir Path folder) throws IOException {
@@ -449,6 +465,7 @@ class FileOutputPayloadStoreTest {
         assertThat(alwaysDeniedCalls).hasValue(5);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0720")
     @Test
     @DisplayName("finish immediately deletes the temporary part file when moving it into place fails")
     void finishCleansUpPartFileOnMoveFailure(@TempDir Path folder) {

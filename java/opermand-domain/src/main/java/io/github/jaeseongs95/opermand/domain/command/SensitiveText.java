@@ -17,7 +17,7 @@ import java.util.regex.Pattern;
  *
  * <ul>
  *   <li>Credential material: a private key header, a bearer token, or a {@code password}, {@code secret}, {@code token} or {@code api key} assignment. The
- *       normalised reference {@code secret://provider/name} is a public identifier, not a secret, and does not count (a reference followed by a literal
+ *       normalized reference {@code secret://provider/name} is a public identifier, not a secret, and does not count (a reference followed by a literal
  *       credential does).</li>
  *   <li>A sensitive place: system shadow/sudoers/proc-environ paths, SSH/cloud/container/package credential files, private keys, {@code .env} files, a
  *       {@code secrets} folder, and shell-quoted, backslash-escaped, non-canonical, or glob-wildcard variants of those paths. A caller may <em>mention</em>
@@ -29,7 +29,7 @@ public record SensitiveText(String value) {
     private static final String SPACE = "[\\s\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000\\ufeff]";
     private static final Pattern CREDENTIAL_MATERIAL = Pattern.compile("-----BEGIN|\\bBearer" + SPACE + "|(?:api[_-]?key|password|secret|token)" + SPACE + "*[=:]",
         Pattern.CASE_INSENSITIVE);
-    /** The normalised secret reference, ending at the end of the text or at a character that cannot be part of the name (execution-context.mjs:13). */
+    /** The normalized secret reference, ending at the end of the text or at a character that cannot be part of the name (execution-context.mjs:13). */
     private static final Pattern SECRET_REFERENCE = Pattern.compile("secret://[a-z][a-z0-9-]{0,31}/[A-Za-z0-9][A-Za-z0-9_.-]{0,63}(?=$|[\\s\"'`,;)\\]}])");
     private static final Pattern NAME_CHARACTER = Pattern.compile("[A-Za-z0-9_./:-]");
 
@@ -882,10 +882,10 @@ public record SensitiveText(String value) {
             }
             char c = raw.charAt(i);
             if (c == '\\' && i + 1 < raw.length()) {
-                appendUtf8Char(out, raw.charAt(++i));
+                i = appendUtf8CodePointAt(raw, i + 1, out);
                 continue;
             }
-            appendUtf8Char(out, c);
+            i = appendUtf8CodePointAt(raw, i, out);
         }
         return out.toString(StandardCharsets.UTF_8);
     }
@@ -914,7 +914,7 @@ public record SensitiveText(String value) {
             if (c == '\'') {
                 return i;
             }
-            appendUtf8Char(out, c);
+            i = appendUtf8CodePointAt(raw, i, out);
         }
         return raw.length();
     }
@@ -926,13 +926,13 @@ public record SensitiveText(String value) {
                 return i;
             }
             if (c == '\\' && i + 1 < raw.length()) {
-                char next = raw.charAt(++i);
+                char next = raw.charAt(i + 1);
                 if (DOUBLE_QUOTE_ESCAPABLES.indexOf(next) < 0) {
                     out.write('\\');
                 }
-                appendUtf8Char(out, next);
+                i = appendUtf8CodePointAt(raw, i + 1, out);
             } else {
-                appendUtf8Char(out, c);
+                i = appendUtf8CodePointAt(raw, i, out);
             }
         }
         return raw.length();
@@ -947,7 +947,7 @@ public record SensitiveText(String value) {
             if (c == '\\' && i + 1 < raw.length()) {
                 i = decodeAnsiCEscape(raw, i + 1, out);
             } else {
-                appendUtf8Char(out, c);
+                i = appendUtf8CodePointAt(raw, i, out);
             }
         }
         return raw.length();
@@ -1047,8 +1047,7 @@ public record SensitiveText(String value) {
     private static int decodeOctalOrLiteralEscape(String raw, int escPos, char esc, ByteArrayOutputStream out) {
         if (esc < '0' || esc > '7') {
             out.write('\\');
-            appendUtf8Char(out, esc);
-            return escPos;
+            return appendUtf8CodePointAt(raw, escPos, out);
         }
         int val = esc - '0';
         int i = escPos + 1;
@@ -1065,8 +1064,10 @@ public record SensitiveText(String value) {
         return i - 1;
     }
 
-    private static void appendUtf8Char(ByteArrayOutputStream out, char c) {
-        appendUtf8CodePoint(out, c);
+    private static int appendUtf8CodePointAt(String raw, int index, ByteArrayOutputStream out) {
+        int cp = raw.codePointAt(index);
+        appendUtf8CodePoint(out, cp);
+        return index + Character.charCount(cp) - 1;
     }
 
     private static void appendUtf8CodePoint(ByteArrayOutputStream out, int codePoint) {

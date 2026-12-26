@@ -344,7 +344,7 @@ public final class DaemonIpcServer implements Closeable {
         }
     }
 
-    private static void removeStaleUnixSocket(Path sock, SafeFilesystem fs) throws IOException {
+    private static void removeStaleUnixSocket(Path sock, SafeFilesystem fs) {
         Path parent = sock.getParent();
         if (parent != null) {
             try {

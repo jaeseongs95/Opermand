@@ -23,11 +23,16 @@ import {
   UI_LOCALE,
 } from '../../main/resources/static/assets/i18n.js';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UNIT');
+
+
 function placeholders(str) {
   return [...str.matchAll(/\{([A-Za-z0-9_]+)}/g)].map(m => m[1]).sort();
 }
 
-test('EN and KO catalogs have 100% key and placeholder parity and zero duplicate source keys', () => {
+test('EN and KO catalogs have 100% key and placeholder parity and zero duplicate source keys', veridgerCase('SSH_PORTAL-TC-UNIT-3895', () => {
   const enKeys = Object.keys(STRINGS.en).sort();
   const koKeys = Object.keys(STRINGS.ko).sort();
   assert.deepEqual(koKeys, enKeys);
@@ -62,9 +67,9 @@ test('EN and KO catalogs have 100% key and placeholder parity and zero duplicate
   }
   assert.equal(t('revoke', {}, 'ko'), '회수');
   assert.equal(t('oauthRevoke', {}, 'ko'), '폐기');
-});
+}));
 
-test('t() resists Object.prototype lookup tricks', () => {
+test('t() resists Object.prototype lookup tricks', veridgerCase('SSH_PORTAL-TC-UNIT-3896', () => {
   assert.equal(t('__proto__', {}, 'en'), '__proto__');
   assert.equal(t('constructor', {}, 'en'), 'constructor');
   assert.equal(t('toString', {}, 'ko'), 'toString');
@@ -72,9 +77,9 @@ test('t() resists Object.prototype lookup tricks', () => {
   assert.equal(t('length', {}, 'toString'), 'length');
   assert.equal(t('name', {}, 'constructor'), 'name');
   assert.equal(t('connectedMode', Object.create({ mode: 'polluted' }), 'en'), 'Connected ({mode})');
-});
+}));
 
-test('locale formatting helpers format numbers, bytes, dates, states, and kinds cleanly', () => {
+test('locale formatting helpers format numbers, bytes, dates, states, and kinds cleanly', veridgerCase('SSH_PORTAL-TC-UNIT-3897', () => {
   assert.equal(getFormatLocale('en'), 'en-US');
   assert.equal(getFormatLocale('ko'), 'ko-KR');
   assert.equal(formatNumber(1234, 'en'), '1,234');
@@ -93,9 +98,9 @@ test('locale formatting helpers format numbers, bytes, dates, states, and kinds 
     assert.notEqual(formatOpState(state, 'en'), state, `EN label missing for ${state}`);
   }
   assert.equal(formatOpKind('desktop', 'en'), 'Desktop');
-});
+}));
 
-test('theme storage helpers handle SecurityError safely and use THEME_STORAGE_KEY', () => {
+test('theme storage helpers handle SecurityError safely and use THEME_STORAGE_KEY', veridgerCase('SSH_PORTAL-TC-UNIT-3898', () => {
   assert.equal(THEME_STORAGE_KEY, 'opermand.theme');
   const blocked = {
     getItem: () => { throw new Error('SecurityError'); },
@@ -114,9 +119,9 @@ test('theme storage helpers handle SecurityError safely and use THEME_STORAGE_KE
   assert.equal(getThemePreference(mem), UI_THEME.DARK);
   setThemePreference('invalid', mem);
   assert.equal(getThemePreference(mem), UI_THEME.SYSTEM);
-});
+}));
 
-test('storage helpers survive globalThis.localStorage getter throwing SecurityError', () => {
+test('storage helpers survive globalThis.localStorage getter throwing SecurityError', veridgerCase('SSH_PORTAL-TC-UNIT-3899', () => {
   const prevDesc = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
   Object.defineProperty(globalThis, 'localStorage', {
     configurable: true,
@@ -140,4 +145,4 @@ test('storage helpers survive globalThis.localStorage getter throwing SecurityEr
       delete globalThis.localStorage;
     }
   }
-});
+}));

@@ -54,7 +54,10 @@ import io.github.jaeseongs95.opermand.domain.operation.StreamCapture;
 import io.github.jaeseongs95.opermand.domain.operation.TimeoutMs;
 import io.github.jaeseongs95.opermand.domain.operation.Truncation;
 import io.github.jaeseongs95.opermand.domain.redact.OutputRedactor;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class OpenOutputTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -76,6 +79,7 @@ class OpenOutputTest {
         json = JsonMapper.builder().build();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3988")
     @Test
     @DisplayName("accept spools stdout and stderr frames and returns SinkResult.Failed when payload spooling throws")
     void acceptHandlesStdoutStderrAndSpoolError() {
@@ -92,6 +96,7 @@ class OpenOutputTest {
         assertThat(failed).isInstanceOfSatisfying(SinkResult.Failed.class, f -> assertThat(f.cause()).isSameAs(ioBoom));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3989")
     @Test
     @DisplayName("finish records truncated stream metadata when either stdout or stderr was truncated")
     void finishRecordsTruncatedStreams() {
@@ -122,6 +127,7 @@ class OpenOutputTest {
         assertThat(captor2.getValue().truncation()).isEqualTo(StreamInfo.Truncation.TRUNCATED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3990")
     @Test
     @DisplayName("finish abandons output and classifies capture failure across NOT_DISPATCHED, EXITED, UNKNOWN, and already-classified outcomes when rendering exceeds reservation")
     void finishConvertsReservationOverflowIntoCaptureFailedAcrossRemoteStates() {
@@ -153,6 +159,7 @@ class OpenOutputTest {
         assertThat(keptFailure.failure()).isEqualTo(existing);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3991")
     @Test
     @DisplayName("abandon falls back to Unmeasured on RequestRefusedException and swallows manifest persistence errors")
     void abandonHandlesMeasurementRefusalAndManifestFailure() {
@@ -166,6 +173,7 @@ class OpenOutputTest {
         output.abandon();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3992")
     @Test
     @DisplayName("accept enforces reservedBytes upper bound before unbounded heap growth and keeps streaming SHA-256 identical")
     void enforcesReservedBytesInAcceptAndComputesStreamingSha256() {

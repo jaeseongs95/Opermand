@@ -24,6 +24,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.parallel.ResourceLock;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.support.StaticListableBeanFactory;
 import org.springframework.scheduling.TaskScheduler;
@@ -168,11 +169,15 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * The per-execution start guard of {@link ExecutionDispatcher} and {@link DispatchChecks} across multi-step operations and post-start refusals (
+ * The per-execution start guard of {@link ExecutionDispatcher} and {@link DispatchChecks} across multistep operations and post-start refusals (
  *).
  */
+@VeridgerKind("INT")
+@ResourceLock("logback")
 class DispatchStartGuardTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -214,6 +219,7 @@ class DispatchStartGuardTest {
         downloadRunnerLogger.detachAppender(downloadRunnerLogs);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0513")
     @Test
     @DisplayName("a an upload with explicit permission bits passes both guard calls (upload and applyPermissions), audits start once, marks RUNNING once and settles COMPLETED")
     void anExplicitPermissionUploadPassesBothGuardCallsAndCompletesOnce() {
@@ -282,6 +288,7 @@ class DispatchStartGuardTest {
         assertThat(audits.stream().map(AuditEvent::action).toList()).containsExactly(AuditAction.APPROVED, AuditAction.COMPLETED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0514")
     @Test
     @DisplayName("b a first-step guard refusal settles as refused before dispatch, never enters RUNNING, and repeats the exact refusal when called again on the same guard")
     void aFirstStepRefusalLeavesTheTargetUntouchedAndRepeatsOnTheSameGuard() {
@@ -326,6 +333,7 @@ class DispatchStartGuardTest {
         assertThat(audits.stream().map(AuditEvent::action).toList()).containsExactly(AuditAction.FAILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0515")
     @Test
     @DisplayName("a DispatchRefusedException thrown after the start guard passed settles a write operation as UNKNOWN both in RUNNING and after cancel moved it to TERMINATING")
     void aPostRunningDispatchRefusalInAWriteRunnerSettlesAsUnknownInsteadOfStayingRunningOrCancelled() {
@@ -366,6 +374,7 @@ class DispatchStartGuardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0516")
     @Test
     @DisplayName("a DispatchRefusedException or RequestRefusedException thrown after a download started settles as a read-only local failure, discards the artifact and never becomes UNKNOWN or CANCELLED")
     void aPostRunningRefusalInDownloadOperationRunnerSettlesAsReadOnlyLocalFailure() {
@@ -454,6 +463,7 @@ class DispatchStartGuardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0517")
     @Test
     @DisplayName("a refusal before dispatch makes a single write attempt (Principles 4.4 no whole-TX retry): a version conflict is logged as OPERATION_DISPATCH_PERSISTENCE_FAILED and leaves the operation for recovery")
     void aRefusalThatLosesTheRaceEveryTimeIsNotDroppedInSilence() {
@@ -480,6 +490,7 @@ class DispatchStartGuardTest {
         assertThat(audits).as("no outcome was stored, so none is audited").isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0518")
     @Test
     @DisplayName("settle retries CAS on concurrent cancel bumping STARTING to TERMINATING so no TERMINATING zombie or active slot remains")
     void settleRetriesCasWhenConcurrentCancelMovesToTerminating() {
@@ -514,7 +525,7 @@ class DispatchStartGuardTest {
             @Override
             public ExecutionReport run(Operation operation, ExecutionControl control) {
                 UploadJob job = new UploadJob(runTargets.of(operation), operation.targetRevision(), (UploadInput) operation.input(),
-                    new FilePermission.Explicit(new FileMode(0640)));
+                    new FilePermission.Explicit(new FileMode(0x1A0)));
                 return new ExecutionReport(uploads.upload(job, control), ExecutionTimeline.empty());
             }
         };

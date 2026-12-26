@@ -12,6 +12,7 @@ import java.util.Map;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.http.HttpHeaders;
@@ -31,6 +32,8 @@ import io.github.jaeseongs95.opermand.web.security.BrowserSessionAdapter;
 import io.github.jaeseongs95.opermand.web.security.OidcAdminAuthMethod;
 import io.github.jaeseongs95.opermand.web.security.PreAuthSessionGuard;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * end-to-end integration tests over real embedded Tomcat ports
@@ -38,6 +41,7 @@ import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
  * CSRF & Origin enforcement, anonymous {@code GET /api/session} zero-session guarantee, and OIDC redirect URI pinning +
  * pre-auth session cap.
  */
+@VeridgerKind("SEC")
 class AdminAndMcpSecurityIntegrationTest {
 
     private static final String MCP_TOKEN = "mcp-sec-integration-token";
@@ -64,7 +68,8 @@ class AdminAndMcpSecurityIntegrationTest {
     @Configuration(proxyBeanMethods = false)
     static class OidcStubRegistrationConfig {
         @Bean
-        ClientRegistrationRepository stubOidcClientRegistrationRepository(WebSecuritySettings settings) {
+        ClientRegistrationRepository stubOidcClientRegistrationRepository(ObjectProvider<WebSecuritySettings> settingsProvider) {
+            WebSecuritySettings settings = settingsProvider.getObject();
             ClientRegistration reg = ClientRegistration.withRegistrationId(OidcAdminAuthMethod.REGISTRATION_ID)
                 .clientId(settings.oidcClientId())
                 .clientSecret("stub-secret")
@@ -81,6 +86,7 @@ class AdminAndMcpSecurityIntegrationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0924")
     @Test
     @DisplayName("& enforces MCP token, admin Bearer, device token scope, browser session/CSRF/Origin, and login throttle")
     void enforcesTokenModeAndDeviceTokenSecurityEndToEnd(@TempDir Path root) throws Exception {
@@ -247,6 +253,7 @@ class AdminAndMcpSecurityIntegrationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0925")
     @Test
     @DisplayName("OIDC mode pins redirect_uri to BRIDGE_ADMIN_ORIGIN regardless of Host/X-Forwarded-Host and returns 503 LOGIN_BUSY at pre-auth ceiling")
     void enforcesOidcRedirectUriPinningAndPreAuthCeiling(@TempDir Path root) throws Exception {
@@ -298,6 +305,7 @@ class AdminAndMcpSecurityIntegrationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0926")
     @Test
     @DisplayName("Throttles Bearer brute force (429 + Retry-After) and isolates throttle buckets via loopback reverse-proxy X-Forwarded-For when trust-proxy=true")
     void throttlesBearerBruteForceAndIsolatesForwardedClientIps(@TempDir Path root) throws Exception {
@@ -375,6 +383,7 @@ class AdminAndMcpSecurityIntegrationTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0927")
     @Test
     @DisplayName("By default (opermand.admin.trust-proxy omitted/false), loopback X-Forwarded-For spoofing is ignored and shares the direct peer throttle bucket")
     void ignoresForwardedHeadersByDefaultSoSpoofedXffCannotBypassThrottling(@TempDir Path root) throws Exception {

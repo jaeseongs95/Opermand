@@ -3,6 +3,8 @@ package io.github.jaeseongs95.opermand.app.remote;
 import java.util.Arrays;
 import java.util.Objects;
 
+import org.jspecify.annotations.NonNull;
+
 /**
  * The bytes written to the standard input of a remote command, before its input is closed. The array is copied in and out, so the value cannot be changed from
  * outside. It may hold the source of a script, so {@link #toString()} shows the length only.
@@ -39,7 +41,7 @@ public record StdinBytes(byte[] bytes) {
     }
 
     @Override
-    public String toString() {
+    public @NonNull String toString() {
         return "StdinBytes[length=" + bytes.length + "]";
     }
 }

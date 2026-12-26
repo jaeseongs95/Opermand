@@ -10,9 +10,13 @@ import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.app.remote.SecretValue;
 import io.github.jaeseongs95.opermand.domain.target.SecretReference;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class CompositeSecretResolverTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4107")
     @Test
     @DisplayName("Routes secret:// references to the matching SecretProvider by provider scheme")
     void routesToMatchingProvider() {
@@ -24,6 +28,7 @@ class CompositeSecretResolverTest {
         assertThat(resolver.resolve(SecretReference.parse("secret://vault/ssh-key"))).isEqualTo(SecretValue.of("from-vault"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4108")
     @Test
     @DisplayName("Throws SecretResolutionException with reference context when provider scheme is unknown")
     void throwsOnUnknownProvider() {
@@ -37,6 +42,7 @@ class CompositeSecretResolverTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4109")
     @Test
     @DisplayName("Rejects duplicate provider registrations and preserves cause in SecretResolutionException")
     void rejectsDuplicateProvidersAndPreservesCause() {

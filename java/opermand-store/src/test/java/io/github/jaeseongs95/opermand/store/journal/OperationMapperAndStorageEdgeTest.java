@@ -78,11 +78,14 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Unit tests for {@link OperationMapper}, {@link OperationStorage}, and {@link JdbcExecutionTimelineStore}
  * covering missing/corrupted attachments, history masking, write-once conflict checks, and legacy timeline fallback.
  */
+@VeridgerKind("UNIT")
 class OperationMapperAndStorageEdgeTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T00:00:00Z");
@@ -99,6 +102,7 @@ class OperationMapperAndStorageEdgeTest {
 
     private final OperationMapper mapper = new OperationMapper(JsonMapper.builder().build());
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4138")
     @Test
     @DisplayName("OperationMapper handles Deadline.None, ExitStatus.Signaled, TimeoutMs.After, unverified FileRead, Unclassified dispatch, and rejects unknown reconciliation outcomes")
     void operationMapperCoversSignaledTimeoutUnverifiedEvidenceAndInvalidReconciliation() {
@@ -152,6 +156,7 @@ class OperationMapperAndStorageEdgeTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4139")
     @Test
     @DisplayName("OperationMapper round-trips cancellation requests, bound download inputs, captured streams, file evidences, NeverRan reconciliation, and classified dispatch refusals")
     void operationMapperRoundTripsRemainingDomainVariants() {
@@ -229,6 +234,7 @@ class OperationMapperAndStorageEdgeTest {
         assertThat(((RecordedResult.Refused) mapper.result(stepFailedRow, List.of())).failure()).isEqualTo(stepFailed);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4140")
     @Test
     @DisplayName("OperationStorage masks missing metadata and malformed RESULT_TEXTS in history mode and fails closed in strict mode")
     void operationStorageHandlesMissingMetadataAndMalformedResultTexts() {
@@ -289,6 +295,7 @@ class OperationMapperAndStorageEdgeTest {
                 });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4141")
     @Test
     @DisplayName("OperationStorage enforces insert/persist invariants, discards locally prepared attachments on error, and rejects write-once mismatches")
     void operationStorageEnforcesInvariantsDiscardAndWriteOnceMismatches() {
@@ -385,6 +392,7 @@ class OperationMapperAndStorageEdgeTest {
                 .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.INVALID_OPERATION_RECORD));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4142")
     @Test
     @DisplayName("OperationStorage.fetchRawBatch loads all four operation kinds, rejects missing child rows, and persistClaim enforces state and version conflicts")
     void operationStorageFetchRawBatchAllKindsAndPersistClaimGuards() {
@@ -453,12 +461,17 @@ class OperationMapperAndStorageEdgeTest {
                 .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(OperationErrorCode.OPERATION_VERSION_CONFLICT));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4143")
     @Test
     @DisplayName("JdbcExecutionTimelineStore falls back to legacy operation_result timestamp columns when timeline table has no rows")
     void jdbcExecutionTimelineStoreReadsLegacyTimelineColumns() {
         OperationResultRowRepository results = Mockito.mock(OperationResultRowRepository.class);
         OperationExecutionTimelineRowRepository timelines = Mockito.mock(OperationExecutionTimelineRowRepository.class);
-        JdbcExecutionTimelineStore store = new JdbcExecutionTimelineStore(results, timelines);
+        JdbcExecutionTimelineStore store = new JdbcExecutionTimelineStore(
+            results, timelines,
+            Mockito.mock(org.springframework.jdbc.core.JdbcOperations.class),
+            new io.github.jaeseongs95.opermand.store.UtcTimestamps()
+        );
 
         OperationResultRow legacy = mapper.resultRow(OP_ID, new RecordedResult.Executed(ExecutionOutcome.exited(0, List.of("ok"))), ATT_RESULT)
                 .withTimeline(T0, T1, T2);

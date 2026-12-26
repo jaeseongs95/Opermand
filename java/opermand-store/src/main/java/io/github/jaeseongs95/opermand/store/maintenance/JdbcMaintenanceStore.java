@@ -22,7 +22,7 @@ public class JdbcMaintenanceStore implements MaintenanceStore {
     private final MaintenanceReservationRowRepository reservations;
     private final JdbcAggregateOperations aggregates;
 
-    JdbcMaintenanceStore(MaintenanceReservationRowRepository reservations, JdbcAggregateOperations aggregates) {
+    public JdbcMaintenanceStore(MaintenanceReservationRowRepository reservations, JdbcAggregateOperations aggregates) {
         this.reservations = reservations;
         this.aggregates = aggregates;
     }

@@ -8,9 +8,13 @@ import java.io.IOException;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class AdminOriginTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0263")
     @Test
     @DisplayName("every shared origin vector: a valid origin is kept as it is, the others are refused")
     void sharedOriginVectors() throws IOException {
@@ -29,6 +33,7 @@ class AdminOriginTest {
         assertThat(checked).as("the vectors were read").isGreaterThan(30);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0264")
     @Test
     @DisplayName("an origin is exactly what the URL parser writes back, within the size limit")
     void canonicalOriginAndSizeLimit() throws IOException {
@@ -40,6 +45,7 @@ class AdminOriginTest {
         assertThatThrownBy(() -> new AdminOrigin(null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0265")
     @Test
     @DisplayName("the ports 1 to 65535 are accepted except the default port 443, a port outside the range is refused")
     void ports() {

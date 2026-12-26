@@ -67,6 +67,9 @@ public record WindowsRemotePath(String value) implements RemotePath {
     @Override
     public RemotePath sibling(String name) {
         Objects.requireNonNull(name, "name");
+        if (name.indexOf('/') >= 0 || name.indexOf('\\') >= 0) {
+            throw new IllegalArgumentException("A sibling name must not contain a path separator");
+        }
         String directory = directory();
         boolean atTheRoot = directory.length() == 3;
         // A path below the root has a separator after its directory (the one the path itself uses); the root text already ends in one.

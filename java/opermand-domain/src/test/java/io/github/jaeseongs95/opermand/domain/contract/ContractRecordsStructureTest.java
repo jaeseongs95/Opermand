@@ -23,6 +23,8 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Cases S2-CO-02 and S2-CO-03 of migration notes: the contract records, written by Jackson 3, have the structure the 2.x baseline
@@ -33,6 +35,7 @@ import tools.jackson.databind.json.JsonMapper;
  * {@code const}, {@code enum}, {@code type}, {@code properties}, {@code required}, {@code additionalProperties}, {@code items}, {@code pattern}, the length and
  * range keywords). The {@code if/then/else} of the envelope schema is not evaluated: the ok/data/error relation is asserted directly.
  */
+@VeridgerKind("UNIT")
 class ContractRecordsStructureTest {
 
     private static final long NOW = 1_700_000_000_000L;
@@ -50,6 +53,7 @@ class ContractRecordsStructureTest {
     // S2-CO-02: structure of every record against the baseline
     // ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3669")
     @Test
     @DisplayName("S2-CO-02 targets: TargetsData has the baseline keys, required keys and vocabularies; an absent gui is left out and gui has no openRequest")
     void targetsDataMatchesTheBaseline() {
@@ -76,6 +80,7 @@ class ContractRecordsStructureTest {
         assertThat(descriptor.path("reason").isNull()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3670")
     @Test
     @DisplayName("S2-CO-02 submit, observe, cancel, artifact-finish: OperationData has the baseline keys, all null fields written, and a null streamPage")
     void operationDataMatchesTheBaseline() {
@@ -92,6 +97,7 @@ class ContractRecordsStructureTest {
         assertThat(minimal.path("state").stringValue()).isEqualTo("pending");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3671")
     @Test
     @DisplayName("S2-CO-02 ExecutionData: every component is nullable and all 14 keys are written, null included")
     void executionDataWritesAllKeysWithNulls() {
@@ -108,6 +114,7 @@ class ContractRecordsStructureTest {
         assertThat(exitedByNegative.path("reason").stringValue()).isEqualTo("deadline");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3672")
     @Test
     @DisplayName("S2-CO-02 files: FilesData and StagedFile have the baseline keys; a stat has a null request")
     void filesDataMatchesTheBaseline() {
@@ -119,6 +126,7 @@ class ContractRecordsStructureTest {
         assertThat(wire(stat).path("file").path("operations").size()).isEqualTo(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3673")
     @Test
     @DisplayName("S2-CO-02 artifact-begin, artifact-chunk, artifact-status, artifact-read: the transfer records have the baseline keys")
     void transferRecordsMatchTheBaseline() {
@@ -135,6 +143,7 @@ class ContractRecordsStructureTest {
         assertToolConforms("artifact-read", new ArtifactPage(ID, OTHER_ID, "out.bin", "base64", "aGVsbG8=", 0L, 5L, 5L, 5L, DIGEST, true, NOW), true);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3674")
     @Test
     @DisplayName("S2-CO-02 desktop-open, desktop-status: SessionData has the baseline keys; the optional keys are left out when null")
     void sessionDataMatchesTheBaseline() {
@@ -159,6 +168,7 @@ class ContractRecordsStructureTest {
         assertThat(unsetWire.path("blockers").isArray()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3675")
     @Test
     @DisplayName("S2-CO-02 desktop-observe: FrameData has the baseline keys, the session keys flat on the same object")
     void frameDataMatchesTheBaseline() {
@@ -170,6 +180,7 @@ class ContractRecordsStructureTest {
         assertThat(wire(minimal).path("nextInputSequence").longValue()).isEqualTo(1L);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3676")
     @Test
     @DisplayName("S2-CO-02 desktop-input, desktop-close: InputReceipt and CloseData have the baseline keys")
     void inputReceiptAndCloseDataMatchTheBaseline() {
@@ -184,6 +195,7 @@ class ContractRecordsStructureTest {
         assertThat(wire.path("logout").booleanValue()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3677")
     @Test
     @DisplayName("S2-CO-02 DesktopCapabilitiesData leaves out an ability that was not set")
     void desktopCapabilitiesLeaveOutUnsetAbilities() {
@@ -192,6 +204,7 @@ class ContractRecordsStructureTest {
         assertThat(wire(new DesktopCapabilitiesData(null, null, null, null)).propertyNames()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3678")
     @Test
     @DisplayName("S2-CO-02 each wire enum has exactly the values of the baseline enum it stands for")
     void wireEnumsHaveTheBaselineVocabulary() {
@@ -228,6 +241,7 @@ class ContractRecordsStructureTest {
         assertVocabulary("desktop-close", DesktopSessionStateWire.class, "closeData", "sessionState");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3679")
     @Test
     @DisplayName("S2-CO-02 the string patterns and integer ranges of the records are the baseline's, as text")
     void formatsAndRangesAreTheBaselines() {
@@ -268,15 +282,16 @@ class ContractRecordsStructureTest {
         assertThat(BeginData.MAX_CHUNK_BYTES).isEqualTo(schemaAt(outputSchema("artifact-begin"), "beginData", "maxChunkBytes").path("const").longValue());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3680")
     @Test
     @DisplayName("S2-CO-02 a record refuses a value the baseline would refuse: pattern, range, constant and size")
     void recordsRefuseWhatTheBaselineRefuses() {
         assertThatThrownBy(() -> new ArtifactSummary("x", -1L, DIGEST)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new ArtifactSummary("x", 1L, DIGEST.toUpperCase(java.util.Locale.ROOT))).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new ArtifactSummary("x", 1L, DIGEST + "\n")).as("a final line break is refused").isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> operationWith("short", KEY)).isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> operationWith(ID, KEY + "\n")).as("a key with a final line break").isInstanceOf(IllegalArgumentException.class);
-        assertThatThrownBy(() -> operationWith(ID, "short-key")).as("a key shorter than 16").isInstanceOf(IllegalArgumentException.class);
+        assertOperationRejected("short", KEY, "an id shorter than the minimum");
+        assertOperationRejected(ID, KEY + "\n", "a key with a final line break");
+        assertOperationRejected(ID, "short-key", "a key shorter than 16");
         assertThatThrownBy(() -> new ExecutionData(null, null, null, null, null, Boolean.TRUE, null, null, null, null, null, null, null, null))
             .as("the portal never replays by itself").isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new ExecutionData(null, null, null, null, null, null, null, 0L, null, null, null, null, null, null))
@@ -317,6 +332,7 @@ class ContractRecordsStructureTest {
             null, null, null)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3681")
     @Test
     @DisplayName("S2-CO-02 a list component is copied: a change of the caller's list or of the record's list cannot change the record")
     void listComponentsAreCopied() {
@@ -339,6 +355,7 @@ class ContractRecordsStructureTest {
     // S2-CO-03: the envelope
     // ---------------------------------------------------------------------------------------------------------------------------------------------------------
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3682")
     @Test
     @DisplayName("S2-CO-03 Envelope.success writes contractVersion, ok, data and error, with error null written")
     void successEnvelopeWritesFourFields() {
@@ -353,6 +370,7 @@ class ContractRecordsStructureTest {
         assertThat(violations(wire, envelope, envelope, "$", true)).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3683")
     @Test
     @DisplayName("S2-CO-03 Envelope.failure writes contractVersion, ok, data and error, with data null written, for every ExecutionAttempt")
     void failureEnvelopeWritesFourFields() {
@@ -378,6 +396,7 @@ class ContractRecordsStructureTest {
         assertThat(unknown.path("error").path("executionAttempted").stringValue()).isEqualTo("unknown");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3684")
     @Test
     @DisplayName("S2-CO-03 an envelope that breaks the ok/data/error relation cannot be built")
     void anEnvelopeThatBreaksTheRelationIsRefused() {
@@ -428,9 +447,10 @@ class ContractRecordsStructureTest {
             null, null, null, null, null, false);
     }
 
-    private OperationData operationWith(String id, String operationKey) {
-        return new OperationData(id, operationKey, OperationKindWire.COMMAND, OperationState.PENDING, null, null, null, 0L, null, null, null, false, null, null, null,
-            null, null, null, null, null, null, null, false);
+    private void assertOperationRejected(String id, String operationKey, String description) {
+        assertThatThrownBy(() -> new OperationData(id, operationKey, OperationKindWire.COMMAND, OperationState.PENDING, null, null, null, 0L, null, null,
+            null, false, null, null, null, null, null, null, null, null, null, null, false))
+            .as(description).isInstanceOf(IllegalArgumentException.class);
     }
 
     private StagedFile stagedFile() {

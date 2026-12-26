@@ -48,7 +48,7 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
 
     private static final Logger LOG = LoggerFactory.getLogger(SshSessionPool.class);
 
-    /** How long a probe waits for the reply: short, because the session was idle and its answer is one round trip. */
+    /** Default probe timeout for idle sessions. */
     static final Duration PROBE_TIMEOUT = Duration.ofSeconds(5);
     private static final String PROBE_REQUEST = "keepalive@openssh.com";
 
@@ -76,16 +76,23 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
     private final TaskExecutor executor;
     private final TaskScheduler scheduler;
     private final SessionReapSettings reap;
+    private final Duration probeTimeout;
     private final ConcurrentHashMap<ProfileAlias, CompletableFuture<SlotValue>> slots = new ConcurrentHashMap<>();
     private volatile ScheduledFuture<?> sweep;
 
     public SshSessionPool(SshSettings settings, SessionConnector connector, Clock clock, TaskExecutor executor, TaskScheduler scheduler, SessionReapSettings reap) {
+        this(settings, connector, clock, executor, scheduler, reap, PROBE_TIMEOUT);
+    }
+
+    SshSessionPool(SshSettings settings, SessionConnector connector, Clock clock, TaskExecutor executor, TaskScheduler scheduler, SessionReapSettings reap,
+                   Duration probeTimeout) {
         this.settings = settings;
         this.connector = connector;
         this.clock = clock;
         this.executor = executor;
         this.scheduler = scheduler;
         this.reap = reap;
+        this.probeTimeout = java.util.Objects.requireNonNull(probeTimeout, "probeTimeout");
     }
 
     Map<ProfileAlias, CompletableFuture<SlotValue>> slots() {
@@ -164,7 +171,7 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
             return new Pick.Ready(new AcquireResult.NoChannelPermit());
         }
         if (pooled.retired()) {
-            // Left the pool between the check and the permit (a lost transport reported by another thread): the permit is of no use.
+            // Left the pool between the check and the permit (lost transport reported by another thread): the permit is of no use.
             pooled.release();
             return new Pick.Stale();
         }
@@ -256,7 +263,7 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
             Buffer request = session.createBuffer(SshConstants.SSH_MSG_GLOBAL_REQUEST);
             request.putString(PROBE_REQUEST);
             request.putBoolean(true);
-            session.request(PROBE_REQUEST, request, PROBE_TIMEOUT);
+            session.request(PROBE_REQUEST, request, probeTimeout);
             return true;
         } catch (IOException | RuntimeException e) {
             LOG.debug("The probe of a session did not get an answer; the session is dead", e);
@@ -290,11 +297,11 @@ public final class SshSessionPool implements InitializingBean, DisposableBean, S
         List<CompletableFuture<SlotValue>> snapshot = List.copyOf(slots.values());
         slots.clear();
         for (CompletableFuture<SlotValue> slot : snapshot) {
-            slot.whenComplete((val, err) -> {
+            slot.whenCompleteAsync((val, err) -> {
                 if (val instanceof SlotValue.Live(PooledSession session)) {
                     session.stop();
                 }
-            });
+            }, executor);
         }
     }
 }

@@ -40,7 +40,10 @@ import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DispatchFailureTest {
 
     /** The pairs the call sites of 2.x dispatchRefusal and dispatchStep produce, by stage (approval-queue.mjs, command-automation.mjs, agent-cli.mjs, vendor.mjs). */
@@ -66,6 +69,7 @@ class DispatchFailureTest {
         return pairs;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3732")
     @Test
     @DisplayName("S2-FA-01 TC-D0122-01 of the 16 x 17 combinations exactly the 22 pairs are accepted, in both forms; every other is refused")
     void onlyTheKnownPairsAreAccepted() {
@@ -88,6 +92,7 @@ class DispatchFailureTest {
         assertThat(new DispatchFailure.Unclassified().stage()).isEqualTo(DispatchStage.UNKNOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3733")
     @Test
     @DisplayName("S2-FA-01 a diagnosis is two enums and nothing else: no message, no cause, no property of an exception can be part of it")
     void aDiagnosisHoldsNoText() {
@@ -97,12 +102,14 @@ class DispatchFailureTest {
         assertThat(DispatchFailure.Unclassified.class.getRecordComponents()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3734")
     @Test
     @DisplayName("the five fixed diagnoses of the approval step keep their reason and stage, and the operation ends once as failed and not dispatched")
     void fixedDiagnosesEndTheOperationOnce() {
-        List<DispatchFailure> failures = List.of(DispatchFailure.stepFailed(DispatchStage.START_PERSISTENCE, PERSISTENCE_FAILED),
+        List<DispatchFailure> failures = List.of(DispatchFailure.stepFailed(DispatchStage.DECISION_PERSISTENCE, PERSISTENCE_FAILED),
             DispatchFailure.stepFailed(DispatchStage.START_PERSISTENCE, PERSISTENCE_FAILED), DispatchFailure.stepFailed(DispatchStage.START_AUDIT, AUDIT_FAILED),
             DispatchFailure.stepFailed(DispatchStage.COMMAND_GUARD, UNKNOWN), DispatchFailure.refused(MAINTENANCE, DispatchStage.MAINTENANCE));
+        assertThat(failures).hasSize(5).doesNotHaveDuplicates();
         for (DispatchFailure failure : failures) {
             Operation failed = starting().refuseBeforeDispatch(failure, T0.plusSeconds(4));
             assertThat(failed.state()).isEqualTo(OperationState.FAILED);
@@ -115,6 +122,7 @@ class DispatchFailureTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3735")
     @Test
     @DisplayName("the guards of a source request are told apart by reason and step: private plan, target changed, policy changed, policy denied")
     void guardsAreToldApart() {
@@ -128,6 +136,7 @@ class DispatchFailureTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3736")
     @Test
     @DisplayName("a failed save of the decision and a failed start audit are persistence and audit failures, not a busy executor or a lost transport")
     void persistenceAndAuditAreNotBusy() {
@@ -140,6 +149,7 @@ class DispatchFailureTest {
         assertThat(lost.state()).as("a lost transport after the effect is not a failure before dispatch").isEqualTo(OperationState.UNKNOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3737")
     @Test
     @DisplayName("S2-CO-04 TC-D0122-01 the wire values of reasons and stages are the lowercase 16 and 17 values without EVALUATION_PERSISTENCE")
     void wireValues() {

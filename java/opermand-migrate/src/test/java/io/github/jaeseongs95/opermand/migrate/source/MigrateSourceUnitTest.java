@@ -17,9 +17,13 @@ import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class MigrateSourceUnitTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3592")
     @Test
     @DisplayName("LegacyDirectory rejects non-directories and classifies all known and unrecognized directory entries")
     void legacyDirectoryInventoryAndValidation(@TempDir Path tempDir) throws Exception {
@@ -61,6 +65,7 @@ class MigrateSourceUnitTest {
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNREADABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3593")
     @Test
     @DisplayName("LegacyDirectory refuses linked source directories and linked ancestors (NTFS junction on Windows, symlink on POSIX)")
     void legacyDirectoryRefusesLinkedDirectories(@TempDir Path tempDir) throws Exception {
@@ -80,6 +85,7 @@ class MigrateSourceUnitTest {
         return io.github.jaeseongs95.opermand.migrate.TestMigrateFsLinks.createDirectoryLink(link, target);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3594")
     @Test
     @DisplayName("SqliteFile rejects non-regular files, sidecar journals, unreadable databases, and missing schemas")
     void sqliteFileSafetyAndSchemaChecks(@TempDir Path tempDir) throws Exception {
@@ -128,6 +134,7 @@ class MigrateSourceUnitTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3595")
     @Test
     @DisplayName("LegacyRow, OperationsTableSource, and RequestJournalSource handle empty ids, null bodies, schema versions, and missing request_key")
     void sourcesAndLegacyRowBoundaries(@TempDir Path tempDir) throws Exception {
@@ -185,6 +192,7 @@ class MigrateSourceUnitTest {
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNREADABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3596")
     @Test
     @org.junit.jupiter.api.Tag("fs-links")
     @DisplayName("LegacyDirectory.fingerprints refuses symbolic-link journal files before hashing")
@@ -199,6 +207,7 @@ class MigrateSourceUnitTest {
             .satisfies(ex -> assertThat(((SourceUnusableException) ex).problem()).isEqualTo(Problem.UNREADABLE));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3597")
     @Test
     @DisplayName("SqliteFile resolves normalized filename and rejects regular or linked sidecars when opened via a dot path")
     void sqliteFileResolvesNormalizedFilenameAndRejectsSidecarsViaDotPath(@TempDir Path tempDir) throws Exception {
@@ -248,6 +257,7 @@ class MigrateSourceUnitTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3598")
     @Test
     @org.junit.jupiter.api.Tag("fs-links")
     @DisplayName("SqliteFile rejects symlinked and dangling symlinked sidecars when opened via a dot path")
@@ -287,6 +297,7 @@ class MigrateSourceUnitTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3599")
     @Test
     @DisplayName("SqliteFile opens databases whose path contains percent and fragment characters via URI encoding")
     void sqliteFileOpensPathsWithUriSpecialCharacters(@TempDir Path tempDir) throws Exception {

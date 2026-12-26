@@ -2,15 +2,15 @@
   "description": "SSH completion inbox; bounded Claude native asyncRewake, metadata only, explicit handling ACK.",
   "hooks": {
     "SessionStart": [{ "hooks": [
-      { "type": "command", "command": "java", "args": ["-jar", "${CLAUDE_PLUGIN_ROOT}/opermand-client.jar", "--host", "claude-code"], "timeout": 10 },
-      { "type": "command", "command": "java", "args": ["-jar", "${CLAUDE_PLUGIN_ROOT}/opermand-client.jar", "--host", "claude-code", "--wait"], "asyncRewake": true, "timeout": 86400 }
+      { "type": "command", "command": "java", "args": ["-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:-UsePerfData", "-Xlog:disable", "-Xmx64m", "-jar", "${CLAUDE_PLUGIN_ROOT}/opermand-client.jar", "--host", "claude-code"], "timeout": 10 },
+      { "type": "command", "command": "java", "args": ["-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:-UsePerfData", "-Xlog:disable", "-Xmx64m", "-jar", "${CLAUDE_PLUGIN_ROOT}/opermand-client.jar", "--host", "claude-code", "--wait"], "asyncRewake": true, "timeout": 86400 }
     ] }],
     "UserPromptSubmit": [{ "hooks": [
       { "type": "command", "command": "java", "args": ["-jar", "${CLAUDE_PLUGIN_ROOT}/opermand-client.jar", "--host", "claude-code"], "timeout": 10 }
     ] }],
     "PostToolUse": [{ "matcher": "mcp__.*(ssh|opermand).*", "hooks": [
-      { "type": "command", "command": "java", "args": ["-jar", "${CLAUDE_PLUGIN_ROOT}/opermand-client.jar", "--host", "claude-code"], "timeout": 10 },
-      { "type": "command", "command": "java", "args": ["-jar", "${CLAUDE_PLUGIN_ROOT}/opermand-client.jar", "--host", "claude-code", "--wait"], "asyncRewake": true, "timeout": 86400 }
+      { "type": "command", "command": "java", "args": ["-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:-UsePerfData", "-Xlog:disable", "-Xmx64m", "-jar", "${CLAUDE_PLUGIN_ROOT}/opermand-client.jar", "--host", "claude-code"], "timeout": 10 },
+      { "type": "command", "command": "java", "args": ["-XX:+UseSerialGC", "-XX:TieredStopAtLevel=1", "-XX:-UsePerfData", "-Xlog:disable", "-Xmx64m", "-jar", "${CLAUDE_PLUGIN_ROOT}/opermand-client.jar", "--host", "claude-code", "--wait"], "asyncRewake": true, "timeout": 86400 }
     ] }],
     "Stop": [{ "hooks": [
       { "type": "command", "command": "java", "args": ["-jar", "${CLAUDE_PLUGIN_ROOT}/opermand-client.jar", "--host", "claude-code"], "timeout": 10 }

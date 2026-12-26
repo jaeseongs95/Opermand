@@ -69,18 +69,16 @@ final class PortalRules {
 
     /** Non-main test and fixture classes allowed to launch helper OS processes (e.g., symlink/junction setup, CLI/Playwright/PowerShell verification). */
     static final Set<String> NON_MAIN_PROCESS_ALLOWED = Set.of(
+        "io.github.jaeseongs95.opermand.testing.TestFsLinks",
         "io.github.jaeseongs95.opermand.ssh.profile.TestFiles",
         "io.github.jaeseongs95.opermand.ssh.profile.TomlProfileLoaderTest",
         "io.github.jaeseongs95.opermand.ssh.platform.RemoteScriptsTest",
         "io.github.jaeseongs95.opermand.ssh.platform.WindowsMetadataPreservingReplacerTest",
         "io.github.jaeseongs95.opermand.ssh.platform.WindowsReparseProbeTest",
         "io.github.jaeseongs95.opermand.store.TestStorage",
-        "io.github.jaeseongs95.opermand.client.TestClientFsLinks",
         "io.github.jaeseongs95.opermand.client.watch.CompletionWakerTest",
         "io.github.jaeseongs95.opermand.client.autostart.HookLauncherTest",
         "io.github.jaeseongs95.opermand.client.autostart.ProcessCommandRunnerTest",
-        "io.github.jaeseongs95.opermand.migrate.TestMigrateFsLinks",
-        "io.github.jaeseongs95.opermand.server.TestAclAndLinkFixtures",
         "io.github.jaeseongs95.opermand.server.PackagingDeliverablesTest",
         "io.github.jaeseongs95.opermand.server.lifecycle.JvmShutdownHandlerTest",
         "io.github.jaeseongs95.opermand.server.ui.AdminUiPlaywrightTest"
@@ -318,7 +316,7 @@ final class PortalRules {
     /**
      * A-NO-RETRY-EXEC (S3-AB-04): an exec or upload request is never sent again by the framework. The {@code ssh.exec} package and every implementation of
      * {@code app.remote.RemoteExecutor} stay free of {@code @Retryable}, {@code RetryTemplate}, {@code @ConcurrencyLimit} and the older spring-retry types.
-     * A hand-written retry loop is not visible in bytecode; it is a review item and the S3-EX no-resend cases fix the behavior.
+     * A handwritten retry loop is not visible in bytecode; it is a review item and the S3-EX no-resend cases fix the behavior.
      */
     static List<ArchRule> noRetryExec(ModuleTable table) {
         DescribedPredicate<JavaClass> execClasses = JavaClass.Predicates.resideInAPackage(table.packageOf("ssh") + ".exec..")
@@ -416,17 +414,45 @@ final class PortalRules {
 
     /** A-DIR, Principles 3.2: a module's classes depend only on the modules the table allows. */
     static List<ArchRule> direction(ModuleTable table) {
-        List<ArchRule> rules = new ArrayList<>();
+        Map<String, String> moduleToPackage = new HashMap<>();
         for (String module : table.mayUse().keySet()) {
-            for (String other : table.mayUse().keySet()) {
-                if (!Objects.equals(other, module) && !table.mayUse().get(module).contains(other)) {
-                    rules.add(ArchRuleDefinition.noClasses().that().resideInAPackage(table.packageOf(module) + "..")
-                        .should().dependOnClassesThat().resideInAPackage(table.packageOf(other) + "..")
-                        .as(RuleIds.DIR + ": " + module + " does not depend on " + other + " (Principles 3.2)"));
+            moduleToPackage.put(module, table.packageOf(module));
+        }
+        ArchCondition<JavaClass> allowedModuleDirections = new ArchCondition<>("only depend on allowed modules (Principles 3.2)") {
+            @Override
+            public void check(JavaClass source, ConditionEvents events) {
+                String sourceModule = moduleOf(source.getPackageName(), moduleToPackage);
+                if (sourceModule == null) {
+                    return;
+                }
+                Set<String> allowed = table.mayUse().get(sourceModule);
+                for (Dependency dep : source.getDirectDependenciesFromSelf()) {
+                    JavaClass target = dep.getTargetClass();
+                    String targetModule = moduleOf(target.getPackageName(), moduleToPackage);
+                    if (targetModule != null && !targetModule.equals(sourceModule) && !allowed.contains(targetModule)) {
+                        events.add(SimpleConditionEvent.violated(source,
+                            source.getName() + " in " + sourceModule + " depends on " + target.getName() + " in " + targetModule));
+                    }
                 }
             }
+        };
+        return List.of(ArchRuleDefinition.classes()
+            .should(allowedModuleDirections)
+            .allowEmptyShould(true)
+            .as(RuleIds.DIR + ": modules depend only on allowed modules (Principles 3.2)"));
+    }
+
+    private static String moduleOf(String packageName, Map<String, String> moduleToPackage) {
+        String bestModule = null;
+        int bestLength = -1;
+        for (Map.Entry<String, String> entry : moduleToPackage.entrySet()) {
+            String base = entry.getValue();
+            if (isInPackageOrSubpackage(packageName, base) && base.length() > bestLength) {
+                bestModule = entry.getKey();
+                bestLength = base.length();
+            }
         }
-        return rules;
+        return bestModule;
     }
 
     /** A-DOMAIN, Principles 3.2: the domain module uses only the JDK, Jackson annotations, and itself. */
@@ -453,7 +479,7 @@ final class PortalRules {
         return rules;
     }
 
-    /** A-STRING, Principles 3.3 (check 26): no new String("..."), no manual intern. The comparisons themselves ({@code ==}, {@code v.equals("c")}) are a review judgment. */
+    /** A-STRING, Principles 3.3 (check 26): no {@code new String("...")}, no manual intern. The comparisons themselves ({@code ==}, {@code v.equals("c")}) are a review judgment. */
     static List<ArchRule> string() {
         return List.of(ArchRuleDefinition.noClasses()
             .should().callCodeUnitWhere(call("copies a string or interns it", c -> {
@@ -527,13 +553,23 @@ final class PortalRules {
                     || candidate.isAssignableTo("com.fasterxml.jackson.databind.JsonNode");
             }
         };
+        DescribedPredicate<JavaClass> isResponseController = DescribedPredicate.describe(
+            "are @RestController or @Controller+@ResponseBody classes",
+            c -> c.isAnnotatedWith("org.springframework.web.bind.annotation.RestController")
+                || (c.isAnnotatedWith("org.springframework.stereotype.Controller")
+                    && c.isAnnotatedWith("org.springframework.web.bind.annotation.ResponseBody")));
+        DescribedPredicate<JavaMethod> isResponseEndpointMethod = DescribedPredicate.describe(
+            "are declared in @RestController or annotated with @ResponseBody in @Controller",
+            m -> isResponseController.test(m.getOwner())
+                || (m.getOwner().isAnnotatedWith("org.springframework.stereotype.Controller")
+                    && m.isAnnotatedWith("org.springframework.web.bind.annotation.ResponseBody")));
         return List.of(
             ArchRuleDefinition.classes().that(isAdvice).should().beAssignableTo("org.springframework.web.servlet.mvc.method.annotation.ResponseEntityExceptionHandler")
                 .allowEmptyShould(true).as(RuleIds.WEB + ": a controller advice extends ResponseEntityExceptionHandler (Principles 3.8)"),
             ArchRuleDefinition.methods().that().areAnnotatedWith("org.springframework.web.bind.annotation.ExceptionHandler")
                 .should().beDeclaredInClassesThat(isAdvice).allowEmptyShould(true).as(RuleIds.WEB + ": @ExceptionHandler only in the controller advice (Principles 3.8)"),
             ArchRuleDefinition.codeUnits().should(rawBytesBody).allowEmptyShould(true).as(RuleIds.WEB + ": no @RequestBody byte[] (Principles 3.8)"),
-            ArchRuleDefinition.methods().that().areDeclaredInClassesThat().areAnnotatedWith("org.springframework.web.bind.annotation.RestController")
+            ArchRuleDefinition.methods().that(isResponseEndpointMethod)
                 .should(looseResponse).allowEmptyShould(true).as(RuleIds.WEB + ": a controller answers with a record, not a Map, a JSON tree or byte[] (Principles 3.8)"));
     }
 
@@ -604,7 +640,7 @@ final class PortalRules {
     }
 
     /**
-     * A-OPTIONAL-SLOT, Principles 3.3 and check 35 (anti-patterns O1): Optional is a return type for "no result" and nothing else. A field, a method or constructor
+     * A-OPTIONAL-SLOT, Principles 3.3 and check 35 (antipatterns O1): Optional is a return type for "no result" and nothing else. A field, a method or constructor
      * parameter and a record component are all excluded; ArchUnit has no record-component model, but the compiler makes every component a private field and a
      * canonical constructor parameter, so the field and parameter rules cover it. Collection elements ({@code List<Optional<T>>}) are not covered.
      */
@@ -627,7 +663,7 @@ final class PortalRules {
     }
 
     /**
-     * A-OPTIONAL-GET, Principles 3.3 (anti-patterns O2): JDK API Note of Optional.get(): "The preferred alternative to this method is orElseThrow()." The pairs the
+     * A-OPTIONAL-GET, Principles 3.3 (antipatterns O2): JDK API Note of Optional.get(): "The preferred alternative to this method is orElseThrow()." The pairs the
      * bytecode cannot tell apart from legitimate code (isPresent() followed by get(), orElse(null)) are a review item, not a rule.
      */
     static List<ArchRule> optionalGet() {
@@ -638,7 +674,7 @@ final class PortalRules {
     }
 
     /**
-     * A-CHARSET, anti-patterns Z2 (checklist 15): the default character set depends on the host. Flagged: {@code String.getBytes()} without an argument,
+     * A-CHARSET, antipatterns Z2 (checklist 15): the default character set depends on the host. Flagged: {@code String.getBytes()} without an argument,
      * {@code new String(byte[]...)} without a charset, and {@code InputStreamReader} / {@code OutputStreamWriter} constructors without a charset. The ones that
      * name a charset (String name, Charset, CharsetDecoder, CharsetEncoder) pass.
      */
@@ -655,7 +691,7 @@ final class PortalRules {
             .as(RuleIds.CHARSET + ": no String.getBytes(), new String(byte[]...), new InputStreamReader or new OutputStreamWriter without a Charset (anti-patterns Z2)"));
     }
 
-    /** A-SLEEP, anti-patterns D3 (checklist 14): wait for the event (onExit, waitFor(timeout), CountDownLatch, Future.get(timeout)), do not poll with Thread.sleep. */
+    /** A-SLEEP, antipatterns D3 (checklist 14): wait for the event (onExit, waitFor(timeout), CountDownLatch, Future.get(timeout)), do not poll with Thread.sleep. */
     static List<ArchRule> sleep() {
         return List.of(ArchRuleDefinition.noClasses()
             .should().callCodeUnitWhere(call("calls Thread.sleep", c -> "java.lang.Thread".equals(c.getTargetOwner().getName()) && "sleep".equals(c.getTarget().getName())))
@@ -911,91 +947,64 @@ final class PortalRules {
             "jakarta.annotation.Resource",
             "javax.annotation.Resource"
         );
-        List<ArchRule> rules = new ArrayList<>();
-        ArchCondition<JavaClass> componentCondition = noDirectOrNonConfigMetaComponent(springComponent, springConfiguration);
-        for (String ann : forbiddenClassAnnotations) {
-            String simple = ann.substring(ann.lastIndexOf('.') + 1);
-            if (springComponent.equals(ann)) {
-                rules.add(ArchRuleDefinition.classes()
-                    .that().resideInAnyPackage(pureModules)
-                    .should(componentCondition)
-                    .allowEmptyShould(true)
-                    .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " (direct or non-@Configuration meta) in domain/app/ssh/desktop/migrate"));
-                rules.add(ArchRuleDefinition.classes()
-                    .that().resideInAPackage(storePkg)
-                    .should(componentCondition)
-                    .allowEmptyShould(true)
-                    .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " (direct or non-@Configuration meta) in store"));
-                continue;
-            }
-            rules.add(ArchRuleDefinition.noClasses()
-                .that().resideInAnyPackage(pureModules)
-                .should().beAnnotatedWith(ann)
-                .orShould().beMetaAnnotatedWith(ann)
-                .allowEmptyShould(true)
-                .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " (direct or meta) in domain/app/ssh/desktop/migrate"));
-            boolean allowStoreInterfaces = springRepository.equals(ann);
-            var storeClasses = allowStoreInterfaces
-                ? ArchRuleDefinition.noClasses().that().resideInAPackage(storePkg)
-                    .and(DescribedPredicate.describe("are not plain interfaces (annotation types are forbidden)",
-                        c -> !c.isInterface() || c.isAnnotation()))
-                : ArchRuleDefinition.noClasses().that().resideInAPackage(storePkg);
-            rules.add(storeClasses
-                .should().beAnnotatedWith(ann)
-                .orShould().beMetaAnnotatedWith(ann)
-                .allowEmptyShould(true)
-                .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " (direct or meta) "
-                    + (allowStoreInterfaces ? "on concrete classes in store" : "in store")));
-        }
-        ArchCondition<JavaClass> injectionMembersCondition = noInjectionMembers(forbiddenInjectionAnnotations);
-        rules.add(ArchRuleDefinition.classes()
-            .that().resideInAnyPackage(pureModules)
-            .should(injectionMembersCondition)
-            .allowEmptyShould(true)
-            .as(RuleIds.EXPLICIT_WIRING + ": no declared or inherited @Autowired/@Inject/@Resource fields, methods, or parameters in domain/app/ssh/desktop/migrate"));
-        rules.add(ArchRuleDefinition.classes()
-            .that().resideInAPackage(storePkg)
-            .should(injectionMembersCondition)
-            .allowEmptyShould(true)
-            .as(RuleIds.EXPLICIT_WIRING + ": no declared or inherited @Autowired/@Inject/@Resource fields, methods, or parameters in store"));
-        for (String ann : forbiddenInjectionAnnotations) {
-            String simple = ann.substring(ann.lastIndexOf('.') + 1);
-            rules.add(ArchRuleDefinition.noConstructors()
-                .that().areDeclaredInClassesThat().resideInAnyPackage(pureModules)
-                .should().beAnnotatedWith(ann)
-                .orShould().beMetaAnnotatedWith(ann)
-                .allowEmptyShould(true)
-                .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " constructors in domain/app/ssh/desktop/migrate"));
-            rules.add(ArchRuleDefinition.noConstructors()
-                .that().areDeclaredInClassesThat().resideInAPackage(storePkg)
-                .should().beAnnotatedWith(ann)
-                .orShould().beMetaAnnotatedWith(ann)
-                .allowEmptyShould(true)
-                .as(RuleIds.EXPLICIT_WIRING + ": no @" + simple + " constructors in store"));
-        }
-        return rules;
-    }
-
-    private static ArchCondition<JavaClass> noDirectOrNonConfigMetaComponent(String springComponent, String springConfiguration) {
-        return new ArchCondition<>("not be annotated with @Component directly or via non-@Configuration meta-annotations") {
+        String[] allExplicitPackages = {
+            table.packageOf("domain") + "..",
+            table.packageOf("app") + "..",
+            table.packageOf("ssh") + "..",
+            table.packageOf("desktop") + "..",
+            table.packageOf("migrate") + "..",
+            storePkg
+        };
+        String storeBase = table.packageOf("store");
+        ArchCondition<JavaClass> classAnnotationsCondition = new ArchCondition<>("avoid stereotypes and component scanning annotations") {
             @Override
             public void check(JavaClass javaClass, ConditionEvents events) {
+                boolean inStore = isInPackageOrSubpackage(javaClass.getPackageName(), storeBase);
+                boolean plainStoreInterface = inStore && javaClass.isInterface() && !javaClass.isAnnotation();
                 for (JavaAnnotation<JavaClass> annotation : javaClass.getAnnotations()) {
-                    String annName = annotation.getRawType().getName();
+                    JavaClass annType = annotation.getRawType();
+                    String annName = annType.getName();
                     if (springConfiguration.equals(annName)) {
                         continue;
                     }
-                    if (springComponent.equals(annName) || hasMetaAnnotation(annotation.getRawType(), springComponent, new HashSet<>())) {
+                    if (springComponent.equals(annName) || hasMetaAnnotation(annType, springComponent, new HashSet<>())) {
                         events.add(SimpleConditionEvent.violated(javaClass,
-                            javaClass.getName() + " is annotated with @Component directly or via @" + annotation.getRawType().getSimpleName()));
+                            javaClass.getName() + " is annotated with @Component directly or via @" + annType.getSimpleName()));
+                        continue;
+                    }
+                    for (String forbidden : forbiddenClassAnnotations) {
+                        if (springComponent.equals(forbidden)) {
+                            continue;
+                        }
+                        if (plainStoreInterface && springRepository.equals(forbidden)) {
+                            continue;
+                        }
+                        if (forbidden.equals(annName) || hasMetaAnnotation(annType, forbidden, new HashSet<>())) {
+                            String simple = forbidden.substring(forbidden.lastIndexOf('.') + 1);
+                            events.add(SimpleConditionEvent.violated(javaClass,
+                                javaClass.getName() + " is annotated with @" + simple + " directly or via @" + annType.getSimpleName()));
+                        }
                     }
                 }
             }
         };
+        ArchCondition<JavaClass> injectionMembersCondition = noInjectionMembers(forbiddenInjectionAnnotations);
+        return List.of(
+            ArchRuleDefinition.classes()
+                .that().resideInAnyPackage(allExplicitPackages)
+                .should(classAnnotationsCondition)
+                .allowEmptyShould(true)
+                .as(RuleIds.EXPLICIT_WIRING + ": no forbidden stereotype/scan annotations in domain/app/ssh/desktop/migrate or concrete store classes"),
+            ArchRuleDefinition.classes()
+                .that().resideInAnyPackage(allExplicitPackages)
+                .should(injectionMembersCondition)
+                .allowEmptyShould(true)
+                .as(RuleIds.EXPLICIT_WIRING + ": no declared or inherited @Autowired/@Inject/@Resource members, parameters, or constructors in domain/app/ssh/desktop/migrate/store")
+        );
     }
 
     private static ArchCondition<JavaClass> noInjectionMembers(List<String> forbiddenInjectionAnnotations) {
-        return new ArchCondition<>("have no declared or inherited @Autowired/@Inject/@Resource members or parameters") {
+        return new ArchCondition<>("have no declared or inherited @Autowired/@Inject/@Resource members, parameters, or constructors") {
             @Override
             public void check(JavaClass javaClass, ConditionEvents events) {
                 for (JavaField field : javaClass.getAllFields()) {
@@ -1027,6 +1036,11 @@ final class PortalRules {
                     }
                 }
                 for (JavaConstructor constructor : javaClass.getConstructors()) {
+                    String ctorMatched = firstMatchingAnnotation(constructor, forbiddenInjectionAnnotations);
+                    if (ctorMatched != null) {
+                        events.add(SimpleConditionEvent.violated(javaClass,
+                            javaClass.getName() + " has constructor " + constructor.getFullName() + " annotated with @" + ctorMatched));
+                    }
                     for (JavaParameter parameter : constructor.getParameters()) {
                         String paramMatched = firstMatchingAnnotation(parameter, forbiddenInjectionAnnotations);
                         if (paramMatched != null) {

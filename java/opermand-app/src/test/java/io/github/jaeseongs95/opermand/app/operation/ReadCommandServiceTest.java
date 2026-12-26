@@ -58,7 +58,10 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ReadCommandServiceTest {
 
     private static final Instant START = Instant.parse("2026-11-17T00:00:00Z");
@@ -106,6 +109,7 @@ class ReadCommandServiceTest {
         service = new ReadCommandService(targets, new TargetPlatformRegistry(List.of(linux, windows)), intake, operations, DIGESTER, mutableClock);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4058")
     @Test
     @DisplayName("run cancels unexpectedly pending read commands, stops waiting when waitLimit elapses, and unwraps runtime vs checked observe failures")
     void runCoversPendingCancelWaitLimitAndObserveErrors() {

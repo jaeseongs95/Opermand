@@ -19,6 +19,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -32,18 +33,21 @@ import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
 import io.github.jaeseongs95.opermand.store.artifact.FileArtifactPayloadStore;
 import io.github.jaeseongs95.opermand.store.output.OutputFiles;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- *, S2-DB-10: the stores that write sensitive bytes (artifacts, command outputs) use one rule. They create their folders and files private to
- * their owner, they use what exists as it is, whoever else may use it (a folder or a file that others can use is accepted), they refuse what is not a folder or not a
- * regular file, and they refuse a file store on which nothing can be made private. The tests run on whatever file store the machine has (no skip): the folder is opened up
- * with the means of that file store ({@code TestStorage#openUp}), so on a Windows PC they change real NTFS ACLs.
+ * S2-DB-10: stores that write sensitive bytes (artifacts, command outputs) share one rule. They create folders and files private to their owner
+ * and reuse existing entries regardless of broader permissions. They reject non-directories, non-regular files, and file stores with no privacy mechanism.
+ * Tests run on whatever file store the machine provides (no skip), widening permissions via {@code TestStorage#openUp} (real NTFS ACLs on Windows).
  */
+@VeridgerKind("SEC")
 class PrivateStorageStoresTest {
 
     private static final ArtifactId ARTIFACT = new ArtifactId("a".repeat(48));
     private static final OutputId OUTPUT = new OutputId("c".repeat(48));
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0590")
     @Test
     @DisplayName("the artifact store makes its folder and its files private on this file store, and uses them")
     void theArtifactStoreCreatesPrivatePaths(@TempDir Path directory) throws IOException {
@@ -58,6 +62,7 @@ class PrivateStorageStoresTest {
         assertThat(store.length(ARTIFACT)).isEqualTo(3);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0591")
     @Test
     @DisplayName("the artifact store uses a root folder and a payload that others can use, changes no right, and answers every operation")
     void theArtifactStoreUsesWideRights(@TempDir Path directory) throws IOException {
@@ -83,6 +88,7 @@ class PrivateStorageStoresTest {
         assertThat(store.stored()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0592")
     @Test
     @DisplayName("the artifact store refuses a folder in place of a payload and a plain file in place of its root with ARTIFACT_STORAGE_UNSAFE, and keeps both as they are")
     void theArtifactStoreRefusesWhatIsNotAFileOrAFolder(@TempDir Path directory) throws IOException {
@@ -102,6 +108,7 @@ class PrivateStorageStoresTest {
         assertThat(Files.readString(plain)).isEqualTo("keep");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0593")
     @Test
     @DisplayName(", S2-DB-10: a file store that no rule supports is refused by the artifact store with ARTIFACT_STORAGE_UNSAFE, not accepted as not checked, and nothing is created")
     void theArtifactStoreRefusesAFileStoreWithoutARule(@TempDir Path directory) {
@@ -112,6 +119,7 @@ class PrivateStorageStoresTest {
         assertThat(Files.exists(directory.resolve("artifacts"), LinkOption.NOFOLLOW_LINKS)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0594")
     @Test
     @DisplayName("the output folder and its files are created private; a folder and a file that others can use are used as they are")
     void theOutputFilesCreatePrivateAndUseWhatExists(@TempDir Path directory) throws IOException {
@@ -139,6 +147,7 @@ class PrivateStorageStoresTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0595")
     @Test
     @DisplayName("the output folder refuses a plain file in place of a folder and a folder in place of a payload (OUTPUT_CAPTURE_FAILED, the output has no code of its own), and so does a file store without a rule")
     void theOutputFilesRefuseWhatCannotBeUsed(@TempDir Path directory) throws IOException {
@@ -159,7 +168,9 @@ class PrivateStorageStoresTest {
         assertThat(Files.exists(directory.resolve("other"), LinkOption.NOFOLLOW_LINKS)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0596")
     @Test
+    @Tag("stress")
     @DisplayName("several first opens of the same new output file at the same moment all succeed; the file system decides who created each, and each file is owner only")
     void severalFirstOpensOfOneFileAllSucceed(@TempDir Path directory) throws Exception {
         OutputFiles files = new OutputFiles(new StorageRoots(directory, directory.resolve("outputs")), TestStorage.rules());

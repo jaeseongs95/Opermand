@@ -2,6 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { FakeElement } from './helpers/fake-dom.mjs';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UI');
+
+
 
 const docListeners = new Map();
 globalThis.localStorage = { getItem: () => 'en', setItem: () => {}, removeItem: () => {} };
@@ -30,7 +35,7 @@ function jsonResponse(obj, status = 200) {
   };
 }
 
-test('history view renders download link for completed download op and cleans up keydown listeners', async () => {
+test('history view renders download link for completed download op and cleans up keydown listeners', veridgerCase('SSH_PORTAL-TC-UI-0174', async () => {
   docListeners.clear();
   const opId = 'a'.repeat(48);
   let rejectNextInspect = null;
@@ -121,9 +126,9 @@ test('history view renders download link for completed download op and cleans up
   await inspectPromise;
   const alerts = root2.queryAll(n => n.getAttribute('role') === 'alert');
   assert.equal(alerts.length, 0, 'Dismissed inspector should suppress late error alert');
-});
+}));
 
-test('history view uses byte nextOffset for multibyte UTF-8 output and keeps pagination on empty filtered pages', async () => {
+test('history view uses byte nextOffset for multibyte UTF-8 output and keeps pagination on empty filtered pages', veridgerCase('SSH_PORTAL-TC-UI-0175', async () => {
   const opId = 'c'.repeat(48);
   const outputOffsets = [];
   const historyCursors = [];
@@ -205,9 +210,9 @@ test('history view uses byte nextOffset for multibyte UTF-8 output and keeps pag
   const lastPre = preNodes[preNodes.length - 1];
   assert.equal(lastPre?.textContent, '가나다라마바');
   cleanupFn?.();
-});
+}));
 
-test('history view aborts in-flight fetches on route leave and aborts superseded filter queries', async () => {
+test('history view aborts in-flight fetches on route leave and aborts superseded filter queries', veridgerCase('SSH_PORTAL-TC-UI-0176', async () => {
   // 1. Superseded filter change aborts prior /api/history AbortController
   const historySignals = [];
   let callIndex = 0;
@@ -281,9 +286,9 @@ test('history view aborts in-flight fetches on route leave and aborts superseded
   await pending;
   assert.equal(routeSignalCaptured.aborted, true);
   cleanupFn?.();
-});
+}));
 
-test('history view covers filters, date validation, pagination back, import draft, format switch, and error paths', async () => {
+test('history view covers filters, date validation, pagination back, import draft, format switch, and error paths', veridgerCase('SSH_PORTAL-TC-UI-0177', async () => {
   docListeners.clear();
   const opCmd = 'd'.repeat(48);
   const opEmpty = 'e'.repeat(48);
@@ -474,9 +479,9 @@ test('history view covers filters, date validation, pagination back, import draf
   } finally {
     globalThis.sessionStorage = prevSessionStorage;
   }
-});
+}));
 
-test('history-view blocks unsafe downloadUrl schemes and preserves page state when pagination fails', async () => {
+test('history-view blocks unsafe downloadUrl schemes and preserves page state when pagination fails', veridgerCase('SSH_PORTAL-TC-UI-0178', async () => {
   const opDl = 'c'.repeat(48);
   let failNextPage = false;
   globalThis.fetch = async (url, opts = {}) => {
@@ -538,4 +543,4 @@ test('history-view blocks unsafe downloadUrl schemes and preserves page state wh
   await new Promise(r => setTimeout(r, 15));
   assert.ok(root.queryAll(n => n.textContent.includes('Page 2')).length > 0);
   cleanupFn?.();
-});
+}));

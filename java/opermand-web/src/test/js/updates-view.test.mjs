@@ -3,6 +3,11 @@ import test from 'node:test';
 import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 import { assertAbortsOnRouteLeave } from './helpers/test-fixtures.mjs';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UI');
+
+
 class FakeElement extends BaseFakeElement {
   removeAttribute(k) {
     super.removeAttribute(k);
@@ -31,7 +36,7 @@ function jsonResponse(obj, status = 200) {
   };
 }
 
-test('renderUpdatesView shows versions, supports two-step confirmation, step-up reauth, and refresh', async () => {
+test('renderUpdatesView shows versions, supports two-step confirmation, step-up reauth, and refresh', veridgerCase('SSH_PORTAL-TC-UI-0233', async () => {
   const calls = [];
   let updateAttempt = 0;
   let notifiedVersion = null;
@@ -111,9 +116,9 @@ test('renderUpdatesView shows versions, supports two-step confirmation, step-up 
   await checkBtn.click();
   await new Promise(r => setTimeout(r, 10));
   assert.equal(calls.some(c => c.url === '/api/version?refresh=1'), true);
-});
+}));
 
-test('renderUpdatesView explains unsupported self-update environments, blocks unsafe release URLs, and handles fetch errors', async () => {
+test('renderUpdatesView explains unsupported self-update environments, blocks unsafe release URLs, and handles fetch errors', veridgerCase('SSH_PORTAL-TC-UI-0234', async () => {
   globalThis.fetch = async () => jsonResponse({
     currentVersion: '4.3.4',
     latestVersion: '4.4.0',
@@ -139,9 +144,9 @@ test('renderUpdatesView explains unsupported self-update environments, blocks un
   await renderUpdatesView(root, { onVersionUpdated: v => { errNotified = Boolean(v?.__error); } });
   assert.equal(errNotified, true);
   assert.equal(root.queryAll(n => (n.textContent || '').includes('Version unavailable')).length > 0, true);
-});
+}));
 
-test('renderUpdatesView ignores stale out-of-order version responses and errors after manual refresh', async () => {
+test('renderUpdatesView ignores stale out-of-order version responses and errors after manual refresh', veridgerCase('SSH_PORTAL-TC-UI-0235', async () => {
   let resolveSlowInitial;
   const updates = [];
   globalThis.fetch = async url => {
@@ -191,9 +196,9 @@ test('renderUpdatesView ignores stale out-of-order version responses and errors 
 
   assert.equal(updates.at(-1)?.latestVersion, '4.5.0', 'Stale initial response must not overwrite newer onVersionUpdated');
   assert.equal(root.queryAll(n => n.id === 'updates-apply-btn').length, 1, 'Stale initial response must not remove apply button');
-});
+}));
 
-test('renderUpdatesView detects version rollback after restart downtime and surfaces rollback error instead of success', async () => {
+test('renderUpdatesView detects version rollback after restart downtime and surfaces rollback error instead of success', veridgerCase('SSH_PORTAL-TC-UI-0236', async () => {
   let versionCalls = 0;
   let sessionCalls = 0;
   let cleanupFn = null;
@@ -246,8 +251,8 @@ test('renderUpdatesView detects version rollback after restart downtime and surf
     cleanupFn?.();
     globalThis.setInterval = origSetInterval;
   }
-});
+}));
 
-test('renderUpdatesView propagates route AbortSignal and cancels in-flight version fetch on route leave', async () => {
+test('renderUpdatesView propagates route AbortSignal and cancels in-flight version fetch on route leave', veridgerCase('SSH_PORTAL-TC-UI-0237', async () => {
   await assertAbortsOnRouteLeave('updates', renderUpdatesView);
-});
+}));

@@ -13,7 +13,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.TransactionDefinition;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionOperations;
 import org.springframework.transaction.support.TransactionSynchronization;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
@@ -168,28 +167,29 @@ public class CapacityService implements ConcurrencyLimitsSource, StartupStep {
      * Runs inside one transaction: maintenance, version, and target validation are checked against read-only state before any write or default initialization, so a refusal
      * never mutates or initializes the database.
      */
-    @Transactional
     public CapacityState update(long expectedVersion, CapacityState proposed) {
         Objects.requireNonNull(proposed, "proposed");
-        if (maintenance.occupied()) {
-            throw new RequestRefusedException(RequestErrorCode.MAINTENANCE_ACTIVE);
-        }
-        Optional<CapacityState> existing = store.read();
-        CapacityState current = existing.orElseGet(this::defaults);
-        if (current.version() != expectedVersion) {
-            throw new RequestRefusedException(CapacityErrorCode.CAPACITY_REVISION_CONFLICT);
-        }
-        requireKnownTargets(current, proposed.targets());
-        if (existing.isEmpty()) {
-            try {
-                store.initialize(current);
-            } catch (DuplicateKeyException e) {
-                throw new RequestRefusedException(CapacityErrorCode.CAPACITY_REVISION_CONFLICT, e);
+        return Objects.requireNonNull(writeTx.execute(_ -> {
+            if (maintenance.occupied()) {
+                throw new RequestRefusedException(RequestErrorCode.MAINTENANCE_ACTIVE);
             }
-        }
-        CapacityState updated = store.compareAndSet(expectedVersion, proposed);
-        publishAfterCommit(updated);
-        return updated;
+            Optional<CapacityState> existing = store.read();
+            CapacityState current = existing.orElseGet(this::defaults);
+            if (current.version() != expectedVersion) {
+                throw new RequestRefusedException(CapacityErrorCode.CAPACITY_REVISION_CONFLICT);
+            }
+            requireKnownTargets(current, proposed.targets());
+            if (existing.isEmpty()) {
+                try {
+                    store.initialize(current);
+                } catch (DuplicateKeyException e) {
+                    throw new RequestRefusedException(CapacityErrorCode.CAPACITY_REVISION_CONFLICT, e);
+                }
+            }
+            CapacityState updated = store.compareAndSet(expectedVersion, proposed);
+            publishAfterCommit(updated);
+            return updated;
+        }), "updated");
     }
 
     private void publishAfterCommit(CapacityState updated) {

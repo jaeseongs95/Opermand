@@ -40,11 +40,14 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactIdGenerator;
 import io.github.jaeseongs95.opermand.store.StorageRoots;
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The file store on a real folder (JUnit's {@code @TempDir}), no Spring. Whether the folder's file store has POSIX permissions, symbolic links or hard-link counts
  * is asked of the file store (never of the operating system's name); a case that is about one of them runs only where the file store has it, and says so.
  */
+@VeridgerKind("INT")
 class FileArtifactPayloadStoreTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(FileArtifactPayloadStoreTest.class);
@@ -54,6 +57,7 @@ class FileArtifactPayloadStoreTest {
     private final ArtifactIdGenerator ids = new ArtifactIdGenerator(new SecureRandom());
     private final ArtifactFixtures fixtures = new ArtifactFixtures();
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0571")
     @Test
     @DisplayName("an append writes at the end; an unacknowledged tail is cut back by truncate; a wrong offset, an oversize chunk and a truncate past the end are refused; the file ends up byte for byte the original")
     void aTailIsCutBackAndTheFileIsTheOriginal(@TempDir Path dir) throws IOException {
@@ -81,6 +85,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(read(store, id)).isEqualTo(expected);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0572")
     @Test
     @DisplayName("S2-DB-09 (file half): when append returns, every byte is already in the file that another reader sees, so the metadata commit that follows can only be behind the bytes")
     void theBytesAreInTheFileWhenAppendReturns(@TempDir Path dir) throws IOException {
@@ -97,6 +102,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(read(storeIn(dir), id)).isEqualTo(data);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0573")
     @Test
     @DisplayName("binary bytes with CR, LF and a byte over 127 are stored and read back unchanged, and the open read reports its size")
     void binaryBytesRoundTrip(@TempDir Path dir) throws IOException {
@@ -112,6 +118,7 @@ class FileArtifactPayloadStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0574")
     @Test
     @DisplayName("a missing file is NOT_FOUND for length and open, delete of a missing file is a no-op, and an append at an offset past zero does not create a file")
     void missingFilesAreAnswered(@TempDir Path dir) {
@@ -132,6 +139,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(store.stored()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0575")
     @Test
     @DisplayName("the root folder is created when it is not there, as a folder (not a link), empty, private to the owner where the file store has POSIX permissions")
     void theRootIsPreparedPrivately(@TempDir Path dir) throws IOException {
@@ -157,6 +165,7 @@ class FileArtifactPayloadStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0576")
     @Test
     @DisplayName("a plain file where the root folder should be is refused and its content is kept")
     void aPlainFileAsRootIsRefused(@TempDir Path dir) throws IOException {
@@ -170,6 +179,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(Files.readString(root, StandardCharsets.UTF_8)).isEqualTo("keep");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0577")
     @Test
     @Tag("fs-links")
     @DisplayName("a symbolic link as the root folder is refused with ARTIFACT_STORAGE_UNSAFE without touching the target (runs where the file store allows symbolic links)")
@@ -187,6 +197,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(Files.readString(sentinel, StandardCharsets.UTF_8)).isEqualTo("untouched");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0578")
     @Test
     @Tag("fs-links")
     @DisplayName("a symbolic link in place of a payload is refused by read/write/list operations without touching the target, and delete removes only the link (runs where the file store allows symbolic links)")
@@ -213,6 +224,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(Files.readAllBytes(target)).isEqualTo(before);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0579")
     @Test
     @DisplayName("a payload with a second hard link is used as it is; deleting it removes the name only")
     void aHardLinkedPayloadIsUsed(@TempDir Path dir) throws IOException {
@@ -236,6 +248,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(store.stored()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0580")
     @Test
     @DisplayName("a folder in place of a payload and a symbolic link whose target is missing are refused by every operation with ARTIFACT_STORAGE_UNSAFE and are left as they are")
     void whatIsNotARegularFileIsRefused(@TempDir Path dir) throws IOException {
@@ -257,6 +270,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(artifacts.resolve(folderId.value())).isDirectory();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0581")
     @Test
     @Tag("fs-links")
     @DisplayName("a symbolic link whose target is missing is not a regular file: it is refused with ARTIFACT_STORAGE_UNSAFE and stays a link (runs where the file store allows symbolic links)")
@@ -273,6 +287,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(Files.isSymbolicLink(dangling)).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0582")
     @Test
     @DisplayName("a payload and a root folder that others can use are used as they are, and no right is changed")
     void widePayloadsAreUsed(@TempDir Path dir) throws IOException {
@@ -289,6 +304,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(store.stored()).containsExactly(id);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0583")
     @Test
     @DisplayName("a payload without metadata is moved to the orphans folder with every byte; a second one of the same id gets its own name; delete never touches the orphans")
     void aQuarantinedPayloadKeepsItsBytes(@TempDir Path dir) throws IOException {
@@ -313,6 +329,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(Files.readAllBytes(orphans.resolve(id.value() + "-1"))).isEqualTo(rawSecond);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0584")
     @Test
     @DisplayName("(file half): quarantined bytes keep their content and their modification time through every later operation of the store")
     void quarantinedBytesAreNotRewritten(@TempDir Path dir) throws IOException {
@@ -335,6 +352,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(Files.getLastModifiedTime(kept)).isEqualTo(modified);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0585")
     @Test
     @DisplayName("(file half): after appends, a quarantine and a delete, the folder holds regular files only (no link), each with one name and, where POSIX permissions exist, private to the owner")
     void theFolderStaysClean(@TempDir Path dir) throws IOException {
@@ -369,6 +387,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(store.stored()).containsExactly(kept);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0586")
     @Test
     @DisplayName("(file half): a second writer of the same file is refused as ARTIFACT_BUSY while another holder has it locked, and the file is not changed")
     void aLockedFileIsBusy(@TempDir Path dir) throws IOException {
@@ -387,6 +406,7 @@ class FileArtifactPayloadStoreTest {
         assertThat(store.append(id, 2, new byte[] {3}).storedBytes()).isEqualTo(3);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0587")
     @Test
     @DisplayName("sentinel write lock at Long.MAX_VALUE - 1 blocks concurrent writes as ARTIFACT_BUSY without blocking reads of data bytes on Windows")
     void sentinelWriteLockDoesNotBlockConcurrentReads(@TempDir Path dir) throws IOException {
@@ -405,6 +425,7 @@ class FileArtifactPayloadStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0588")
     @Test
     @DisplayName("quarantine retries boundedly on transient AccessDeniedException")
     void quarantineRetriesOnTransientAccessDenied(@TempDir Path dir) {
@@ -431,7 +452,9 @@ class FileArtifactPayloadStoreTest {
         assertThat(Files.exists(roots.artifacts().resolve("orphans").resolve(id.value()))).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0589")
     @Test
+    @Tag("stress")
     @DisplayName("first chunks of the same artifact that arrive together give one winner, and every other one is told BUSY or CHUNK_CONFLICT, never a storage failure")
     void firstChunksThatArriveTogetherAreNeverAStorageFailure(@TempDir Path dir) throws Exception {
         FileArtifactPayloadStore store = storeIn(dir);
@@ -471,6 +494,7 @@ class FileArtifactPayloadStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0590")
     @Test
     @DisplayName("Refuses invalid offset/length, corrupted PAE1 payloads, transient AccessDeniedException retries, and ignores non-artifact files in orphans")
     void exercisesPayloadStoreErrorAndRetryBranches(@TempDir Path dir) throws IOException {
@@ -530,6 +554,7 @@ class FileArtifactPayloadStoreTest {
         assertRefused(() -> alwaysDenied.quarantine(failId), ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0591")
     @Test
     @Tag("windows-only")
     @DisplayName("an unprivileged Windows NTFS junction (mklink /J) as artifacts root or payload entry is refused with ARTIFACT_STORAGE_UNSAFE")
@@ -556,6 +581,7 @@ class FileArtifactPayloadStoreTest {
         }, ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0592")
     @Test
     @DisplayName("held() refuses a linked orphans directory (NTFS junction on Windows, symlink on POSIX) without reading external files")
     void heldRefusesLinkedOrphansDirectory(@TempDir Path dir) throws Exception {

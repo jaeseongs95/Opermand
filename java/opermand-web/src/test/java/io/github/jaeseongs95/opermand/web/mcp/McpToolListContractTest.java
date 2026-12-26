@@ -17,11 +17,14 @@ import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.web.presentation.SourceOffer;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * verifies the 24 product MCP tool definitions against {@code contract/mcp/tools/*.json}
  * (names, descriptions, {@code inputSchema}, {@code outputSchema}, {@code annotations}, {@code _meta}).
  */
+@VeridgerKind("INT")
 class McpToolListContractTest {
 
     private static final List<String> ALL_TOOLS = List.of(
@@ -38,6 +41,7 @@ class McpToolListContractTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final McpJsonMapper mcpJson = new JacksonMcpJsonMapper(json);
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0410")
     @Test
     @DisplayName("all 24 product tool specs match the contract baseline descriptions, schemas, annotations, and _meta")
     void allTwentyFourToolsMatchBaseline() {

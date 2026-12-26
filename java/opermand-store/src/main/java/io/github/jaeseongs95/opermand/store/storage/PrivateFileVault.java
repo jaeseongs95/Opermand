@@ -707,7 +707,7 @@ public final class PrivateFileVault {
         }
     }
 
-    /** Writes all bytes of {@code bytes} to {@code channel}, failing if a write makes no progress. */
+    /** Writes all bytes of {@code bytes} to {@code channel}, failing when writing makes no progress. */
     public static void writeFully(FileChannel channel, byte[] bytes) throws IOException {
         ByteBuffer buffer = ByteBuffer.wrap(bytes);
         while (buffer.hasRemaining()) {

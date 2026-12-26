@@ -20,8 +20,11 @@ import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.schedule.SaturationReason;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The queue refusals are five different answers, and none of them is a connection failure (S3-SS-03, S3-UC-01). */
+@VeridgerKind("UNIT")
 class AdmissionGateTest {
 
     private final AdmissionGate gate = new AdmissionGate();
@@ -39,6 +42,7 @@ class AdmissionGateTest {
         throw new AssertionError("The decision was not refused");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3928")
     @Test
     @DisplayName("S3-SS-03 an admitted request passes, and every refusal is given before anything was sent to a target")
     void admittedPassesRefusedStopsBeforeTheTarget() {
@@ -51,6 +55,7 @@ class AdmissionGateTest {
         assertThat(refusal(new AdmissionDecision.RejectedMaintenance()).code()).isEqualTo(RequestErrorCode.MAINTENANCE_ACTIVE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3929")
     @Test
     @DisplayName("S3-SS-03 a full request store, a full execution queue and an exhausted reconciliation budget have three different codes; a full queue may be retried")
     void threeLimitsThreeCodes() {
@@ -64,6 +69,7 @@ class AdmissionGateTest {
         assertThat(Set.of(store, queue, budget)).doesNotContain(ExecutionErrorCode.SSH_CONNECT_FAILED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3930")
     @Test
     @DisplayName("S3-SS-03 a saturated queue is never an SSH failure: every reason has a queue code, and the unknown budget keeps its own")
     void saturationIsNotAConnectionFailure() {

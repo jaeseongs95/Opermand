@@ -40,7 +40,10 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import io.github.jaeseongs95.opermand.server.AdminWebConfiguration;
 import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class OperationWatchBatchFunctionalTest {
 
     private static final String MCP_TOKEN = "mcp-watch-func-token";
@@ -77,6 +80,7 @@ class OperationWatchBatchFunctionalTest {
     private record Reply(int status, HttpHeaders headers, String body) {
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1013")
     @Test
     @DisplayName("POST /api/operations/watch wakes asynchronously on deny, enforces Cache-Control: no-store, and blocks revoked device tokens on wake")
     void batchWatchWakesOnDenyAndEnforcesRevocation(@TempDir Path root) throws Exception {

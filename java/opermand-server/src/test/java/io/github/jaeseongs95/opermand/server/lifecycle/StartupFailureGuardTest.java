@@ -14,12 +14,16 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.app.storage.UnsafeStorageException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+@VeridgerKind("UNIT")
 class StartupFailureGuardTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4306")
     @Test
     @DisplayName("restores backup once with exit code 75 on first startup failure, then halts loop with exit code 78")
     void rollsBackOnceThenHaltsRestartLoop(@TempDir Path dir) throws Exception {
@@ -39,6 +43,7 @@ class StartupFailureGuardTest {
         assertThat(secondCode).isEqualTo(ExitCodeRestartRequester.CONFIG_ERROR_EXIT_STATUS);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4307")
     @Test
     @DisplayName("returns exit code 78 when no pending marker exists or marker is corrupted, and clears marker on healthy startup")
     void handlesMissingAndCorruptedMarker(@TempDir Path dir) throws Exception {
@@ -79,6 +84,7 @@ class StartupFailureGuardTest {
         assertThat(Files.exists(latestBak)).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4308")
     @Test
     @Tag("windows-only")
     @DisplayName("rejects unprivileged Windows NTFS junctions on pending marker target or backup ancestors")
@@ -101,6 +107,7 @@ class StartupFailureGuardTest {
         assertThat(junctionDataGuard.hasPending()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4309")
     @Test
     @DisplayName("rejects UNC, mixed-slash UNC, Win32 device, and reserved device paths in constructor and marker paths before OS I/O")
     void rejectsUncAndDevicePathsBeforeIo(@TempDir Path dir) {
@@ -126,6 +133,7 @@ class StartupFailureGuardTest {
             .isInstanceOf(UncheckedIOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4310")
     @Test
     @DisplayName("atomicCopy streams multi-chunk backups over 64 KiB byte-for-byte and enforces byte limit with temp file cleanup")
     void atomicCopyStreamsMultiChunkAndCleansTempOnLimitExceeded(@TempDir Path dir) throws Exception {
@@ -190,6 +198,7 @@ class StartupFailureGuardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4311")
     @Test
     @DisplayName("writePending preserves primary atomicMove IOException and attaches cleanup IOException as suppressed")
     void writeMarkerPreservesPrimaryExceptionWhenCleanupAlsoFails(@TempDir Path dir) throws Exception {
@@ -224,6 +233,7 @@ class StartupFailureGuardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4312")
     @Test
     @DisplayName("pendingBackupPath returns normalized path for valid markers and empty for absent, corrupt, unsafe, or oversized markers")
     void pendingBackupPathHandlesAbsentValidCorruptAndOversizedMarkers(@TempDir Path dir) throws Exception {
@@ -268,6 +278,7 @@ class StartupFailureGuardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4313")
     @Test
     @DisplayName("returns exit code 78 instead of throwing when rollback atomicCopy succeeds but marker update throws UncheckedIOException")
     void handleStartupFailureReturnsConfigErrorWhenMarkerUpdateThrowsUncheckedIo(@TempDir Path dir) throws IOException {
@@ -296,6 +307,7 @@ class StartupFailureGuardTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4314")
     @Test
     @DisplayName("rejects malformed UTF-8 pending markers and paths containing CR or LF")
     void rejectsMalformedUtf8MarkerAndLineBreakPaths(@TempDir Path dir) throws Exception {

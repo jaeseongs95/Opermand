@@ -21,11 +21,14 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.path.PosixRemotePath;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The registry with a small budget (128 bytes, 64 per file, no disk margin), where the three refusals of {@code reserve} can be provoked with a few rows. The
  * disk is never short here, so a refusal is always the budget's or the per-file limit's (asked for exactly that separation).
  */
+@VeridgerKind("INT")
 @StoreTest
 @Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactTestStorage.class})
 class JdbcArtifactRegistryBudgetTest {
@@ -49,6 +52,7 @@ class JdbcArtifactRegistryBudgetTest {
         return registry.reserve(spec, fixtures.at(), ArtifactFixtures.UNLIMITED_DISK);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0594")
     @Test
     @DisplayName("S3-AR-02 (store half): when the budget is used up even a 1 byte file is refused as BudgetExceeded, with the numbers (the live rows), and no row is created")
     void aSmallFileIsRefusedByTheBudgetAndNothingIsStored() {
@@ -64,6 +68,7 @@ class JdbcArtifactRegistryBudgetTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(128);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0595")
     @Test
     @DisplayName("(store half): a row in DELETING charges nothing, so a file that cannot be deleted does not refuse new transfers; the same reservation is refused while the row is live")
     void aRowBeingDeletedChargesNothing() {
@@ -78,6 +83,7 @@ class JdbcArtifactRegistryBudgetTest {
         assertThat(registry.deleting()).extracting(ArtifactRecord::id).containsExactly(dying);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0596")
     @Test
     @DisplayName("(store half): a row in CONSUMING charges nothing (its bytes are being moved out or removed), the tombstone after it charges one byte")
     void aRowInUseChargesNothing() {
@@ -92,6 +98,7 @@ class JdbcArtifactRegistryBudgetTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0597")
     @Test
     @DisplayName("(store half): the announced size of a download is judged by the budget without the download's own charge: a 1 KB-like small file fits where the largest file would not, a size that does not fit is BudgetExceeded and changes nothing")
     void anAnnouncedSizeIsJudgedByTheBudget() {
@@ -106,6 +113,7 @@ class JdbcArtifactRegistryBudgetTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(128);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0598")
     @Test
     @DisplayName("(budget half): two 64 byte files fill a 128 byte budget across targets, the third is refused, a release lets it in, releasing all returns the budget to zero")
     void theBudgetIsGlobalAcrossTargets() {
@@ -124,6 +132,7 @@ class JdbcArtifactRegistryBudgetTest {
         assertThat(registry.budget().remainingBytes()).isEqualTo(128);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0599")
     @Test
     @DisplayName("(store half): a refused reservation changes nothing, a released one gives its bytes back at once, and the remaining budget is what the next request sees")
     void aRefusedReservationLeavesTheBudgetAlone() {
@@ -139,6 +148,7 @@ class JdbcArtifactRegistryBudgetTest {
         assertThat(fixtures.reservedId(reserve(fixtures.upload(64)))).isNotEqualTo(second);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0600")
     @Test
     @DisplayName("items are not counted, bytes are: 101 empty files fit, the budget stops at 128 empty files and the 129th is refused")
     void emptyFilesChargeOneByteEach() {
@@ -152,6 +162,7 @@ class JdbcArtifactRegistryBudgetTest {
         assertThat(reserve(fixtures.upload(0))).isEqualTo(new ArtifactReservation.BudgetExceeded(0, 128, 128));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0601")
     @Test
     @DisplayName("a file over the per-file limit is refused as FileTooLarge with the limit, even when the budget has room")
     void aFileOverTheLimitIsRefused() {
@@ -160,6 +171,7 @@ class JdbcArtifactRegistryBudgetTest {
         assertThat(fixtures.reservedId(reserve(fixtures.upload(64)))).isNotNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0602")
     @Test
     @DisplayName("with the budget full a further begin is refused; once the expired partial upload is released the capacity is free again")
     void releasingAnExpiredUploadFreesTheCapacity() {

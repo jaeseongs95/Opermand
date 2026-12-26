@@ -1,11 +1,8 @@
 package io.github.jaeseongs95.opermand.server.config;
 
 import java.net.URI;
-import java.nio.ByteBuffer;
-import java.nio.CharBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -508,7 +505,7 @@ public record BridgeProperties(
             return;
         }
         for (SecretValue existing : seen) {
-            if (secretEquals(existing, candidate)) {
+            if (existing.constantTimeEquals(candidate)) {
                 throw new IllegalArgumentException("Configured bearer tokens must be distinct");
             }
         }
@@ -577,7 +574,7 @@ public record BridgeProperties(
         }
     }
 
-    private static String trimSlashes(String value) {
+    public static String trimSlashes(String value) {
         int start = 0;
         int end = value.length();
         while (start < end && value.charAt(start) == '/') {
@@ -587,37 +584,6 @@ public record BridgeProperties(
             end--;
         }
         return value.substring(start, end);
-    }
-
-    private static boolean secretEquals(SecretValue first, SecretValue second) {
-        char[] c1 = first.reveal();
-        char[] c2 = second.reveal();
-        try {
-            byte[] b1 = encodeUtf8(c1);
-            byte[] b2 = encodeUtf8(c2);
-            try {
-                return MessageDigest.isEqual(b1, b2);
-            } finally {
-                Arrays.fill(b1, (byte) 0);
-                Arrays.fill(b2, (byte) 0);
-            }
-        } finally {
-            Arrays.fill(c1, '\0');
-            Arrays.fill(c2, '\0');
-        }
-    }
-
-    private static byte[] encodeUtf8(char[] chars) {
-        ByteBuffer buf = StandardCharsets.UTF_8.encode(CharBuffer.wrap(chars));
-        try {
-            byte[] bytes = new byte[buf.remaining()];
-            buf.get(bytes);
-            return bytes;
-        } finally {
-            if (buf.hasArray()) {
-                Arrays.fill(buf.array(), (byte) 0);
-            }
-        }
     }
 
     /**

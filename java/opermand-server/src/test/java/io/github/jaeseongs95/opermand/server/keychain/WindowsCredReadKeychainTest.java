@@ -23,11 +23,14 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.app.remote.KeychainLookupResult;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Verifies {@link WindowsCredReadKeychain} against the real Windows Credential Manager via JDK 25 FFM
  * ({@code Advapi32.dll!CredWriteW} / {@code CredReadW} / {@code CredDeleteW}) when {@code Advapi32} is present.
  */
+@VeridgerKind("SEC")
 class WindowsCredReadKeychainTest {
 
     private static final int CRED_TYPE_GENERIC = 1;
@@ -55,6 +58,7 @@ class WindowsCredReadKeychainTest {
     private static final VarHandle BLOB = CREDENTIAL_W_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("CredentialBlob"));
     private static final VarHandle PERSIST = CREDENTIAL_W_LAYOUT.varHandle(MemoryLayout.PathElement.groupElement("Persist"));
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0953")
     @Test
     @Tag("fs-acl")
     @DisplayName("Real Windows Credential Manager FFM roundtrip reads UTF-16LE secret and returns NotFound after delete")
@@ -62,7 +66,7 @@ class WindowsCredReadKeychainTest {
         WindowsCredReadKeychain keychain = WindowsCredReadKeychain.tryCreate();
         assertThat(keychain).as("Advapi32.dll available on Windows").isNotNull();
 
-        SymbolLookup advapi32 = WindowsCredReadKeychain.libraryLookup("Advapi32", Arena.global());
+        SymbolLookup advapi32 = WindowsCredReadKeychain.libraryLookup(Arena.global());
         Linker linker = Linker.nativeLinker();
         MethodHandle credWriteW = WindowsCredReadKeychain.downcallHandle(
             linker,
@@ -148,6 +152,7 @@ class WindowsCredReadKeychainTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0954")
     @Test
     @DisplayName("decodeCredentialBlob handles UTF-16LE (including non-ASCII Hangul without 0x00 bytes), BOM, and UTF-8 payloads")
     void decodesUtf16LeAndUtf8() {
@@ -163,6 +168,7 @@ class WindowsCredReadKeychainTest {
         assertThat(WindowsCredReadKeychain.decodeCredentialBlob(new byte[] {(byte) 0xEF, (byte) 0xBB, (byte) 0xBF})).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0955")
     @Test
     @DisplayName("decodeCredentialBlob and lookup fail closed on malformed UTF-8 BOM and odd-length blobs")
     void rejectsMalformedUtf8BomAndOddLengthBlobs() throws Throwable {
@@ -208,6 +214,7 @@ class WindowsCredReadKeychainTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0956")
     @Test
     @DisplayName("rejects NUL/control characters in service/account and allocateWideString")
     void rejectsControlCharsAndNul() {
@@ -220,6 +227,7 @@ class WindowsCredReadKeychainTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0957")
     @Test
     @DisplayName("resolveGetLastErrorHandle returns null when GetLastError is absent (Linux/macOS captured state)")
     void resolvesNullWhenGetLastErrorAbsent() {
@@ -233,6 +241,7 @@ class WindowsCredReadKeychainTest {
         assertThat(WindowsCredReadKeychain.resolveGetLastErrorHandle(winLayout)).isNotNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0958")
     @Test
     @DisplayName("tryCreate and lookup propagate JVM Error instead of swallowing it as null or Unavailable")
     void propagatesJvmErrorsInsteadOfSwallowing() throws Exception {

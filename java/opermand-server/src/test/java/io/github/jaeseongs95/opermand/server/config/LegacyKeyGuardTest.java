@@ -14,11 +14,15 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class LegacyKeyGuardTest {
 
     private final LegacyKeyGuard guard = new LegacyKeyGuard();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4353")
     @ParameterizedTest
     @ValueSource(strings = {
         "BRIDGE_ACCESS_TEAM_DOMAIN",
@@ -46,6 +50,7 @@ class LegacyKeyGuardTest {
             .hasMessageNotContaining(sensitiveValue);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4354")
     @Test
     @DisplayName("rejects unknown BRIDGE_* and bridge.* keys while accepting all allowed keys and non-bridge keys")
     void rejectsUnknownBridgeKeysAndAllowsValidKeys() {
@@ -65,6 +70,7 @@ class LegacyKeyGuardTest {
         guard.validate(valid);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4355")
     @Test
     @DisplayName("Applies default H2 JDBC URL under BRIDGE_DATA_DIR only when spring.datasource.url is unset")
     void appliesDefaultH2DatasourceUrl(@TempDir Path dir) {

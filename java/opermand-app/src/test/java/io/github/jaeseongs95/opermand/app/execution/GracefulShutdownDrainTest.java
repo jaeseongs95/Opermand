@@ -38,12 +38,16 @@ import io.github.jaeseongs95.opermand.domain.id.OperationId;
 import io.github.jaeseongs95.opermand.domain.schedule.ConcurrencyLimits;
 import io.github.jaeseongs95.opermand.domain.schedule.OperationScheduler;
 import io.github.jaeseongs95.opermand.domain.schedule.SchedulingDecision;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class GracefulShutdownDrainTest {
 
     private static final OperationId OP_1 = new OperationId("a".repeat(48));
     private static final OperationId OP_2 = new OperationId("b".repeat(48));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3984")
     @Test
     @DisplayName("RunningExecutions.awaitEmpty returns immediately when empty and wakes promptly when last active execution releases")
     void awaitEmptyWaitsForActiveReleaseAndHandlesTimeout() throws Exception {
@@ -76,6 +80,7 @@ class GracefulShutdownDrainTest {
         assertThat(running.count()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3985")
     @Test
     @DisplayName("ExecutionDispatcher stops claiming new work on shutdown and drains active executions before transport teardown")
     void dispatcherClosesAdmissionAndDrainsActiveExecutions() throws InterruptedException {
@@ -173,6 +178,7 @@ class GracefulShutdownDrainTest {
         throw new IllegalStateException("Target thread did not enter waiting state cleanly");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3986")
     @Test
     @DisplayName("ExecutionDispatcher exits an active drain round promptly and does not reschedule once closeAndDrain closes admission")
     void drainStopsClaimingAndDoesNotRescheduleWhenClosedMidRound() {
@@ -246,6 +252,7 @@ class GracefulShutdownDrainTest {
         verify(deferredScheduler, never()).select(any());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3987")
     @Test
     @DisplayName("ExecutionDispatcher.closeAndDrain waits for an in-flight drain round finishing claim() and start() before returning")
     void closeAndDrainWaitsForConcurrentClaimAndStartSettlement() throws Exception {

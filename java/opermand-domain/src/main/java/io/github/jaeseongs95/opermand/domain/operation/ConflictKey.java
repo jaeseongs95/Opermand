@@ -4,8 +4,8 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import java.util.Objects;
 
 /**
- * Names the resource an operation works on, so that two operations on the same resource of the same target revision never run together and an operation whose
- * result is unknown keeps the resource fenced until the owner reconciles it (2.x operation-scheduler.mjs:99, operation-store.mjs:257).
+ * Names the resource an operation works on so that two operations on the same resource and target revision never run together. An operation whose result is
+ * unknown keeps the resource fenced until the owner reconciles it (2.x operation-scheduler.mjs:99, operation-store.mjs:257).
  */
 public sealed interface ConflictKey permits ConflictKey.None, ConflictKey.Of {
 

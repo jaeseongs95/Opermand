@@ -57,12 +57,16 @@ import io.github.jaeseongs95.opermand.web.security.OAuthDcrRateLimiter;
 import io.github.jaeseongs95.opermand.web.security.SourceAddressKey;
 import io.github.jaeseongs95.opermand.web.security.WebSecuritySettings;
 import java.util.concurrent.atomic.AtomicReference;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class OAuthBearerAndCookieTest {
 
     private static final Instant T0 = Instant.parse("2026-12-09T10:00:00Z");
     private static final String PUBLIC_URL = "https://mcp.example/mcp";
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0300")
     @Test
     void oauthBearerAuthenticatorCoversAllOutcomes() throws Exception {
         KeyPair kp = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
@@ -142,6 +146,7 @@ class OAuthBearerAndCookieTest {
         assertThat(auth.authenticate(missingScopeToken)).isInstanceOf(AuthResult.InsufficientScope.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0301")
     @Test
     void oauthHandoffCookieCoversSecureAndLoopbackModesAndReads() {
         WebSecuritySettings httpsSettings = new WebSecuritySettings(
@@ -234,6 +239,7 @@ class OAuthBearerAndCookieTest {
     }
 
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0302")
     @Test
     void dcrRateLimiterEnforcesWindowLimitsResetsAndEvictsExpiredEntries() {
         AtomicReference<Instant> nowRef = new AtomicReference<>(T0);

@@ -35,7 +35,7 @@ import org.slf4j.LoggerFactory;
  * session (and the server, which answers later, keeps a channel and the program of an elevated one). The constructor does close the channel when the SFTP initialization
  * fails, so only the wait of the open is covered here.
  *
- * <p>What is done is what {@code ChannelOpening} does for a channel whose open the owner gave up: the open is cancelled ({@code OpenFuture.cancel}), which makes MINA close
+ * <p>What is done is what {@code ChannelOpening} does for a channel whose open the owner gave up: the open is canceled ({@code OpenFuture.cancel}), which makes MINA close
  * the channel with a close the server receives as soon as it confirms the open. The channel is not closed at once: a channel closed before the server confirmed it is
  * forgotten by the client, and the confirmation that comes later would leave the channel open on the server. The channel and its future are noted when the client's
  * channel is opened, on the thread that runs the constructor, so nothing is shared between two openings at the same time.
@@ -69,9 +69,9 @@ class GuardedSftpClient extends DefaultSftpClient {
     }
 
     /**
-     * Runs the work with a hook that is handed the channel and open future of every client channel the work opens on this thread, as soon as the open request is written and
+     * Runs the work with a hook receiving the channel and open future of each client channel opened on this thread. The hook runs right after the open request is written,
      * before the constructor waits for the answer or runs the SFTP version handshake. A transfer uses it to cancel the open (or close the already-opened channel during
-     * {@code init()}) when the owner cancels or the time limit passes, so that neither wait runs its whole {@code SFTP_CHANNEL_OPEN_TIMEOUT} after the stop.
+     * {@code init()}) when the owner cancels or the time limit passes, avoiding a full {@code SFTP_CHANNEL_OPEN_TIMEOUT} wait.
      *
      * @param hook what to do with the opening channel and future
      * @param work opens the clients
@@ -211,18 +211,6 @@ class GuardedSftpClient extends DefaultSftpClient {
             Throwable failure = closeAsyncStreamsOnce();
             failure = runSafely(() -> super.close(true), failure);
             rethrowIfPresent(failure);
-        }
-
-        boolean isManagedClosing() {
-            Closeable current;
-            synchronized (innerCloseableLock) {
-                current = cachedInnerCloseable;
-            }
-            return current != null && current.isClosing();
-        }
-
-        boolean holdsClosePacketLock() {
-            return Thread.holdsLock(closePacketLock);
         }
 
         private Throwable closeAsyncStreamsOnce() {

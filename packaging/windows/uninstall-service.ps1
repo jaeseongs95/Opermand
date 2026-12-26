@@ -143,6 +143,8 @@ if ($null -ne $existingService) {
         if ($LASTEXITCODE -ne 0) {
             throw "prunsrv.exe failed to stop service '$ServiceName' with exit code $LASTEXITCODE."
         }
+        $existingService.Refresh()
+        $existingService.WaitForStatus([System.ServiceProcess.ServiceControllerStatus]::Stopped, [TimeSpan]::FromSeconds(30))
     }
 
     & $resolvedPrunsrv "//DS//$ServiceName"

@@ -65,9 +65,13 @@ import java.util.Map;
 import java.util.Set;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class DomainValueBoundaryTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3797")
     @Test
     @DisplayName("SemanticVersion validates negative parts, pre-release alphabet, and comparison ordering")
     void semanticVersionBoundaries() {
@@ -92,6 +96,7 @@ class DomainValueBoundaryTest {
         assertThat(strPre.compareTo(numPre)).isPositive();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3798")
     @Test
     @DisplayName("DeviceToken and IssuedDeviceToken validate name, actors, and revocation invariants")
     void deviceTokenBoundaries() {
@@ -168,6 +173,7 @@ class DomainValueBoundaryTest {
         assertThat(issued.toString()).contains("[redacted]").doesNotContain("secret");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3799")
     @Test
     @DisplayName("DispatchStage maps ErrorCode categories to stage-appropriate DispatchReason values")
     void dispatchStageReasonMapping() {
@@ -183,6 +189,7 @@ class DomainValueBoundaryTest {
             .isEqualTo(DispatchReason.UNKNOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3800")
     @Test
     @DisplayName("Utf8Text detects all hidden filler code points and ECMAScript whitespace code points")
     void utf8TextHiddenAndWhitespaceBoundaries() {
@@ -212,6 +219,7 @@ class DomainValueBoundaryTest {
         assertThat(new Utf8Text("x").hasOuterWhitespace()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3801")
     @Test
     @DisplayName("All eight domain value types reject Braille blank, variation selectors, U+E0000, and U+FFFC")
     void allDomainValueTypesRejectNewlyBlockedHiddenCodePoints() {
@@ -273,6 +281,7 @@ class DomainValueBoundaryTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3802")
     @Test
     @DisplayName("ConnectionProfile, Operation restore, Admission, SchedulingView, and contract records enforce invariants")
     void connectionProfileAndOperationBoundaries() {

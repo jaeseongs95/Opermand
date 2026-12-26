@@ -16,24 +16,19 @@ import java.time.Instant;
 import java.util.Objects;
 
 /**
- * The rules of the approval step, as judgements over values: whether a request may enter, and whether an approved operation may be started. It holds no state of its
+ * The rules of the approval step, as judgments over values: whether a request may enter, and whether an approved operation may be started. It holds no state of its
  * own and owns neither the queue nor the clock; the moment is an argument, read once by the use case (2.x approval-queue.mjs, the approval policy half of it).
  *
  * <p>The order of a start check is the order of the guards in 2.x {@code start} and {@code checkStart}: maintenance, the state of the request, its deadline, the
  * authority, and for an automatic start the policy's decision to execute. The first guard that refuses names the reason and the step.
+ *
+ * @param requestCapacity the configured capacity for open requests (2.x BRIDGE_REQUEST_CAPACITY, default 100; also bounds in-memory private source plans)
  */
-public final class ApprovalPolicy {
+public record ApprovalPolicy(Capacity requestCapacity) {
 
-    private final Capacity requestCapacity;
-
-    /** The policy for an approval store that holds at most {@code requestCapacity} open requests (2.x BRIDGE_REQUEST_CAPACITY, default 100). */
-    public ApprovalPolicy(Capacity requestCapacity) {
-        this.requestCapacity = Objects.requireNonNull(requestCapacity, "requestCapacity");
-    }
-
-    /** The configured capacity for open requests (also bounds in-memory private source plans). */
-    public Capacity requestCapacity() {
-        return requestCapacity;
+    /** Creates a policy for an approval store holding at most {@code requestCapacity} open requests. */
+    public ApprovalPolicy {
+        Objects.requireNonNull(requestCapacity, "requestCapacity");
     }
 
     /**

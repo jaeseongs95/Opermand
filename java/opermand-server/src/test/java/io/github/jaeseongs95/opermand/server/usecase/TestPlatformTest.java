@@ -19,15 +19,19 @@ import io.github.jaeseongs95.opermand.domain.target.TargetConnection;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The platform of the use case tests answers the deny list as a Linux target does. The intake asks the platform whether the owner's deny list forbids a
  * line; a platform that always said no made every denied command in the use case tests wait for the owner instead.
  */
+@VeridgerKind("UNIT")
 class TestPlatformTest {
 
     private final TestPlatform platform = new TestPlatform(TargetOs.LINUX, command -> CommandClassification.of(CommandClass.SAFE));
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4315")
     @Test
     @DisplayName("the use case platform finds a denied name in the line, also behind sudo and a path, and does not deny an unlisted one")
     void itDeniesWhatTheRuleDenies() {

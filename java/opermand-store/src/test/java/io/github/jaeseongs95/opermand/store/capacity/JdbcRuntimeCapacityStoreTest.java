@@ -14,7 +14,11 @@ import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.data.jdbc.core.JdbcAggregateOperations;
+import org.springframework.jdbc.core.JdbcOperations;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -31,13 +35,30 @@ import io.github.jaeseongs95.opermand.domain.id.TargetId;
 import io.github.jaeseongs95.opermand.domain.target.CapacityOverride;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * TC-D0124-03/04 & ..409: single optimistic lock via Spring Data JDBC {@code @Version} on {@code runtime_capacity}.
  */
+@VeridgerKind("INT")
 @StoreTest
-@Import(CapacityStoreConfiguration.class)
+@Import(JdbcRuntimeCapacityStoreTest.CapacityTestConfig.class)
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcRuntimeCapacityStoreTest {
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class CapacityTestConfig {
+        @Bean
+        JdbcRuntimeCapacityStore jdbcRuntimeCapacityStore(
+            RuntimeCapacityRowRepository capacities,
+            RuntimeCapacityTargetRowRepository targets,
+            JdbcAggregateOperations aggregates,
+            JdbcOperations jdbcOperations
+        ) {
+            return new JdbcRuntimeCapacityStore(capacities, targets, aggregates, new CapacityMapper(), jdbcOperations);
+        }
+    }
 
     private static final long WAIT_SECONDS = 30;
 
@@ -57,6 +78,7 @@ class JdbcRuntimeCapacityStoreTest {
         assertThatThrownBy(() -> savepoints.run(() -> jdbc.update(sql, arguments))).isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0646")
     @Test
     @DisplayName("TC-D0124-03: nothing is stored on a fresh installation; the first initialize stores version 1 and a later initialize returns the stored state")
     void theStoredStateWinsOverALaterInitialize() {
@@ -72,6 +94,7 @@ class JdbcRuntimeCapacityStoreTest {
         assertThat(store.read()).contains(first);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0647")
     @Test
     @DisplayName("TC-D0124-03: a reduction advances @Version by 1 and a stale version changes nothing")
     void aReductionIsStoredAndAStaleVersionChangesNothing() {
@@ -89,6 +112,7 @@ class JdbcRuntimeCapacityStoreTest {
         assertThat(store.read()).contains(saved);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0648")
     @Test
     @DisplayName("TC-D0124-04: of two writers from the same @Version, the second is refused with CAPACITY_REVISION_CONFLICT and its state is not stored")
     void theSecondWriterOfTheSameVersionIsRefused() {
@@ -103,6 +127,7 @@ class JdbcRuntimeCapacityStoreTest {
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM runtime_capacity_target", Integer.class)).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0649")
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @DisplayName("TC-D0124-04: two threads writing from the same @Version at once leave exactly one winner (version 2) and refuse the other")
@@ -130,6 +155,7 @@ class JdbcRuntimeCapacityStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0650")
     @Test
     @Transactional(propagation = Propagation.NOT_SUPPORTED)
     @DisplayName("two threads that initialize an empty store at the same time both get the same state, the winner's")
@@ -151,6 +177,7 @@ class JdbcRuntimeCapacityStoreTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0651")
     @Test
     @DisplayName("a value that breaks a CHECK or NOT NULL of the schema cannot be stored")
     void aValueThatBreaksTheSchemaCannotBeStored() {
@@ -166,6 +193,7 @@ class JdbcRuntimeCapacityStoreTest {
         assertThat(store.read()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0652")
     @Test
     @DisplayName("the override of a target that is not in the configuration is stored and read back; a state that names a target twice is refused")
     void theOverrideOfAnUnknownTargetIsKept() {

@@ -33,6 +33,8 @@ import io.github.jaeseongs95.opermand.server.McpWebConfiguration;
 import io.github.jaeseongs95.opermand.server.PortalServerApplication;
 import io.github.jaeseongs95.opermand.ssh.hostkey.HostKeyFingerprint;
 import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Full two-port server integration test for dynamic target management:
@@ -40,6 +42,7 @@ import io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer;
  * write-only encrypted secret resolution, real SSH connection probing, persistence across restart,
  * and clean detachment + secret file cleanup.
  */
+@VeridgerKind("INT")
 class TargetManagementIntegrationTest {
 
     private static final String MCP_TOKEN = "mcp-target-manage-it-token";
@@ -72,6 +75,7 @@ class TargetManagementIntegrationTest {
     private record Reply(int status, String body) {
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1014")
     @Test
     @DisplayName("attaches, tests real SSH connection, toggles, persists across restart, and detaches cleanly without restart")
     void endToEndDynamicTargetLifecycleAndRestartPersistence(@TempDir Path root) throws Exception {

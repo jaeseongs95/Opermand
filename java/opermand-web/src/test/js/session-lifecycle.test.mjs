@@ -6,6 +6,11 @@ import { fileURLToPath } from 'node:url';
 import { FakeElement as BaseFakeElement } from './helpers/fake-dom.mjs';
 import { assertAbortsOnRouteLeave } from './helpers/test-fixtures.mjs';
 
+import { veridgerKind, veridgerCase } from './helpers/veridger-case.mjs';
+
+veridgerKind('UI');
+
+
 function commonAppGetResponse(url, version = '4.5.2') {
   if (url === '/api/version') return jsonResponse({ currentVersion: version, status: 'up_to_date' });
   if (url === '/api/targets') return jsonResponse({ targets: [] });
@@ -76,6 +81,7 @@ globalThis.setTimeout = (fn, ms, ...args) => {
   if (typeof ms === 'number' && ms >= 1000) handle.unref?.();
   return handle;
 };
+test.after(() => { globalThis.setTimeout = rawSetTimeout; });
 const flush = (ms = 20) => new Promise(resolve => setTimeout(resolve, ms));
 
 const elementsById = new Map();
@@ -130,11 +136,6 @@ globalThis.history = {
     globalThis.location.pathname = parsed.pathname;
     globalThis.location.search = parsed.search;
   },
-  replaceState: (_state, _title, url) => {
-    const parsed = new URL(url, 'https://example.test');
-    globalThis.location.pathname = parsed.pathname;
-    globalThis.location.search = parsed.search;
-  },
 };
 
 function dispatchDoc(type, ev = {}) {
@@ -146,7 +147,7 @@ function dispatchWin(type, ev = {}) {
 
 const api = await import('../../main/resources/static/assets/api.js');
 
-test('probeSession deduplicates concurrent callers and signOut invalidates in-flight probes against ABA', async () => {
+test('probeSession deduplicates concurrent callers and signOut invalidates in-flight probes against ABA', veridgerCase('SSH_PORTAL-TC-UI-0210', async () => {
   let resolveFirst;
   let sessionCalls = 0;
   globalThis.fetch = async url => {
@@ -188,9 +189,9 @@ test('probeSession deduplicates concurrent callers and signOut invalidates in-fl
   const fresh = await api.probeSession({ force: true });
   assert.equal(fresh.authenticated, false);
   assert.equal(sessionCalls, 2);
-});
+}));
 
-test('app lifecycle coalesces pageshow+visibilitychange, blocks stale probe after signOut, and preserves OIDC/reload recovery', async () => {
+test('app lifecycle coalesces pageshow+visibilitychange, blocks stale probe after signOut, and preserves OIDC/reload recovery', veridgerCase('SSH_PORTAL-TC-UI-0211', async () => {
   api.invalidateSessionState();
   let sessionFetchCount = 0;
   /** @type {() => any} */
@@ -231,7 +232,7 @@ test('app lifecycle coalesces pageshow+visibilitychange, blocks stale probe afte
     await flush(30);
     assert.equal(sessionFetchCount - beforeWake, 1, 'pageshow(persisted) + visibilitychange must coalesce to 1 /api/session');
 
-    // 2. Stale visibility probe resolving AFTER signOut must NOT restore authenticated chrome on /signed-out
+    // 2. Stale visibility probe resolving AFTER signOut must NOT restore authenticated chrome when signed out
     globalThis.document.hidden = true;
     dispatchDoc('visibilitychange');
     now += 60_000;
@@ -279,9 +280,9 @@ test('app lifecycle coalesces pageshow+visibilitychange, blocks stale probe afte
   } finally {
     Date.now = origDateNow;
   }
-});
+}));
 
-test('styles.css mobile breakpoint enforces >= 44px touch targets for inline card-feedback and step-up controls', () => {
+test('styles.css mobile breakpoint enforces >= 44px touch targets for inline card-feedback and step-up controls', veridgerCase('SSH_PORTAL-TC-UI-0212', () => {
   const css = fs.readFileSync(path.join(STATIC_ROOT, 'assets', 'styles.css'), 'utf8');
   const mediaIdx = css.indexOf('@media (max-width: 780px)');
   assert.ok(mediaIdx >= 0, 'Expected @media (max-width: 780px) rule in styles.css');
@@ -312,9 +313,9 @@ test('styles.css mobile breakpoint enforces >= 44px touch targets for inline car
   const referenced = [...css.matchAll(/var\(\s*(--[A-Za-z0-9_-]+)\s*[,)]/g)].map(m => m[1]);
   const undefinedVars = referenced.filter(v => !declared.has(v));
   assert.deepEqual(undefinedVars, [], 'styles.css must not reference undefined CSS variables');
-});
+}));
 
-test('reconciliation view replaces blocking confirm() with inline confirmation and mutually locks row buttons', async () => {
+test('reconciliation view replaces blocking confirm() with inline confirmation and mutually locks row buttons', veridgerCase('SSH_PORTAL-TC-UI-0213', async () => {
   const { renderReconciliationView } = await import('../../main/resources/static/assets/views.js');
   const origConfirm = globalThis.confirm;
   let nativeConfirmCalled = false;
@@ -374,9 +375,9 @@ test('reconciliation view replaces blocking confirm() with inline confirmation a
   } finally {
     globalThis.confirm = origConfirm;
   }
-});
+}));
 
-test('handleSignOut failure restores logout button and renders error toast cleanly', async () => {
+test('handleSignOut failure restores logout button and renders error toast cleanly', veridgerCase('SSH_PORTAL-TC-UI-0214', async () => {
   const logoutBtn = elementsById.get('logout-btn');
   const toastRegion = elementsById.get('toast-region');
   toastRegion.replaceChildren();
@@ -388,9 +389,9 @@ test('handleSignOut failure restores logout button and renders error toast clean
   await flush(15);
   assert.equal(logoutBtn.disabled, false);
   assert.ok(toastRegion.children.some(n => (n.className || '').includes('error')));
-});
+}));
 
-test('devices, sessions, and reconciliation views propagate route AbortSignal and abort cleanly on navigation', async () => {
+test('devices, sessions, and reconciliation views propagate route AbortSignal and abort cleanly on navigation', veridgerCase('SSH_PORTAL-TC-UI-0215', async () => {
   const { renderDevicesView, renderReconciliationView, renderSessionsView } = await import('../../main/resources/static/assets/views.js');
 
   for (const [label, renderFn] of [
@@ -400,9 +401,9 @@ test('devices, sessions, and reconciliation views propagate route AbortSignal an
   ]) {
     await assertAbortsOnRouteLeave(label, renderFn);
   }
-});
+}));
 
-test('app routes directly to /oauth and post-login onAuthenticated redirects to /oauth when hasPendingOAuthConsent is true', async () => {
+test('app routes directly to /oauth and post-login onAuthenticated redirects to /oauth when hasPendingOAuthConsent is true', veridgerCase('SSH_PORTAL-TC-UI-0216', async () => {
   for (const [pendingConsent, expectedPath] of [[true, '/oauth'], [false, '/']]) {
     api.invalidateSessionState();
     let authenticated = false;
@@ -456,9 +457,9 @@ test('app routes directly to /oauth and post-login onAuthenticated redirects to 
       assert.ok(globalThis.document.title.includes('OAuth'), 'Route title for /oauth must include OAuth');
     }
   }
-});
+}));
 
-test('token login preserves ?tab=keys query string on /oauth and redirects /login?error=1 cleanly to /', async () => {
+test('token login preserves ?tab=keys query string on /oauth and redirects /login?error=1 cleanly to /', veridgerCase('SSH_PORTAL-TC-UI-0217', async () => {
   const oauthControlStub = {
     mode: 'ON', forceOff: false, publicUrl: 'https://mcp.example/mcp',
     authorizationUrl: 'https://admin.example/oauth/authorize', adminMcpResourceUrl: 'https://mcp.example/mcp',
@@ -526,9 +527,9 @@ test('token login preserves ?tab=keys query string on /oauth and redirects /logi
       assert.equal(keysPanel.hidden, false, 'Expected keys tab panel active after token login');
     }
   }
-});
+}));
 
-test('app chrome routes all SPA pages, updates badges/banners/language/theme, and handles nav clicks and popstate', async () => {
+test('app chrome routes all SPA pages, updates badges/banners/language/theme, and handles nav clicks and popstate', veridgerCase('SSH_PORTAL-TC-UI-0218', async () => {
   api.invalidateSessionState();
   const storage = new Map([['opermand.lang', 'auto'], ['opermand.theme', 'dark']]);
   const prevLocalStorage = globalThis.localStorage;
@@ -641,9 +642,9 @@ test('app chrome routes all SPA pages, updates badges/banners/language/theme, an
     globalThis.document.querySelector = prevQS;
     globalThis.document.querySelectorAll = prevQSA;
   }
-});
+}));
 
-test('views.js covers login toggle/error/IME, signed-out navigation, preferences controls, devices edges, and reconciliation cancel/error', async () => {
+test('views.js covers login toggle/error/IME, signed-out navigation, preferences controls, devices edges, and reconciliation cancel/error', veridgerCase('SSH_PORTAL-TC-UI-0219', async () => {
   const views = await import('../../main/resources/static/assets/views.js');
   const storage = new Map([['opermand.lang', 'en'], ['opermand.theme', 'light']]);
   const prevLocalStorage = globalThis.localStorage;
@@ -799,9 +800,9 @@ test('views.js covers login toggle/error/IME, signed-out navigation, preferences
   } finally {
     globalThis.localStorage = prevLocalStorage;
   }
-});
+}));
 
-test('visibilitychange session refresh probe logs a warning instead of silently swallowing errors', async () => {
+test('visibilitychange session refresh probe logs a warning instead of silently swallowing errors', veridgerCase('SSH_PORTAL-TC-UI-0220', async () => {
   api.invalidateSessionState();
   const prevWarn = console.warn;
   const origDateNow = Date.now;
@@ -841,4 +842,4 @@ test('visibilitychange session refresh probe logs a warning instead of silently 
     Date.now = origDateNow;
     globalThis.document.hidden = false;
   }
-});
+}));

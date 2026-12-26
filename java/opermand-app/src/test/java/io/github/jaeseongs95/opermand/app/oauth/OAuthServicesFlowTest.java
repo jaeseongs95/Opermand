@@ -75,7 +75,10 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthScope;
 import io.github.jaeseongs95.opermand.domain.id.OwnerId;
 import org.springframework.dao.DataIntegrityViolationException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class OAuthServicesFlowTest {
 
     private static final String PUBLIC_URL = "https://mcp.example/mcp";
@@ -137,6 +140,7 @@ class OAuthServicesFlowTest {
         adminService = new OAuthAdminService(runtime, repo, persistenceProvider, auditLog, txManager);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0427")
     @Test
     void fullOAuthFlowIncludingReplayReuseAndRfc7009Ownership() throws Exception {
         // 1. Register two clients: one DCR public, one manual confidential
@@ -204,6 +208,7 @@ class OAuthServicesFlowTest {
         assertThat(tokenService.revokeToken("  ", clientA, null, OAuthClientAuthMethod.NONE)).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0428")
     @Test
     void authCodeReplayAndRefreshTokenReuseRevokeTokenFamily() throws Exception {
         DcrResult dcr = tokenService.registerDcrClient("Replay Client", List.of("http://127.0.0.1/cb"), "none");
@@ -270,6 +275,7 @@ class OAuthServicesFlowTest {
         )).isInstanceOf(OAuthTokenService.DcrResult.Rejected.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0429")
     @Test
     void keyRotationPruneAndFailureCleanupMaintainDiskAndKeyRingConsistency() {
         OAuthKeyId initialKeyId = keyRingHolder.current().activeKey().orElseThrow().keyId();
@@ -317,6 +323,7 @@ class OAuthServicesFlowTest {
     }
 
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0430")
     @Test
     void tokensAndAccessTokenCodecRejectMalformedInputs() {
         assertThat(OAuthTokens.constantTimeEquals(null, "a")).isFalse();
@@ -367,6 +374,7 @@ class OAuthServicesFlowTest {
         assertThat(codec.verify(tamperedJwt, ring, "https://mcp.example", PUBLIC_URL, clock.instant(), true)).isInstanceOf(OAuthAccessTokenCodec.VerifyResult.Invalid.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0431")
     @Test
     void consentServiceCoversValidationDenialAndHandoffBoundaries() throws Exception {
         DcrResult dcr = tokenService.registerDcrClient("Consent Client", List.of("http://127.0.0.1/cb"), "none");
@@ -414,6 +422,7 @@ class OAuthServicesFlowTest {
         assertThat(consentService.decideConsent(cookie, consentService.pendingConsentId(cookie).orElse("no-pending-consent"), false, null, "admin")).isInstanceOf(ConsentDecisionResult.Rejected.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0432")
     @Test
     void dcrRegistrationEnforcesRedirectHostAllowlistAndClientNameRules() {
         // Empty allowlist: loopback only.
@@ -485,6 +494,7 @@ class OAuthServicesFlowTest {
             .containsExactly("a.example", "::1", "2001:db8::1");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0433")
     @Test
     void consentDecisionIsBoundToTheConsentShownAndRechecksTheAllowlist() throws Exception {
         policyHolder.update(policyHolder.current().withDcrRedirectHosts(List.of("app.example.com")));
@@ -512,6 +522,7 @@ class OAuthServicesFlowTest {
             .isInstanceOf(ConsentDecisionResult.Redirect.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0434")
     @Test
     void pendingHandoffsAreCappedPerClient() throws Exception {
         String cidA = ((DcrResult.Registered) tokenService.registerDcrClient("A", List.of("http://127.0.0.1/cb"), "none")).clientId();
@@ -533,6 +544,7 @@ class OAuthServicesFlowTest {
             .isInstanceOf(HandoffResult.Created.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0435")
     @Test
     void neverApprovedDcrClientsAreRevokedAfterTheGracePeriod() throws Exception {
         String unused = ((DcrResult.Registered) tokenService.registerDcrClient("Unused", List.of("http://127.0.0.1/cb"), "none")).clientId();
@@ -556,6 +568,7 @@ class OAuthServicesFlowTest {
         assertThat(repo.clients.get(new OAuthClientId(fresh)).isRevoked()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0436")
     @Test
     void keyAdminAndTokenServiceAndPruneCoverErrorAndFallbackPaths() {
         // KeyAdmin listKeys + retire / forceRetire boundaries
@@ -623,6 +636,7 @@ class OAuthServicesFlowTest {
     }
 
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0437")
     @Test
     void keyRingSnapshotAndAdditionalServiceBranches() {
         // OAuthKeyRingSnapshot null/blank/containsKey/jwksKeys branches
@@ -726,6 +740,7 @@ class OAuthServicesFlowTest {
         throw new AssertionError("not rejected: " + result);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0438")
     @Test
     void pauseStopsNewAuthorizationsButKeepsRefreshAndResumesLive() throws Exception {
         AtomicReference<OAuthServerSettings.Snapshot> saved = new AtomicReference<>();
@@ -770,6 +785,7 @@ class OAuthServicesFlowTest {
             .last().satisfies(e -> assertThat(e.note()).contains("PAUSED to ON", "saved to the env file"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0439")
     @Test
     void offRefusesTokensUnlocksAddressesAndOnRevalidatesThem(@TempDir Path keyDir) {
         AtomicReference<OAuthServerSettings.Snapshot> saved = new AtomicReference<>();
@@ -840,11 +856,7 @@ class OAuthServicesFlowTest {
 
         OAuthServerSettings noKeyDir = new OAuthServerSettings(
             new OAuthServerSettings.Snapshot(false, false, false, PUBLIC_URL, AUTH_URL, PUBLIC_URL), null, false);
-        OAuthServerSettings.KeyRingHolder ring2 = new OAuthServerSettings.KeyRingHolder();
-        OAuthServerRuntime noKeyRuntime = new OAuthServerRuntime(noKeyDir, policyHolder, ring2, new OAuthUriPolicy(), clock, new SecureRandom());
-        OAuthKeyBootstrapService noKeyBootstrap = new OAuthKeyBootstrapService(noKeyDir, freshStore, freshRepo, ring2, txManager, clock, new SecureRandom());
-        OAuthControlService noKeyControl = new OAuthControlService(noKeyRuntime, freshRepo, noKeyBootstrap,
-            new OAuthPruneService(freshRepo, noKeyDir, freshStore, noKeyBootstrap, txManager, clock), singleProvider(null), auditEvents::add, txManager);
+        OAuthControlService noKeyControl = noKeyControl(noKeyDir, freshRepo, freshStore);
         assertThat(noKeyControl.status().keyDirectoryConfigured()).isFalse();
         assertThatThrownBy(() -> noKeyControl.changeMode(OAuthOperatingMode.ON, "owner"))
             .isInstanceOfSatisfying(ControlRefusedException.class, e -> assertThat(e.refusal()).isEqualTo(Refusal.KEY_RING_UNAVAILABLE));
@@ -859,6 +871,7 @@ class OAuthServicesFlowTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0440")
     @Test
     void forceOffStartsOffAndAllowsOnlyOff(@TempDir Path keyDir) {
         OAuthServerSettings forced = new OAuthServerSettings(
@@ -881,6 +894,7 @@ class OAuthServicesFlowTest {
         assertThat(auditEvents).noneMatch(e -> e.action() == AuditAction.OAUTH_STATE_CHANGED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0441")
     @Test
     void bulkActionsClearConsentsRemoveUnusedClientsAndDisconnectAllWithAReason() throws Exception {
         OAuthControlService control = controlService(new AtomicReference<>());
@@ -923,6 +937,7 @@ class OAuthServicesFlowTest {
             .satisfies(e -> assertThat(e.note()).contains("disconnected all 2", "Reason: suspected token leak"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0442")
     @Test
     void consentApproveAndDenyRecordOwnerAuditEvents() throws Exception {
         String cid = ((DcrResult.Registered) tokenService.registerDcrClient("Audit App", List.of("http://127.0.0.1/cb"), "none")).clientId();
@@ -971,6 +986,7 @@ class OAuthServicesFlowTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0443")
     @Test
     void denyOnRemovedDcrHostReturnsDeniedLocallyAndPostApprovalTokenExchangeIsRejected() throws Exception {
         policyHolder.update(policyHolder.current().withDcrRedirectHosts(List.of("app.example.com")));
@@ -1013,6 +1029,7 @@ class OAuthServicesFlowTest {
         assertThat(adminService.listActiveConnections()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0444")
     @Test
     void previouslyAuthorizedDcrClientSurvivesTokenAndCodePruningAndCleanup() throws Exception {
         String authorizedCid = ((DcrResult.Registered) tokenService.registerDcrClient("Authorized DCR", List.of("http://127.0.0.1/cb"), "none")).clientId();
@@ -1049,6 +1066,7 @@ class OAuthServicesFlowTest {
             .get().satisfies(c -> assertThat(c.isRevoked()).isFalse());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0445")
     @Test
     void revokeAllConnectionsInvalidatesUnconsumedAuthCodesAndPendingConsents() throws Exception {
         OAuthControlService control = controlService(new AtomicReference<>());
@@ -1076,6 +1094,7 @@ class OAuthServicesFlowTest {
             .satisfies(e -> assertThat(e.note()).contains("invalidated 1 authorization codes", "cleared 1 pending consents"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0446")
     @Test
     void controlServiceEnforcesThreeWayUrlCrossInvariantsAndSupplementaryUnicodeReasonRejection(@TempDir Path keyDir) {
         OAuthControlService control = controlService(new AtomicReference<>());
@@ -1120,6 +1139,7 @@ class OAuthServicesFlowTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0447")
     @Test
     void manualClientsRejectControlAndFormatCharsInNamesAndRedirectUrisAndAllowSpaces() {
         for (String badName : List.of(
@@ -1176,6 +1196,7 @@ class OAuthServicesFlowTest {
         assertThat(allowlisted.allowsDcrRedirectHost("app.example.com\u0007")).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0448")
     @Test
     void updateRuntimePolicyHandlesMaximumHostListWithinAuditLimitAndSurrogateSafeTruncation() {
         List<String> thirtyTwoLongHosts = new ArrayList<>();
@@ -1210,6 +1231,7 @@ class OAuthServicesFlowTest {
         assertThatThrownBy(() -> AuditEvent.truncateNote("x", -1)).isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0449")
     @Test
     void revokeClientAtomicallyInvalidatesPendingHandoffsAndUnconsumedAuthCodes() throws Exception {
         var client = adminService.registerManualClient(
@@ -1254,6 +1276,7 @@ class OAuthServicesFlowTest {
         ))).isInstanceOf(OAuthTokenService.TokenExchangeResult.Rejected.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0450")
     @Test
     void refreshRotationRollsBackAndRejectsWhenFamilyUpdateReturnsZero() throws Exception {
         var client = adminService.registerManualClient(
@@ -1337,6 +1360,7 @@ class OAuthServicesFlowTest {
         assertThat(missingRolledBack.get()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0451")
     @Test
     void auditNoteTruncationAndValidationEdgeBoundaries() {
         assertThat(AuditEvent.truncateNote("hello", 0)).isEmpty();
@@ -1368,6 +1392,7 @@ class OAuthServicesFlowTest {
             .isInstanceOf(OAuthControlService.ControlRefusedException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0452")
     @Test
     void concurrentKeyRingReloadNeverResurrectsForceRetiredKey() throws Exception {
         // Case 1: Thread A commits retireKey (activeBeforeRace -> VERIFY_ONLY) and pauses before publishing.
@@ -1593,6 +1618,7 @@ class OAuthServicesFlowTest {
         assertThat(keyRingHolder.current().activeKey().orElseThrow().keyId()).isNotEqualTo(activeSecondRace);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0453")
     @Test
     void bootstrapCleansUpGeneratedKeyOnDbFailureAndControlIsolatesAuditFailure(@TempDir Path tempDir) {
         // 1. Bootstrap Phase 3 DB insert failure deletes the newly generated key file on disk
@@ -1620,6 +1646,7 @@ class OAuthServicesFlowTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0454")
     @Test
     void controlBatchActionsIsolateAuditFailuresAndKeyAdminRejectsInvalidActors() throws Exception {
         // 1. revokeAllConnections, clearPendingConsents, cleanupUnusedDcrClients isolate AuditFailedException and DataAccessException
@@ -1667,6 +1694,7 @@ class OAuthServicesFlowTest {
         assertThat(keyAdminService.listKeys()).hasSize(keysBefore);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0455")
     @Test
     void concurrentUpdateRuntimePolicySerializesPersistenceAndMemory() throws Exception {
         OAuthRuntimePolicy policyOne = OAuthRuntimePolicy.defaults().withDcrRedirectHosts(List.of("one.example"));
@@ -1739,6 +1767,7 @@ class OAuthServicesFlowTest {
         assertThat(envState.get()).isEqualTo(policyOne);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0456")
     @Test
     void controlUpdateUrlsAndConsentCreateHandoffRejectHiddenAndInvalidUnicode() throws Exception {
         AtomicReference<OAuthServerSettings.Snapshot> saved = new AtomicReference<>();
@@ -1814,6 +1843,14 @@ class OAuthServicesFlowTest {
             }
         };
         return new OAuthPruneService(pruningRepo, settings, keyStore, bootstrapService, txManager, clock);
+    }
+
+    private OAuthControlService noKeyControl(OAuthServerSettings noKeyDir, InMemoryOAuthRepository freshRepo, InMemoryKeyStore freshStore) {
+        OAuthServerSettings.KeyRingHolder ring2 = new OAuthServerSettings.KeyRingHolder();
+        OAuthServerRuntime noKeyRuntime = new OAuthServerRuntime(noKeyDir, policyHolder, ring2, new OAuthUriPolicy(), clock, new SecureRandom());
+        OAuthKeyBootstrapService noKeyBootstrap = new OAuthKeyBootstrapService(noKeyDir, freshStore, freshRepo, ring2, txManager, clock, new SecureRandom());
+        return new OAuthControlService(noKeyRuntime, freshRepo, noKeyBootstrap,
+            new OAuthPruneService(freshRepo, noKeyDir, freshStore, noKeyBootstrap, txManager, clock), singleProvider(null), auditEvents::add, txManager);
     }
 
     private OAuthControlService brokenKeyControl(Path keyDir, InMemoryOAuthRepository freshRepo) {

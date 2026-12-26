@@ -27,13 +27,17 @@ import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.client.inbox.CompletionInbox;
 import io.github.jaeseongs95.opermand.client.inbox.CompletionNotice;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class OperationWatcherTest {
 
     private static final JsonMapper JSON = new JsonMapper();
     private static final String OP_ID = "a".repeat(48);
     private static final String OP_KEY = "op-watch-test-0001";
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0503")
     @Test
     @DisplayName("HttpOperationObserver parses Contract 3.0 observeById and observeByKey responses and classifies HTTP errors")
     void httpObserverParsesResponsesAndErrors() throws Exception {
@@ -141,6 +145,7 @@ class OperationWatcherTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0504")
     @Test
     @DisplayName("OperationWatcher polls pending -> running -> completed, retries transient errors with backoff, and records CompletionNotice")
     void watcherTracksLifecycleAndRetries(@TempDir Path tempDir) {
@@ -204,6 +209,7 @@ class OperationWatcherTest {
         assertThat(pending.getFirst().outcome()).isEqualTo("COMPLETED");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0505")
     @Test
     @DisplayName("OperationWatcher records failed/denied operations, stops on permanent errors, and stops cleanly on timeout")
     void watcherHandlesFailurePermanentErrorAndTimeout(@TempDir Path tempDir) {
@@ -284,6 +290,7 @@ class OperationWatcherTest {
         assertThat(timedOut.lastState()).isEqualTo("pending");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0506")
     @Test
     @DisplayName("OperationWatcher validates WatchRequest bounds, runs post-deadline final probe, preserves interrupt flag, and computes notice fallbacks")
     void watcherHandlesPostDeadlineProbeInterruptsAndFallbacks(@TempDir Path tempDir) {
@@ -400,6 +407,7 @@ class OperationWatcherTest {
         assertThat(preDeadlineProbes.get()).isEqualTo(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0507")
     @Test
     @DisplayName("OperationWatcher clamps maxWaitMs addition and subtraction without overflowing into immediate TIMEOUT")
     void watcherClampsMaxWaitOverflowSafely(@TempDir Path tempDir) {
@@ -427,6 +435,7 @@ class OperationWatcherTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0508")
     @Test
     @DisplayName("OperationWatcher monotonic nanoClock deadline resists backward wall-clock jumps")
     void watcherMonotonicNanoClockResistsWallClockJumpBackwards(@TempDir Path tempDir) {

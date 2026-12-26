@@ -15,16 +15,20 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import io.github.jaeseongs95.opermand.store.TestStorage;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * TC-D0140-01..03: regression tests for well-known Windows SID resolution (stderr separation, timeout, no silent English fallback, no error caching) and locale-independent
  * owner-only ACL creation.
  */
+@VeridgerKind("SEC")
 class WellKnownSidLookupTest {
 
     @TempDir
     Path directory;
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0604")
     @Test
     @DisplayName("TC-D0140-03: malformed SID input is rejected immediately without invoking PowerShell or polluting the cache")
     void rejectsMalformedSidWithoutCaching() {
@@ -35,6 +39,7 @@ class WellKnownSidLookupTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0605")
     @Test
     @Tag("fs-acl")
     @DisplayName("TC-D0140-03: well-known Windows SIDs resolve to UserPrincipals on an ACL store and unknown SIDs fail fast without silent fallback or cache pollution")
@@ -60,6 +65,7 @@ class WellKnownSidLookupTest {
             .hasMessageContaining(unmappedSid);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0606")
     @Test
     @Tag("fs-acl")
     @DisplayName("TC-D0140-03: stderr output from a subprocess never pollutes stdout in resolveWellKnownSid")
@@ -78,6 +84,7 @@ class WellKnownSidLookupTest {
             .isNotBlank();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0607")
     @Test
     @DisplayName("TestStorage.readStreamUtf8 bounds retained output to 64 KiB and marks truncation")
     void readStreamUtf8BoundsLargeStreams() {
@@ -88,6 +95,7 @@ class WellKnownSidLookupTest {
         assertThat(read.length()).isLessThan(66 * 1024);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0608")
     @Test
     @DisplayName("TestStorage junction helper rejects unset SystemRoot, relative/unsafe SystemRoot, all cmd/batch metacharacters, and walks up existing ancestors")
     void junctionHelperRejectsUnsafeSystemRootAndMetacharacters(@TempDir Path dir) throws IOException {

@@ -22,7 +22,13 @@ import tools.jackson.core.json.JsonFactory;
  * Product catalog of allowed, removed, and default configuration keys loaded from {@code classpath:settings/settings-keys.json}
  *. Uses Jackson streaming {@link JsonFactory} rather than instantiating a {@code JsonMapper} (rule A-JSON).
  */
-public final class SettingsKeys {
+public record SettingsKeys(
+    String keyPrefix,
+    List<String> adminAuthModes,
+    Set<String> allowedKeys,
+    Map<String, String> removedKeys,
+    Map<String, String> defaults
+) {
 
     public static final String RESOURCE_PATH = "settings/settings-keys.json";
 
@@ -30,18 +36,12 @@ public final class SettingsKeys {
         .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
         .build();
 
-    private final String keyPrefix;
-    private final List<String> adminAuthModes;
-    private final Set<String> allowedKeys;
-    private final Map<String, String> removedKeys;
-    private final Map<String, String> defaults;
-
-    public SettingsKeys(String keyPrefix, List<String> adminAuthModes, Set<String> allowedKeys, Map<String, String> removedKeys, Map<String, String> defaults) {
-        this.keyPrefix = Objects.requireNonNull(keyPrefix, "keyPrefix");
-        this.adminAuthModes = List.copyOf(Objects.requireNonNull(adminAuthModes, "adminAuthModes"));
-        this.allowedKeys = Collections.unmodifiableSet(new LinkedHashSet<>(Objects.requireNonNull(allowedKeys, "allowedKeys")));
-        this.removedKeys = Collections.unmodifiableMap(new LinkedHashMap<>(Objects.requireNonNull(removedKeys, "removedKeys")));
-        this.defaults = Collections.unmodifiableMap(new LinkedHashMap<>(Objects.requireNonNull(defaults, "defaults")));
+    public SettingsKeys {
+        Objects.requireNonNull(keyPrefix, "keyPrefix");
+        adminAuthModes = List.copyOf(Objects.requireNonNull(adminAuthModes, "adminAuthModes"));
+        allowedKeys = Collections.unmodifiableSet(new LinkedHashSet<>(Objects.requireNonNull(allowedKeys, "allowedKeys")));
+        removedKeys = Collections.unmodifiableMap(new LinkedHashMap<>(Objects.requireNonNull(removedKeys, "removedKeys")));
+        defaults = Collections.unmodifiableMap(new LinkedHashMap<>(Objects.requireNonNull(defaults, "defaults")));
     }
 
     /** Loads the canonical product settings key catalog from the classpath resource. */
@@ -142,29 +142,9 @@ public final class SettingsKeys {
         return map;
     }
 
-    public String keyPrefix() {
-        return keyPrefix;
-    }
-
-    public List<String> adminAuthModes() {
-        return adminAuthModes;
-    }
-
-    public Set<String> allowedKeys() {
-        return allowedKeys;
-    }
-
-    public Map<String, String> removedKeys() {
-        return removedKeys;
-    }
-
-    public Map<String, String> defaults() {
-        return defaults;
-    }
-
-    /** Returns {@code true} if the given environment-style key is explicitly allowed. */
-    public boolean isAllowed(String envKey) {
-        return allowedKeys.contains(envKey);
+    /** Returns {@code true} if the given environment-style key is not explicitly allowed. */
+    public boolean isDisallowed(String envKey) {
+        return !allowedKeys.contains(envKey);
     }
 
     /** Returns the removal reason if {@code envKey} is in {@code removedKeys}, or {@code null} otherwise. */

@@ -24,7 +24,7 @@ import org.slf4j.LoggerFactory;
  *
  * <p>The order: the path is looked at ({@link RemotePathChecker}: no link, a regular file); the size comes from that look and above the limit the answer is
  * {@code TooLarge} before a byte is read; the size is told to the sink ({@link PayloadSink#expect}) before the first block; the bytes flow to the {@link PayloadSink} in blocks while the SHA-256 and the size are counted; the file is looked at again
- * afterwards. A size read that is not the size announced, or a file whose size, modification time or mode changed meanwhile, is {@code FILE_CHANGED} (the 2.x helper also
+ * afterward. A size read that is not the size announced, or a file whose size, modification time or mode changed meanwhile, is {@code FILE_CHANGED} (the 2.x helper also
  * compared the inode and the change time, which SFTP attributes do not carry). A sink that fails ends the read at once.
  *
  * <p>What the failures come to: a status the server answered with (permission denied, no such file) is {@code Refused} with its own code; a lost connection is

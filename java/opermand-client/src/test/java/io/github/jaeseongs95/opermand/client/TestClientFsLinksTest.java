@@ -15,9 +15,13 @@ import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class TestClientFsLinksTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0378")
     @Test
     @DisplayName("validateJunctionPath rejects cmd metacharacters, control/format code points, and leading dashes")
     void validateJunctionPathRejectsMetacharsControlsAndDashes() {
@@ -59,6 +63,7 @@ class TestClientFsLinksTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0379")
     @Test
     @DisplayName("resolveWindowsCmdExe requires SystemRoot strictly and rejects extended, traversal, and trailing-dot roots")
     void resolveWindowsCmdExeRequiresStrictSystemRoot() {
@@ -82,6 +87,7 @@ class TestClientFsLinksTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0380")
     @Test
     @DisplayName("readBoundedUtf8 caps captured output at MAX_MKLINK_OUTPUT_BYTES while draining stream to EOF")
     void readBoundedUtf8CapsOutputAndDrainsToEof() throws IOException {
@@ -92,6 +98,7 @@ class TestClientFsLinksTest {
         assertThat(tracking.read()).isEqualTo(-1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0381")
     @Test
     @DisplayName("SafeFilesystem rejects dangling directory link created via TestClientFsLinks")
     void danglingDirectoryLinkIsRejectedWithoutFollow(@TempDir Path tempDir) throws Exception {

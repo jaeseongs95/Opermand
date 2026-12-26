@@ -38,9 +38,12 @@ val zoneTest = tasks.register<Test>("zoneTest") {
 
 tasks.named<Test>("test") {
     useJUnitPlatform {
-        excludeTags("zone")
+        excludeTags("zone", "scale", "stress")
     }
-    finalizedBy(zoneTest)
+}
+
+tasks.named("check") {
+    dependsOn(zoneTest)
 }
 
 val externalDbmsSourceSet = extensions.getByType<JavaPluginExtension>().sourceSets.create("externalDbmsTest") {

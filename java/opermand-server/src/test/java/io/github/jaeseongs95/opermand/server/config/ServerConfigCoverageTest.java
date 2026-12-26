@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -40,9 +41,13 @@ import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.PropertySource;
 import org.springframework.core.env.StandardEnvironment;
 import org.springframework.mock.env.MockEnvironment;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ServerConfigCoverageTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4273")
     @Test
     @DisplayName("SettingsKeys.parse rejects malformed catalog JSON structures and skips unknown removedKeys fields")
     void settingsKeysParseBoundaries() {
@@ -80,6 +85,7 @@ class ServerConfigCoverageTest {
         assertThat(parsed.allowedKeys()).containsExactly("BRIDGE_MCP_PORT");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4274")
     @Test
     @DisplayName("SecretEnvFileLoader handles blank property, read IO errors, export tabs, key classes, and quote escapes")
     void secretEnvFileLoaderBoundaries(@TempDir Path tempDir) throws Exception {
@@ -145,6 +151,7 @@ class ServerConfigCoverageTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4275")
     @Test
     @DisplayName("BridgeTargetsConverter validates trailing tokens, missing fields, blank display names, and OS-specific python/windows blocks")
     void bridgeTargetsConverterBoundaries() {
@@ -221,6 +228,7 @@ class ServerConfigCoverageTest {
             .hasMessageContaining("Linux targets");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4276")
     @Test
     @DisplayName("BridgeProperties, LegacyKeyGuard, StorageLocationValidator, and EnvironmentEditorConfiguration cover edge cases")
     void propertiesGuardValidatorAndEditorConfigBoundaries(@TempDir Path tempDir) {
@@ -297,7 +305,7 @@ class ServerConfigCoverageTest {
         RestartRequester requester = reason -> new RestartOutcome.Refused(RestartRefusalReason.NO_SUPERVISOR, List.of());
         ObjectProvider<PortalMessages> emptyProvider = new ObjectProvider<>() {
             @Override
-            public @NonNull PortalMessages getObject(@NonNull Object... args) {
+            public @NonNull PortalMessages getObject(@Nullable Object @NonNull ... args) {
                 throw new AssertionError("unused in test");
             }
 
@@ -367,6 +375,7 @@ class ServerConfigCoverageTest {
         assertThat(builtManaged).isNotNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4277")
     @Test
     @DisplayName("EnvironmentFileEditor validates values, quotes, formatting, save/restart payloads, and backup/IO failures")
     void environmentFileEditorBoundaries(@TempDir Path tempDir) throws Exception {
@@ -481,6 +490,7 @@ class ServerConfigCoverageTest {
             .isInstanceOf(UncheckedIOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4278")
     @Test
     @DisplayName("SystemdEnvCodec handles non-strict invalid keys, null/control/delimiter value formatting, 2-arg unquote, and empty key rejection")
     void systemdEnvCodecBoundaries() {

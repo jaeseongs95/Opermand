@@ -1,6 +1,4 @@
-// Web adapter: the MCP server (Spring AI, Streamable HTTP), the admin MVC API, the MCP Apps card resources. Spring Security, the device tokens and the
-// static admin UI arrive with the web module's own step (plan step 4); a security starter on the classpath now would lock /mcp behind a generated password
-// before any authentication design exists.
+// Web adapter: the MCP server (Spring AI, Streamable HTTP), the admin MVC API, Spring Security/OAuth 2.1, and the MCP Apps card resources.
 import java.util.concurrent.TimeUnit
 
 val springAiVersion = property("springAiVersion")
@@ -80,12 +78,16 @@ val jsTest = tasks.register<Exec>("jsTest") {
     group = "verification"
     description = "Runs Admin UI JavaScript unit tests (including oauth-view.test.mjs) via node --test and emits LCOV on Node 20+."
     workingDir = webProjectDir
+    val jsConcurrency = providers.gradleProperty("portal.test.cpus").orNull ?: "2"
     inputs.files(fileTree("src/main/resources/static/assets") { include("*.js") })
+    inputs.file("src/main/resources/static/app.js")
+    inputs.file("src/main/resources/static/index.html")
+    inputs.file("src/main/resources/static/assets/styles.css")
     inputs.files(fileTree("src/main/js") { include("*.mjs") })
     inputs.file("src/main/resources/mcp/card.html")
     inputs.files(fileTree("src/test/js") { include("*.mjs") })
     inputs.files(fileTree("src/test/js/helpers") { include("*.mjs") })
-    outputs.upToDateWhen { false }
+    outputs.file(jsLcovFile)
     val testFiles = fileTree("src/test/js") { include("*.mjs") }.files.sortedBy { it.name }
     doFirst {
         val nodeCheck = ProcessBuilder("node", "-v").redirectErrorStream(true).start()
@@ -105,6 +107,7 @@ val jsTest = tasks.register<Exec>("jsTest") {
                 listOf(
                     "node",
                     "--test",
+                    "--test-concurrency=$jsConcurrency",
                     "--experimental-test-coverage",
                     "--test-reporter=spec",
                     "--test-reporter-destination=stdout",
@@ -113,7 +116,7 @@ val jsTest = tasks.register<Exec>("jsTest") {
                 ) + testFiles.map { it.absolutePath }
             )
         } else {
-            commandLine(listOf("node", "--test") + testFiles.map { it.absolutePath })
+            commandLine(listOf("node", "--test", "--test-concurrency=$jsConcurrency") + testFiles.map { it.absolutePath })
         }
     }
     doLast {

@@ -25,7 +25,10 @@ import org.springframework.core.task.SimpleAsyncTaskExecutor;
 import io.github.jaeseongs95.opermand.client.fs.SafeFilesystem;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class DaemonStateStoreAndIpcTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(DaemonStateStoreAndIpcTest.class);
@@ -37,6 +40,7 @@ class DaemonStateStoreAndIpcTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final SafeFilesystem fs = new SafeFilesystem();
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0449")
     @Test
     @DisplayName("DaemonStateStore enforces OS FileLock singleton, coalesces opKey<->id, deduplicates notices, leases wakes atomically, and recovers from torn WAL")
     void storeDurabilityDeduplicationLeaseAndTornWalRecovery(@TempDir Path dir) throws Exception {
@@ -103,6 +107,7 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0450")
     @Test
     @DisplayName("DaemonIpcServer authenticates per-boot nonce, rejects bad nonces, and works across AF_UNIX or loopback")
     void ipcServerRoundTripAndAuthRejection(@TempDir Path dir) throws Exception {
@@ -127,6 +132,7 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0451")
     @Test
     @DisplayName("DaemonIpcServer falls back to loopback when AF_UNIX path is too long or blocked, isolates handler exceptions, and drops bad frames")
     void ipcLoopbackFallbackFrameGuardsAndFilesystemBoundaries(@TempDir Path dir) throws Exception {
@@ -207,6 +213,7 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0452")
     @Test
     @DisplayName("DaemonStateStore wakes long-polling claimNextWake and waitForPendingAfter immediately and enforces releaseWakeLease backoff")
     void storeLongPollWakeAndLeaseReleaseBoundaries(@TempDir Path dir) throws Exception {
@@ -263,6 +270,7 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0453")
     @Test
     @DisplayName("DaemonStateStore validates inputs, replays watch WAL, truncates CRC/length/JSON corruption, and prunes expired ACKed records on compaction")
     void storeValidationCorruptionAndRetentionPruning(@TempDir Path dir) throws Exception {
@@ -358,6 +366,7 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0454")
     @Test
     @DisplayName("DaemonStateStore.close() wakes blocked claimNextWake/waitForPendingAfter immediately and guards post-close operations without NPE")
     void storeCloseWakesBlockedWaitersAndGuardsPostCloseOperations(@TempDir Path dir) throws Exception {
@@ -397,6 +406,7 @@ class DaemonStateStoreAndIpcTest {
         store.close();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0455")
     @Test
     @DisplayName("DaemonIpcServer reaps 64 idle unauthenticated connections on read timeout and DaemonIpcClient bounds hung reads")
     void ipcServerReapsSlowlorisConnectionsAndClientBoundsHungReads(@TempDir Path dir) throws Exception {
@@ -475,6 +485,7 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0456")
     @Test
     @DisplayName("DaemonIpcClient handles corrupt endpoint JSON, escaping AF_UNIX socket paths, and directory socket paths without throwing")
     void ipcClientHandlesCorruptEndpointAndEscapingUnixSocketPath(@TempDir Path dir) throws Exception {
@@ -605,6 +616,7 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0457")
     @Test
     @DisplayName("DaemonStateStore covers duplicate watch no-op, missing updateWatchProgress, interrupted wait, invalid fields, truncated WAL, and corrupt timestamps")
     void storeExtraValidationTruncatedWalAndCorruptTimestamps(@TempDir Path dir) throws Exception {
@@ -711,6 +723,7 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0458")
     @Test
     @org.junit.jupiter.api.Tag("windows-only")
     @DisplayName("DaemonIpcClient rejects Windows NTFS junction stateDir cleanly without following reparse point")
@@ -733,6 +746,7 @@ class DaemonStateStoreAndIpcTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0459")
     @Test
     @DisplayName("DaemonIpcServer safely handles null IllegalArgumentException messages and WAL append recovers after I/O failure")
     void nullIpcErrorMessageAndWalRollback(@TempDir Path dir) throws Exception {

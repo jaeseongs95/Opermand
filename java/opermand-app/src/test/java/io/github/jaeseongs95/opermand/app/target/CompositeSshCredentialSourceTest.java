@@ -24,7 +24,10 @@ import io.github.jaeseongs95.opermand.domain.target.ConnectionProfile;
 import io.github.jaeseongs95.opermand.domain.target.ProfileAlias;
 import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class CompositeSshCredentialSourceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-03T00:00:00Z");
@@ -58,6 +61,7 @@ class CompositeSshCredentialSourceTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0486")
     @Test
     @DisplayName("resolves stored password, private key + passphrase, combined keyRef + passphrase, and AGENT modes; fails closed when blob missing")
     void resolvesAndFailsClosed() {

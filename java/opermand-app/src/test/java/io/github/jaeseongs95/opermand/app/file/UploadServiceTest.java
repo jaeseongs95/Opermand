@@ -71,7 +71,10 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.target.Toggle;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class UploadServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -115,6 +118,7 @@ class UploadServiceTest {
         when(transfer.upload(any(), any(), any())).thenReturn(new UploadResult.Published(DIGEST, NOW, ReplaceMethod.POSIX_RENAME));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4035")
     @Test
     @DisplayName("upload enforces file-guard approval invariants across unassigned, unbound, bound, size, overwrite, elevation, path, target, and revision")
     void uploadEnforcesFileGuardApprovalMatrix() {

@@ -12,22 +12,15 @@ import org.apache.sshd.client.session.ClientSession;
  * without padding, and is compared as text after the surrounding blanks are removed. A pin is never empty: a blank pin is a configuration error, not "no pin"
  * (2.x treated an empty pin as none, which would silently turn pinning off).
  */
-public final class PinnedFingerprintVerifier implements ServerKeyVerifier {
-
-    private final String pin;
+public record PinnedFingerprintVerifier(String pin) implements ServerKeyVerifier {
 
     /** @throws IllegalArgumentException when the pin is blank */
-    public PinnedFingerprintVerifier(String pin) {
+    public PinnedFingerprintVerifier {
         Objects.requireNonNull(pin, "pin");
         if (pin.isBlank()) {
             throw new IllegalArgumentException("A pinned host key is not blank");
         }
-        this.pin = pin.strip();
-    }
-
-    /** The pin, without the surrounding blanks. */
-    public String pin() {
-        return pin;
+        pin = pin.strip();
     }
 
     /** True when the fingerprint of the key is the pin. */

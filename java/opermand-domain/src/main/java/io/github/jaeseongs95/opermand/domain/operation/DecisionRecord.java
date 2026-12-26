@@ -29,6 +29,9 @@ public sealed interface DecisionRecord permits DecisionRecord.NoDecision, Decisi
             Objects.requireNonNull(kind, "kind");
             Objects.requireNonNull(reason, "reason");
             Objects.requireNonNull(reviewReason, "reviewReason");
+            if (kind != reason.kind()) {
+                throw new IllegalArgumentException("Decision kind " + kind + " does not match reason kind " + reason.kind());
+            }
             if (policyRevision < 0) {
                 throw new IllegalArgumentException("A policy revision is not negative");
             }

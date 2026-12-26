@@ -30,11 +30,15 @@ import io.github.jaeseongs95.opermand.domain.file.FileName;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactUuid;
 import io.github.jaeseongs95.opermand.domain.id.Digest;
 import io.github.jaeseongs95.opermand.domain.id.RequestKey;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class CloudflareAccessHeaderProviderTest {
 
     private static final JsonMapper JSON = new JsonMapper();
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0496")
     @Test
     @DisplayName("Caches cloudflared JWT per origin, refreshes on HTTP 302, supports service tokens, and rejects control chars or oversized output")
     void resolvesCachesRefreshesAndSanitizesHeaders(@TempDir Path tempDir) throws Exception {
@@ -172,6 +176,7 @@ class CloudflareAccessHeaderProviderTest {
         return new CloudflareAccessHeaderProvider(fakeCf, null, null, anyOriginRunner, mutableClock);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0497")
     @Test
     @DisplayName("HttpOperationObserver retries once with refreshed cf-access-token on HTTP 302 and HttpUploadTransport attaches access headers")
     void observerRefreshesOn302AndUploadAttachesHeaders(@TempDir Path tempDir) throws Exception {

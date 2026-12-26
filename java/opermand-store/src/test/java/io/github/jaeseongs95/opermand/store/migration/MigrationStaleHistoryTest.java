@@ -30,6 +30,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * a runner whose history is out of date when it starts to apply. Runner B reads the history (empty) and decides which scripts are pending; runner A then
@@ -37,6 +39,7 @@ import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
  * read of the history in {@link MigrationRunner#run}) with a latch, the test runs A on its own thread to the end, and then releases B. Both waits have a deadline and there is no sleep.
  * B must claim the attempt of its own history ((1, 1)), meet A's row as a duplicate key, read the history again and skip (or stop), not take attempt 2 and apply the script a second time.
  */
+@VeridgerKind("MIG")
 class MigrationStaleHistoryTest {
 
     private static final Duration DEADLINE = Duration.ofSeconds(30);
@@ -89,6 +92,7 @@ class MigrationStaleHistoryTest {
         return runnerB;
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0249")
     @Test
     @DisplayName("runner B read an empty history, runner A applied number 1, then B goes on: B skips (duplicate key, history read again), no attempt 2, the script ran once")
     void aRunnerWithAnOldHistorySkipsWhatAPeerApplied() throws Exception {
@@ -103,6 +107,7 @@ class MigrationStaleHistoryTest {
         assertThat(count(jdbc, "SELECT COUNT(*) FROM marker")).as("the script ran once").isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0250")
     @Test
     @DisplayName("the same order, but runner A's script failed: B stops with MIGRATION_FAILED, does not run the script and adds no row; the message does not say the peer failed for sure")
     void aRunnerWithAnOldHistoryStopsWhenThePeerFailed() throws Exception {

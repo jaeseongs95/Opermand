@@ -9,7 +9,7 @@ import org.springframework.data.repository.CrudRepository;
 import org.springframework.data.repository.query.Param;
 
 /** Spring Data JDBC repository of the chunk rows (composite key: rows are inserted with {@code JdbcAggregateOperations}, removed by statement). */
-interface ArtifactChunkRowRepository extends CrudRepository<ArtifactChunkRow, String> {
+public interface ArtifactChunkRowRepository extends CrudRepository<ArtifactChunkRow, String> {
 
     List<ArtifactChunkRow> findByArtifactIdOrderByChunkNo(String artifactId);
 

@@ -25,6 +25,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactRegistry;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactReservation;
 import io.github.jaeseongs95.opermand.store.StoreTest;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * two reservations of the artifact budget that run at the same moment are judged one after the other. The overlap is not assumed from a start barrier: the first
@@ -33,9 +35,11 @@ import io.github.jaeseongs95.opermand.store.StoreTest;
  * invariant: the budget of 100 bytes holds one file of 60 bytes, so the second reservation must be refused. Without the gate the second one reads the sum before the first one's row is
  * committed, is not blocked, and is accepted (the test then fails for want of a blocked session).
  */
+@VeridgerKind("INT")
 @StoreTest
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactTestStorage.class})
+@org.junit.jupiter.api.parallel.ResourceLock("store-db")
 class JdbcArtifactRegistryBudgetGateTest {
 
     private static final Duration DEADLINE = Duration.ofSeconds(30);
@@ -69,6 +73,7 @@ class JdbcArtifactRegistryBudgetGateTest {
         new TransactionTemplate(transactions).executeWithoutResult(status -> registry.reconcileBudget());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0593")
     @Test
     @DisplayName("a second reservation waits for the first one's transaction on the database's lock, then reads the sum that includes it and is refused; the budget is not passed")
     void twoReservationsAreJudgedOneAfterTheOther() throws Exception {

@@ -12,8 +12,8 @@ import org.springframework.data.relational.core.mapping.RelationalMappingContext
  * (<a href="https://docs.spring.io/spring-data/relational/reference/jdbc/mapping.html">Spring Data Relational mapping reference</a>, "Naming Strategy" and the {@code forceQuote} setting of the mapping context;
  * the Javadoc of {@code RelationalMappingContext#setForceQuote}).
  *
- * <p>It is a post processor because Boot builds the mapping context in its own auto-configuration and offers no property for this setting; the setting must be made
- * before the first entity is registered, and a post processor runs before the context initializes itself.
+ * <p>It is a postprocessor because Boot builds the mapping context in its own auto-configuration and offers no property for this setting; the setting must be made
+ * before the first entity is registered, and a postprocessor runs before the context initializes itself.
  */
 class IdentifierQuoting implements BeanPostProcessor {
 

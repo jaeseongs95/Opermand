@@ -56,6 +56,39 @@ public class JdbcClaimStore implements ClaimStore {
         return result instanceof ClaimResult.Claimed(Operation operation) ? Optional.of(operation) : Optional.empty();
     }
 
+    /**
+     * Claims a migrated operation using the already-known in-memory {@code current} operation, skipping attachment fetch and decryption inside the import transaction.
+     */
+    public Optional<Operation> claimForImport(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at, Operation current) {
+        Optional<OperationRow> found = operations.findById(id.value())
+            .filter(stored -> stored.state() == OperationState.QUEUED && stored.version() == expectedVersion);
+        if (found.isEmpty()) {
+            return Optional.empty();
+        }
+        OperationRow row = found.orElseThrow();
+        TargetId target = new TargetId(row.targetId());
+        String targetScope = TARGET_SCOPE_PREFIX + target.value();
+        int globalSlot = freeSlot(GLOBAL_SCOPE, limits.globalConcurrency().value());
+        if (globalSlot == 0) {
+            return Optional.empty();
+        }
+        int targetSlot = freeSlot(targetScope, limits.concurrencyOf(target).value());
+        if (targetSlot == 0) {
+            return Optional.empty();
+        }
+        if (operations.countLiveUnknown() >= limits.unknownBudgetLimit().value()) {
+            return Optional.empty();
+        }
+        Instant effective = at.isBefore(row.updatedAt()) ? row.updatedAt() : at;
+        aggregates.insert(new OperationSlotRow(GLOBAL_SCOPE, globalSlot, row.id()));
+        aggregates.insert(new OperationSlotRow(targetScope, targetSlot, row.id()));
+        if (row.conflictKey() != null) {
+            aggregates.insert(new OperationFenceRow(row.targetId(), row.targetRevision(), digester.digestUtf8(row.conflictKey()).hex(), row.id()));
+        }
+        storage.persistClaim(row, effective, expectedVersion);
+        return Optional.of(current.claim(effective));
+    }
+
     @Override
     public Supplier<ClaimResult> claimDeferred(OperationId id, long expectedVersion, ConcurrencyLimits limits, Instant at) {
         Optional<OperationRow> found = operations.findById(id.value()).filter(stored -> stored.state() == OperationState.QUEUED && stored.version() == expectedVersion);

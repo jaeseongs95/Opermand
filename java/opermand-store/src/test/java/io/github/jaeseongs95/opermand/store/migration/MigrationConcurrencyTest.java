@@ -33,6 +33,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 
 import io.github.jaeseongs95.opermand.store.migration.MigrationException.Reason;
 import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * two runners that apply the same number at the same time (common format, 3 and 6). The overlap is not assumed from a start barrier: a
@@ -41,6 +43,7 @@ import io.github.jaeseongs95.opermand.store.migration.MigrationRunner.Phase;
  * <a href="https://h2database.com/html/systemtables.html#sessions">H2 system tables</a>; the id of a session is {@code SESSION_ID()}; see {@link #sessionsWaitingFor} for what H2 shows for an INSERT wait).
  * The wait is on that condition with a deadline (Awaitility {@code atMost}), not on time. The runner itself has no sleep and no poll: the database makes it wait.
  */
+@VeridgerKind("MIG")
 class MigrationConcurrencyTest {
 
     private static final Duration DEADLINE = Duration.ofSeconds(30);
@@ -116,6 +119,7 @@ class MigrationConcurrencyTest {
         return executor.submit(() -> new MigrationRunner(CLOCK, database).run(Phase.EXPAND, List.of(numberOne(), numberTwo())));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0214")
     @Test
     @DisplayName("two runners on the same number both wait on the database's lock; afterwards there is one SUCCEEDED row, one application, and the other runner skips")
     void twoRunnersApplyTheNumberOnce() throws Exception {
@@ -133,6 +137,7 @@ class MigrationConcurrencyTest {
         assertThat(count(jdbc, "SELECT COUNT(*) FROM marker WHERE n = 2")).as("the script ran once").isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0215")
     @Test
     @DisplayName("a runner that waited for a peer whose attempt failed stops with MIGRATION_FAILED, applies nothing and adds no row")
     void aRunnerStopsWhenThePeerFailed() throws Exception {

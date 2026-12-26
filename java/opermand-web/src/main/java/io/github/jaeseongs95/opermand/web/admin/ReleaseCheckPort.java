@@ -4,10 +4,11 @@ import java.util.Objects;
 
 /**
  * Extension port for {@code GET /api/version}. When no concrete release checker bean is registered,
- * {@link AdminApiConfiguration} supplies the baseline unavailable fallback defined in {@code admin-routes.json}.
+ * the server admin assembly supplies the baseline unavailable fallback defined in {@code admin-routes.json}.
  */
 public interface ReleaseCheckPort {
 
+    String CURRENT_VERSION = "4.5.4";
     String DEFAULT_RELEASE_URL = "https://github.com/jaeseongs95/Opermand/releases";
 
     ReleaseStatusView check(boolean refresh);

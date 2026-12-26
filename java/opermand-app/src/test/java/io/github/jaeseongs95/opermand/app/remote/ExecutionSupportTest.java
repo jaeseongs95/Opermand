@@ -9,17 +9,22 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.app.output.StreamFrame;
 import io.github.jaeseongs95.opermand.app.output.StreamKind;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /** The timeline, the cancel, the guard and the sink of an execution (stage 3 design 2.2, 3.3, 3.4). */
+@VeridgerKind("UNIT")
 class ExecutionSupportTest {
 
     private static final Instant T0 = Instant.parse("2026-11-12T00:00:00Z");
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4072")
     @Test
     @DisplayName("S3-SS-05 a timeline keeps the marks in order, once each, and never lets a mark be earlier than the one before it")
     void timelineIsOrderedAndOnceEach() {
@@ -32,6 +37,7 @@ class ExecutionSupportTest {
             .isInstanceOf(IllegalArgumentException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4073")
     @Test
     @DisplayName("S3-SS-05 a connection that failed has only its first mark: a phase not reached is absent, not zero")
     void aPhaseNotReachedIsAbsent() {
@@ -41,6 +47,7 @@ class ExecutionSupportTest {
         assertThat(ExecutionTimeline.empty().marks()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4074")
     @Test
     @DisplayName("S3-SS-05 the marks of a timeline cannot be changed from outside")
     void timelineMarksAreCopied() {
@@ -51,6 +58,7 @@ class ExecutionSupportTest {
         assertThatThrownBy(() -> timeline.marks().add(new PhaseMark(ExecutionPhase.CLOSED, T0))).isInstanceOf(RuntimeException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4075")
     @Test
     @DisplayName("S3-EX-03 a cancel source reports no request until it is cancelled, wakes a subscriber, and a second cancel changes nothing")
     void cancelSourceWakesSubscribers() {
@@ -65,6 +73,7 @@ class ExecutionSupportTest {
         assertThat(woken).hasValue(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4076")
     @Test
     @DisplayName("S3-EX-03 a subscriber that comes after the cancel is woken at once, and cannot cancel the source through its stage")
     void aLateSubscriberIsWokenAtOnce() {
@@ -76,6 +85,7 @@ class ExecutionSupportTest {
         assertThat(source.whenRequested().toCompletableFuture()).isCompleted();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4077")
     @Test
     @DisplayName("default CancelToken.onCancel bounds CompletableFuture dependents, detaches closed listeners, and fires active ones once")
     void defaultOnCancelBoundsDependentsAndDetachesListeners() {
@@ -129,14 +139,13 @@ class ExecutionSupportTest {
 
             @Override
             public java.util.concurrent.CompletionStage<Void> whenRequested() {
-                CompletableFuture<Void> hook = new CompletableFuture<>() {
+                return new CompletableFuture<>() {
                     @Override
-                    public CompletableFuture<Void> thenRun(Runnable action) {
+                    public @NonNull CompletableFuture<Void> thenRun(@NonNull Runnable action) {
                         syncCallbacks.add(action);
                         return this;
                     }
                 };
-                return hook;
             }
         };
         AtomicInteger thirdFired = new AtomicInteger();
@@ -154,6 +163,7 @@ class ExecutionSupportTest {
         assertThat(thirdFired).hasValue(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4078")
     @Test
     @DisplayName("S3-SS-09 the guard of the execution control is called by the adapter and its refusal is an exception that passes")
     void theGuardRefusesByException() {
@@ -169,6 +179,7 @@ class ExecutionSupportTest {
         assertThatThrownBy(() -> new ExecutionControl(new CancelSource(), null)).isInstanceOf(NullPointerException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4079")
     @Test
     @DisplayName("S3-EX-05 a sink answers accepted or failed with its cause, and a failed result needs a cause")
     void sinkResultsAreClosed() {

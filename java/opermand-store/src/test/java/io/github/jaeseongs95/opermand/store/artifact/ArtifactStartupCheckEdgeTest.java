@@ -32,16 +32,20 @@ import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.domain.id.Sha256Digester;
 import io.github.jaeseongs95.opermand.store.artifact.ArtifactStoreCorruptedException.Reason;
 import io.github.jaeseongs95.opermand.store.attachment.CorruptedEncryptedPayloadException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Unit tests for error classification and defensive branches in {@link ArtifactStartupCheck}.
  */
+@VeridgerKind("UNIT")
 class ArtifactStartupCheckEdgeTest {
 
     private static final ArtifactId ID = new ArtifactId("a".repeat(48));
     private final ArtifactFixtures fixtures = new ArtifactFixtures();
     private final Sha256Digester digester = new Sha256Digester();
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4129")
     @Test
     @DisplayName("Handles CONSUMED rows and CONSUMING rows without Consuming state safely during reconciliation")
     void handlesConsumedAndNonConsumingStateRows() {
@@ -61,6 +65,7 @@ class ArtifactStartupCheckEdgeTest {
         Mockito.verify(notice).log();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4130")
     @Test
     @DisplayName("Classifies length(), open(), and channel read failures into ArtifactStoreCorruptedException or rethrows non-corruption refusals")
     void classifiesLengthOpenAndReadErrors() throws IOException {

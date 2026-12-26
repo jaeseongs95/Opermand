@@ -32,11 +32,15 @@ import io.github.jaeseongs95.opermand.domain.operation.StartAuthority;
 import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class ExpiryTimersTest {
 
     private static final Instant T0 = Instant.parse("2026-12-01T10:00:00Z");
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4049")
     @Test
     @DisplayName("re-arming supersedes previous timer and cancel clears active timer")
     void rearmCancelsPreviousAndExplicitCancelClearsTimer() {

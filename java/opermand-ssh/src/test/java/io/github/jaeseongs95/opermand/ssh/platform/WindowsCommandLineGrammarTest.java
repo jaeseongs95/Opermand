@@ -25,6 +25,8 @@ import java.util.List;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The PowerShell command-line name grammar, against the cases of 2.x test/windows-command-line.test.mjs and test/multiline-commands.test.mjs. The checks of
@@ -32,6 +34,7 @@ import org.junit.jupiter.api.Test;
  * and every name is a comparison key, an unknown construct is incomplete and not an exception, the answer depends on the text only, and a name is accepted or
  * refused as an answer.
  */
+@VeridgerKind("SEC")
 class WindowsCommandLineGrammarTest {
 
     private static final CommandLineAnalysis NOTHING_KNOWN = new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO);
@@ -67,6 +70,7 @@ class WindowsCommandLineGrammarTest {
 
     // ---- the checks of CommandLineGrammarContract ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0737")
     @Test
     @DisplayName("grammar contract: a complete line names at least one program and every name is a comparison key")
     void completeLinesNameTheirPrograms() {
@@ -82,6 +86,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0738")
     @Test
     @DisplayName("grammar contract: what the grammar does not know is incomplete, not an exception, and the line is left to the full evaluation")
     void unsupportedLinesAreIncomplete() {
@@ -92,6 +97,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0739")
     @Test
     @DisplayName("grammar contract: the answer depends on the command text only")
     void theAnswerIsDeterministic() {
@@ -105,6 +111,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0740")
     @Test
     @DisplayName("grammar contract: a name is accepted or refused as an answer; a refusal is not an exception")
     void namesAreAcceptedOrRefused() {
@@ -117,6 +124,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0741")
     @Test
     @DisplayName("grammar contract: the grammar states the operating system whose shell it reads (platform windows)")
     void thePlatformIsStated() {
@@ -125,6 +133,7 @@ class WindowsCommandLineGrammarTest {
 
     // ---- 2.x cases ----
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0742")
     @Test
     @DisplayName("a static whole-line name is recognised and its case is normalised (6 inputs of windows-command-line.test.mjs:245)")
     void staticNamesAreRecognisedAndCaseFolded() {
@@ -139,6 +148,7 @@ class WindowsCommandLineGrammarTest {
         assertReadsCompletely(cases);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0743")
     @Test
     @DisplayName("windowsPolicyName gives the comparison key of a path and of a module-qualified name")
     void policyNamesAreNormalised() {
@@ -148,6 +158,7 @@ class WindowsCommandLineGrammarTest {
             accepted -> assertThat(accepted.name().key()).isEqualTo("microsoft.powershell.utility\\get-date"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0744")
     @Test
     @DisplayName("the order of the names is the order they are found in and a repeated name (any case) is listed once")
     void namesKeepInsertionOrderWithoutDuplicates() {
@@ -162,6 +173,7 @@ class WindowsCommandLineGrammarTest {
             reads("Microsoft.PowerShell.Utility\\Get-Date", "microsoft.powershell.utility\\get-date")));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0745")
     @Test
     @DisplayName("PowerShell never uses sudo, and a line that names sudo is not a name of this grammar")
     void sudoIsNeverUsed() {
@@ -171,6 +183,7 @@ class WindowsCommandLineGrammarTest {
         assertThat(analysis.sudo()).isEqualTo(SudoUse.NO_SUDO);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0746")
     @Test
     @DisplayName("an incomplete or risky construct gives up the name approval (21 inputs of windows-command-line.test.mjs:245)")
     void incompleteOrRiskyConstructsAreIncomplete() {
@@ -181,6 +194,7 @@ class WindowsCommandLineGrammarTest {
         assertIncomplete(lines);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0747")
     @Test
     @DisplayName("more incomplete shapes: a dangling or doubled separator, an unclosed quote, a bare call operator, a TAB (a control character)")
     void moreIncompleteShapes() {
@@ -191,6 +205,7 @@ class WindowsCommandLineGrammarTest {
         assertThat(found.names()).containsExactly("whoami.exe");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0748")
     @Test
     @DisplayName("text that is not a policy name is refused as an answer (the non-null names of windows-command-line.test.mjs:245)")
     void invalidPolicyNamesAreRefused() {
@@ -199,6 +214,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0749")
     @Test
     @DisplayName("a PowerShell Unicode quote anywhere gives up the whole name approval: no name, incomplete, no sudo (7 shapes x 7 quotes)")
     void curvedQuotesGiveUpEverything() {
@@ -217,6 +233,7 @@ class WindowsCommandLineGrammarTest {
         assertThat(shapes).isEqualTo(49);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0750")
     @Test
     @DisplayName("a name with a PowerShell Unicode quote is refused as a policy name (3 shapes x 7 quotes)")
     void policyNamesWithCurvedQuotesAreRefused() {
@@ -227,6 +244,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0751")
     @Test
     @DisplayName("a line with plain quotes is still read: two names")
     void plainQuotesAreStillRead() {
@@ -236,6 +254,7 @@ class WindowsCommandLineGrammarTest {
         assertThat(analysis.usesSudo()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0752")
     @Test
     @DisplayName("a multiline command never gives a partial name approval (3 PowerShell programs and 3 more lines of multiline-commands.test.mjs:105)")
     void multilineCommandsAreIncomplete() {
@@ -253,6 +272,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0753")
     @Test
     @DisplayName("dangerous PowerShell cmdlets, shell exec flags, and file-writing tool flags fail closed as INCOMPLETE")
     void dangerousCmdletsAndFlagsAreIncomplete() {
@@ -625,6 +645,7 @@ class WindowsCommandLineGrammarTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0754")
     @Test
     @DisplayName("Windows UNC/file-URI slash pairs, glued short-option UNC, semicolon PSDrive lists, Invoke-WebRequest provider values, and drive/ADS specs fail closed")
     void windowsUncFileUriProviderAndDriveBoundaries() {
@@ -663,6 +684,7 @@ class WindowsCommandLineGrammarTest {
         ));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0755")
     @Test
     @DisplayName("Windows tar.exe requires explicit read-only mode and rejects cross-implementation short flags so bsdtar flags cannot bypass COMMAND_SET")
     void windowsTarStrictReadOnlyAllowlistBlocksBsdtarFlagArityBypass() {
@@ -708,6 +730,7 @@ class WindowsCommandLineGrammarTest {
             .isEqualTo(DecisionReason.COMMAND_SET);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0756")
     @Test
     @DisplayName("Windows ported utilities and PowerShell cmdlets prevent option-value and quoted -- desync bypasses")
     void windowsUtilitiesAndCmdletsBlockOptionArityAndQuotedDoubleDashDesync() {

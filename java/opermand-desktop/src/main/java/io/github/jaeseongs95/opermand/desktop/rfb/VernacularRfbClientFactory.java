@@ -28,6 +28,7 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
 
     private final DesktopFailureClassifier classifier;
     private final SocketConnector socketConnector;
+    private final int targetFramesPerSecond;
 
     /** Opens a TCP socket with the given connect timeout. */
     @FunctionalInterface
@@ -36,12 +37,20 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
     }
 
     public VernacularRfbClientFactory(DesktopFailureClassifier classifier) {
-        this(classifier, VernacularRfbClientFactory::defaultConnect);
+        this(classifier, VernacularRfbClientFactory::defaultConnect, 2);
     }
 
     public VernacularRfbClientFactory(DesktopFailureClassifier classifier, SocketConnector socketConnector) {
+        this(classifier, socketConnector, 2);
+    }
+
+    VernacularRfbClientFactory(DesktopFailureClassifier classifier, SocketConnector socketConnector, int targetFramesPerSecond) {
         this.classifier = Objects.requireNonNull(classifier, "classifier");
         this.socketConnector = Objects.requireNonNull(socketConnector, "socketConnector");
+        if (targetFramesPerSecond < 1) {
+            throw new IllegalArgumentException("targetFramesPerSecond must be positive");
+        }
+        this.targetFramesPerSecond = targetFramesPerSecond;
     }
 
     @Override
@@ -81,7 +90,7 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
                 classifier.classify(DesktopErrorCode.DESKTOP_CLOSED, false, ExecutionAttempt.NOT_ATTEMPTED, "")
             );
         }
-        VernacularRfbClient client = new VernacularRfbClient(classifier, options);
+        VernacularRfbClient client = new VernacularRfbClient(classifier, options, targetFramesPerSecond);
         try {
             client.connect(socket);
         } catch (RuntimeException ex) {
@@ -101,7 +110,7 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
         return client;
     }
 
-    private static Socket defaultConnect(String host, int port, Duration timeout) throws IOException {
+    static Socket defaultConnect(String host, int port, Duration timeout) throws IOException {
         Socket socket = new Socket();
         int timeoutMs = (int) Math.clamp(timeout.toMillis(), 1L, Integer.MAX_VALUE);
         try {

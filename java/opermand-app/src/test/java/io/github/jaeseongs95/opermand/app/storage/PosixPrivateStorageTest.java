@@ -46,7 +46,10 @@ import org.jspecify.annotations.NonNull;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class PosixPrivateStorageTest {
 
     private static final Set<PosixFilePermission> DIR_OWNER_ONLY = Set.of(
@@ -54,6 +57,7 @@ class PosixPrivateStorageTest {
     private static final Set<PosixFilePermission> FILE_OWNER_ONLY = Set.of(
         PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE);
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0474")
     @Test
     @DisplayName("createFolder creates missing parent hierarchy with owner-only POSIX mode and skips existing ancestors")
     void createFolderCreatesMissingParentsWithOwnerOnlyMode(@TempDir Path root) throws IOException {
@@ -72,6 +76,7 @@ class PosixPrivateStorageTest {
         assertThat(fs.createdDirModes).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0475")
     @Test
     @DisplayName("createFolder tolerates concurrent directory creation via FileAlreadyExistsException and AccessDeniedException")
     void createFolderToleratesConcurrentDirectoryCreation(@TempDir Path root) throws IOException {
@@ -95,6 +100,7 @@ class PosixPrivateStorageTest {
         assertThat(Files.isDirectory(realDeniedDir.resolve("child"))).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0476")
     @Test
     @DisplayName("createFolder rethrows FileAlreadyExistsException and AccessDeniedException when path is not a directory")
     void createFolderRethrowsWhenNotADirectory(@TempDir Path root) throws IOException {
@@ -117,6 +123,7 @@ class PosixPrivateStorageTest {
             .isInstanceOf(AccessDeniedException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0477")
     @Test
     @DisplayName("createFolder rolls back all created directories in reverse order when a nested directory has wide permissions")
     void createFolderRollsBackCreatedDirectoriesOnWidePermissions(@TempDir Path root) {
@@ -137,6 +144,7 @@ class PosixPrivateStorageTest {
         assertThat(Files.exists(nested)).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0478")
     @Test
     @DisplayName("createFolder reports cleanup failures and attaches suppressed exceptions when rollback cannot delete wide directory")
     void createFolderReportsCleanupFailuresOnRollback(@TempDir Path root) {
@@ -158,6 +166,7 @@ class PosixPrivateStorageTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0479")
     @Test
     @DisplayName("open rejects StandardOpenOption.CREATE and opens existing files without permission read-back")
     void openRejectsCreateAndOpensExistingWithoutReadBack(@TempDir Path root) throws IOException {
@@ -183,6 +192,7 @@ class PosixPrivateStorageTest {
         assertThat(readerCalled).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0480")
     @Test
     @DisplayName("open with CREATE_NEW enforces owner-only permissions and succeeds when restricted")
     void openCreateNewSucceedsWithOwnerOnlyMode(@TempDir Path root) throws IOException {
@@ -198,6 +208,7 @@ class PosixPrivateStorageTest {
         assertThat(fs.createdFileModes).containsExactly(FILE_OWNER_ONLY);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0481")
     @Test
     @DisplayName("open with CREATE_NEW closes channel and removes file when permission check fails, recording close failure as suppressed")
     void openCreateNewCleansUpAndRecordsSuppressedCloseFailure(@TempDir Path root) {
@@ -235,6 +246,7 @@ class PosixPrivateStorageTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0482")
     @Test
     @DisplayName("verifyOwnerOnly falls back to absolute parent when given a single-segment path whose getParent is null")
     void verifyOwnerOnlyHandlesNullParentPath(@TempDir Path root) throws IOException {

@@ -8,9 +8,13 @@ import org.junit.jupiter.api.Test;
 
 import io.github.jaeseongs95.opermand.client.watch.CompletionWaker;
 import io.github.jaeseongs95.opermand.client.watch.WakeOutcome;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class HostKindTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3900")
     @Test
     @DisplayName("HostKind round-trips all supported wire values and rejects unknown or null values")
     void hostKindRoundTripsAndValidatesWireValues() {
@@ -36,6 +40,7 @@ class HostKindTest {
             .hasMessage("Unsupported hook host: null");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3901")
     @Test
     @DisplayName("WakeOutcome round-trips all wire values and WakeResult rejects null state")
     void wakeOutcomeRoundTripsAndWakeResultRejectsNullState() {

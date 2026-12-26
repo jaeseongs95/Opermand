@@ -66,6 +66,9 @@ public record PosixRemotePath(String value) implements RemotePath {
     @Override
     public RemotePath sibling(String name) {
         Objects.requireNonNull(name, "name");
+        if (name.indexOf('/') >= 0) {
+            throw new IllegalArgumentException("A sibling name must not contain '/'");
+        }
         String directory = directory();
         return new PosixRemotePath("/".equals(directory) ? "/" + name : directory + "/" + name);
     }

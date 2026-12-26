@@ -4,9 +4,9 @@ import io.github.jaeseongs95.opermand.app.remote.ExecutionTimeline;
 import io.github.jaeseongs95.opermand.domain.id.OperationId;
 
 /**
- * The instants of one execution that outlive the process (stage 3 design 3.4): when the session was ready, when the request was sent, when the channel
- * was closed. The operation journal keeps the time of each state change; this keeps the time <em>between</em> the steps of one execution, so that a connection that
- * failed at once can be told from one that was lost later.
+ * The instants of one execution that outlive the process (stage 3 design 3.4): when the session was ready, when the request was sent, and when the channel
+ * was closed. The operation journal keeps the time of each state change. This store keeps the time <em>between</em> steps of an execution,
+ * distinguishing a connection that failed at once from one lost later.
  *
  * <p>Three of the phases of {@link ExecutionTimeline} are stored: {@code CONNECTED}, {@code REQUEST_SENT} and {@code CLOSED}. The others (connect started, channel
  * opened, first output, exit seen) are for the log. The use case that runs the execution calls {@link #record} once, after the operation settled and its result is in

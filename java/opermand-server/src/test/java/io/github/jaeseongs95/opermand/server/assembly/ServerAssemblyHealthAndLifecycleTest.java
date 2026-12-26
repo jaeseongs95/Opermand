@@ -30,6 +30,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.logging.Logger;
 import javax.sql.DataSource;
 import org.jspecify.annotations.NonNull;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -39,9 +40,16 @@ import org.springframework.context.ApplicationListener;
 import org.springframework.context.event.ContextClosedEvent;
 import org.springframework.context.support.GenericApplicationContext;
 import org.springframework.mock.env.MockEnvironment;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("INT")
 class ServerAssemblyHealthAndLifecycleTest {
 
+    private static final org.slf4j.Logger LOG =
+        org.slf4j.LoggerFactory.getLogger(ServerAssemblyHealthAndLifecycleTest.class);
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1141")
     @Test
     @DisplayName("StorageHealthIndicator reports DOWN when data dir is missing or database fails and UP when both are healthy")
     void storageHealthIndicatorBoundaries(@TempDir Path tempDir) throws Exception {
@@ -72,7 +80,7 @@ class ServerAssemblyHealthAndLifecycleTest {
                 case "getConnection" -> Proxy.newProxyInstance(
                     Connection.class.getClassLoader(),
                     new Class<?>[] { Connection.class },
-                    (cProxy, cMethod, cArgs) -> switch (cMethod.getName()) {
+                    (_, cMethod, cArgs) -> switch (cMethod.getName()) {
                         case "isValid" -> {
                             seenTimeout.set((Integer) cArgs[0]);
                             yield isValidResult.get();
@@ -95,6 +103,7 @@ class ServerAssemblyHealthAndLifecycleTest {
         assertThat(Objects.requireNonNull(jdbc4Indicator.health()).getStatus()).isEqualTo(Status.DOWN);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1142")
     @Test
     @DisplayName("StartupFailureGuard handles incomplete markers, restore failures, write failures, and undeletable markers")
     void startupFailureGuardBoundaries(@TempDir Path tempDir) throws Exception {
@@ -139,6 +148,7 @@ class ServerAssemblyHealthAndLifecycleTest {
             .isInstanceOf(UncheckedIOException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1143")
     @Test
     @DisplayName("SettingsAssembly covers null dataDir fallbacks, EmptyPolicyStore, forward-headers proxy trust, and ShutdownHandler")
     void settingsAssemblyFallbackBranches(@TempDir Path tempDir) throws Exception {
@@ -168,7 +178,7 @@ class ServerAssemblyHealthAndLifecycleTest {
         AtomicBoolean providerCalled = new AtomicBoolean();
         ObjectProvider<CommandPolicyStore> emptyPolicies = new ObjectProvider<>() {
             @Override
-            public @NonNull CommandPolicyStore getObject(@NonNull Object... args) {
+            public @NonNull CommandPolicyStore getObject(@Nullable Object @NonNull ... args) {
                 throw new AssertionError("unused in test");
             }
 
@@ -194,7 +204,7 @@ class ServerAssemblyHealthAndLifecycleTest {
         // ShutdownHandler closes context asynchronously
         GenericApplicationContext ctx = new GenericApplicationContext();
         CountDownLatch closed = new CountDownLatch(1);
-        ctx.addApplicationListener((ApplicationListener<ContextClosedEvent>) event -> closed.countDown());
+        ctx.addApplicationListener((ApplicationListener<ContextClosedEvent>) _ -> closed.countDown());
         ctx.refresh();
         assembly.shutdownHandler(
             ctx,
@@ -210,7 +220,7 @@ class ServerAssemblyHealthAndLifecycleTest {
 
         // WindowsServiceEntry interrupted while awaiting stop with null handle
         io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceEntry entry =
-            new io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceEntry(args -> null);
+            new io.github.jaeseongs95.opermand.server.lifecycle.service.WindowsServiceEntry(_ -> null);
         Thread.currentThread().interrupt();
         try {
             entry.startBlocking(null);
@@ -219,7 +229,9 @@ class ServerAssemblyHealthAndLifecycleTest {
         } catch (Exception ex) {
             throw new IllegalStateException(ex);
         } finally {
-            Thread.interrupted();
+            if (Thread.interrupted()) {
+                LOG.debug("Cleared leftover interrupt flag after WindowsServiceEntry interruption test");
+            }
         }
 
         // SystemdEntry blank INVOCATION_ID
@@ -285,12 +297,13 @@ class ServerAssemblyHealthAndLifecycleTest {
         assertThat(recovered.get()).isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1144")
     @Test
     @DisplayName("CoreAssembly rejects non-positive or excessive OAuth prune interval and initial delay bounds")
     void coreAssemblyValidatesOAuthPruneScheduleBounds() {
         CoreAssembly assembly = new CoreAssembly();
         ObjectProvider<org.springframework.scheduling.TaskScheduler> emptyScheduler = new ObjectProvider<>() {
-            @Override public org.springframework.scheduling.@NonNull TaskScheduler getObject(@NonNull Object... args) { throw new AssertionError("unused in test"); }
+            @Override public org.springframework.scheduling.@NonNull TaskScheduler getObject(@Nullable Object @NonNull ... args) { throw new AssertionError("unused in test"); }
             @Override public org.springframework.scheduling.TaskScheduler getIfAvailable() { return null; }
             @Override public org.springframework.scheduling.TaskScheduler getIfUnique() { return null; }
             @Override public org.springframework.scheduling.@NonNull TaskScheduler getObject() { throw new AssertionError("unused in test"); }

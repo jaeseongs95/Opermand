@@ -36,7 +36,10 @@ import io.github.jaeseongs95.opermand.domain.target.Setting;
 import io.github.jaeseongs95.opermand.domain.target.TargetLookup;
 import io.github.jaeseongs95.opermand.domain.target.TargetOs;
 import io.github.jaeseongs95.opermand.domain.target.TtyMode;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class TargetManagementServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-12-03T10:00:00Z");
@@ -187,6 +190,7 @@ class TargetManagementServiceTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0487")
     @Test
     @DisplayName("attaches, updates with secret keep/replace/clear + eviction, probes connection, and detaches cleanly with audit trail")
     void fullLifecycleWorksEndToEnd() {
@@ -266,6 +270,7 @@ class TargetManagementServiceTest {
         assertThat(audits.getLast().action()).isEqualTo(AuditAction.TARGET_DETACHED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0488")
     @Test
     @DisplayName("rolls back pre-written secret files on tx failure and rejects invalid/conflict inputs")
     void validatesFailuresAndCleansUpSecretsOnRollback() {
@@ -316,6 +321,7 @@ class TargetManagementServiceTest {
         assertThat(secretStore.stored).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0489")
     @Test
     @DisplayName("supports EXISTING_PROFILES, WINDOWS runtime, switching direct->existing, reverse-jump eviction, and enforces all jump/secret/pin boundaries")
     void coversExistingProfilesWindowsAndValidationBoundaries() {
@@ -647,6 +653,7 @@ class TargetManagementServiceTest {
             .extracting(e -> ((TargetManagementException) e).error()).isEqualTo(TargetManagementError.PROFILE_IN_USE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0490")
     @Test
     @DisplayName("rejects invalid identifiers, mismatched existing profiles, direct-alias hijack, concurrent CAS conflicts, and preserves matching desktop settings")
     void enforcesDomainInvariantsAndConcurrencyConflicts() {
@@ -972,6 +979,7 @@ class TargetManagementServiceTest {
             .isEqualTo(TargetManagementError.ALREADY_EXISTS);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0491")
     @Test
     @DisplayName("evicts transitive 3-hop jump dependents, validates readProfile jump chains, and isolates deleteSecretsBestEffort failures")
     void evictsTransitiveJumpDependentsAndIsolatesSecretDeleteFailures() {
@@ -1098,6 +1106,7 @@ class TargetManagementServiceTest {
         ), "owner-1")).isInstanceOf(TargetManagementException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0492")
     @Test
     @DisplayName("isolates secret deletion errors on detach, rejects dangling jumps/write-alias collisions/missing readProfile, and handles partial-owner & ro-secret views")
     void coversSecretDeleteIsolationDanglingJumpMissingPostCommitAndProfileReuseEdges() {
@@ -1281,6 +1290,7 @@ class TargetManagementServiceTest {
             .hasMessageContaining("missing after commit");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0493")
     @Test
     @DisplayName("tracks direct-mode field changes, keeps retained owned profiles on mode switch, resets incompatible desktop on OS change, and enforces null/blank/length bounds")
     void coversDirectUpdateChangeDetectionDesktopOsResetAndInputBoundaryBranches() {
@@ -1475,6 +1485,7 @@ class TargetManagementServiceTest {
             });
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0494")
     @Test
     @DisplayName("preserves committed secrets on post-commit failures, isolates eviction errors, exposes enum wire values, and truncates surrogate actor keys safely")
     void preservesCommittedSecretsOnPostCommitFailureAndIsolatesEviction() {
@@ -1743,6 +1754,7 @@ class TargetManagementServiceTest {
         assertThat(pubFailAfterUpdateIds).containsAll(pubFailAttachIds);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0495")
     @Test
     @DisplayName("ProfileMode and SecretUpdateAction canonical wire formatting and fromWire parsing handle valid, alias, case, whitespace, and invalid values")
     void profileModeAndSecretUpdateActionWireRoundTrip() {
@@ -1769,6 +1781,7 @@ class TargetManagementServiceTest {
         assertThat(SecretUpdateAction.fromWire("delete")).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0496")
     @Test
     @DisplayName("TargetManagementService delegates hidden Unicode and control-character checks to Utf8Text across fields and correlation keys")
     void targetManagementRejectsInvisibleFillersControlPaddingAndLoneSurrogates() {
@@ -1840,6 +1853,7 @@ class TargetManagementServiceTest {
         assertThat(audits.getLast().correlationKey()).isNull();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0497")
     @Test
     @DisplayName("rejects non-canonical SHA256_PIN trailing bits and never reuses seeded vN credential revisions")
     void rejectsNonCanonicalPinAndAdvancesPastSeededCredentialRevision() {
@@ -1918,6 +1932,7 @@ class TargetManagementServiceTest {
         assertThat(second.target().credentialRevision()).isEqualTo("v5");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0498")
     @Test
     @DisplayName("rejects control and hidden Unicode across every target string field before blank checks")
     void rejectsHiddenUnicodeMatrixAcrossAllStringFields() {

@@ -20,11 +20,14 @@ import org.springframework.context.annotation.AnnotationConfigApplicationContext
 import com.zaxxer.hikari.HikariDataSource;
 
 import io.github.jaeseongs95.opermand.store.sql.DatabaseProductException.Reason;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * S-SQLB-01, 02, 05, 07, 08, 09, 21. Verifies dialect SQL generation across the seven supported database products: the seven
  * dialects render a bound limit; a complete statement keeps its parameter; an unknown database is refused; the default embedded database is H2.
  */
+@VeridgerKind("UNIT")
 @TestInstance(TestInstance.Lifecycle.PER_CLASS)
 class SqlBuilderTest {
     private AnnotationConfigApplicationContext context;
@@ -35,7 +38,7 @@ class SqlBuilderTest {
         context = new AnnotationConfigApplicationContext();
         context.registerBean(DataSource.class, () -> {
             HikariDataSource pool = new HikariDataSource();
-            pool.setJdbcUrl("jdbc:h2:mem:sqlLimitTest");
+            pool.setJdbcUrl("jdbc:h2:mem:sqlLimitTest_" + java.util.UUID.randomUUID().toString().replace("-", ""));
             pool.setUsername("sa");
             pool.setMaximumPoolSize(2);
             return pool;
@@ -50,6 +53,7 @@ class SqlBuilderTest {
     }
 
     /** One or three session pairs use distinct bound names; the optional text condition only appears when requested. */
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4163")
     @Test
     @DisplayName("S-SQLB-02: orGroup, and, orderBy and limit assemble the session conditions and the optional search with bound names")
     void assemblesSessionConditionsAndOptionalSearch() {
@@ -63,6 +67,7 @@ class SqlBuilderTest {
     }
 
     /** the suffix is a number in a statement, not text for the reader: a locale with other digits (Devanagari here) must not change the bound names. */
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4164")
     @Test
     @ResourceLock(Resources.LOCALE)
     @DisplayName("orGroup numbers its bound names with ASCII digits whatever the default format locale is")
@@ -79,6 +84,7 @@ class SqlBuilderTest {
     }
 
     /** Closing-event alternatives are positional; an empty group cannot match any event. */
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4165")
     @Test
     @DisplayName("S-SQLB-02: positional alternatives; an empty group matches nothing; append adds fixed SQL")
     void assemblesClosingEventConditions() {
@@ -88,6 +94,7 @@ class SqlBuilderTest {
         assertThat(builder.query("SELECT id FROM item").append(" WHERE id > ?").build()).isEqualTo("SELECT id FROM item WHERE id > ?");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4166")
     @Test
     @DisplayName("S-SQLB-02: applyLimit adds the dialect limit to a complete statement and keeps its parameter")
     void addsTheDialectLimitToAStatement() {
@@ -95,6 +102,7 @@ class SqlBuilderTest {
         assertThat("SELECT id FROM item ORDER BY id " + SqlBuilder.generateLimit(SqlBuilder.Database.MYSQL, "?")).isEqualTo("SELECT id FROM item ORDER BY id LIMIT ?");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4167")
     @Test
     @DisplayName("S-SQLB-01: each of the seven products renders its own row limit")
     void rendersEachDialect() {
@@ -107,6 +115,7 @@ class SqlBuilderTest {
         assertThat(SqlBuilder.generateLimit(SqlBuilder.Database.MYSQL, ":count")).isEqualTo("LIMIT :count");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4168")
     @Test
     @DisplayName("S-SQLB-05: a database the builder has no SQL for is refused with UNSUPPORTED_DATABASE_PRODUCT")
     void rejectsAnUnknownDatabase() {
@@ -117,6 +126,7 @@ class SqlBuilderTest {
     }
 
     /** A matching product is accepted; a mismatch identifies both the configured and actual products. */
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4169")
     @Test
     @DisplayName("S-SQLB-07: a matching product is accepted; a mismatch names both products; a URL of an unsupported product is refused")
     void checksTheConnectedProduct() {
@@ -130,6 +140,7 @@ class SqlBuilderTest {
                 failure -> assertThat(failure.reason()).isEqualTo(Reason.UNSUPPORTED_DATABASE_PRODUCT));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4170")
     @Test
     @DisplayName("S-SQLB-09: the product is selected from the configured JDBC URL")
     void selectsTheDialectFromTheConfiguredUrl() {
@@ -143,6 +154,7 @@ class SqlBuilderTest {
         assertThat(SqlBuilder.ofProductName("PostgreSQL")).isEqualTo(SqlBuilder.Database.POSTGRESQL);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4171")
     @Test
     @DisplayName("S-SQLB-22: each of the seven products declares its long text column with its own type, and a type whose length may be left out (Db2 CLOB: 1M) is written with the length")
     void generatesTheLongTextDeclarationOfEveryProduct() {
@@ -156,6 +168,7 @@ class SqlBuilderTest {
         assertThat(SqlBuilder.Database.values()).as("every product above is a case of this test").hasSize(7);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4172")
     @Test
     @DisplayName("S-SQLB-23: each of the seven products checks UTF-8 with a query that returns the character count and the value of the text cast to the schema's character type")
     void probesTheEncodingWithTheCharacterCountAndTheValueOfEachDialect() {
@@ -172,6 +185,7 @@ class SqlBuilderTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4173")
     @Test
     @DisplayName("S-SQLB-21: each of the seven product names a connection reports selects its product, by name alone and without a connection")
     void selectsTheDialectFromEachProductName() {
@@ -189,6 +203,7 @@ class SqlBuilderTest {
         SqlBuilder.requireSame("jdbc:mysql://localhost/db", "MySQL");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4174")
     @Test
     @DisplayName("S-SQLB-08: the actual DataSource of the context is the embedded H2; the same product is accepted and another is refused")
     void recognizesTheEmbeddedH2Database() {
@@ -198,6 +213,7 @@ class SqlBuilderTest {
                 failure -> assertThat(failure.reason()).isEqualTo(Reason.DATABASE_PRODUCT_MISMATCH));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4175")
     @Test
     @DisplayName("each of the seven products renders its catalog existence queries, migration history timestamp type, and transactional DDL capability")
     void rendersCatalogQueriesHistoryTimestampAndDdlCapabilityForAllSevenProducts() {
@@ -243,6 +259,7 @@ class SqlBuilderTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4176")
     @Test
     @DisplayName("each of the seven products renders current-schema index, column, and constraint existence queries with two bound parameters")
     void rendersIndexColumnAndConstraintExistsQueriesForAllSevenProducts() {

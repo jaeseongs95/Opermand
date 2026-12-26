@@ -110,7 +110,10 @@ import io.github.jaeseongs95.opermand.domain.target.TtyMode;
 import io.github.jaeseongs95.opermand.domain.target.WindowsRuntime;
 import io.github.jaeseongs95.opermand.domain.text.CommandText;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class StagedFileServiceTest {
 
     private static final Instant NOW = Instant.parse("2026-11-17T00:00:00Z");
@@ -161,6 +164,7 @@ class StagedFileServiceTest {
             providerOf(stagedRemoves), providerOf(auditLog), noOpTxManager());
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4018")
     @Test
     @DisplayName("begin rejects conflicts on fileName, size, or expectedSha256 mismatch and succeeds on idempotent retry")
     void beginHandlesIdempotentRetryAndConflicts() {
@@ -237,6 +241,7 @@ class StagedFileServiceTest {
             .isEqualTo(RequestErrorCode.OPERATION_KEY_CONFLICT);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4019")
     @Test
     @DisplayName("append validates chunk bounds, prior chunk conflicts, and owner access including device tokens")
     void appendValidatesBoundsPriorChunksAndOwnership() {
@@ -301,6 +306,7 @@ class StagedFileServiceTest {
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_FOUND);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4020")
     @Test
     @DisplayName("complete hashes zero-byte staged files without opening payload, handles early EOF and IO failures, and honors non-releasable retention")
     void completeHandlesZeroByteEarlyEofIoErrorAndRetention() {
@@ -406,6 +412,7 @@ class StagedFileServiceTest {
             .isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4021")
     @Test
     @DisplayName("stat with operationKey records FILES_STAT audit event when auditLog is present and succeeds when absent")
     void statWithOperationKeyAuditsWhenPresent() {
@@ -424,6 +431,7 @@ class StagedFileServiceTest {
         assertThat(viewNoAudit.artifact()).isSameAs(ready);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4022")
     @Test
     @DisplayName("remove handles existing staged_remove records across states, digest conflict, consuming states, and absent store")
     void removeHandlesIdempotentRecordStatesAndConflicts() {
@@ -487,6 +495,7 @@ class StagedFileServiceTest {
         assertThat(noStore.remove(OWNER, ART_UUID, OP_KEY)).isSameAs(alreadyConsumed);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4023")
     @Test
     @DisplayName("place handles concurrent OPAQUE_ACTION_CONFLICT fallback, move busy checks, non-UploadInput adoption, and zero-byte copy")
     void placeHandlesConcurrencyFallbackBusyChecksAndAdoption() {
@@ -550,6 +559,7 @@ class StagedFileServiceTest {
         assertThat(service.place(copyReq)).isEqualTo(new StagedPlacement.Placed(OP_ID, StagedActionState.SUBMITTED));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4024")
     @Test
     @DisplayName("place afterFailure covers import failure, operation id conflict, journal adoption, adoption failure, refuse failure, and discard failure")
     void placeAfterFailureCoversAllRecoveryBranches() {
@@ -596,6 +606,7 @@ class StagedFileServiceTest {
             .satisfies(ex -> assertThat(ex.getSuppressed()).hasSize(1));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4025")
     @Test
     @DisplayName("place rejects unsealed or consumed staged files in requireUsable")
     void placeRejectsUnusableStagedFiles() {
@@ -620,6 +631,7 @@ class StagedFileServiceTest {
             .isEqualTo(ArtifactErrorCode.ARTIFACT_NOT_READY);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4026")
     @Test
     @DisplayName("recoverReservations continues past runtime errors and operationSettled handles non-final, already-refused, consuming, and digest mismatch cases")
     void recoverReservationsAndOperationSettledEdgeCases() {
@@ -655,6 +667,7 @@ class StagedFileServiceTest {
         verify(registry, org.mockito.Mockito.times(2)).updateAction(ART_ID, OP_KEY, StagedActionState.SETTLED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4027")
     @Test
     @DisplayName("append rejects negative sequence early and compensates payload file (delete, truncate, and suppressed cleanup failure) when registry commit throws")
     void appendRejectsNegativeSequenceAndCompensatesPayloadOnRegistryCommitFailure() {
@@ -667,24 +680,30 @@ class StagedFileServiceTest {
             .isEqualTo(ArtifactErrorCode.ARTIFACT_SEQUENCE_OR_SIZE);
         org.mockito.Mockito.verifyNoInteractions(payloads);
 
-        // Chunk 0 (previousBytes == 0): DB commit failure triggers payloads.delete(ART_ID)
+        // Chunk 0 (previousBytes == 0): DB commit failure with unchanged DB row triggers payloads.delete(ART_ID)
         ArtifactRecord stagingZero = stagedRecord(OWNER, ArtifactState.STAGING, 10L, 0L, 0, new ContentDigest.Pending(),
             new ConsumeState.NotConsumed(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600), null);
         when(registry.findStaged(ART_UUID)).thenReturn(Optional.of(stagingZero));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(stagingZero));
         when(registry.appendIdempotent(eq(ART_ID), eq(0), any(), any()))
-            .thenThrow(new IllegalStateException("commit failed on chunk 0"));
+            .thenAnswer(_ -> {
+                throw new IllegalStateException("commit failed on chunk 0");
+            });
         assertThatThrownBy(() -> service.append(OWNER, ART_UUID, 0, chunk, PAYLOAD_DIGEST))
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("commit failed on chunk 0");
         verify(payloads).append(ART_ID, 0L, chunk);
         verify(payloads).delete(ART_ID);
 
-        // Chunk 1 (previousBytes == 5): DB commit failure triggers payloads.truncate(ART_ID, 5L)
+        // Chunk 1 (previousBytes == 5): DB commit failure with unchanged DB row triggers payloads.truncate(ART_ID, 5L)
         ArtifactRecord stagingOne = stagedRecord(OWNER, ArtifactState.STAGING, 10L, 5L, 1, new ContentDigest.Pending(),
             new ConsumeState.NotConsumed(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600), null);
         when(registry.findStaged(ART_UUID)).thenReturn(Optional.of(stagingOne));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(stagingOne));
         when(registry.appendIdempotent(eq(ART_ID), eq(1), any(), any()))
-            .thenThrow(new IllegalStateException("commit failed on chunk 1"));
+            .thenAnswer(_ -> {
+                throw new IllegalStateException("commit failed on chunk 1");
+            });
         assertThatThrownBy(() -> service.append(OWNER, ART_UUID, 1, chunk, PAYLOAD_DIGEST))
             .isInstanceOf(IllegalStateException.class)
             .hasMessage("commit failed on chunk 1");
@@ -700,6 +719,17 @@ class StagedFileServiceTest {
                 assertThat(ex.getSuppressed()).hasSize(1);
                 assertThat(ex.getSuppressed()[0]).hasMessage("truncate io failed");
             });
+
+        // If DB already committed the chunk before throwing, compensation must NOT delete or truncate committed bytes
+        ArtifactRecord stagingAdvanced = stagedRecord(OWNER, ArtifactState.STAGING, 10L, 10L, 2, new ContentDigest.Pending(),
+            new ConsumeState.NotConsumed(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600), null);
+        when(registry.find(ART_ID)).thenReturn(Optional.of(stagingAdvanced));
+        assertThatThrownBy(() -> service.append(OWNER, ART_UUID, 1, chunk, PAYLOAD_DIGEST))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessage("commit failed on chunk 1")
+            .satisfies(ex -> assertThat(ex.getSuppressed()).isEmpty());
+        verify(payloads, org.mockito.Mockito.times(1)).delete(ART_ID);
+        verify(payloads, org.mockito.Mockito.times(2)).truncate(ART_ID, 5L);
     }
 
     private ArtifactRecord readyRecord(long sizeBytes) {

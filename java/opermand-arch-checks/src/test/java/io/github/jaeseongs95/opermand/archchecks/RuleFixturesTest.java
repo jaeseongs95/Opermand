@@ -20,16 +20,19 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestInstance;
 import org.junit.jupiter.api.TestInstance.Lifecycle;
 import org.junit.jupiter.api.io.TempDir;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * Each rule must be able to fail: it is run over classes (and files) that break it on purpose and has to name every one of them, and must not name the clean ones.
  * Without this a rule that matches nothing (a wrong owner name, a changed API) would pass the real product vacuously. Cases A-*
  */
+@VeridgerKind("INT")
 @TestInstance(Lifecycle.PER_CLASS)
 class RuleFixturesTest {
 
     private static final String FIXTURES = "io.github.jaeseongs95.opermand.archchecks.fixtures";
-    /** A fixture class name in a failure detail: the lower-case package segments below {@code fixtures} (for example dir, cycle.alpha, or s3.ssh.exec), then the class name. */
+    /** A fixture class name in a failure detail: the lower-case package segments below {@code fixtures} (for example {@code dir}, {@code cycle.alpha}, or {@code s3.ssh.exec}), then the class name. */
     private static final Pattern FIXTURE_CLASS = Pattern.compile("io\\.github\\.jaeseongs95\\.opermand\\.archchecks\\.fixtures\\.(?:[a-z]\\w*\\.)*([A-Z]\\w*)");
     private static final ModuleTable FIXTURE_TABLE = new ModuleTable(FIXTURES + ".dir", Map.of("domain", Set.of(), "app", Set.of("domain")));
     /** The stage 3 fixtures mirror the product layout (for example s3.domain.target.TargetOs, s3.app.remote.RemoteExecutor, or s3.ssh.exec), so the rules read them through a table. */
@@ -58,87 +61,104 @@ class RuleFixturesTest {
         fixtures = new ClassFileImporter().importPackages(FIXTURES);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0344")
     @Test
     void a_out() {
         assertFlags(PortalRules.out(), "StreamsOut", "StreamsErr");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0345")
     @Test
     void a_stack() {
         assertFlags(PortalRules.stack(), "StackPrinter");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0346")
     @Test
     void a_value() {
         assertFlags(PortalRules.value(), "ValueOnField", "ValueOnMethod", "ValueOnParameter");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0347")
     @Test
     void a_env() {
         assertFlags(PortalRules.env(), "GetsEnv", "GetsProperty", "GetsProperties", "GetsInteger", "GetsBoolean");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0348")
     @Test
     void a_json() {
         assertFlags(PortalRules.json(), "NewsJacksonThree", "BuildsJacksonThree", "NewsJacksonTwo");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0349")
     @Test
     void a_string() {
         assertFlags(PortalRules.string(), "NewsStringCopy", "InternsString");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0350")
     @Test
     void a_jdbc() {
         assertFlags(PortalRules.jdbc(), "NewsJdbcTemplate", "UsesDriverManager");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0351")
     @Test
     void a_web() {
         assertThat(flagged(PortalRules.web())).contains("PlainAdvice", "LocalHandlerController", "BytesBodyController", "MapResponseController")
             .doesNotContain("GoodAdvice", "GoodController");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0352")
     @Test
     void a_util() {
         assertFlags(PortalRules.util(), "StaticOnlyHelper");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0353")
     @Test
     void a_util_theAllowListLetsAListedClassThrough() {
         assertThat(flagged(PortalRules.util(Set.of(FIXTURES + ".StaticOnlyHelper")))).doesNotContain("StaticOnlyHelper");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0354")
     @Test
     void a_dip() {
         assertFlags(PortalRules.dependencyInjection(), "GetsBean");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0355")
     @Test
     void a_encap() {
         assertFlags(PortalRules.encapsulation(), "PublicMutableField");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0356")
     @Test
     void a_lsp() {
         assertFlags(PortalRules.unsupported(), "ReadOnlyStore");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0357")
     @Test
     void a_time() {
         assertFlags(PortalRules.time(), "NowInstant", "NowLocalDate", "NowInZone", "SystemZone", "UsesDate", "UsesCalendar");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0358")
     @Test
     void a_os() {
         assertFlags(PortalRules.os(), "ReadsFileSeparator", "ReadsFileSystemSeparator");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0359")
     @Test
     void a_thread() {
         assertFlags(PortalRules.thread(), "NewsThread", "ExtendsThread", "VirtualThreads", "UsesExecutors", "NewsPool", "NewsTimer");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0360")
     @Test
     void a_process() {
         assertFlags(PortalRules.process(Set.of()), "StartsProcess", "ExecsRuntime");
@@ -146,59 +166,70 @@ class RuleFixturesTest {
             .as("a class on the allow list may start a process, the others may not").doesNotContain("StartsProcess").contains("ExecsRuntime");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0361")
     @Test
     void a_dir() {
         assertFlags(PortalRules.direction(FIXTURE_TABLE), "BadDomain");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0362")
     @Test
     void a_domain() {
         assertFlags(PortalRules.domain(FIXTURE_TABLE), "BadDomain", "SpringInDomain", "StereotypeInDomain");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0363")
     @Test
     void a_cycle() {
         // alpha uses beta and beta uses alpha: both classes are named; gamma uses alpha only, so it is on no cycle and is not named.
         assertFlagsAndSparesCleanClasses(PortalRules.cycles(List.of(CYCLE_FIXTURES)), "AlphaPart", "BetaPart");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0364")
     @Test
     void a_lombok() {
         assertFlags(PortalRules.lombok(), "UsesLombok");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0365")
     @Test
     void a_reflect() {
         assertFlags(PortalRules.reflect(), "SetsAccessible");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0366")
     @Test
     void a_optionalSlot() {
         assertFlagsAndSparesCleanClasses(PortalRules.optionalSlot(), "OptionalField", "OptionalParameter", "OptionalComponent");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0367")
     @Test
     void a_optionalGet() {
         assertFlagsAndSparesCleanClasses(PortalRules.optionalGet(), "GetsOptional");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0368")
     @Test
     void a_charset() {
         assertFlagsAndSparesCleanClasses(PortalRules.charset(), "GetsBytesWithDefaultCharset", "NewsStringFromBytes", "NewsStringFromByteRange",
             "NewsInputStreamReader", "NewsOutputStreamWriter");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0369")
     @Test
     void a_sleep() {
         assertFlagsAndSparesCleanClasses(PortalRules.sleep(), "SleepsMillis", "SleepsDuration");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0370")
     @Test
     @DisplayName("S3-AB-01: A-DIR names a opermand-ssh class that uses opermand-store")
     void a_dir_sshDoesNotUseStore() {
         assertFlagsAndSparesCleanClasses(PortalRules.direction(S3_TABLE), "UsesStore");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0371")
     @Test
     @DisplayName("S3-AB-02: A-MINA names the app and store classes that use org.apache.sshd and spares the opermand-ssh class that does")
     void a_mina() {
@@ -206,48 +237,56 @@ class RuleFixturesTest {
         assertThat(flagged(PortalRules.mina(S3_TABLE))).doesNotContain("MinaAdapter");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0372")
     @Test
     @DisplayName("S3-AB-03: A-NO-LOCAL-PROCESS names the opermand-ssh classes that start a local process")
     void a_noLocalProcess() {
         assertFlagsAndSparesCleanClasses(PortalRules.noLocalProcess(S3_TABLE), "StartsLocalProcess", "ExecsLocalRuntime");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0373")
     @Test
     @DisplayName("S3-AB-04: A-NO-RETRY-EXEC names the exec classes with @Retryable, RetryTemplate or @ConcurrencyLimit and a RemoteExecutor implementation outside ssh.exec")
     void a_noRetryExec() {
         assertFlagsAndSparesCleanClasses(PortalRules.noRetryExec(S3_TABLE), "RetriesExec", "RetryTemplateExec", "LimitsExec", "RetryingRemoteExecutor");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0374")
     @Test
     @DisplayName("S3-AB-05: A-NO-UOE is the rule A-LSP, which covers every module including opermand-ssh and opermand-app; it names a new UnsupportedOperationException")
     void a_noUoe_isTheRuleALsp() {
         assertFlagsAndSparesCleanClasses(PortalRules.unsupported(), "ReadOnlyStore");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0375")
     @Test
     @DisplayName("S3-AB-06: A-REMOTE-RESULT names the ports that answer with Optional, boolean or an interface that is not sealed")
     void a_remoteResult() {
         assertFlagsAndSparesCleanClasses(PortalRules.remoteResult(S3_TABLE), "OptionalLookupPort", "BooleanPort", "LooseResultPort");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0376")
     @Test
     @DisplayName("S3-AB-07: A-NO-CHARSET-DEFAULT is the rule A-CHARSET, which covers every module including opermand-ssh; it names a conversion without a Charset")
     void a_noCharsetDefault_isTheRuleACharset() {
         assertFlagsAndSparesCleanClasses(PortalRules.charset(), "GetsBytesWithDefaultCharset", "NewsStringFromBytes", "NewsInputStreamReader");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0377")
     @Test
     @DisplayName("S3-AB-09: A-SSH-NO-PLATFORM-BRANCH names the opermand-ssh classes that switch on, compare or enumerate TargetOs and spares a TargetPlatform that names its own OS")
     void a_sshNoPlatformBranch() {
         assertFlagsAndSparesCleanClasses(PortalRules.noPlatformBranch(S3_TABLE), "SwitchesOnOs", "ComparesOs", "EnumeratesOs");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0378")
     @Test
     @DisplayName("S3-AB-10: A-AUDIT-BOUNDARY names the public methods of app.execution and app.file that declare AuditFailedException")
     void a_auditBoundary() {
         assertFlagsAndSparesCleanClasses(PortalRules.auditBoundary(S3_TABLE), "LeaksAuditFailure", "LeaksFileAuditFailure");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0379")
     @Test
     @DisplayName("A-TX-BOUNDARY and A-TX-NO-FILE-IO catch TX misuse in store/web and file I/O in @Transactional or programmatic TX callbacks")
     void a_txBoundary() {
@@ -256,6 +295,7 @@ class RuleFixturesTest {
             "TransactionalFileIoService", "ProgrammaticTxFileIoService");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0380")
     @Test
     @DisplayName("A-MCP-TOOL catches misplaced, misnamed, non-final McpTool and direct stateful/stateless Sync/AsyncToolSpecification construction outside registrars")
     void a_mcpTool() {
@@ -266,24 +306,28 @@ class RuleFixturesTest {
             "DirectStatelessAsyncToolSpecCaller", "DirectStatelessAsyncToolSpecBuilderCaller");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0381")
     @Test
     @DisplayName("A-RFB-ISOLATION catches Vernacular access outside desktop.rfb while sparing desktop.rfb")
     void a_rfbIsolation() {
         assertFlagsAndSparesCleanClasses(PortalRules.rfb(S3_TABLE), "AppUsesVernacular");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0382")
     @Test
     @DisplayName("A-STARTUP-SEQUENCE catches extra SmartInitializingSingleton implementations outside StartupSequence")
     void a_startupSequence() {
         assertFlagsAndSparesCleanClasses(PortalRules.startupSequence(S3_TABLE), "ExtraSingletonInit");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0383")
     @Test
     @DisplayName("A-OAUTH-APP-ISOLATION catches opermand-app dependencies on app.oauth outside app.oauth while sparing app.oauth peers and web adapters")
     void a_oauthAppIsolation() {
         assertFlagsAndSparesCleanClasses(PortalRules.oauthAppIsolation(S3_TABLE), "AppUsesOAuth");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0384")
     @Test
     @DisplayName("A-WEB-PORT-ISOLATION catches web.mcp <-> web.admin cross-dependencies in both directions while sparing isolated port adapters")
     void a_webPortIsolation() {
@@ -294,6 +338,7 @@ class RuleFixturesTest {
         assertFlagsAndSparesCleanClasses(rules, "McpUsesAdmin", "AdminUsesMcp");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0385")
     @Test
     @DisplayName("A-EXPLICIT-WIRING catches stereotypes, scans, @ImportResource, meta-annotations, and declared/inherited injection across modules while sparing repository interfaces")
     void a_explicitWiring() {
@@ -319,6 +364,7 @@ class RuleFixturesTest {
         ).doesNotContain("CleanCrudRepo");
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0386")
     @Test
     @DisplayName("A-EXPLICIT-WIRING catches JSR-330/Jakarta/javax @Named, @Inject, and @Resource annotations on classes, fields, methods, and constructors")
     void a_explicitWiring_flagsJsrAndJakartaAnnotations(@TempDir Path tempDir) throws IOException {
@@ -500,6 +546,7 @@ class RuleFixturesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0387")
     @Test
     @DisplayName("A-WEB-NO-STORE catches direct, transitive, and renamed web child configs and keeps traversing allowed legacy store leaves")
     void a_noStoreInWebChildContexts(@TempDir Path tempDir) throws IOException {
@@ -626,6 +673,7 @@ class RuleFixturesTest {
             .isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0388")
     @Test
     void cleanClassesAreNeverFlaggedByAnyRule() {
         List<ArchRule> all = new java.util.ArrayList<>();
@@ -673,6 +721,7 @@ class RuleFixturesTest {
         assertThat(flagged(all)).doesNotContainAnyElementsOf(NEVER_FLAGGED);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0389")
     @Test
     void moduleTableForbidsTheDirectionsTheDesignForbids(@TempDir Path directory) throws IOException {
         // The product table: nothing uses server; client needs domain only; migrate needs store and domain only; siblings do not use each other.
@@ -758,6 +807,7 @@ class RuleFixturesTest {
                 RuleIds.SWALLOWED_CATCH, RuleIds.SWALLOWED_CATCH, RuleIds.SWALLOWED_CATCH, RuleIds.SWALLOWED_CATCH);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0390")
     @Test
     void a_native_flagsUnlistedFfmNativeLoadAndNativeMethodsWhileSparingAllowlist(@TempDir Path tempDir) throws IOException {
         assertFlagsAndSparesCleanClasses(PortalRules.nativeAccess(Set.of()), "UsesFfm", "DeclaresNativeMethod");
@@ -817,6 +867,7 @@ class RuleFixturesTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0391")
     @Test
     @DisplayName("A-MCP-TOOL catches Spring AI @Tool annotations and McpToolUtils usage outside governed tool definitions")
     void a_mcpTool_flagsSpringAiToolAnnotationAndMcpToolUtils(@TempDir Path tempDir) throws IOException {

@@ -29,6 +29,8 @@ import io.github.jaeseongs95.opermand.domain.error.RequestRefusedException;
 import io.github.jaeseongs95.opermand.domain.id.ArtifactId;
 import io.github.jaeseongs95.opermand.store.StoreTest;
 import io.github.jaeseongs95.opermand.store.TestSavepoints;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * The three refusals of {@code reserve} on a disk that the test controls (design 5.2, cases S3-AR-01 to S3-AR-05): the budget is 10,000 bytes, one file
@@ -38,6 +40,7 @@ import io.github.jaeseongs95.opermand.store.TestSavepoints;
  * <p>"1090B" is the size of the upload that the defect report said was refused as over quota while the disk had room (2.x cause unconfirmed; the Java store is shown to
  * accept it whenever the budget has room and the disk is not short).
  */
+@VeridgerKind("INT")
 @StoreTest
 @Import({JdbcArtifactRegistry.class, ArtifactMapper.class, ArtifactTestStorage.class, ArtifactReservationOrderTest.Disk.class})
 class ArtifactReservationOrderTest {
@@ -77,6 +80,7 @@ class ArtifactReservationOrderTest {
         return DiskCheck.measure(disk::usable);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0547")
     @ParameterizedTest
     @ValueSource(longs = {1_000_000_000_000L, Long.MAX_VALUE, THE_DEFECT_SIZE + MARGIN})
     @DisplayName("S3-AR-01: a 1090 byte upload is accepted when the budget has room and the disk keeps the margin, whatever the usable space is above that")
@@ -89,6 +93,7 @@ class ArtifactReservationOrderTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(THE_DEFECT_SIZE);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0548")
     @Test
     @DisplayName("S3-AR-02: a refusal by the budget is BudgetExceeded with the live rows, the request and the budget; the bytes held in quarantine are no part of it")
     void aBudgetRefusalShowsTheLiveBytes() {
@@ -103,6 +108,7 @@ class ArtifactReservationOrderTest {
         assertThat(registry.holding()).hasSize(2);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0549")
     @ParameterizedTest
     @ValueSource(longs = {0L, 1_000_000_000_000L, Long.MAX_VALUE})
     @DisplayName("S3-AR-03: the budget's verdict does not depend on the disk: the same refusal for a disk with no room, a big one and an unreadable-by-size one")
@@ -113,6 +119,7 @@ class ArtifactReservationOrderTest {
         assertThat(registry.reserve(fixtures.upload(2_500L), fixtures.at(), diskCheck())).isEqualTo(new ArtifactReservation.BudgetExceeded(2_500L, FILE_LIMIT, BUDGET));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0550")
     @Test
     @DisplayName("S3-AR-03: a refusal by the disk is DiskSpaceInsufficient (another variant than the budget's) with the request, the usable space and the margin, and no row is created")
     void aDiskRefusalIsAnotherVariantWithItsOwnValues() {
@@ -126,6 +133,7 @@ class ArtifactReservationOrderTest {
         assertThat(registry.budget().chargedBytes()).isZero();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0551")
     @Test
     @DisplayName("(store half): the size a target announced for a download is judged by the disk with the scripted usable space: one byte short is DiskSpaceInsufficient (not a budget refusal) and the row keeps its empty reservation; with the margin kept it is Reserved")
     void anAnnouncedSizeIsJudgedByTheDisk() {
@@ -145,6 +153,7 @@ class ArtifactReservationOrderTest {
         assertThat(registry.budget().chargedBytes()).isEqualTo(announced);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0552")
     @Test
     @DisplayName("S3-AR-03: a disk that cannot be read is not a refusal: ARTIFACT_STORAGE_IO_ERROR with the cause kept, and no row is created")
     void anUnreadableDiskIsAnIoErrorAndNotARefusal() {
@@ -157,6 +166,7 @@ class ArtifactReservationOrderTest {
         assertThat(registry.holding()).isEmpty();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0553")
     @Test
     @DisplayName("S3-AR-04: the order is the file limit, then the budget, then the disk, and one answer at a time, also when the disk cannot be read")
     void theOrderIsLimitBudgetDisk() {
@@ -175,6 +185,7 @@ class ArtifactReservationOrderTest {
         assertThat(registry.reserve(fixtures.upload(2_500L), fixtures.at(), diskCheck())).isEqualTo(new ArtifactReservation.DiskSpaceInsufficient(2_500L, 0L, MARGIN));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0554")
     @Test
     @DisplayName("(store half; replaces S3-AR-05): bytes held in quarantine are not charged to the budget, even when they are more than the whole budget: the file is accepted, and the budget view shows the two figures apart")
     void heldBytesAreShownApartAndNeverRefuseAFile() {

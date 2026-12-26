@@ -125,22 +125,13 @@ public class AdminRouteMatchers {
         };
     }
 
-    private static boolean isAllowedAssetPath(String path) {
-        if (path == null || !path.startsWith("/assets/")) {
+    /** Returns {@code true} when {@code path} is a normalized {@code /assets/...} path with safe segments and an allowed extension. */
+    public static boolean isAllowedAssetPath(String path) {
+        if (path == null || !path.startsWith("/assets/") || path.endsWith("/")) {
             return false;
         }
         String relative = path.substring("/assets/".length());
         if (relative.isEmpty()) {
-            return false;
-        }
-        boolean hasExtension = false;
-        for (String ext : ALLOWED_ASSET_EXTENSIONS) {
-            if (relative.endsWith(ext)) {
-                hasExtension = true;
-                break;
-            }
-        }
-        if (!hasExtension) {
             return false;
         }
         String[] segments = relative.split("/", -1);
@@ -149,7 +140,13 @@ public class AdminRouteMatchers {
                 return false;
             }
         }
-        return true;
+        String fileName = segments[segments.length - 1];
+        for (String ext : ALLOWED_ASSET_EXTENSIONS) {
+            if (fileName.endsWith(ext)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** Matches {@code GET /api/session} ({@code auth30: session-probe}) and {@code GET /api/source-offer} (AGPL footer link). */

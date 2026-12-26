@@ -34,12 +34,15 @@ import io.github.jaeseongs95.opermand.domain.oauth.OAuthKeyState;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind;
 import io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason;
 import io.github.jaeseongs95.opermand.domain.operation.RemoteState;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * S2-DB-02: the CHECK constraints of the enum columns. For each column the one value that the fixture holds is changed to a value that is in no list (rejected), and
- * for the columns that map one to one to a domain enum every constant of that enum is accepted, so a constant that was added to the enum and not to the CHECK is found
- * here. Primary key, foreign key and unique constraints are tested at the end.
+ * S2-DB-02: the CHECK constraints of the enum columns. For each column, the fixture's value is changed to an unlisted value, which must be rejected.
+ * For columns mapped one-to-one to a domain enum, every enum constant is tested and must be accepted.
+ * This catches any constant missing from the CHECK constraint. Primary key, foreign key, and unique constraints are tested at the end.
  */
+@VeridgerKind("INT")
 @StoreTest
 class SchemaChecksTest {
 
@@ -178,6 +181,7 @@ class SchemaChecksTest {
             new Column("oauth_signing_key", "key_state"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0538")
     @ParameterizedTest(name = "{0}")
     @MethodSource("enumColumns")
     @DisplayName("S2-DB-02: a value that is in no list is refused by the CHECK of every enum column, and the value of the fixture is accepted")
@@ -189,6 +193,7 @@ class SchemaChecksTest {
             .isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0539")
     @Test
     @DisplayName("S2-DB-02: every constant of the domain enums that map to a column is accepted by that column's CHECK")
     void everyDomainConstantIsAccepted() {
@@ -221,6 +226,7 @@ class SchemaChecksTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0540")
     @Test
     @DisplayName("S2-DB-02: the dispatch reasons and stages of the domain are accepted by the columns of a refused result")
     void dispatchReasonsAndStagesAreAccepted() {
@@ -237,6 +243,7 @@ class SchemaChecksTest {
         assertThat(inserted).isEqualTo(DispatchReason.values().length * DispatchStage.values().length);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0541")
     @Test
     @DisplayName("S2-DB-02: ranges and shapes are enforced: a version below 1, a slot number below 1, a size over 64 MiB, a policy id other than 1")
     void rangesAndShapesAreEnforced() {
@@ -274,6 +281,7 @@ class SchemaChecksTest {
         acceptAll("audit_record", "subject_kind", List.of("OPERATION", "DEVICE", "TARGET", "OAUTH"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0542")
     @Test
     @DisplayName("there is no accepted and no evaluating state: neither the operation nor its events can hold them, and every state of the domain is accepted")
     void noStateBeforeTheJudgement() {
@@ -287,6 +295,7 @@ class SchemaChecksTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0543")
     @Test
     @DisplayName("TC-D0122-01: every decision reason of the domain is accepted, and removed 2.x model-evaluation values are rejected")
     void everyDecisionReasonIsAccepted() {
@@ -313,6 +322,7 @@ class SchemaChecksTest {
             + " 'UNKNOWN', 'NO_EVIDENCE', '" + ATT + "')")).as("PLAN_EXPIRED").isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0544")
     @Test
     @DisplayName("S2-DB-02: keys are enforced: a second operation with the same request key, a second row for one slot, a child without its parent")
     void keysAreEnforced() {
@@ -329,6 +339,7 @@ class SchemaChecksTest {
         assertThatThrownBy(() -> inSavepoint("DELETE FROM operation")).as("an operation with rows below it cannot be deleted").isInstanceOf(DataIntegrityViolationException.class);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0545")
     @Test
     @DisplayName("OAuth schema non-enum CHECK, UNIQUE, FK constraints and V22 first_authorized_at and consent audit actions are enforced")
     void oauthNonEnumConstraintsAndV22ColumnsAreEnforced() {

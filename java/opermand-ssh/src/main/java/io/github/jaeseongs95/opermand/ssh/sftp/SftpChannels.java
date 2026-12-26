@@ -14,8 +14,8 @@ import org.slf4j.LoggerFactory;
 
 /**
  * Opens the SFTP subsystem channel of a session and closes the channels and streams of the file transfer. It is the one place that touches MINA's
- * {@link GuardedSftpClient} (MINA's client, which does not leave its channel behind when the open fails), so a test can replace it to put a fault in front of an operation the embedded server cannot fail (a flush that is refused, a server extension
- * that is not offered). The SFTP version is negotiated by MINA: the highest both sides speak (OpenSSH's {@code sftp-server} speaks 3, which is why the adapter never uses an
+ * {@link GuardedSftpClient} (which avoids leaking its channel when the open fails). Isolating it here lets tests inject faults before operations the embedded server cannot fail,
+ * such as a refused flush or a missing extension. The SFTP version is negotiated by MINA: the highest both sides speak (OpenSSH's {@code sftp-server} speaks 3, which is why the adapter never uses an
  * operation that needs a newer one).
  */
 public class SftpChannels {
@@ -50,12 +50,12 @@ public class SftpChannels {
     /**
      * Opens the subsystem channel of a transfer: as {@link #open(ClientSession)}, and a stop of the transfer (the owner's cancel or the time limit) that comes while the
      * open is waited for cancels the open, so the wait ends at once and does not run its {@code SFTP_CHANNEL_OPEN_TIMEOUT}. The channel of an open
-     * that was cancelled is closed when the server confirms it ({@link GuardedSftpClient}).
+     * that was canceled is closed when the server confirms it ({@link GuardedSftpClient}).
      *
      * @param session an authenticated session
      * @param watch the watch of the transfer
      * @return the SFTP client
-     * @throws IOException when the server refuses the subsystem, the open was cancelled or ran out of time, or the connection fails
+     * @throws IOException when the server refuses the subsystem, the open was canceled or ran out of time, or the connection fails
      */
     public SftpClient open(ClientSession session, TransferWatch watch) throws IOException {
         return GuardedSftpClient.whenOpening(opening -> watch.interruptWith(() -> GuardedSftpClient.giveUp(opening, watch, stopGrace)), () -> open(session));
@@ -90,8 +90,8 @@ public class SftpChannels {
     }
 
     /**
-     * Closes an SFTP client and waits boundedly for the peer to confirm its channel close, so a pooled session talking to a {@code MaxSessions=1} server has freed the slot
-     * before the next channel-open arrives (whether the next channel is the elevated {@code exec} channel or the next pooled transfer). When a stop has already been requested on
+     * Closes an SFTP client and waits boundedly for the peer to confirm its channel close. On a {@code MaxSessions=1} server, this frees the slot before the next
+     * channel-open arrives (whether for the elevated {@code exec} channel or the next pooled transfer). When a stop has already been requested on
      * {@code watch}, returns immediately after closing so cancellation or deadline handling never blocks.
      *
      * @param client the SFTP client to close, or {@code null}

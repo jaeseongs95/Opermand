@@ -61,12 +61,16 @@ import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckPort;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseCheckStatus;
 import io.github.jaeseongs95.opermand.web.admin.ReleaseUpdatePort.SelfUpdateResult;
 import io.github.jaeseongs95.opermand.web.presentation.AdminApiException;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("UNIT")
 class PortalReleaseUpdaterTest {
 
     private static final Logger LOG = LoggerFactory.getLogger(PortalReleaseUpdaterTest.class);
     private static final Clock FIXED_CLOCK = Clock.fixed(Instant.parse("2026-12-02T05:00:00Z"), ZoneOffset.UTC);
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4293")
     @Test
     @DisplayName("downloads pinned Boot JAR, verifies SHA-256 and manifest, writes rollback marker, swaps JAR, and schedules exit-75 restart")
     void stagesVerifiesAndSchedulesRestartOnValidRelease(@TempDir Path root) throws IOException {
@@ -115,6 +119,7 @@ class PortalReleaseUpdaterTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4294")
     @Test
     @DisplayName("rejects checksum mismatch, corrupt/non-Boot JAR, untrusted redirects, downgrades, busy gates, and unsupervised runs")
     void enforcesAllSecurityAndOperationalGuards(@TempDir Path root) throws IOException {
@@ -489,6 +494,7 @@ class PortalReleaseUpdaterTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4295")
     @Test
     @DisplayName("handles CodeSource edge cases, custom download URL rules, malformed checksums, wrong Main-Class, semver ties, I/O errors, and backup tie-breaks")
     void coversBoundaryValidationChecksumsAndBackupPruning(@TempDir Path root) throws Exception {
@@ -666,6 +672,7 @@ class PortalReleaseUpdaterTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4296")
     @Test
     @DisplayName("protects current backup during clock regression, preserves marker if rollback fails, and rejects pinned-host ports/userInfo")
     void protectsBackupOnClockRegressionPreservesMarkerOnRollbackFailureAndRejectsUnsafeUri(@TempDir Path root) throws Exception {
@@ -729,6 +736,7 @@ class PortalReleaseUpdaterTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4297")
     @Test
     @DisplayName("handles capability overrides, invalid versions/tags, URI/checksum edge cases, redirects, interruption, close lifecycle, and aborted swap cleanup")
     void coversCapabilityOverridesRedirectsInterruptionAndSwapFailureCleanup(@TempDir Path root) throws Exception {
@@ -906,35 +914,8 @@ class PortalReleaseUpdaterTest {
         byte[] validJar = buildSyntheticBootJar("io.github.jaeseongs95.opermand.server.PortalServerApplication");
         String validSha = StreamDigest.sha256().update(validJar).finishSha256().hex();
         byte[] checksumBytes = (validSha + "  opermand-server.jar\n").getBytes(StandardCharsets.UTF_8);
-        StubHttpClient redirectChainClient = new StubHttpClient((req, call) -> {
-            String path = req.uri().getPath();
-            if (path.endsWith("/SHA256SUMS.txt")) {
-                return switch (call) {
-                    case 1 -> StubResponse.of(301, Map.of("Location", List.of("https://objects.githubusercontent.com/step2/SHA256SUMS.txt")), new byte[0]);
-                    case 2 -> StubResponse.of(303, Map.of("Location", List.of("https://release-assets.githubusercontent.com/step3/SHA256SUMS.txt")), new byte[0]);
-                    case 3 -> StubResponse.of(308, Map.of("Location", List.of("https://github.com/step4/SHA256SUMS.txt")), new byte[0]);
-                    default -> StubResponse.of(200, Map.of(), checksumBytes);
-                };
-            }
-            if (path.endsWith("/opermand-server.jar") && call == 5) {
-                return StubResponse.of(307, Map.of("Location", List.of("https://objects.githubusercontent.com/final/opermand-server.jar")), new byte[0]);
-            }
-            return StubResponse.of(200, Map.of(), validJar);
-        }, new AtomicBoolean());
         Path redirectTargetJar = Files.write(jarDir.resolve("opermand-redir.jar"), oldJar);
-        PortalReleaseUpdater redirectChainUpdater = new PortalReleaseUpdater(
-            refresh -> available("3.3.0", "3.4.0"),
-            reason -> new RestartOutcome.Accepted(75, reason),
-            new RestartGate(List.of()),
-            guard,
-            SupervisorKind.SYSTEMD,
-            immediateScheduler(),
-            FIXED_CLOCK,
-            redirectChainClient,
-            redirectTargetJar,
-            null
-        );
-        SelfUpdateResult chainResult = redirectChainUpdater.triggerUpdate("v3.4.0");
+        SelfUpdateResult chainResult = runPinnedHostRedirectChain(validJar, checksumBytes, guard, redirectTargetJar);
         assertThat(chainResult.restartScheduled()).isTrue();
         assertThat(Files.readAllBytes(redirectTargetJar)).isEqualTo(validJar);
         guard.clearPendingOnHealthyStartup();
@@ -981,6 +962,7 @@ class PortalReleaseUpdaterTest {
         assertThat(swapFailGuard.hasPending()).isFalse();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4298")
     @Test
     @DisplayName("rejects read-only target JARs and symlink or NTFS junction backup directories fail-closed")
     void rejectsReadOnlyTargetJarAndSymlinkOrJunctionBackupDirectory(@TempDir Path root) throws Exception {
@@ -1034,6 +1016,7 @@ class PortalReleaseUpdaterTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4299")
     @Test
     @DisplayName("preserves root cause on AdminApiException failures and attaches suppressed exceptions on aborted cleanup and fsync fallback")
     void preservesExceptionCauseAndSuppressedFailuresAcrossUpdateAndFsync(@TempDir Path root) throws Exception {
@@ -1412,6 +1395,7 @@ class PortalReleaseUpdaterTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4300")
     @Test
     @DisplayName("malformed redirect Location URI maps to 502 RELEASE_DOWNLOAD_FAILED instead of leaking HTTP 500")
     void malformedRedirectLocationMapsToBadGatewayDownloadFailed(@TempDir Path root) throws Exception {
@@ -1448,6 +1432,7 @@ class PortalReleaseUpdaterTest {
         }
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4301")
     @Test
     @DisplayName("backupJar link/junction, pending marker write failure, and unsafe backup candidate in pruneOldBackups map cleanly without HTTP 500 leaks")
     void backupLinkMarkerFailureAndPruneLinkMapToAdminApiExceptions(@TempDir Path root) throws Exception {
@@ -1534,12 +1519,12 @@ class PortalReleaseUpdaterTest {
 
     private static final ScheduledFuture<Boolean> NO_OP_FUTURE = new ScheduledFuture<>() {
         @Override
-        public long getDelay(TimeUnit unit) {
+        public long getDelay(@NonNull TimeUnit unit) {
             return 0L;
         }
 
         @Override
-        public int compareTo(Delayed other) {
+        public int compareTo(@NonNull Delayed other) {
             return 0;
         }
 
@@ -1564,10 +1549,46 @@ class PortalReleaseUpdaterTest {
         }
 
         @Override
-        public Boolean get(long timeout, TimeUnit unit) {
+        public Boolean get(long timeout, @NonNull TimeUnit unit) {
             return Boolean.TRUE;
         }
     };
+
+    private static SelfUpdateResult runPinnedHostRedirectChain(
+        byte[] validJar,
+        byte[] checksumBytes,
+        StartupFailureGuard guard,
+        Path redirectTargetJar
+    ) {
+        StubHttpClient redirectChainClient = new StubHttpClient((req, call) -> {
+            String path = req.uri().getPath();
+            if (path.endsWith("/SHA256SUMS.txt")) {
+                return switch (call) {
+                    case 1 -> StubResponse.of(301, Map.of("Location", List.of("https://objects.githubusercontent.com/step2/SHA256SUMS.txt")), new byte[0]);
+                    case 2 -> StubResponse.of(303, Map.of("Location", List.of("https://release-assets.githubusercontent.com/step3/SHA256SUMS.txt")), new byte[0]);
+                    case 3 -> StubResponse.of(308, Map.of("Location", List.of("https://github.com/step4/SHA256SUMS.txt")), new byte[0]);
+                    default -> StubResponse.of(200, Map.of(), checksumBytes);
+                };
+            }
+            if (path.endsWith("/opermand-server.jar") && call == 5) {
+                return StubResponse.of(307, Map.of("Location", List.of("https://objects.githubusercontent.com/final/opermand-server.jar")), new byte[0]);
+            }
+            return StubResponse.of(200, Map.of(), validJar);
+        }, new AtomicBoolean());
+        PortalReleaseUpdater redirectChainUpdater = new PortalReleaseUpdater(
+            refresh -> available("3.3.0", "3.4.0"),
+            reason -> new RestartOutcome.Accepted(75, reason),
+            new RestartGate(List.of()),
+            guard,
+            SupervisorKind.SYSTEMD,
+            immediateScheduler(),
+            FIXED_CLOCK,
+            redirectChainClient,
+            redirectTargetJar,
+            null
+        );
+        return redirectChainUpdater.triggerUpdate("v3.4.0");
+    }
 
     private static PortalReleaseUpdater newInterruptedUpdater(StartupFailureGuard guard, Path currentJar) {
         StubHttpClient interruptingClient = new StubHttpClient((req, hop) -> {

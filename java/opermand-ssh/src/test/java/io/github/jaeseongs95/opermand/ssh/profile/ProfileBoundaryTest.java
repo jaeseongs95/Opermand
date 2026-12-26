@@ -34,7 +34,10 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.core.env.MapPropertySource;
 import org.springframework.core.env.StandardEnvironment;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
+@VeridgerKind("SEC")
 class ProfileBoundaryTest {
 
     @TempDir
@@ -88,6 +91,7 @@ class ProfileBoundaryTest {
         return new ProfileCatalog(List.of(new ProfileEntry(alias, profile, options)));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0856")
     @Test
     @DisplayName("EnvironmentCredentialSource covers 3-arg ctor, IO/encoding unreadable files, certificate errors, tilde expansion, and keychain entry formats")
     void environmentCredentialSourceBoundaries() throws Exception {
@@ -178,6 +182,7 @@ class ProfileBoundaryTest {
                 assertThat(m.misses().getFirst().place()).contains("custom-svc/app"));
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-SEC-0857")
     @Test
     @DisplayName("TomlProfileLoader reports unreadable malformed UTF-8 files cleanly")
     void tomlProfileLoaderUnreadableFile() throws Exception {

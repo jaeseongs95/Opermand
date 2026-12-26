@@ -14,7 +14,7 @@ import io.github.jaeseongs95.opermand.app.artifact.ArtifactRetention;
 import io.github.jaeseongs95.opermand.app.artifact.ArtifactState;
 
 /** Spring Data JDBC repository of the artifact rows. The statements are ANSI (no LIMIT, no vendor function); the budget is an aggregate. */
-interface ArtifactRowRepository extends CrudRepository<ArtifactRow, String> {
+public interface ArtifactRowRepository extends CrudRepository<ArtifactRow, String> {
 
     /** The optimistic-lock step: moves the version from {@code expected} to {@code next}; returns 1 for the caller that won and 0 for a loser. */
     @Modifying
@@ -45,6 +45,10 @@ interface ArtifactRowRepository extends CrudRepository<ArtifactRow, String> {
     @Modifying
     @Query("UPDATE artifact SET version = version + 1 WHERE id = :id AND state = 'READY'")
     int lockReadyForAction(@Param("id") String id);
+
+    @Modifying
+    @Query("UPDATE artifact SET version = version + 1 WHERE id = :id AND version = :version AND (state IN ('DELETING', 'CONSUMED') OR (received_bytes = 0 AND state <> 'CONSUMING'))")
+    int lockIfReleasable(@Param("id") String id, @Param("version") long version);
 
     @Modifying
     @Query("DELETE FROM artifact WHERE id = :id")

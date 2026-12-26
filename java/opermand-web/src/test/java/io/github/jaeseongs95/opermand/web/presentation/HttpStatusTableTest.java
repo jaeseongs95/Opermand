@@ -18,13 +18,17 @@ import io.github.jaeseongs95.opermand.domain.error.HistoryErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.OperationErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.RequestErrorCode;
 import io.github.jaeseongs95.opermand.domain.error.TransferErrorCode;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * verifies {@link HttpStatusTable} maps every single {@link ErrorCode} constant across all 8 enums
  * (all 217 contract error codes) to an HTTP 4xx/5xx status with zero gaps.
  */
+@VeridgerKind("UNIT")
 class HttpStatusTableTest {
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-3860")
     @Test
     @DisplayName("every ErrorCode constant across all 8 categories maps to an HTTP error status")
     void everyErrorCodeConstantHasAnHttpStatus() {

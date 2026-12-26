@@ -13,6 +13,7 @@
       --muted: var(--color-text-secondary, #526178);
       --line: var(--color-border-primary, #d8e1ec);
       --accent: #1d56d8;
+      --accent-soft: #1d56d818;
       --accent-btn-bg: #1d56d8;
       --accent-btn-hover: #1e40af;
       --accent-btn-active: #1e3a8a;
@@ -36,6 +37,7 @@
         --muted: var(--color-text-secondary, #9fb0c9);
         --line: var(--color-border-primary, #2c384e);
         --accent: #82a7ff;
+        --accent-soft: #82a7ff24;
         --accent-btn-bg: #2563eb;
         --accent-btn-hover: #1d4ed8;
         --accent-btn-active: #1e40af;
@@ -60,6 +62,7 @@
       --muted: var(--color-text-secondary, #9fb0c9);
       --line: var(--color-border-primary, #2c384e);
       --accent: #82a7ff;
+      --accent-soft: #82a7ff24;
       --accent-btn-bg: #2563eb;
       --accent-btn-hover: #1d4ed8;
       --accent-btn-active: #1e40af;
@@ -74,6 +77,31 @@
       --red: #ff96a4;
       --red-bg: #3b2029;
       --red-border: #6e3848;
+    }
+    @layer host-defaults {
+      :root {
+        --color-background-primary: #ffffff;
+        --color-background-secondary: #f6f8fc;
+        --color-text-primary: #0f172a;
+        --color-text-secondary: #526178;
+        --color-border-primary: #d8e1ec;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme="light"]) {
+          --color-background-primary: #141b26;
+          --color-background-secondary: #1c2536;
+          --color-text-primary: #e7edf8;
+          --color-text-secondary: #9fb0c9;
+          --color-border-primary: #2c384e;
+        }
+      }
+      :root[data-theme="dark"] {
+        --color-background-primary: #141b26;
+        --color-background-secondary: #1c2536;
+        --color-text-primary: #e7edf8;
+        --color-text-secondary: #9fb0c9;
+        --color-border-primary: #2c384e;
+      }
     }
     * { box-sizing: border-box; }
     body {
@@ -101,7 +129,7 @@
       width: 38px;
       height: 38px;
       border-radius: 10px;
-      background: #1d56d818;
+      background: var(--accent-soft);
       color: var(--accent);
       font: 700 16px ui-monospace, SFMono-Regular, Consolas, monospace;
     }

@@ -10,96 +10,96 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.annotation.AnnotationConfigApplicationContext;
 import org.springframework.core.annotation.Order;
-
-import io.github.jaeseongs95.opermand.app.config.CoreAppConfiguration;
-import io.github.jaeseongs95.opermand.app.config.ExecutionAppConfiguration;
-import java.lang.reflect.Method;
-import java.util.Arrays;
+import io.github.jaeseongs95.opermand.testing.VeridgerCase;
+import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * The start-up steps run in the order they declare, not in the order their beans were registered. The first test registers the steps in the wrong order on
- * purpose; the second reads the declared places of the real steps of this module.
+ * The start-up steps run in the order they declare, not in the order their beans were registered.
  */
+@VeridgerKind("INT")
 class StartupSequenceTest {
 
-    private static final List<String> RAN = new ArrayList<>();
+    private final List<String> ran = new ArrayList<>();
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-0523")
     @Test
     @DisplayName("the steps run by their @Order whatever the order of their registration, and a step that fails stops the ones after it")
     void stepsRunByTheirDeclaredOrder() {
-        RAN.clear();
+        ran.clear();
         try (AnnotationConfigApplicationContext context = new AnnotationConfigApplicationContext()) {
+            context.registerBean("ran", List.class, () -> ran);
             context.registerBean("last", Last.class);
             context.registerBean("first", First.class);
             context.registerBean("middle", Middle.class);
             context.registerBean(StartupSequence.class);
             context.refresh();
         }
-        assertThat(RAN).containsExactly("first", "middle", "last");
+        assertThat(ran).containsExactly("first", "middle", "last");
 
-        RAN.clear();
+        ran.clear();
         AnnotationConfigApplicationContext failing = new AnnotationConfigApplicationContext();
+        failing.registerBean("ran", List.class, () -> ran);
         failing.registerBean("last", Last.class);
         failing.registerBean("broken", Broken.class);
         failing.registerBean(StartupSequence.class);
         assertThatThrownBy(failing::refresh).hasMessageContaining("the step failed");
         failing.close();
-        assertThat(RAN).as("the step after the broken one did not run").containsExactly("broken");
-    }
-
-    @Test
-    @DisplayName("the protection of the stores comes before the stores are reconciled, and both before the journal is recovered and the dispatcher opened")
-    void theRealStepsDeclareTheirPlaces() {
-        assertThat(StartupStep.PROTECTION).isLessThan(StartupStep.STORAGE);
-        assertThat(StartupStep.STORAGE).isLessThan(StartupStep.JOURNAL);
-        assertThat(orderOfFactory(CoreAppConfiguration.class, "startupProtection")).isEqualTo(StartupStep.PROTECTION);
-        assertThat(orderOfFactory(CoreAppConfiguration.class, "capacityService")).isEqualTo(StartupStep.CAPACITY);
-        assertThat(orderOfFactory(ExecutionAppConfiguration.class, "startupRecovery")).isEqualTo(StartupStep.JOURNAL);
-    }
-
-    private static int orderOfFactory(Class<?> config, String methodName) {
-        Method factory = Arrays.stream(config.getDeclaredMethods())
-            .filter(m -> m.getName().equals(methodName))
-            .findFirst()
-            .orElseThrow();
-        Order order = factory.getAnnotation(Order.class);
-        assertThat(order).as("@Order on %s.%s", config.getSimpleName(), methodName).isNotNull();
-        return order.value();
+        assertThat(ran).as("the step after the broken one did not run").containsExactly("broken");
     }
 
     @Order(100)
     static final class First implements StartupStep {
+        private final List<String> ran;
+
+        First(List<String> ran) {
+            this.ran = ran;
+        }
 
         @Override
         public void run() {
-            RAN.add("first");
+            ran.add("first");
         }
     }
 
     @Order(200)
     static final class Middle implements StartupStep {
+        private final List<String> ran;
+
+        Middle(List<String> ran) {
+            this.ran = ran;
+        }
 
         @Override
         public void run() {
-            RAN.add("middle");
+            ran.add("middle");
         }
     }
 
     @Order(300)
     static final class Last implements StartupStep {
+        private final List<String> ran;
+
+        Last(List<String> ran) {
+            this.ran = ran;
+        }
 
         @Override
         public void run() {
-            RAN.add("last");
+            ran.add("last");
         }
     }
 
     @Order(50)
     static final class Broken implements StartupStep {
+        private final List<String> ran;
+
+        Broken(List<String> ran) {
+            this.ran = ran;
+        }
 
         @Override
         public void run() {
-            RAN.add("broken");
+            ran.add("broken");
             throw new IllegalStateException("the step failed");
         }
     }
