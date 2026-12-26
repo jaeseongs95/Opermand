@@ -433,4 +433,45 @@ class MigrationRunnerEdgeTest {
         org.springframework.jdbc.core.JdbcTemplate jdbc = new org.springframework.jdbc.core.JdbcTemplate(h2);
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_resume WHERE id = 'r1'", Integer.class)).isEqualTo(1);
     }
+
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0257")
+    @Test
+    @DisplayName("H2 non-transactional DDL resume skips already-applied DROP TABLE statements")
+    void resumeSkipsAlreadyAppliedDropTableOnNonTransactionalDdl() throws Exception {
+        DataSource h2 = MigrationTestSupport.freshDatabase();
+        MigrationRunner runner = new MigrationRunner(MigrationTestSupport.CLOCK, h2);
+        MigrationScript v1 = MigrationScript.of(1, "V1__base.sql",
+            ("CREATE TABLE t_legacy (id VARCHAR(16) NOT NULL PRIMARY KEY);\n"
+                + "CREATE TABLE t_keep (id VARCHAR(16) NOT NULL PRIMARY KEY);\n").getBytes(StandardCharsets.UTF_8));
+        runner.run(Phase.EXPAND, List.of(v1));
+
+        // First attempt drops t_legacy on H2 (non-tx DDL, committed immediately), then fails on the follow-up INSERT.
+        AtomicBoolean failedOnce = new AtomicBoolean(false);
+        DataSource failingDs = (DataSource) Proxy.newProxyInstance(
+            DataSource.class.getClassLoader(),
+            new Class<?>[] {DataSource.class},
+            (_, m, args) -> {
+                Object res = invoke(h2, m, args);
+                if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
+                    return wrapConnection(conn, sql -> {
+                        if (sql.contains("INSERT INTO t_keep") && failedOnce.compareAndSet(false, true)) {
+                            throw new SQLException("Simulated crash after DROP TABLE");
+                        }
+                    }, null, () -> false);
+                }
+                return res;
+            }
+        );
+        MigrationScript v2 = MigrationScript.of(2, "V2__drop_legacy.sql",
+            ("DROP TABLE t_legacy;\n"
+                + "INSERT INTO t_keep (id) VALUES ('ok');\n").getBytes(StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> new MigrationRunner(MigrationTestSupport.CLOCK, failingDs).run(Phase.EXPAND, List.of(v1, v2)))
+            .isInstanceOf(MigrationException.class);
+        assertThat(failedOnce.get()).isTrue();
+
+        // Resuming must skip the already-dropped table and finish applying t_keep.
+        runner.run(Phase.EXPAND, List.of(v1, v2));
+        org.springframework.jdbc.core.JdbcTemplate jdbc = new org.springframework.jdbc.core.JdbcTemplate(h2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_keep WHERE id = 'ok'", Integer.class)).isEqualTo(1);
+    }
 }

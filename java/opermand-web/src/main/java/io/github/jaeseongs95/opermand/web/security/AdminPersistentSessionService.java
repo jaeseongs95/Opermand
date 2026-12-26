@@ -68,21 +68,13 @@ public class AdminPersistentSessionService {
     public AdminPersistentSessionService(
         WebSecuritySettings settings,
         AdminSessionStore store,
-        Clock clock
-    ) {
-        this(settings, store, clock, null);
-    }
-
-    public AdminPersistentSessionService(
-        WebSecuritySettings settings,
-        AdminSessionStore store,
         Clock clock,
         AdminSessionPruneService pruneService
     ) {
         this.settings = Objects.requireNonNull(settings, "settings");
         this.store = Objects.requireNonNull(store, "store");
         this.clock = Objects.requireNonNull(clock, "clock");
-        this.pruneService = pruneService;
+        this.pruneService = Objects.requireNonNull(pruneService, "pruneService");
     }
 
     /** Returns the active configurable policy (DB override when saved, otherwise configured default TTL in minutes). */
@@ -499,11 +491,7 @@ public class AdminPersistentSessionService {
 
     private void maybePruneExpired(Instant now) {
         if ((opsCounter.incrementAndGet() % PRUNE_CADENCE) == 0L) {
-            if (pruneService != null) {
-                pruneService.pruneExpired(now);
-            } else {
-                store.pruneExpired(now);
-            }
+            pruneService.pruneExpired(now);
         }
     }
 

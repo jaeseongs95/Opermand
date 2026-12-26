@@ -8,7 +8,6 @@ import java.time.Instant;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.Mockito;
-import org.springframework.jdbc.core.simple.JdbcClient;
 
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
 import io.github.jaeseongs95.opermand.store.UtcTimestamps;
@@ -27,7 +26,6 @@ class JdbcRefusalStreakLogEdgeTest {
     @Test
     @DisplayName("Accepts explicit overflow source without rate lookup and logs gracefully when concurrent insert races exhaust retries")
     void handlesOverflowSourceAndRaceRetryExhaustion() throws Exception {
-        JdbcClient jdbc = Mockito.mock(JdbcClient.class);
         org.springframework.jdbc.core.JdbcOperations ops = Mockito.mock(org.springframework.jdbc.core.JdbcOperations.class);
         java.sql.Connection conn = Mockito.mock(java.sql.Connection.class);
         java.sql.Savepoint outerSp = Mockito.mock(java.sql.Savepoint.class);
@@ -60,7 +58,7 @@ class JdbcRefusalStreakLogEdgeTest {
         Mockito.when(conn.prepareStatement(Mockito.contains("INSERT INTO audit_refusal_streak"))).thenReturn(insertPs);
         Mockito.when(insertPs.executeUpdate()).thenThrow(new SQLException("unique race", "23505"));
 
-        JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(jdbc, ops, new UtcTimestamps());
+        JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(ops, new UtcTimestamps());
         assertThatCode(() -> log.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, JdbcRefusalStreakLog.OVERFLOW_SOURCE, "subject-1", T0))
                 .doesNotThrowAnyException();
 
@@ -71,7 +69,6 @@ class JdbcRefusalStreakLogEdgeTest {
     @Test
     @DisplayName("Does not retry non-duplicate SQLException and retries SQLState 23505 causes")
     void retriesOnlyUniqueViolations() throws Exception {
-        JdbcClient jdbc = Mockito.mock(JdbcClient.class);
         org.springframework.jdbc.core.JdbcOperations ops = Mockito.mock(org.springframework.jdbc.core.JdbcOperations.class);
         java.sql.Connection conn = Mockito.mock(java.sql.Connection.class);
         java.sql.Savepoint outerSp = Mockito.mock(java.sql.Savepoint.class);
@@ -105,7 +102,7 @@ class JdbcRefusalStreakLogEdgeTest {
 
         // Non-unique constraint violation must fail on the very first attempt without retry storm.
         Mockito.when(insertPs.executeUpdate()).thenThrow(new SQLException("check constraint violated", "23514"));
-        JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(jdbc, ops, new UtcTimestamps());
+        JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(ops, new UtcTimestamps());
         assertThatCode(() -> log.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, JdbcRefusalStreakLog.OVERFLOW_SOURCE, "subject-non-dup", T0))
             .doesNotThrowAnyException();
         Mockito.verify(insertPs, Mockito.times(1)).executeUpdate();
@@ -123,7 +120,6 @@ class JdbcRefusalStreakLogEdgeTest {
     @Test
     @DisplayName("Savepoint constructor rolls back and releases savepoints on non-duplicate SQL errors in record() and closeOpen(), and retries 23505 on insert")
     void savepointConstructorIsolatesAllSqlErrorsAndRetriesUniqueRace() throws Exception {
-        JdbcClient jdbc = Mockito.mock(JdbcClient.class);
         org.springframework.jdbc.core.JdbcOperations ops = Mockito.mock(org.springframework.jdbc.core.JdbcOperations.class);
         java.sql.Connection conn = Mockito.mock(java.sql.Connection.class);
         java.sql.Savepoint outerSp = Mockito.mock(java.sql.Savepoint.class);
@@ -151,7 +147,7 @@ class JdbcRefusalStreakLogEdgeTest {
         Mockito.when(conn.prepareStatement(Mockito.contains("SET attempt_count"))).thenReturn(extendPs);
         Mockito.when(extendPs.executeUpdate()).thenThrow(new SQLException("invalid byte sequence", "22021"));
 
-        JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(jdbc, ops, new UtcTimestamps());
+        JdbcRefusalStreakLog log = new JdbcRefusalStreakLog(ops, new UtcTimestamps());
         assertThatCode(() -> log.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, JdbcRefusalStreakLog.OVERFLOW_SOURCE, "bad-subj", T0))
             .doesNotThrowAnyException();
         Mockito.verify(conn).rollback(outerSp);
@@ -186,6 +182,5 @@ class JdbcRefusalStreakLogEdgeTest {
         Mockito.verify(conn).rollback(innerSp);
         Mockito.verify(conn).releaseSavepoint(innerSp);
         Mockito.verify(conn).releaseSavepoint(outerSp);
-        Mockito.verifyNoInteractions(jdbc);
     }
 }

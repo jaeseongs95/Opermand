@@ -684,7 +684,18 @@ class SecurityChainsCoverageTest {
             io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore store,
             org.springframework.beans.factory.ObjectProvider<Clock> clockProvider
         ) {
-            return new AdminPersistentSessionService(settings, store, clockProvider.getObject());
+            return new AdminPersistentSessionService(
+                settings,
+                store,
+                clockProvider.getObject(),
+                new io.github.jaeseongs95.opermand.app.session.AdminSessionPruneService(store, new org.springframework.transaction.PlatformTransactionManager() {
+                    @Override public org.springframework.transaction.@org.jspecify.annotations.NonNull TransactionStatus getTransaction(org.springframework.transaction.TransactionDefinition def) {
+                        return new org.springframework.transaction.support.SimpleTransactionStatus();
+                    }
+                    @Override public void commit(org.springframework.transaction.@org.jspecify.annotations.NonNull TransactionStatus status) { }
+                    @Override public void rollback(org.springframework.transaction.@org.jspecify.annotations.NonNull TransactionStatus status) { }
+                })
+            );
         }
     }
 

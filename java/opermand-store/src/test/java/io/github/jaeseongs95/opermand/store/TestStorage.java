@@ -73,8 +73,15 @@ public final class TestStorage {
     private static final Pattern SID_PATTERN = Pattern.compile("S-1-[0-9]+(-[0-9]+)+");
     private static final long SID_TIMEOUT_SECONDS = 5L;
     private static final int MAX_STREAM_BYTES = 64 * 1024;
-    private static final Pattern CMD_META_PATTERN = Pattern.compile("[&|^<>%!\"();,=\\x00-\\x1F\\x7F]");
-    private static final Map<String, String> SID_ACCOUNT_CACHE = new ConcurrentHashMap<>();
+    private static final int MAX_SID_CACHE_ENTRIES = 64;
+    private static final Map<String, String> SID_ACCOUNT_CACHE = java.util.Collections.synchronizedMap(
+        new java.util.LinkedHashMap<>(16, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, String> eldest) {
+                return size() > MAX_SID_CACHE_ENTRIES;
+            }
+        }
+    );
 
     /** Captured stdout and stderr (each bounded to 64 KiB) from a SID lookup subprocess probe. */
     public record SidLookupProbeResult(String stdout, String stderr) {
@@ -376,8 +383,8 @@ public final class TestStorage {
         for (Path root : FileSystems.getDefault().getRootDirectories()) {
             Optional<Path> found = foreignFileNear(root, me);
             if (found.isPresent()) {
-                // Written to the standard output of the test (it is in the JUnit XML of the run), so that a CI log shows which system file stood in for a key of another owner.
-                System.out.println("the file of another owner is " + found.get() + " (owner " + Files.getOwner(found.get()).getName() + ")");
+                org.slf4j.LoggerFactory.getLogger(TestStorage.class)
+                    .info("the file of another owner is {} (owner {})", found.get(), Files.getOwner(found.get()).getName());
                 return found.get();
             }
         }

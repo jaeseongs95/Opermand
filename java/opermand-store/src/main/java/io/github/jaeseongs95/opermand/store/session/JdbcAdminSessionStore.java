@@ -146,7 +146,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         DELETE FROM admin_session_token
         WHERE family_id IN (
             SELECT family_id FROM admin_session_family
-            WHERE expires_at <= :cutoff
+            WHERE revoked_at IS NULL AND expires_at <= :cutoff
         )
         """;
 
@@ -160,7 +160,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
 
     private static final String PRUNE_EXPIRED_FAMILIES_SQL = """
         DELETE FROM admin_session_family
-        WHERE expires_at <= :cutoff
+        WHERE revoked_at IS NULL AND expires_at <= :cutoff
           AND NOT EXISTS (
               SELECT 1 FROM admin_session_token t WHERE t.family_id = admin_session_family.family_id
           )

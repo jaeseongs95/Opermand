@@ -79,6 +79,13 @@ class MigrationConcurrencyTest {
         } finally {
             if (executor != null) {
                 executor.shutdownNow();
+                try {
+                    if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+                        throw new AssertionError("MigrationConcurrencyTest executor did not terminate within 10s");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
             }
         }
     }

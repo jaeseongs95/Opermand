@@ -136,20 +136,24 @@ class JdbcRuntimeCapacityStoreTest {
         CapacityState stateB = state(1L, 5, 2, explicit("alpha", 3, null));
         CapacityState stateC = state(1L, 6, 3, explicit("beta", null, 2));
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            tx.execute(_ -> store.initialize(first));
-            CyclicBarrier barrier = new CyclicBarrier(2);
-            Future<Throwable> resultB = pool.submit(attempt(barrier, stateB));
-            Future<Throwable> resultC = pool.submit(attempt(barrier, stateC));
-            Throwable failureB = resultB.get(WAIT_SECONDS, TimeUnit.SECONDS);
-            Throwable failureC = resultC.get(WAIT_SECONDS, TimeUnit.SECONDS);
+            try {
+                tx.execute(_ -> store.initialize(first));
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                Future<Throwable> resultB = pool.submit(attempt(barrier, stateB));
+                Future<Throwable> resultC = pool.submit(attempt(barrier, stateC));
+                Throwable failureB = resultB.get(WAIT_SECONDS, TimeUnit.SECONDS);
+                Throwable failureC = resultC.get(WAIT_SECONDS, TimeUnit.SECONDS);
 
-            assertThat(List.of(failureB == null, failureC == null)).containsExactlyInAnyOrder(true, false);
-            assertThat(failureB == null ? failureC : failureB).isInstanceOfSatisfying(RequestRefusedException.class,
-                e -> assertThat(e.code()).isEqualTo(CapacityErrorCode.CAPACITY_REVISION_CONFLICT));
-            CapacityState stored = tx.execute(_ -> store.read().orElseThrow());
-            assertThat(stored.version()).isEqualTo(2L);
-            CapacityState expectedWinner = failureB == null ? state(2L, 5, 2, explicit("alpha", 3, null)) : state(2L, 6, 3, explicit("beta", null, 2));
-            assertThat(stored).isEqualTo(expectedWinner);
+                assertThat(List.of(failureB == null, failureC == null)).containsExactlyInAnyOrder(true, false);
+                assertThat(failureB == null ? failureC : failureB).isInstanceOfSatisfying(RequestRefusedException.class,
+                    e -> assertThat(e.code()).isEqualTo(CapacityErrorCode.CAPACITY_REVISION_CONFLICT));
+                CapacityState stored = tx.execute(_ -> store.read().orElseThrow());
+                assertThat(stored.version()).isEqualTo(2L);
+                CapacityState expectedWinner = failureB == null ? state(2L, 5, 2, explicit("alpha", 3, null)) : state(2L, 6, 3, explicit("beta", null, 2));
+                assertThat(stored).isEqualTo(expectedWinner);
+            } finally {
+                pool.shutdownNow();
+            }
         } finally {
             clean();
         }
@@ -163,15 +167,19 @@ class JdbcRuntimeCapacityStoreTest {
         CapacityState stateB = state(1L, 5, 2, explicit("alpha", 3, null));
         CapacityState stateC = state(1L, 6, 3, explicit("beta", null, 2));
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            CyclicBarrier barrier = new CyclicBarrier(2);
-            Future<CapacityState> resultB = pool.submit(initialization(barrier, stateB));
-            Future<CapacityState> resultC = pool.submit(initialization(barrier, stateC));
-            CapacityState seenByB = resultB.get(WAIT_SECONDS, TimeUnit.SECONDS);
-            CapacityState seenByC = resultC.get(WAIT_SECONDS, TimeUnit.SECONDS);
+            try {
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                Future<CapacityState> resultB = pool.submit(initialization(barrier, stateB));
+                Future<CapacityState> resultC = pool.submit(initialization(barrier, stateC));
+                CapacityState seenByB = resultB.get(WAIT_SECONDS, TimeUnit.SECONDS);
+                CapacityState seenByC = resultC.get(WAIT_SECONDS, TimeUnit.SECONDS);
 
-            assertThat(seenByB).isEqualTo(seenByC);
-            assertThat(List.of(stateB, stateC)).contains(seenByB);
-            assertThat(store.read()).contains(seenByB);
+                assertThat(seenByB).isEqualTo(seenByC);
+                assertThat(List.of(stateB, stateC)).contains(seenByB);
+                assertThat(store.read()).contains(seenByB);
+            } finally {
+                pool.shutdownNow();
+            }
         } finally {
             clean();
         }

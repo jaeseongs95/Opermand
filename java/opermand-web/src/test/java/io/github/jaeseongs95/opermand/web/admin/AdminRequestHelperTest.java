@@ -210,7 +210,18 @@ class AdminRequestHelperTest {
         WebSecuritySettings persistentSettings = new WebSecuritySettings(
             AdminAuthMode.TOKEN, null, SecretValue.of(ADMIN_TOKEN), "https://admin.opermand.test", "", "", null, "", null, "", "", false
         );
-        AdminPersistentSessionService persistentService = new AdminPersistentSessionService(persistentSettings, persistentStore, clock);
+        AdminPersistentSessionService persistentService = new AdminPersistentSessionService(
+            persistentSettings,
+            persistentStore,
+            clock,
+            new io.github.jaeseongs95.opermand.app.session.AdminSessionPruneService(persistentStore, new org.springframework.transaction.PlatformTransactionManager() {
+                @Override public org.springframework.transaction.@NonNull TransactionStatus getTransaction(org.springframework.transaction.TransactionDefinition def) {
+                    return new org.springframework.transaction.support.SimpleTransactionStatus();
+                }
+                @Override public void commit(org.springframework.transaction.@NonNull TransactionStatus status) { }
+                @Override public void rollback(org.springframework.transaction.@NonNull TransactionStatus status) { }
+            })
+        );
         AdminRequestHelper helperWithPersistent = new AdminRequestHelper(
             mapper,
             deviceService,

@@ -627,6 +627,8 @@ public class SqlBuilder {
         return -1;
     }
 
+    private static final Pattern NOT_NULL_PATTERN = Pattern.compile("\\bNOT\\s+NULL\\b");
+
     private static boolean containsNotNullOutsideLiterals(String sql) {
         StringBuilder codeOnly = new StringBuilder(sql.length());
         int len = sql.length();
@@ -648,7 +650,7 @@ public class SqlBuilder {
                 i++;
             }
         }
-        return codeOnly.toString().contains("NOT NULL");
+        return NOT_NULL_PATTERN.matcher(codeOnly).find();
     }
 
     private static String unquoteIdentifier(String id) {

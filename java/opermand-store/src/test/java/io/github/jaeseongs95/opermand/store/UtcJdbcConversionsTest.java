@@ -73,17 +73,15 @@ class UtcJdbcConversionsTest {
         // InterruptedException restores interrupt status and wraps in IllegalStateException
         DataSource interrupted = Mockito.mock(DataSource.class, Mockito.withSettings().extraInterfaces(AutoCloseable.class));
         Mockito.doThrow(new InterruptedException("stop")).when((AutoCloseable) interrupted).close();
+        boolean wasInterrupted;
         try {
             assertThatThrownBy(() -> new UtcJdbcConversions.UtcTimestampDataSource(interrupted).close())
                     .isInstanceOf(IllegalStateException.class)
                     .hasCauseInstanceOf(InterruptedException.class);
-            assertThat(Thread.interrupted()).isTrue();
         } finally {
-            // Clear the flag if an assertion above failed before consuming it.
-            if (Thread.currentThread().isInterrupted()) {
-                assertThat(Thread.interrupted()).isTrue();
-            }
+            wasInterrupted = Thread.interrupted();
         }
+        assertThat(wasInterrupted).isTrue();
 
         // Checked Exception wraps in IllegalStateException
         DataSource checkedFail = Mockito.mock(DataSource.class, Mockito.withSettings().extraInterfaces(AutoCloseable.class));

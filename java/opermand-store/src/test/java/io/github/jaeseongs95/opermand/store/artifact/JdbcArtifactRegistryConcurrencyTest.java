@@ -155,21 +155,26 @@ class JdbcArtifactRegistryConcurrencyTest {
         CountDownLatch releaseHolder = new CountDownLatch(1);
         AtomicLong holderSession = new AtomicLong(-1L);
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            Future<Optional<ErrorCode>> one = pool.submit(() -> tx.execute(_ -> {
-                first.run();
-                holderSession.set(H2LockWaits.currentSessionId(jdbc));
-                holderReady.countDown();
-                H2LockWaits.awaitRelease(releaseHolder);
-                return Optional.empty();
-            }));
-            assertThat(holderReady.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
-            Future<Optional<ErrorCode>> two = pool.submit(() -> attempt(second));
             try {
-                H2LockWaits.awaitWaiting(jdbc, holderSession.get(), contendedTable, 1, two);
+                Future<Optional<ErrorCode>> one = pool.submit(() -> tx.execute(_ -> {
+                    first.run();
+                    holderSession.set(H2LockWaits.currentSessionId(jdbc));
+                    holderReady.countDown();
+                    H2LockWaits.awaitRelease(releaseHolder);
+                    return Optional.empty();
+                }));
+                assertThat(holderReady.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+                Future<Optional<ErrorCode>> two = pool.submit(() -> attempt(second));
+                try {
+                    H2LockWaits.awaitWaiting(jdbc, holderSession.get(), contendedTable, 1, two);
+                } finally {
+                    releaseHolder.countDown();
+                }
+                return List.of(one.get(WAIT_SECONDS, TimeUnit.SECONDS), two.get(WAIT_SECONDS, TimeUnit.SECONDS));
             } finally {
                 releaseHolder.countDown();
+                pool.shutdownNow();
             }
-            return List.of(one.get(WAIT_SECONDS, TimeUnit.SECONDS), two.get(WAIT_SECONDS, TimeUnit.SECONDS));
         }
     }
 

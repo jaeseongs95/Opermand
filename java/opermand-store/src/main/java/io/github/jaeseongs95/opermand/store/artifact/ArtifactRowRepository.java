@@ -76,8 +76,8 @@ public interface ArtifactRowRepository extends CrudRepository<ArtifactRow, Strin
     List<ArtifactRow> findByStateOrderByIdAsc(ArtifactState state);
 
 
-    /** Every row except the consumed ones (their bytes are gone). */
-    List<ArtifactRow> findByStateNot(ArtifactState state);
+    /** Every row whose state is in {@code states} (for loading non-consumed rows without inequality predicates). */
+    List<ArtifactRow> findByStateIn(Collection<ArtifactState> states);
 
     /** Counts artifacts currently in active transfer states ({@code STAGING} or {@code CONSUMING}). */
     @Query("SELECT COUNT(*) FROM artifact WHERE state IN ('STAGING', 'CONSUMING')")

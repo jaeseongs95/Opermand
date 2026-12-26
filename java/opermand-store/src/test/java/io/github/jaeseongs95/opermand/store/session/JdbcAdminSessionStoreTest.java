@@ -409,6 +409,49 @@ class JdbcAdminSessionStoreTest {
         );
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1175")
+    @Test
+    @DisplayName("pruneExpired removes expired-only, revoked-only, and expired+revoked families exactly once while preserving live families and keeping revoked_at leading predicate in EXPLAIN")
+    void pruneExpiredCoversMutuallyExclusiveBranchesWithoutDoubleCounting() {
+        JdbcAdminSessionStore store = new JdbcAdminSessionStore(jdbcClient, jdbc, timestamps);
+        Instant t0 = Instant.parse("2026-12-03T00:00:00Z");
+        Instant past = t0.plusSeconds(60);
+        Instant cutoff = t0.plusSeconds(3600);
+        Instant future = t0.plusSeconds(7200);
+
+        String expiredOnly = UUID.randomUUID().toString();
+        String revokedOnly = UUID.randomUUID().toString();
+        String both = UUID.randomUUID().toString();
+        String live = UUID.randomUUID().toString();
+
+        store.insertFamily(new AdminSessionFamily(expiredOnly, "owner", "token", CFG, CSRF_1, "Chrome", CLIENT_HASH, t0, t0, t0, past, null, null));
+        store.insertToken(new AdminSessionToken("1".repeat(64), expiredOnly, t0, null));
+
+        store.insertFamily(new AdminSessionFamily(revokedOnly, "owner", "token", CFG, CSRF_1, "Chrome", CLIENT_HASH, t0, t0, t0, future, null, null));
+        store.revokeFamily(revokedOnly, past, AdminSessionRevocationReason.LOGOUT);
+        store.insertToken(new AdminSessionToken("2".repeat(64), revokedOnly, t0, null));
+
+        store.insertFamily(new AdminSessionFamily(both, "owner", "token", CFG, CSRF_1, "Chrome", CLIENT_HASH, t0, t0, t0, past, null, null));
+        store.revokeFamily(both, past, AdminSessionRevocationReason.REVOKED);
+        store.insertToken(new AdminSessionToken("3".repeat(64), both, t0, null));
+
+        store.insertFamily(new AdminSessionFamily(live, "owner", "token", CFG, CSRF_2, "Chrome", CLIENT_HASH, t0, t0, t0, future, null, null));
+        store.insertToken(new AdminSessionToken("4".repeat(64), live, t0, null));
+
+        String plan = String.join("\n", jdbc.queryForList(
+            "EXPLAIN DELETE FROM admin_session_family WHERE revoked_at IS NULL AND expires_at <= ?",
+            String.class, timestamps.write(cutoff)
+        ));
+        assertThat(plan.toUpperCase(java.util.Locale.ROOT)).contains("REVOKED_AT");
+
+        assertThat(store.pruneExpired(cutoff)).isEqualTo(3);
+        assertThat(store.findFamily(expiredOnly)).isEmpty();
+        assertThat(store.findFamily(revokedOnly)).isEmpty();
+        assertThat(store.findFamily(both)).isEmpty();
+        assertThat(store.findFamily(live)).isPresent();
+        assertThat(store.findToken("4".repeat(64))).isPresent();
+    }
+
     private static final class SimulatedEmptyPolicyUpdateJdbcClient implements JdbcClient {
         private final JdbcClient delegate;
         private int updatePolicyCalls;

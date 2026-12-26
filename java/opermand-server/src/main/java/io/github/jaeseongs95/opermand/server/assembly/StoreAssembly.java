@@ -126,8 +126,8 @@ public class StoreAssembly {
     }
 
     @Bean
-    public JdbcRefusalStreakLog jdbcRefusalStreakLog(JdbcClient jdbc, JdbcOperations jdbcOperations, UtcTimestamps timestamps) {
-        return new JdbcRefusalStreakLog(jdbc, jdbcOperations, timestamps);
+    public JdbcRefusalStreakLog jdbcRefusalStreakLog(JdbcOperations jdbcOperations, UtcTimestamps timestamps) {
+        return new JdbcRefusalStreakLog(jdbcOperations, timestamps);
     }
 
     @Bean
@@ -196,9 +196,10 @@ public class StoreAssembly {
     public JdbcOAuthRepository jdbcOAuthRepository(
         NamedParameterJdbcTemplate jdbc,
         UtcTimestamps timestamps,
-        JsonMapper jsonMapper
+        JsonMapper jsonMapper,
+        SqlBuilder sqlBuilder
     ) {
-        return new JdbcOAuthRepository(jdbc, timestamps, jsonMapper);
+        return new JdbcOAuthRepository(jdbc, timestamps, jsonMapper, sqlBuilder);
     }
 
     @Bean

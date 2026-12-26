@@ -58,9 +58,13 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 class OAuthStoreIntegrationTest {
 
     private final JdbcOAuthRepository repository;
+    private final NamedParameterJdbcTemplate jdbc;
+    private final UtcTimestamps timestamps;
 
-    OAuthStoreIntegrationTest(NamedParameterJdbcTemplate jdbc, UtcTimestamps timestamps) {
-        this.repository = new JdbcOAuthRepository(jdbc, timestamps, JsonMapper.builder().build());
+    OAuthStoreIntegrationTest(NamedParameterJdbcTemplate jdbc, UtcTimestamps timestamps, javax.sql.DataSource dataSource) {
+        this.jdbc = jdbc;
+        this.timestamps = timestamps;
+        this.repository = new JdbcOAuthRepository(jdbc, timestamps, JsonMapper.builder().build(), new io.github.jaeseongs95.opermand.store.sql.SqlBuilder(dataSource));
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0540")
@@ -830,5 +834,91 @@ class OAuthStoreIntegrationTest {
             }
         }));
         return new FileOAuthSigningKeyStore(postMoveFailingStorages);
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1014")
+    @Test
+    void prunableRefreshTokenAndFamilyQueriesAreMutuallyExclusiveUnionAllWithStableExplain() {
+        Instant t0 = Instant.parse("2026-12-10T00:00:00Z");
+        Instant cutoff = t0.plusSeconds(3600);
+        Instant past = t0.plusSeconds(60);
+        Instant future = t0.plusSeconds(7200);
+        OAuthClientId client = new OAuthClientId("oc_union_all_client");
+        repository.insertClient(new ClientRow(
+            client, null, "Union All Client", List.of("http://127.0.0.1/cb"), OAuthRegistrationKind.MANUAL,
+            OAuthClientAuthMethod.NONE, t0, "owner", null, null, t0
+        ));
+
+        // 1) Revoked-only family (not expired)
+        OAuthFamilyId revokedOnlyFam = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(revokedOnlyFam, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, past, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        String revokedOnlyTok = OAuthTokens.sha256Hex("rt-revoked-only");
+        repository.insertRefreshToken(new RefreshTokenRow(revokedOnlyTok, revokedOnlyFam, t0, null));
+        // 2) Expired-only family (not revoked)
+        OAuthFamilyId expiredOnlyFam = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(expiredOnlyFam, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, null, null, null));
+        String expiredOnlyTok = OAuthTokens.sha256Hex("rt-expired-only");
+        repository.insertRefreshToken(new RefreshTokenRow(expiredOnlyTok, expiredOnlyFam, t0, null));
+        // 3) Both revoked AND expired family (must appear exactly ONCE)
+        OAuthFamilyId bothFam = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(bothFam, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, past, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        String bothTok = OAuthTokens.sha256Hex("rt-both");
+        repository.insertRefreshToken(new RefreshTokenRow(bothTok, bothFam, t0, null));
+        // 4a) Rotated token in live family
+        OAuthFamilyId liveFam = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(liveFam, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, null, null, null));
+        String rotatedLiveTok = OAuthTokens.sha256Hex("rt-rotated-live");
+        String activeLiveTok = OAuthTokens.sha256Hex("rt-active-live");
+        repository.insertRefreshToken(new RefreshTokenRow(rotatedLiveTok, liveFam, t0, past));
+        repository.insertRefreshToken(new RefreshTokenRow(activeLiveTok, liveFam, t0, null));
+        // 4b) Rotated token in recently-revoked (not yet prunable) family
+        OAuthFamilyId recentRevFam = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(recentRevFam, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, future, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        String rotatedRecentRevTok = OAuthTokens.sha256Hex("rt-rotated-recent-rev");
+        String activeRecentRevTok = OAuthTokens.sha256Hex("rt-active-recent-rev");
+        repository.insertRefreshToken(new RefreshTokenRow(rotatedRecentRevTok, recentRevFam, t0, past));
+        repository.insertRefreshToken(new RefreshTokenRow(activeRecentRevTok, recentRevFam, t0, null));
+
+        // Empty families for family-pruning equivalence
+        OAuthFamilyId emptyRev = OAuthFamilyId.random();
+        OAuthFamilyId emptyExp = OAuthFamilyId.random();
+        OAuthFamilyId emptyBoth = OAuthFamilyId.random();
+        repository.insertTokenFamily(new TokenFamilyRow(emptyRev, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, future, past, "owner", OAuthRevocationReason.OWNER_REVOKED));
+        repository.insertTokenFamily(new TokenFamilyRow(emptyExp, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, null, null, null));
+        repository.insertTokenFamily(new TokenFamilyRow(emptyBoth, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, past, "owner", OAuthRevocationReason.OWNER_REVOKED));
+
+        List<String> prunableTokens = repository.findPrunableRefreshTokenHashes(cutoff, 100);
+        assertThat(prunableTokens).containsExactlyInAnyOrder(revokedOnlyTok, expiredOnlyTok, bothTok, rotatedLiveTok, rotatedRecentRevTok);
+        assertThat(prunableTokens).doesNotContain(activeLiveTok, activeRecentRevTok);
+
+        List<String> prunableFams = repository.findPrunableTokenFamilyIds(cutoff, 100);
+        assertThat(prunableFams).containsExactlyInAnyOrder(emptyRev.value(), emptyExp.value(), emptyBoth.value());
+
+        // EXPLAIN plan check at small volume and larger volume (250+ extra rows): UNION ALL (no UNION duplicate sort)
+        String explainSql = """
+            EXPLAIN SELECT token_hash FROM (
+                SELECT r.token_hash FROM oauth_refresh_token r JOIN oauth_token_family f ON f.family_id = r.family_id
+                WHERE f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff
+                UNION ALL
+                SELECT r.token_hash FROM oauth_refresh_token r JOIN oauth_token_family f ON f.family_id = r.family_id
+                WHERE f.revoked_at IS NULL AND f.expires_at <= :cutoff
+                UNION ALL
+                SELECT r.token_hash FROM oauth_refresh_token r JOIN oauth_token_family f ON f.family_id = r.family_id
+                WHERE r.rotated_at IS NOT NULL AND r.rotated_at <= :cutoff AND f.revoked_at IS NULL AND f.expires_at > :cutoff
+                UNION ALL
+                SELECT r.token_hash FROM oauth_refresh_token r JOIN oauth_token_family f ON f.family_id = r.family_id
+                WHERE r.rotated_at IS NOT NULL AND r.rotated_at <= :cutoff AND f.revoked_at IS NOT NULL AND f.revoked_at > :cutoff
+            ) prunable_rt ORDER BY token_hash
+            """;
+        String smallPlan = String.join("\n", jdbc.queryForList(explainSql, Map.of("cutoff", timestamps.write(cutoff)), String.class));
+        assertThat(smallPlan).contains("UNION ALL").doesNotContain("DISTINCT");
+
+        for (int i = 0; i < 250; i++) {
+            OAuthFamilyId f = OAuthFamilyId.random();
+            repository.insertTokenFamily(new TokenFamilyRow(f, client, "oauth:u", "https://mcp.example/mcp", "mcp:tools", "owner", t0, null, past, null, null, null));
+            repository.insertRefreshToken(new RefreshTokenRow(OAuthTokens.sha256Hex("bulk-rt-" + i), f, t0, null));
+        }
+        String largePlan = String.join("\n", jdbc.queryForList(explainSql, Map.of("cutoff", timestamps.write(cutoff)), String.class));
+        assertThat(largePlan).contains("UNION ALL").doesNotContain("DISTINCT");
     }
 }

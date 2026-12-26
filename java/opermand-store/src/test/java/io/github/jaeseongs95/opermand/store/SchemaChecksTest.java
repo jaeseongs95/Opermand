@@ -137,6 +137,16 @@ class SchemaChecksTest {
             + " VALUES ('22222222-2222-4222-8222-222222222222', '" + HEX + "', 'oc_schema_1', 'https://client.example/cb', 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA', 'https://mcp.example/mcp', 'mcp:tools', " + STAMP + ", " + STAMP + ")");
         jdbc.update("INSERT INTO oauth_refresh_token (token_hash, family_id, issued_at)"
             + " VALUES ('" + HEX + "', '11111111-1111-4111-8111-111111111111', " + STAMP + ")");
+        jdbc.update("INSERT INTO operation_reconciliation (operation_id, outcome, evidence_kind, confirmed_at, reconciled_by)"
+            + " VALUES ('" + OP + "', 'COMPLETED', 'OWNER_CONFIRMED', " + STAMP + ", 'OWNER')");
+        jdbc.update("INSERT INTO desktop_lease (session_id, operation_key, owner_id, input_digest, target_id, target_revision, backend, epoch, state, opened_at, expires_at, version)"
+            + " VALUES ('33333333-3333-4333-8333-333333333333', 'desk-op-00000001', 'owner', '" + HEX + "', 'alpha', '" + HEX + "', 'XVNC', 1, 'OPEN', " + STAMP + ", " + STAMP + ", 1)");
+        jdbc.update("INSERT INTO staged_remove (artifact_id, operation_key, input_digest, state)"
+            + " VALUES ('" + ARTIFACT + "', 'rm-op-0000000001', '" + HEX + "', 'RESERVED')");
+        jdbc.update("INSERT INTO operation_execution_timeline (operation_id, phase, occurred_at)"
+            + " VALUES ('" + OP + "', 'CONNECTED', " + STAMP + ")");
+        jdbc.update("INSERT INTO admin_session_family (family_id, principal_subject, auth_mode, config_fingerprint, csrf_token, client_family, client_hash, created_at, last_seen_at, auth_time, expires_at, revocation_reason)"
+            + " VALUES ('44444444-4444-4444-8444-444444444444', 'owner', 'token', '" + HEX + "', '" + HEX + "', 'Chrome', '" + HEX + "', " + STAMP + ", " + STAMP + ", " + STAMP + ", " + STAMP + ", 'LOGOUT')");
     }
 
     /** One enum column of the fixture: the table and the column. */
@@ -178,7 +188,15 @@ class SchemaChecksTest {
             new Column("oauth_client", "reg_kind"),
             new Column("oauth_client", "auth_method"),
             new Column("oauth_token_family", "revocation_reason"),
-            new Column("oauth_signing_key", "key_state"));
+            new Column("oauth_signing_key", "key_state"),
+            new Column("operation_reconciliation", "outcome"),
+            new Column("desktop_lease", "backend"),
+            new Column("desktop_lease", "state"),
+            new Column("staged_remove", "state"),
+            new Column("operation_execution_timeline", "phase"),
+            new Column("admin_session_family", "auth_mode"),
+            new Column("admin_session_family", "revocation_reason"),
+            new Column("storage_budget", "scope"));
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0538")

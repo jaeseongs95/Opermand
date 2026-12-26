@@ -538,9 +538,13 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         };
     }
 
+    private static final java.util.EnumSet<ArtifactState> HOLDING_STATES = java.util.EnumSet.of(
+        ArtifactState.STAGING, ArtifactState.READY, ArtifactState.DELETING, ArtifactState.CONSUMING
+    );
+
     @Override
     public List<ArtifactRecord> holding() {
-        return artifacts.findByStateNot(ArtifactState.CONSUMED).stream().map(mapper::toRecord).toList();
+        return artifacts.findByStateIn(HOLDING_STATES).stream().map(mapper::toRecord).toList();
     }
 
     @Override

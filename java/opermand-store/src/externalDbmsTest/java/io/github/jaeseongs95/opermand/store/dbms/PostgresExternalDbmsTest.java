@@ -420,6 +420,9 @@ class PostgresExternalDbmsTest {
         // 10. Verify JdbcRefusalStreakLog (concurrent non-tx race + Savepoint protection inside active tx).
         verifyRefusalStreakLogOnPostgres18(appClient, appJdbc, timestamps, tx);
 
+        // 11. Verify JdbcOAuthRepository (UNION ALL + EXPLAIN), JdbcManagedTargetStore, and operation_fence PK-leading lookup.
+        verifyOAuthTargetAndFenceOnPostgres18(appDataSource, appClient, appJdbc, timestamps, tx, hex64);
+
         List<String> tables = appClient.sql(
             "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public' ORDER BY table_name"
         ).query(String.class).list();
@@ -464,16 +467,20 @@ class PostgresExternalDbmsTest {
             assertThat(leases.closeIfOpen(sess1, 99L, closedAt)).isFalse();
             CyclicBarrier barrier = new CyclicBarrier(2);
             try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-                Future<Boolean> closeFuture = pool.submit(() -> {
-                    barrier.await(5, TimeUnit.SECONDS);
-                    return leases.closeIfOpen(sess1, 1L, closedAt);
-                });
-                Future<Boolean> expireFuture = pool.submit(() -> {
-                    barrier.await(5, TimeUnit.SECONDS);
-                    return leases.expireIfOpen(sess1, 1L, closedAt.plusSeconds(5));
-                });
-                assertThat(List.of(closeFuture.get(10, TimeUnit.SECONDS), expireFuture.get(10, TimeUnit.SECONDS)))
-                    .containsExactlyInAnyOrder(true, false);
+                try {
+                    Future<Boolean> closeFuture = pool.submit(() -> {
+                        barrier.await(5, TimeUnit.SECONDS);
+                        return leases.closeIfOpen(sess1, 1L, closedAt);
+                    });
+                    Future<Boolean> expireFuture = pool.submit(() -> {
+                        barrier.await(5, TimeUnit.SECONDS);
+                        return leases.expireIfOpen(sess1, 1L, closedAt.plusSeconds(5));
+                    });
+                    assertThat(List.of(closeFuture.get(10, TimeUnit.SECONDS), expireFuture.get(10, TimeUnit.SECONDS)))
+                        .containsExactlyInAnyOrder(true, false);
+                } finally {
+                    pool.shutdownNow();
+                }
             }
             assertThat(leases.findBySessionId(sess1).orElseThrow().closedAt())
                 .isIn(closedAt, closedAt.plusSeconds(5));
@@ -551,20 +558,24 @@ class PostgresExternalDbmsTest {
 
     private void verifyRefusalStreakLogOnPostgres18(JdbcClient appClient, JdbcTemplate appJdbc, UtcTimestamps timestamps, TransactionTemplate tx) throws Exception {
         // 1. Concurrent 4-thread race outside transaction aggregates cleanly into one OPEN streak.
-        JdbcRefusalStreakLog streaks = new JdbcRefusalStreakLog(appClient, appJdbc, timestamps);
+        JdbcRefusalStreakLog streaks = new JdbcRefusalStreakLog(appJdbc, timestamps);
         CyclicBarrier barrier = new CyclicBarrier(4);
         try (ExecutorService pool = Executors.newFixedThreadPool(4)) {
-            List<Future<Void>> futures = new ArrayList<>(4);
-            for (int i = 0; i < 4; i++) {
-                final Instant at = FIXED_NOW.plusMillis(i);
-                futures.add(pool.submit(() -> {
-                    barrier.await(5, TimeUnit.SECONDS);
-                    streaks.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.50", "pg-concurrent", at);
-                    return null;
-                }));
-            }
-            for (Future<Void> f : futures) {
-                f.get(10, TimeUnit.SECONDS);
+            try {
+                List<Future<Void>> futures = new ArrayList<>(4);
+                for (int i = 0; i < 4; i++) {
+                    final Instant at = FIXED_NOW.plusMillis(i);
+                    futures.add(pool.submit(() -> {
+                        barrier.await(5, TimeUnit.SECONDS);
+                        streaks.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.50", "pg-concurrent", at);
+                        return null;
+                    }));
+                }
+                for (Future<Void> f : futures) {
+                    f.get(10, TimeUnit.SECONDS);
+                }
+            } finally {
+                pool.shutdownNow();
             }
         }
         assertThat(appJdbc.queryForObject(
@@ -574,7 +585,7 @@ class PostgresExternalDbmsTest {
 
         // 2. Cross-connection unique-key race inside an active PG18 transaction must NOT poison the transaction (no 25P02).
         AtomicBoolean injected = new AtomicBoolean(false);
-        JdbcRefusalStreakLog racingStreaks = createRacingRefusalStreakLog(appClient, timestamps, injected);
+        JdbcRefusalStreakLog racingStreaks = createRacingRefusalStreakLog(timestamps, injected);
         Long followUpCount = tx.execute(_ -> {
             racingStreaks.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.55", "tx-owner", FIXED_NOW.plusSeconds(1));
             return appJdbc.queryForObject(
@@ -601,7 +612,7 @@ class PostgresExternalDbmsTest {
         )).isEqualTo("lone\uFFFDhigh");
 
         // 4. Genuine server-side PG18 22021 error (bypassing bound()) inside record() and closeOpen() must NOT poison outer tx (no 25P02).
-        JdbcRefusalStreakLog failingPgStreaks = createRawNulFailingStreaks(appDataSource, appClient, timestamps);
+        JdbcRefusalStreakLog failingPgStreaks = createRawNulFailingStreaks(appDataSource, timestamps);
         Long countAfterBadStreak = tx.execute(_ -> {
             failingPgStreaks.record(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.58", "trigger-raw-nul", FIXED_NOW.plusSeconds(3));
             failingPgStreaks.closeOpen(RefusalStreakKind.ADMIN_LOGIN_REFUSED, "10.0.0.58", FIXED_NOW.plusSeconds(4));
@@ -615,7 +626,6 @@ class PostgresExternalDbmsTest {
 
     private static JdbcRefusalStreakLog createRawNulFailingStreaks(
         DataSource appDataSource,
-        JdbcClient appClient,
         UtcTimestamps timestamps
     ) {
         org.springframework.jdbc.core.JdbcOperations rawNulOps = new JdbcTemplate(appDataSource) {
@@ -624,7 +634,7 @@ class PostgresExternalDbmsTest {
                 return super.execute((org.springframework.jdbc.core.ConnectionCallback<T>) conn -> action.doInConnection(injectingRawNulConnection(conn)));
             }
         };
-        return new JdbcRefusalStreakLog(appClient, rawNulOps, timestamps);
+        return new JdbcRefusalStreakLog(rawNulOps, timestamps);
     }
 
     private static Connection injectingRawNulConnection(Connection delegate) {
@@ -778,7 +788,77 @@ class PostgresExternalDbmsTest {
         return new JdbcAdminSessionStore(appClient, raceOps, timestamps);
     }
 
-    private JdbcRefusalStreakLog createRacingRefusalStreakLog(JdbcClient appClient, UtcTimestamps timestamps, AtomicBoolean injected) {
+    private void verifyOAuthTargetAndFenceOnPostgres18(
+        DataSource appDataSource,
+        JdbcClient appClient,
+        JdbcTemplate appJdbc,
+        UtcTimestamps timestamps,
+        TransactionTemplate tx,
+        String hex64
+    ) {
+        var namedJdbc = new org.springframework.jdbc.core.namedparam.NamedParameterJdbcTemplate(appDataSource);
+        var oauthRepo = new io.github.jaeseongs95.opermand.store.oauth.JdbcOAuthRepository(
+            namedJdbc, timestamps, tools.jackson.databind.json.JsonMapper.builder().build(), new SqlBuilder(appDataSource)
+        );
+        var clientId = new io.github.jaeseongs95.opermand.domain.oauth.OAuthClientId("oc_pg18_union");
+        Instant cutoff = FIXED_NOW.plusSeconds(3600);
+        Instant past = FIXED_NOW.plusSeconds(60);
+        Instant future = FIXED_NOW.plusSeconds(7200);
+        oauthRepo.insertClient(new io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.ClientRow(
+            clientId, null, "PG18 Client", List.of("http://127.0.0.1/cb"),
+            io.github.jaeseongs95.opermand.domain.oauth.OAuthRegistrationKind.MANUAL,
+            io.github.jaeseongs95.opermand.domain.oauth.OAuthClientAuthMethod.NONE,
+            FIXED_NOW, "owner", null, null, FIXED_NOW
+        ));
+        var revFam = io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId.random();
+        var expFam = io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId.random();
+        var bothFam = io.github.jaeseongs95.opermand.domain.oauth.OAuthFamilyId.random();
+        oauthRepo.insertTokenFamily(new io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.TokenFamilyRow(
+            revFam, clientId, "oauth:pg", "https://mcp.example/mcp", "mcp:tools", "owner", FIXED_NOW, null, future, past, "owner",
+            io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason.OWNER_REVOKED
+        ));
+        oauthRepo.insertTokenFamily(new io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.TokenFamilyRow(
+            expFam, clientId, "oauth:pg", "https://mcp.example/mcp", "mcp:tools", "owner", FIXED_NOW, null, past, null, null, null
+        ));
+        oauthRepo.insertTokenFamily(new io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.TokenFamilyRow(
+            bothFam, clientId, "oauth:pg", "https://mcp.example/mcp", "mcp:tools", "owner", FIXED_NOW, null, past, past, "owner",
+            io.github.jaeseongs95.opermand.domain.oauth.OAuthRevocationReason.OWNER_REVOKED
+        ));
+        String hRev = io.github.jaeseongs95.opermand.app.oauth.OAuthTokens.sha256Hex("pg-rev");
+        String hExp = io.github.jaeseongs95.opermand.app.oauth.OAuthTokens.sha256Hex("pg-exp");
+        String hBoth = io.github.jaeseongs95.opermand.app.oauth.OAuthTokens.sha256Hex("pg-both");
+        oauthRepo.insertRefreshToken(new io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.RefreshTokenRow(hRev, revFam, FIXED_NOW, null));
+        oauthRepo.insertRefreshToken(new io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.RefreshTokenRow(hExp, expFam, FIXED_NOW, null));
+        oauthRepo.insertRefreshToken(new io.github.jaeseongs95.opermand.app.oauth.OAuthRecords.RefreshTokenRow(hBoth, bothFam, FIXED_NOW, null));
+
+        assertThat(oauthRepo.findPrunableRefreshTokenHashes(cutoff, 10)).containsExactlyInAnyOrder(hRev, hExp, hBoth);
+        assertThat(oauthRepo.listClients()).isNotEmpty();
+        assertThat(oauthRepo.listSigningKeys()).isEmpty();
+        assertThat(oauthRepo.listActiveTokenFamilies(FIXED_NOW)).hasSize(1);
+        assertThat(oauthRepo.listActiveTokenFamilies(cutoff)).isEmpty();
+        String oauthPlan = String.join("\n", namedJdbc.queryForList(
+            "EXPLAIN SELECT token_hash FROM ("
+                + "SELECT r.token_hash FROM oauth_refresh_token r JOIN oauth_token_family f ON f.family_id = r.family_id WHERE f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff "
+                + "UNION ALL SELECT r.token_hash FROM oauth_refresh_token r JOIN oauth_token_family f ON f.family_id = r.family_id WHERE f.revoked_at IS NULL AND f.expires_at <= :cutoff"
+                + ") q ORDER BY token_hash",
+            java.util.Map.of("cutoff", timestamps.write(cutoff)), String.class
+        ));
+        assertThat(oauthPlan).contains("Append").doesNotContain("Unique");
+
+        // JdbcManagedTargetStore round-trip on PG18.
+        var targetStore = new io.github.jaeseongs95.opermand.store.target.JdbcManagedTargetStore(appClient, appJdbc, timestamps);
+        tx.executeWithoutResult(_ -> targetStore.initializeSeed(new io.github.jaeseongs95.opermand.app.target.ManagedTargetSnapshot(1L, FIXED_NOW, List.of(), List.of())));
+        assertThat(targetStore.loadAll().version()).isEqualTo(1L);
+
+        // operation_fence PK-leading filter check on PG18.
+        String fencePlan = String.join("\n", appJdbc.queryForList(
+            "EXPLAIN SELECT target_id, target_revision, conflict_digest FROM operation_fence WHERE target_id IN ('alpha') AND conflict_digest IN ('" + hex64 + "')",
+            String.class
+        ));
+        assertThat(fencePlan).contains("target_id");
+    }
+
+    private JdbcRefusalStreakLog createRacingRefusalStreakLog(UtcTimestamps timestamps, AtomicBoolean injected) {
         org.springframework.jdbc.core.JdbcOperations raceOps = new org.springframework.jdbc.core.JdbcTemplate(appDataSource) {
             @Override
             public <T> T execute(org.springframework.jdbc.core.@NonNull ConnectionCallback<T> action) {
@@ -799,6 +879,6 @@ class PostgresExternalDbmsTest {
                 })));
             }
         };
-        return new JdbcRefusalStreakLog(appClient, raceOps, timestamps);
+        return new JdbcRefusalStreakLog(raceOps, timestamps);
     }
 }

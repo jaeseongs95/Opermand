@@ -951,22 +951,39 @@ class ManagedTargetStoreAndSecretTest {
     @DisplayName("JdbcManagedTargetStore retries upsert when a concurrent DELETE removes the row between UPDATE and INSERT")
     void upsertRetriesAfterConcurrentDeleteRace() {
         java.util.concurrent.atomic.AtomicBoolean deletedOnce = new java.util.concurrent.atomic.AtomicBoolean(false);
+        java.util.concurrent.atomic.AtomicBoolean targetDeletedOnce = new java.util.concurrent.atomic.AtomicBoolean(false);
         org.springframework.jdbc.core.simple.JdbcClient racingClient = (org.springframework.jdbc.core.simple.JdbcClient) java.lang.reflect.Proxy.newProxyInstance(
             org.springframework.jdbc.core.simple.JdbcClient.class.getClassLoader(),
             new Class<?>[] {org.springframework.jdbc.core.simple.JdbcClient.class},
             (_, method, args) -> {
-                Object result = method.invoke(jdbcClient, args);
+                Object result;
+                try {
+                    result = method.invoke(jdbcClient, args);
+                } catch (java.lang.reflect.InvocationTargetException ex) {
+                    throw ex.getTargetException();
+                }
                 if ("sql".equals(method.getName()) && args != null && args.length == 1
-                    && args[0] instanceof String sql && sql.trim().startsWith("UPDATE managed_profile")
+                    && args[0] instanceof String sql
+                    && (sql.trim().startsWith("UPDATE managed_profile") || sql.trim().startsWith("UPDATE managed_target"))
                     && result instanceof org.springframework.jdbc.core.simple.JdbcClient.StatementSpec realSpec) {
+                    boolean isTarget = sql.trim().startsWith("UPDATE managed_target");
                     return java.lang.reflect.Proxy.newProxyInstance(
                         org.springframework.jdbc.core.simple.JdbcClient.StatementSpec.class.getClassLoader(),
                         new Class<?>[] {org.springframework.jdbc.core.simple.JdbcClient.StatementSpec.class},
                         (specProxy, sm, sargs) -> {
-                            if ("update".equals(sm.getName()) && deletedOnce.compareAndSet(false, true)) {
-                                jdbc.update("DELETE FROM managed_profile WHERE alias = ?", "race_del_ro");
+                            if ("update".equals(sm.getName())) {
+                                if (!isTarget && deletedOnce.compareAndSet(false, true)) {
+                                    jdbc.update("DELETE FROM managed_profile WHERE alias = ?", "race_del_ro");
+                                } else if (isTarget && targetDeletedOnce.compareAndSet(false, true)) {
+                                    jdbc.update("DELETE FROM managed_target WHERE id = ?", "race_del_node");
+                                }
                             }
-                            Object sr = sm.invoke(realSpec, sargs);
+                            Object sr;
+                            try {
+                                sr = sm.invoke(realSpec, sargs);
+                            } catch (java.lang.reflect.InvocationTargetException ex) {
+                                throw ex.getTargetException();
+                            }
                             return sr == realSpec ? specProxy : sr;
                         }
                     );
@@ -983,14 +1000,45 @@ class ManagedTargetStoreAndSecretTest {
             false, Setting.unset(), null, null, null, NOW
         );
         seedStore.upsertProfile(profile);
-
+        ManagedProfileRecord rwProfile = new ManagedProfileRecord(
+            new ProfileAlias("race_del_rw"), new TargetId("race_del_node"), TargetOrigin.MANAGED,
+            new ConnectionProfile("10.0.0.10", 22, "ops", Setting.given(PIN), Setting.unset(),
+                AuthMethod.KEY, Setting.given("~/.ssh/id"), Setting.given("/srv"), AccessMode.READ_WRITE, TtyMode.NO_TTY),
+            false, Setting.unset(), null, null, null, NOW
+        );
+        seedStore.upsertProfile(rwProfile);
         JdbcManagedTargetStore racingStore = new JdbcManagedTargetStore(racingClient, jdbc, timestamps);
         racingStore.upsertProfile(new ManagedProfileRecord(
             profile.alias(), profile.ownerTargetId(), TargetOrigin.MANAGED, profile.connection(), true, Setting.unset(), null, null, null, NOW.plusSeconds(2)
         ));
+        ManagedTargetRecord target = new ManagedTargetRecord(
+            new Target(
+                new TargetId("race_del_node"), TargetDisplayName.of("Race Node"),
+                profile.alias(), rwProfile.alias(), new ProfileAlias("v1"),
+                Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+                Setting.unset(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(),
+                new DesktopSettings.NoDesktop(), Setting.unset()
+            ),
+            TargetOrigin.MANAGED, NOW
+        );
+        seedStore.upsertTarget(target);
+        racingStore.upsertTarget(new ManagedTargetRecord(
+            new Target(
+                new TargetId("race_del_node"), TargetDisplayName.of("Race Node Updated"),
+                profile.alias(), rwProfile.alias(), new ProfileAlias("v2"),
+                Toggle.ON, TargetOs.LINUX, WindowsRuntime.none(),
+                Setting.unset(), new CapacityOverride.Inherited(), new CapacityOverride.Inherited(),
+                new DesktopSettings.NoDesktop(), Setting.unset()
+            ),
+            TargetOrigin.MANAGED, NOW.plusSeconds(2)
+        ));
         assertThat(deletedOnce.get()).isTrue();
+        assertThat(targetDeletedOnce.get()).isTrue();
         assertThat(seedStore.loadAll().profiles())
             .anyMatch(p -> p.alias().value().equals("race_del_ro") && p.cert());
+        assertThat(seedStore.loadAll().targets())
+            .anyMatch(t -> t.target().id().value().equals("race_del_node")
+                && t.target().displayName().value().equals("Race Node Updated"));
     }
 
     private static DesktopLeaseStore recordingLeaseStore(List<DesktopLeaseRecord> openLeases) {

@@ -109,6 +109,7 @@ final class MigrationRunner {
     }
 
     private static final Pattern CREATE_TABLE = Pattern.compile("^\\s*CREATE\\s+TABLE\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?([A-Za-z0-9_.\"]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DROP_TABLE = Pattern.compile("^\\s*DROP\\s+TABLE\\s+(?:IF\\s+EXISTS\\s+)?([A-Za-z0-9_.\"`\\[\\]]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern CREATE_INDEX = Pattern.compile("^\\s*CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?([A-Za-z0-9_.\"]+)\\s+ON\\s+([A-Za-z0-9_.\"]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ALTER_ADD_COLUMN = Pattern.compile("^\\s*ALTER\\s+TABLE\\s+([A-Za-z0-9_.\"`\\[\\]]+)\\s+ADD\\s+(?:COLUMN\\s+)?(?:\\(\\s*)?([A-Za-z0-9_.\"`\\[\\]]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ALTER_DROP_CONSTRAINT = Pattern.compile("^\\s*ALTER\\s+TABLE\\s+([A-Za-z0-9_.\"`\\[\\]]+)\\s+DROP\\s+CONSTRAINT\\s+(?:IF\\s+EXISTS\\s+)?([A-Za-z0-9_.\"`\\[\\]]+)", Pattern.CASE_INSENSITIVE);
@@ -417,6 +418,15 @@ final class MigrationRunner {
                             LOG.warn("Resuming migration {} attempt {}: index {} already exists from a prior failed attempt; skipping statement.",
                                 script.file(), attempt, declared.name());
                             continue;
+                        }
+                        Matcher dropTable = DROP_TABLE.matcher(translated.stripLeading());
+                        if (dropTable.find()) {
+                            String table = dropTable.group(1);
+                            if (!currentSchemaTableExists(connection, database, table)) {
+                                LOG.warn("Resuming migration {} attempt {}: table {} is already absent from a prior failed attempt; skipping statement.",
+                                    script.file(), attempt, table);
+                                continue;
+                            }
                         }
                         if (shouldSkipAlreadyAppliedAlterOnResume(connection, database, script, attempt, translated)) {
                             continue;

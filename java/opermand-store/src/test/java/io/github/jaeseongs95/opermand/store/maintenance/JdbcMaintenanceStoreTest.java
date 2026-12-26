@@ -124,29 +124,34 @@ class JdbcMaintenanceStoreTest {
             AtomicLong holderSession = new AtomicLong(-1L);
 
             try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-                Future<Optional<ErrorCode>> first = pool.submit(() -> tx.execute(_ -> {
-                    store.release();
-                    holderSession.set(H2LockWaits.currentSessionId(jdbc));
-                    holderReady.countDown();
-                    H2LockWaits.awaitRelease(releaseHolder);
-                    return Optional.empty();
-                }));
-                assertThat(holderReady.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
-
-                Future<Optional<ErrorCode>> second = pool.submit(this::attemptRelease);
                 try {
-                    H2LockWaits.awaitWaiting(jdbc, holderSession.get(), "maintenance_reservation", 1, second);
+                    Future<Optional<ErrorCode>> first = pool.submit(() -> tx.execute(_ -> {
+                        store.release();
+                        holderSession.set(H2LockWaits.currentSessionId(jdbc));
+                        holderReady.countDown();
+                        H2LockWaits.awaitRelease(releaseHolder);
+                        return Optional.empty();
+                    }));
+                    assertThat(holderReady.await(WAIT_SECONDS, TimeUnit.SECONDS)).isTrue();
+
+                    Future<Optional<ErrorCode>> second = pool.submit(this::attemptRelease);
+                    try {
+                        H2LockWaits.awaitWaiting(jdbc, holderSession.get(), "maintenance_reservation", 1, second);
+                    } finally {
+                        releaseHolder.countDown();
+                    }
+
+                    List<Optional<ErrorCode>> outcomes = List.of(
+                        first.get(WAIT_SECONDS, TimeUnit.SECONDS),
+                        second.get(WAIT_SECONDS, TimeUnit.SECONDS)
+                    );
+                    assertThat(outcomes.stream().filter(Optional::isEmpty).count()).isEqualTo(1L);
+                    assertThat(outcomes.stream().flatMap(Optional::stream).toList()).containsExactly(RequestErrorCode.REQUEST_REFUSED);
+                    assertThat(store.occupied()).isFalse();
                 } finally {
                     releaseHolder.countDown();
+                    pool.shutdownNow();
                 }
-
-                List<Optional<ErrorCode>> outcomes = List.of(
-                    first.get(WAIT_SECONDS, TimeUnit.SECONDS),
-                    second.get(WAIT_SECONDS, TimeUnit.SECONDS)
-                );
-                assertThat(outcomes.stream().filter(Optional::isEmpty).count()).isEqualTo(1L);
-                assertThat(outcomes.stream().flatMap(Optional::stream).toList()).containsExactly(RequestErrorCode.REQUEST_REFUSED);
-                assertThat(store.occupied()).isFalse();
             }
         } finally {
             jdbc.update("DELETE FROM maintenance_reservation");

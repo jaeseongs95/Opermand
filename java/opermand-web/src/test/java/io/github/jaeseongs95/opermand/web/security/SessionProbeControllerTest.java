@@ -233,7 +233,7 @@ class SessionProbeControllerTest {
         var store = new io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore();
         WebSecuritySettings cfg = settings(AdminAuthMode.TOKEN);
         BrowserSessionAdapter adapter = new BrowserSessionAdapter(fixedClock, cfg, store);
-        AdminPersistentSessionService persistent = new AdminPersistentSessionService(cfg, store, fixedClock);
+        AdminPersistentSessionService persistent = newPersistentService(cfg, store, fixedClock);
         LoginThrottle throttle = new LoginThrottle(fixedClock);
         var streakEvents = new java.util.ArrayList<String>();
         LoginRefusalRecorder recorder = new LoginRefusalRecorder(
@@ -396,7 +396,7 @@ class SessionProbeControllerTest {
         var store = new io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore();
         WebSecuritySettings tokenCfg = settings(AdminAuthMode.TOKEN);
         BrowserSessionAdapter tokenAdapter = new BrowserSessionAdapter(fixedClock, tokenCfg, store);
-        AdminPersistentSessionService persistent = new AdminPersistentSessionService(tokenCfg, store, fixedClock);
+        AdminPersistentSessionService persistent = newPersistentService(tokenCfg, store, fixedClock);
         SessionProbeController noStoreController = new SessionProbeController(tokenCfg, tokenAdapter);
         SessionProbeController controller = new SessionProbeController(
             tokenCfg, tokenAdapter, providerOf(persistent), null, null
@@ -586,7 +586,7 @@ class SessionProbeControllerTest {
 
         // OIDC mode with persistent session family (stale -> 403, fresh -> 200)
         var oidcStore = new io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore();
-        AdminPersistentSessionService oidcPersistent = new AdminPersistentSessionService(oidcCfg, oidcStore, fixedClock);
+        AdminPersistentSessionService oidcPersistent = newPersistentService(oidcCfg, oidcStore, fixedClock);
         SessionProbeController oidcPersistCtrl = new SessionProbeController(oidcCfg, oidcAdapter, providerOf(oidcPersistent));
         var staleOidcFam = oidcPersistent.issueSession(new MockHttpServletRequest("POST", "/login/oidc"), new MockHttpServletResponse(), "owner-sub", AdminAuthMode.OIDC, BASE_TIME.minus(Duration.ofHours(1)));
         var freshOidcFam = oidcPersistent.issueSession(new MockHttpServletRequest("POST", "/login/oidc"), new MockHttpServletResponse(), "owner-sub", AdminAuthMode.OIDC, BASE_TIME);
@@ -762,7 +762,7 @@ class SessionProbeControllerTest {
         var store = new io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore();
         WebSecuritySettings cfg = settings(AdminAuthMode.TOKEN);
         BrowserSessionAdapter adapter = new BrowserSessionAdapter(fixedClock, cfg, store);
-        AdminPersistentSessionService persistent = new AdminPersistentSessionService(cfg, store, fixedClock);
+        AdminPersistentSessionService persistent = newPersistentService(cfg, store, fixedClock);
         LoginThrottle throttle = new LoginThrottle(fixedClock);
         List<String> streakEvents = new ArrayList<>();
         LoginRefusalRecorder recorder = new LoginRefusalRecorder(
@@ -868,7 +868,7 @@ class SessionProbeControllerTest {
         var store = new io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore();
         WebSecuritySettings cfg = settings(AdminAuthMode.TOKEN);
         BrowserSessionAdapter adapter = new BrowserSessionAdapter(fixedClock, cfg, store);
-        AdminPersistentSessionService persistent = new AdminPersistentSessionService(cfg, store, fixedClock);
+        AdminPersistentSessionService persistent = newPersistentService(cfg, store, fixedClock);
         SessionProbeController controller = new SessionProbeController(cfg, adapter, providerOf(persistent));
         SessionProbeController noStoreController = new SessionProbeController(cfg, adapter);
 
@@ -989,7 +989,7 @@ class SessionProbeControllerTest {
         var store = new io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore();
         WebSecuritySettings cfg = settings(AdminAuthMode.TOKEN);
         BrowserSessionAdapter adapter = new BrowserSessionAdapter(fixedClock, cfg, store);
-        AdminPersistentSessionService persistent = new AdminPersistentSessionService(cfg, store, fixedClock);
+        AdminPersistentSessionService persistent = newPersistentService(cfg, store, fixedClock);
         SessionProbeController controller = new SessionProbeController(cfg, adapter, providerOf(persistent));
 
         // 1. Self-revoke on secure=false request clears BOTH __Host-portal-admin and __Host-portal-preauth with Secure (no duplicates)
@@ -1030,7 +1030,7 @@ class SessionProbeControllerTest {
         var store = new io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore();
         WebSecuritySettings cfg = settings(AdminAuthMode.TOKEN);
         BrowserSessionAdapter adapter = new BrowserSessionAdapter(fixedClock, cfg, store);
-        AdminPersistentSessionService persistent = new AdminPersistentSessionService(cfg, store, fixedClock);
+        AdminPersistentSessionService persistent = newPersistentService(cfg, store, fixedClock);
         SessionProbeController controller = new SessionProbeController(cfg, adapter, providerOf(persistent));
         MockHttpSession session = new MockHttpSession();
         adapter.markAuthenticated(session, BASE_TIME);
@@ -1079,7 +1079,7 @@ class SessionProbeControllerTest {
         var store = new io.github.jaeseongs95.opermand.app.session.InMemoryAdminSessionStore();
         WebSecuritySettings cfg = settings(AdminAuthMode.TOKEN);
         BrowserSessionAdapter adapter = new BrowserSessionAdapter(fixedClock, cfg, store);
-        AdminPersistentSessionService persistent = new AdminPersistentSessionService(cfg, store, fixedClock);
+        AdminPersistentSessionService persistent = newPersistentService(cfg, store, fixedClock);
         SessionProbeController controller = new SessionProbeController(cfg, adapter, providerOf(persistent));
         MockHttpSession session = new MockHttpSession();
         adapter.markAuthenticated(session, BASE_TIME);
@@ -1224,6 +1224,26 @@ class SessionProbeControllerTest {
             new CapacityOverride.Inherited(),
             new DesktopSettings.NoDesktop(),
             Setting.unset()
+        );
+    }
+
+    private static AdminPersistentSessionService newPersistentService(
+        WebSecuritySettings settings,
+        io.github.jaeseongs95.opermand.app.session.AdminSessionStore store,
+        Clock clock
+    ) {
+        var noopTx = new org.springframework.transaction.PlatformTransactionManager() {
+            @Override public org.springframework.transaction.@NonNull TransactionStatus getTransaction(org.springframework.transaction.TransactionDefinition def) {
+                return new org.springframework.transaction.support.SimpleTransactionStatus();
+            }
+            @Override public void commit(org.springframework.transaction.@NonNull TransactionStatus status) { }
+            @Override public void rollback(org.springframework.transaction.@NonNull TransactionStatus status) { }
+        };
+        return new AdminPersistentSessionService(
+            settings,
+            store,
+            clock,
+            new io.github.jaeseongs95.opermand.app.session.AdminSessionPruneService(store, noopTx)
         );
     }
 

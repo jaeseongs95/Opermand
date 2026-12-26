@@ -223,19 +223,23 @@ class JdbcCommandPolicyStoreTest {
         CommandPolicyDocument documentA = new CommandPolicyDocument(List.of(linuxRule("alpha", 'a', List.of("ls", "cat"), List.of("rm"))));
         CommandPolicyDocument documentB = new CommandPolicyDocument(List.of(linuxRule("beta", 'b', List.of("df"), List.of())));
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            CyclicBarrier barrier = new CyclicBarrier(2);
-            Future<Throwable> resultA = pool.submit(attempt(barrier, documentA));
-            Future<Throwable> resultB = pool.submit(attempt(barrier, documentB));
-            Throwable failureA = resultA.get(WAIT_SECONDS, TimeUnit.SECONDS);
-            Throwable failureB = resultB.get(WAIT_SECONDS, TimeUnit.SECONDS);
+            try {
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                Future<Throwable> resultA = pool.submit(attempt(barrier, documentA));
+                Future<Throwable> resultB = pool.submit(attempt(barrier, documentB));
+                Throwable failureA = resultA.get(WAIT_SECONDS, TimeUnit.SECONDS);
+                Throwable failureB = resultB.get(WAIT_SECONDS, TimeUnit.SECONDS);
 
-            assertThat(List.of(failureA == null, failureB == null)).containsExactlyInAnyOrder(true, false);
-            Throwable loser = failureA == null ? failureB : failureA;
-            assertThat(loser).isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.POLICY_REVISION_CONFLICT));
-            CommandPolicyDocument winner = failureA == null ? documentA : documentB;
-            assertThat(store.current()).isEqualTo(new PolicySnapshot(1, winner));
-            assertThat(count("command_policy_rule")).isEqualTo(1);
-            assertThat(count("command_policy_name")).isEqualTo(winner.targets().getFirst().commands().names().size() + winner.targets().getFirst().deniedCommands().names().size());
+                assertThat(List.of(failureA == null, failureB == null)).containsExactlyInAnyOrder(true, false);
+                Throwable loser = failureA == null ? failureB : failureA;
+                assertThat(loser).isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.POLICY_REVISION_CONFLICT));
+                CommandPolicyDocument winner = failureA == null ? documentA : documentB;
+                assertThat(store.current()).isEqualTo(new PolicySnapshot(1, winner));
+                assertThat(count("command_policy_rule")).isEqualTo(1);
+                assertThat(count("command_policy_name")).isEqualTo(winner.targets().getFirst().commands().names().size() + winner.targets().getFirst().deniedCommands().names().size());
+            } finally {
+                pool.shutdownNow();
+            }
         } finally {
             jdbc.update("DELETE FROM command_policy_name");
             jdbc.update("DELETE FROM command_policy_rule");

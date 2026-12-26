@@ -65,7 +65,16 @@ class MigrationStaleHistoryTest {
     @AfterEach
     void releaseAndStop() {
         release.countDown();
-        executor.shutdownNow();
+        if (executor != null) {
+            executor.shutdownNow();
+            try {
+                if (!executor.awaitTermination(10, TimeUnit.SECONDS)) {
+                    throw new AssertionError("MigrationStaleHistoryTest executor did not terminate within 10s");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
     }
 
     /** A data source of the same database whose first {@code commit()} waits for the test: the commit right after the history was read. */

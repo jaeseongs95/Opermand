@@ -17,7 +17,7 @@ import io.github.jaeseongs95.opermand.testing.VeridgerCase;
 import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * Guard for S2-DB-02. H2 2.4.240 turns an {@code IN} list of two or more constants into a set that keeps the session that created the constraint, so a CHECK written
+ * Guard for S2-DB-02. H2 turns an {@code IN} list of two or more constants into a set that keeps the session that created the constraint, so a CHECK written
  * with {@code IN} (or with an {@code OR} chain of equalities that H2 rewrites to one) fails with "Check constraint invalid ... The database has been closed" as soon
  * as the migration connection is closed. The migration scripts therefore check a list of values with {@code CASE WHEN col = 'A' THEN 1 ... END = 1}. This test fails when
  * a script gets an {@code IN} list of literals again.
@@ -29,11 +29,11 @@ class NoInListInChecksTest {
 
     @VeridgerCase("SSH_PORTAL-TC-MIG-0207")
     @Test
-    @DisplayName("S2-DB-02: no migration script checks a list of values with IN (H2 2.4.240 cannot evaluate it once the creating connection is closed)")
+    @DisplayName("S2-DB-02: no migration script checks a list of values with IN (H2 cannot evaluate it once the creating connection is closed)")
     void noScriptUsesAnInListOfLiterals() throws IOException {
         List<String> offenders = new ArrayList<>();
         Resource[] scripts = new PathMatchingResourcePatternResolver().getResources("classpath*:db/expand/**/*.sql");
-        assertThat(scripts).as("the migration scripts are on the class path").hasSizeGreaterThanOrEqualTo(7);
+        assertThat(scripts).as("the migration scripts are on the class path").hasSizeGreaterThanOrEqualTo(22);
         for (Resource script : scripts) {
             try (InputStream in = script.getInputStream()) {
                 String text = new String(in.readAllBytes(), StandardCharsets.UTF_8);

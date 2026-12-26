@@ -16,7 +16,6 @@ import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataAccessException;
 import org.springframework.jdbc.core.ConnectionCallback;
 import org.springframework.jdbc.core.JdbcOperations;
-import org.springframework.jdbc.core.simple.JdbcClient;
 
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakKind;
 import io.github.jaeseongs95.opermand.app.audit.RefusalStreakLog;
@@ -95,8 +94,7 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
     private final JdbcOperations jdbcOperations;
     private final UtcTimestamps timestamps;
 
-    public JdbcRefusalStreakLog(JdbcClient jdbc, JdbcOperations jdbcOperations, UtcTimestamps timestamps) {
-        Objects.requireNonNull(jdbc, "jdbc");
+    public JdbcRefusalStreakLog(JdbcOperations jdbcOperations, UtcTimestamps timestamps) {
         this.jdbcOperations = Objects.requireNonNull(jdbcOperations, "jdbcOperations");
         this.timestamps = Objects.requireNonNull(timestamps, "timestamps");
     }
@@ -296,7 +294,7 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
         int i = 0;
         while (i < value.length() && out.length() < maxLength) {
             char ch = value.charAt(i);
-            if (ch == '\0' || Character.isISOControl(ch)) {
+            if (Character.isISOControl(ch) || ch == '\u2028' || ch == '\u2029') {
                 out.append('\uFFFD');
                 i++;
             } else if (Character.isHighSurrogate(ch)) {

@@ -43,21 +43,25 @@ class SqlBuilderConnectionTest {
     @DisplayName("S-SQLB-03: eight threads at once resolve the actual H2 metadata once")
     void concurrentCallsResolveActualH2MetadataOnce() throws Exception {
         try (HikariDataSource pool = pool(8); var executor = Executors.newFixedThreadPool(8)) {
-            CountingDataSource source = new CountingDataSource(pool, Probe.REAL);
-            SqlBuilder builder = new SqlBuilder(source);
-            CountDownLatch start = new CountDownLatch(1);
-            List<Future<String>> results = new ArrayList<>();
-            for (int i = 0; i < 8; i++) {
-                results.add(executor.submit(() -> {
-                    start.await();
-                    return builder.generateLimit("?");
-                }));
+            try {
+                CountingDataSource source = new CountingDataSource(pool, Probe.REAL);
+                SqlBuilder builder = new SqlBuilder(source);
+                CountDownLatch start = new CountDownLatch(1);
+                List<Future<String>> results = new ArrayList<>();
+                for (int i = 0; i < 8; i++) {
+                    results.add(executor.submit(() -> {
+                        start.await();
+                        return builder.generateLimit("?");
+                    }));
+                }
+                start.countDown();
+                for (Future<String> result : results) {
+                    assertThat(result.get(10, TimeUnit.SECONDS)).isEqualTo("FETCH FIRST ? ROWS ONLY");
+                }
+                assertThat(source.metadataCalls.get()).isEqualTo(1);
+            } finally {
+                executor.shutdownNow();
             }
-            start.countDown();
-            for (Future<String> result : results) {
-                assertThat(result.get(10, TimeUnit.SECONDS)).isEqualTo("FETCH FIRST ? ROWS ONLY");
-            }
-            assertThat(source.metadataCalls.get()).isEqualTo(1);
         }
     }
 
@@ -66,24 +70,28 @@ class SqlBuilderConnectionTest {
     @DisplayName("S-SQLB-04: a transaction that holds the only pool connection resolves the product while another thread waits")
     void transactionHoldingOnlyConnectionCanResolveWhileAnotherThreadWaits() throws Exception {
         try (HikariDataSource pool = pool(1); var executor = Executors.newSingleThreadExecutor()) {
-            CountingDataSource source = new CountingDataSource(pool, Probe.REAL);
-            SqlBuilder builder = new SqlBuilder(source);
-            var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
-            var waitingRef = new AtomicReference<Future<String>>();
-            tx.executeWithoutResult(status -> {
-                var waiting = executor.submit(() -> builder.generateLimit("?"));
-                waitingRef.set(waiting);
-                try {
-                    assertThat(source.secondAcquisition.await(5, TimeUnit.SECONDS)).isTrue();
-                    assertThat(builder.generateLimit("?")).isEqualTo("FETCH FIRST ? ROWS ONLY");
-                    assertThat(waiting.isDone()).isFalse();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new AssertionError(e);
-                }
-            });
-            assertThat(waitingRef.get().get(10, TimeUnit.SECONDS)).isEqualTo("FETCH FIRST ? ROWS ONLY");
-            assertThat(source.metadataCalls.get()).isEqualTo(1);
+            try {
+                CountingDataSource source = new CountingDataSource(pool, Probe.REAL);
+                SqlBuilder builder = new SqlBuilder(source);
+                var tx = new TransactionTemplate(new DataSourceTransactionManager(source));
+                var waitingRef = new AtomicReference<Future<String>>();
+                tx.executeWithoutResult(status -> {
+                    var waiting = executor.submit(() -> builder.generateLimit("?"));
+                    waitingRef.set(waiting);
+                    try {
+                        assertThat(source.secondAcquisition.await(5, TimeUnit.SECONDS)).isTrue();
+                        assertThat(builder.generateLimit("?")).isEqualTo("FETCH FIRST ? ROWS ONLY");
+                        assertThat(waiting.isDone()).isFalse();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new AssertionError(e);
+                    }
+                });
+                assertThat(waitingRef.get().get(10, TimeUnit.SECONDS)).isEqualTo("FETCH FIRST ? ROWS ONLY");
+                assertThat(source.metadataCalls.get()).isEqualTo(1);
+            } finally {
+                executor.shutdownNow();
+            }
         }
     }
 

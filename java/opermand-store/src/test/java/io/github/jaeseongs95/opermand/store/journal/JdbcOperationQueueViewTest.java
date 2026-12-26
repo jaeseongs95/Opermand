@@ -2,7 +2,6 @@ package io.github.jaeseongs95.opermand.store.journal;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
-import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
@@ -162,5 +161,45 @@ class JdbcOperationQueueViewTest {
         StateCounts beta = view.countsForTarget(new TargetId("beta"));
         assertThat(beta.of(OperationState.PENDING)).isEqualTo(15);
         assertThat(beta.of(OperationState.QUEUED)).isZero();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1174")
+    @Test
+    @DisplayName("operation_fence PK-leading lookup isolates identical conflict digests across targets and handles >500-entry chunks without loss")
+    void fenceLookupIsolatesTargetsAndHandlesOverFiveHundredChunkBoundary() {
+        String sharedKey = "shared-installer-lock";
+        String sharedDigest = new io.github.jaeseongs95.opermand.domain.id.Sha256Digester().digestUtf8(sharedKey).hex();
+        String insertOp = "INSERT INTO operation (id, request_key, owner_id, target_id, target_revision, kind, state, version, approval_mode, profile, "
+            + "contract_digest, conflict_key, created_at, updated_at, ready_sequence, recovery_reason, audit_failure, outcome_certainty, reconciliation) "
+            + "VALUES (?, ?, 'owner', ?, ?, 'COMMAND', 'QUEUED', 1, 'OWNER', 'default', ?, ?, ?, ?, ?, 'NONE', 'NONE', 'EXITED', 'NOT_REQUIRED')";
+        String insertFence = "INSERT INTO operation_fence (target_id, target_revision, conflict_digest, operation_id) VALUES (?, ?, ?, ?)";
+        LocalDateTime stamp = LocalDateTime.ofInstant(JournalFixture.NOW, ZoneOffset.UTC);
+        List<Object[]> opBatch = new ArrayList<>(555);
+        List<Object[]> fenceBatch = new ArrayList<>(555);
+        for (int i = 0; i < 550; i++) {
+            String tid = "tgt-" + String.format("%04d", i);
+            String opId = String.format("%048x", 0x30000 + i);
+            opBatch.add(new Object[] { opId, "fence-k-" + i, tid, JournalFixture.REVISION, JournalFixture.REVISION, sharedKey, stamp, stamp, (long) (i + 1) });
+            fenceBatch.add(new Object[] { tid, JournalFixture.REVISION, sharedDigest, opId });
+        }
+        // Extra target holds the same conflict_digest, while its sibling queued row has NO fence row on tgt-free.
+        String freeTarget = "tgt-free";
+        String freeOpId = String.format("%048x", 0x39998);
+        String otherTarget = "tgt-other";
+        String otherOpId = String.format("%048x", 0x39999);
+        opBatch.add(new Object[] { freeOpId, "fence-k-free", freeTarget, JournalFixture.REVISION, JournalFixture.REVISION, sharedKey, stamp, stamp, 998L });
+        opBatch.add(new Object[] { otherOpId, "fence-k-other", otherTarget, JournalFixture.REVISION, JournalFixture.REVISION, sharedKey, stamp, stamp, 999L });
+        fenceBatch.add(new Object[] { otherTarget, JournalFixture.REVISION, sharedDigest, otherOpId });
+        jdbc.batchUpdate(insertOp, opBatch);
+        jdbc.batchUpdate(insertFence, fenceBatch);
+
+        SchedulingView snapshot = view.schedulingView(LIMITS, JournalFixture.NOW, 600);
+        assertThat(snapshot.queued()).hasSize(552);
+        // All 550 fenced targets + tgt-other must be fenced; tgt-free (identical digest, no fence for tgt-free) must NOT be fenced.
+        assertThat(snapshot.fenced()).hasSize(551);
+        assertThat(snapshot.fenced()).contains(new FenceKey(new TargetId(otherTarget), TargetRevision.of(JournalFixture.REVISION), sharedKey));
+        assertThat(snapshot.fenced()).doesNotContain(new FenceKey(new TargetId(freeTarget), TargetRevision.of(JournalFixture.REVISION), sharedKey));
+        assertThat(snapshot.fenced()).contains(new FenceKey(new TargetId("tgt-0000"), TargetRevision.of(JournalFixture.REVISION), sharedKey));
+        assertThat(snapshot.fenced()).contains(new FenceKey(new TargetId("tgt-0549"), TargetRevision.of(JournalFixture.REVISION), sharedKey));
     }
 }

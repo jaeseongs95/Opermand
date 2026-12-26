@@ -210,6 +210,9 @@ class JdbcClaimStoreConcurrencyTest {
         Runnable meet = () -> {
             try {
                 met.await(20, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
             } catch (Exception e) {
                 throw new IllegalStateException(e);
             }

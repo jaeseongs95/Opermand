@@ -87,7 +87,7 @@ class AdminPersistentSessionServiceTest {
     void issueRotateGraceReplayAndMismatchKillSwitch() {
         MutableClock clock = new MutableClock();
         InMemoryAdminSessionStore store = new InMemoryAdminSessionStore();
-        AdminPersistentSessionService service = new AdminPersistentSessionService(settings(), store, clock);
+        AdminPersistentSessionService service = newService(settings(), store, clock);
 
         MockHttpServletRequest loginReq = reqWithUa(CHROME_WIN);
         MockHttpServletResponse loginRes = new MockHttpServletResponse();
@@ -152,7 +152,7 @@ class AdminPersistentSessionServiceTest {
     void policyCapRevokeAndOverview() {
         MutableClock clock = new MutableClock();
         InMemoryAdminSessionStore store = new InMemoryAdminSessionStore();
-        AdminPersistentSessionService service = new AdminPersistentSessionService(settings(), store, clock);
+        AdminPersistentSessionService service = newService(settings(), store, clock);
 
         assertThatThrownBy(() -> service.updatePolicy(14, "owner")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> service.updatePolicy(43_201, "owner")).isInstanceOf(IllegalArgumentException.class);
@@ -201,7 +201,7 @@ class AdminPersistentSessionServiceTest {
         MutableClock clock = new MutableClock();
         InMemoryAdminSessionStore store = new InMemoryAdminSessionStore();
         WebSecuritySettings baseSettings = settings();
-        AdminPersistentSessionService service = new AdminPersistentSessionService(baseSettings, store, clock);
+        AdminPersistentSessionService service = newService(baseSettings, store, clock);
 
         assertThat(AdminPersistentSessionService.hasSessionCookie(null)).isFalse();
         assertThat(AdminPersistentSessionService.hasSessionCookie(reqWithUa(CHROME_WIN))).isFalse();
@@ -302,7 +302,7 @@ class AdminPersistentSessionServiceTest {
             "", "", null, "", null, "Opermand", "alpha",
             false, false, false, null, null, Duration.ofMinutes(15), Map.of(), Duration.ofMinutes(30), Duration.ofDays(1)
         );
-        AdminPersistentSessionService rotatedService = new AdminPersistentSessionService(rotatedOwnerSettings, store, clock);
+        AdminPersistentSessionService rotatedService = newService(rotatedOwnerSettings, store, clock);
         MockHttpServletRequest staleOwnerReq = reqWithUa(CHROME_WIN);
         staleOwnerReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, raw2));
         assertThat(rotatedService.authenticate(staleOwnerReq, new MockHttpServletResponse()))
@@ -387,7 +387,7 @@ class AdminPersistentSessionServiceTest {
             @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
             @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
         };
-        AdminPersistentSessionService revRaceService = new AdminPersistentSessionService(baseSettings, revRaceStore, clock);
+        AdminPersistentSessionService revRaceService = newService(baseSettings, revRaceStore, clock);
         MockHttpServletRequest revRaceReq = reqWithUa(CHROME_WIN);
         revRaceReq.setCookies(new Cookie(BrowserSessionAdapter.COOKIE_NAME, revRaceRaw));
         MockHttpServletResponse revRaceOutRes = new MockHttpServletResponse();
@@ -429,7 +429,7 @@ class AdminPersistentSessionServiceTest {
         // isFamilyStillActive boundary checks: null, live active, expired, and revoked families
         MutableClock activeClock = new MutableClock();
         InMemoryAdminSessionStore activeStore = new InMemoryAdminSessionStore();
-        AdminPersistentSessionService activeSvc = new AdminPersistentSessionService(settings(), activeStore, activeClock);
+        AdminPersistentSessionService activeSvc = newService(settings(), activeStore, activeClock);
         assertThat(activeSvc.isFamilyStillActive(null)).isFalse();
         MockHttpServletResponse liveResp = new MockHttpServletResponse();
         AdminSessionFamily issued = activeSvc.issueSession(reqWithUa(CHROME_WIN), liveResp, "token-owner", AdminAuthMode.TOKEN, T0);
@@ -544,7 +544,7 @@ class AdminPersistentSessionServiceTest {
             @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return underlyingStore.findLiveFamilies(now); }
             @Override public int pruneExpired(Instant cutoff) { return underlyingStore.pruneExpired(cutoff); }
         };
-        AdminPersistentSessionService racingSvc = new AdminPersistentSessionService(baseSettings, racingTouchStore, touchClock);
+        AdminPersistentSessionService racingSvc = newService(baseSettings, racingTouchStore, touchClock);
 
         // (a) Won CAS then touchFamily fails -> INVALID + clear cookie
         MockHttpServletResponse resA = new MockHttpServletResponse();
@@ -672,7 +672,29 @@ class AdminPersistentSessionServiceTest {
         assertThatThrownBy(() ->
             txService.issueSession(reqWithUa(CHROME_WIN), new MockHttpServletResponse(), "token-owner", AdminAuthMode.TOKEN, clock.instant())
         ).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> new AdminPersistentSessionService(settings(), observingStore, clock, null))
+            .isInstanceOf(NullPointerException.class);
         assertThat(events).containsExactly("begin", "prune:inTx=true", "rollback");
+    }
+
+    private static AdminPersistentSessionService newService(
+        WebSecuritySettings settings,
+        io.github.jaeseongs95.opermand.app.session.AdminSessionStore store,
+        Clock clock
+    ) {
+        PlatformTransactionManager noopTx = new PlatformTransactionManager() {
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition def) {
+                return new SimpleTransactionStatus();
+            }
+            @Override public void commit(@NonNull TransactionStatus status) { }
+            @Override public void rollback(@NonNull TransactionStatus status) { }
+        };
+        return new AdminPersistentSessionService(
+            settings,
+            store,
+            clock,
+            new io.github.jaeseongs95.opermand.app.session.AdminSessionPruneService(store, noopTx)
+        );
     }
 
     private static AdminPersistentSessionService casExpiredService(
@@ -698,7 +720,7 @@ class AdminPersistentSessionServiceTest {
             @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
             @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
         };
-        return new AdminPersistentSessionService(settings, casExpiredStore, clock);
+        return newService(settings, casExpiredStore, clock);
     }
 
     private static AdminPersistentSessionService casGraceService(
@@ -723,7 +745,7 @@ class AdminPersistentSessionServiceTest {
             @Override public java.util.List<AdminSessionFamily> findLiveFamilies(Instant now) { return store.findLiveFamilies(now); }
             @Override public int pruneExpired(Instant cutoff) { return store.pruneExpired(cutoff); }
         };
-        return new AdminPersistentSessionService(settings, casGraceStore, clock);
+        return newService(settings, casGraceStore, clock);
     }
 
     private static final class MutableClock extends Clock {

@@ -80,27 +80,32 @@ class JdbcArtifactRegistryBudgetGateTest {
         CountDownLatch held = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         try (ExecutorService pool = Executors.newFixedThreadPool(2)) {
-            Future<ArtifactReservation> first = pool.submit(() -> new TransactionTemplate(transactions).execute(_ -> {
-                ArtifactReservation reservation = registry.reserve(fixtures.upload(FILE), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK);
-                held.countDown();
-                try {
-                    release.await();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    throw new IllegalStateException("The first reservation was interrupted while it was held open", e);
-                }
-                return reservation;
-            }));
-            assertThat(held.await(DEADLINE.toSeconds(), TimeUnit.SECONDS)).as("the first reservation holds its row, uncommitted").isTrue();
-            Future<ArtifactReservation> second = pool.submit(() -> new TransactionTemplate(transactions).execute(_ ->
-                registry.reserve(fixtures.upload(FILE), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK)));
+            try {
+                Future<ArtifactReservation> first = pool.submit(() -> new TransactionTemplate(transactions).execute(_ -> {
+                    ArtifactReservation reservation = registry.reserve(fixtures.upload(FILE), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK);
+                    held.countDown();
+                    try {
+                        release.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        throw new IllegalStateException("The first reservation was interrupted while it was held open", e);
+                    }
+                    return reservation;
+                }));
+                assertThat(held.await(DEADLINE.toSeconds(), TimeUnit.SECONDS)).as("the first reservation holds its row, uncommitted").isTrue();
+                Future<ArtifactReservation> second = pool.submit(() -> new TransactionTemplate(transactions).execute(_ ->
+                    registry.reserve(fixtures.upload(FILE), fixtures.at(), ArtifactFixtures.UNLIMITED_DISK)));
 
-            await().atMost(DEADLINE).untilAsserted(() -> assertThat(blockedSessions()).as("a session that the database shows as blocked by the first reservation").isPositive());
-            assertThat(second.isDone()).as("the second reservation is still waiting for the first one").isFalse();
-            release.countDown();
+                await().atMost(DEADLINE).untilAsserted(() -> assertThat(blockedSessions()).as("a session that the database shows as blocked by the first reservation").isPositive());
+                assertThat(second.isDone()).as("the second reservation is still waiting for the first one").isFalse();
+                release.countDown();
 
-            assertThat(first.get(DEADLINE.toSeconds(), TimeUnit.SECONDS)).isInstanceOf(ArtifactReservation.Reserved.class);
-            assertThat(second.get(DEADLINE.toSeconds(), TimeUnit.SECONDS)).isEqualTo(new ArtifactReservation.BudgetExceeded(FILE, FILE, BUDGET));
+                assertThat(first.get(DEADLINE.toSeconds(), TimeUnit.SECONDS)).isInstanceOf(ArtifactReservation.Reserved.class);
+                assertThat(second.get(DEADLINE.toSeconds(), TimeUnit.SECONDS)).isEqualTo(new ArtifactReservation.BudgetExceeded(FILE, FILE, BUDGET));
+            } finally {
+                release.countDown();
+                pool.shutdownNow();
+            }
         }
         assertThat(registry.budget().chargedBytes()).as("only the first file is charged").isEqualTo(FILE);
     }
