@@ -50,8 +50,13 @@ cat <<'EOF' > %{buildroot}/etc/opermand/opermand.env
 # Set distinct high-entropy tokens (minimum 16 characters each) before starting the service.
 # BRIDGE_MCP_TOKEN=
 # BRIDGE_ADMIN_TOKEN=
+# BRIDGE_VIEWER_TOKEN=
+# BRIDGE_OPERATOR_TOKEN=
+# BRIDGE_MCP_AGENT_TOKENS=
 BRIDGE_MCP_PORT=39124
 BRIDGE_ADMIN_PORT=39125
+BRIDGE_HOST_KEY_MODE=strict
+BRIDGE_STEP_UP_WINDOW_SECONDS=900
 BRIDGE_DATA_DIR=/var/lib/opermand
 EOF
 chmod 0600 %{buildroot}/etc/opermand/opermand.env

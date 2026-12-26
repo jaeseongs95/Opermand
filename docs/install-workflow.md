@@ -75,5 +75,11 @@ sudo systemctl status opermand.service
 Local health check:
 
 ```bash
-curl -s http://127.0.0.1:39125/api/session
+curl -fsS http://127.0.0.1:39124/health
+```
+
+Expected response:
+
+```json
+{"status":"UP"}
 ```

@@ -197,10 +197,16 @@ jobs:
       - name: Build .rpm and verify install/remove in Fedora container
         run: |
           sh -n packaging/rpm/build-rpm.sh
-          docker run --rm -v "$PWD:/work" -w /work fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e sh -eu -c '
+          mkdir -p build/packages
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/build/packages:/out" fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e sh -eu -c '
             dnf install -y -q rpm-build systemd-rpm-macros shadow-utils >/dev/null
-            sh packaging/rpm/build-rpm.sh build/packages
-            RPM_FILE=$(ls build/packages/opermand-*.noarch.rpm)
+            mkdir -p /tmp/work/java/opermand-server/build/libs /tmp/out
+            cp -a /src/packaging /tmp/work/packaging
+            cp /src/java/gradle.properties /tmp/work/java/gradle.properties
+            cp /src/java/opermand-server/build/libs/opermand-server.jar /tmp/work/java/opermand-server/build/libs/opermand-server.jar
+            cd /tmp/work
+            sh packaging/rpm/build-rpm.sh /tmp/out
+            RPM_FILE=$(ls /tmp/out/opermand-*.noarch.rpm)
             rpm -qp --requires "$RPM_FILE" | grep -q "java-25-openjdk-headless"
             if rpm -qp --requires "$RPM_FILE" | grep -q "java-21"; then
               echo "Unexpected Java 21 dependency in RPM spec" >&2
@@ -212,6 +218,7 @@ jobs:
             test "$(stat -c %U:%G:%a /etc/opermand)" = "root:opermand:750"
             test "$(stat -c %U:%G:%a /etc/opermand/opermand.env)" = "root:root:600"
             rpm -e opermand
+            cp "$RPM_FILE" /out/
           '
 
   linux-arm64-smoke:

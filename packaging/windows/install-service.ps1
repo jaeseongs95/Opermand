@@ -26,8 +26,320 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$script:ServiceSid = '*S-1-5-19'
+$script:ServiceSidString = 'S-1-5-19'
+$script:SystemSidString = 'S-1-5-18'
+$script:AdminsSidString = 'S-1-5-32-544'
 $script:ServiceUser = 'NT AUTHORITY\LocalService'
+
+if (-not ('Opermand.ServiceFs' -as [type])) {
+    Add-Type -Language CSharp -TypeDefinition @'
+using System;
+using System.ComponentModel;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Text;
+using Microsoft.Win32.SafeHandles;
+
+namespace Opermand {
+    public static class ServiceFs {
+        private const uint GENERIC_WRITE = 0x40000000u;
+        private const uint READ_CONTROL = 0x00020000u;
+        private const uint WRITE_DAC = 0x00040000u;
+        private const uint WRITE_OWNER = 0x00080000u;
+        private const uint FILE_READ_ATTRIBUTES = 0x00000080u;
+        private const uint FILE_SHARE_READ = 0x00000001u;
+        private const uint FILE_SHARE_WRITE = 0x00000002u;
+        private const uint OPEN_EXISTING = 3u;
+        private const uint CREATE_NEW = 1u;
+        private const uint FILE_FLAG_BACKUP_SEMANTICS = 0x02000000u;
+        private const uint FILE_FLAG_OPEN_REPARSE_POINT = 0x00200000u;
+        private const uint FILE_ATTRIBUTE_DIRECTORY = 0x00000010u;
+        private const uint FILE_ATTRIBUTE_REPARSE_POINT = 0x00000400u;
+        private const uint VOLUME_NAME_DOS = 0x00000000u;
+        private const int ERROR_FILE_EXISTS = 80;
+        private const int ERROR_ALREADY_EXISTS = 183;
+        private const int SE_FILE_OBJECT = 1;
+        private const uint OWNER_SECURITY_INFORMATION = 0x00000001u;
+        private const uint DACL_SECURITY_INFORMATION = 0x00000004u;
+        private const uint PROTECTED_DACL_SECURITY_INFORMATION = 0x80000000u;
+        private const uint TOKEN_ADJUST_PRIVILEGES = 0x00000020u;
+        private const uint TOKEN_QUERY = 0x00000008u;
+        private const uint SE_PRIVILEGE_ENABLED = 0x00000002u;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct FILETIME {
+            public uint dwLowDateTime;
+            public uint dwHighDateTime;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BY_HANDLE_FILE_INFORMATION {
+            public uint dwFileAttributes;
+            public FILETIME ftCreationTime;
+            public FILETIME ftLastAccessTime;
+            public FILETIME ftLastWriteTime;
+            public uint dwVolumeSerialNumber;
+            public uint nFileSizeHigh;
+            public uint nFileSizeLow;
+            public uint nNumberOfLinks;
+            public uint nFileIndexHigh;
+            public uint nFileIndexLow;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LUID {
+            public uint LowPart;
+            public int HighPart;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct LUID_AND_ATTRIBUTES {
+            public LUID Luid;
+            public uint Attributes;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct TOKEN_PRIVILEGES {
+            public uint PrivilegeCount;
+            public LUID_AND_ATTRIBUTES Privileges;
+        }
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern SafeFileHandle CreateFileW(
+            string lpFileName,
+            uint dwDesiredAccess,
+            uint dwShareMode,
+            IntPtr lpSecurityAttributes,
+            uint dwCreationDisposition,
+            uint dwFlagsAndAttributes,
+            IntPtr hTemplateFile
+        );
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(
+            SafeFileHandle hFile,
+            out BY_HANDLE_FILE_INFORMATION lpFileInformation
+        );
+
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern uint GetFinalPathNameByHandleW(
+            SafeFileHandle hFile,
+            StringBuilder lpszFilePath,
+            uint cchFilePath,
+            uint dwFlags
+        );
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr GetCurrentProcess();
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern uint SetSecurityInfo(
+            SafeFileHandle handle,
+            int objectType,
+            uint securityInfo,
+            IntPtr psidOwner,
+            IntPtr psidGroup,
+            IntPtr pDacl,
+            IntPtr pSacl
+        );
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool OpenProcessToken(
+            IntPtr processHandle,
+            uint desiredAccess,
+            out IntPtr tokenHandle
+        );
+
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        private static extern bool LookupPrivilegeValueW(
+            string lpSystemName,
+            string lpName,
+            out LUID lpLuid
+        );
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        private static extern bool AdjustTokenPrivileges(
+            IntPtr tokenHandle,
+            bool disableAllPrivileges,
+            ref TOKEN_PRIVILEGES newState,
+            uint bufferLength,
+            IntPtr previousState,
+            IntPtr returnLength
+        );
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        private static string NormalizeDosPath(string path) {
+            if (path.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase)) {
+                throw new InvalidOperationException("Refusing UNC final path: " + path);
+            }
+            if (path.StartsWith(@"\\?\", StringComparison.Ordinal)) {
+                path = path.Substring(4);
+            }
+            return path.TrimEnd('\\');
+        }
+
+        private static void VerifyPinnedHandle(SafeFileHandle handle, string expectedFullPath, bool isDirectory) {
+            BY_HANDLE_FILE_INFORMATION info;
+            if (!GetFileInformationByHandle(handle, out info)) {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "GetFileInformationByHandle failed for: " + expectedFullPath);
+            }
+            if ((info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0) {
+                throw new InvalidOperationException("Refusing reparse point / symbolic link / junction in path: " + expectedFullPath);
+            }
+            bool actualDir = (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+            if (isDirectory && !actualDir) {
+                throw new InvalidOperationException("Expected directory path is occupied by a non-directory item: " + expectedFullPath);
+            }
+            if (!isDirectory) {
+                if (actualDir) {
+                    throw new InvalidOperationException("Expected file path is occupied by a directory: " + expectedFullPath);
+                }
+                if (info.nNumberOfLinks != 1) {
+                    throw new InvalidOperationException("Refusing hardlinked file in path: " + expectedFullPath + " (links=" + info.nNumberOfLinks + ")");
+                }
+            }
+            StringBuilder sb = new StringBuilder(512);
+            uint len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, VOLUME_NAME_DOS);
+            if (len == 0) {
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "GetFinalPathNameByHandleW failed for: " + expectedFullPath);
+            }
+            if (len >= sb.Capacity) {
+                sb = new StringBuilder((int)len + 2);
+                len = GetFinalPathNameByHandleW(handle, sb, (uint)sb.Capacity, VOLUME_NAME_DOS);
+                if (len == 0 || len >= sb.Capacity) {
+                    throw new Win32Exception(Marshal.GetLastWin32Error(), "GetFinalPathNameByHandleW failed for: " + expectedFullPath);
+                }
+            }
+            string actualFinal = NormalizeDosPath(sb.ToString());
+            string expectedNorm = NormalizeDosPath(Path.GetFullPath(expectedFullPath));
+            if (!string.Equals(actualFinal, expectedNorm, StringComparison.OrdinalIgnoreCase)) {
+                throw new InvalidOperationException("Pinned final path mismatch for '" + expectedNorm + "' (resolved to '" + actualFinal + "').");
+            }
+        }
+
+        private static SafeFileHandle OpenPinnedHandle(string expectedFullPath, uint desiredAccess, bool isDirectory) {
+            // Omit FILE_SHARE_DELETE so the entry cannot be unlinked or replaced with a junction while pinned.
+            SafeFileHandle handle = CreateFileW(
+                expectedFullPath,
+                desiredAccess,
+                FILE_SHARE_READ | FILE_SHARE_WRITE,
+                IntPtr.Zero,
+                OPEN_EXISTING,
+                FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT,
+                IntPtr.Zero
+            );
+            if (handle.IsInvalid) {
+                int err = Marshal.GetLastWin32Error();
+                handle.Dispose();
+                throw new Win32Exception(err, "CreateFileW failed for pinned path: " + expectedFullPath);
+            }
+            try {
+                VerifyPinnedHandle(handle, expectedFullPath, isDirectory);
+                return handle;
+            } catch {
+                handle.Dispose();
+                throw;
+            }
+        }
+
+        public static void AssertPinnedEntry(string expectedFullPath, bool isDirectory) {
+            using (OpenPinnedHandle(expectedFullPath, FILE_READ_ATTRIBUTES, isDirectory)) {
+            }
+        }
+
+        private static void TryEnablePrivilege(string privilegeName) {
+            IntPtr token;
+            if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, out token)) {
+                return;
+            }
+            try {
+                LUID luid;
+                if (!LookupPrivilegeValueW(null, privilegeName, out luid)) {
+                    return;
+                }
+                TOKEN_PRIVILEGES tp = new TOKEN_PRIVILEGES();
+                tp.PrivilegeCount = 1;
+                tp.Privileges.Luid = luid;
+                tp.Privileges.Attributes = SE_PRIVILEGE_ENABLED;
+                AdjustTokenPrivileges(token, false, ref tp, 0, IntPtr.Zero, IntPtr.Zero);
+            } finally {
+                CloseHandle(token);
+            }
+        }
+
+        public static void ApplyPinnedSecurity(string expectedFullPath, bool isDirectory, byte[] daclBinary, byte[] ownerSidBinary) {
+            if (daclBinary == null || daclBinary.Length == 0) {
+                throw new ArgumentException("daclBinary must not be empty.", "daclBinary");
+            }
+            bool setOwner = ownerSidBinary != null && ownerSidBinary.Length > 0;
+            if (setOwner) {
+                TryEnablePrivilege("SeTakeOwnershipPrivilege");
+                TryEnablePrivilege("SeRestorePrivilege");
+            }
+            uint access = READ_CONTROL | WRITE_DAC | (setOwner ? WRITE_OWNER : 0u);
+            uint secInfo = DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION | (setOwner ? OWNER_SECURITY_INFORMATION : 0u);
+            using (SafeFileHandle handle = OpenPinnedHandle(expectedFullPath, access, isDirectory)) {
+                IntPtr daclPtr = Marshal.AllocHGlobal(daclBinary.Length);
+                IntPtr ownerPtr = IntPtr.Zero;
+                try {
+                    Marshal.Copy(daclBinary, 0, daclPtr, daclBinary.Length);
+                    if (setOwner) {
+                        ownerPtr = Marshal.AllocHGlobal(ownerSidBinary.Length);
+                        Marshal.Copy(ownerSidBinary, 0, ownerPtr, ownerSidBinary.Length);
+                    }
+                    uint result = SetSecurityInfo(handle, SE_FILE_OBJECT, secInfo, ownerPtr, IntPtr.Zero, daclPtr, IntPtr.Zero);
+                    if (result != 0) {
+                        throw new Win32Exception((int)result, "SetSecurityInfo failed for pinned path: " + expectedFullPath);
+                    }
+                } finally {
+                    Marshal.FreeHGlobal(daclPtr);
+                    if (ownerPtr != IntPtr.Zero) {
+                        Marshal.FreeHGlobal(ownerPtr);
+                    }
+                }
+            }
+        }
+
+        public static bool CreateEnvFileIfAbsent(string expectedFullPath, byte[] utf8Bytes) {
+            SafeFileHandle handle = CreateFileW(
+                expectedFullPath,
+                GENERIC_WRITE | READ_CONTROL | WRITE_DAC | WRITE_OWNER,
+                0u,
+                IntPtr.Zero,
+                CREATE_NEW,
+                FILE_FLAG_OPEN_REPARSE_POINT,
+                IntPtr.Zero
+            );
+            if (handle.IsInvalid) {
+                int err = Marshal.GetLastWin32Error();
+                handle.Dispose();
+                if (err == ERROR_FILE_EXISTS || err == ERROR_ALREADY_EXISTS) {
+                    return false;
+                }
+                throw new Win32Exception(err, "CreateFileW(CREATE_NEW) failed for: " + expectedFullPath);
+            }
+            try {
+                VerifyPinnedHandle(handle, expectedFullPath, false);
+                using (FileStream fs = new FileStream(handle, FileAccess.Write)) {
+                    if (utf8Bytes != null && utf8Bytes.Length > 0) {
+                        fs.Write(utf8Bytes, 0, utf8Bytes.Length);
+                    }
+                    fs.Flush();
+                }
+                return true;
+            } catch {
+                if (!handle.IsClosed) {
+                    handle.Dispose();
+                }
+                throw;
+            }
+        }
+    }
+}
+'@
+}
 
 function Assert-SafeServiceName {
     param([Parameter(Mandatory = $true)][string]$Name)
@@ -129,30 +441,38 @@ function Ensure-SafeDirectory {
         throw "Expected directory path is occupied by a non-directory item: $DirectoryPath"
     }
     Assert-NoReparsePointChain -FullPath $DirectoryPath
+    [Opermand.ServiceFs]::AssertPinnedEntry($DirectoryPath, $true)
 }
 
-function Clear-AllExplicitAndInheritedAce {
+function New-ProtectedDaclBinary {
     param(
-        [Parameter(Mandatory = $true)][string]$TargetPath,
-        [Parameter(Mandatory = $true)][bool]$IsDirectory
+        [Parameter(Mandatory = $true)][bool]$IsDirectory,
+        [Parameter(Mandatory = $true)][hashtable[]]$Grants
     )
-    $sections = [System.Security.AccessControl.AccessControlSections]::Access
-    if ($IsDirectory) {
-        $dirInfo = [System.IO.DirectoryInfo]::new($TargetPath)
-        $acl = $dirInfo.GetAccessControl($sections)
-        $acl.SetAccessRuleProtection($true, $false)
-        foreach ($rule in @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
-            [void]$acl.RemoveAccessRuleSpecific($rule)
-        }
-        $dirInfo.SetAccessControl($acl)
+    $dacl = [System.Security.AccessControl.DiscretionaryAcl]::new($IsDirectory, $false, $Grants.Count)
+    $inhFlags = if ($IsDirectory) {
+        [System.Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [System.Security.AccessControl.InheritanceFlags]::ObjectInherit
     } else {
-        $fileInfo = [System.IO.FileInfo]::new($TargetPath)
-        $acl = $fileInfo.GetAccessControl($sections)
-        $acl.SetAccessRuleProtection($true, $false)
-        foreach ($rule in @($acl.GetAccessRules($true, $true, [System.Security.Principal.SecurityIdentifier]))) {
-            [void]$acl.RemoveAccessRuleSpecific($rule)
-        }
-        $fileInfo.SetAccessControl($acl)
+        [System.Security.AccessControl.InheritanceFlags]::None
+    }
+    $propFlags = [System.Security.AccessControl.PropagationFlags]::None
+    foreach ($entry in $Grants) {
+        $sid = [System.Security.Principal.SecurityIdentifier]::new($entry.Sid)
+        $mask = [int]$entry.Rights
+        $dacl.AddAccess([System.Security.AccessControl.AccessControlType]::Allow, $sid, $mask, $inhFlags, $propFlags)
+    }
+    $bytes = [byte[]]::new($dacl.BinaryLength)
+    $dacl.GetBinaryForm($bytes, 0)
+    return $bytes
+}
+
+function Resolve-ServiceRights {
+    param([Parameter(Mandatory = $true)][string]$ServiceAccess)
+    switch ($ServiceAccess) {
+        'F' { return [System.Security.AccessControl.FileSystemRights]::FullControl }
+        'M' { return [System.Security.AccessControl.FileSystemRights]::Modify }
+        'RX' { return [System.Security.AccessControl.FileSystemRights]::ReadAndExecute }
+        default { throw "Unsupported ServiceAccess token: $ServiceAccess" }
     }
 }
 
@@ -162,74 +482,28 @@ function Set-RestrictedSidAcl {
         [Parameter(Mandatory = $true)][bool]$IsDirectory,
         [string]$ServiceAccess = 'M'
     )
-    $icaclsExe = Join-Path $env:SystemRoot 'System32\icacls.exe'
-    if (-not (Test-Path -LiteralPath $icaclsExe -PathType Leaf)) {
-        throw "icacls.exe not found at expected path: $icaclsExe"
-    }
-
-    Clear-AllExplicitAndInheritedAce -TargetPath $TargetPath -IsDirectory $IsDirectory
-
-    $grantSystem = if ($IsDirectory) { '*S-1-5-18:(OI)(CI)F' } else { '*S-1-5-18:F' }
-    $grantAdmins = if ($IsDirectory) { '*S-1-5-32-544:(OI)(CI)F' } else { '*S-1-5-32-544:F' }
-    $grantService = if ($IsDirectory) { "$($script:ServiceSid):(OI)(CI)$ServiceAccess" } else { "$($script:ServiceSid):$ServiceAccess" }
-
     # Locale-independent well-known SIDs only:
-    # *S-1-5-18 = LocalSystem, *S-1-5-32-544 = Builtin Admins, *S-1-5-19 = LocalService,
-    # *S-1-1-0 = World, *S-1-5-11 = Authenticated, *S-1-5-32-545 = Builtin Standard Accounts.
-    $icaclsArgs = @(
-        $TargetPath,
-        '/inheritance:r',
-        '/grant:r', $grantSystem,
-        '/grant:r', $grantAdmins,
-        '/grant:r', $grantService,
-        '/remove:g', '*S-1-1-0',
-        '/remove:g', '*S-1-5-11',
-        '/remove:g', '*S-1-5-32-545'
+    # S-1-5-18 (LocalSystem), S-1-5-32-544 (Builtin Admins), S-1-5-19 (LocalService).
+    # Protected DACL omits inheritance and grants no access to broader built-in groups.
+    $grants = @(
+        @{ Sid = $script:SystemSidString; Rights = [System.Security.AccessControl.FileSystemRights]::FullControl },
+        @{ Sid = $script:AdminsSidString; Rights = [System.Security.AccessControl.FileSystemRights]::FullControl },
+        @{ Sid = $script:ServiceSidString; Rights = (Resolve-ServiceRights -ServiceAccess $ServiceAccess) }
     )
-
-    & $icaclsExe @icaclsArgs | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "icacls failed with exit code $LASTEXITCODE for path: $TargetPath"
-    }
+    $daclBinary = New-ProtectedDaclBinary -IsDirectory $IsDirectory -Grants $grants
+    [Opermand.ServiceFs]::ApplyPinnedSecurity($TargetPath, $IsDirectory, $daclBinary, $null)
 }
 
 function Set-ServiceOwnerOnlyAcl {
     param([Parameter(Mandatory = $true)][string]$TargetPath)
-    $icaclsExe = Join-Path $env:SystemRoot 'System32\icacls.exe'
-    if (-not (Test-Path -LiteralPath $icaclsExe -PathType Leaf)) {
-        throw "icacls.exe not found at expected path: $icaclsExe"
-    }
-    $takeownExe = Join-Path $env:SystemRoot 'System32\takeown.exe'
-    if (-not (Test-Path -LiteralPath $takeownExe -PathType Leaf)) {
-        throw "takeown.exe not found at expected path: $takeownExe"
-    }
-    # Reclaim temporary ownership to Builtin Admins (*S-1-5-32-544) so repeated upgrades remain
-    # idempotent when the file is already owned exclusively by the service account.
-    & $takeownExe '/F' $TargetPath '/A' | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "takeown failed with exit code $LASTEXITCODE for path: $TargetPath"
-    }
-    & $icaclsExe $TargetPath '/grant:r' '*S-1-5-32-544:F' | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "icacls temporary admin grant failed with exit code $LASTEXITCODE for path: $TargetPath"
-    }
-    Clear-AllExplicitAndInheritedAce -TargetPath $TargetPath -IsDirectory $false
-    $icaclsArgs = @(
-        $TargetPath,
-        '/inheritance:r',
-        '/grant:r', "$($script:ServiceSid):F",
-        '/remove:g', '*S-1-1-0',
-        '/remove:g', '*S-1-5-11',
-        '/remove:g', '*S-1-5-32-545'
+    $ownerSid = [System.Security.Principal.SecurityIdentifier]::new($script:ServiceSidString)
+    $ownerBytes = [byte[]]::new($ownerSid.BinaryLength)
+    $ownerSid.GetBinaryForm($ownerBytes, 0)
+    $grants = @(
+        @{ Sid = $script:ServiceSidString; Rights = [System.Security.AccessControl.FileSystemRights]::FullControl }
     )
-    & $icaclsExe @icaclsArgs | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "icacls grant failed with exit code $LASTEXITCODE for path: $TargetPath"
-    }
-    & $icaclsExe $TargetPath '/setowner' $script:ServiceSid | Out-Null
-    if ($LASTEXITCODE -ne 0) {
-        throw "icacls /setowner failed with exit code $LASTEXITCODE for path: $TargetPath"
-    }
+    $daclBinary = New-ProtectedDaclBinary -IsDirectory $false -Grants $grants
+    [Opermand.ServiceFs]::ApplyPinnedSecurity($TargetPath, $false, $daclBinary, $ownerBytes)
 }
 
 function Get-FileSha256Hex {
@@ -294,7 +568,7 @@ Set-RestrictedSidAcl -TargetPath $resolvedInstallDir -IsDirectory $true -Service
 Set-RestrictedSidAcl -TargetPath $resolvedDataRoot -IsDirectory $true -ServiceAccess 'M'
 Set-RestrictedSidAcl -TargetPath $dataDir -IsDirectory $true -ServiceAccess 'M'
 # Grant Modify (M) on configDir so EnvironmentFileEditor can write atomic temp files and env-backups
-# while LocalSystem (*S-1-5-18) and Builtin Admins (*S-1-5-32-544) retain Full Control.
+# while LocalSystem (S-1-5-18) and Builtin Admins (S-1-5-32-544) retain Full Control.
 Set-RestrictedSidAcl -TargetPath $configDir -IsDirectory $true -ServiceAccess 'M'
 Set-RestrictedSidAcl -TargetPath $logDir -IsDirectory $true -ServiceAccess 'M'
 
@@ -374,16 +648,15 @@ try {
     Move-Item -LiteralPath $stageJar -Destination $installedJar -Force
     Set-RestrictedSidAcl -TargetPath $installedJar -IsDirectory $false -ServiceAccess 'RX'
 
-    if (-not (Test-Path -LiteralPath $envFile -PathType Leaf)) {
-        $envLines = @(
-            '# Opermand Windows service environment reference',
-            '# Configure BRIDGE_MCP_TOKEN and BRIDGE_ADMIN_TOKEN securely before starting the service.',
-            "BRIDGE_MCP_PORT=$McpPort",
-            "BRIDGE_ADMIN_PORT=$AdminPort",
-            "BRIDGE_DATA_DIR=$dataDir"
-        )
-        [System.IO.File]::WriteAllLines($envFile, $envLines, [System.Text.UTF8Encoding]::new($false))
-    }
+    $envLines = @(
+        '# Opermand Windows service environment reference',
+        '# Configure BRIDGE_MCP_TOKEN and BRIDGE_ADMIN_TOKEN securely before starting the service.',
+        "BRIDGE_MCP_PORT=$McpPort",
+        "BRIDGE_ADMIN_PORT=$AdminPort",
+        "BRIDGE_DATA_DIR=$dataDir"
+    )
+    $envBytes = [System.Text.Encoding]::UTF8.GetBytes(($envLines -join "`r`n") + "`r`n")
+    [void][Opermand.ServiceFs]::CreateEnvFileIfAbsent($envFile, $envBytes)
     Set-ServiceOwnerOnlyAcl -TargetPath $envFile
 
     & $resolvedPrunsrv @prunsrvArgs

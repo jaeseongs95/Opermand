@@ -239,9 +239,15 @@ jobs:
           cp java/opermand-client/build/libs/opermand-client.jar dist/
           cp java/opermand-migrate/build/libs/opermand-migrate.jar dist/
           sh packaging/debian/build-deb.sh dist
-          docker run --rm -v "$PWD:/work" -w /work fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e sh -eu -c '
+          docker run --rm -v "$PWD:/src:ro" -v "$PWD/dist:/out" fedora:44@sha256:15da97ed9aa94dd3d92c3925eb89520f6c80e07ea7ee24cba848d1f8b6912b3e sh -eu -c '
             dnf install -y -q rpm-build systemd-rpm-macros >/dev/null
-            sh packaging/rpm/build-rpm.sh dist
+            mkdir -p /tmp/work/java/opermand-server/build/libs /tmp/out
+            cp -a /src/packaging /tmp/work/packaging
+            cp /src/java/gradle.properties /tmp/work/java/gradle.properties
+            cp /src/java/opermand-server/build/libs/opermand-server.jar /tmp/work/java/opermand-server/build/libs/opermand-server.jar
+            cd /tmp/work
+            sh packaging/rpm/build-rpm.sh /tmp/out
+            cp /tmp/out/opermand-*.noarch.rpm /out/
           '
           (cd dist && sha256sum opermand-* opermand_* > SHA256SUMS.txt)
           cat dist/SHA256SUMS.txt
@@ -366,8 +372,8 @@ jobs:
                   line = raw_line.strip()
                   if not line:
                       continue
-                  m = re.fullmatch(r"[0-9a-f]{64}\s+\*?([A-Za-z0-9._-]+)", line)
-                  if not m:
+                  m = re.fullmatch(r"[0-9a-f]{64}\s+\*?([A-Za-z0-9._~+^-]+)", line)
+                  if not m or m.group(1) in (".", "..") or ".." in m.group(1):
                       raise SystemExit(f"Malformed SHA256SUMS.txt line: {line}")
                   checksum_entries.append(m.group(1))
           expected_files = set(checksum_entries) | {"SHA256SUMS.txt"}
@@ -381,7 +387,7 @@ jobs:
           local_sizes = {}
           dist_paths = []
           for name in actual_entries:
-              if not re.fullmatch(r"[A-Za-z0-9._-]+", name):
+              if not re.fullmatch(r"[A-Za-z0-9._~+^-]+", name) or name in (".", "..") or ".." in name:
                   raise SystemExit(f"Unsafe dist filename: {name}")
               full_path = os.path.join("dist", name)
               st = os.lstat(full_path)
@@ -505,15 +511,17 @@ jobs:
 
           if published_existing is not None:
               print(f"Updating existing published release {release_tag} (id={published_existing['id']})")
-              run_cmd(["gh", "release", "upload", release_tag, *dist_paths, "--clobber", "--repo", gh_repo])
+              payload_paths = [p for p in dist_paths if os.path.basename(p) != "SHA256SUMS.txt"]
+              checksum_paths = [p for p in dist_paths if os.path.basename(p) == "SHA256SUMS.txt"]
+              run_cmd(["gh", "release", "upload", release_tag, *payload_paths, "--clobber", "--repo", gh_repo])
+              run_cmd(["gh", "release", "upload", release_tag, *checksum_paths, "--clobber", "--repo", gh_repo])
               edit_cmd = [
                   "gh", "release", "edit", release_tag,
                   "--title", release_tag,
                   "--notes-file", "release-meta/release-notes.md",
+                  "--prerelease" if expected_prerelease else "--prerelease=false",
                   "--repo", gh_repo,
               ]
-              if expected_prerelease:
-                  edit_cmd.append("--prerelease")
               run_cmd(edit_cmd)
           else:
               create_cmd = [

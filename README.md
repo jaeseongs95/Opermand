@@ -42,7 +42,7 @@ cd Opermand/java
 ### Build container image
 
 ```bash
-docker build -f docker/Dockerfile.java -t opermand:4.5.4 .
+docker build -f docker/Dockerfile.java -t opermand:local .
 ```
 
 ## Quickstart
@@ -63,7 +63,7 @@ docker run --rm -p 127.0.0.1:39124:39124 -p 127.0.0.1:39125:39125 \
   -e BRIDGE_MCP_TOKEN="replace-with-strong-mcp-token-32-chars" \
   -e BRIDGE_ADMIN_TOKEN="replace-with-strong-admin-token-32-chars" \
   -v opermand-data:/var/lib/opermand \
-  opermand:4.5.4
+  opermand:local
 ```
 
 Verify local health:
@@ -105,7 +105,7 @@ Connect your MCP client to `http://127.0.0.1:39124/mcp` (published behind protec
 
 ## Configuration
 
-Core environment variables supported by Opermand 4.5.4:
+Core environment variables supported by Opermand 4.x:
 
 | Env Var | Required | Default | Description |
 | --- | :---: | --- | --- |

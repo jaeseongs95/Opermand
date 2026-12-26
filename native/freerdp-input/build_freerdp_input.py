@@ -30,7 +30,12 @@ def write_bundle(destination, runtime, notices):
         for p in root.rglob('*'):
             if p.is_symlink() or (hasattr(p, 'is_junction') and p.is_junction()):
                 raise RuntimeError('non-regular entry in private bundle')
-    modes = {item['path']: item['mode'] for item in json.loads((runtime / 'manifest.json').read_text(encoding='utf-8'))['files']}
+    modes = {}
+    for item in json.loads((runtime / 'manifest.json').read_text(encoding='utf-8'))['files']:
+        mode = item['mode']
+        if isinstance(mode, bool) or not isinstance(mode, int) or (mode & ~0o777) != 0 or (mode & 0o022) != 0:
+            raise RuntimeError(f"unsafe mode in manifest for {item.get('path')}: {mode!r}")
+        modes[item['path']] = mode
 
     def metadata(member):
         if member.isdir():

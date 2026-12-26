@@ -75,5 +75,11 @@ sudo systemctl status opermand.service
 로컬 헬스 확인:
 
 ```bash
-curl -s http://127.0.0.1:39125/api/session
+curl -fsS http://127.0.0.1:39124/health
+```
+
+정상 응답 예시:
+
+```json
+{"status":"UP"}
 ```

@@ -275,16 +275,17 @@ jobs:
             Write-Host ('--- sshd.log, ' + $lines.Count + ' lines, the last 300')
             $lines | Select-Object -Last 300 | ForEach-Object { Write-Host $_ }
           }
+          $preparedSshds = @(Get-CimInstance Win32_Process -Filter "Name = 'sshd.exe'" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like '*portal-openssh-ci*' } | ForEach-Object { $_.ProcessId })
           $leftover = @(Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -ge $since -and $_.CommandLine -like '*ping*-n*' } | ForEach-Object { $_.ProcessId })
-          $sshdCount = @(Get-Process -Name sshd -ErrorAction SilentlyContinue).Count
-          Write-Host ('--- when the tests ended: ' + $leftover.Count + ' ping command(s) started after the prepared sshd are still running, ' + $sshdCount + ' sshd process(es)')
+          $sshdCount = $preparedSshds.Count
+          Write-Host ('--- when the tests ended: ' + $leftover.Count + ' ping command(s) started after the prepared sshd are still running, ' + $sshdCount + ' prepared sshd process(es)')
           try {
             Read-SshdLog
           } catch {
-            Write-Host ('--- the log cannot be read (' + $_.Exception.Message + '); ending the ' + $sshdCount + ' sshd process(es) and the ' + $leftover.Count + ' ping command(s) counted above')
+            Write-Host ('--- the log cannot be read (' + $_.Exception.Message + '); ending the ' + $sshdCount + ' prepared sshd process(es) and the ' + $leftover.Count + ' ping command(s) counted above')
             Stop-ScheduledTask -TaskName PortalOpenSshCi -ErrorAction Continue
-            Get-Process -Name sshd -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction Continue
-            Get-Process -Name sshd -ErrorAction SilentlyContinue | Wait-Process -Timeout 15 -ErrorAction Continue
+            $preparedSshds | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction Continue }
+            $preparedSshds | ForEach-Object { Wait-Process -Id $_ -Timeout 15 -ErrorAction Continue }
             $leftover | ForEach-Object { Stop-Process -Id $_ -Force -ErrorAction SilentlyContinue }
             $leftover | ForEach-Object { Wait-Process -Id $_ -Timeout 10 -ErrorAction SilentlyContinue }
             Read-SshdLog

@@ -17,13 +17,22 @@ if ! sh "$REPO_ROOT/packaging/release/validate-semver.sh" "$VERSION"; then
     exit 1
 fi
 
-RPM_VERSION="${VERSION%%-*}"
+# Use RPM native '~' for pre-releases so they sort strictly below the final release.
+# Map '.' -> '^' and '-' -> '.' within the pre-release segment so internal hyphens never collide
+# with dots (4.5.4-alpha-1 -> 4.5.4~alpha.1 vs 4.5.4-alpha.1 -> 4.5.4~alpha^1) and RPM vercmp
+# preserves SemVer precedence (a-b > a, alpha-beta.1 > alpha.1, alpha-1 > alpha.1).
 RPM_RELEASE="1"
-if [ "$RPM_VERSION" != "$VERSION" ]; then
-    PRERELEASE="${VERSION#*-}"
-    RPM_PRERELEASE=$(printf '%s' "$PRERELEASE" | tr '-' '.')
-    RPM_RELEASE="0.1.$RPM_PRERELEASE"
-fi
+case "$VERSION" in
+    *-*)
+        RPM_CORE="${VERSION%%-*}"
+        RPM_PRE="${VERSION#*-}"
+        RPM_PRE_SAFE="$(printf '%s' "$RPM_PRE" | tr '.-' '^.')"
+        RPM_VERSION="${RPM_CORE}~${RPM_PRE_SAFE}"
+        ;;
+    *)
+        RPM_VERSION="$VERSION"
+        ;;
+esac
 
 OUT_DIR="${1:-$REPO_ROOT/build/packages}"
 JAR_PATH="${JAR_PATH:-}"

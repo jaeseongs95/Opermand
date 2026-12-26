@@ -218,7 +218,7 @@ test('rejects public security hygiene leaks in release notes and spares benign p
     const forbiddenSamples = [
         'Fixed ' + 'SSH_' + 'PORTAL-I' + '-0581',
         'Tracked ' + 'SSH_' + 'PORTAL-TC-' + 'UNIT-0001',
-        'Tracked as ' + 'AD' + 'R-0014',
+        'Tracked as ' + 'ADR-' + '0014',
         'Fixed ' + 'SE' + 'C-01 bypass',
         'Fixture ' + 'se' + 'c01_off',
         'Fixture ' + 'b8' + 'd_cov',
@@ -588,4 +588,38 @@ test('release.yml enforces CI-only atomic publishing, SHA pinning, main-ancestry
     assert.match(publishSection, /sha256sum -c SHA256SUMS\.txt/);
     assert.match(publishSection, /sha256sum -c release-meta\.sha256/);
     assert.match(publishSection, /"draft":\s*False|"draft":false|'draft':\s*False/);
+}));
+
+test('assertPublicReleaseHygiene blocks extended private host, identifier, Sonar, and tilde-fence variants', veridgerCase('SSH_PORTAL-TC-SEC-1008', () => {
+    for (const sample of [
+        'https://' + 'nexus.' + 'private.dev',
+        'https://' + 'idea.' + 'private.dev',
+        'https://' + 'sonar.' + 'inter' + 'nal.lan',
+        'Wave' + '-2',
+        'sec' + '_01',
+        'R-' + '000' + '7',
+        'TC-' + 'INT-' + '0342',
+        'S3-' + 'NEW-' + '01',
+        'F-' + 'S11-' + '03',
+        'P8B-' + 'F' + '01',
+        'secrets' + ':S1234',
+        'css' + ':S1234',
+        'plsql' + ':S1234'
+    ]) {
+        assert.throws(() => assertPublicReleaseHygiene(sample, 'test'), /Public release hygiene violation/, sample);
+    }
+    assert.throws(
+        () => parseReleaseNote('# Opermand v4.5.4 Release Notes\n\n**Release Date:** 2026-12-26\n\n## Summary\n\n~~~bash\necho unclosed\n', {
+            tag: 'v4.5.4',
+            lang: 'en',
+            label: 'unclosed-tilde.md'
+        }),
+        /Unbalanced fenced code block/
+    );
+    const parsed = parseReleaseNote('# Opermand v4.5.4 Release Notes\n\n**Release Date:** 2026-12-26\n\n## Summary\n\n~~~bash\necho ok\n~~~\n', {
+        tag: 'v4.5.4',
+        lang: 'en',
+        label: 'closed-tilde.md'
+    });
+    assert.equal(parsed.date, '2026-12-26');
 }));

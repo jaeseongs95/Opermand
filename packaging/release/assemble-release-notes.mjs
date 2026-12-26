@@ -22,7 +22,7 @@ const PUBLIC_HYGIENE_CHECKS = [
     {
         name: 'internal phase or batch identifier',
         pattern: new RegExp(
-            '(?:^|[^a-z0-9])(?:' + 'b' + '8[a-z](?:_[a-z0-9]+)?|' + 'wav' + 'e\\s*\\d+)(?=$|[^a-z0-9])',
+            '(?:^|[^a-z0-9])(?:' + 'b' + '8[a-z](?:_[a-z0-9]+)?|' + 'wav' + 'e[-\\s]*\\d+)(?=$|[^a-z0-9])',
             'i'
         )
     },
@@ -36,12 +36,13 @@ const PUBLIC_HYGIENE_CHECKS = [
             '\\b(?:' + 'SSH_' + 'PORTAL(?:-[A-Z]+-\\d+)?|'
             + 'AD' + 'R-\\d{4}|'
             + 'VE' + 'R-\\d{4}|'
-            + '[ISTCD]-\\d{4})\\b'
+            + '[ISTCDR]-\\d{4}|'
+            + 'TC-[A-Z]+-\\d{4})\\b'
         )
     },
     {
         name: 'internal security tracking identifier',
-        pattern: new RegExp('(?:^|[^a-z0-9])' + 'se' + 'c-?\\d{2,4}(?=$|[^a-z0-9])', 'i')
+        pattern: new RegExp('(?:^|[^a-z0-9])(?:' + 'se' + 'c[-_]?\\d{2,4}|' + 'S\\d+-' + 'NEW-\\d{2}|' + 'F-S\\d+-\\d{2}|' + 'P\\d+[A-Z]-(?:F|NEW-|P\\d+-)\\d+)(?=$|[^a-z0-9])', 'i')
     },
     {
         name: 'internal review or verification marker',
@@ -59,12 +60,13 @@ const PUBLIC_HYGIENE_CHECKS = [
     },
     {
         name: 'internal static-analysis rule identifier',
-        pattern: new RegExp('\\b(?:java|javascript|typescript|python|kotlin|xml|docker|sh|c|cpp|Web):' + 'S\\d{3,4}\\b')
+        pattern: new RegExp('\\b(?:java|javascript|typescript|python|kotlin|xml|docker|sh|c|cpp|Web|secrets|css|plsql):' + 'S\\d{3,4}\\b')
     },
     {
         name: 'private host, MCP server, or local developer path',
         pattern: new RegExp(
-            '(?:\\b(?:' + 'sona' + 'r|' + 'ledg' + 'er(?:-[a-z0-9]+)?)\\.[a-z0-9-]+\\.dev\\b'
+            '(?:\\b(?:' + 'sona' + 'r|' + 'nexu' + 's|' + 'ide' + 'a|' + 'ledg' + 'er(?:-[a-z0-9]+)?)\\.[a-z0-9.-]+\\.(?:dev|internal|lan|local)\\b'
+            + '|\\b(?:[a-z0-9-]+\\.)*(?:internal\\.lan)\\b'
             + '|\\b(?:test|prod)_server_' + 'mcp\\b'
             + '|\\bd:[/\\\\]+' + 'gemi' + 'ni\\b'
             + '|\\b[a-z]:[/\\\\]+users[/\\\\]+(?!operator\\b|user\\b|x\\b|alice\\b|bob\\b|example\\b|admin\\b|your-?user\\b)[a-z0-9._-]{4,}\\b)',
@@ -275,13 +277,27 @@ function parseCalendarDate(isoDate, label) {
 }
 
 function assertBalancedCodeFences(markdown, label) {
-    let inFence = false;
+    let fenceChar = null;
+    let fenceLen = 0;
     for (const line of markdown.split('\n')) {
-        if (/^\s*`{3,}/.test(line)) {
-            inFence = !inFence;
+        const match = /^\s*(`{3,}|~{3,})(.*)$/.exec(line);
+        if (!match) {
+            continue;
+        }
+        const marker = match[1];
+        const rest = match[2];
+        if (!fenceChar) {
+            if (marker[0] === '`' && rest.includes('`')) {
+                continue;
+            }
+            fenceChar = marker[0];
+            fenceLen = marker.length;
+        } else if (marker[0] === fenceChar && marker.length >= fenceLen && rest.trim().length === 0) {
+            fenceChar = null;
+            fenceLen = 0;
         }
     }
-    if (inFence) {
+    if (fenceChar) {
         throw new Error(`Unbalanced fenced code block in ${label}`);
     }
 }
