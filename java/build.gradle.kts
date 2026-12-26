@@ -29,8 +29,6 @@ plugins {
 
 group = "io.github.jaeseongs95.opermand"
 
-val jacocoRootXml = layout.buildDirectory.file("reports/jacoco/root/jacocoRootReport.xml").get().asFile.absolutePath
-
 sonar {
     properties {
         property("sonar.projectKey", "opermand")
@@ -42,7 +40,6 @@ sonar {
             "sonar.javascript.lcov.reportPaths",
             layout.buildDirectory.file("reports/js/lcov.info").get().asFile.absolutePath
         )
-        property("sonar.coverage.jacoco.xmlReportPaths", jacocoRootXml)
     }
 }
 

@@ -52,7 +52,7 @@ class RemoteScriptsTest {
         Map.entry(RemoteScript.WINDOWS_WORKDIR, "62bec4a3e386bae3fb64a2aee67c0538f9d1a118f1cd1dad93e8e5ccd6650896"),
         Map.entry(RemoteScript.WINDOWS_WRAPPED_COMMAND, "83032b4bd7d8318cb2c6cf12d53cc4e192c2d39f3a8800f9cb04ce72c7517960"),
         Map.entry(RemoteScript.WINDOWS_COMMAND_RECEIVER, "b04fb40561ffc31799706954287f5129727f0ba1be7ae2e3dd19b337ee031732"),
-        Map.entry(RemoteScript.WINDOWS_SOURCE_LAUNCHER, "a38cb669acb95c535624ce48902e5da5a5c1424fe5c9033eb6e1c4595428cd46"),
+        Map.entry(RemoteScript.WINDOWS_SOURCE_LAUNCHER, "8f04895d7dda80df3419dcb2df13c5261d34bbab207a98a39e684eed583d469f"),
         Map.entry(RemoteScript.PYTHON_RECEIVER_POSIX, "608dbdebb1fee88ef2f57bd610324ceb27c7498b79022670b4d511f568515777"),
         Map.entry(RemoteScript.PYTHON_RECEIVER_WINDOWS, "552ad0a8791d06754beee2fe66b14ef50dc8c222566fe7a4f65d5d784963810e"));
 
@@ -342,7 +342,7 @@ class RemoteScriptsTest {
             "ARGUMENTS_BASE64", Base64.getEncoder().encodeToString("/d /c exit 0".getBytes(StandardCharsets.UTF_8))
         ));
         TestFiles.HelperProcessStreams brokenPipe = TestFiles.runHelperProcessSeparateStreams(
-            new ProcessBuilder(cmdExe, "/d", "/c", "powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", launcher),
+            new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", launcher),
             new byte[128 * 1024],
             20
         );

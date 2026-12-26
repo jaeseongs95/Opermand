@@ -237,11 +237,6 @@ class PublicToolDefinitionsTest {
         org.springframework.security.core.context.SecurityContextHolder.setContext(ctx);
     }
 
-    @org.junit.jupiter.api.AfterEach
-    void clearSecurityContext() {
-        org.springframework.security.core.context.SecurityContextHolder.clearContext();
-    }
-
     @VeridgerCase("SSH_PORTAL-TC-INT-1173")
     @Test
     @DisplayName("McpToolSupport.resolveCallerOwner fails closed when unauthenticated or holding an unrecognized principal")
@@ -910,6 +905,14 @@ class PublicToolDefinitionsTest {
     private final List<SimpleAsyncTaskScheduler> createdSchedulers = new ArrayList<>();
 
     @org.junit.jupiter.api.AfterEach
+    void tearDownAfterEach() {
+        try {
+            closeSchedulers();
+        } finally {
+            org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        }
+    }
+
     void closeSchedulers() {
         for (SimpleAsyncTaskScheduler s : createdSchedulers) {
             s.close();

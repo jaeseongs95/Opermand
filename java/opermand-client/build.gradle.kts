@@ -22,3 +22,12 @@ tasks.named<org.springframework.boot.gradle.tasks.bundling.BootJar>("bootJar") {
         attributes("Implementation-Version" to project.version)
     }
 }
+
+extensions.configure<org.sonarqube.gradle.SonarExtension> {
+    properties {
+        property(
+            "sonar.coverage.jacoco.xmlReportPaths",
+            layout.projectDirectory.file("../build/reports/jacoco/root/jacocoRootReport.xml").asFile.absolutePath
+        )
+    }
+}

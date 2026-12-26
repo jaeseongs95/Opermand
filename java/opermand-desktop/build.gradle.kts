@@ -14,3 +14,12 @@ dependencies {
     }
     testImplementation("ch.qos.logback:logback-classic")
 }
+
+extensions.configure<org.sonarqube.gradle.SonarExtension> {
+    properties {
+        property(
+            "sonar.coverage.jacoco.xmlReportPaths",
+            layout.projectDirectory.file("../build/reports/jacoco/root/jacocoRootReport.xml").asFile.absolutePath
+        )
+    }
+}

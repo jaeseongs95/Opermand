@@ -23,3 +23,12 @@ dependencies {
     // exposes a Logger.
     implementation("org.slf4j:slf4j-api")
 }
+
+extensions.configure<org.sonarqube.gradle.SonarExtension> {
+    properties {
+        property(
+            "sonar.coverage.jacoco.xmlReportPaths",
+            layout.projectDirectory.file("../build/reports/jacoco/root/jacocoRootReport.xml").asFile.absolutePath
+        )
+    }
+}

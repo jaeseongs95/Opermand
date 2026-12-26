@@ -59,8 +59,8 @@ final class SourceRules {
     private static final Pattern BUILD_PROCESS_PATTERN = Pattern.compile(
         "\\bProcessBuilder\\b|\\bRuntime\\.getRuntime\\s*\\(\\s*\\)\\.exec\\b"
     );
-    private static final Pattern MAP_OF_PATH = Pattern.compile(
-        "\\bmapOf\\s*\\(\\s*[\"']path[\"']\\s+to\\s+(.+)\\)"
+    private static final Pattern MAP_OF_PATH_PREFIX = Pattern.compile(
+        "^mapOf\\s*\\(\\s*[\"']path[\"']\\s+to\\s+"
     );
     private static final List<String> TEST_SOURCE_ROOTS = List.of(
         "src/test/java",
@@ -1049,9 +1049,10 @@ final class SourceRules {
             int closeAfter = findMatchingCloseParen(text, openEnd);
             int argEnd = closeAfter < 0 ? text.length() : closeAfter - 1;
             String argsBody = text.substring(openEnd, argEnd);
-            Matcher mapPathMatcher = MAP_OF_PATH.matcher(stripCommentsTrim(argsBody));
-            if (mapPathMatcher.matches()) {
-                String resolved = resolveProjectArgPath(mapPathMatcher.group(1));
+            String trimmedArgs = stripCommentsTrim(argsBody);
+            Matcher mapPathMatcher = MAP_OF_PATH_PREFIX.matcher(trimmedArgs);
+            if (mapPathMatcher.lookingAt() && trimmedArgs.endsWith(")")) {
+                String resolved = resolveProjectArgPath(trimmedArgs.substring(mapPathMatcher.end(), trimmedArgs.length() - 1));
                 if (resolved != null && !table.mayUse().get(module).contains(resolved)) {
                     violations.add(new Violation(RuleIds.DIR, buildFile, "opermand-" + module + " depends on opermand-" + resolved + " (Principles 3.2)"));
                 }

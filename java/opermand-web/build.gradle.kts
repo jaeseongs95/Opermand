@@ -1,8 +1,4 @@
 // Web adapter: the MCP server (Spring AI, Streamable HTTP), the admin MVC API, Spring Security/OAuth 2.1, and the MCP Apps card resources.
-plugins {
-    id("opermand.product-module")
-}
-
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -11,6 +7,10 @@ import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
+
+plugins {
+    id("opermand.product-module")
+}
 
 val springAiVersion = property("springAiVersion")
 
@@ -51,6 +51,10 @@ val webProjectDir = projectDir
 extensions.configure<org.sonarqube.gradle.SonarExtension> {
     properties {
         property("sonar.javascript.lcov.reportPaths", jsLcovFile.absolutePath)
+        property(
+            "sonar.coverage.jacoco.xmlReportPaths",
+            layout.projectDirectory.file("../build/reports/jacoco/root/jacocoRootReport.xml").asFile.absolutePath
+        )
     }
 }
 
