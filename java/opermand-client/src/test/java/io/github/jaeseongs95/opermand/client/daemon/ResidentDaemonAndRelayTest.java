@@ -1281,11 +1281,14 @@ class ResidentDaemonAndRelayTest {
         };
 
         try (java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newCachedThreadPool()) {
+            CountDownLatch watchLoopGate = new CountDownLatch(1);
             try (ResidentDaemon daemon = ResidentDaemon.tryStart(
                 stateDir, routeConfig, legacyObserver,
                 new CompletionWaker(env, JSON, wakeRunner),
-                null, env, mutableClock, new SafeFilesystem(), pool::execute, JSON
+                null, env, mutableClock, new SafeFilesystem(),
+                ResidentDaemonBoundaryTest.createWatchLoopGatedExecutor(pool::execute, watchLoopGate), JSON
             ).orElseThrow()) {
+            try {
             DaemonIpcClient ipc = new DaemonIpcClient(stateDir, JSON, new SafeFilesystem());
 
             // Dynamic override rejection over IPC (static-trust boundary)
@@ -1357,6 +1360,9 @@ class ResidentDaemonAndRelayTest {
             assertThat(emptyClaim.path("hasNotice").asBoolean()).isFalse();
             assertThat(ipc.send("report_wake", Map.of("receipt", "missing-rcpt", "wakeState", "REQUESTED")).orElseThrow().path("ok").asBoolean()).isTrue();
             assertThat(ipc.send("release_wake", Map.of("receipt", "missing-rcpt", "retryAfterMs", 500)).orElseThrow().path("ok").asBoolean()).isTrue();
+            } finally {
+                watchLoopGate.countDown();
+            }
             } finally {
                 pool.shutdown();
                 assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
