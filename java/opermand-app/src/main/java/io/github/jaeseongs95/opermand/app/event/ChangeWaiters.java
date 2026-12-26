@@ -100,7 +100,10 @@ public class ChangeWaiters {
         });
         ScheduledFuture<?> scheduled;
         try {
-            scheduled = scheduler.schedule(() -> result.complete(new WaitResult.TimedOut()), clock.instant().plus(timeout));
+            scheduled = scheduler.schedule(() -> {
+                forget(waiter);
+                result.complete(new WaitResult.TimedOut());
+            }, clock.instant().plus(timeout));
         } catch (RuntimeException ex) {
             forget(waiter);
             throw ex;
@@ -113,9 +116,10 @@ public class ChangeWaiters {
         if (cancelNow) {
             scheduled.cancel(false);
         }
-        CancelToken.Registration registration = cancel.onCancel(
-            () -> result.completeExceptionally(new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED))
-        );
+        CancelToken.Registration registration = cancel.onCancel(() -> {
+            forget(waiter);
+            result.completeExceptionally(new RequestRefusedException(OperationErrorCode.OPERATION_OBSERVER_ABORTED));
+        });
         registrationRef.set(registration);
         if (result.isDone()) {
             CancelToken.Registration reg = registrationRef.getAndSet(null);
@@ -146,6 +150,7 @@ public class ChangeWaiters {
             }
         }
         for (Waiter waiter : due) {
+            forget(waiter);
             waiter.result.complete(new WaitResult.Changed(event.version()));
         }
     }

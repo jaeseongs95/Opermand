@@ -40,11 +40,7 @@ public final class OperationWatcher {
     }
 
     public OperationWatcher(OperationObserver observer, Clock clock, Sleeper sleeper) {
-        this.observer = Objects.requireNonNull(observer, "observer");
-        this.terminalStates = new TerminalOperationStates();
-        this.clock = Objects.requireNonNull(clock, "clock");
-        this.sleeper = Objects.requireNonNull(sleeper, "sleeper");
-        this.millisClock = clock::millis;
+        this(observer, clock, sleeper, System::nanoTime);
     }
 
     public OperationWatcher(OperationObserver observer, Clock clock, Sleeper sleeper, LongSupplier nanoClock) {

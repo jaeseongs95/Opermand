@@ -380,7 +380,12 @@ class ResidentDaemonAndRelayTest {
             }
         };
 
-        OperationWatcher watcher = new OperationWatcher(observer, mutableClock, _ -> now[0] = now[0].plusMillis(5_000L));
+        OperationWatcher watcher = new OperationWatcher(
+            observer,
+            mutableClock,
+            _ -> now[0] = now[0].plusMillis(5_000L),
+            () -> TimeUnit.MILLISECONDS.toNanos(now[0].toEpochMilli())
+        );
         OperationWatcher.WatchOutcome outcome = watcher.watchUntilTerminal(
             new OperationWatcher.WatchRequest(
                 URI.create("https://admin.opermand.test"),

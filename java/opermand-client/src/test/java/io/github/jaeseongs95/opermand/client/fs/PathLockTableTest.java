@@ -87,18 +87,11 @@ class PathLockTableTest {
             assertThat(pressure.length).isPositive();
         }
 
-        if (reclaimed) {
-            // Re-acquiring after referent collection must replace or recreate a live lock cleanly
-            ReentrantLock replacement = table.get(key);
-            assertThat(replacement).isNotNull();
-            assertThat(table.get(key)).isSameAs(replacement);
-            assertThat(table.approximateSize()).isEqualTo(1);
-        } else {
-            // Even if GC did not collect during the bounded window, the live lock remains canonical
-            ReentrantLock stillHeld = table.get(key);
-            assertThat(stillHeld).isNotNull();
-            assertThat(table.approximateSize()).isGreaterThanOrEqualTo(1);
-        }
+        assertThat(reclaimed).as("weak lock referent must be reclaimed by GC").isTrue();
+        ReentrantLock replacement = table.get(key);
+        assertThat(replacement).isNotNull();
+        assertThat(table.get(key)).isSameAs(replacement);
+        assertThat(table.approximateSize()).isEqualTo(1);
     }
 
     private static WeakReference<ReentrantLock> acquireWeakly(PathLockTable table, Path key) {

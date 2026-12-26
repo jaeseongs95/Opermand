@@ -63,8 +63,6 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 import io.github.jaeseongs95.opermand.testing.VeridgerCase;
 import io.github.jaeseongs95.opermand.testing.VeridgerKind;
@@ -78,7 +76,6 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 @Timeout(120)
 class SftpChannelLeakTest {
 
-    private static final Logger LOG = LoggerFactory.getLogger(SftpChannelLeakTest.class);
     private static final Duration WAIT = Duration.ofSeconds(30);
 
     @TempDir

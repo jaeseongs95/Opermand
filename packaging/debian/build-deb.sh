@@ -57,7 +57,7 @@ install -d -m 0755 "$STAGE_DIR/usr/lib/opermand"
 install -d -m 0755 "$STAGE_DIR/lib/systemd/system"
 
 # Debian sorts '~' below the final release so pre-release versions (e.g. 4.6.0-rc.1 -> 4.6.0~rc.1) never outrank 4.6.0.
-DEB_VERSION="${VERSION//-/'~'}"
+DEB_VERSION="$(printf '%s' "$VERSION" | tr '-' '~')"
 
 sed "s/^Version:.*/Version: $DEB_VERSION/" "$SCRIPT_DIR/control" > "$STAGE_DIR/DEBIAN/control"
 chmod 0644 "$STAGE_DIR/DEBIAN/control"

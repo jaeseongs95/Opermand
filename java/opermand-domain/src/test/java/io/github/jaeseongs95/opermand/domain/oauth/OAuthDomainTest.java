@@ -39,7 +39,8 @@ class OAuthDomainTest {
             .isInstanceOf(IllegalArgumentException.class);
         for (String nonSp : new String[] {
             "mcp:tools\toffline_access", "mcp:tools\noffline_access", "mcp:tools\roffline_access",
-            "mcp:tools\u00A0offline_access", "\t", "\n", "\u00A0"
+            "mcp:tools\u00A0offline_access", "\t", "\n", "\u00A0",
+            "   ", " mcp:tools", "mcp:tools ", "mcp:tools  offline_access"
         }) {
             assertThatThrownBy(() -> OAuthScope.parseSpaceDelimited(nonSp))
                 .as("scope %s", nonSp)
@@ -94,6 +95,8 @@ class OAuthDomainTest {
         assertThatThrownBy(() -> new OAuthAuthCodeId("550E8400-E29B-41D4-A716-446655440000")).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> new OAuthKeyId("bad id")).isInstanceOf(IllegalArgumentException.class);
         assertThat(OAuthScope.parseSpaceDelimited(null)).isEmpty();
-        assertThat(OAuthScope.parseSpaceDelimited("   ")).isEmpty();
+        assertThat(OAuthScope.parseSpaceDelimited("")).isEmpty();
+        assertThatThrownBy(() -> OAuthScope.parseSpaceDelimited("   "))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 }

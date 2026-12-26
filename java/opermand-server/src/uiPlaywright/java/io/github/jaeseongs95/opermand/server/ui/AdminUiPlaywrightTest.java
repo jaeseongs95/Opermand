@@ -486,6 +486,52 @@ class AdminUiPlaywrightTest {
                     }
                     """);
                 assertThat(primaryContrast).isGreaterThanOrEqualTo(4.5);
+                Double darkHoverContrast = (Double) page.evaluate("""
+                    () => {
+                      const parseRgb = str => str.match(/\\d+(\\.\\d+)?/g).slice(0, 3).map(Number);
+                      const lum = ([r, g, b]) => {
+                        const ch = [r, g, b].map(v => {
+                          v /= 255;
+                          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                        });
+                        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+                      };
+                      const probe = document.createElement('button');
+                      probe.className = 'btn';
+                      probe.style.backgroundColor = 'var(--accent-btn-hover)';
+                      probe.textContent = 'Save';
+                      document.body.appendChild(probe);
+                      const cs = getComputedStyle(probe);
+                      const fg = lum(parseRgb(cs.color));
+                      const bg = lum(parseRgb(cs.backgroundColor));
+                      probe.remove();
+                      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+                    }
+                    """);
+                assertThat(darkHoverContrast).as("dark mode --accent-btn-hover contrast").isGreaterThanOrEqualTo(4.5);
+                page.locator("nav a[href='/bridge']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
+                Double darkTabCountContrast = (Double) page.evaluate("""
+                    () => {
+                      const badge = document.querySelector('#env-tab-general .env-tab-count');
+                      if (!badge) return -1;
+                      const parseRgb = str => str.match(/\\d+(\\.\\d+)?/g).slice(0, 3).map(Number);
+                      const lum = ([r, g, b]) => {
+                        const ch = [r, g, b].map(v => {
+                          v /= 255;
+                          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                        });
+                        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+                      };
+                      const cs = getComputedStyle(badge);
+                      const fg = lum(parseRgb(cs.color));
+                      const bg = lum(parseRgb(cs.backgroundColor));
+                      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+                    }
+                    """);
+                assertThat(darkTabCountContrast).as("dark mode active .env-tab-count contrast").isGreaterThanOrEqualTo(4.5);
+                page.locator("nav a[href='/preferences']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Preferences")).waitFor();
                 if (screenshotDir != null) {
                     page.locator("nav a[href='/']").click();
                     page.locator("h1", new Page.LocatorOptions().setHasText("Operations & Approvals")).waitFor();
@@ -504,6 +550,29 @@ class AdminUiPlaywrightTest {
                     }
                     """);
                 assertThat(lightBgConfirmed).as("explicit light theme stays light under dark OS").isTrue();
+                page.locator("nav a[href='/bridge']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
+                Double lightTabCountContrast = (Double) page.evaluate("""
+                    () => {
+                      const badge = document.querySelector('#env-tab-general .env-tab-count');
+                      if (!badge) return -1;
+                      const parseRgb = str => str.match(/\\d+(\\.\\d+)?/g).slice(0, 3).map(Number);
+                      const lum = ([r, g, b]) => {
+                        const ch = [r, g, b].map(v => {
+                          v /= 255;
+                          return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
+                        });
+                        return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+                      };
+                      const cs = getComputedStyle(badge);
+                      const fg = lum(parseRgb(cs.color));
+                      const bg = lum(parseRgb(cs.backgroundColor));
+                      return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+                    }
+                    """);
+                assertThat(lightTabCountContrast).as("light mode active .env-tab-count contrast").isGreaterThanOrEqualTo(4.5);
+                page.locator("nav a[href='/preferences']").click();
+                page.locator("h1", new Page.LocatorOptions().setHasText("Preferences")).waitFor();
                 page.locator("#pref-theme").selectOption("system");
                 page.emulateMedia(new Page.EmulateMediaOptions().setColorScheme(ColorScheme.LIGHT));
 
@@ -513,7 +582,7 @@ class AdminUiPlaywrightTest {
 
                 for (int[] vp : new int[][]{{1280, 900}, {1123, 914}, {640, 360}, {390, 844}, {360, 640}, {320, 640}}) {
                     page.setViewportSize(vp[0], vp[1]);
-                    for (String route : List.of("/", "/history", "/servers", "/devices", "/sessions", "/reconciliation", "/bridge", "/updates", "/preferences")) {
+                    for (String route : List.of("/", "/history", "/servers", "/devices", "/sessions", "/oauth", "/reconciliation", "/bridge", "/updates", "/preferences")) {
                         page.locator("nav a[href='" + route + "']").click();
                         page.locator("#view-root h1").waitFor();
                         if ("/sessions".equals(route)) {

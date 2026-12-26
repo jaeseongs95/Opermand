@@ -7,6 +7,8 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileStore;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -52,7 +54,7 @@ class TestMigrateFsLinksTest {
     @VeridgerCase("SSH_PORTAL-TC-SEC-0220")
     @Test
     @DisplayName("resolveCmdExe rejects missing, blank, relative, UNC, mixed-slash, hidden-char, and non-existent SystemRoot values")
-    void resolvesCmdExeStrictlyFromSystemRoot(@TempDir Path tempDir) {
+    void resolvesCmdExeStrictlyFromSystemRoot(@TempDir Path tempDir) throws IOException {
         for (String badRoot : List.of(
             "", "   ", "Windows", "C:Windows",
             "\\\\host\\share", "//host/share", "\\/host/share", "/\\host/share",
@@ -64,6 +66,11 @@ class TestMigrateFsLinksTest {
         }
         assertThatThrownBy(() -> TestMigrateFsLinks.resolveCmdExe(null))
             .isInstanceOf(IOException.class);
+        FileStore store = Files.getFileStore(tempDir);
+        if (store.supportsFileAttributeView("acl") && !store.supportsFileAttributeView("posix")) {
+            assertThat(TestMigrateFsLinks.resolveCmdExe(System.getenv("SystemRoot")))
+                .endsWith(Path.of("System32", "cmd.exe"));
+        }
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0221")

@@ -47,6 +47,9 @@ class WellKnownSidLookupTest {
         TestStorage.requireAbility("acl", Files.getFileStore(directory).supportsFileAttributeView("acl"),
             "the file store of the test folder has no acl view (it is a posix store)");
 
+        assertThat(TestStorage.resolveCmdExecutable(System.getenv("SystemRoot")))
+            .endsWith(Path.of("System32", "cmd.exe"));
+
         for (String sid : List.of("S-1-1-0", "S-1-3-4", "S-1-5-18", "S-1-5-32-544")) {
             UserPrincipal principal = TestStorage.lookupBySid(directory, sid);
             assertThat(principal).as("resolved principal for %s", sid).isNotNull();
