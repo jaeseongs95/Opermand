@@ -8,7 +8,7 @@
 
 ## [미발행]
 
-## [4.5.4] - 2026-12-22
+## [4.5.4] - 2026-12-26
 
 > `v4.5.4` 상세 영문·한글 릴리즈 노트는 [docs/releases/v4.5.4.ko.md](docs/releases/v4.5.4.ko.md)([English](docs/releases/v4.5.4.md))에서 확인할 수 있습니다.
 

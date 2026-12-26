@@ -8,7 +8,7 @@ The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
-## [4.5.4] - 2026-12-22
+## [4.5.4] - 2026-12-26
 
 > Detailed EN/KO release notes for `v4.5.4` are available in [docs/releases/v4.5.4.md](docs/releases/v4.5.4.md) ([한국어](docs/releases/v4.5.4.ko.md)).
 

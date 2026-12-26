@@ -103,7 +103,7 @@ fi
 %config(noreplace) %attr(0600,root,root) /etc/opermand/opermand.env
 
 %changelog
-* Tue Dec 22 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.4-1
+* Sat Dec 26 2026 Opermand Project <https://github.com/jaeseongs95/Opermand> - 4.5.4-1
 - Harden shell command-line grammar fail-closed analysis, Windows denylist normalization, OAuth browser origin and cookie scoping, strict JSON integer/array validation, and non-link filesystem chain verification across server, storage, migration, and client components.
 - Isolate post-commit target secret cleanup, serialize OAuth signing-key keyring updates and cross-process attachment keyring locking, ensure asynchronous shutdown completion for Windows services, and prevent bearer credential echoing in client diagnostics.
 - Stabilize Admin Console UI state transitions and frozen enum contracts, add O(1) bounded client completion inbox compaction, and synchronize packaging and bilingual release documentation for 4.5.4.
