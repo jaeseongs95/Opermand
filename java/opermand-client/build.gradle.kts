@@ -1,6 +1,7 @@
 // The PC client: hook entry per host, autostart registration, staged UUID upload, completion inbox & CLI.
 // Depends only on opermand-domain; never depends on server modules (rule A-DIR).
 plugins {
+    id("opermand.product-module")
     id("org.springframework.boot")
 }
 

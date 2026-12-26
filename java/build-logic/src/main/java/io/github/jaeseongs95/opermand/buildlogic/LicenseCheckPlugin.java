@@ -13,6 +13,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Pattern;
 import javax.xml.XMLConstants;
@@ -24,11 +25,15 @@ import org.gradle.api.GradleException;
 import org.gradle.api.Plugin;
 import org.gradle.api.Project;
 import org.gradle.api.artifacts.Configuration;
+import org.gradle.api.artifacts.ConfigurationContainer;
 import org.gradle.api.artifacts.Dependency;
 import org.gradle.api.artifacts.ResolveException;
 import org.gradle.api.artifacts.ResolvedArtifact;
 import org.gradle.api.artifacts.component.ComponentIdentifier;
 import org.gradle.api.artifacts.component.ModuleComponentIdentifier;
+import org.gradle.api.artifacts.component.ProjectComponentIdentifier;
+import org.gradle.api.artifacts.dsl.DependencyHandler;
+import org.gradle.api.attributes.Usage;
 import org.gradle.api.file.ConfigurableFileCollection;
 import org.gradle.api.file.RegularFileProperty;
 import org.gradle.api.provider.ListProperty;
@@ -46,10 +51,13 @@ import org.w3c.dom.NodeList;
 import org.xml.sax.SAXException;
 
 /**
- * Registers {@code checkDependencyLicenses} on the root project to verify all runtime classpath
- * dependencies declare an allowlisted AGPL-3.0-compatible license.
+ * Registers {@code checkDependencyLicenses} and the resolvable {@code licenseReports} configuration
+ * on the root project to verify all runtime classpath dependencies declare an allowlisted
+ * AGPL-3.0-compatible license.
  */
 public final class LicenseCheckPlugin implements Plugin<Project> {
+
+    static final String LICENSE_REPORT_USAGE = "opermand-license-report";
 
     private static final int MAX_PARENT_DEPTH = 6;
     private static final Pattern WHITESPACE_RUN = Pattern.compile("\\s+");
@@ -73,13 +81,13 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
         "^(?:epl[- ]?(?:v\\.? ?)?1(?:\\.0)?|eclipse-1\\.0|eclipse public license(?:, ?| - | )(?:version |v\\.? ?)?1\\.0)$"
     );
     private static final Pattern LGPL_3_NAME_REGEX = Pattern.compile(
-        "^(?:lgpl[- ]?v?3(?:\\.0)?(?:\\+|-only|-or-later)?|gnu lesser general public license(?:, ?| - | )(?:version |v\\.? ?)?3(?:\\.0)?(?:\\+|-only|-or-later)?|lesser general public license(?:, ?| - | )(?:version |v\\.? ?)?3(?:\\.0)?(?:\\+|-only|-or-later)?)$"
+        "^(?:lgpl[- ]?v?3(?:\\.0)?(?:\\+|[- ]only|[- ]or[- ]later)?|gnu lesser general public license(?:, ?| - | )(?:version |v\\.? ?)?3(?:\\.0)?(?:\\+|[- ]only|[- ]or[- ]later)?|lesser general public license(?:, ?| - | )(?:version |v\\.? ?)?3(?:\\.0)?(?:\\+|[- ]only|[- ]or[- ]later)?)$"
     );
     private static final Pattern LGPL_2_1_NAME_REGEX = Pattern.compile(
-        "^(?:lgpl[- ]?v?2\\.1(?:\\+|-only|-or-later)?|gnu (?:lesser|library) general public license(?:, ?| - | )(?:version |v\\.? ?)?2\\.1(?:\\+|-only|-or-later)?|lesser general public license(?:, ?| - | )(?:version |v\\.? ?)?2\\.1(?:\\+|-only|-or-later)?)$"
+        "^(?:lgpl[- ]?v?2\\.1(?:\\+|[- ]only|[- ]or[- ]later)?|gnu (?:lesser|library) general public license(?:, ?| - | )(?:version |v\\.? ?)?2\\.1(?:\\+|[- ]only|[- ]or[- ]later)?|lesser general public license(?:, ?| - | )(?:version |v\\.? ?)?2\\.1(?:\\+|[- ]only|[- ]or[- ]later)?)$"
     );
     private static final Pattern LGPL_2_0_NAME_REGEX = Pattern.compile(
-        "^(?:lgpl[- ]?v?2(?:\\.0)?(?:\\+|-only|-or-later)?|gnu (?:lesser|library) general public license(?:, ?| - | )(?:version |v\\.? ?)?2(?:\\.0)?(?:\\+|-only|-or-later)?|lesser general public license(?:, ?| - | )(?:version |v\\.? ?)?2(?:\\.0)?(?:\\+|-only|-or-later)?)$"
+        "^(?:lgpl[- ]?v?2(?:\\.0)?(?:\\+|[- ]only|[- ]or[- ]later)?|gnu (?:lesser|library) general public license(?:, ?| - | )(?:version |v\\.? ?)?2(?:\\.0)?(?:\\+|[- ]only|[- ]or[- ]later)?|lesser general public license(?:, ?| - | )(?:version |v\\.? ?)?2(?:\\.0)?(?:\\+|[- ]only|[- ]or[- ]later)?)$"
     );
     private static final Pattern GPL_2_CPE_NAME_REGEX = Pattern.compile(
         "^(?:gpl-2\\.0-with-classpath-exception|gpl-?2(?:\\.0)?\\+?(?: with | w/ |-with-)(?:the )?classpath[- ]exception|gnu general public license(?: \\(gpl\\))?(?:, ?| - | )(?:version |v\\.? ?)?2(?:\\.0)?\\+?,?(?: with| w/)(?: the)? classpath exception|gpl2 w/ cpe|gpl v2\\+ce|gpl2\\+cpe)$"
@@ -121,7 +129,7 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
     record PomLicense(String name, String url) {
     }
 
-    /** Subproject task that resolves only its own {@code runtimeClasspath} so parallel Gradle builds hold project locks cleanly. */
+    /** Subproject task that writes pre-collected {@code runtimeClasspath} license entries with no {@link Project} capture. */
     public abstract static class CollectSubprojectLicensesTask extends DefaultTask {
 
         @Input
@@ -181,51 +189,49 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
 
     @Override
     public void apply(Project target) {
+        Configuration licenseReports = target.getConfigurations().create("licenseReports", cfg -> {
+            cfg.setCanBeResolved(true);
+            cfg.setCanBeConsumed(false);
+            cfg.getAttributes().attribute(
+                Usage.USAGE_ATTRIBUTE,
+                target.getObjects().named(Usage.class, LICENSE_REPORT_USAGE)
+            );
+        });
         TaskProvider<CheckDependencyLicensesTask> checkTask = target.getTasks().register(
             "checkDependencyLicenses",
             CheckDependencyLicensesTask.class,
             task -> {
                 task.setGroup("verification");
                 task.setDescription("Verifies all runtime classpath dependencies declare an allowlisted AGPL-3.0-compatible license.");
+                task.getReportFiles().from(licenseReports);
             }
         );
-        for (Project sub : target.getSubprojects()) {
-            sub.getPlugins().withId("java", _ -> {
-                TaskProvider<CollectSubprojectLicensesTask> collectTask = sub.getTasks().register(
-                    "collectDependencyLicenses",
-                    CollectSubprojectLicensesTask.class,
-                    task -> {
-                        task.setGroup("verification");
-                        task.setDescription("Collects POM license metadata for this subproject's runtimeClasspath.");
-                        task.getOutputFile().set(sub.getLayout().getBuildDirectory().file("reports/licenses/runtime-licenses.tsv"));
-                        task.getArtifactLicenseEntries().set(
-                            sub.getProviders().provider(() -> collectSubprojectLicenseEntries(sub))
-                        );
-                    }
-                );
-                checkTask.configure(t -> t.getReportFiles().from(collectTask.flatMap(CollectSubprojectLicensesTask::getOutputFile)));
-            });
-        }
         TaskProvider<org.gradle.api.Task> rootCheckTask = target.getTasks().getNames().contains("check")
             ? target.getTasks().named("check")
             : target.getTasks().register("check");
         rootCheckTask.configure(check -> check.dependsOn(checkTask));
     }
 
-    private static List<String> collectSubprojectLicenseEntries(Project sub) {
-        Configuration runtimeCfg = sub.getConfigurations().findByName("runtimeClasspath");
+    static List<String> collectSubprojectLicenseEntries(ConfigurationContainer configs, DependencyHandler deps) {
+        Configuration runtimeCfg = configs.findByName("runtimeClasspath");
         if (runtimeCfg == null) {
             return List.of();
         }
         Map<String, List<PomLicense>> inspected = new LinkedHashMap<>();
         for (ResolvedArtifact artifact : runtimeCfg.getResolvedConfiguration().getResolvedArtifacts()) {
             ComponentIdentifier id = artifact.getId().getComponentIdentifier();
+            if (id instanceof ProjectComponentIdentifier) {
+                continue;
+            }
             if (id instanceof ModuleComponentIdentifier mci) {
                 String coord = mci.getGroup() + ":" + mci.getModule() + ":" + mci.getVersion();
                 if (!inspected.containsKey(coord)) {
-                    List<PomLicense> licenses = extractLicenses(sub, mci.getGroup(), mci.getModule(), mci.getVersion(), 0);
+                    List<PomLicense> licenses = extractLicenses(configs, deps, mci.getGroup(), mci.getModule(), mci.getVersion(), 0);
                     inspected.put(coord, licenses);
                 }
+            } else {
+                String localKey = "LOCAL_FILE:" + artifact.getFile().getName();
+                inspected.putIfAbsent(localKey, List.of());
             }
         }
         return encodeEntries(inspected);
@@ -295,26 +301,40 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
         return null;
     }
 
-    private static File resolvePomFile(Project projectRef, String group, String name, String version) {
-        Dependency pomDep = projectRef.getDependencies().create(group + ":" + name + ":" + version + "@pom");
-        Configuration cfg = projectRef.getConfigurations().detachedConfiguration(pomDep);
+    private static Optional<File> resolvePomFile(
+        ConfigurationContainer configs,
+        DependencyHandler deps,
+        String group,
+        String name,
+        String version
+    ) {
+        Dependency pomDep = deps.create(group + ":" + name + ":" + version + "@pom");
+        Configuration cfg = configs.detachedConfiguration(pomDep);
         cfg.setTransitive(false);
         try {
             Set<File> files = cfg.resolve();
-            return files.isEmpty() ? null : files.iterator().next();
+            return files.isEmpty() ? Optional.empty() : Optional.of(files.iterator().next());
         } catch (ResolveException ex) {
-            return null;
+            return Optional.empty();
         }
     }
 
-    private static List<PomLicense> extractLicenses(Project projectRef, String group, String name, String version, int depth) {
+    private static List<PomLicense> extractLicenses(
+        ConfigurationContainer configs,
+        DependencyHandler deps,
+        String group,
+        String name,
+        String version,
+        int depth
+    ) {
         if (depth > MAX_PARENT_DEPTH) {
             return List.of();
         }
-        File pomFile = resolvePomFile(projectRef, group, name, version);
-        if (pomFile == null) {
+        Optional<File> pomFileOpt = resolvePomFile(configs, deps, group, name, version);
+        if (pomFileOpt.isEmpty()) {
             return List.of();
         }
+        File pomFile = pomFileOpt.get();
         Document doc;
         try {
             doc = secureDocumentBuilder().parse(pomFile);
@@ -346,18 +366,19 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
         if (pGroup.isEmpty() || pName.isEmpty() || pVersion.isEmpty()) {
             return List.of();
         }
-        return extractLicenses(projectRef, pGroup, pName, pVersion, depth + 1);
+        return extractLicenses(configs, deps, pGroup, pName, pVersion, depth + 1);
     }
 
     static String normalizeLicense(PomLicense raw) {
         String nameKey = canonicalizeName(raw.name());
         String nameNorm = nameKey.isEmpty() ? null : normalizeName(nameKey);
+        boolean hasUrl = raw.url() != null && !raw.url().isBlank();
         String urlNorm = normalizeUrl(raw.url());
         if (nameNorm != null) {
             if (!ALLOWED_LICENSES.contains(nameNorm)) {
                 return nameNorm;
             }
-            if (urlNorm != null && !urlNorm.equals(nameNorm)) {
+            if (hasUrl && !nameNorm.equals(urlNorm)) {
                 return null;
             }
             return nameNorm;
@@ -425,16 +446,23 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
         return null;
     }
 
+    private static Optional<URI> parseUri(String rawUrl) {
+        try {
+            return Optional.of(URI.create(rawUrl));
+        } catch (IllegalArgumentException ex) {
+            return Optional.empty();
+        }
+    }
+
     private static String normalizeUrl(String rawUrl) {
         if (rawUrl == null || rawUrl.isBlank()) {
             return null;
         }
-        URI uri;
-        try {
-            uri = URI.create(rawUrl.trim());
-        } catch (IllegalArgumentException ex) {
+        Optional<URI> parsed = parseUri(rawUrl.trim());
+        if (parsed.isEmpty()) {
             return null;
         }
+        URI uri = parsed.get();
         String scheme = uri.getScheme();
         String host = uri.getHost();
         String path = uri.getRawPath();
@@ -445,6 +473,9 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
             return null;
         }
         if (uri.getRawQuery() != null || uri.getRawFragment() != null || uri.getRawUserInfo() != null) {
+            return null;
+        }
+        if (uri.getPort() != -1 || path.contains("..")) {
             return null;
         }
         String key = host.toLowerCase(Locale.ROOT) + path.toLowerCase(Locale.ROOT);
@@ -459,14 +490,20 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
         urls.put("apache.org/licenses/license-2.0", "Apache-2.0");
         urls.put("apache.org/licenses/license-2.0.txt", "Apache-2.0");
         urls.put("apache.org/licenses/license-2.0.html", "Apache-2.0");
+        urls.put("repository.jboss.org/licenses/apache-2.0.txt", "Apache-2.0");
         urls.put("opensource.org/licenses/apache-2.0", "Apache-2.0");
         urls.put("spdx.org/licenses/apache-2.0", "Apache-2.0");
         urls.put("spdx.org/licenses/apache-2.0.html", "Apache-2.0");
         urls.put("spdx.org/licenses/mit-0", "MIT-0");
         urls.put("spdx.org/licenses/mit-0.html", "MIT-0");
         urls.put("opensource.org/licenses/mit-0", "MIT-0");
+        urls.put("opensource.org/license/mit", "MIT");
         urls.put("opensource.org/licenses/mit", "MIT");
+        urls.put("www.opensource.org/licenses/mit", "MIT");
         urls.put("opensource.org/licenses/mit.php", "MIT");
+        urls.put("www.opensource.org/licenses/mit.php", "MIT");
+        urls.put("opensource.org/licenses/mit-license.php", "MIT");
+        urls.put("www.opensource.org/licenses/mit-license.php", "MIT");
         urls.put("spdx.org/licenses/mit", "MIT");
         urls.put("spdx.org/licenses/mit.html", "MIT");
         urls.put("www.bouncycastle.org/licence.html", "MIT");
@@ -478,6 +515,7 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
         urls.put("opensource.org/licenses/bsd-3-clause.php", "BSD-3-Clause");
         urls.put("spdx.org/licenses/bsd-3-clause", "BSD-3-Clause");
         urls.put("spdx.org/licenses/bsd-3-clause.html", "BSD-3-Clause");
+        urls.put("asm.ow2.io/license.html", "BSD-3-Clause");
         urls.put("www.antlr.org/license.html", "BSD-3-Clause");
         urls.put("antlr.org/license.html", "BSD-3-Clause");
         urls.put("www.eclipse.org/org/documents/edl-v10.php", "BSD-3-Clause");
@@ -571,14 +609,28 @@ public final class LicenseCheckPlugin implements Plugin<Project> {
             List.of(new PomLicense("GPL v3.0 without classpath (see FAQ on classpath)", "")),
             List.of(new PomLicense("MIT (https://example.com/not-really-apache-2.0)", "")),
             List.of(new PomLicense("LGPL-2.0-only", "https://www.gnu.org/licenses/old-licenses/lgpl-2.0.html")),
-            List.of(new PomLicense("BSD licence", "https://example.com/custom-bsd"))
+            List.of(new PomLicense("BSD licence", "https://example.com/custom-bsd")),
+            List.of(new PomLicense("Apache-2.0", "https://evil.example/proprietary-only")),
+            List.of(new PomLicense("Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0?custom=1")),
+            List.of(new PomLicense("Apache-2.0", "https://www.apache.org/licenses/LICENSE-2.0#sec9")),
+            List.of(new PomLicense("MIT", "http://user:pass@opensource.org/licenses/MIT")),
+            List.of(new PomLicense("MIT License", "file:///etc/passwd")),
+            List.of(new PomLicense("Apache-2.0", "https://www.apache.org:8443/licenses/LICENSE-2.0")),
+            List.of(new PomLicense("Apache-2.0", "https://www.apache.org/licenses/../licenses/LICENSE-2.0"))
         );
         for (List<PomLicense> sample : rejectedSamples) {
             requirePolicy(!isArtifactLicenseCompatible(sample), "Expected license sample to be rejected: " + sample);
         }
         List<List<PomLicense>> acceptedSamples = List.of(
             List.of(new PomLicense("The MIT License (MIT)", "https://opensource.org/licenses/MIT")),
+            List.of(new PomLicense("MIT", "https://opensource.org/license/mit")),
+            List.of(new PomLicense("MIT License", "http://www.opensource.org/licenses/mit-license.php")),
+            List.of(new PomLicense("Apache License 2.0", "https://repository.jboss.org/licenses/apache-2.0.txt")),
+            List.of(new PomLicense("BSD-3-Clause", "https://asm.ow2.io/license.html")),
             List.of(new PomLicense("LGPL-2.1-only", "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html")),
+            List.of(new PomLicense("GNU Lesser General Public License v2.1 or later", "")),
+            List.of(new PomLicense("GNU Lesser General Public License v2.1 or later", "https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html")),
+            List.of(new PomLicense("GNU Lesser General Public License v3.0 or later", "")),
             List.of(new PomLicense("BSD licence", "http://antlr.org/license.html")),
             List.of(
                 new PomLicense("Eclipse Public License - v 1.0", "https://www.eclipse.org/legal/epl-v10.html"),

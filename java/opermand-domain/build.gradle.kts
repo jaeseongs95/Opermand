@@ -2,6 +2,7 @@
 // contract records (package contract), the sealed errors with their code enums and failure values (package error). The JDK is what a rule needs; the one dependency is for annotations a record carries.
 // ArchitectureRulesTest (rule A-DOMAIN) fails the build when a class of this module depends on Spring, Jackson databind or any other module.
 plugins {
+    id("opermand.product-module")
     `java-test-fixtures`
 }
 

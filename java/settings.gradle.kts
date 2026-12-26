@@ -12,30 +12,10 @@ pluginManagement {
     }
 }
 
-val bomVersions = java.util.Properties().apply {
-    settingsDir.resolve("gradle/bom-versions.properties").bufferedReader(Charsets.UTF_8).use { load(it) }
-}
-val bomSpringBootVersion = requireNotNull(bomVersions.getProperty("springBootVersion")?.trim()?.takeIf { it.isNotEmpty() }) {
-    "Missing springBootVersion in gradle/bom-versions.properties"
-}
-val bomSpringAiVersion = requireNotNull(bomVersions.getProperty("springAiVersion")?.trim()?.takeIf { it.isNotEmpty() }) {
-    "Missing springAiVersion in gradle/bom-versions.properties"
-}
-
-gradle.beforeProject {
-    project.extensions.extraProperties.set("springBootVersion", bomSpringBootVersion)
-    project.extensions.extraProperties.set("springAiVersion", bomSpringAiVersion)
-    buildscript.configurations.configureEach {
-        resolutionStrategy.eachDependency {
-            if (requested.group == "org.apache.commons" && requested.name == "commons-lang3") {
-                useVersion("3.20.0")
-                because("Require non-vulnerable commons-lang3 in build and plugin classpaths")
-            }
-            if (requested.group == "org.bouncycastle" && requested.name == "bcprov-jdk18on") {
-                useVersion("1.87")
-                because("Require non-vulnerable BouncyCastle provider in build and plugin classpaths")
-            }
-        }
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.PREFER_SETTINGS)
+    repositories {
+        mavenCentral()
     }
 }
 

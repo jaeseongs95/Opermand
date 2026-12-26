@@ -7,6 +7,10 @@
 // Flyway lists. The scripts (db/expand, db/contract) are applied by the runner of the package ...store.migration, the same runner and history table as the other two products
 // of the owner. No JDBC driver other than H2 is a product or default unit-test dependency: which drivers ship is the
 // user's part. Real PostgreSQL 18 verification lives strictly in the isolated opt-in externalDbmsTest source set.
+plugins {
+    id("opermand.product-module")
+}
+
 dependencies {
     api(project(":opermand-app"))
     api("org.springframework.boot:spring-boot-starter-data-jdbc")

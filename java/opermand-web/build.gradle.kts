@@ -1,4 +1,15 @@
 // Web adapter: the MCP server (Spring AI, Streamable HTTP), the admin MVC API, Spring Security/OAuth 2.1, and the MCP Apps card resources.
+plugins {
+    id("opermand.product-module")
+}
+
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.nio.ByteBuffer
+import java.nio.charset.CharacterCodingException
+import java.nio.charset.CodingErrorAction
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
 val springAiVersion = property("springAiVersion")
@@ -51,7 +62,13 @@ tasks.named<ProcessResources>("processResources") {
         if (!cardHtmlOut.isFile) {
             throw GradleException("Missing processed resource mcp/card.html")
         }
-        val moduleSource = cardAppFile.readText(Charsets.UTF_8).replace("\r\n", "\n")
+        fun readUtf8Strict(file: File): String =
+            StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(file.readBytes()))
+                .toString()
+        val moduleSource = readUtf8Strict(cardAppFile).replace("\r\n", "\n")
         if (Regex("</script", RegexOption.IGNORE_CASE).containsMatchIn(moduleSource)) {
             throw GradleException("src/main/js/card-app.mjs must not contain a closing script tag sequence")
         }
@@ -61,7 +78,7 @@ tasks.named<ProcessResources>("processResources") {
         }
         val body = "function initCard(" + moduleSource.removePrefix(marker).trimEnd()
         val inlineScript = "(() => {\n$body\ninitCard(globalThis);\n})();"
-        val html = cardHtmlOut.readText(Charsets.UTF_8).replace("\r\n", "\n")
+        val html = readUtf8Strict(cardHtmlOut).replace("\r\n", "\n")
         val openTag = "<script>"
         val closeTag = "</script>"
         val openIdx = html.indexOf(openTag)
@@ -91,10 +108,46 @@ val jsTest = tasks.register<Exec>("jsTest") {
     val testFiles = fileTree("src/test/js") { include("*.mjs") }.files.sortedBy { it.name }
     doFirst {
         val nodeCheck = ProcessBuilder("node", "-v").redirectErrorStream(true).start()
-        val versionOut = nodeCheck.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }.trim()
-        if (!nodeCheck.waitFor(10, TimeUnit.SECONDS)) {
+        val outBuf = ByteArrayOutputStream(64)
+        val drainer = Thread({
+            try {
+                nodeCheck.inputStream.use { stream ->
+                    val chunk = ByteArray(256)
+                    var total = 0
+                    while (true) {
+                        val n = stream.read(chunk)
+                        if (n < 0) break
+                        val keep = minOf(n, 1024 - total)
+                        if (keep > 0) {
+                            outBuf.write(chunk, 0, keep)
+                            total += keep
+                        }
+                    }
+                }
+            } catch (_: IOException) {
+                // Process termination closes the stream while draining.
+            }
+        }, "node-version-drain").apply {
+            isDaemon = true
+            start()
+        }
+        val finished = nodeCheck.waitFor(10, TimeUnit.SECONDS)
+        if (!finished) {
             nodeCheck.destroyForcibly()
+            drainer.interrupt()
+            drainer.join(1000)
             throw GradleException("Timed out checking Node.js version via 'node -v'")
+        }
+        drainer.join(1000)
+        val versionOut = try {
+            StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(outBuf.toByteArray()))
+                .toString()
+                .trim()
+        } catch (ex: CharacterCodingException) {
+            throw GradleException("Invalid UTF-8 output from 'node -v'", ex)
         }
         val exitCode = nodeCheck.exitValue()
         if (exitCode != 0) {

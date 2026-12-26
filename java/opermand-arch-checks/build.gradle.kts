@@ -1,7 +1,21 @@
 // The machine checks of the design rules. Test sources only: nothing depends on this module and it ships
 // nothing. It is its own module because the checks read every product module's compiled classes, sources and build files.
 // Run one check class alone: ./gradlew :opermand-arch-checks:test --tests '*ArchitectureRulesTest'
-val productModules = rootProject.subprojects.map { it.name }.filter { it != project.name }.sorted()
+plugins {
+    id("opermand.java-conventions")
+}
+
+val productModules = listOf(
+    "opermand-app",
+    "opermand-client",
+    "opermand-desktop",
+    "opermand-domain",
+    "opermand-migrate",
+    "opermand-server",
+    "opermand-ssh",
+    "opermand-store",
+    "opermand-web",
+)
 
 // The one source of the MINA SSHD version is opermand-ssh/build.gradle.kts. The A-MINA fixture imports a MINA class, so this module needs the same artifact on its test
 // classpath; the version is read from that file (tracked as a build input) so the two can never differ, and the build fails if the line cannot be found.
@@ -44,8 +58,15 @@ tasks.named<Test>("test") {
     // Compiled classes of the product modules (main and non-main source sets) are read by ArchUnit; sources and build files are read as text.
     productModules.forEach { mod ->
         dependsOn(":$mod:classes")
-        dependsOn(project(":$mod").tasks.matching { it.name in nonMainClassesTasks })
+        dependsOn(":$mod:testClasses")
     }
+    dependsOn(
+        ":opermand-domain:testFixturesClasses",
+        ":opermand-ssh:testFixturesClasses",
+        ":opermand-ssh:realOpenSshClasses",
+        ":opermand-server:uiPlaywrightClasses",
+        ":opermand-store:externalDbmsTestClasses"
+    )
     inputs.files(fileTree(rootDir) {
         include(
             "opermand-*/src/main/**",
@@ -56,6 +77,7 @@ tasks.named<Test>("test") {
             "opermand-*/src/externalDbmsTest/**",
             "opermand-*/build.gradle.kts",
             "build-logic/*.gradle.kts",
+            "build-logic/src/main/**",
             "build.gradle.kts",
             "settings.gradle.kts"
         )
@@ -63,11 +85,11 @@ tasks.named<Test>("test") {
     }).withPathSensitivity(PathSensitivity.RELATIVE)
     systemProperty("portal.arch.root", rootDir.absolutePath)
     systemProperty("portal.arch.modules", productModules.joinToString(","))
-    systemProperty("portal.arch.classes", productModules.joinToString(",") { project(":$it").layout.buildDirectory.dir("classes/java/main").get().asFile.absolutePath })
+    systemProperty("portal.arch.classes", productModules.joinToString(",") { rootDir.resolve("$it/build/classes/java/main").absolutePath })
     systemProperty(
         "portal.arch.nonMainClasses",
         productModules.flatMap { mod ->
-            nonMainSourceSets.map { ss -> project(":$mod").layout.buildDirectory.dir("classes/java/$ss").get().asFile.absolutePath }
+            nonMainSourceSets.map { ss -> rootDir.resolve("$mod/build/classes/java/$ss").absolutePath }
         }.joinToString(",")
     )
 }

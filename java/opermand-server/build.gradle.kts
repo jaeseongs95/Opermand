@@ -1,5 +1,6 @@
 // Assembly: the executable jar. Two web servers (MCP 39124, admin 39125) run as two child contexts of one parent context.
 plugins {
+    id("opermand.product-module")
     id("org.springframework.boot")
 }
 

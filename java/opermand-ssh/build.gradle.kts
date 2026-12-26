@@ -1,5 +1,6 @@
 // SSH adapter on Apache MINA SSHD: exec with deadline and cancel, SFTP file operations, direct-tcpip forwarding, host key TOFU.
 plugins {
+    id("opermand.product-module")
     // The embedded SSH server and its helpers (package ssh.testkit, src/testFixtures/java) are shared with the assembly tests of opermand-server. Gradle's test fixtures plugin
     // is the standard way to publish test helpers of one project to the tests of another (the consumer declares testImplementation of the testFixtures of this project,
     // https://docs.gradle.org/current/userguide/java_testing.html#sec:java_test_fixtures); the tests of this project see the fixtures without a declaration.
