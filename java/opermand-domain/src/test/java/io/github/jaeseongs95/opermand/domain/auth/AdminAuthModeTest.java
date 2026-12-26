@@ -22,8 +22,10 @@ class AdminAuthModeTest {
         assertThat(AdminAuthMode.parse("   ")).isEqualTo(AdminAuthMode.TOKEN);
         assertThat(AdminAuthMode.parse("token")).isEqualTo(AdminAuthMode.TOKEN);
         assertThat(AdminAuthMode.parse("  TOKEN ")).isEqualTo(AdminAuthMode.TOKEN);
+        assertThat(AdminAuthMode.parse("\u00A0token\u00A0")).isEqualTo(AdminAuthMode.TOKEN);
         assertThat(AdminAuthMode.parse("oidc")).isEqualTo(AdminAuthMode.OIDC);
         assertThat(AdminAuthMode.parse("  OiDc ")).isEqualTo(AdminAuthMode.OIDC);
+        assertThat(AdminAuthMode.parse("\u3000oidc\u00A0")).isEqualTo(AdminAuthMode.OIDC);
 
         assertThatThrownBy(() -> AdminAuthMode.parse("kerberos"))
             .isInstanceOf(IllegalArgumentException.class)

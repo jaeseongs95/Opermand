@@ -5,6 +5,10 @@ import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Proxy;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.Charset;
+import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileStore;
@@ -234,7 +238,7 @@ public final class TestFsLinks {
         return null;
     }
 
-    /** Reads UTF-8 output capped at {@link #MAX_MKLINK_OUTPUT_BYTES} while draining the stream to EOF. */
+    /** Reads console output capped at {@link #MAX_MKLINK_OUTPUT_BYTES}, preferring strict UTF-8 and falling back to the platform console charset. */
     public static String readBoundedUtf8(InputStream in) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(MAX_MKLINK_OUTPUT_BYTES, 4096));
         byte[] buf = new byte[4096];
@@ -247,7 +251,24 @@ public final class TestFsLinks {
                 total += keep;
             }
         }
-        return out.toString(StandardCharsets.UTF_8);
+        byte[] bytes = out.toByteArray();
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes))
+                .toString();
+        } catch (CharacterCodingException nonUtf8Console) {
+            return new String(bytes, nativeConsoleCharset());
+        }
+    }
+
+    private static Charset nativeConsoleCharset() {
+        String nativeName = System.getProperty("native.encoding");
+        if (nativeName != null && !nativeName.isBlank() && Charset.isSupported(nativeName)) {
+            return Charset.forName(nativeName);
+        }
+        return Charset.defaultCharset();
     }
 
     /** Reads UTF-8 output capped at {@code maxBytes}, draining to EOF and marking truncation. */
@@ -360,11 +381,23 @@ public final class TestFsLinks {
                 throw new IllegalArgumentException(label + " segment must not end with a dot or whitespace");
             }
             int dot = segment.indexOf('.');
-            String base = (dot < 0 ? segment : segment.substring(0, dot)).trim();
+            String base = stripTrailingSpaceOrDot(dot < 0 ? segment : segment.substring(0, dot));
             if (isReservedWindowsDeviceName(base)) {
                 throw new IllegalArgumentException(label + " segment must not use a reserved Windows device name");
             }
         }
+    }
+
+    private static String stripTrailingSpaceOrDot(String value) {
+        int end = value.length();
+        while (end > 0) {
+            int cp = Character.codePointBefore(value, end);
+            if (cp != '.' && !Character.isWhitespace(cp) && !Character.isSpaceChar(cp) && cp != '\ufeff') {
+                break;
+            }
+            end -= Character.charCount(cp);
+        }
+        return value.substring(0, end);
     }
 
     private static boolean isReservedWindowsDeviceName(String base) {

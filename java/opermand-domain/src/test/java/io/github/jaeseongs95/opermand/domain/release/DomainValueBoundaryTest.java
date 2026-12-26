@@ -432,4 +432,40 @@ class DomainValueBoundaryTest {
             null, OutputReferenceStateWire.PENDING, null, null, null, null))
             .isInstanceOf(IllegalArgumentException.class);
     }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4374")
+    @Test
+    @DisplayName("ApprovalData rejects hostless HTTP/HTTPS URIs while TestFsLinks rejects non-ASCII reserved names lexically")
+    void approvalDataHostAndTestFsLinksBoundaries() throws Exception {
+        for (String hostless : List.of("http:///foo", "https:///foo", "http://:8080/foo")) {
+            assertThatThrownBy(() -> io.github.jaeseongs95.opermand.domain.contract.ApprovalData.of(hostless))
+                .as(hostless)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
+        io.github.jaeseongs95.opermand.domain.contract.ApprovalData valid =
+            io.github.jaeseongs95.opermand.domain.contract.ApprovalData.of("https://example.com/approve");
+        assertThat(valid.ownerUrl()).isEqualTo("https://example.com/approve");
+        assertThat(valid.agentSelfApproval()).isFalse();
+
+        assertThatThrownBy(() -> io.github.jaeseongs95.opermand.testing.TestFsLinks.validateJunctionPath(
+            io.github.jaeseongs95.opermand.testing.TestFsLinks.syntheticPath("C:\\CON\u00A0.txt"), "test"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> io.github.jaeseongs95.opermand.testing.TestFsLinks.validateJunctionPath(
+            io.github.jaeseongs95.opermand.testing.TestFsLinks.syntheticPath("C:\\NUL\u3000.txt"), "test"))
+            .isInstanceOf(IllegalArgumentException.class);
+
+        byte[] utf8 = "ok-한글".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        assertThat(io.github.jaeseongs95.opermand.testing.TestFsLinks.readBoundedUtf8(new java.io.ByteArrayInputStream(utf8)))
+            .isEqualTo("ok-한글");
+        String nativeEncoding = System.getProperty("native.encoding");
+        if (nativeEncoding != null && java.nio.charset.Charset.isSupported(nativeEncoding)
+            && !java.nio.charset.Charset.forName(nativeEncoding).equals(java.nio.charset.StandardCharsets.UTF_8)) {
+            byte[] nativeBytes = "오류".getBytes(java.nio.charset.Charset.forName(nativeEncoding));
+            assertThat(io.github.jaeseongs95.opermand.testing.TestFsLinks.readBoundedUtf8(new java.io.ByteArrayInputStream(nativeBytes)))
+                .isEqualTo("오류");
+        }
+        byte[] nonUtf8 = new byte[]{(byte) 0x80, (byte) 0xFF, 'O', 'K'};
+        assertThat(io.github.jaeseongs95.opermand.testing.TestFsLinks.readBoundedUtf8(new java.io.ByteArrayInputStream(nonUtf8)))
+            .endsWith("OK");
+    }
 }

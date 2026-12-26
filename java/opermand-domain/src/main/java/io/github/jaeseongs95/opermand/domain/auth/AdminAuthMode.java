@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.domain.auth;
 
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -32,7 +33,7 @@ public enum AdminAuthMode {
         if (value == null || value.isBlank()) {
             return TOKEN;
         }
-        String normalized = value.trim().toLowerCase(Locale.ROOT);
+        String normalized = new Utf8Text(value).trimmed().value().toLowerCase(Locale.ROOT);
         return fromWireValue(normalized)
             .orElseThrow(() -> new IllegalArgumentException("Unsupported admin auth mode: " + value));
     }

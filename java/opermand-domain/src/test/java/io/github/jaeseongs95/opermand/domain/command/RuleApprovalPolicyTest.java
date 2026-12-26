@@ -212,9 +212,44 @@ class RuleApprovalPolicyTest {
         assertThat(SourceContract.fromWire("PYTHON_SOURCE_V1")).isEmpty();
         assertThat(SourceContract.fromWire("unknown")).isEmpty();
         TargetRule linuxDenied = RuleFixture.rule().denied("rm").build();
-        assertThat(linuxDenied.deniesWords(new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO), "$'\\x72\\x6d' -f /tmp/x")).isTrue();
-        assertThat(linuxDenied.deniesWords(new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO), "$'\\162\\155' -f /tmp/x")).isTrue();
-        assertThat(linuxDenied.deniesWords(new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO), "$'\\u0072m' -f /tmp/x")).isTrue();
+        CommandLineAnalysis incompleteAnalysis = new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO);
+        for (String deniedPosix : List.of(
+            "$'\\x72\\x6d' -f /tmp/x",
+            "$'\\162\\155' -f /tmp/x",
+            "$'\\u0072m' -f /tmp/x",
+            "# '\n$'\\x72\\x6d' /tmp/x",
+            "# \"\n$'\\x72\\x6d' /tmp/x",
+            "echo ok # '\n$'\\x72\\x6d' /tmp/x",
+            "r\\\nm /tmp/x",
+            "r\\\r\nm /tmp/x",
+            "{r,x}m /tmp/x",
+            "r{m,x} /tmp/x",
+            "r{l..n} /tmp/x"
+        )) {
+            assertThat(linuxDenied.deniesWords(incompleteAnalysis, deniedPosix)).as(deniedPosix).isTrue();
+        }
+        assertThat(linuxDenied.deniesWords(incompleteAnalysis, "echo ok")).isFalse();
+        assertThat(windowsRule.denies(incomplete, new CommandText("cm^\nd.exe /c whoami"))).isTrue();
+        assertThat(windowsRule.denies(incomplete, new CommandText("cm^\r\nd.exe /c whoami"))).isTrue();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1012")
+    @Test
+    @DisplayName("WindowsPolicyName rejects non-ASCII trailing whitespace and reserved DOS device segments consistently with WindowsRemotePath")
+    void windowsPolicyNameRejectsTrailingUnicodeSpaceAndReservedDevices() {
+        for (String rejected : List.of(
+            "C:\\a\u00A0\\tool.exe",
+            "C:\\CON .exe",
+            "C:\\NUL.exe",
+            "C:\\COM\u00B9.exe",
+            "C:\\PRN\u3000\\tool.exe"
+        )) {
+            assertThat(WindowsPolicyName.parse(rejected))
+                .as(rejected)
+                .isInstanceOf(NormalizedName.Rejected.class);
+        }
+        assertThat(WindowsPolicyName.parse("C:\\tools\\app.exe"))
+            .isInstanceOf(NormalizedName.Accepted.class);
     }
 
     private DecisionReason command(TargetRule rule, String text, CommandLineAnalysis analysis, boolean readOnly) {

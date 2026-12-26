@@ -29,6 +29,8 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
     /** What splits a command line into the words a denied name is looked for in (command-policy.mjs:98): everything that cannot be part of a program name. */
     private static final Pattern NOT_A_NAME_CHARACTER = Pattern.compile("[^A-Za-z0-9_.+-]+");
     private static final Pattern POSIX_OBFUSCATION = Pattern.compile("['\"\\\\]+");
+    private static final Pattern POSIX_LINE_CONT = Pattern.compile("\\\\\\r?\\n");
+    private static final Pattern WINDOWS_LINE_CONT = Pattern.compile("\\^\\r?\\n");
     private static final Pattern WINDOWS_ESCAPE = Pattern.compile("[`^]+");
     private static final Pattern WINDOWS_CONCAT = Pattern.compile("['\"\\u2018-\\u201e]\\s*+(?:\\)\\s*+)*+\\+\\s*+(?:\\(\\s*+)*+['\"\\u2018-\\u201e]");
     private static final Pattern WINDOWS_QUOTES = Pattern.compile("['\"\\u2018-\\u201e]+");
@@ -80,20 +82,139 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
             return deniesWindowsWords(analysis, text);
         }
         Set<String> words = new HashSet<>(List.of(NOT_A_NAME_CHARACTER.split(text)));
-        String stripped = POSIX_OBFUSCATION.matcher(text).replaceAll("");
+        String continued = POSIX_LINE_CONT.matcher(text).replaceAll("");
+        if (!continued.equals(text)) {
+            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(continued)));
+        }
+        String stripped = POSIX_OBFUSCATION.matcher(continued).replaceAll("");
         words.addAll(List.of(NOT_A_NAME_CHARACTER.split(stripped)));
-        if (text.indexOf('$') >= 0 || text.indexOf('\\') >= 0) {
-            String unescaped = SensitiveText.unescapePosixWord(text);
-            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(unescaped)));
-            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(POSIX_OBFUSCATION.matcher(unescaped).replaceAll(""))));
+        if (continued.indexOf('$') >= 0 || continued.indexOf('\\') >= 0) {
+            addPosixUnescapedLineWords(continued, words);
+        }
+        if (continued.indexOf('{') >= 0 && continued.indexOf('}') >= 0) {
+            addBraceExpandedWords(continued, words);
         }
         words.addAll(analysis.names());
         return deniedCommands.keys().stream().anyMatch(words::contains);
     }
 
+    private void addPosixUnescapedLineWords(String text, Set<String> words) {
+        String[] lines = text.split("\\r?\\n", -1);
+        for (String line : lines) {
+            String uncommented = stripPosixCommentQuoteAware(line);
+            if (uncommented.isEmpty()) {
+                continue;
+            }
+            String unescaped = SensitiveText.unescapePosixWord(uncommented);
+            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(unescaped)));
+            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(POSIX_OBFUSCATION.matcher(unescaped).replaceAll(""))));
+            if (unescaped.indexOf('{') >= 0 && unescaped.indexOf('}') >= 0) {
+                addBraceExpandedWords(unescaped, words);
+            }
+        }
+    }
+
+    private static String stripPosixCommentQuoteAware(String line) {
+        boolean inSingle = false;
+        boolean inDouble = false;
+        boolean escaped = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (escaped) {
+                escaped = false;
+                continue;
+            }
+            if (c == '\\' && !inSingle) {
+                escaped = true;
+                continue;
+            }
+            if (c == '\'' && !inDouble) {
+                inSingle = !inSingle;
+                continue;
+            }
+            if (c == '"' && !inSingle) {
+                inDouble = !inDouble;
+                continue;
+            }
+            if (c == '#' && !inSingle && !inDouble && (i == 0 || Character.isWhitespace(line.charAt(i - 1)))) {
+                return line.substring(0, i);
+            }
+        }
+        return line;
+    }
+
+    private void addBraceExpandedWords(String text, Set<String> words) {
+        int len = text.length();
+        int i = 0;
+        while (i < len) {
+            while (i < len && Character.isWhitespace(text.charAt(i))) {
+                i++;
+            }
+            int start = i;
+            int depth = 0;
+            while (i < len) {
+                char c = text.charAt(i);
+                if (c == '{') {
+                    depth++;
+                } else if (c == '}' && depth > 0) {
+                    depth--;
+                } else if (depth == 0 && (Character.isWhitespace(c) || c == ';' || c == '|' || c == '&')) {
+                    break;
+                }
+                i++;
+            }
+            if (i > start) {
+                String token = text.substring(start, i);
+                if (token.indexOf('{') >= 0 && token.indexOf('}') >= 0) {
+                    SensitiveText.BraceExpansionResult expanded = SensitiveText.expandBracesBounded(token);
+                    for (String form : expanded.forms()) {
+                        words.addAll(List.of(NOT_A_NAME_CHARACTER.split(form)));
+                    }
+                    if (expanded.truncated()) {
+                        String glob = SensitiveText.replaceBraceGroupsWithWildcard(token);
+                        for (String deniedKey : deniedCommands.keys()) {
+                            if (matchesSimpleGlob(glob, deniedKey)) {
+                                words.add(deniedKey);
+                            }
+                        }
+                    }
+                }
+            }
+            if (i < len && !Character.isWhitespace(text.charAt(i))) {
+                i++;
+            }
+        }
+    }
+
+    private static boolean matchesSimpleGlob(String pattern, String target) {
+        int p = 0;
+        int t = 0;
+        int star = -1;
+        int match = 0;
+        while (t < target.length()) {
+            if (p < pattern.length() && (pattern.charAt(p) == target.charAt(t) || pattern.charAt(p) == '?')) {
+                p++;
+                t++;
+            } else if (p < pattern.length() && pattern.charAt(p) == '*') {
+                star = p++;
+                match = t;
+            } else if (star != -1) {
+                p = star + 1;
+                t = ++match;
+            } else {
+                return false;
+            }
+        }
+        while (p < pattern.length() && pattern.charAt(p) == '*') {
+            p++;
+        }
+        return p == pattern.length();
+    }
+
     private boolean deniesWindowsWords(CommandLineAnalysis analysis, String text) {
         String lower = text.toLowerCase(Locale.ROOT);
-        String noEscapes = WINDOWS_ESCAPE.matcher(lower).replaceAll("");
+        String lineJoined = WINDOWS_LINE_CONT.matcher(lower).replaceAll("");
+        String noEscapes = WINDOWS_ESCAPE.matcher(lineJoined).replaceAll("");
         String concatJoined = WINDOWS_CONCAT.matcher(noEscapes).replaceAll("");
         String deobfuscated = WINDOWS_QUOTES.matcher(concatJoined).replaceAll("");
         Set<String> words = new HashSet<>();

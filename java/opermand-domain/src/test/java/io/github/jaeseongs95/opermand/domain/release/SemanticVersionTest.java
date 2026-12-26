@@ -42,6 +42,24 @@ class SemanticVersionTest {
         assertThat(compare("v10.0.0", "9.99.99")).isEqualTo(1);
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4373")
+    @Test
+    @DisplayName("SemVer build metadata rejects empty dot-separated identifiers and values longer than 64 characters")
+    void buildMetadataBoundaries() {
+        for (String invalid : new String[] {
+            "1.2.3+a..b",
+            "1.2.3+.",
+            "1.2.3+a.",
+            "1.2.3+.a",
+            "1.2.3+",
+            "1.2.3+" + "a".repeat(65)
+        }) {
+            assertThat(SemanticVersion.parse(invalid)).as("invalid build metadata '%s'", invalid).isEmpty();
+        }
+        assertThat(SemanticVersion.parse("1.2.3+exp.sha.5114f85")).map(SemanticVersion::normalized).hasValue("1.2.3");
+        assertThat(SemanticVersion.parse("1.2.3+" + "a".repeat(64))).map(SemanticVersion::normalized).hasValue("1.2.3");
+    }
+
     private static int compare(String left, String right) {
         return Integer.signum(SemanticVersion.parse(left).orElseThrow().compareTo(SemanticVersion.parse(right).orElseThrow()));
     }

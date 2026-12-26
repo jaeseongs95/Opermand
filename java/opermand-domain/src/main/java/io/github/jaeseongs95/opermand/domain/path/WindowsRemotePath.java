@@ -26,8 +26,7 @@ public record WindowsRemotePath(String value) implements RemotePath {
             throw new IllegalArgumentException("Use an absolute Windows regular-file path");
         }
         for (String part : SEPARATOR.split(value.substring(3), -1)) {
-            if (part.isEmpty() || ".".equals(part) || "..".equals(part) || hasForbiddenCharacter(part) || endsWithDotOrSpace(part)
-                || isReservedDeviceName(part)) {
+            if (isUnsafeWindowsSegment(part)) {
                 throw new IllegalArgumentException("Use a Windows regular-file path without reserved names or unsafe segments");
             }
         }
@@ -54,6 +53,12 @@ public record WindowsRemotePath(String value) implements RemotePath {
 
     private static boolean isSpaceLike(int cp) {
         return Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == '\ufeff';
+    }
+
+    /** Shared lexical check rejecting trailing dots/Unicode whitespace and reserved DOS device names in a Windows path segment. */
+    public static boolean isUnsafeWindowsSegment(String part) {
+        return part.isEmpty() || ".".equals(part) || "..".equals(part) || hasForbiddenCharacter(part) || endsWithDotOrSpace(part)
+            || isReservedDeviceName(part);
     }
 
     @Override

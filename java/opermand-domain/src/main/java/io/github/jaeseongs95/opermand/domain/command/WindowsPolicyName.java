@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.domain.command;
 
 import com.fasterxml.jackson.annotation.JsonValue;
+import io.github.jaeseongs95.opermand.domain.path.WindowsRemotePath;
 import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import java.util.Locale;
 import java.util.Objects;
@@ -58,8 +59,7 @@ public record WindowsPolicyName(@JsonValue String text) implements PolicyName {
         }
         String[] parts = PATH_SEPARATOR.split(value, -1);
         for (int index = 1; index < parts.length; index++) {
-            String part = parts[index];
-            if (part.isEmpty() || "..".equals(part) || part.endsWith(".") || part.endsWith(" ")) {
+            if (WindowsRemotePath.isUnsafeWindowsSegment(parts[index])) {
                 return Optional.empty();
             }
         }

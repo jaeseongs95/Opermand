@@ -210,16 +210,43 @@ class ClassifierBoundaryUnitTest {
             "pwsh -e:" + b64Id,
             "pwsh -COMMAND=\"sudo id\"",
             "pwsh -C\"sudo id\"",
-            "powershell.exe -COMMA \"sudo id\""
+            "powershell.exe -COMMA \"sudo id\"",
+            "powershell.exe /e " + b64Id,
+            "powershell.exe /ec " + b64Id,
+            "powershell.exe /ENCOD " + b64Id,
+            "powershell.exe /EncodedCommand " + b64Id,
+            "pwsh /e " + b64Id,
+            "pwsh /ENCOD " + b64Id,
+            "pwsh /c \"sudo id\"",
+            "pwsh /Command \"sudo id\"",
+            "pwsh /COMMA \"sudo id\"",
+            "powershell.exe -NoProfile \"sudo id\"",
+            "cmd /c powershell.exe -ExecutionPolicy Bypass -ENCOD " + b64Id
         )) {
             assertThat(classifier.classify(new CommandText(cmd)).commandClass())
                 .as("PowerShell variant %s", cmd)
                 .isEqualTo(CommandClass.PRIVILEGED);
         }
-        assertThat(classifier.classify(new CommandText("pwsh -ENCODED " + b64Rm)).commandClass())
-            .isEqualTo(CommandClass.DESTRUCTIVE);
-        assertThat(classifier.classify(new CommandText("powershell.exe -COMMA \"whoami\"")).commandClass())
-            .isEqualTo(CommandClass.DESTRUCTIVE);
+        for (String destructiveCmd : List.of(
+            "pwsh -ENCODED " + b64Rm,
+            "powershell.exe /enc " + b64Rm,
+            "pwsh /ENCOD " + b64Rm,
+            "powershell.exe -COMMA \"whoami\"",
+            "powershell.exe /c \"whoami\"",
+            "pwsh /COMMA \"whoami\"",
+            "powershell.exe -NoProfile whoami",
+            "cmd /c powershell.exe -NoProfile whoami",
+            "cmd /c powershell.exe -ExecutionPolicy Bypass -ENCOD " + java.util.Base64.getEncoder().encodeToString("whoami".getBytes(java.nio.charset.StandardCharsets.UTF_16LE)),
+            "echo whoami | powershell.exe /e " + java.util.Base64.getEncoder().encodeToString("whoami".getBytes(java.nio.charset.StandardCharsets.UTF_16LE))
+        )) {
+            assertThat(classifier.classify(new CommandText(destructiveCmd)).commandClass())
+                .as("PowerShell destructive variant %s", destructiveCmd)
+                .isEqualTo(CommandClass.DESTRUCTIVE);
+        }
+        assertThat(carriers.readsProgramFromStdin(List.of("powershell.exe", "/e", b64Id))).isFalse();
+        assertThat(carriers.positionalPowerShellProgram(List.of("powershell.exe", "-File", "script.ps1"), 0)).isEmpty();
+        assertThat(carriers.positionalPowerShellProgram(List.of("powershell.exe", "-NoProfile", "whoami"), 0))
+            .isPresent().get().extracting(ProgramCarriers.ProgramRef::program).isEqualTo("whoami");
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3618")

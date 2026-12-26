@@ -15,8 +15,10 @@ public record ApprovalData(String ownerUrl, boolean agentSelfApproval) {
         Objects.requireNonNull(ownerUrl, "ownerUrl");
         URI parsed = URI.create(ownerUrl);
         String scheme = parsed.getScheme();
-        if (!parsed.isAbsolute() || scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))) {
-            throw new IllegalArgumentException("ownerUrl must be an absolute http or https URI");
+        String host = parsed.getHost();
+        if (!parsed.isAbsolute() || scheme == null || (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme))
+            || host == null || host.isBlank()) {
+            throw new IllegalArgumentException("ownerUrl must be an absolute http or https URI with a host");
         }
         if (agentSelfApproval) {
             throw new IllegalArgumentException("The contract promises agentSelfApproval is false");

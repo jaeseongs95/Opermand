@@ -44,6 +44,9 @@ public record SensitiveText(String value) {
     private static final int MAX_PERCENT_DECODE_WORK = 1_000_000;
     private static final int MAX_BRACE_EXPANSIONS = 64;
     private static final int MAX_BRACE_DEPTH = 4;
+    private static final int MAX_BRACE_TOTAL_CHARS = 65_536;
+    private static final Pattern NUMERIC_SEQUENCE = Pattern.compile("(-?[0-9]{1,9})\\.\\.(-?[0-9]{1,9})(?:\\.\\.(-?[0-9]{1,9}))?");
+    private static final Pattern ALPHA_SEQUENCE = Pattern.compile("([A-Za-z])\\.\\.([A-Za-z])(?:\\.\\.(-?[0-9]{1,9}))?");
     private static final Set<String> ETC_SENSITIVE_ENTRIES = Set.of(
         "shadow", "shadow-", "gshadow", "gshadow-", "sudoers", "sudoers.d", "opermand", "opermand.env",
         "master.passwd", "crypttab", "krb5.keytab");
@@ -120,8 +123,14 @@ public record SensitiveText(String value) {
         }
         if (!Normalizer.isNormalized(text, Normalizer.Form.NFKC)) {
             String nfkc = Normalizer.normalize(text, Normalizer.Form.NFKC);
-            if (!nfkc.equals(text) && containsCredentialWithHidden(nfkc)) {
-                return true;
+            if (!nfkc.equals(text)) {
+                if (containsCredentialWithHidden(nfkc)) {
+                    return true;
+                }
+                String nfkcJoined = stripLineContinuations(nfkc);
+                if (!nfkcJoined.equals(nfkc) && containsCredentialWithHidden(nfkcJoined)) {
+                    return true;
+                }
             }
             if (!joined.equals(text)) {
                 String joinedNfkc = Normalizer.normalize(joined, Normalizer.Form.NFKC);
@@ -143,8 +152,14 @@ public record SensitiveText(String value) {
         }
         if (!Normalizer.isNormalized(text, Normalizer.Form.NFKC)) {
             String nfkc = nfkcWithoutSyntheticGlobs(text);
-            if (!nfkc.equals(text) && containsSensitivePlaceWithHidden(nfkc)) {
-                return true;
+            if (!nfkc.equals(text)) {
+                if (containsSensitivePlaceWithHidden(nfkc)) {
+                    return true;
+                }
+                String nfkcJoined = stripLineContinuations(nfkc);
+                if (!nfkcJoined.equals(nfkc) && containsSensitivePlaceWithHidden(nfkcJoined)) {
+                    return true;
+                }
             }
             if (!joined.equals(text)) {
                 String joinedNfkc = nfkcWithoutSyntheticGlobs(joined);
@@ -166,8 +181,14 @@ public record SensitiveText(String value) {
         }
         if (!Normalizer.isNormalized(text, Normalizer.Form.NFKC)) {
             String nfkc = nfkcWithoutSyntheticGlobs(text);
-            if (!nfkc.equals(text) && isSensitiveOptionFormsWithHidden(nfkc)) {
-                return true;
+            if (!nfkc.equals(text)) {
+                if (isSensitiveOptionFormsWithHidden(nfkc)) {
+                    return true;
+                }
+                String nfkcJoined = stripLineContinuations(nfkc);
+                if (!nfkcJoined.equals(nfkc) && isSensitiveOptionFormsWithHidden(nfkcJoined)) {
+                    return true;
+                }
             }
             if (!joined.equals(text)) {
                 String joinedNfkc = nfkcWithoutSyntheticGlobs(joined);
@@ -418,55 +439,196 @@ public record SensitiveText(String value) {
         return isSensitiveTokenFormsWithBraces(raw);
     }
 
+    record BraceExpansionResult(List<String> forms, boolean truncated) {
+    }
+
     private static boolean isSensitiveTokenFormsWithBraces(String raw) {
         if (isSensitiveTokenForms(raw)) {
             return true;
         }
-        if (raw.indexOf('{') < 0 || raw.indexOf('}') < 0 || raw.indexOf(',') < 0) {
+        if (raw.indexOf('{') < 0 || raw.indexOf('}') < 0) {
             return false;
         }
-        for (String expanded : expandBracesBounded(raw)) {
-            if (!expanded.equals(raw) && isSensitiveTokenForms(expanded)) {
+        BraceExpansionResult expanded = expandBracesBounded(raw);
+        for (String form : expanded.forms()) {
+            if (!form.equals(raw) && isSensitiveTokenForms(form)) {
                 return true;
             }
+        }
+        if (expanded.truncated()) {
+            String globbed = replaceBraceGroupsWithWildcard(raw);
+            return !globbed.equals(raw) && isSensitiveTokenForms(globbed);
         }
         return false;
     }
 
-    private static List<String> expandBracesBounded(String input) {
+    static BraceExpansionResult expandBracesBounded(String input) {
         List<String> results = new ArrayList<>();
         Deque<String> queue = new ArrayDeque<>();
         queue.add(input);
+        int totalChars = input.length();
         int depth = 0;
-        while (!queue.isEmpty() && results.size() < MAX_BRACE_EXPANSIONS && depth <= MAX_BRACE_DEPTH) {
+        boolean truncated = false;
+        while (!queue.isEmpty()) {
+            if (depth > MAX_BRACE_DEPTH) {
+                truncated = true;
+                break;
+            }
             int levelSize = queue.size();
-            for (int l = 0; l < levelSize && results.size() < MAX_BRACE_EXPANSIONS; l++) {
+            for (int l = 0; l < levelSize; l++) {
                 String current = queue.pollFirst();
-                int[] group = findTopLevelCommaBrace(current);
+                int[] group = findTopLevelExpandableBrace(current);
                 if (group == null) {
+                    if (results.size() >= MAX_BRACE_EXPANSIONS) {
+                        truncated = true;
+                        break;
+                    }
                     results.add(current);
                     continue;
                 }
                 String prefix = current.substring(0, group[0]);
                 String body = current.substring(group[0] + 1, group[1]);
                 String suffix = current.substring(group[1] + 1);
-                for (String alt : splitTopLevelCommas(body)) {
-                    if (results.size() + queue.size() >= MAX_BRACE_EXPANSIONS) {
-                        results.add(prefix + alt + suffix);
-                    } else {
-                        queue.addLast(prefix + alt + suffix);
-                    }
+                List<String> alternatives = expandBraceAlternatives(body, MAX_BRACE_EXPANSIONS - (results.size() + queue.size()));
+                if (alternatives == null) {
+                    truncated = true;
+                    break;
                 }
+                for (String alt : alternatives) {
+                    if (results.size() + queue.size() >= MAX_BRACE_EXPANSIONS) {
+                        truncated = true;
+                        break;
+                    }
+                    int nextLen = prefix.length() + alt.length() + suffix.length();
+                    if (totalChars + nextLen > MAX_BRACE_TOTAL_CHARS) {
+                        truncated = true;
+                        break;
+                    }
+                    totalChars += nextLen;
+                    queue.addLast(prefix + alt + suffix);
+                }
+                if (truncated) {
+                    break;
+                }
+            }
+            if (truncated) {
+                break;
             }
             depth++;
         }
-        while (!queue.isEmpty() && results.size() < MAX_BRACE_EXPANSIONS) {
-            results.add(queue.pollFirst());
-        }
-        return results;
+        return new BraceExpansionResult(results, truncated);
     }
 
-    private static int[] findTopLevelCommaBrace(String text) {
+    static String replaceBraceGroupsWithWildcard(String raw) {
+        StringBuilder out = new StringBuilder(raw.length());
+        int depth = 0;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '\\' && i + 1 < raw.length() && depth == 0) {
+                out.append(c).append(raw.charAt(i + 1));
+                i++;
+                continue;
+            }
+            if (c == '{') {
+                if (depth == 0) {
+                    out.append('*');
+                }
+                depth++;
+                continue;
+            }
+            if (c == '}' && depth > 0) {
+                depth--;
+                continue;
+            }
+            if (depth == 0) {
+                out.append(c);
+            }
+        }
+        return out.toString();
+    }
+
+    private static List<String> expandBraceAlternatives(String body, int remainingBudget) {
+        if (remainingBudget <= 0) {
+            return null;
+        }
+        List<String> sequence = expandSequenceBrace(body, remainingBudget);
+        if (sequence != null) {
+            return sequence.isEmpty() ? null : sequence;
+        }
+        List<String> parts = new ArrayList<>();
+        int start = 0;
+        int depth = 0;
+        for (int i = 0; i < body.length(); i++) {
+            char c = body.charAt(i);
+            if (c == '\\' && i + 1 < body.length()) {
+                i++;
+                continue;
+            }
+            if (c == '{') {
+                depth++;
+            } else if (c == '}' && depth > 0) {
+                depth--;
+            } else if (c == ',' && depth == 0) {
+                if (parts.size() + 1 > remainingBudget) {
+                    return null;
+                }
+                parts.add(body.substring(start, i));
+                start = i + 1;
+            }
+        }
+        if (parts.size() + 1 > remainingBudget) {
+            return null;
+        }
+        parts.add(body.substring(start));
+        return parts;
+    }
+
+    private static List<String> expandSequenceBrace(String body, int remainingBudget) {
+        if (body.indexOf("..") < 0 || body.indexOf(',') >= 0 || body.indexOf('{') >= 0) {
+            return null;
+        }
+        Matcher num = NUMERIC_SEQUENCE.matcher(body);
+        if (num.matches()) {
+            long from = Long.parseLong(num.group(1));
+            long to = Long.parseLong(num.group(2));
+            long step = num.group(3) == null ? 1L : Math.abs(Long.parseLong(num.group(3)));
+            if (step == 0L) {
+                step = 1L;
+            }
+            long dir = from <= to ? step : -step;
+            List<String> out = new ArrayList<>();
+            long count = 0;
+            for (long v = from; dir > 0 ? v <= to : v >= to; v += dir) {
+                if (++count > remainingBudget) {
+                    return List.of();
+                }
+                out.add(Long.toString(v));
+            }
+            return out;
+        }
+        Matcher alpha = ALPHA_SEQUENCE.matcher(body);
+        if (alpha.matches()) {
+            char from = alpha.group(1).charAt(0);
+            char to = alpha.group(2).charAt(0);
+            long step = alpha.group(3) == null ? 1L : Math.abs(Long.parseLong(alpha.group(3)));
+            if (step == 0L) {
+                step = 1L;
+            }
+            int dir = from <= to ? (int) Math.min(step, 256) : (int) -Math.min(step, 256);
+            List<String> out = new ArrayList<>();
+            long count = 0;
+            for (int ch = from; dir > 0 ? ch <= to : ch >= to; ch += dir) {
+                if (++count > remainingBudget) {
+                    return List.of();
+                }
+                out.add(Character.toString(ch));
+            }
+            return out;
+        }
+        return null;
+    }
+
+    private static int[] findTopLevelExpandableBrace(String text) {
         int start = -1;
         int depth = 0;
         boolean hasComma = false;
@@ -486,8 +648,9 @@ public record SensitiveText(String value) {
                 hasComma = true;
             } else if (c == '}' && depth > 0) {
                 depth--;
-                if (depth == 0) {
-                    if (hasComma) {
+                if (depth == 0 && start >= 0) {
+                    String body = text.substring(start + 1, i);
+                    if (hasComma || isSequenceBraceBody(body)) {
                         return new int[]{start, i};
                     }
                     start = -1;
@@ -497,27 +660,11 @@ public record SensitiveText(String value) {
         return null;
     }
 
-    private static List<String> splitTopLevelCommas(String body) {
-        List<String> parts = new ArrayList<>();
-        int start = 0;
-        int depth = 0;
-        for (int i = 0; i < body.length(); i++) {
-            char c = body.charAt(i);
-            if (c == '\\' && i + 1 < body.length()) {
-                i++;
-                continue;
-            }
-            if (c == '{') {
-                depth++;
-            } else if (c == '}' && depth > 0) {
-                depth--;
-            } else if (c == ',' && depth == 0) {
-                parts.add(body.substring(start, i));
-                start = i + 1;
-            }
+    private static boolean isSequenceBraceBody(String body) {
+        if (body.indexOf("..") < 0 || body.indexOf(',') >= 0 || body.indexOf('{') >= 0) {
+            return false;
         }
-        parts.add(body.substring(start));
-        return parts;
+        return NUMERIC_SEQUENCE.matcher(body).matches() || ALPHA_SEQUENCE.matcher(body).matches();
     }
 
     private static boolean isSensitiveTokenForms(String raw) {

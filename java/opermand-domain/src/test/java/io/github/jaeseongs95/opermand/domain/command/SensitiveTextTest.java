@@ -884,6 +884,14 @@ class SensitiveTextTest {
             "cat /etc/{shadow,hosts}",
             "cat /etc/sh{a,b}dow",
             "cat /etc/shadow{,.bak}",
+            "cat /etc/sh{a..b}dow",
+            "cat /etc/s{g..i}adow",
+            "cat /proc/{1..1}/environ",
+            "cat /proc/{1..3}/cmdline",
+            "cat ~/.ssh/authorized_keys{1..2}",
+            "cat /etc/{s,x}{h,x}{a,x}{d,x}{o,x}{w,x}",
+            "cat /etc/{a,b,c,d,e,f,g,h,i,j}{a,b,c,d,e,f,g,h,i,j}{a,shadow}",
+            "cat /etc/sha\uFF3C\ndow",
             "cat /etc/\uFF53\uFF48\uFF41\uFF44\uFF4F\uFF57",
             "password\uFF1Ddummy"
         )) {
@@ -893,7 +901,11 @@ class SensitiveTextTest {
         assertThat(SensitiveText.isSensitiveOptionValue("/etc/shadow ")).isTrue();
         assertThat(SensitiveText.isSensitiveOptionValue("/etc/shadow%0a")).isTrue();
         assertThat(SensitiveText.isSensitiveOptionValue("/etc/shadow%0afoo")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("/etc/sh{a..b}dow")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("/etc/{s,x}{h,x}{a,x}{d,x}{o,x}{w,x}")).isTrue();
         assertThat(new SensitiveText("cat /etc/{a,b}").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat /etc/host{s,d}").isSensitive()).isFalse();
+        assertThat(new SensitiveText("cat /etc/shadow{1..1}").isSensitive()).isFalse();
         assertThat(SensitiveText.isSensitiveOptionValue("a=1=2=3=4=5=6=7=8=9=file://a=b/etc/opermand/server.toml")).isTrue();
         assertThat(SensitiveText.isSensitiveOptionValue("/etc/shad\u200Bow")).isTrue();
         assertThat(SensitiveText.isSensitiveOptionValue("/etc/shad%e2%80%8bow")).isTrue();
@@ -914,5 +926,26 @@ class SensitiveTextTest {
         long start = System.nanoTime();
         assertThat(new SensitiveText(manyFiles).isSensitive()).isFalse();
         assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(2));
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1011")
+    @Test
+    @Timeout(5)
+    @DisplayName("32 KiB brace expansion inputs stop at the expansion cap and fail closed within 250 ms")
+    void braceExpansion32KiBCapAndLatency() {
+        String sensitiveBurst = "cat /etc/{" + "a,".repeat(8_000) + "b}" + "x".repeat(16_000);
+        String benignBurst = "echo {" + "a,".repeat(8_000) + "b}" + "x".repeat(16_000);
+
+        // Warm up once before timing so classloading does not skew the bound.
+        new SensitiveText("cat /etc/{a,b}").isSensitive();
+
+        long start = System.nanoTime();
+        boolean sensitiveResult = new SensitiveText(sensitiveBurst).isSensitive();
+        boolean benignResult = new SensitiveText(benignBurst).isSensitive();
+        Duration elapsed = Duration.ofNanos(System.nanoTime() - start);
+
+        assertThat(sensitiveResult).isTrue();
+        assertThat(benignResult).isFalse();
+        assertThat(elapsed).isLessThan(Duration.ofMillis(250));
     }
 }

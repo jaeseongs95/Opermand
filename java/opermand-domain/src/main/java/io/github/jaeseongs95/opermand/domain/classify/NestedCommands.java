@@ -167,6 +167,9 @@ final class NestedCommands {
                     continue;
                 }
                 Optional<ProgramRef> result = carriers.programAfterFlag(words, segment.rawWords(), i, spec.programBearingWords(), caseInsensitive, caseInsensitive);
+                if (result.isEmpty() && caseInsensitive) {
+                    result = carriers.positionalPowerShellProgram(words, i);
+                }
                 if (result.isPresent()) {
                     ProgramRef reference = result.orElseThrow();
                     consumedOperands.add(reference.index());
