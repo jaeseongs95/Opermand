@@ -153,7 +153,7 @@ class HistoryServiceTest {
         assertThat(service.page(new HistoryFilter(Set.of(), new TargetFilter.AnyTarget()), new HistoryCursor.FirstPage()).entries())
             .extracting(HistoryEntry::targetStatus).containsOnly(TargetStatus.DISABLED);
         assertThatThrownBy(() -> service.entry(ghost.id())).isInstanceOfSatisfying(RequestRefusedException.class,
-            e -> assertThat(e.code().name()).isEqualTo("OPERATION_NOT_FOUND"));
+            e -> assertThat(e.code()).isEqualTo(io.github.jaeseongs95.opermand.domain.error.RequestErrorCode.OPERATION_NOT_FOUND));
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-4040")

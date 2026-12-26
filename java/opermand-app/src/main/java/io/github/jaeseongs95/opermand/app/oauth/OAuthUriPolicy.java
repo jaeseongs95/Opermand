@@ -108,11 +108,11 @@ public final class OAuthUriPolicy {
     }
 
     private boolean matchesSingle(String candidate, URI candidateUri, String registered, OAuthRegistrationKind kind) {
-        if (candidate.equals(registered)) {
-            return true;
-        }
         if (registered.endsWith(WILDCARD_SUFFIX)) {
             return kind == OAuthRegistrationKind.MANUAL && matchesHttpsWildcard(candidateUri, registered);
+        }
+        if (candidate.equals(registered)) {
+            return true;
         }
         return matchesLoopbackDynamicPort(candidateUri, registered);
     }

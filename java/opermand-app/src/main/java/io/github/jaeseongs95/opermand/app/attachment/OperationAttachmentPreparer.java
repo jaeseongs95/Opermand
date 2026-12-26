@@ -75,7 +75,7 @@ public class OperationAttachmentPreparer {
                 }
             }
             return PreparedOperationAttachments.of(prepared);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             discardAll(activeStore, prepared.values(), e);
             throw e;
         }
@@ -121,11 +121,11 @@ public class OperationAttachmentPreparer {
         target.put(role, activeStore.prepare(role, text.getBytes(StandardCharsets.UTF_8)));
     }
 
-    private static void discardAll(AttachmentStore activeStore, Iterable<PreparedAttachment> attachments, RuntimeException primary) {
+    private static void discardAll(AttachmentStore activeStore, Iterable<PreparedAttachment> attachments, Throwable primary) {
         for (PreparedAttachment attachment : attachments) {
             try {
                 activeStore.discardPrepared(attachment.metadata().id());
-            } catch (RuntimeException cleanup) {
+            } catch (RuntimeException | Error cleanup) {
                 primary.addSuppressed(cleanup);
             }
         }

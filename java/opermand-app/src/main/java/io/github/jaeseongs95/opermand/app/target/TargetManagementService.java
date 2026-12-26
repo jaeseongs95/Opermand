@@ -183,6 +183,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
             ProfileAlias readAlias;
             ProfileAlias writeAlias;
             ManagedTargetSnapshot committed;
+            AtomicBoolean txCommitted = new AtomicBoolean(false);
             try {
                 if (mode == ProfileMode.DIRECT) {
                     if (id.value().length() > DIRECT_ID_MAX_CHARS) {
@@ -247,40 +248,34 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 validateResolvedTarget(target, profileMap);
 
                 ManagedTargetRecord targetRecord = new ManagedTargetRecord(target, TargetOrigin.MANAGED, now);
-                AtomicBoolean txCommitted = new AtomicBoolean(false);
-                try {
-                    committed = persistMutation(
-                        command.expectedVersion(),
-                        now,
-                        txCommitted,
-                        () -> {
-                            if (findTarget(store.loadAll(), id) != null) {
-                                throw new TargetManagementException(
-                                    TargetManagementError.ALREADY_EXISTS,
-                                    "Target '" + id.value() + "' already exists"
-                                );
-                            }
-                            for (ManagedProfileRecord p : ownedToUpsert) {
-                                store.upsertProfile(p);
-                            }
-                            store.upsertTarget(targetRecord);
-                            auditLog.append(new AuditEvent(
-                                AuditAction.TARGET_ATTACHED,
-                                new AuditSubject.TargetSubject(id),
-                                AuditActorKind.OWNER,
-                                sanitizeCorrelationKey(actor),
-                                "Attached target " + id.value() + " (" + mode.name() + ", enabled=" + command.enabled() + ")"
-                            ));
+                committed = persistMutation(
+                    command.expectedVersion(),
+                    now,
+                    txCommitted,
+                    () -> {
+                        if (findTarget(store.loadAll(), id) != null) {
+                            throw new TargetManagementException(
+                                TargetManagementError.ALREADY_EXISTS,
+                                "Target '" + id.value() + "' already exists"
+                            );
                         }
-                    );
-                } catch (RuntimeException ex) {
-                    if (!txCommitted.get()) {
-                        deleteSecretsBestEffort(createdSecrets);
+                        for (ManagedProfileRecord p : ownedToUpsert) {
+                            store.upsertProfile(p);
+                        }
+                        store.upsertTarget(targetRecord);
+                        auditLog.append(new AuditEvent(
+                            AuditAction.TARGET_ATTACHED,
+                            new AuditSubject.TargetSubject(id),
+                            AuditActorKind.OWNER,
+                            sanitizeCorrelationKey(actor),
+                            "Attached target " + id.value() + " (" + mode.name() + ", enabled=" + command.enabled() + ")"
+                        ));
                     }
-                    throw ex;
+                );
+            } catch (RuntimeException | Error ex) {
+                if (!txCommitted.get()) {
+                    deleteSecretsBestEffort(createdSecrets, ex);
                 }
-            } catch (RuntimeException ex) {
-                deleteSecretsBestEffort(createdSecrets);
                 throw ex;
             }
             registry.publish(committed);
@@ -317,6 +312,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
             Set<ProfileAlias> aliasesToEvict = new LinkedHashSet<>();
 
             ManagedTargetSnapshot committed;
+            AtomicBoolean txCommitted = new AtomicBoolean(false);
             try {
                 ProfileAlias nextReadAlias;
                 ProfileAlias nextWriteAlias;
@@ -445,37 +441,31 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 validateAllTargetsAfterUpdate(current, updatedTarget, profileMap);
 
                 ManagedTargetRecord updatedRecord = new ManagedTargetRecord(updatedTarget, existingRecord.origin(), now);
-                AtomicBoolean txCommitted = new AtomicBoolean(false);
-                try {
-                    committed = persistMutation(
-                        command.expectedVersion(),
-                        now,
-                        txCommitted,
-                        () -> {
-                            for (ManagedProfileRecord p : profilesToUpsert) {
-                                store.upsertProfile(p);
-                            }
-                            store.upsertTarget(updatedRecord);
-                            for (ManagedProfileRecord orphan : ownedToDeleteAfterCommit) {
-                                store.deleteProfile(orphan.alias());
-                            }
-                            auditLog.append(new AuditEvent(
-                                AuditAction.TARGET_UPDATED,
-                                new AuditSubject.TargetSubject(id),
-                                AuditActorKind.OWNER,
-                                sanitizeCorrelationKey(actor),
-                                "Updated target " + id.value() + " (enabled=" + command.enabled() + ", mode=" + mode.name() + ")"
-                            ));
+                committed = persistMutation(
+                    command.expectedVersion(),
+                    now,
+                    txCommitted,
+                    () -> {
+                        for (ManagedProfileRecord p : profilesToUpsert) {
+                            store.upsertProfile(p);
                         }
-                    );
-                } catch (RuntimeException ex) {
-                    if (!txCommitted.get()) {
-                        deleteSecretsBestEffort(createdSecrets);
+                        store.upsertTarget(updatedRecord);
+                        for (ManagedProfileRecord orphan : ownedToDeleteAfterCommit) {
+                            store.deleteProfile(orphan.alias());
+                        }
+                        auditLog.append(new AuditEvent(
+                            AuditAction.TARGET_UPDATED,
+                            new AuditSubject.TargetSubject(id),
+                            AuditActorKind.OWNER,
+                            sanitizeCorrelationKey(actor),
+                            "Updated target " + id.value() + " (enabled=" + command.enabled() + ", mode=" + mode.name() + ")"
+                        ));
                     }
-                    throw ex;
+                );
+            } catch (RuntimeException | Error ex) {
+                if (!txCommitted.get()) {
+                    deleteSecretsBestEffort(createdSecrets, ex);
                 }
-            } catch (RuntimeException ex) {
-                deleteSecretsBestEffort(createdSecrets);
                 throw ex;
             }
             registry.publish(committed);
@@ -861,6 +851,10 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     }
 
     private void deleteSecretsBestEffort(List<String> secretIds) {
+        deleteSecretsBestEffort(secretIds, null);
+    }
+
+    private void deleteSecretsBestEffort(List<String> secretIds, Throwable primary) {
         if (secretStore == null || secretIds.isEmpty()) {
             return;
         }
@@ -868,7 +862,10 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
             if (secretId != null && !secretId.isEmpty()) {
                 try {
                     secretStore.deleteIfExists(secretId);
-                } catch (RuntimeException ex) {
+                } catch (RuntimeException | Error ex) {
+                    if (primary != null) {
+                        primary.addSuppressed(ex);
+                    }
                     LOG.warn("Best-effort secret cleanup failed; continuing without masking prior outcome", ex);
                 }
             }

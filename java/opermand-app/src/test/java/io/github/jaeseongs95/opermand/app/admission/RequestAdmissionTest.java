@@ -303,7 +303,7 @@ class RequestAdmissionTest {
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3943")
     @Test
     @DisplayName("reusing a CancelSource across 5,000 settled queued requests retains zero listeners and zero CompletableFuture dependents")
-    void reusedCancelSourceRetainsNoNodesAfterManyWaits() throws Exception {
+    void reusedCancelSourceRetainsNoNodesAfterManyWaits() {
         RequestAdmission admission = entrance(1, 2, Duration.ofSeconds(30), 0);
         CancelSource sharedCancel = new CancelSource();
         for (int i = 0; i < 5_000; i++) {

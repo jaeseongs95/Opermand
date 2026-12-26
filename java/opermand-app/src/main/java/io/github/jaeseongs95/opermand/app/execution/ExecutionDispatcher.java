@@ -186,7 +186,16 @@ public class ExecutionDispatcher implements ApplicationListener<ContextClosedEve
         Objects.requireNonNull(timeout, "timeout");
         open.set(false);
         requested.set(false);
-        long timeoutNanos = Math.max(0L, timeout.toNanos());
+        long timeoutNanos;
+        if (timeout.isNegative() || timeout.isZero()) {
+            timeoutNanos = 0L;
+        } else {
+            try {
+                timeoutNanos = timeout.toNanos();
+            } catch (ArithmeticException overflow) {
+                timeoutNanos = Long.MAX_VALUE;
+            }
+        }
         long deadlineNanos = System.nanoTime() + timeoutNanos;
         synchronized (drainMonitor) {
             while (drainInProgress && drainThread != Thread.currentThread()) {

@@ -244,7 +244,7 @@ public class TransferOutcomes {
             case TRANSPORT_LOST -> readOnlyFailure(ExecutionReason.TRANSPORT_LOST, new ExecutionFailure.Classified(ExecutionStage.SSH_EXECUTION,
                 ExecutionErrorCode.SSH_EXECUTION_FAILED, RemoteOutcome.NOT_STARTED), List.of("SSH_EXECUTION_FAILED: The connection was lost before the target was changed."));
             case DEADLINE -> new ExecutionOutcome(ExecutionReason.DEADLINE, RemoteState.NOT_DISPATCHED, new ExitStatus.NoExit(), SignalDelivery.NOT_SENT, CleanupState.COMPLETE,
-                Reconciliation.NOT_REQUIRED, OutputState.NOT_REPORTED, CaptureState.NOT_REPORTED, new TimeoutMs.After(Math.max(1L, deadline.toMillis())),
+                Reconciliation.NOT_REQUIRED, OutputState.NOT_REPORTED, CaptureState.NOT_REPORTED, new TimeoutMs.After(toPositiveMillisSaturated(deadline)),
                 new StreamCapture.NotCaptured(), new StreamCapture.NotCaptured(), new ExecutionFailure.Unclassified(), ResultFlag.FAILED,
                 List.of("The time limit of the transfer was reached before the target was changed."), new CompletionEvidence.NoEvidence());
             case CANCELLED -> readOnlyFailure(ExecutionReason.CANCEL, new ExecutionFailure.Unclassified(), List.of("The transfer was cancelled before the target was changed."));
@@ -301,5 +301,16 @@ public class TransferOutcomes {
             case UNTRUSTED_OWNER, MISSING_DACL, UNSAFE_ANCESTOR, UNTRUSTED_WRITER, UNSUPPORTED_ACE, SECURITY_DESCRIPTOR_TOO_LARGE ->
                 "The ownership and access checks of the target refused the file.";
         };
+    }
+
+    private static long toPositiveMillisSaturated(Duration deadline) {
+        if (deadline.isNegative() || deadline.isZero()) {
+            return 1L;
+        }
+        try {
+            return Math.max(1L, deadline.toMillis());
+        } catch (ArithmeticException overflow) {
+            return Long.MAX_VALUE;
+        }
     }
 }

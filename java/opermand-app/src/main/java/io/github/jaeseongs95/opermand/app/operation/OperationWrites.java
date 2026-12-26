@@ -57,7 +57,7 @@ public class OperationWrites {
         Operation stored;
         try {
             stored = Objects.requireNonNull(writeTx.execute(_ -> journal.save(next, expectedVersion, prepared, beforeWrite)), "stored");
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             attachments.discard(prepared);
             throw e;
         }

@@ -300,6 +300,85 @@ class ImportRunnerUnitTest {
                 .run(new DefaultApplicationArguments())
         ).isInstanceOf(AssertionError.class).hasMessageContaining("simulated fatal migration error");
         assertThat(errOrphan).doesNotExist();
+
+        // First orphan deletion IOException must not stop deleting remaining orphans, and cleanup failures stay suppressed on primary Error.
+        Path multiRoot = tempDir.resolve("data-multi-orphan");
+        StorageRoots multiRoots = new StorageRoots(multiRoot.resolve("artifacts"), multiRoot.resolve("outputs"));
+        Files.createDirectories(multiRoots.attachments());
+        Path orphan1 = multiRoots.attachments().resolve("01-orphan.bin");
+        Path orphan2 = multiRoots.attachments().resolve("02-orphan.bin");
+        MigrationReport multiReport = new MigrationReport(MigrationReport.Mode.IMPORT);
+        MigrationInput multiInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of(), 10, multiReport);
+        PlatformTransactionManager multiErrTx = writingTxManager(() -> {
+            try {
+                Files.writeString(orphan1, "one", StandardCharsets.UTF_8);
+                Files.writeString(orphan2, "two", StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            throw new AssertionError("primary multi failure");
+        });
+        java.util.concurrent.atomic.AtomicInteger walkIdx = new java.util.concurrent.atomic.AtomicInteger();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            new ImportRunner(multiInput, () -> { }, new EmptyHistory(), null, multiErrTx, multiRoots)
+                .runWithWalker((root, visitor) -> {
+                    if (walkIdx.incrementAndGet() == 1) {
+                        Files.walkFileTree(root, visitor);
+                        return;
+                    }
+                    visitor.visitFileFailed(orphan1, new java.nio.file.AccessDeniedException(orphan1.toString()));
+                    visitor.visitFile(orphan2, Files.readAttributes(orphan2, java.nio.file.attribute.BasicFileAttributes.class));
+                })
+        ).isInstanceOfSatisfying(AssertionError.class, err -> {
+            assertThat(err).hasMessageContaining("primary multi failure");
+            assertThat(err.getSuppressed()).anyMatch(s -> s instanceof java.nio.file.AccessDeniedException);
+        });
+        assertThat(orphan2).doesNotExist();
+        // Real visitFile delete failure via read-only/unremovable directory substituted at orphan1 (Files.deleteIfExists throws DirectoryNotEmptyException)
+        Path dirFailRoot = tempDir.resolve("data-dir-delete-fail");
+        StorageRoots dirFailRoots = new StorageRoots(dirFailRoot.resolve("artifacts"), dirFailRoot.resolve("outputs"));
+        Files.createDirectories(dirFailRoots.attachments());
+        Path fakeFile = Files.createDirectories(dirFailRoots.attachments().resolve("01-nonempty-dir"));
+        Files.writeString(fakeFile.resolve("child.txt"), "x", StandardCharsets.UTF_8);
+        Path realOrphan = dirFailRoots.attachments().resolve("02-real-orphan.bin");
+        MigrationInput dirFailInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of(), 10, new MigrationReport(MigrationReport.Mode.IMPORT));
+        PlatformTransactionManager dirFailTx = writingTxManager(() -> {
+            try {
+                Files.writeString(realOrphan, "delete-me", StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            throw new AssertionError("primary visitFile delete failure");
+        });
+        java.nio.file.attribute.BasicFileAttributes regularAttrs = Files.readAttributes(realOrphan.getParent().getParent(), java.nio.file.attribute.BasicFileAttributes.class);
+        java.util.concurrent.atomic.AtomicInteger walkIdx2 = new java.util.concurrent.atomic.AtomicInteger();
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            new ImportRunner(dirFailInput, () -> { }, new EmptyHistory(), null, dirFailTx, dirFailRoots)
+                .runWithWalker((root, visitor) -> {
+                    if (walkIdx2.incrementAndGet() == 1) {
+                        Files.walkFileTree(root, visitor);
+                        return;
+                    }
+                    // Passing regular-file attributes for a non-empty directory makes Files.deleteIfExists throw DirectoryNotEmptyException inside visitFile.
+                    java.nio.file.attribute.BasicFileAttributes fakeRegular = new java.nio.file.attribute.BasicFileAttributes() {
+                        @Override public java.nio.file.attribute.FileTime lastModifiedTime() { return regularAttrs.lastModifiedTime(); }
+                        @Override public java.nio.file.attribute.FileTime lastAccessTime() { return regularAttrs.lastAccessTime(); }
+                        @Override public java.nio.file.attribute.FileTime creationTime() { return regularAttrs.creationTime(); }
+                        @Override public boolean isRegularFile() { return true; }
+                        @Override public boolean isDirectory() { return false; }
+                        @Override public boolean isSymbolicLink() { return false; }
+                        @Override public boolean isOther() { return false; }
+                        @Override public long size() { return 0L; }
+                        @Override public Object fileKey() { return null; }
+                    };
+                    visitor.visitFile(fakeFile, fakeRegular);
+                    visitor.visitFile(realOrphan, Files.readAttributes(realOrphan, java.nio.file.attribute.BasicFileAttributes.class));
+                })
+        ).isInstanceOfSatisfying(AssertionError.class, err -> {
+            assertThat(err).hasMessageContaining("primary visitFile delete failure");
+            assertThat(err.getSuppressed()).anyMatch(s -> s instanceof java.nio.file.DirectoryNotEmptyException);
+        });
+        assertThat(realOrphan).doesNotExist();
     }
 
     private static ImportRunner createRollbackImportRunner(Path legacyDir, StorageRoots roots, MigrationReport report) {

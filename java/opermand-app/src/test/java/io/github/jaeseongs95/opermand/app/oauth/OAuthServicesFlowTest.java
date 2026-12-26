@@ -1957,7 +1957,7 @@ class OAuthServicesFlowTest {
                 LoadedSigningKey loaded = new LoadedSigningKey(keyId, kp.getPrivate(), kp.getPublic(), x);
                 keys.put(keyId.value(), loaded);
                 return loaded;
-            } catch (Exception e) {
+            } catch (java.security.GeneralSecurityException e) {
                 throw new IllegalStateException(e);
             }
         }

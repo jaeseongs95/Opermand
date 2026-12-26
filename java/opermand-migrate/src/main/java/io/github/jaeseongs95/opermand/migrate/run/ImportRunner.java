@@ -97,8 +97,8 @@ public final class ImportRunner implements ApplicationRunner {
             report.imported(tally.written, tally.unknown);
         } catch (RuntimeException | Error e) {
             if (!committed) {
-                discardPrepared(preparedPlans);
-                cleanupNewAttachments(attachmentsBefore, walker);
+                discardPrepared(preparedPlans, e);
+                cleanupNewAttachments(attachmentsBefore, walker, e);
             }
             if (e instanceof Error error) {
                 throw error;
@@ -120,11 +120,12 @@ public final class ImportRunner implements ApplicationRunner {
         }
     }
 
-    private void discardPrepared(List<HistoryWriter.PreparedPlan> preparedPlans) {
+    private void discardPrepared(List<HistoryWriter.PreparedPlan> preparedPlans, Throwable primary) {
         for (HistoryWriter.PreparedPlan prepared : preparedPlans) {
             try {
                 writer.discard(prepared);
             } catch (RuntimeException | Error ex) {
+                primary.addSuppressed(ex);
                 LOG.warn("Best-effort discard of prepared migration attachments failed for {}", prepared.plan().id().value(), ex);
             }
         }
@@ -173,7 +174,7 @@ public final class ImportRunner implements ApplicationRunner {
         return files;
     }
 
-    private void cleanupNewAttachments(Set<Path> before, AttachmentWalker walker) {
+    private void cleanupNewAttachments(Set<Path> before, AttachmentWalker walker, Throwable primary) {
         Path attachments = roots.attachments();
         try {
             Path safeAttachments = io.github.jaeseongs95.opermand.store.storage.PrivateFileVault.validateNoLinkOrReparseInChain(attachments);
@@ -191,20 +192,27 @@ public final class ImportRunner implements ApplicationRunner {
                 }
 
                 @Override
-                public @NonNull FileVisitResult visitFile(@NonNull Path candidate, @NonNull BasicFileAttributes attrs) throws IOException {
+                public @NonNull FileVisitResult visitFile(@NonNull Path candidate, @NonNull BasicFileAttributes attrs) {
                     if (attrs.isRegularFile() && !attrs.isSymbolicLink() && !attrs.isOther() && !before.contains(candidate)) {
-                        Files.deleteIfExists(candidate);
+                        try {
+                            Files.deleteIfExists(candidate);
+                        } catch (IOException | RuntimeException | Error ex) {
+                            primary.addSuppressed(ex);
+                            LOG.warn("Best-effort rollback attachment cleanup failed for {}", candidate, ex);
+                        }
                     }
                     return FileVisitResult.CONTINUE;
                 }
 
                 @Override
                 public @NonNull FileVisitResult visitFileFailed(@NonNull Path file, @NonNull IOException exc) {
+                    primary.addSuppressed(exc);
                     LOG.warn("Best-effort rollback attachment cleanup skipped unreadable path {}", file, exc);
                     return FileVisitResult.CONTINUE;
                 }
             });
-        } catch (IOException | RuntimeException ex) {
+        } catch (IOException | RuntimeException | Error ex) {
+            primary.addSuppressed(ex);
             LOG.warn("Best-effort rollback attachment cleanup failed under {}", attachments, ex);
         }
     }

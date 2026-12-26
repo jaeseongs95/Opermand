@@ -299,7 +299,7 @@ public class DirectTransferService {
         try {
             return Objects.requireNonNull(writeTx.execute(_ -> registry.appendIdempotent(id, sequence, chunk, clock.instant().plus(times.upload()))),
                 "appended");
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             try {
                 // Only roll back bytes if the DB write truly failed without advancing chunkCount/receivedBytes
                 // (prevents truncating data committed by a winning concurrent chunk or post-commit exception).
@@ -311,7 +311,7 @@ public class DirectTransferService {
                         payloads.truncate(id, previousBytes);
                     }
                 }
-            } catch (RuntimeException cleanupEx) {
+            } catch (RuntimeException | Error cleanupEx) {
                 ex.addSuppressed(cleanupEx);
             }
             throw ex;

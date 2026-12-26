@@ -94,8 +94,8 @@ public final class OAuthKeyAdminService {
                 ));
                 return repository.listSigningKeys();
             });
-        } catch (RuntimeException e) {
-            deleteKeyFileSafely(keyDir, replacement.keyId());
+        } catch (RuntimeException | Error e) {
+            deleteKeyFileSafely(keyDir, replacement.keyId(), e);
             throw e;
         }
         List<SigningKeyRow> safeRows = updatedRows == null ? List.of() : updatedRows;
@@ -126,9 +126,9 @@ public final class OAuthKeyAdminService {
         ForceRetireOutcome outcome;
         try {
             outcome = tx.execute(_ -> executeForceRetireTransaction(keyId, replacement, now));
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             if (replacement != null) {
-                deleteKeyFileSafely(keyDir, replacement.keyId());
+                deleteKeyFileSafely(keyDir, replacement.keyId(), e);
             }
             throw e;
         }
@@ -175,10 +175,22 @@ public final class OAuthKeyAdminService {
     }
 
     private void deleteKeyFileSafely(Path keyDir, OAuthKeyId keyId) {
+        deleteKeyFileSafely(keyDir, keyId, null);
+    }
+
+    private void deleteKeyFileSafely(Path keyDir, OAuthKeyId keyId, Throwable primary) {
         try {
             keyStore.deleteKeyFileIfExists(keyDir, keyId);
         } catch (UncheckedIOException | UnsafeStorageException e) {
+            if (primary != null) {
+                primary.addSuppressed(e);
+            }
             LOG.warn("Failed to delete OAuth signing key file {}", keyId.value(), e);
+        } catch (RuntimeException | Error e) {
+            if (primary != null) {
+                primary.addSuppressed(e);
+            }
+            LOG.warn("Unexpected failure deleting OAuth signing key file {}", keyId.value(), e);
         }
     }
 

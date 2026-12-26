@@ -58,7 +58,15 @@ public class RunningExecutions {
         if (running.isEmpty()) {
             return true;
         }
-        long remainingNanos = timeout.toNanos();
+        long remainingNanos;
+        if (timeout.isNegative() || timeout.isZero()) {
+            return running.isEmpty();
+        }
+        try {
+            remainingNanos = timeout.toNanos();
+        } catch (ArithmeticException overflow) {
+            remainingNanos = Long.MAX_VALUE;
+        }
         if (remainingNanos <= 0L) {
             return running.isEmpty();
         }

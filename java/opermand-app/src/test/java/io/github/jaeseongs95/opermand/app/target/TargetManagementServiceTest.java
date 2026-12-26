@@ -2037,4 +2037,216 @@ class TargetManagementServiceTest {
                 assertThat(ex.getMessage()).isEqualTo(field + " has invalid characters");
             });
     }
+
+    @VeridgerCase("SSH_PORTAL-TC-SEC-1013")
+    @Test
+    @DisplayName("attach and update preserve committed secrets on post-commit RuntimeException and clean up exactly once on pre-commit RuntimeException or Error")
+    void attachAndUpdatePreserveSecretsPostCommitAndCleanOncePreCommit() {
+        ManagedTargetSnapshot seed = new ManagedTargetSnapshot(1L, NOW, List.of(), List.of());
+        InMemoryTargetStore store = new InMemoryTargetStore();
+        AtomicInteger deleteCalls = new AtomicInteger();
+        AtomicBoolean failCleanup = new AtomicBoolean();
+        var trackingSecrets = new TargetSecretStore() {
+            final Map<String, String> stored = new HashMap<>();
+            final AtomicInteger seq = new AtomicInteger();
+
+            @Override
+            public String store(ProfileAlias alias, TargetSecretKind kind, SecretValue secret) {
+                String id = String.format("%048x", seq.incrementAndGet());
+                stored.put(id, alias.value() + ":" + kind.name());
+                return id;
+            }
+
+            @Override
+            public SecretResolution resolve(String secretId, ProfileAlias alias, TargetSecretKind kind) {
+                return stored.containsKey(secretId) ? new SecretResolution.Found(SecretValue.of("ok")) : new SecretResolution.Missing();
+            }
+
+            @Override
+            public void deleteIfExists(String secretId) {
+                deleteCalls.incrementAndGet();
+                stored.remove(secretId);
+                if (failCleanup.get()) {
+                    throw new IllegalStateException("cleanup boom");
+                }
+            }
+        };
+
+        final class TxStatus extends SimpleTransactionStatus {
+            final boolean readOnly;
+            TxStatus(boolean readOnly) {
+                this.readOnly = readOnly;
+            }
+        }
+
+        // 1. Post-commit RuntimeException on attach (afterCommit already fired) preserves committed secrets
+        AtomicBoolean failAttachAfterCommit = new AtomicBoolean();
+        PlatformTransactionManager afterCommitFailTx = new PlatformTransactionManager() {
+            private InMemoryTargetStore.Checkpoint cp;
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition def) {
+                boolean readOnly = def != null && def.isReadOnly();
+                if (!readOnly) {
+                    cp = store.checkpoint();
+                }
+                return new TxStatus(readOnly);
+            }
+            @Override public void commit(@NonNull TransactionStatus status) {
+                if (((TxStatus) status).readOnly) {
+                    return;
+                }
+                cp = null;
+                if (failAttachAfterCommit.get()) {
+                    org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                        .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+                    throw new IllegalStateException("afterCommit failure");
+                }
+            }
+            @Override public void rollback(@NonNull TransactionStatus status) {
+                if (!((TxStatus) status).readOnly && cp != null) {
+                    store.restore(cp);
+                    cp = null;
+                }
+            }
+        };
+        TargetManagementService syncAttachSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()), store, trackingSecrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> { },
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L), _ -> { },
+            afterCommitFailTx, new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        syncAttachSvc.run();
+        failAttachAfterCommit.set(true);
+        int beforeAttach = deleteCalls.get();
+        int storedBeforeAttach = trackingSecrets.stored.size();
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertThatThrownBy(() -> syncAttachSvc.attach(
+                directAttach(1L, "pcattach", "10.0.0.20", null, SecretValue.of("pw-keep")), "owner"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("afterCommit failure");
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+        assertThat(trackingSecrets.stored.size()).isEqualTo(storedBeforeAttach + 2);
+        assertThat(deleteCalls.get()).isEqualTo(beforeAttach);
+
+        // 2. Pre-commit RuntimeException on attach deletes the 2 created secrets exactly once (not twice)
+        InMemoryTargetStore preCommitStore = new InMemoryTargetStore();
+        AtomicBoolean failPreCommit = new AtomicBoolean();
+        AtomicBoolean throwError = new AtomicBoolean();
+        PlatformTransactionManager preCommitFailTx = new PlatformTransactionManager() {
+            private InMemoryTargetStore.Checkpoint cp;
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition def) {
+                boolean readOnly = def != null && def.isReadOnly();
+                if (!readOnly) {
+                    cp = preCommitStore.checkpoint();
+                }
+                return new TxStatus(readOnly);
+            }
+            @Override public void commit(@NonNull TransactionStatus status) {
+                if (((TxStatus) status).readOnly || !failPreCommit.get()) {
+                    return;
+                }
+                if (cp != null) {
+                    preCommitStore.restore(cp);
+                    cp = null;
+                }
+                if (throwError.get()) {
+                    throw new AssertionError("pre-commit fatal error");
+                }
+                throw new IllegalStateException("pre-commit runtime error");
+            }
+            @Override public void rollback(@NonNull TransactionStatus status) {
+                if (!((TxStatus) status).readOnly && cp != null) {
+                    preCommitStore.restore(cp);
+                    cp = null;
+                }
+            }
+        };
+        TargetManagementService preCommitSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()), preCommitStore, trackingSecrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> { },
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L), _ -> { },
+            preCommitFailTx, new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        preCommitSvc.run();
+        failPreCommit.set(true);
+        int beforeRuntime = deleteCalls.get();
+        assertThatThrownBy(() -> preCommitSvc.attach(
+            directAttach(1L, "preex", "10.0.0.21", null, SecretValue.of("pw-clean")), "owner"))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("pre-commit runtime error");
+        assertThat(deleteCalls.get() - beforeRuntime).isEqualTo(2);
+
+        // 3. Pre-commit Error deletes the 2 created secrets exactly once and attaches cleanup failure as suppressed
+        throwError.set(true);
+        failCleanup.set(true);
+        int beforeError = deleteCalls.get();
+        assertThatThrownBy(() -> preCommitSvc.attach(
+            directAttach(1L, "preerr", "10.0.0.22", null, SecretValue.of("pw-clean-err")), "owner"))
+            .isInstanceOfSatisfying(AssertionError.class, err -> {
+                assertThat(err).hasMessageContaining("pre-commit fatal error");
+                assertThat(err.getSuppressed()).anyMatch(s -> s instanceof IllegalStateException && s.getMessage().contains("cleanup boom"));
+            });
+        assertThat(deleteCalls.get() - beforeError).isEqualTo(2);
+
+        // 4. Post-commit RuntimeException on update preserves newly created secrets
+        failCleanup.set(false);
+        InMemoryTargetStore updStore = new InMemoryTargetStore();
+        AtomicBoolean failUpdateAfterCommit = new AtomicBoolean();
+        PlatformTransactionManager updTx = new PlatformTransactionManager() {
+            private InMemoryTargetStore.Checkpoint cp;
+            @Override public @NonNull TransactionStatus getTransaction(TransactionDefinition def) {
+                boolean readOnly = def != null && def.isReadOnly();
+                if (!readOnly) {
+                    cp = updStore.checkpoint();
+                }
+                return new TxStatus(readOnly);
+            }
+            @Override public void commit(@NonNull TransactionStatus status) {
+                if (((TxStatus) status).readOnly) {
+                    return;
+                }
+                cp = null;
+                if (failUpdateAfterCommit.get()) {
+                    org.springframework.transaction.support.TransactionSynchronizationManager.getSynchronizations()
+                        .forEach(org.springframework.transaction.support.TransactionSynchronization::afterCommit);
+                    throw new IllegalStateException("update afterCommit failure");
+                }
+            }
+            @Override public void rollback(@NonNull TransactionStatus status) {
+                if (!((TxStatus) status).readOnly && cp != null) {
+                    updStore.restore(cp);
+                    cp = null;
+                }
+            }
+        };
+        TargetManagementService updSvc = new TargetManagementService(
+            new LiveTargetRegistry(seed, new Sha256Digester()), updStore, trackingSecrets,
+            _ -> new ActiveTargetWorkCheck.TargetBusyStatus(0, 0), _ -> { },
+            _ -> new SshConnectionTester.ConnectionTestResult.Reachable(1L), _ -> { },
+            updTx, new Sha256Digester(), Clock.fixed(NOW, ZoneOffset.UTC), seed
+        );
+        updSvc.run();
+        updSvc.attach(directAttach(1L, "pcupd", "10.0.0.23", null, SecretValue.of("pw-v1")), "owner");
+        failUpdateAfterCommit.set(true);
+        int beforeUpd = deleteCalls.get();
+        int storedBeforeUpd = trackingSecrets.stored.size();
+        org.springframework.transaction.support.TransactionSynchronizationManager.initSynchronization();
+        try {
+            assertThatThrownBy(() -> updSvc.update(new TargetId("pcupd"), new TargetManagementPort.UpdateTargetCommand(
+                2L, "PCUpd", TargetOs.LINUX, true, ProfileMode.DIRECT,
+                "10.0.0.23", 22, "ops", PIN, null, AuthMethod.PASSWORD,
+                null, "/srv", false, null, false,
+                SecretUpdateAction.REPLACE, SecretValue.of("pw-v2"), SecretUpdateAction.KEEP, null, SecretUpdateAction.KEEP, null,
+                null, null, "/srv", null, null, null, 10, 4
+            ), "owner"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("update afterCommit failure");
+        } finally {
+            org.springframework.transaction.support.TransactionSynchronizationManager.clearSynchronization();
+        }
+        assertThat(trackingSecrets.stored.size()).isEqualTo(storedBeforeUpd + 2);
+        assertThat(deleteCalls.get()).isEqualTo(beforeUpd);
+    }
 }

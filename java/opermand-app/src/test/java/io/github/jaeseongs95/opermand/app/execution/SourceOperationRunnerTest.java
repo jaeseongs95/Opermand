@@ -164,7 +164,13 @@ class SourceOperationRunnerTest {
         Operation pending = pendingSourceOperation(OP_ID_2, linux, s2, "[]", "/", Elevation.NONE);
         Operation expired = pending.expire(NOW.plusSeconds(60));
         registry.onTerminal(expired);
-        registry.remove(OP_ID_2);
+        assertThat(registry.size()).isZero();
+        assertThat(registry.totalBytes()).isZero();
+
+        // remove() independently clears an active non-terminal entry without going through onTerminal().
+        registry.register(OP_ID_3, s3);
+        assertThat(registry.size()).isEqualTo(1);
+        registry.remove(OP_ID_3);
         assertThat(registry.size()).isZero();
         assertThat(registry.totalBytes()).isZero();
     }
@@ -312,13 +318,13 @@ class SourceOperationRunnerTest {
         ResolvedTarget winNoPy = resolvedWindows(Setting.unset());
         Operation opNoPy = startingSourceOperation(OP_ID_2, winNoPy, source, "[]", "C:\\", Elevation.NONE);
         registry.register(OP_ID_2, source);
-        SourceOperationRunner noPyRunner = new SourceOperationRunner((_, _, _) -> {
+        SourceOperationRunner missingPythonRunner = new SourceOperationRunner((_, _, _) -> {
             throw new AssertionError("must not execute");
         }, id -> id.equals(WIN_ID) ? new TargetLookup.Found(winNoPy) : new TargetLookup.NotRegistered(id),
             new TargetPlatformRegistry(List.of(linuxPlatform, windowsPlatform)),
             outputWriter(new FakeManifestStore(false), new FakePayloadStore(digester)), ExecutionLimits.defaults(), registry, digester, json);
 
-        assertThatThrownBy(() -> noPyRunner.run(opNoPy, CONTROL))
+        assertThatThrownBy(() -> missingPythonRunner.run(opNoPy, CONTROL))
             .isInstanceOfSatisfying(DispatchRefusedException.class, e -> {
                 assertThat(e.failure().reason()).isEqualTo(DispatchReason.TARGET_CHANGED);
                 assertThat(e.failure().stage()).isEqualTo(DispatchStage.TARGET_GUARD);
@@ -343,7 +349,7 @@ class SourceOperationRunnerTest {
 
         ExecutionReport refused = refusedRunner.run(op, CONTROL);
         assertThat(calls.get()).isZero();
-        assertThat(refused.outcome().remoteState().name()).isEqualTo("NOT_DISPATCHED");
+        assertThat(refused.outcome().remoteState()).isEqualTo(io.github.jaeseongs95.opermand.domain.operation.RemoteState.NOT_DISPATCHED);
 
         SourcePlanRegistry reg2 = new SourcePlanRegistry(4);
         reg2.register(OP_ID, source);

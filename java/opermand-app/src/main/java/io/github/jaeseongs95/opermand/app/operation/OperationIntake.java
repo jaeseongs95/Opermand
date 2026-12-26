@@ -230,7 +230,7 @@ public class OperationIntake {
                 throw keyConflict;
             }
             inserted = new JournalInsert.Existing(storedWinner);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             attachments.discard(prepared);
             endAuditLines(DispatchStage.DECISION_AUDIT, id, e);
             throw e;
@@ -279,7 +279,7 @@ public class OperationIntake {
      * Tries once to end the audit lines of an operation whose write failed after its audit became durable, with a {@code not-stored} line that names the code of the failure. If
      * that line fails too, its failure is added to {@code cause} as suppressed and logged, and the caller throws {@code cause}. {@code stage} is the audit stage of the caller.
      */
-    private void endAuditLines(DispatchStage stage, OperationId id, RuntimeException cause) {
+    private void endAuditLines(DispatchStage stage, OperationId id, Throwable cause) {
         String why = cause instanceof RequestRefusedException refused ? refused.code().name() : cause.getClass().getSimpleName();
         try {
             audit.appendBefore(stage, new AuditEvent(AuditAction.NOT_STORED, id, "not stored: " + why));

@@ -37,13 +37,13 @@ class StartupSequenceTest {
         assertThat(ran).containsExactly("first", "middle", "last");
 
         ran.clear();
-        AnnotationConfigApplicationContext failing = new AnnotationConfigApplicationContext();
-        failing.registerBean("ran", List.class, () -> ran);
-        failing.registerBean("last", Last.class);
-        failing.registerBean("broken", Broken.class);
-        failing.registerBean(StartupSequence.class);
-        assertThatThrownBy(failing::refresh).hasMessageContaining("the step failed");
-        failing.close();
+        try (AnnotationConfigApplicationContext failing = new AnnotationConfigApplicationContext()) {
+            failing.registerBean("ran", List.class, () -> ran);
+            failing.registerBean("last", Last.class);
+            failing.registerBean("broken", Broken.class);
+            failing.registerBean(StartupSequence.class);
+            assertThatThrownBy(failing::refresh).hasMessageContaining("the step failed");
+        }
         assertThat(ran).as("the step after the broken one did not run").containsExactly("broken");
     }
 

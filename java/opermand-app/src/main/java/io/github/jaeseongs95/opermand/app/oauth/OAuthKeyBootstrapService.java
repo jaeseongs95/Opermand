@@ -161,9 +161,9 @@ public final class OAuthKeyBootstrapService implements StartupStep {
                 }
                 return repository.listSigningKeys();
             });
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             if (toInsert != null) {
-                deleteKeyFileSafely(keyDir, toInsert.keyId());
+                deleteKeyFileSafely(keyDir, toInsert.keyId(), e);
             }
             throw e;
         }
@@ -200,14 +200,21 @@ public final class OAuthKeyBootstrapService implements StartupStep {
                 active = loaded;
             }
         }
+        if (active == null) {
+            LOG.warn("Published OAuth signing key ring snapshot without an ACTIVE signing key ({} verify keys).", verifyMap.size());
+        }
         keyRingHolder.publish(new OAuthKeyRingSnapshot(active, verifyMap));
     }
 
-    private void deleteKeyFileSafely(Path keyDir, OAuthKeyId keyId) {
+    private void deleteKeyFileSafely(Path keyDir, OAuthKeyId keyId, Throwable primary) {
         try {
             keyStore.deleteKeyFileIfExists(keyDir, keyId);
         } catch (UncheckedIOException | UnsafeStorageException e) {
+            primary.addSuppressed(e);
             LOG.warn("Failed to clean up unregistered OAuth signing key file {}", keyId.value(), e);
+        } catch (RuntimeException | Error e) {
+            primary.addSuppressed(e);
+            LOG.warn("Unexpected failure cleaning up unregistered OAuth signing key file {}", keyId.value(), e);
         }
     }
 }

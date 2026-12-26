@@ -185,7 +185,8 @@ class OpenOutputTest {
 
         OpenOutput capped = new OpenOutput(OUTPUT_ID, 4L, payloads, manifests, redactor, json, CLOCK);
         assertThat(capped.accept(new StreamFrame(StreamKind.STDOUT, "abcdefgh".getBytes(StandardCharsets.UTF_8))))
-            .isInstanceOf(SinkResult.Failed.class);
+            .isInstanceOfSatisfying(SinkResult.Failed.class,
+                failed -> assertThat(failed.cause()).isNotNull());
         ExecutionOutcome out = capped.finish(outcome(RemoteState.EXITED, new ExecutionFailure.Unclassified(),
             new StreamCapture.NotCaptured(), new StreamCapture.NotCaptured()));
         assertThat(out.capture()).isEqualTo(CaptureState.FAILED);

@@ -3,6 +3,7 @@ package io.github.jaeseongs95.opermand.app.operation;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -89,5 +90,6 @@ class ExpiryTimersTest {
 
         // Second deadline runnable also invokes expiry cleanly when fired
         capturedTasks.get(1).run();
+        verify(expiry, times(2)).expireIfDue(queued.id());
     }
 }

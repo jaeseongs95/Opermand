@@ -263,7 +263,7 @@ public class StagedFileService {
         payloads.append(record.id(), previousBytes, bytes);
         try {
             writeTx.executeWithoutResult(_ -> registry.appendIdempotent(record.id(), sequence, chunk, clock.instant().plus(times.upload())));
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             try {
                 // Only roll back bytes if the DB write truly failed without advancing chunkCount/receivedBytes.
                 ArtifactRecord current = readTx.execute(_ -> registry.find(record.id()).orElse(null));
@@ -274,7 +274,7 @@ public class StagedFileService {
                         payloads.truncate(record.id(), previousBytes);
                     }
                 }
-            } catch (RuntimeException cleanupEx) {
+            } catch (RuntimeException | Error cleanupEx) {
                 ex.addSuppressed(cleanupEx);
             }
             throw ex;

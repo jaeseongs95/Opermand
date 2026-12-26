@@ -173,8 +173,7 @@ import io.github.jaeseongs95.opermand.testing.VeridgerCase;
 import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
- * The per-execution start guard of {@link ExecutionDispatcher} and {@link DispatchChecks} across multistep operations and post-start refusals (
- *).
+ * The per-execution start guard of {@link ExecutionDispatcher} and {@link DispatchChecks} across multistep operations and post-start refusals.
  */
 @VeridgerKind("INT")
 @ResourceLock("logback")

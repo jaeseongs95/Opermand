@@ -39,6 +39,16 @@ final class StoredPayloadDigests {
     Digest hashStoredBytes(ArtifactPayloadStore payloads, ArtifactRecord record) {
         StreamDigest whole = StreamDigest.sha256();
         if (record.spec().sizeBytes() == 0) {
+            try {
+                long storedLength = payloads.length(record.id());
+                if (storedLength != 0L) {
+                    throw new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR);
+                }
+            } catch (RequestRefusedException e) {
+                if (e.code() != ArtifactErrorCode.ARTIFACT_NOT_FOUND) {
+                    throw e;
+                }
+            }
             return whole.finishSha256();
         }
         try (PayloadRead read = payloads.open(record.id())) {

@@ -289,7 +289,8 @@ class OperationsCallerScopeTest {
         AuditGate auditGate = new AuditGate(auditLog);
         OutcomeAudit outcomeAudit = new OutcomeAudit(auditGate, journal, CLOCK);
         SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
-        OperationWrites writes = new OperationWrites(
+        try {
+            OperationWrites writes = new OperationWrites(
             journal,
             new OperationEvents(_ -> { }),
             new TerminalNotifier(null) {
@@ -367,6 +368,9 @@ class OperationsCallerScopeTest {
             assertThatThrownBy(() -> reads.run(request))
                 .as(blocked)
                 .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(RequestErrorCode.READ_COMMAND_REQUIRES_APPROVAL));
+            }
+        } finally {
+            scheduler.close();
         }
     }
 

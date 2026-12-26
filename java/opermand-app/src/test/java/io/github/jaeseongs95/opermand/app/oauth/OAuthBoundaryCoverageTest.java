@@ -173,6 +173,8 @@ class OAuthBoundaryCoverageTest {
         assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/a;b", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
         assertThat(policy.matchesRegisteredRedirectUri("https://a.example/other/x", wildcardList, OAuthRegistrationKind.MANUAL)).isFalse();
         assertThat(policy.matchesRegisteredRedirectUri("https://a.example/app/x", List.of("http://a.example/app/*"), OAuthRegistrationKind.MANUAL)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://allowed.example/cb/*", List.of("https://allowed.example/cb/*"), OAuthRegistrationKind.DCR)).isFalse();
+        assertThat(policy.matchesRegisteredRedirectUri("https://allowed.example/*", List.of("https://allowed.example/*"), OAuthRegistrationKind.MANUAL)).isFalse();
         assertThat(policy.matchesRegisteredRedirectUri("https://a.example/x", List.of("https://a.example/*"), OAuthRegistrationKind.MANUAL)).isFalse();
 
         // Loopback dynamic port matching
@@ -250,8 +252,8 @@ class OAuthBoundaryCoverageTest {
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0409")
     @Test
-    void oauthPrunerRespectsSettingsAndReapGateAndLogsNonEmptySummary() {
-        Path unusedDir = Path.of("/tmp/unused");
+    void oauthPrunerRespectsSettingsAndReapGateAndLogsNonEmptySummary(@TempDir Path tempDir) {
+        Path unusedDir = tempDir.resolve("unused");
         OAuthServerSettings disabledSettings = new OAuthServerSettings(
             false, false, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
             "https://mcp.example/mcp", unusedDir
@@ -292,11 +294,11 @@ class OAuthBoundaryCoverageTest {
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0410")
     @Test
-    void oauthAdminServiceCoversValidationErrorAndPersistenceBranches() {
+    void oauthAdminServiceCoversValidationErrorAndPersistenceBranches(@TempDir Path tempDir) {
         StubOAuthRepo repo = new StubOAuthRepo();
         OAuthServerSettings settings = new OAuthServerSettings(
             true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
-            "https://mcp.example/mcp", Path.of("/tmp/unused")
+            "https://mcp.example/mcp", tempDir.resolve("unused")
         );
         OAuthServerSettings.RuntimePolicyHolder policyHolder = new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults());
         OAuthServerSettings.KeyRingHolder keyRingHolder = new OAuthServerSettings.KeyRingHolder();
@@ -434,8 +436,8 @@ class OAuthBoundaryCoverageTest {
                 sig.initSign(kp1.getPrivate());
                 sig.update(in.getBytes(java.nio.charset.StandardCharsets.US_ASCII));
                 return in + "." + enc.encodeToString(sig.sign());
-            } catch (Exception e) {
-                throw new RuntimeException(e);
+            } catch (java.security.GeneralSecurityException e) {
+                throw new IllegalStateException(e);
             }
         };
 
@@ -690,8 +692,8 @@ class OAuthBoundaryCoverageTest {
                     LoadedSigningKey k = toLoadedKey(id, KeyPairGenerator.getInstance("Ed25519").generateKeyPair());
                     diskKeys.put(id.value(), k);
                     return k;
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
+                } catch (java.security.GeneralSecurityException e) {
+                    throw new IllegalStateException(e);
                 }
             }
             @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId id) {
@@ -888,8 +890,8 @@ class OAuthBoundaryCoverageTest {
                     LoadedSigningKey k = toLoadedKey(id, KeyPairGenerator.getInstance("Ed25519").generateKeyPair());
                     disk.put(id.value(), k);
                     return k;
-                } catch (Exception e) {
-                    throw new RuntimeException(e);
+                } catch (java.security.GeneralSecurityException e) {
+                    throw new IllegalStateException(e);
                 }
             }
             @Override public void deleteKeyFileIfExists(Path directory, OAuthKeyId id) { disk.remove(id.value()); }
@@ -1034,8 +1036,8 @@ class OAuthBoundaryCoverageTest {
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0415")
     @Test
-    void adminConsentAndTokenServicesCoverRemainingValidationAndConcurrencyBoundaries() throws Exception {
-        Path unusedKeysDir = Path.of("/tmp/unused-keys");
+    void adminConsentAndTokenServicesCoverRemainingValidationAndConcurrencyBoundaries(@TempDir Path tempDir) throws Exception {
+        Path unusedKeysDir = tempDir.resolve("unused-keys");
         OAuthServerSettings enabledSettings = new OAuthServerSettings(
             true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
             "https://mcp.example/mcp", unusedKeysDir
@@ -1299,7 +1301,7 @@ class OAuthBoundaryCoverageTest {
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0416")
     @Test
-    void oauthKeyBootstrapServiceHandlesNullKeyDirInsertCleanupFailuresAndKeyMismatchValidation() throws Exception {
+    void oauthKeyBootstrapServiceHandlesNullKeyDirInsertCleanupFailuresAndKeyMismatchValidation(@TempDir Path tempDir) throws Exception {
         PlatformTransactionManager tx = noopTxManager();
         KeyPair kp1 = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
         KeyPair kp2 = KeyPairGenerator.getInstance("Ed25519").generateKeyPair();
@@ -1322,7 +1324,7 @@ class OAuthBoundaryCoverageTest {
         // 2. reloadAndPublishKeyRing tolerates null DB list by publishing empty snapshot
         OAuthServerSettings enabledSettings = new OAuthServerSettings(
             true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
-            "https://mcp.example/mcp", Path.of("/tmp/oauth-boot-keys")
+            "https://mcp.example/mcp", tempDir.resolve("oauth-boot-keys")
         );
         OAuthServerSettings.KeyRingHolder nullListHolder = new OAuthServerSettings.KeyRingHolder();
         OAuthRepository nullListRepo = new StubOAuthRepo() {
@@ -1382,7 +1384,7 @@ class OAuthBoundaryCoverageTest {
         for (RuntimeException cleanupError : java.util.Arrays.asList(
             null,
             new UncheckedIOException(new IOException("cleanup io failure")),
-            new UnsafeStorageException("/tmp/oauth-boot-keys", "cleanup unsafe storage")
+            new UnsafeStorageException(tempDir.resolve("oauth-boot-keys").toString(), "cleanup unsafe storage")
         )) {
             AtomicInteger deleteCalls = new AtomicInteger();
             OAuthSigningKeyStore cleanupStore = new OAuthSigningKeyStore() {
@@ -1459,10 +1461,10 @@ class OAuthBoundaryCoverageTest {
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0418")
     @Test
-    void adminServiceValidatesInputsAndIsolatesAuditFailures() {
+    void adminServiceValidatesInputsAndIsolatesAuditFailures(@TempDir Path tempDir) {
         OAuthServerSettings enabledSettings = new OAuthServerSettings(
             true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
-            "https://mcp.example/mcp", Path.of("/tmp/unused-keys")
+            "https://mcp.example/mcp", tempDir.resolve("unused-keys")
         );
         OAuthServerSettings.RuntimePolicyHolder policyHolder = new OAuthServerSettings.RuntimePolicyHolder(OAuthRuntimePolicy.defaults());
         OAuthServerRuntime runtime = new OAuthServerRuntime(
@@ -1501,9 +1503,9 @@ class OAuthBoundaryCoverageTest {
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0419")
     @Test
-    void consentAndTokenServicesRejectHiddenCharsOuterWhitespaceAndRevokeExpiredJwt() throws Exception {
+    void consentAndTokenServicesRejectHiddenCharsOuterWhitespaceAndRevokeExpiredJwt(@TempDir Path tempDir) throws Exception {
         OAuthServerSettings.KeyRingHolder keyRingHolder = new OAuthServerSettings.KeyRingHolder();
-        OAuthServerRuntime runtime = dcrEnabledRuntime(keyRingHolder);
+        OAuthServerRuntime runtime = dcrEnabledRuntime(keyRingHolder, tempDir.resolve("unused-keys"));
         OAuthServicesFlowTestRepo flowRepo = new OAuthServicesFlowTestRepo();
         PlatformTransactionManager tx = noopTxManager();
         AuditLog failingAudit = _ -> {
@@ -1658,10 +1660,10 @@ class OAuthBoundaryCoverageTest {
         }
     }
 
-    private static OAuthServerRuntime dcrEnabledRuntime(OAuthServerSettings.KeyRingHolder keyRingHolder) {
+    private static OAuthServerRuntime dcrEnabledRuntime(OAuthServerSettings.KeyRingHolder keyRingHolder, Path keyDir) {
         OAuthServerSettings enabledSettings = new OAuthServerSettings(
             true, true, "https://mcp.example/mcp", "https://admin.example/oauth/authorize",
-            "https://mcp.example/mcp", Path.of("/tmp/unused-keys")
+            "https://mcp.example/mcp", keyDir
         );
         OAuthRuntimePolicy dcrEnabledPolicy = new OAuthRuntimePolicy(
             Duration.ofSeconds(OAuthRuntimePolicy.DEFAULT_ACCESS_TOKEN_TTL_SECONDS),
@@ -1681,7 +1683,7 @@ class OAuthBoundaryCoverageTest {
     private static LoadedSigningKey toLoadedKeyQuietly(OAuthKeyId id) {
         try {
             return toLoadedKey(id, KeyPairGenerator.getInstance("Ed25519").generateKeyPair());
-        } catch (Exception ex) {
+        } catch (java.security.GeneralSecurityException ex) {
             throw new IllegalStateException(ex);
         }
     }
@@ -1832,19 +1834,32 @@ class OAuthBoundaryCoverageTest {
         OAuthAccessTokenCodec codec = new OAuthAccessTokenCodec(tools.jackson.databind.json.JsonMapper.shared());
         OAuthServerRuntime rt = new OAuthServerRuntime(racingSettings, new OAuthServerSettings.RuntimePolicyHolder(allowAll), ringHolder, uriPolicy, FIXED_CLOCK, new SecureRandom());
         OAuthClientId cid = new OAuthClientId("oc_snap_race_01");
+        OAuthFamilyId snapFam = OAuthFamilyId.random();
         String jwt = codec.sign(new OAuthAccessTokenCodec.AccessTokenIssueRequest(
             key, "https://mcp.example", "https://mcp.example/mcp",
-            new OAuthAccessTokenCodec.AccessTokenSubject(new io.github.jaeseongs95.opermand.domain.id.OwnerId("oauth:alice"), cid, OAuthFamilyId.random(), java.util.Set.of(io.github.jaeseongs95.opermand.domain.oauth.OAuthScope.MCP_TOOLS)),
+            new OAuthAccessTokenCodec.AccessTokenSubject(new io.github.jaeseongs95.opermand.domain.id.OwnerId("oauth:alice"), cid, snapFam, java.util.Set.of(io.github.jaeseongs95.opermand.domain.oauth.OAuthScope.MCP_TOOLS)),
             T0, T0.plusSeconds(300)
         ));
+        AtomicInteger revokeFamilyCalls = new AtomicInteger();
         OAuthRepository clearingRepo = new StubOAuthRepo() {
             @Override public Optional<ClientRow> findClient(OAuthClientId clientId) {
                 racingSettings.publish(new OAuthServerSettings.Snapshot(false, false, false, "", "", ""));
                 return Optional.of(new ClientRow(cid, null, "Snap", List.of("https://example.com/cb"), OAuthRegistrationKind.MANUAL, OAuthClientAuthMethod.NONE, T0, "owner", null, null, null));
             }
+            @Override public Optional<TokenFamilyRow> findTokenFamily(OAuthFamilyId familyId) {
+                if (snapFam.equals(familyId)) {
+                    return Optional.of(new TokenFamilyRow(snapFam, cid, "oauth:alice", "https://mcp.example/mcp", "mcp:tools", "owner", T0, null, T0.plusSeconds(3600), null, null, null));
+                }
+                return Optional.empty();
+            }
+            @Override public int revokeTokenFamily(OAuthFamilyId familyId, Instant revokedAt, String revokedBy, OAuthRevocationReason reason) {
+                revokeFamilyCalls.incrementAndGet();
+                return 1;
+            }
         };
         OAuthTokenService tokenSvc = new OAuthTokenService(rt, clearingRepo, codec, _ -> {}, noopTxManager());
         assertThat(tokenSvc.revokeToken(jwt, cid.value(), null, OAuthClientAuthMethod.NONE)).isTrue();
+        assertThat(revokeFamilyCalls.get()).isEqualTo(1);
     }
 
     private static OAuthKeyBootstrapService nullDirBootstrap(LoadedSigningKey loadedActive, OAuthKeyId activeId, OAuthServerSettings.KeyRingHolder holder, PlatformTransactionManager tx) {

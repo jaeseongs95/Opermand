@@ -29,7 +29,6 @@ import java.util.concurrent.atomic.AtomicReference;
 import ch.qos.logback.classic.Logger;
 import ch.qos.logback.classic.spi.ILoggingEvent;
 import ch.qos.logback.core.read.ListAppender;
-import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -373,9 +372,11 @@ class ExecutionDispatcherTest {
             releaseDrain.countDown();
             if (workerThread.get() != null) {
                 workerThread.get().join(5_000);
+                assertThat(workerThread.get().isAlive()).isFalse();
             }
         }
         assertThat(restoredInterrupt.get()).isTrue();
+        assertThat(threadedDispatcher.closeAndDrain(Duration.ofDays(365_000L))).isTrue();
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3983")
@@ -407,11 +408,12 @@ class ExecutionDispatcherTest {
         assertThat(storedRefusal.get().state()).isEqualTo(OperationState.CANCELLED);
 
         // 2. Version conflict -> reload already terminal COMPLETED -> exits cleanly without throwing or auditing again
+        clearInvocations(outcomes, writes);
         when(scheduler.select(any())).thenReturn(new SchedulingDecision.Claim(OP_1, starting.version()), new SchedulingDecision.Idle());
         when(journal.find(OP_1)).thenReturn(Optional.of(starting)).thenReturn(Optional.of(completedOp));
         when(writes.store(any(), eq(starting.version()))).thenThrow(new RequestRefusedException(OperationErrorCode.OPERATION_VERSION_CONFLICT));
         createDispatcher(Runnable::run, List.of()).open();
-        verify(outcomes, times(1)).recordOutcome(any());
+        verify(outcomes, never()).recordOutcome(any());
 
         Logger dispatcherLogger = (Logger) LoggerFactory.getLogger(ExecutionDispatcher.class);
         ListAppender<ILoggingEvent> appender = new ListAppender<>();

@@ -192,7 +192,7 @@ class ChangeWaitersTest {
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3971")
     @Test
     @DisplayName("reusing a CancelSource across 5,000 completed waits retains zero listeners and zero CompletableFuture dependents")
-    void reusedCancelSourceRetainsNoNodesAfterManyWaits() throws Exception {
+    void reusedCancelSourceRetainsNoNodesAfterManyWaits() {
         ChangeWaiters waiters = waiters(4);
         CancelSource sharedCancel = new CancelSource();
         for (int i = 0; i < 5_000; i++) {

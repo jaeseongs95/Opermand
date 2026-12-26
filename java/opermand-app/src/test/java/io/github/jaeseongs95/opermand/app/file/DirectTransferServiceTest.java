@@ -1011,4 +1011,69 @@ class DirectTransferServiceTest {
             open = false;
         }
     }
+
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4375")
+    @Test
+    @DisplayName("Duration bounds saturate without overflow, zero-byte payloads reject rogue files, extra==0 EOF fails, and Error rolls back appended bytes")
+    void durationSaturationZeroByteVerificationExtraZeroAndErrorRollback() throws Exception {
+        Duration huge = Duration.ofSeconds(Long.MAX_VALUE);
+        var outcome = new TransferOutcomes().notDispatched(io.github.jaeseongs95.opermand.app.remote.TransferFailureCause.DEADLINE, huge);
+        assertThat(outcome.timeout()).isEqualTo(new io.github.jaeseongs95.opermand.domain.operation.TimeoutMs.After(Long.MAX_VALUE));
+
+        var running = new io.github.jaeseongs95.opermand.app.operation.RunningExecutions();
+        assertThat(running.awaitEmpty(huge)).isTrue();
+
+        // 0-byte upload: absent file (ARTIFACT_NOT_FOUND) -> EMPTY_SHA256; non-zero file or UNSAFE -> rejected
+        Digest emptyDigest = DIGESTER.digest(new byte[0]);
+        ArtifactRecord zeroByte = transferUploadRecord(ArtifactState.STAGING, 0L, 0L, 0,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.PINNED, NOW.minusSeconds(10));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(zeroByte));
+        org.mockito.Mockito.doThrow(new RequestRefusedException(ArtifactErrorCode.ARTIFACT_NOT_FOUND)).when(payloads).length(ART_ID);
+        StoredPayloadDigests digests = new StoredPayloadDigests(DIGESTER);
+        assertThat(digests.hashStoredBytes(payloads, zeroByte)).isEqualTo(emptyDigest);
+
+        org.mockito.Mockito.doReturn(0L).when(payloads).length(ART_ID);
+        assertThat(digests.hashStoredBytes(payloads, zeroByte)).isEqualTo(emptyDigest);
+
+        org.mockito.Mockito.doReturn(5L).when(payloads).length(ART_ID);
+        assertThatThrownBy(() -> digests.hashStoredBytes(payloads, zeroByte))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR));
+
+        org.mockito.Mockito.doThrow(new RequestRefusedException(ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE)).when(payloads).length(ART_ID);
+        assertThatThrownBy(() -> digests.hashStoredBytes(payloads, zeroByte))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_UNSAFE));
+
+        // Non-empty extra == 0 EOF verification fails closed
+        ArtifactRecord fiveBytes = transferUploadRecord(ArtifactState.STAGING, 5L, 5L, 1,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.PINNED, NOW.minusSeconds(10));
+        ReadableByteChannel exactThenZeroChannel = new ReadableByteChannel() {
+            private boolean sent;
+            @Override public int read(ByteBuffer dst) {
+                if (!sent) {
+                    sent = true;
+                    dst.put("12345".getBytes(StandardCharsets.UTF_8));
+                    return 5;
+                }
+                return 0;
+            }
+            @Override public boolean isOpen() { return true; }
+            @Override public void close() { }
+        };
+        when(payloads.open(ART_ID)).thenReturn(new PayloadRead(exactThenZeroChannel, 5L));
+        assertThatThrownBy(() -> digests.hashStoredBytes(payloads, fiveBytes))
+            .isInstanceOfSatisfying(RequestRefusedException.class, e -> assertThat(e.code()).isEqualTo(ArtifactErrorCode.ARTIFACT_STORAGE_IO_ERROR));
+
+        // Pre-commit Error rolls back appended bytes and attaches cleanup Error as suppressed
+        ArtifactRecord staging = transferUploadRecord(ArtifactState.STAGING, 5L, 0L, 0,
+            new ContentDigest.Pending(), new ArtifactSubmission.NotSubmitted(), ArtifactRetention.PINNED, NOW.plusSeconds(600));
+        when(registry.find(ART_ID)).thenReturn(Optional.of(staging));
+        when(registry.appendIdempotent(any(), any(Integer.class), any(), any()))
+            .thenThrow(new AssertionError("tx fatal error"));
+        org.mockito.Mockito.doThrow(new AssertionError("cleanup error")).when(payloads).delete(ART_ID);
+        assertThatThrownBy(() -> service.appendChunk(ART_ID, 0, "hello".getBytes(StandardCharsets.UTF_8), null, UploadProtocol.MCP_JSON_V1, OWNER))
+            .isInstanceOfSatisfying(AssertionError.class, err -> {
+                assertThat(err).hasMessageContaining("tx fatal error");
+                assertThat(err.getSuppressed()).anyMatch(s -> s instanceof AssertionError && s.getMessage().contains("cleanup error"));
+            });
+    }
 }

@@ -318,7 +318,8 @@ class StagedFileServiceTest {
         when(registry.markReady(ART_ID, DIGESTER.digest(new byte[0]))).thenReturn(zeroReady);
 
         assertThat(service.complete(OWNER, ART_UUID)).isSameAs(zeroReady);
-        org.mockito.Mockito.verifyNoInteractions(payloads);
+        org.mockito.Mockito.verify(payloads).length(ART_ID);
+        org.mockito.Mockito.verify(payloads, org.mockito.Mockito.never()).open(any());
 
         ArtifactRecord fiveByte = stagedRecord(OWNER, ArtifactState.STAGING, 5L, 5L, 1, new ContentDigest.Pending(),
             new ConsumeState.NotConsumed(), ArtifactRetention.RELEASABLE, NOW.plusSeconds(600), null);
