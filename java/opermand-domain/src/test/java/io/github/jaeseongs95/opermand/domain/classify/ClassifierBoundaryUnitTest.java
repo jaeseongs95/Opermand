@@ -191,6 +191,35 @@ class ClassifierBoundaryUnitTest {
         assertThat(nested.of("find . -exec echo hi +", false, Dialect.POSIX)).containsExactly("echo hi");
         assertThat(nested.of("custom -c sh -c 'echo hi'", false, Dialect.POSIX)).isEmpty();
         assertThat(nested.of("custom -x sh -c 'echo hi'", false, Dialect.POSIX)).contains("echo hi");
+
+        VendorCommandClassifier classifier = new VendorCommandClassifier();
+        String b64Id = java.util.Base64.getEncoder().encodeToString("sudo id".getBytes(java.nio.charset.StandardCharsets.UTF_16LE));
+        String b64Rm = java.util.Base64.getEncoder().encodeToString("rm -rf /tmp/x".getBytes(java.nio.charset.StandardCharsets.UTF_16LE));
+        for (String cmd : List.of(
+            "pwsh -ENCO " + b64Id,
+            "pwsh -ENCOD " + b64Id,
+            "pwsh -ENCODE " + b64Id,
+            "pwsh -ENCODED " + b64Id,
+            "pwsh -ec " + b64Id,
+            "pwsh -EN " + b64Id,
+            "powershell.exe -ENCOD " + b64Id,
+            "powershell -NoProfile -NonInteractive -ENCOD " + b64Id,
+            "pwsh -ExecutionPolicy Bypass -ENCOD " + b64Id,
+            "pwsh -ENCODEDCOMMAND=" + b64Id,
+            "pwsh -E=" + b64Id,
+            "pwsh -e:" + b64Id,
+            "pwsh -COMMAND=\"sudo id\"",
+            "pwsh -C\"sudo id\"",
+            "powershell.exe -COMMA \"sudo id\""
+        )) {
+            assertThat(classifier.classify(new CommandText(cmd)).commandClass())
+                .as("PowerShell variant %s", cmd)
+                .isEqualTo(CommandClass.PRIVILEGED);
+        }
+        assertThat(classifier.classify(new CommandText("pwsh -ENCODED " + b64Rm)).commandClass())
+            .isEqualTo(CommandClass.DESTRUCTIVE);
+        assertThat(classifier.classify(new CommandText("powershell.exe -COMMA \"whoami\"")).commandClass())
+            .isEqualTo(CommandClass.DESTRUCTIVE);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3618")

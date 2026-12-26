@@ -17,8 +17,8 @@ public record WindowsRemotePath(String value) implements RemotePath {
     private static final Pattern DRIVE = Pattern.compile("[A-Za-z]:[\\\\/].*", Pattern.DOTALL);
     private static final Pattern SEPARATOR = Pattern.compile("[\\\\/]");
     private static final String FORBIDDEN_CHARACTERS = "<>:\"|?*";
-    /** DOS device names, with the superscript digits Windows also reserves; a name is reserved with or without an extension. */
-    private static final Pattern RESERVED = Pattern.compile("(?:CON|PRN|AUX|NUL|COM[1-9\\u00b9\\u00b2\\u00b3]|LPT[1-9\\u00b9\\u00b2\\u00b3])(?:\\..*|)", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    /** DOS device names, with the superscript digits Windows also reserves; checked against the base name with trailing spaces/dots stripped. */
+    private static final Pattern RESERVED_BASE = Pattern.compile("(?:CON|PRN|AUX|NUL|COM[1-9\\u00b9\\u00b2\\u00b3]|LPT[1-9\\u00b9\\u00b2\\u00b3])", Pattern.CASE_INSENSITIVE);
 
     public WindowsRemotePath {
         Utf8Text text = new Utf8Text(value);
@@ -26,11 +26,34 @@ public record WindowsRemotePath(String value) implements RemotePath {
             throw new IllegalArgumentException("Use an absolute Windows regular-file path");
         }
         for (String part : SEPARATOR.split(value.substring(3), -1)) {
-            if (part.isEmpty() || ".".equals(part) || "..".equals(part) || hasForbiddenCharacter(part) || part.endsWith(" ") || part.endsWith(".")
-                || RESERVED.matcher(part).matches()) {
+            if (part.isEmpty() || ".".equals(part) || "..".equals(part) || hasForbiddenCharacter(part) || endsWithDotOrSpace(part)
+                || isReservedDeviceName(part)) {
                 throw new IllegalArgumentException("Use a Windows regular-file path without reserved names or unsafe segments");
             }
         }
+    }
+
+    private static boolean endsWithDotOrSpace(String part) {
+        int lastCp = Character.codePointBefore(part, part.length());
+        return lastCp == '.' || isSpaceLike(lastCp);
+    }
+
+    private static boolean isReservedDeviceName(String part) {
+        int dot = part.indexOf('.');
+        String base = dot < 0 ? part : part.substring(0, dot);
+        int end = base.length();
+        while (end > 0) {
+            int cp = Character.codePointBefore(base, end);
+            if (!isSpaceLike(cp) && cp != '.') {
+                break;
+            }
+            end -= Character.charCount(cp);
+        }
+        return RESERVED_BASE.matcher(base.substring(0, end)).matches();
+    }
+
+    private static boolean isSpaceLike(int cp) {
+        return Character.isWhitespace(cp) || Character.isSpaceChar(cp) || cp == '\ufeff';
     }
 
     @Override

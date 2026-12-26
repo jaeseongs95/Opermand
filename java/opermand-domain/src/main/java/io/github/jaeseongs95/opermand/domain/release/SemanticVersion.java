@@ -28,6 +28,9 @@ public record SemanticVersion(int major, int minor, int patch, List<String> prer
             if (identifier.isEmpty() || !identifier.chars().allMatch(c -> c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-')) {
                 throw new IllegalArgumentException("A pre-release identifier is not empty and has only 0-9 A-Z a-z and a hyphen");
             }
+            if (hasLeadingZeroNumericIdentifier(identifier)) {
+                throw new IllegalArgumentException("A numeric pre-release identifier must not have a leading zero");
+            }
         }
     }
 
@@ -40,11 +43,15 @@ public record SemanticVersion(int major, int minor, int patch, List<String> prer
         }
         List<String> prerelease = matcher.group(4) == null ? List.of() : List.of(matcher.group(4).split("\\.", -1));
         for (String identifier : prerelease) {
-            if (identifier.isEmpty()) {
+            if (identifier.isEmpty() || hasLeadingZeroNumericIdentifier(identifier)) {
                 return Optional.empty();
             }
         }
         return Optional.of(new SemanticVersion(Integer.parseInt(matcher.group(1)), Integer.parseInt(matcher.group(2)), Integer.parseInt(matcher.group(3)), prerelease));
+    }
+
+    private static boolean hasLeadingZeroNumericIdentifier(String identifier) {
+        return identifier.length() > 1 && identifier.charAt(0) == '0' && NUMERIC.matcher(identifier).matches();
     }
 
     /** The version without a leading {@code v} and without build metadata, for example {@code 2.4.1-rc.1}. */

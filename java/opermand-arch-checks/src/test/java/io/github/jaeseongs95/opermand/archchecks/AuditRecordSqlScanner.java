@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -144,48 +145,116 @@ final class AuditRecordSqlScanner {
                 continue;
             }
             if (c == 'S' && source.startsWith("String", i) && isJavaWordBoundaryBefore(source, i)) {
-                int joinEnd = tryExtractStringJoin(source, i, expressions);
-                if (joinEnd > i) {
-                    flushExpression(expressions, current);
+                ParsedJavaString call = tryParseStringCall(source, i);
+                if (call != null) {
+                    if (prevWasLiteral && sawPlus) {
+                        current.append(call.value);
+                    } else {
+                        flushExpression(expressions, current);
+                        current.append(call.value);
+                    }
                     pendingChar.setLength(0);
-                    prevWasLiteral = false;
+                    prevWasLiteral = true;
                     sawPlus = false;
                     concatParenDepth = 0;
-                    i = joinEnd;
-                    continue;
-                }
-                int formatEnd = tryExtractStringFormat(source, i, expressions);
-                if (formatEnd > i) {
-                    flushExpression(expressions, current);
-                    pendingChar.setLength(0);
-                    prevWasLiteral = false;
-                    sawPlus = false;
-                    concatParenDepth = 0;
-                    i = formatEnd;
+                    i = call.nextPos;
                     continue;
                 }
             }
             if (c == 'j' && source.startsWith("java.lang.String", i) && isJavaWordBoundaryBefore(source, i)) {
-                int stringOffset = i + "java.lang.".length();
-                int joinEnd = tryExtractStringJoin(source, stringOffset, expressions);
-                if (joinEnd > stringOffset) {
-                    flushExpression(expressions, current);
+                ParsedJavaString call = tryParseStringCall(source, i + "java.lang.".length());
+                if (call != null) {
+                    if (prevWasLiteral && sawPlus) {
+                        current.append(call.value);
+                    } else {
+                        flushExpression(expressions, current);
+                        current.append(call.value);
+                    }
                     pendingChar.setLength(0);
-                    prevWasLiteral = false;
+                    prevWasLiteral = true;
                     sawPlus = false;
                     concatParenDepth = 0;
-                    i = joinEnd;
+                    i = call.nextPos;
                     continue;
                 }
-                int formatEnd = tryExtractStringFormat(source, stringOffset, expressions);
-                if (formatEnd > stringOffset) {
-                    flushExpression(expressions, current);
+            }
+            if ((c == 'M' && source.startsWith("MessageFormat", i) && isJavaWordBoundaryBefore(source, i))
+                || (c == 'j' && source.startsWith("java.text.MessageFormat", i) && isJavaWordBoundaryBefore(source, i))) {
+                int mfOffset = c == 'M' ? i : i + "java.text.".length();
+                ParsedJavaString mf = tryParseMessageFormat(source, mfOffset);
+                if (mf != null) {
+                    if (prevWasLiteral && sawPlus) {
+                        current.append(mf.value);
+                    } else {
+                        flushExpression(expressions, current);
+                        current.append(mf.value);
+                    }
                     pendingChar.setLength(0);
-                    prevWasLiteral = false;
+                    prevWasLiteral = true;
                     sawPlus = false;
                     concatParenDepth = 0;
-                    i = formatEnd;
+                    i = mf.nextPos;
                     continue;
+                }
+            }
+            if (c == 'n' && source.startsWith("new", i) && isJavaWordBoundaryBefore(source, i)) {
+                ParsedJavaString sb = tryParseStringBuilderExpr(source, i);
+                if (sb != null) {
+                    if (prevWasLiteral && sawPlus) {
+                        current.append(sb.value);
+                    } else {
+                        flushExpression(expressions, current);
+                        current.append(sb.value);
+                    }
+                    pendingChar.setLength(0);
+                    prevWasLiteral = true;
+                    sawPlus = false;
+                    concatParenDepth = 0;
+                    i = sb.nextPos;
+                    continue;
+                }
+            }
+            if (c == '.' && (prevWasLiteral || !pendingChar.isEmpty())) {
+                int afterDot = skipJavaTrivia(source, i + 1);
+                if (source.startsWith("concat", afterDot)) {
+                    int open = skipJavaTrivia(source, afterDot + 6);
+                    if (open < len && source.charAt(open) == '(') {
+                        ParsedJavaString arg = parseJavaStringExpr(source, open + 1);
+                        if (arg != null) {
+                            int close = skipJavaTrivia(source, arg.nextPos);
+                            if (close < len && source.charAt(close) == ')') {
+                                if (!prevWasLiteral && !pendingChar.isEmpty()) {
+                                    current.append(pendingChar);
+                                    pendingChar.setLength(0);
+                                }
+                                current.append(arg.value);
+                                prevWasLiteral = true;
+                                sawPlus = false;
+                                i = close + 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
+            if (c == '?' && prevWasLiteral && !current.isEmpty()) {
+                int tStart = skipJavaTrivia(source, i + 1);
+                ParsedJavaString trueBranch = parseJavaStringExpr(source, tStart);
+                if (trueBranch != null) {
+                    int colon = skipJavaTrivia(source, trueBranch.nextPos);
+                    if (colon < len && source.charAt(colon) == ':') {
+                        ParsedJavaString falseBranch = parseJavaStringExpr(source, colon + 1);
+                        if (falseBranch != null) {
+                            String prefix = current.toString();
+                            expressions.add(prefix + trueBranch.value);
+                            expressions.add(prefix + falseBranch.value);
+                            current.setLength(0);
+                            prevWasLiteral = false;
+                            sawPlus = false;
+                            i = falseBranch.nextPos;
+                            continue;
+                        }
+                    }
                 }
             }
             if (c == '\'') {
@@ -229,6 +298,17 @@ final class AuditRecordSqlScanner {
             }
             if (c == '+' && (prevWasLiteral || !pendingChar.isEmpty())) {
                 sawPlus = true;
+            } else if (c == '(' && prevWasLiteral && sawPlus && !current.isEmpty()) {
+                int ternaryEnd = tryExtractParenthesizedTernary(source, i, current.toString(), expressions);
+                if (ternaryEnd > i) {
+                    current.setLength(0);
+                    prevWasLiteral = false;
+                    sawPlus = false;
+                    concatParenDepth = 0;
+                    i = ternaryEnd;
+                    continue;
+                }
+                concatParenDepth++;
             } else if (c == '(' && (sawPlus || (!prevWasLiteral && pendingChar.isEmpty()))) {
                 concatParenDepth++;
             } else if (c == ')' && concatParenDepth > 0 && prevWasLiteral) {
@@ -282,6 +362,38 @@ final class AuditRecordSqlScanner {
                 out.append(inner.value);
                 sawValue = true;
                 i = close + 1;
+            } else if (c == 'S' && source.startsWith("String", i) && isJavaWordBoundaryBefore(source, i)) {
+                ParsedJavaString call = tryParseStringCall(source, i);
+                if (call == null) {
+                    break;
+                }
+                out.append(call.value);
+                sawValue = true;
+                i = call.nextPos;
+            } else if (c == 'j' && source.startsWith("java.lang.String", i) && isJavaWordBoundaryBefore(source, i)) {
+                ParsedJavaString call = tryParseStringCall(source, i + "java.lang.".length());
+                if (call == null) {
+                    break;
+                }
+                out.append(call.value);
+                sawValue = true;
+                i = call.nextPos;
+            } else if (c == 'M' && source.startsWith("MessageFormat", i) && isJavaWordBoundaryBefore(source, i)) {
+                ParsedJavaString mf = tryParseMessageFormat(source, i);
+                if (mf == null) {
+                    break;
+                }
+                out.append(mf.value);
+                sawValue = true;
+                i = mf.nextPos;
+            } else if (c == 'n' && source.startsWith("new", i) && isJavaWordBoundaryBefore(source, i)) {
+                ParsedJavaString sb = tryParseStringBuilderExpr(source, i);
+                if (sb == null) {
+                    break;
+                }
+                out.append(sb.value);
+                sawValue = true;
+                i = sb.nextPos;
             } else if (c == '"') {
                 if (i + 2 < len && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"') {
                     i = appendJavaTextBlock(source, i + 3, out);
@@ -298,6 +410,23 @@ final class AuditRecordSqlScanner {
                 break;
             }
             int probe = skipJavaTrivia(source, i);
+            if (probe < len && source.charAt(probe) == '.') {
+                int afterDot = skipJavaTrivia(source, probe + 1);
+                if (source.startsWith("concat", afterDot)) {
+                    int open = skipJavaTrivia(source, afterDot + 6);
+                    if (open < len && source.charAt(open) == '(') {
+                        ParsedJavaString arg = parseJavaStringExpr(source, open + 1);
+                        if (arg != null) {
+                            int close = skipJavaTrivia(source, arg.nextPos);
+                            if (close < len && source.charAt(close) == ')') {
+                                out.append(arg.value);
+                                i = close + 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            }
             if (probe < len && source.charAt(probe) == '+') {
                 i = skipJavaTrivia(source, probe + 1);
                 continue;
@@ -305,6 +434,114 @@ final class AuditRecordSqlScanner {
             return new ParsedJavaString(out.toString(), i);
         }
         return sawValue ? new ParsedJavaString(out.toString(), i) : null;
+    }
+
+    private static ParsedJavaString tryParseStringCall(String source, int start) {
+        List<String> single = new ArrayList<>(1);
+        int joinEnd = tryExtractStringJoin(source, start, single);
+        if (joinEnd > start && !single.isEmpty()) {
+            return new ParsedJavaString(single.getFirst(), joinEnd);
+        }
+        single.clear();
+        int formatEnd = tryExtractStringFormat(source, start, single);
+        if (formatEnd > start && !single.isEmpty()) {
+            return new ParsedJavaString(single.getFirst(), formatEnd);
+        }
+        return null;
+    }
+
+    private static ParsedJavaString tryParseMessageFormat(String source, int start) {
+        int len = source.length();
+        int i = skipJavaTrivia(source, start + "MessageFormat".length());
+        if (i >= len || source.charAt(i) != '.') {
+            return null;
+        }
+        i = skipJavaTrivia(source, i + 1);
+        if (!source.startsWith("format", i) || (i + 6 < len && Character.isJavaIdentifierPart(source.charAt(i + 6)))) {
+            return null;
+        }
+        i = skipJavaTrivia(source, i + 6);
+        if (i >= len || source.charAt(i) != '(') {
+            return null;
+        }
+        ParsedJavaString pattern = parseJavaStringExpr(source, i + 1);
+        if (pattern == null) {
+            return null;
+        }
+        int cursor = skipJavaTrivia(source, pattern.nextPos);
+        List<String> args = new ArrayList<>();
+        while (cursor < len && source.charAt(cursor) == ',') {
+            ParsedJavaString arg = parseJavaStringExpr(source, cursor + 1);
+            if (arg == null) {
+                return null;
+            }
+            args.add(arg.value);
+            cursor = skipJavaTrivia(source, arg.nextPos);
+        }
+        if (cursor >= len || source.charAt(cursor) != ')') {
+            return null;
+        }
+        String result = pattern.value;
+        for (int idx = 0; idx < args.size(); idx++) {
+            result = result.replace("{" + idx + "}", args.get(idx));
+        }
+        return new ParsedJavaString(result, cursor + 1);
+    }
+
+    private static ParsedJavaString tryParseStringBuilderExpr(String source, int start) {
+        int len = source.length();
+        int i = skipJavaTrivia(source, start + 3);
+        String type;
+        if (source.startsWith("StringBuilder", i)) {
+            type = "StringBuilder";
+        } else if (source.startsWith("StringBuffer", i)) {
+            type = "StringBuffer";
+        } else {
+            return null;
+        }
+        i = skipJavaTrivia(source, i + type.length());
+        if (i >= len || source.charAt(i) != '(') {
+            return null;
+        }
+        StringBuilder out = new StringBuilder();
+        int argPos = skipJavaTrivia(source, i + 1);
+        if (argPos < len && source.charAt(argPos) != ')') {
+            ParsedJavaString init = parseJavaStringExpr(source, argPos);
+            if (init == null) {
+                return null;
+            }
+            out.append(init.value);
+            argPos = skipJavaTrivia(source, init.nextPos);
+        }
+        if (argPos >= len || source.charAt(argPos) != ')') {
+            return null;
+        }
+        int cursor = argPos + 1;
+        while (cursor < len) {
+            int dot = skipJavaTrivia(source, cursor);
+            if (dot >= len || source.charAt(dot) != '.') {
+                break;
+            }
+            int m = skipJavaTrivia(source, dot + 1);
+            if (!source.startsWith("append", m) || (m + 6 < len && Character.isJavaIdentifierPart(source.charAt(m + 6)))) {
+                break;
+            }
+            int open = skipJavaTrivia(source, m + 6);
+            if (open >= len || source.charAt(open) != '(') {
+                break;
+            }
+            ParsedJavaString part = parseJavaStringExpr(source, open + 1);
+            if (part == null) {
+                break;
+            }
+            int close = skipJavaTrivia(source, part.nextPos);
+            if (close >= len || source.charAt(close) != ')') {
+                break;
+            }
+            out.append(part.value);
+            cursor = close + 1;
+        }
+        return out.isEmpty() ? null : new ParsedJavaString(out.toString(), cursor);
     }
 
     private static int tryExtractStringJoin(String source, int start, List<String> expressions) {
@@ -460,7 +697,117 @@ final class AuditRecordSqlScanner {
         while (p < source.length() && Character.isJavaIdentifierPart(source.charAt(p))) {
             p++;
         }
-        return p > i + "Locale.".length() ? p : -1;
+        if (p <= i + "Locale.".length()) {
+            return -1;
+        }
+        int afterName = skipJavaTrivia(source, p);
+        if (afterName < source.length() && source.charAt(afterName) == '(') {
+            int close = findMatchingCloseParenJava(source, afterName + 1);
+            return close > afterName ? close : -1;
+        }
+        return p;
+    }
+
+    private static int tryExtractParenthesizedTernary(String source, int openParen, String prefix, List<String> expressions) {
+        int endAfterClose = findMatchingCloseParenJava(source, openParen + 1);
+        if (endAfterClose < 0) {
+            return -1;
+        }
+        int closeParen = endAfterClose - 1;
+        int nestedParen = 0;
+        int qPos = -1;
+        for (int k = openParen + 1; k < closeParen; ) {
+            char ch = source.charAt(k);
+            if (ch == '/' && k + 1 < closeParen && (source.charAt(k + 1) == '/' || source.charAt(k + 1) == '*')) {
+                k = source.charAt(k + 1) == '/'
+                    ? skipLineCommentJava(source, k)
+                    : (source.indexOf("*/", k + 2) >= 0 ? source.indexOf("*/", k + 2) + 2 : closeParen);
+                continue;
+            }
+            if (ch == '"') {
+                StringBuilder dummy = new StringBuilder();
+                k = (k + 2 < closeParen && source.charAt(k + 1) == '"' && source.charAt(k + 2) == '"')
+                    ? appendJavaTextBlock(source, k + 3, dummy)
+                    : appendJavaString(source, k + 1, dummy);
+                continue;
+            }
+            if (ch == '\'') {
+                StringBuilder dummy = new StringBuilder();
+                k = appendJavaCharLiteral(source, k + 1, dummy);
+                continue;
+            }
+            if (ch == '(') {
+                nestedParen++;
+            } else if (ch == ')' && nestedParen > 0) {
+                nestedParen--;
+            } else if (ch == '?' && nestedParen == 0) {
+                qPos = k;
+                break;
+            }
+            k++;
+        }
+        if (qPos < 0) {
+            return -1;
+        }
+        ParsedJavaString trueBranch = parseJavaStringExpr(source, qPos + 1);
+        if (trueBranch == null) {
+            return -1;
+        }
+        int colonPos = skipJavaTrivia(source, trueBranch.nextPos);
+        if (colonPos >= closeParen || source.charAt(colonPos) != ':') {
+            return -1;
+        }
+        ParsedJavaString falseBranch = parseJavaStringExpr(source, colonPos + 1);
+        if (falseBranch == null || skipJavaTrivia(source, falseBranch.nextPos) != closeParen) {
+            return -1;
+        }
+        expressions.add(prefix + trueBranch.value);
+        expressions.add(prefix + falseBranch.value);
+        return endAfterClose;
+    }
+
+    private static int findMatchingCloseParenJava(String source, int startAfterOpen) {
+        int depth = 1;
+        int len = source.length();
+        for (int i = startAfterOpen; i < len; ) {
+            char c = source.charAt(i);
+            if (c == '/' && i + 1 < len && (source.charAt(i + 1) == '/' || source.charAt(i + 1) == '*')) {
+                i = source.charAt(i + 1) == '/'
+                    ? skipLineCommentJava(source, i)
+                    : (source.indexOf("*/", i + 2) >= 0 ? source.indexOf("*/", i + 2) + 2 : len);
+                continue;
+            }
+            if (c == '"') {
+                StringBuilder dummy = new StringBuilder();
+                i = (i + 2 < len && source.charAt(i + 1) == '"' && source.charAt(i + 2) == '"')
+                    ? appendJavaTextBlock(source, i + 3, dummy)
+                    : appendJavaString(source, i + 1, dummy);
+                continue;
+            }
+            if (c == '\'') {
+                StringBuilder dummy = new StringBuilder();
+                i = appendJavaCharLiteral(source, i + 1, dummy);
+                continue;
+            }
+            if (c == '(') {
+                depth++;
+            } else if (c == ')') {
+                depth--;
+                if (depth == 0) {
+                    return i + 1;
+                }
+            }
+            i++;
+        }
+        return -1;
+    }
+
+    private static int skipLineCommentJava(String source, int start) {
+        int pos = start + 2;
+        while (pos < source.length() && source.charAt(pos) != '\n' && source.charAt(pos) != '\r') {
+            pos++;
+        }
+        return pos;
     }
 
     private static int tryExtractDotFormatted(String source, int start, String template, List<String> expressions) {
@@ -537,7 +884,12 @@ final class AuditRecordSqlScanner {
             int afterPos = parseFormatPosition(template, p);
             int explicitIndex = -1;
             if (afterPos > p) {
-                explicitIndex = Integer.parseInt(template.substring(p, afterPos - 1)) - 1;
+                explicitIndex = parseBoundedPosition(template, p, afterPos - 1) - 1;
+                if (explicitIndex < -1) {
+                    out.append(c);
+                    i++;
+                    continue;
+                }
                 p = afterPos;
             }
             while (p < len && "-+# 0,(".indexOf(template.charAt(p)) >= 0) {
@@ -780,6 +1132,14 @@ final class AuditRecordSqlScanner {
                 raw.add(new Token(TokenKind.WORD, sql.substring(start, i).toLowerCase(Locale.ROOT)));
                 continue;
             }
+            if (c >= '0' && c <= '9') {
+                int start = i;
+                while (i < len && sql.charAt(i) >= '0' && sql.charAt(i) <= '9') {
+                    i++;
+                }
+                raw.add(new Token(TokenKind.OTHER, sql.substring(start, i)));
+                continue;
+            }
             switch (c) {
                 case '.' -> raw.add(new Token(TokenKind.DOT, "."));
                 case ',' -> raw.add(new Token(TokenKind.COMMA, ","));
@@ -867,10 +1227,15 @@ final class AuditRecordSqlScanner {
                 if (tok.isWord("begin")) {
                     inDeclare = false;
                 }
+                if (tok.isWord("loop")) {
+                    while (!selectListDepths.isEmpty() && selectListDepths.peek() == parenDepth) {
+                        selectListDepths.pop();
+                    }
+                }
                 atPlpgsqlStmtStart = true;
                 continue;
             }
-            if (parenDepth == 0 && atPlpgsqlStmtStart && tok.isIdent()) {
+            if (parenDepth == 0 && atPlpgsqlStmtStart && tok.isIdent() && !isPlpgsqlControlKeyword(tok.text)) {
                 int assigned = tryCaptureStringVariable(tokens, i, nextSemicolon[i], inDeclare, stringVars);
                 if (assigned > i) {
                     i = assigned - 1;
@@ -885,7 +1250,12 @@ final class AuditRecordSqlScanner {
                 }
                 continue;
             }
-            if ((tok.isWord("from") || tok.isWord("into") || tok.isWord("union") || tok.isWord("intersect") || tok.isWord("except"))
+            if (tok.isWord("into") && !selectListDepths.isEmpty() && selectListDepths.peek() == parenDepth) {
+                captureSelectIntoStringVariable(tokens, i, nextSemicolon[i], stringVars);
+                selectListDepths.pop();
+                continue;
+            }
+            if ((tok.isWord("from") || tok.isWord("union") || tok.isWord("intersect") || tok.isWord("except"))
                 && !selectListDepths.isEmpty() && selectListDepths.peek() == parenDepth) {
                 selectListDepths.pop();
                 continue;
@@ -900,7 +1270,7 @@ final class AuditRecordSqlScanner {
                 continue;
             }
             if (tok.isWord("update")) {
-                if (inSelectList || isNonStatementDmlContext(prev, true)) {
+                if (inSelectList || isNonStatementDmlContext(tokens, i, prev, true)) {
                     continue;
                 }
                 QualifiedTable target = parseQualifiedTable(tokens, i + 1, true);
@@ -908,7 +1278,7 @@ final class AuditRecordSqlScanner {
                     return true;
                 }
             } else if (tok.isWord("delete")) {
-                if (inSelectList || isNonStatementDmlContext(prev, false)) {
+                if (inSelectList || isNonStatementDmlContext(tokens, i, prev, false)) {
                     continue;
                 }
                 int pos = i + 1;
@@ -961,19 +1331,72 @@ final class AuditRecordSqlScanner {
                 if (isGrantOrRevokeOnAuditRecord(tokens, i + 1, nextSemicolon)) {
                     return true;
                 }
+            } else if (tok.isWord("reassign")) {
+                if (i + 2 < nextSemicolon[i] && tokens.get(i + 1).isWord("owned") && tokens.get(i + 2).isWord("by")) {
+                    return true;
+                }
             }
         }
         return false;
     }
 
-    private static boolean isNonStatementDmlContext(Token prev, boolean isUpdate) {
+    private static boolean isNonStatementDmlContext(List<Token> tokens, int index, Token prev, boolean isUpdate) {
         if (prev == null) {
             return false;
         }
         if (prev.kind == TokenKind.DOT || prev.kind == TokenKind.COMMA) {
             return true;
         }
-        return prev.isWord("as") || prev.isWord("select") || (isUpdate && prev.isWord("for"));
+        if (prev.isWord("as")) {
+            // PREPARE name [(types)] AS DELETE/UPDATE/MERGE is a DML statement, not a column alias.
+            for (int k = index - 2; k >= 0; k--) {
+                Token t = tokens.get(k);
+                if (t.kind == TokenKind.SEMI) {
+                    break;
+                }
+                if (t.isWord("prepare")) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        return prev.isWord("select") || (isUpdate && prev.isWord("for"));
+    }
+
+    private static boolean isPlpgsqlControlKeyword(String word) {
+        return switch (word.toLowerCase(Locale.ROOT)) {
+            case "if", "elsif", "else", "case", "when", "then", "end", "for", "while", "loop",
+                 "return", "raise", "perform", "execute", "declare", "begin", "select", "insert",
+                 "update", "delete", "merge", "create", "alter", "drop", "truncate", "do", "grant",
+                 "revoke", "reassign", "prepare", "with" -> true;
+            default -> false;
+        };
+    }
+
+    private static void captureSelectIntoStringVariable(
+        List<Token> tokens,
+        int intoPos,
+        int stmtEnd,
+        Map<String, String> stringVars
+    ) {
+        int selectStart = intoPos - 1;
+        while (selectStart >= 0 && !tokens.get(selectStart).isWord("select")) {
+            selectStart--;
+        }
+        if (selectStart < 0 || selectStart + 1 >= intoPos) {
+            return;
+        }
+        int targetPos = intoPos + 1;
+        if (targetPos < stmtEnd && tokens.get(targetPos).isWord("strict")) {
+            targetPos++;
+        }
+        if (targetPos >= stmtEnd || !tokens.get(targetPos).isIdent()) {
+            return;
+        }
+        String value = evaluateSqlStringExpr(tokens, selectStart + 1, intoPos, stringVars, 0);
+        if (value != null) {
+            stringVars.put(tokens.get(targetPos).text.toLowerCase(Locale.ROOT), value);
+        }
     }
 
     private static void collectDoStringBody(List<Token> tokens, int pos, int stmtEnd, Deque<String> worklist, Set<String> seen) {
@@ -1060,8 +1483,10 @@ final class AuditRecordSqlScanner {
         String value = evaluateSqlStringExpr(tokens, exprStart, stmtEnd, stringVars, 0);
         if (value != null) {
             stringVars.put(varName, value);
+            return stmtEnd;
         }
-        return stmtEnd;
+        // Do not skip the RHS when it is not a simple string expression, so CTEs or nested DML are still scanned.
+        return -1;
     }
 
     private static int[] buildNextSemicolonIndex(List<Token> tokens) {
@@ -1137,6 +1562,23 @@ final class AuditRecordSqlScanner {
                     continue;
                 }
             }
+            if (tok.kind == TokenKind.WORD
+                && "pg_catalog".equalsIgnoreCase(tok.text)
+                && cursor + 3 < end
+                && tokens.get(cursor + 1).kind == TokenKind.DOT
+                && tokens.get(cursor + 2).kind == TokenKind.WORD
+                && tokens.get(cursor + 3).kind == TokenKind.LPAREN) {
+                int close = findMatchingCloseParen(tokens, cursor + 4);
+                int callEnd = close < 0 ? end : Math.min(close - 1, end);
+                String fnValue = evaluateSqlStringFunction(tokens.get(cursor + 2).text, tokens, cursor + 4, callEnd, stringVars, depth + 1);
+                if (fnValue != null) {
+                    assembled.append(fnValue);
+                    sawValue = true;
+                    cursor = close < 0 ? end : Math.min(close, end);
+                    cursor = skipTypeCast(tokens, cursor, end);
+                    continue;
+                }
+            }
             if (tok.isIdent() && stringVars.containsKey(tok.text.toLowerCase(Locale.ROOT))) {
                 assembled.append(stringVars.get(tok.text.toLowerCase(Locale.ROOT)));
                 sawValue = true;
@@ -1177,17 +1619,217 @@ final class AuditRecordSqlScanner {
         Map<String, String> stringVars,
         int depth
     ) {
+        String lowerName = fnName.toLowerCase(Locale.ROOT);
+        if ("substring".equals(lowerName)) {
+            return evaluateSqlSubstring(tokens, argStart, argEnd, stringVars, depth);
+        }
+        if ("overlay".equals(lowerName)) {
+            return evaluateSqlOverlay(tokens, argStart, argEnd, stringVars, depth);
+        }
         List<String> args = splitTopLevelSqlArgs(tokens, argStart, argEnd, stringVars, depth);
-        return switch (fnName) {
+        return switch (lowerName) {
             case "format" -> evaluateFormatCall(args);
             case "concat" -> evaluateConcat(args);
             case "concat_ws" -> evaluateConcatWs(args);
+            case "array_to_string" -> args.size() >= 2 ? evaluateArrayToString(tokens, argStart, argEnd, stringVars, depth) : null;
             case "quote_ident" -> args.getFirst() == null ? null : pgQuoteIdent(args.getFirst());
             case "quote_literal", "quote_nullable" -> args.getFirst();
             case "lower" -> args.getFirst() == null ? null : args.getFirst().toLowerCase(Locale.ROOT);
             case "upper" -> args.getFirst() == null ? null : args.getFirst().toUpperCase(Locale.ROOT);
+            case "reverse" -> args.getFirst() == null ? null : new StringBuilder(args.getFirst()).reverse().toString();
+            case "chr" -> evaluateSqlChr(tokens, argStart, argEnd);
+            case "replace" -> args.size() >= 3 && args.get(0) != null && args.get(1) != null && args.get(2) != null
+                ? args.get(0).replace(args.get(1), args.get(2))
+                : null;
+            case "substr" -> evaluateSqlSubstr(tokens, argStart, argEnd, stringVars, depth);
             default -> null;
         };
+    }
+
+    private static String evaluateSqlChr(List<Token> tokens, int argStart, int argEnd) {
+        Integer code = parseSqlIntToken(tokens, argStart, argEnd);
+        if (code == null || !Character.isValidCodePoint(code)) {
+            return null;
+        }
+        return new String(Character.toChars(code));
+    }
+
+    private static Integer parseSqlIntToken(List<Token> tokens, int start, int end) {
+        if (start >= end || end - start != 1) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(tokens.get(start).text);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static String evaluateSqlSubstr(List<Token> tokens, int argStart, int argEnd, Map<String, String> stringVars, int depth) {
+        List<int[]> ranges = splitTopLevelSqlArgRanges(tokens, argStart, argEnd);
+        if (ranges.size() < 2) {
+            return null;
+        }
+        String src = evaluateSqlStringExpr(tokens, ranges.get(0)[0], ranges.get(0)[1], stringVars, depth);
+        Integer from = parseSqlIntToken(tokens, ranges.get(1)[0], ranges.get(1)[1]);
+        if (src == null || from == null) {
+            return null;
+        }
+        int startIdx = Math.max(0, from - 1);
+        if (startIdx >= src.length()) {
+            return "";
+        }
+        if (ranges.size() >= 3) {
+            Integer count = parseSqlIntToken(tokens, ranges.get(2)[0], ranges.get(2)[1]);
+            if (count == null || count < 0) {
+                return null;
+            }
+            return src.substring(startIdx, Math.min(src.length(), startIdx + count));
+        }
+        return src.substring(startIdx);
+    }
+
+    private static String evaluateSqlSubstring(List<Token> tokens, int argStart, int argEnd, Map<String, String> stringVars, int depth) {
+        int fromIdx = findTopLevelWord(tokens, argStart, argEnd, "from");
+        if (fromIdx < 0) {
+            return evaluateSqlSubstr(tokens, argStart, argEnd, stringVars, depth);
+        }
+        int forIdx = findTopLevelWord(tokens, fromIdx + 1, argEnd, "for");
+        String src = evaluateSqlStringExpr(tokens, argStart, fromIdx, stringVars, depth);
+        int fromEnd = forIdx < 0 ? argEnd : forIdx;
+        Integer from = parseSqlIntToken(tokens, fromIdx + 1, fromEnd);
+        if (src == null || from == null) {
+            return null;
+        }
+        int startIdx = Math.max(0, from - 1);
+        if (startIdx >= src.length()) {
+            return "";
+        }
+        if (forIdx >= 0) {
+            Integer count = parseSqlIntToken(tokens, forIdx + 1, argEnd);
+            if (count == null || count < 0) {
+                return null;
+            }
+            return src.substring(startIdx, Math.min(src.length(), startIdx + count));
+        }
+        return src.substring(startIdx);
+    }
+
+    private static String evaluateSqlOverlay(List<Token> tokens, int argStart, int argEnd, Map<String, String> stringVars, int depth) {
+        int placingIdx = findTopLevelWord(tokens, argStart, argEnd, "placing");
+        int fromIdx = placingIdx < 0 ? -1 : findTopLevelWord(tokens, placingIdx + 1, argEnd, "from");
+        if (placingIdx < 0 || fromIdx < 0) {
+            return null;
+        }
+        int forIdx = findTopLevelWord(tokens, fromIdx + 1, argEnd, "for");
+        String src = evaluateSqlStringExpr(tokens, argStart, placingIdx, stringVars, depth);
+        String replacement = evaluateSqlStringExpr(tokens, placingIdx + 1, fromIdx, stringVars, depth);
+        int fromEnd = forIdx < 0 ? argEnd : forIdx;
+        Integer from = parseSqlIntToken(tokens, fromIdx + 1, fromEnd);
+        if (src == null || replacement == null || from == null) {
+            return null;
+        }
+        int startIdx = Math.max(0, Math.min(src.length(), from - 1));
+        int count = forIdx >= 0 ? Objects.requireNonNullElse(parseSqlIntToken(tokens, forIdx + 1, argEnd), replacement.length()) : replacement.length();
+        int endIdx = Math.min(src.length(), Math.max(startIdx, startIdx + Math.max(0, count)));
+        return src.substring(0, startIdx) + replacement + src.substring(endIdx);
+    }
+
+    private static String evaluateArrayToString(List<Token> tokens, int argStart, int argEnd, Map<String, String> stringVars, int depth) {
+        List<int[]> ranges = splitTopLevelSqlArgRanges(tokens, argStart, argEnd);
+        if (ranges.size() < 2) {
+            return null;
+        }
+        List<String> elements = parseSqlArrayLiteral(tokens, ranges.get(0)[0], ranges.get(0)[1], stringVars, depth);
+        String sep = evaluateSqlStringExpr(tokens, ranges.get(1)[0], ranges.get(1)[1], stringVars, depth);
+        if (elements == null || sep == null) {
+            return null;
+        }
+        return String.join(sep, elements);
+    }
+
+    private static List<String> parseSqlArrayLiteral(List<Token> tokens, int start, int end, Map<String, String> stringVars, int depth) {
+        if (start + 2 >= end || !tokens.get(start).isWord("array")
+            || tokens.get(start + 1).kind != TokenKind.OTHER || !"[".equals(tokens.get(start + 1).text)) {
+            return null;
+        }
+        int closeBracket = -1;
+        for (int i = start + 2; i < end; i++) {
+            if (tokens.get(i).kind == TokenKind.OTHER && "]".equals(tokens.get(i).text)) {
+                closeBracket = i;
+                break;
+            }
+        }
+        if (closeBracket < 0) {
+            return null;
+        }
+        List<String> items = new ArrayList<>();
+        int partStart = start + 2;
+        int parenDepth = 0;
+        int bracketDepth = 0;
+        for (int i = start + 2; i < closeBracket; i++) {
+            Token tok = tokens.get(i);
+            if (tok.kind == TokenKind.LPAREN) {
+                parenDepth++;
+            } else if (tok.kind == TokenKind.RPAREN && parenDepth > 0) {
+                parenDepth--;
+            } else if (tok.kind == TokenKind.OTHER && "[".equals(tok.text)) {
+                bracketDepth++;
+            } else if (tok.kind == TokenKind.OTHER && "]".equals(tok.text) && bracketDepth > 0) {
+                bracketDepth--;
+            } else if (parenDepth == 0 && bracketDepth == 0 && tok.kind == TokenKind.COMMA) {
+                items.add(evaluateSqlStringExpr(tokens, partStart, i, stringVars, depth));
+                partStart = i + 1;
+            }
+        }
+        if (partStart < closeBracket) {
+            items.add(evaluateSqlStringExpr(tokens, partStart, closeBracket, stringVars, depth));
+        }
+        return items;
+    }
+
+    private static int findTopLevelWord(List<Token> tokens, int start, int end, String word) {
+        int parenDepth = 0;
+        int bracketDepth = 0;
+        for (int i = start; i < end; i++) {
+            Token tok = tokens.get(i);
+            if (tok.kind == TokenKind.LPAREN) {
+                parenDepth++;
+            } else if (tok.kind == TokenKind.RPAREN && parenDepth > 0) {
+                parenDepth--;
+            } else if (tok.kind == TokenKind.OTHER && "[".equals(tok.text)) {
+                bracketDepth++;
+            } else if (tok.kind == TokenKind.OTHER && "]".equals(tok.text) && bracketDepth > 0) {
+                bracketDepth--;
+            } else if (parenDepth == 0 && bracketDepth == 0 && tok.isWord(word)) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static List<int[]> splitTopLevelSqlArgRanges(List<Token> tokens, int argStart, int argEnd) {
+        List<int[]> ranges = new ArrayList<>();
+        int partStart = argStart;
+        int parenDepth = 0;
+        int bracketDepth = 0;
+        for (int i = argStart; i < argEnd; i++) {
+            Token tok = tokens.get(i);
+            if (tok.kind == TokenKind.LPAREN) {
+                parenDepth++;
+            } else if (tok.kind == TokenKind.RPAREN && parenDepth > 0) {
+                parenDepth--;
+            } else if (tok.kind == TokenKind.OTHER && "[".equals(tok.text)) {
+                bracketDepth++;
+            } else if (tok.kind == TokenKind.OTHER && "]".equals(tok.text) && bracketDepth > 0) {
+                bracketDepth--;
+            } else if (parenDepth == 0 && bracketDepth == 0 && tok.kind == TokenKind.COMMA) {
+                ranges.add(new int[]{partStart, i});
+                partStart = i + 1;
+            }
+        }
+        ranges.add(new int[]{partStart, argEnd});
+        return ranges;
     }
 
     private static List<String> splitTopLevelSqlArgs(
@@ -1198,20 +1840,18 @@ final class AuditRecordSqlScanner {
         int depth
     ) {
         List<String> args = new ArrayList<>();
-        int partStart = argStart;
-        int parenDepth = 0;
-        for (int i = argStart; i < argEnd; i++) {
-            Token tok = tokens.get(i);
-            if (tok.kind == TokenKind.LPAREN) {
-                parenDepth++;
-            } else if (tok.kind == TokenKind.RPAREN && parenDepth > 0) {
-                parenDepth--;
-            } else if (parenDepth == 0 && tok.kind == TokenKind.COMMA) {
-                args.add(evaluateSqlStringExpr(tokens, partStart, i, stringVars, depth));
-                partStart = i + 1;
+        for (int[] range : splitTopLevelSqlArgRanges(tokens, argStart, argEnd)) {
+            int pStart = range[0];
+            int pEnd = range[1];
+            if (pStart < pEnd && tokens.get(pStart).isWord("variadic")) {
+                List<String> variadic = parseSqlArrayLiteral(tokens, pStart + 1, pEnd, stringVars, depth);
+                if (variadic != null) {
+                    args.addAll(variadic);
+                    continue;
+                }
             }
+            args.add(evaluateSqlStringExpr(tokens, pStart, pEnd, stringVars, depth));
         }
-        args.add(evaluateSqlStringExpr(tokens, partStart, argEnd, stringVars, depth));
         return args;
     }
 
@@ -1282,7 +1922,12 @@ final class AuditRecordSqlScanner {
             int explicitIndex = -1;
             int afterPos = parseFormatPosition(template, p);
             if (afterPos > p) {
-                explicitIndex = Integer.parseInt(template.substring(p, afterPos - 1));
+                explicitIndex = parseBoundedPosition(template, p, afterPos - 1);
+                if (explicitIndex < 0) {
+                    out.append(c);
+                    i++;
+                    continue;
+                }
                 p = afterPos;
             }
             while (p < len && template.charAt(p) == '-') {
@@ -1321,6 +1966,17 @@ final class AuditRecordSqlScanner {
             i++;
         }
         return out.toString();
+    }
+
+    private static int parseBoundedPosition(String template, int start, int end) {
+        if (end <= start || end - start > 9) {
+            return -1;
+        }
+        try {
+            return Integer.parseInt(template.substring(start, end));
+        } catch (NumberFormatException ignored) {
+            return -1;
+        }
     }
 
     private static int parseFormatPosition(String template, int start) {
@@ -1411,7 +2067,14 @@ final class AuditRecordSqlScanner {
             } else if (tok.kind == TokenKind.RPAREN && parenDepth > 0) {
                 parenDepth--;
             } else if (parenDepth == 0) {
-                if ((tok.isWord("attach") || tok.isWord("detach"))
+                if (tok.isWord("rename")
+                    && k + 1 < stmtEnd
+                    && tokens.get(k + 1).isWord("to")) {
+                    QualifiedTable renamed = parseQualifiedTable(tokens, k + 2, false);
+                    if (renamed != null && renamed.isAuditRecord) {
+                        return true;
+                    }
+                } else if ((tok.isWord("attach") || tok.isWord("detach"))
                     && k + 1 < stmtEnd && tokens.get(k + 1).isWord("partition")) {
                     QualifiedTable partition = parseQualifiedTable(tokens, k + 2, false);
                     if (partition != null && partition.isAuditRecord) {

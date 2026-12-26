@@ -58,6 +58,10 @@ class ArchitectureRulesTest {
             : new ClassFileImporter().importPaths(nonMainDirectories);
         List<SourceRules.Violation> sourceAll = new ArrayList<>();
         modules.forEach(module -> sourceAll.addAll(SOURCES.scanSources(root.resolve(module))));
+        Path buildLogicDir = root.resolve("build-logic");
+        if (Files.isDirectory(buildLogicDir.resolve("src/main/java"))) {
+            sourceAll.addAll(SOURCES.scanSources(buildLogicDir));
+        }
         cachedSourceViolations = List.copyOf(sourceAll);
         List<SourceRules.Violation> buildAll = new ArrayList<>(SOURCES.scanBuildFile(root.resolve("build.gradle.kts"), null));
         Path settingsFile = root.resolve("settings.gradle.kts");
@@ -438,9 +442,11 @@ class ArchitectureRulesTest {
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0342")
     @Test
-    @DisplayName("audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, MERGE, TRUNCATE, DROP, ALTER, GRANT, REVOKE, COPY FROM, ON CONFLICT DO UPDATE, POLICY, RULE, or TRIGGER mutations against audit_record")
+    @DisplayName("audit_record is append-only; no product source or SQL script contains UPDATE, DELETE, MERGE, TRUNCATE, DROP, ALTER, ALTER DEFAULT PRIVILEGES, CREATE FUNCTION, DO, EXECUTE, DROP SCHEMA, DROP OWNED, REASSIGN OWNED, GRANT, REVOKE, COPY FROM, ON CONFLICT DO UPDATE, POLICY, RULE, or TRIGGER mutations against audit_record")
     void s4_as_02_auditRecordIsAppendOnly() throws IOException {
         List<String> violations = new ArrayList<>();
+        int javaCount = 0;
+        int sqlCount = 0;
         for (String module : modules) {
             Path mainDir = root.resolve(module).resolve("src").resolve("main");
             if (!Files.isDirectory(mainDir)) {
@@ -452,7 +458,13 @@ class ArchitectureRulesTest {
                     .toList();
                 for (Path file : files) {
                     String text = Files.readString(file, java.nio.charset.StandardCharsets.UTF_8);
-                    boolean violated = file.toString().endsWith(".java")
+                    boolean isJava = file.toString().endsWith(".java");
+                    if (isJava) {
+                        javaCount++;
+                    } else {
+                        sqlCount++;
+                    }
+                    boolean violated = isJava
                         ? hasAuditRecordMutationInJava(text)
                         : hasAuditRecordMutation(text);
                     if (violated) {
@@ -461,6 +473,8 @@ class ArchitectureRulesTest {
                 }
             }
         }
+        assertThat(javaCount).as("at least one src/main Java file must be scanned").isPositive();
+        assertThat(sqlCount).as("at least one src/main SQL file must be scanned").isPositive();
         assertThat(violations).as("audit_record must remain strictly append-only across all src/main Java and SQL files").isEmpty();
     }
 
@@ -524,6 +538,41 @@ class ArchitectureRulesTest {
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_x CHECK (action = E'\\');'), DROP COLUMN note;")).isTrue();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_x CHECK (action = e'\\');'), DROP COLUMN note;")).isTrue();
         assertThat(hasAuditRecordMutation("ALTER TABLE audit_record ADD CONSTRAINT ck_x CHECK (\"col)\" <> ''), DROP COLUMN note;")).isTrue();
+        assertThat(hasAuditRecordMutation("PREPARE p AS UPDATE audit_record SET note = 'x';")).isTrue();
+        assertThat(hasAuditRecordMutation("PREPARE p AS DELETE FROM audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ DECLARE r record; BEGIN FOR r IN SELECT 1 LOOP UPDATE audit_record SET note='x'; END LOOP; END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ DECLARE r record; BEGIN FOR r IN SELECT 1 LOOP DELETE FROM audit_record; END LOOP; END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ DECLARE x int; BEGIN x := (WITH d AS (DELETE FROM audit_record RETURNING 1) SELECT count(*) FROM d); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ DECLARE x int; BEGIN x = (WITH d AS (DELETE FROM audit_record RETURNING 1) SELECT count(*) FROM d); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ DECLARE x int DEFAULT (WITH d AS (DELETE FROM audit_record RETURNING 1) SELECT count(*) FROM d); BEGIN END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ DECLARE q text := 'SELECT 1'; BEGIN IF true THEN q := 'DELETE FROM audit_record'; END IF; EXECUTE q; END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ DECLARE q text; BEGIN CASE WHEN true THEN q := 'DELETE FROM audit_record'; END CASE; EXECUTE q; END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("ALTER TABLE other_table RENAME TO audit_record;")).isTrue();
+        assertThat(hasAuditRecordMutation("REASSIGN OWNED BY app_user TO evil_user;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE pg_catalog.format('DELETE FROM %I', 'audit_record'); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE pg_catalog.concat('DELETE FROM ', 'audit_record'); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE format('%s FROM %I', VARIADIC ARRAY['DELETE', 'audit_record']); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE chr(68) || 'ELETE FROM audit_record'; END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE replace('XDELETE FROM audit_record', 'X', ''); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE reverse('drocer_tidua MORF ETELED'); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE substr('XXDELETE FROM audit_record', 3); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE substring('XXDELETE FROM audit_record' FROM 3); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE overlay('INSERT FROM audit_record' PLACING 'DELETE' FROM 1 FOR 6); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE array_to_string(ARRAY['DELETE','FROM','audit_record'], ' '); END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ DECLARE q text; BEGIN SELECT 'DELETE FROM audit_record' INTO q; EXECUTE q; END $$;")).isTrue();
+        assertThat(hasAuditRecordMutation("DO $$ BEGIN EXECUTE format('%9999999999999$s', 'DELETE FROM audit_record'); END $$;")).isFalse();
+        assertThat(hasAuditRecordMutationInJava("String s = new StringBuilder(\"DELETE \").append(\"FROM audit_record\").toString();")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("String s = new StringBuffer(\"DELETE \").append(\"FROM audit_record\").toString();")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("String s = \"DELETE \".concat(\"FROM audit_record\");")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("String s = \"DELETE \" + String.format(\"FROM %s\", \"audit_record\");")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("String s = \"DELETE \" + String.join(\" \", \"FROM\", \"audit_record\");")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("String s = \"%s\".formatted(String.join(\" \", \"DELETE\", \"FROM\", \"audit_record\"));")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("String s = String.format(Locale.of(\"en\"), \"%s FROM audit_record\", \"DELETE\");")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("String s = String.format(Locale.forLanguageTag(\"en\"), \"%s FROM audit_record\", \"DELETE\");")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("String s = \"DELETE FROM \" + (flag ? \"audit_record\" : \"other\");")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("String s = MessageFormat.format(\"{0} FROM {1}\", \"DELETE\", \"audit_record\");")).isTrue();
+        assertThat(hasAuditRecordMutationInJava("String s = String.format(\"%9999999999999$s\", \"audit_record\");")).isFalse();
+        assertThat(hasAuditRecordMutation("SELECT 'x' AS delete FROM audit_record;")).isFalse();
         assertThat(hasAuditRecordMutation("DROP TRIGGER \"trg-audit\" ON audit_record;")).isTrue();
         assertThat(hasAuditRecordMutation("DROP TRIGGER \"trg with space\" ON \"public\".\"audit_record\";")).isTrue();
         assertThat(hasAuditRecordMutation("CREATE OR REPLACE RULE protect_audit AS ON DELETE TO audit_record DO INSTEAD NOTHING;")).isTrue();

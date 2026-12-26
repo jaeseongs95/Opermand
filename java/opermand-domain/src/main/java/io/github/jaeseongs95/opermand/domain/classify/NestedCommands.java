@@ -50,7 +50,7 @@ final class NestedCommands {
         }
         List<Segment> segments = tokenizer.segments(command, dialect);
         for (Segment segment : segments) {
-            addSegmentCommands(segment.words(), speculativeOperands, found);
+            addSegmentCommands(segment, speculativeOperands, found);
         }
         for (int i = 1; i < segments.size(); i++) {
             if (segments.get(i).followsPipe() && carriers.readsProgramFromStdin(segments.get(i).words())) {
@@ -147,7 +147,8 @@ final class NestedCommands {
         return prev == '$' && !(parenIndex + 1 < length && command.charAt(parenIndex + 1) == '(');
     }
 
-    private void addSegmentCommands(List<String> words, boolean speculativeOperands, List<String> found) {
+    private void addSegmentCommands(Segment segment, boolean speculativeOperands, List<String> found) {
+        List<String> words = segment.words();
         Optional<AwkFindings> awk = awkReader.findings(words);
         awk.ifPresent(findings -> {
             found.addAll(findings.commands());
@@ -165,7 +166,7 @@ final class NestedCommands {
                 if (carriers.isFlagValue(words, i, spec.programBearingWords(), caseInsensitive)) {
                     continue;
                 }
-                Optional<ProgramRef> result = carriers.programAfterFlag(words, i, spec.programBearingWords(), caseInsensitive, caseInsensitive);
+                Optional<ProgramRef> result = carriers.programAfterFlag(words, segment.rawWords(), i, spec.programBearingWords(), caseInsensitive, caseInsensitive);
                 if (result.isPresent()) {
                     ProgramRef reference = result.orElseThrow();
                     consumedOperands.add(reference.index());

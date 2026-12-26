@@ -211,6 +211,10 @@ class RuleApprovalPolicyTest {
         assertThat(SourceContract.fromWire("NONE")).isEmpty();
         assertThat(SourceContract.fromWire("PYTHON_SOURCE_V1")).isEmpty();
         assertThat(SourceContract.fromWire("unknown")).isEmpty();
+        TargetRule linuxDenied = RuleFixture.rule().denied("rm").build();
+        assertThat(linuxDenied.deniesWords(new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO), "$'\\x72\\x6d' -f /tmp/x")).isTrue();
+        assertThat(linuxDenied.deniesWords(new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO), "$'\\162\\155' -f /tmp/x")).isTrue();
+        assertThat(linuxDenied.deniesWords(new CommandLineAnalysis(List.of(), Completeness.INCOMPLETE, SudoUse.NO_SUDO), "$'\\u0072m' -f /tmp/x")).isTrue();
     }
 
     private DecisionReason command(TargetRule rule, String text, CommandLineAnalysis analysis, boolean readOnly) {

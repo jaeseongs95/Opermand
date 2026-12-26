@@ -14,6 +14,7 @@ import com.tngtech.archunit.core.domain.JavaParameter;
 import com.tngtech.archunit.core.domain.JavaParameterizedType;
 import com.tngtech.archunit.core.domain.JavaType;
 import com.tngtech.archunit.core.domain.properties.CanBeAnnotated;
+import com.tngtech.archunit.core.domain.properties.HasName;
 import com.tngtech.archunit.lang.ArchCondition;
 import com.tngtech.archunit.lang.ArchRule;
 import com.tngtech.archunit.lang.ConditionEvents;
@@ -177,11 +178,12 @@ final class PortalRules {
                     List<JavaClass> parameters = c.getTarget().getRawParameterTypes();
                     boolean clockParameter = parameters.size() == 1 && "java.time.Clock".equals(parameters.getFirst().getName());
                     return NOW_OWNERS.contains(owner) && "now".equals(name) && !clockParameter
+                        || "java.lang.System".equals(owner) && "currentTimeMillis".equals(name)
                         || "java.time.ZoneId".equals(owner) && "systemDefault".equals(name)
                         || "java.time.Clock".equals(owner) && "systemDefaultZone".equals(name)
                         || "java.util.TimeZone".equals(owner) && "getDefault".equals(name);
                 }))
-                .as(RuleIds.TIME + ": no now() without a Clock, no ZoneId.systemDefault, Clock.systemDefaultZone or TimeZone.getDefault (Principles 4.5)"),
+                .as(RuleIds.TIME + ": no now() without a Clock, no System.currentTimeMillis, ZoneId.systemDefault, Clock.systemDefaultZone or TimeZone.getDefault (Principles 4.5)"),
             ArchRuleDefinition.noClasses()
                 .should().dependOnClassesThat(JavaClass.Predicates.belongToAnyOf(Date.class, Calendar.class, GregorianCalendar.class))
                 .as(RuleIds.TIME + ": no class uses java.util.Date or Calendar (Principles 4.5)"));
@@ -213,7 +215,17 @@ final class PortalRules {
                 .should().callCodeUnitWhere(call("calls OperatingSystem.current() or com.sun.jna.Platform",
                     c -> "OperatingSystem".equals(c.getTargetOwner().getSimpleName()) && "current".equals(c.getTarget().getName())
                         || "com.sun.jna.Platform".equals(c.getTargetOwner().getName())))
-                .as(RuleIds.OS + ": no class calls OperatingSystem.current() or com.sun.jna.Platform (Principles 1.1)"));
+                .as(RuleIds.OS + ": no class calls OperatingSystem.current() or com.sun.jna.Platform (Principles 1.1)"),
+            ArchRuleDefinition.noClasses().that(scope)
+                .should().dependOnClassesThat(HasName.Predicates.name("org.apache.commons.lang3.SystemUtils")
+                    .or(HasName.Predicates.name("org.springframework.boot.system.SystemProperties"))
+                    .or(HasName.Predicates.name("java.lang.management.OperatingSystemMXBean")))
+                .as(RuleIds.OS + ": no class uses SystemUtils, SystemProperties, or OperatingSystemMXBean (Principles 1.1)"),
+            ArchRuleDefinition.noClasses().that(scope)
+                .should().callCodeUnitWhere(call("calls ManagementFactory.getOperatingSystemMXBean()",
+                    c -> "java.lang.management.ManagementFactory".equals(c.getTargetOwner().getName())
+                        && "getOperatingSystemMXBean".equals(c.getTarget().getName())))
+                .as(RuleIds.OS + ": no class calls ManagementFactory.getOperatingSystemMXBean() (Principles 1.1)"));
     }
 
     /** A-THREAD, Principles 2.2 category 8: threads come from the Spring TaskExecutor and the scheduler. */
@@ -530,7 +542,7 @@ final class PortalRules {
                     return;
                 }
                 JavaClass type = method.getRawReturnType();
-                if (isLooseResponseType(type)) {
+                if (isLooseResponseType(type) || hasLooseCollectionArg(type, method.getReturnType())) {
                     events.add(SimpleConditionEvent.violated(method, method.getFullName() + " answers with " + type.getName() + " instead of a record"));
                     return;
                 }
@@ -538,11 +550,24 @@ final class PortalRules {
                     && method.getReturnType() instanceof JavaParameterizedType paramType) {
                     for (JavaType arg : paramType.getActualTypeArguments()) {
                         JavaClass rawArg = arg.toErasure();
-                        if (isLooseResponseType(rawArg)) {
+                        if (isLooseResponseType(rawArg) || hasLooseCollectionArg(rawArg, arg)) {
                             events.add(SimpleConditionEvent.violated(method, method.getFullName() + " wraps " + rawArg.getName() + " in ResponseEntity instead of a record"));
                         }
                     }
                 }
+            }
+
+            private boolean hasLooseCollectionArg(JavaClass raw, JavaType genericType) {
+                if (!raw.isAssignableTo(java.util.Collection.class) || !(genericType instanceof JavaParameterizedType pt)) {
+                    return false;
+                }
+                for (JavaType elem : pt.getActualTypeArguments()) {
+                    JavaClass rawElem = elem.toErasure();
+                    if (isLooseResponseType(rawElem) || hasLooseCollectionArg(rawElem, elem)) {
+                        return true;
+                    }
+                }
+                return false;
             }
 
             private boolean isLooseResponseType(JavaClass candidate) {
@@ -1068,6 +1093,8 @@ final class PortalRules {
         "org.springframework.boot.autoconfigure.web.servlet.DispatcherServletAutoConfiguration",
         "org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration",
         "org.springframework.boot.autoconfigure.web.servlet.WebMvcAutoConfiguration",
+        "org.springframework.web.servlet.config.annotation.DelegatingWebMvcConfiguration",
+        "org.springframework.web.servlet.config.annotation.WebMvcConfigurationSupport",
         "org.springframework.boot.security.autoconfigure.web.servlet.ServletWebSecurityAutoConfiguration",
         "org.springframework.boot.autoconfigure.security.servlet.ServletWebSecurityAutoConfiguration"
     );
@@ -1152,11 +1179,15 @@ final class PortalRules {
             JavaClass current = queue.poll();
             List<JavaClass> explicitImports = collectImportedClasses(current, true);
             List<JavaClass> metaImports = collectImportedClasses(current, false);
+            boolean hasAutoConfig = hasAnnotationOrMeta(current, IMPORT_AUTO_CONFIG_ANNOTATION)
+                || hasAnnotationOrMeta(current, ENABLE_AUTO_CONFIG_ANNOTATION);
+            boolean isSelectorOrRegistrar = !current.getName().equals(candidate.getName())
+                && isImportSelectorOrRegistrar(current);
             boolean hasImportOrAutoConfig = !explicitImports.isEmpty()
                 || !metaImports.isEmpty()
                 || hasAnnotationOrMeta(current, IMPORT_ANNOTATION)
-                || hasAnnotationOrMeta(current, IMPORT_AUTO_CONFIG_ANNOTATION)
-                || hasAnnotationOrMeta(current, ENABLE_AUTO_CONFIG_ANNOTATION);
+                || hasAutoConfig
+                || isSelectorOrRegistrar;
             if (!hasImportOrAutoConfig) {
                 continue;
             }
@@ -1176,7 +1207,7 @@ final class PortalRules {
                     queue.add(imported);
                 }
             }
-            if (explicitImports.isEmpty()) {
+            if (explicitImports.isEmpty() || hasAutoConfig || isSelectorOrRegistrar) {
                 for (Dependency dep : current.getDirectDependenciesFromSelf()) {
                     JavaClass target = dep.getTargetClass();
                     if (SERVLET_WEB_AUTO_CONFIGS.contains(target.getName())) {
@@ -1189,6 +1220,11 @@ final class PortalRules {
             }
         }
         return false;
+    }
+
+    private static boolean isImportSelectorOrRegistrar(JavaClass type) {
+        return type.isAssignableTo("org.springframework.context.annotation.ImportSelector")
+            || type.isAssignableTo("org.springframework.context.annotation.ImportBeanDefinitionRegistrar");
     }
 
     private static boolean isTraversableConfigClass(JavaClass target, List<String> projectPackages) {

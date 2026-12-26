@@ -82,6 +82,11 @@ public record TargetRule(TargetId targetId, TargetConnection targetConnection, P
         Set<String> words = new HashSet<>(List.of(NOT_A_NAME_CHARACTER.split(text)));
         String stripped = POSIX_OBFUSCATION.matcher(text).replaceAll("");
         words.addAll(List.of(NOT_A_NAME_CHARACTER.split(stripped)));
+        if (text.indexOf('$') >= 0 || text.indexOf('\\') >= 0) {
+            String unescaped = SensitiveText.unescapePosixWord(text);
+            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(unescaped)));
+            words.addAll(List.of(NOT_A_NAME_CHARACTER.split(POSIX_OBFUSCATION.matcher(unescaped).replaceAll(""))));
+        }
         words.addAll(analysis.names());
         return deniedCommands.keys().stream().anyMatch(words::contains);
     }

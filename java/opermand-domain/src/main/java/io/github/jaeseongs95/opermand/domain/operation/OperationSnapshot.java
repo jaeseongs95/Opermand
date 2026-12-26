@@ -40,6 +40,7 @@ import java.util.Objects;
  * @param cancellation whether a cancel was asked for while it ran
  * @param profile the connection profile it uses
  * @param audit whether its final audit record was written
+ * @param reconciledAs how an ambiguous operation was reconciled, or null
  */
 public record OperationSnapshot(OperationId id, RequestKey requestKey, OwnerId owner, TargetId targetId, TargetRevision targetRevision, OperationKind kind,
                                 OperationInput input, Digest contractDigest, Instant createdAt, Deadline expiry, ConflictKey conflictKey, OperationState state,
@@ -83,7 +84,7 @@ public record OperationSnapshot(OperationId id, RequestKey requestKey, OwnerId o
         if (at.isBefore(createdAt)) {
             throw new IllegalArgumentException("A transition timestamp cannot precede createdAt");
         }
-        return new OperationSnapshot(id, requestKey, owner, targetId, targetRevision, kind, input, contractDigest, createdAt, expiry, conflictKey, next, version + 1, at,
+        return new OperationSnapshot(id, requestKey, owner, targetId, targetRevision, kind, input, contractDigest, createdAt, expiry, conflictKey, next, Math.addExact(version, 1L), at,
             approvalMode, decision, settlement, recovery, cancellation, profile, audit, reconciledAs);
     }
 

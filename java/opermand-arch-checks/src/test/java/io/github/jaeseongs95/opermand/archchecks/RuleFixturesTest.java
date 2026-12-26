@@ -905,6 +905,110 @@ class RuleFixturesTest {
             .isTrue();
     }
 
+    @VeridgerCase("SSH_PORTAL-TC-INT-1172")
+    @Test
+    @DisplayName("Hardened SourceRules and PortalRules catch catch-evasions, OS folding evasions, build-script bypasses, and web child config @Import bypasses")
+    void hardenedArchRulesCatchAdversarialEvasions(@TempDir Path tempDir) throws IOException {
+        SourceRules sources = new SourceRules(PRODUCT_TABLE);
+        Path build = tempDir.resolve("build.gradle.kts");
+        Files.writeString(build, """
+            // lombok --add-opens --enable-preview in comment must NOT fire
+            /* lombok --add-exports */
+            dependencies {
+              implementation(project(":opermand-" + "store"))
+              implementation(project(mapOf("path" to ":opermand-store")))
+              implementation(project(path = (":opermand-store")))
+            }
+            tasks { jvmArgs("--add-exports=a/b=ALL-UNNAMED") }
+            val p = ProcessBuilder("node", "-v")
+            """);
+        assertThat(sources.scanBuildFile(build, "domain")).extracting(SourceRules.Violation::rule)
+            .containsExactlyInAnyOrder(RuleIds.DIR, RuleIds.DIR, RuleIds.DIR, RuleIds.REFLECT, RuleIds.PROCESS);
+
+        Path main = tempDir.resolve("opermand-y/src/main/java/p");
+        Files.createDirectories(main);
+        Files.writeString(main.resolve("CastNull.java"), "package p; class CastNull { Object f() { try { Thread.yield(); } catch (Exception e) { return (Object) null; } return this; } }");
+        Files.writeString(main.resolve("RetFalse.java"), "package p; class RetFalse { boolean f() { try { Thread.yield(); } catch (RuntimeException e) { return false; } return true; } }");
+        Files.writeString(main.resolve("RetZero.java"), "package p; class RetZero { int f() { try { Thread.yield(); } catch (Exception e) { return 0; } return 1; } }");
+        Files.writeString(main.resolve("RetBare.java"), "package p; class RetBare { void f() { try { Thread.yield(); } catch (Exception e) { return; } } }");
+        Files.writeString(main.resolve("RetCont.java"), "package p; class RetCont { void f() { for (int i=0;i<1;i++) { try { Thread.yield(); } catch (Exception e) { continue; } } } }");
+        Files.writeString(main.resolve("RetEmpty.java"), "package p; class RetEmpty { String f() { try { Thread.yield(); } catch (Exception e) { return \"\"; } return \"x\"; } }");
+        Files.writeString(main.resolve("RetOpt.java"), "package p; import java.util.*; class RetOpt { Optional<String> f() { try { Thread.yield(); } catch (Exception e) { return Optional.empty(); } return Optional.of(\"x\"); } }");
+        Files.writeString(main.resolve("RetList.java"), "package p; import java.util.*; class RetList { List<String> f() { try { Thread.yield(); } catch (Exception e) { return List.of(); } return List.of(\"x\"); } }");
+        Files.writeString(main.resolve("DeepCatch.java"), "package p; class DeepCatch { void f() { try { Thread.yield(); } catch (Exception e) { " + "{".repeat(66) + "}".repeat(66) + " } } }");
+        Files.writeString(main.resolve("OsParen.java"), "package p; class OsParen { String s = \"os.\" + (\"na\" + \"me\"); }");
+        Files.writeString(main.resolve("OsConcatParen.java"), "package p; class OsConcatParen { String s = \"os.\".concat((\"name\")); }");
+        Files.writeString(main.resolve("OsSetJoin.java"), "package p; import java.util.*; class OsSetJoin { String s = String.join(\".\", Set.of(\"os\", \"name\")); }");
+        Files.writeString(main.resolve("OsFormat.java"), "package p; class OsFormat { String s = String.format(\"%s.%s\", \"os\", \"name\"); }");
+        Files.writeString(main.resolve("OsFormatted.java"), "package p; class OsFormatted { String s = \"%s.%s\".formatted(\"os\", \"name\"); }");
+        Files.writeString(main.resolve("OsBuilder.java"), "package p; class OsBuilder { String s = new StringBuilder(\"os.\").append(\"name\").toString(); }");
+        Files.writeString(main.resolve("OsLower.java"), "package p; class OsLower { String s = \"OS.NAME\".toLowerCase(); }");
+        Files.writeString(main.resolve("OsEnv.java"), "package p; class OsEnv { String s = System.getenv(\"OS\"); }");
+        Files.writeString(main.resolve("OsClib.java"), "package p; class OsClib { String s = Platform.C_LIBRARY_NAME; }");
+        Files.writeString(main.resolve("OsSep.java"), "package p; class OsSep { String s = File.separator; }");
+        Files.writeString(main.resolve("DynExec.java"), "package p; class DynExec { Object e = new ScriptEngineManager(); }");
+        List<SourceRules.Violation> found = sources.scanSources(tempDir.resolve("opermand-y"));
+        assertThat(found.stream().filter(v -> v.rule() == RuleIds.SWALLOWED_CATCH)).hasSize(9);
+        assertThat(found.stream().filter(v -> v.rule() == RuleIds.OS)).hasSize(10);
+        assertThat(found.stream().filter(v -> v.rule() == RuleIds.DYNAMIC_EXEC)).hasSize(1);
+
+        // Bytecode check: @Import(Benign) + @EnableAutoConfiguration + WebMvcAutoConfiguration + store leak must fail A-WEB-NO-STORE
+        String serverPkg = PRODUCT_TABLE.packageOf("server");
+        String storePkg = PRODUCT_TABLE.packageOf("store");
+        String benignFqcn = serverPkg + ".BenignHelper";
+        String badStoreFqcn = storePkg + ".SyntheticAutoLeakStore";
+        String childFqcn = serverPkg + ".AutoChildCfg";
+        Path benignFile = tempDir.resolve("BenignHelper.class");
+        Path badStoreFile = tempDir.resolve("SyntheticAutoLeakStore.class");
+        Path childFile = tempDir.resolve("AutoChildCfg.class");
+        Files.write(benignFile, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(benignFqcn), cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC)));
+        Files.write(badStoreFile, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(badStoreFqcn), cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC)));
+        Files.write(childFile, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(childFqcn),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC)
+                .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                    java.lang.classfile.Annotation.of(
+                        java.lang.constant.ClassDesc.of("org.springframework.context.annotation.Import"),
+                        java.lang.classfile.AnnotationElement.of("value",
+                            java.lang.classfile.AnnotationValue.ofArray(
+                                java.lang.classfile.AnnotationValue.ofClass(java.lang.constant.ClassDesc.of(benignFqcn))))),
+                    java.lang.classfile.Annotation.of(
+                        java.lang.constant.ClassDesc.of("org.springframework.boot.autoconfigure.EnableAutoConfiguration"))))
+                .withField("mvc", java.lang.constant.ClassDesc.of("org.springframework.boot.webmvc.autoconfigure.WebMvcAutoConfiguration"), java.lang.classfile.ClassFile.ACC_PRIVATE)
+                .withField("leak", java.lang.constant.ClassDesc.of(badStoreFqcn), java.lang.classfile.ClassFile.ACC_PRIVATE)));
+        JavaClasses autoClasses = new ClassFileImporter().importPaths(benignFile, badStoreFile, childFile);
+        assertThat(PortalRules.noStoreInWebChildContexts(PRODUCT_TABLE).stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(autoClasses).hasViolation()))
+            .isTrue();
+
+        // Bytecode check: @Import(ImportSelector) referencing DelegatingWebMvcConfiguration + store leak must fail A-WEB-NO-STORE
+        String selectorFqcn = serverPkg + ".WebSelector";
+        String selChildFqcn = serverPkg + ".SelChildCfg";
+        Path selectorFile = tempDir.resolve("WebSelector.class");
+        Path selChildFile = tempDir.resolve("SelChildCfg.class");
+        Files.write(selectorFile, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(selectorFqcn),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC)
+                .withInterfaceSymbols(java.lang.constant.ClassDesc.of("org.springframework.context.annotation.ImportSelector"))
+                .withField("mvc", java.lang.constant.ClassDesc.of("org.springframework.web.servlet.config.annotation.DelegatingWebMvcConfiguration"), java.lang.classfile.ClassFile.ACC_PRIVATE)));
+        Files.write(selChildFile, java.lang.classfile.ClassFile.of().build(
+            java.lang.constant.ClassDesc.of(selChildFqcn),
+            cb -> cb.withFlags(java.lang.classfile.ClassFile.ACC_PUBLIC)
+                .with(java.lang.classfile.attribute.RuntimeVisibleAnnotationsAttribute.of(
+                    java.lang.classfile.Annotation.of(
+                        java.lang.constant.ClassDesc.of("org.springframework.context.annotation.Import"),
+                        java.lang.classfile.AnnotationElement.of("value",
+                            java.lang.classfile.AnnotationValue.ofArray(
+                                java.lang.classfile.AnnotationValue.ofClass(java.lang.constant.ClassDesc.of(selectorFqcn)))))))
+                .withField("leak", java.lang.constant.ClassDesc.of(badStoreFqcn), java.lang.classfile.ClassFile.ACC_PRIVATE)));
+        JavaClasses selClasses = new ClassFileImporter().importPaths(selectorFile, selChildFile, badStoreFile);
+        assertThat(PortalRules.noStoreInWebChildContexts(PRODUCT_TABLE).stream()
+            .anyMatch(rule -> rule.allowEmptyShould(true).evaluate(selClasses).hasViolation()))
+            .isTrue();
+    }
+
     private void assertFlags(List<ArchRule> rules, String... expected) {
         assertThat(flagged(rules)).contains(expected);
     }

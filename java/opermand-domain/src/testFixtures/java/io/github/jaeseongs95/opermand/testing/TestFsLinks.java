@@ -6,6 +6,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Proxy;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileStore;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
@@ -39,6 +40,8 @@ public final class TestFsLinks {
         try {
             Files.createSymbolicLink(link, target);
             return link;
+        } catch (FileAlreadyExistsException exists) {
+            throw exists;
         } catch (UnsupportedOperationException | IOException e) {
             FileStore store = resolveFileStore(target, link);
             if (store == null
@@ -124,54 +127,78 @@ public final class TestFsLinks {
         }
         String raw = path.toString();
         rejectCmdMetachars(raw, label);
+        rejectLexicalUnsafeWindowsPath(raw, label);
         String abs = path.toAbsolutePath().normalize().toString();
         rejectCmdMetachars(abs, label);
+        rejectLexicalUnsafeWindowsPath(abs, label);
         return abs;
     }
 
     /** Resolves {@code System32\cmd.exe} strictly from {@code SystemRoot}. */
     public static Path resolveWindowsCmdExe() throws IOException {
-        return resolveWindowsCmdExe(System.getenv("SystemRoot"));
+        return resolveWindowsSystemExecutable("System32", "cmd.exe");
     }
 
     /** Resolves {@code System32\cmd.exe} strictly from the supplied {@code SystemRoot} value. */
     public static Path resolveWindowsCmdExe(String systemRoot) throws IOException {
+        return resolveWindowsSystemExecutableAt(systemRoot, "System32", "cmd.exe");
+    }
+
+    /** Resolves a Windows system executable under {@code SystemRoot} with strict lexical and reparse-point checks. */
+    public static Path resolveWindowsSystemExecutable(String... relativeSegments) throws IOException {
+        return resolveWindowsSystemExecutableAt(System.getenv("SystemRoot"), relativeSegments);
+    }
+
+    /** Resolves a Windows system executable under the supplied {@code SystemRoot} value with strict lexical and reparse-point checks. */
+    public static Path resolveWindowsSystemExecutableAt(String systemRoot, String... relativeSegments) throws IOException {
         if (systemRoot == null || systemRoot.isBlank()) {
-            throw new IOException("SystemRoot environment variable is required to resolve cmd.exe");
+            throw new IOException("SystemRoot environment variable is required to resolve system executable");
         }
-        String trimmed = systemRoot.trim();
-        rejectCmdMetachars(trimmed, "SystemRoot");
-        if (trimmed.length() >= 2 && isSlash(trimmed.charAt(0)) && isSlash(trimmed.charAt(1))) {
+        if (relativeSegments == null || relativeSegments.length == 0) {
+            throw new IllegalArgumentException("At least one relative segment is required");
+        }
+        rejectCmdMetachars(systemRoot, "SystemRoot");
+        if (hasLeadingOrTrailingWhitespace(systemRoot)) {
+            throw new IllegalArgumentException("SystemRoot must not have leading or trailing whitespace");
+        }
+        if (systemRoot.length() >= 2 && isSlash(systemRoot.charAt(0)) && isSlash(systemRoot.charAt(1))) {
             throw new IllegalArgumentException("SystemRoot must not be a UNC or extended device path");
         }
-        if (trimmed.contains("..") && hasTraversalSegment(trimmed)) {
+        if (systemRoot.contains("..") && hasTraversalSegment(systemRoot)) {
             throw new IllegalArgumentException("SystemRoot must not contain path traversal segments");
         }
-        if (trimmed.length() < 3 || !isAsciiLetter(trimmed.charAt(0)) || trimmed.charAt(1) != ':' || !isSlash(trimmed.charAt(2))) {
+        if (systemRoot.length() < 3 || !isAsciiLetter(systemRoot.charAt(0)) || systemRoot.charAt(1) != ':' || !isSlash(systemRoot.charAt(2))) {
             throw new IllegalArgumentException("SystemRoot must be a rooted absolute Windows path");
         }
-        String normalizedRoot = trimmed.replace('/', '\\');
+        if (systemRoot.indexOf(':', 2) >= 0) {
+            throw new IllegalArgumentException("SystemRoot must not contain alternate data stream colons");
+        }
+        String normalizedRoot = systemRoot.replace('/', '\\');
         while (normalizedRoot.endsWith("\\") && normalizedRoot.length() > 3) {
             normalizedRoot = normalizedRoot.substring(0, normalizedRoot.length() - 1);
         }
         if (normalizedRoot.length() > 3) {
-            for (String segment : normalizedRoot.substring(3).split("\\\\", -1)) {
-                if (segment.isEmpty()) {
-                    continue;
-                }
-                int lastCp = Character.codePointBefore(segment, segment.length());
-                if (lastCp == '.' || Character.isWhitespace(lastCp) || Character.isSpaceChar(lastCp)) {
-                    throw new IllegalArgumentException("SystemRoot segment must not end with a dot or whitespace");
-                }
+            validateWindowsSegments(normalizedRoot.substring(3), "SystemRoot");
+        }
+        Path candidate = Path.of(normalizedRoot);
+        for (String segment : relativeSegments) {
+            if (segment == null || segment.isEmpty() || segment.indexOf('/') >= 0 || segment.indexOf('\\') >= 0
+                || ".".equals(segment) || "..".equals(segment) || segment.indexOf(':') >= 0) {
+                throw new IllegalArgumentException("Invalid relative system executable segment");
             }
+            rejectCmdMetachars(segment, "executable segment");
+            validateWindowsSegments(segment, "executable segment");
+            candidate = candidate.resolve(segment);
         }
-        Path cmdExe = Path.of(normalizedRoot, "System32", "cmd.exe").toAbsolutePath().normalize();
-        rejectCmdMetachars(cmdExe.toString(), "cmd.exe");
-        rejectLinkChain(cmdExe);
-        if (!Files.isRegularFile(cmdExe, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IOException("Expected System32\\cmd.exe not found at: " + cmdExe);
+        Path resolved = candidate.toAbsolutePath().normalize();
+        String resolvedText = resolved.toString();
+        rejectCmdMetachars(resolvedText, "system executable");
+        rejectLexicalUnsafeWindowsPath(resolvedText, "system executable");
+        rejectLinkChain(resolved);
+        if (!Files.isRegularFile(resolved, LinkOption.NOFOLLOW_LINKS)) {
+            throw new IOException("Expected Windows system executable not found at: " + resolved);
         }
-        return cmdExe;
+        return resolved;
     }
 
     /** Returns the nearest existing ancestor directory or file for {@code path}. */
@@ -225,11 +252,18 @@ public final class TestFsLinks {
 
     /** Reads UTF-8 output capped at {@code maxBytes}, draining to EOF and marking truncation. */
     public static BoundedOutput readBoundedOutput(InputStream in, int maxBytes) throws IOException {
+        if (maxBytes <= 0) {
+            throw new IllegalArgumentException("maxBytes must be positive");
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream(Math.min(maxBytes, 4096));
         byte[] buf = new byte[4096];
         boolean truncated = false;
+        boolean interrupted = false;
         int read;
-        while (!Thread.currentThread().isInterrupted() && (read = in.read(buf)) >= 0) {
+        while ((read = in.read(buf)) >= 0) {
+            if (Thread.currentThread().isInterrupted()) {
+                interrupted = true;
+            }
             int remaining = maxBytes - out.size();
             if (remaining > 0) {
                 int toWrite = Math.min(read, remaining);
@@ -240,6 +274,9 @@ public final class TestFsLinks {
             } else if (read > 0) {
                 truncated = true;
             }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
         String text = out.toString(StandardCharsets.UTF_8);
         if (truncated) {
@@ -287,14 +324,66 @@ public final class TestFsLinks {
     private static void rejectLinkChain(Path path) throws IOException {
         Path cursor = path;
         while (cursor != null) {
-            if (Files.exists(cursor, LinkOption.NOFOLLOW_LINKS)) {
+            try {
                 BasicFileAttributes attrs = Files.readAttributes(cursor, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 if (attrs.isSymbolicLink() || attrs.isOther()) {
                     throw new IllegalArgumentException("Symbolic link or reparse point rejected in SystemRoot/cmd.exe chain: " + cursor);
                 }
+            } catch (NoSuchFileException ignored) {
+                // Non-existent ancestor cannot be a link.
             }
             cursor = cursor.getParent();
         }
+    }
+
+    private static void rejectLexicalUnsafeWindowsPath(String rawPath, String label) {
+        if (rawPath.length() >= 2 && isSlash(rawPath.charAt(0)) && isSlash(rawPath.charAt(1))) {
+            throw new IllegalArgumentException("UNC or extended device path rejected for " + label);
+        }
+        if (rawPath.length() >= 2 && isAsciiLetter(rawPath.charAt(0)) && rawPath.charAt(1) == ':') {
+            if (rawPath.indexOf(':', 2) >= 0) {
+                throw new IllegalArgumentException("Alternate data stream colon rejected for " + label);
+            }
+            if (rawPath.length() > 3) {
+                validateWindowsSegments(rawPath.substring(3).replace('/', '\\'), label);
+            }
+        }
+    }
+
+    private static void validateWindowsSegments(String tail, String label) {
+        for (String segment : tail.split("\\\\", -1)) {
+            if (segment.isEmpty()) {
+                continue;
+            }
+            int lastCp = Character.codePointBefore(segment, segment.length());
+            if (lastCp == '.' || Character.isWhitespace(lastCp) || Character.isSpaceChar(lastCp)) {
+                throw new IllegalArgumentException(label + " segment must not end with a dot or whitespace");
+            }
+            int dot = segment.indexOf('.');
+            String base = (dot < 0 ? segment : segment.substring(0, dot)).trim();
+            if (isReservedWindowsDeviceName(base)) {
+                throw new IllegalArgumentException(label + " segment must not use a reserved Windows device name");
+            }
+        }
+    }
+
+    private static boolean isReservedWindowsDeviceName(String base) {
+        String upper = base.toUpperCase(java.util.Locale.ROOT);
+        if ("CON".equals(upper) || "PRN".equals(upper) || "AUX".equals(upper) || "NUL".equals(upper)) {
+            return true;
+        }
+        if (upper.length() == 4 && (upper.startsWith("COM") || upper.startsWith("LPT"))) {
+            char d = upper.charAt(3);
+            return (d >= '1' && d <= '9') || d == '\u00b9' || d == '\u00b2' || d == '\u00b3';
+        }
+        return false;
+    }
+
+    private static boolean hasLeadingOrTrailingWhitespace(String text) {
+        int first = text.codePointAt(0);
+        int last = Character.codePointBefore(text, text.length());
+        return Character.isWhitespace(first) || Character.isSpaceChar(first)
+            || Character.isWhitespace(last) || Character.isSpaceChar(last);
     }
 
     private static boolean hasTraversalSegment(String rawPath) {

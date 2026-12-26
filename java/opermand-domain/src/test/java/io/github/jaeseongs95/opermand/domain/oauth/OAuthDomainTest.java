@@ -57,6 +57,10 @@ class OAuthDomainTest {
         assertThat(OAuthClientAuthMethod.fromWire("client_secret_basic").isConfidential()).isTrue();
         assertThatThrownBy(() -> OAuthClientAuthMethod.fromWire("private_key_jwt"))
             .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> OAuthClientAuthMethod.fromWire("NONE"))
+            .isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> OAuthClientAuthMethod.fromWire("CLIENT_SECRET_POST"))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0261")

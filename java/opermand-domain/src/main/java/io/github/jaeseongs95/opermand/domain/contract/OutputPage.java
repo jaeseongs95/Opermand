@@ -18,5 +18,8 @@ public record OutputPage(String text, long cursor, long nextCursor, long bytes, 
         WireNumber.NON_NEGATIVE.require(totalBytes, "totalBytes");
         WireFormat.DIGEST.require(sha256, "sha256");
         WireNumber.NON_NEGATIVE.require(expiresAt, "expiresAt");
+        if (nextCursor < cursor) {
+            throw new IllegalArgumentException("Output page nextCursor must be >= cursor");
+        }
     }
 }

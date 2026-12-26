@@ -133,7 +133,9 @@ final class CommandTokenizer {
         private final Dialect dialect;
         private final List<Segment> segments = new ArrayList<>();
         private final StringBuilder current = new StringBuilder();
+        private final StringBuilder rawCurrent = new StringBuilder();
         private List<String> words = new ArrayList<>();
+        private List<String> rawWords = new ArrayList<>();
         private String pending = "";
         private char quote = NO_QUOTE;
         private boolean escaped;
@@ -151,18 +153,22 @@ final class CommandTokenizer {
                 char ch = command.charAt(i);
                 if (escaped) {
                     current.append(ch);
+                    rawCurrent.append(ch);
                     escaped = false;
                     continue;
                 }
                 if (quote != NO_QUOTE) {
                     if (dialect.backslashEscapes() && ch == '\\' && quote == '"') {
                         if (i + 1 >= command.length() || DOUBLE_QUOTE_ESCAPABLE.indexOf(command.charAt(i + 1)) >= 0) {
+                            rawCurrent.append(ch);
                             escaped = true;
                             continue;
                         }
                         current.append(ch);
+                        rawCurrent.append(ch);
                         continue;
                     }
+                    rawCurrent.append(ch);
                     if (ch == quote) {
                         quote = NO_QUOTE;
                     } else {
@@ -171,10 +177,12 @@ final class CommandTokenizer {
                     continue;
                 }
                 if (dialect.backslashEscapes() && ch == '\\') {
+                    rawCurrent.append(ch);
                     escaped = true;
                     continue;
                 }
                 if (honorQuotes && (ch == '"' || ch == '\'')) {
+                    rawCurrent.append(ch);
                     quote = ch;
                     quotedWord = true;
                     continue;
@@ -188,6 +196,7 @@ final class CommandTokenizer {
                     continue;
                 }
                 current.append(ch);
+                rawCurrent.append(ch);
             }
             endSegment("");
         }
@@ -203,17 +212,20 @@ final class CommandTokenizer {
         private void endWord() {
             if (!current.isEmpty() || quotedWord) {
                 words.add(current.toString());
+                rawWords.add(rawCurrent.toString());
             }
             current.setLength(0);
+            rawCurrent.setLength(0);
             quotedWord = false;
         }
 
         private void endSegment(String separator) {
             endWord();
             if (!words.isEmpty()) {
-                segments.add(new Segment(words, pending));
+                segments.add(new Segment(words, rawWords, pending));
             }
             words = new ArrayList<>();
+            rawWords = new ArrayList<>();
             pending = separator;
         }
     }

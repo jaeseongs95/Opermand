@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.domain.target;
 
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import java.util.Locale;
 import java.util.Optional;
 
@@ -39,7 +40,7 @@ public enum AuthMethod {
         if (raw == null) {
             return Optional.empty();
         }
-        String trimmed = raw.trim();
+        String trimmed = new Utf8Text(raw).trimmed().value();
         if (trimmed.isEmpty()) {
             return Optional.empty();
         }

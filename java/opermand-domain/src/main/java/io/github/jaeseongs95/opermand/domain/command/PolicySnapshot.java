@@ -24,7 +24,7 @@ public record PolicySnapshot(long revision, CommandPolicyDocument document) {
         if (expectedRevision != revision) {
             return new PolicyReplacement.RevisionConflict(expectedRevision, revision);
         }
-        return new PolicyReplacement.Replaced(new PolicySnapshot(revision + 1, next));
+        return new PolicyReplacement.Replaced(new PolicySnapshot(Math.addExact(revision, 1L), next));
     }
 
     /** True when a decision made under {@code decidedRevision} is still valid for this policy. */

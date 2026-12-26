@@ -1,5 +1,6 @@
 package io.github.jaeseongs95.opermand.domain.target;
 
+import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
 import java.util.Locale;
 import java.util.Objects;
 
@@ -37,7 +38,7 @@ public enum DesktopBackend {
         if (raw == null || raw.isBlank()) {
             throw new IllegalArgumentException("Desktop backend must not be blank");
         }
-        return switch (raw.trim().toUpperCase(Locale.ROOT)) {
+        return switch (new Utf8Text(raw).trimmed().value().toUpperCase(Locale.ROOT)) {
             case "NONE" -> NONE;
             case "RFB" -> RFB;
             case "XVNC" -> XVNC;

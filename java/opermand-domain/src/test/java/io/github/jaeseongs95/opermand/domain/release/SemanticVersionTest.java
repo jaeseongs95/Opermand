@@ -17,9 +17,13 @@ class SemanticVersionTest {
         assertThat(SemanticVersion.parse("v2.4.0")).map(SemanticVersion::normalized).hasValue("2.4.0");
         assertThat(SemanticVersion.parse("2.4.1-rc.1")).map(SemanticVersion::normalized).hasValue("2.4.1-rc.1");
         assertThat(SemanticVersion.parse(" 3.0.0+build.5 ")).map(SemanticVersion::normalized).hasValue("3.0.0");
-        for (String text : new String[] {"invalid", "", "2.4", "2.4.0.1", "02.4.0", "2.4.0-", "2.4.0-a..b", "V2.4.0", "1.2.3-ä"}) {
+        for (String text : new String[] {"invalid", "", "2.4", "2.4.0.1", "02.4.0", "2.4.0-", "2.4.0-a..b", "V2.4.0", "1.2.3-ä", "1.2.3-00", "1.2.3-01", "1.2.3-alpha.01"}) {
             assertThat(SemanticVersion.parse(text)).as("text '%s'", text).isEmpty();
         }
+        assertThat(SemanticVersion.parse("1.2.3-0a")).map(SemanticVersion::normalized).hasValue("1.2.3-0a");
+        assertThat(SemanticVersion.parse("1.2.3-0")).map(SemanticVersion::normalized).hasValue("1.2.3-0");
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> new SemanticVersion(1, 2, 3, java.util.List.of("01")))
+            .isInstanceOf(IllegalArgumentException.class);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3804")

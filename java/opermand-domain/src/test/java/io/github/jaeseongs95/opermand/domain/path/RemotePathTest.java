@@ -43,6 +43,7 @@ class RemotePathTest {
         return List.of("", "C:", "C:relative.bin", "C:/", "C:\\", "/tmp/file", "\\\\server\\share\\file", "\\\\?\\C:\\file", "\\\\.\\NUL", "C:/file:stream",
             "C:\\..\\file", "C:\\.\\file", "C:\\a\\.", "C:\\a\\..\\b", "C:\\a\\\\b", "C:/a//b", "C:/file/", "C:\\a.", "C:\\a ", "C:\\a\nb", "C:\\a\u200bb", "C:\\a?b",
             "C:\\a*b", "C:\\a\"b", "C:\\a<b", "C:\\a|b", "C:\\CON", "C:\\nul.txt", "C:\\AUX\\file", "C:\\prn", "C:\\COM1.log", "C:\\lpt9", "C:\\COM¹", "C:\\LPT²",
+            "C:\\CON .txt", "C:\\NUL   .txt", "C:\\a\u00a0\\b.txt",
             " C:\\file", "C:\\file ", longPath);
     }
 

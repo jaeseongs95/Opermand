@@ -27,7 +27,9 @@ public record IssuedDeviceToken(DeviceTokenId id, String name, Instant createdAt
         if (!token.startsWith(prefix) || token.length() <= prefix.length() || Utf8Text.hasInvalidOrHiddenCharacters(token)) {
             throw new IllegalArgumentException("Issued token must match pdt1.<id>.<secret>");
         }
-        if (new Utf8Text(token.substring(prefix.length())).isBlank()) {
+        String secret = token.substring(prefix.length());
+        if (new Utf8Text(secret).isBlank()
+            || secret.codePoints().anyMatch(cp -> Character.isWhitespace(cp) || Character.isSpaceChar(cp))) {
             throw new IllegalArgumentException("Issued token must match pdt1.<id>.<secret>");
         }
     }

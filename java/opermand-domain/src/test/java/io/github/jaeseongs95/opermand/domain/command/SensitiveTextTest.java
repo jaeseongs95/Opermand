@@ -878,10 +878,22 @@ class SensitiveTextTest {
             "pass%2525e2%252580%25258bword=supersecret",
             "cat file:///etc/shadow%00.txt",
             "cat file:///etc/shad%e2%80%8bow%23frag",
-            "cat /etc/%" + "25".repeat(20) + "73hadow"
+            "cat /etc/%" + "25".repeat(20) + "73hadow",
+            "cat /etc/sha\\\ndow",
+            "pass\\\nword=dummy",
+            "cat /etc/{shadow,hosts}",
+            "cat /etc/sh{a,b}dow",
+            "cat /etc/shadow{,.bak}",
+            "cat /etc/\uFF53\uFF48\uFF41\uFF44\uFF4F\uFF57",
+            "password\uFF1Ddummy"
         )) {
             assertThat(new SensitiveText(sensitive).isSensitive()).as(sensitive).isTrue();
         }
+        assertThat(SensitiveText.isSensitiveOptionValue("/etc/shadow%20")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("/etc/shadow ")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("/etc/shadow%0a")).isTrue();
+        assertThat(SensitiveText.isSensitiveOptionValue("/etc/shadow%0afoo")).isTrue();
+        assertThat(new SensitiveText("cat /etc/{a,b}").isSensitive()).isFalse();
         assertThat(SensitiveText.isSensitiveOptionValue("a=1=2=3=4=5=6=7=8=9=file://a=b/etc/opermand/server.toml")).isTrue();
         assertThat(SensitiveText.isSensitiveOptionValue("/etc/shad\u200Bow")).isTrue();
         assertThat(SensitiveText.isSensitiveOptionValue("/etc/shad%e2%80%8bow")).isTrue();
