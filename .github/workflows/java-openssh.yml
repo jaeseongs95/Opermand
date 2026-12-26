@@ -122,11 +122,7 @@ jobs:
           NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
           NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: ./gradlew --no-daemon --console=plain :opermand-arch-checks:test
-      # the unit tests of the file rules need permission bits and symbolic links, which this runner has and a Windows user token does not. The property says so:
-      # a test that needs one of them and does not find it fails here instead of skipping (the build hands the property to the test JVM, the test code reads it). The property
-      # is not one of the sizes of the test JVM (portal.test.cpus, heap, forks), so the step above is not affected. Every Java module (including full opermand-ssh, opermand-migrate,
-      # opermand-desktop and opermand-client) runs here so permission-bit assertions run on Linux as well as Windows. The embedded SFTP server rename race
-      # is handled in FaultInjectingSftpAccessor via createLink+delete.
+      # Runs unit tests across all modules requiring POSIX permission bits and symbolic links (unsupported tags excluded by Gradle probe, never silently skipped).
       - name: Unit tests of all modules, with permission bits and symbolic links required
         working-directory: java
         env:
@@ -134,13 +130,11 @@ jobs:
           NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
           NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: >-
-          ./gradlew --no-daemon --console=plain --continue
-          :opermand-domain:test :opermand-app:test :opermand-store:test :opermand-server:test :opermand-web:test
+          ./gradlew --no-daemon --console=plain --continue --parallel --max-workers=2
+          :opermand-domain:test :opermand-app:test :opermand-store:test :opermand-store:zoneTest :opermand-server:test :opermand-web:test
           :opermand-ssh:test :opermand-migrate:test :opermand-desktop:test :opermand-client:test
-          -Pportal.test.require=posix,links
-      # What the tests of this job ran, and every test that was skipped with its reason (java/ci/TestSummary.java reads the JUnit reports). The job fails on a skipped test whose
-      # reason is not named here, so that a test that silently stopped running is a failure. The one skip a Linux runner has by nature: the tests of the access control list rules
-      # need a file system with an access control list view (NTFS), and a Linux file system has the permission bits only; the Windows job runs them (its own skips are listed there).
+          -Pportal.test.require=posix,links -Pportal.test.forks=2 -Pportal.test.cpus=1
+      # Summarizes executed and excluded/skipped test XML reports (java/ci/TestSummary.java fails on any unexpected skip).
       - name: Summary of the tests and the skipped ones
         if: always()
         shell: bash
@@ -171,6 +165,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: gradle/actions/wrapper-validation@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: '.nvmrc'
       - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
         with:
           distribution: temurin
@@ -239,15 +236,8 @@ jobs:
             -Pportal.test.openssh.known-hosts="$PORTAL_OPENSSH_KNOWN_HOSTS" \
             -Pportal.test.openssh.platform=windows \
             -Pportal.test.openssh.windows-python="$PORTAL_OPENSSH_WINDOWS_PYTHON"
-      # the tests of the access control list rules need an NTFS volume, which only this job has (the Linux job has permission bits and runs the tests for those;
-      # its ACL tests are skipped there). -Pportal.test.require=acl,links makes a test that needs an access control list or a symbolic link fail instead of skipping. Links are in
-      # the list because this runner's administrator token can make them (the report of the run before this change had no skipped test that needed one), so a runner that can no
-      # longer make them is a failure and not a quiet skip. Permission bits (posix) cannot be required here: an NTFS volume has none, and a FIFO (mkfifo) does not exist; the tests
-      # that need them are the 12 skipped tests whose reason says "no posix view (it is an NTFS volume)", and they run on the Linux job with posix required. Two tests are skipped
-      # for a reason that is a fact about the account: they need a removal to fail, and the elevated administrator token of the runner can delete what the list forbids it to
-      # delete (their skip message says "this account could delete the probe"); the "cannot be removed again" tests of AclPrivateStorageTest and PrivateFileRuleTest are therefore
-      # verified only by local runs with an account that is not an administrator. The whole check of all modules runs here; the tests change real ACLs in the runner's temporary
-      # folder.
+      # Runs full Gradle check across all modules on NTFS with ACL and symbolic links required (POSIX-only tags are excluded by the Gradle capability probe).
+      # Elevated administrator runners can delete ACL-protected probes, so fs-acl-delete-blocked tests are excluded when unsupported and verified locally with a non-admin account.
       - name: Full Gradle check across all modules with access control lists required
         shell: bash
         working-directory: java
@@ -256,9 +246,9 @@ jobs:
           NEXUS_MIRROR_USER: ${{ secrets.NEXUS_MIRROR_USER }}
           NEXUS_MIRROR_PASSWORD: ${{ secrets.NEXUS_MIRROR_PASSWORD }}
         run: >-
-          ./gradlew --no-daemon --console=plain --continue check -Pportal.test.require=acl,links
-      # What the tests of this job ran and which were skipped, with the reasons (java/ci/TestSummary.java). The job fails on a skipped test whose reason is not one of the two
-      # named above: no posix view on an NTFS volume (principled, see the comment above, and run on the Linux job), and an account that could delete the probe.
+          ./gradlew --no-daemon --console=plain --continue --parallel --max-workers=2 check
+          -Pportal.test.require=acl,links -Pportal.test.forks=2 -Pportal.test.cpus=1
+      # Summarizes executed and excluded/skipped test XML reports (java/ci/TestSummary.java fails on any unexpected skip).
       - name: Summary of the tests and the skipped ones
         if: always()
         shell: bash

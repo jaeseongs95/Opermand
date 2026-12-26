@@ -23,6 +23,30 @@ cd java
 ./gradlew --no-daemon check checkDependencyLicenses :opermand-ssh:compileRealOpenSshJava
 ```
 
+Default `check` excludes tests tagged `@Tag("scale")` and `@Tag("stress")`, and runs JaCoCo bytecode instrumentation only when a coverage/Sonar task is requested or `-Pportal.test.coverage=true` is passed. Run the separate scale/stress suites explicitly when needed:
+
+```bash
+cd java
+./gradlew --no-daemon scaleTest stressTest
+```
+
+### Resource Budget & Host Responsiveness
+
+The repository never hardcodes JVM heap, CPU count, or Gradle fork count in `build.gradle.kts`. Supply them on the command line or in a dedicated `GRADLE_USER_HOME/gradle.properties`:
+
+- `-Pportal.test.cpus=<n>`: sets `-XX:ActiveProcessorCount=<n>` per test JVM (and JS `--test-concurrency=<n>`).
+- `-Pportal.test.heap=<size>`: sets `maxHeapSize` per test JVM (for example, `512m` or `1g`).
+- `-Pportal.test.forks=<n>`: sets `maxParallelForks` per Gradle test task.
+- `-Pportal.test.require=posix,links,acl`: fails instead of excluding tests when the required file-system ability is absent.
+- `-Pportal.test.coverage=true`: enables JaCoCo execution data recording without invoking `sonar`.
+
+Keep total concurrent worker threads within the host headroom budget $W \times F \times P \le \max(1, C - \text{headroom})$ (where $W$ is `--max-workers`, $F$ is `-Pportal.test.forks`, $P$ is `-Pportal.test.cpus` or the per-module JUnit thread cap of `2` in `opermand-domain`/`opermand-app`, and $C$ is host logical CPUs). For interactive local runs that keep the desktop responsive, lower Gradle daemon priority and reserve headroom (for example, `headroom = max(2, C/4)`):
+
+```bash
+cd java
+./gradlew --no-daemon -Dorg.gradle.priority=low --parallel --max-workers=2 check -Pportal.test.forks=2 -Pportal.test.cpus=1 -Pportal.test.heap=512m
+```
+
 Optional headless Chromium Admin UI integration suite (requires a local Playwright browser cache):
 
 ```bash

@@ -23,6 +23,30 @@ cd java
 ./gradlew --no-daemon check checkDependencyLicenses :opermand-ssh:compileRealOpenSshJava
 ```
 
+기본 `check`는 `@Tag("scale")` 및 `@Tag("stress")` 테스트를 제외하며, JaCoCo 바이트코드 계측은 커버리지/Sonar 태스크가 요청되었거나 `-Pportal.test.coverage=true`가 지정된 경우에만 활성화됩니다. 대용량·스트레스 스위트는 필요할 때 별도로 실행합니다.
+
+```bash
+cd java
+./gradlew --no-daemon scaleTest stressTest
+```
+
+### 자원 예산 및 호스트 응답성 프리셋
+
+저장소는 `build.gradle.kts`에 힙 크기·CPU 수·포크 수를 하드코딩하지 않습니다. 실행 명령이나 프로젝트 전용 `GRADLE_USER_HOME/gradle.properties`에서 다음 속성을 지정합니다.
+
+- `-Pportal.test.cpus=<n>`: 테스트 JVM당 `-XX:ActiveProcessorCount=<n>`(및 JS `--test-concurrency=<n>`)을 지정합니다.
+- `-Pportal.test.heap=<size>`: 테스트 JVM당 `maxHeapSize`(예: `512m`, `1g`)를 지정합니다.
+- `-Pportal.test.forks=<n>`: Gradle 테스트 태스크당 `maxParallelForks`를 지정합니다.
+- `-Pportal.test.require=posix,links,acl`: 지정한 파일 시스템 기능이 없을 때 제외하지 않고 실패시킵니다.
+- `-Pportal.test.coverage=true`: `sonar` 호출 없이도 JaCoCo 실행 데이터 수집을 켭니다.
+
+전체 동시 실행 예산은 $W \times F \times P \le \max(1, C - \text{headroom})$을 지킵니다($W$=`--max-workers`, $F$=`-Pportal.test.forks`, $P$=`-Pportal.test.cpus` 또는 순수 단위 모듈 `opermand-domain`/`opermand-app`의 JUnit 고정 상한 `2`, $C$=호스트 논리 코어 수). 로컬 PC에서 화면 버벅임 없이 검증하려면 Gradle 우선순위를 낮추고 여유 코어(`headroom = max(2, C/4)`)를 확보합니다.
+
+```bash
+cd java
+./gradlew --no-daemon -Dorg.gradle.priority=low --parallel --max-workers=2 check -Pportal.test.forks=2 -Pportal.test.cpus=1 -Pportal.test.heap=512m
+```
+
 로컬 Playwright 브라우저 캐시를 사용하는 선택형 헤드리스 Chromium 관리자 UI 통합 테스트:
 
 ```bash

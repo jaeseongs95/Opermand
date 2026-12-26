@@ -40,7 +40,7 @@ Direct saves without review, modified candidates, stale revisions, mismatched ta
 - Submit commands, Python sources, and downloads via MCP `submit` (`kind: "command"`, `"source"`, or `"download"`) and track status or output via `observe` (`includeOutput: true`) and `cancel`. See [Public MCP Tool Contract](mcp-tools.md).
 - Display an approval card (`show-approval`) only when `state` is `pending`. When approved, `approvalMode` records `automatic` or `owner` and persists across restarts.
 - `operationKey` (required on `submit`) provides idempotent lookup: repeating the exact same key, target, and payload returns the existing operation, while differing payloads fail as conflicts.
-- `context` (English factual operational rationale, up to 8,192 characters) and optional `displayContext` (localized display summary for Korean admin UIs) are bound to the operation record as untrusted requester claims. Never include secrets in commands or context; sensitive-input patterns are rejected rather than truncated.
+- `context` (optional factual operational rationale, up to 8,192 characters; no specific language or prose format required) and optional `displayContext` (localized display summary for admin UIs) are bound to the operation record as untrusted requester claims. Never include secrets in commands or context; sensitive-input patterns are rejected rather than truncated.
 - Operations persist in the durable database (`H2` or `PostgreSQL` under `BRIDGE_DATA_DIR`). On restart, in-flight `evaluating`/`running` operations recover as `unknown` and pending approvals as `expired`, with zero automatic re-execution.
 
 ## Command Length Limits

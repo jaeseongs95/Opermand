@@ -40,7 +40,7 @@ Opermand `3.0.0`+에서는 결정적 명령 안전 정책이 모든 대상에 �
 - 명령, Python 소스, 다운로드는 MCP `submit`(`kind: "command"`, `"source"`, `"download"`)으로 제출하고 `observe`(`includeOutput: true`)와 `cancel`로 추적합니다([공개 MCP 도구 계약](mcp-tools.ko.md) 참조).
 - `state`가 `pending`일 때만 승인 카드(`show-approval`)를 표시하세요. 승인 시 `approvalMode`는 `automatic` 또는 `owner`로 기록되며 재시작 후에도 보존됩니다.
 - `submit`의 필수 입력 `operationKey`는 멱등 조회를 제공합니다. 동일한 키·대상·페이로드 재호출은 기존 작업을 반환하며 내용이 다르면 충돌로 거절합니다.
-- `context`(영어 사실 기반 작업 배경, 최대 8,192자)와 선택적 `displayContext`(한국어 관리자 UI 표시용 요약)는 비신뢰 요청자 주장으로 작업 기록에 결속됩니다. 명령이나 문맥에 비밀값을 넣지 마세요. 민감 입력 패턴은 잘리지 않고 거절됩니다.
+- `context`(선택적 사실 기반 작업 배경, 최대 8,192자, 특정 언어나 산문 형식 미강제)와 선택적 `displayContext`(관리자 UI 표시용 요약)는 비신뢰 요청자 주장으로 작업 기록에 결속됩니다. 명령이나 문맥에 비밀값을 넣지 마세요. 민감 입력 패턴은 잘리지 않고 거절됩니다.
 - 작업은 영속 DB(`BRIDGE_DATA_DIR` 아래 H2 또는 PostgreSQL)에 저장됩니다. 재시작 시 진행 중이던 `evaluating`/`running` 작업은 `unknown`으로, 승인 대기는 `expired`로 복구되며 자동 재실행하지 않습니다.
 
 ## 명령 길이 상한

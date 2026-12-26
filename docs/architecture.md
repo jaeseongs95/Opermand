@@ -21,7 +21,7 @@ This document describes the modular Java 25 architecture, public MCP contract, s
 
 ## MCP Tools & Approval Boundaries
 
-Opermand exposes 24 neutral MCP tools (`contractVersion: "2.0"`):
+Opermand exposes 24 neutral MCP tools (`contractVersion: "3.0"`):
 
 | Tool group | Contract |
 | --- | --- |
