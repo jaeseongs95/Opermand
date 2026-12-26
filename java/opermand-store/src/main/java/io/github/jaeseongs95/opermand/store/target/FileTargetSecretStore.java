@@ -171,7 +171,15 @@ public class FileTargetSecretStore implements TargetSecretStore {
                 return new SecretResolution.Missing();
             }
             try {
-                return new SecretResolution.Found(SecretValue.of(new String(plaintext, StandardCharsets.UTF_8)));
+                String decoded = StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(plaintext))
+                    .toString();
+                return new SecretResolution.Found(SecretValue.of(decoded));
+            } catch (java.nio.charset.CharacterCodingException ex) {
+                LOG.warn("Stored {} secret for profile {} is not valid UTF-8", kind, alias.value(), ex);
+                return new SecretResolution.Missing();
             } finally {
                 Arrays.fill(plaintext, (byte) 0);
             }
@@ -228,7 +236,17 @@ public class FileTargetSecretStore implements TargetSecretStore {
         if (keyIdLen == 0 || envelope.length < ivOffset + IV_BYTES + GCM_TAG_BYTES) {
             return null;
         }
-        String keyId = new String(envelope, 6, keyIdLen, StandardCharsets.UTF_8);
+        String keyId;
+        try {
+            keyId = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(envelope, 6, keyIdLen))
+                .toString();
+        } catch (java.nio.charset.CharacterCodingException ex) {
+            LOG.warn("Target secret header key id is not valid UTF-8 for profile {} ({})", alias.value(), kind, ex);
+            return null;
+        }
         SecretKey key = keyring.findKey(keyId).orElse(null);
         if (key == null) {
             return null;

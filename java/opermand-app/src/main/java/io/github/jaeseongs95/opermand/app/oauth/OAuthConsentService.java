@@ -140,7 +140,8 @@ public final class OAuthConsentService {
     }
 
     public HandoffResult createHandoff(AuthorizeRequest req) {
-        HandoffResult.Rejected validationError = validateAuthorizeParams(req);
+        OAuthServerSettings.Snapshot snap = settings.snapshot();
+        HandoffResult.Rejected validationError = validateAuthorizeParams(req, snap);
         if (validationError != null) {
             return validationError;
         }
@@ -152,11 +153,11 @@ public final class OAuthConsentService {
         }
     }
 
-    private HandoffResult.Rejected validateAuthorizeParams(AuthorizeRequest req) {
-        if (!settings.adminOAuthEnabled()) {
+    private HandoffResult.Rejected validateAuthorizeParams(AuthorizeRequest req, OAuthServerSettings.Snapshot snap) {
+        if (!snap.adminOAuthEnabled()) {
             return new HandoffResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, "Admin OAuth is disabled");
         }
-        if (settings.paused()) {
+        if (snap.paused()) {
             return new HandoffResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, PAUSED_MESSAGE);
         }
         if (!OAuthProtocolConstants.RESPONSE_TYPE_CODE.equals(req.responseType())) {
@@ -177,7 +178,7 @@ public final class OAuthConsentService {
         if (!isValidClientId(req.clientId())) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_CLIENT, "Unknown client_id");
         }
-        if (!matchesConfiguredResource(req.resource())) {
+        if (!matchesConfiguredResource(req.resource(), snap)) {
             return new HandoffResult.Rejected(OAuthProtocolError.INVALID_TARGET, "Invalid or mismatched resource parameter");
         }
         return validateRequestedScopes(req.scope());
@@ -187,9 +188,9 @@ public final class OAuthConsentService {
         return OAuthClientId.isValid(rawClientId);
     }
 
-    private boolean matchesConfiguredResource(String requestedResource) {
+    private boolean matchesConfiguredResource(String requestedResource, OAuthServerSettings.Snapshot snap) {
         try {
-            String expected = uriPolicy.normalizeResourceUrl(settings.adminMcpResourceUrl());
+            String expected = uriPolicy.normalizeResourceUrl(snap.adminMcpResourceUrl());
             String requested = uriPolicy.normalizeResourceUrl(requestedResource);
             return expected.equals(requested);
         } catch (IllegalArgumentException e) {
@@ -280,7 +281,8 @@ public final class OAuthConsentService {
 
     /** Server-side check for {@code GET /api/session} (called only on authenticated owner sessions). */
     public boolean hasPendingHandoff(String rawHandoffCookie) {
-        if (!settings.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
+        OAuthServerSettings.Snapshot snap = settings.snapshot();
+        if (!snap.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
             return false;
         }
         String hash = OAuthTokens.sha256Hex(rawHandoffCookie);
@@ -289,7 +291,8 @@ public final class OAuthConsentService {
     }
 
     public Optional<ConsentSummary> currentConsent(String rawHandoffCookie) {
-        if (!settings.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
+        OAuthServerSettings.Snapshot snap = settings.snapshot();
+        if (!snap.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
             return Optional.empty();
         }
         String hash = OAuthTokens.sha256Hex(rawHandoffCookie);
@@ -340,7 +343,8 @@ public final class OAuthConsentService {
         String requestedOwnerId,
         String approvedBy
     ) {
-        if (!settings.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
+        OAuthServerSettings.Snapshot snap = settings.snapshot();
+        if (!snap.adminOAuthEnabled() || rawHandoffCookie == null || rawHandoffCookie.isBlank()) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Missing OAuth consent handoff");
         }
         if (expectedConsentId == null || expectedConsentId.isBlank()) {
@@ -355,7 +359,7 @@ public final class OAuthConsentService {
         if (requestedOwnerId != null && Utf8Text.hasInvalidOrHiddenCharacters(requestedOwnerId)) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.INVALID_REQUEST, "Invalid owner identifier");
         }
-        if (approve && settings.paused()) {
+        if (approve && snap.paused()) {
             return new ConsentDecisionResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE, PAUSED_MESSAGE);
         }
         String handoffHash = OAuthTokens.sha256Hex(rawHandoffCookie);

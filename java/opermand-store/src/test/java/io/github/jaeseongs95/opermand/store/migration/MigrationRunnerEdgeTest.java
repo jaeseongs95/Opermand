@@ -393,4 +393,44 @@ class MigrationRunnerEdgeTest {
             throw e.getTargetException();
         }
     }
+
+    @VeridgerCase("SSH_PORTAL-TC-MIG-0256")
+    @Test
+    @DisplayName("H2 non-transactional DDL resume skips already-applied ALTER TABLE ADD CONSTRAINT statements")
+    void resumeSkipsAlreadyAppliedAddConstraintOnNonTransactionalDdl() throws Exception {
+        DataSource h2 = MigrationTestSupport.freshDatabase();
+        MigrationRunner runner = new MigrationRunner(MigrationTestSupport.CLOCK, h2);
+        MigrationScript v1 = MigrationScript.of(1, "V1__base.sql",
+            "CREATE TABLE t_resume (id VARCHAR(16) NOT NULL PRIMARY KEY, state VARCHAR(16) NOT NULL);\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        runner.run(Phase.EXPAND, List.of(v1));
+
+        // First attempt commits ADD CONSTRAINT on H2 (non-transactional DDL), then fails on the next statement.
+        java.util.concurrent.atomic.AtomicBoolean failedOnce = new java.util.concurrent.atomic.AtomicBoolean(false);
+        DataSource failingDs = (DataSource) Proxy.newProxyInstance(
+            DataSource.class.getClassLoader(),
+            new Class<?>[] {DataSource.class},
+            (_, m, args) -> {
+                Object res = invoke(h2, m, args);
+                if ("getConnection".equals(m.getName()) && res instanceof Connection conn) {
+                    return wrapConnection(conn, sql -> {
+                        if (sql.contains("INSERT INTO t_resume") && failedOnce.compareAndSet(false, true)) {
+                            throw new SQLException("Simulated crash after ADD CONSTRAINT");
+                        }
+                    }, null, () -> false);
+                }
+                return res;
+            }
+        );
+        MigrationScript v2 = MigrationScript.of(2, "V2__add_constraint.sql",
+            ("ALTER TABLE t_resume ADD CONSTRAINT ck_t_resume_state CHECK (state IN ('A', 'B'));\n"
+                + "INSERT INTO t_resume (id, state) VALUES ('r1', 'A');\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        assertThatThrownBy(() -> new MigrationRunner(MigrationTestSupport.CLOCK, failingDs).run(Phase.EXPAND, List.of(v1, v2)))
+            .isInstanceOf(MigrationException.class);
+        assertThat(failedOnce.get()).isTrue();
+
+        // Resuming must skip the already-committed ADD CONSTRAINT and converge cleanly.
+        runner.run(Phase.EXPAND, List.of(v1, v2));
+        org.springframework.jdbc.core.JdbcTemplate jdbc = new org.springframework.jdbc.core.JdbcTemplate(h2);
+        assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM t_resume WHERE id = 'r1'", Integer.class)).isEqualTo(1);
+    }
 }

@@ -187,16 +187,15 @@ class JdbcRefusalStreakLogTest {
         );
         assertThat(sanitized).isEqualTo("bad\uFFFDsubj\uFFFDmid\uFFFDend");
 
-        // CR/LF control characters in source keys are sanitized before WARN logging.
-        assertThat(new io.github.jaeseongs95.opermand.store.JdbcSavepoints(org.slf4j.LoggerFactory.getLogger(JdbcRefusalStreakLogTest.class)).sanitizeForLog("10.0.0.1\r\nFAKE\0LOG\u007F"))
-            .isEqualTo("10.0.0.1??FAKE?LOG?");
+        // CR/LF/C1/line-separator control characters in source keys are sanitized before WARN logging.
+        assertThat(new io.github.jaeseongs95.opermand.store.JdbcSavepoints(org.slf4j.LoggerFactory.getLogger(JdbcRefusalStreakLogTest.class)).sanitizeForLog("10.0.0.1\r\nFAKE\0LOG\u007F\u0085\u2028\u2029"))
+            .isEqualTo("10.0.0.1??FAKE?LOG????");
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0538")
     @Test
     @DisplayName("savepoint rollback preserves active transaction and extends row on concurrent insert race")
     void savepointProtectsActiveTransactionOnRace() {
-        JdbcRefusalStreakLog seed = new JdbcRefusalStreakLog(jdbcClient, jdbc, timestamps);
         // Insert row via a separate committed statement once the racing caller selects NEXT_STREAK_NO
         java.util.concurrent.atomic.AtomicBoolean injected = new java.util.concurrent.atomic.AtomicBoolean(false);
         org.springframework.jdbc.core.JdbcOperations raceOps = MockitoJdbcClients.beforeNextStreakNo(jdbc, () -> {
@@ -219,7 +218,6 @@ class JdbcRefusalStreakLogTest {
         });
         assertThat(injected).isTrue();
         assertThat(countAfter).isEqualTo(2L);
-        assertThat(seed).isNotNull();
     }
 
     private static final class MockitoJdbcClients {

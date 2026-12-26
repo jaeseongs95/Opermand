@@ -186,7 +186,7 @@ public class FileOutputPayloadStore implements OutputPayloadStore {
                     throw damaged(id, "the spool ended before its size");
                 }
                 if (n == 0) {
-                    continue;
+                    throw new IOException("Reading spool made no progress");
                 }
                 streamDigest.update(buffer.array(), 0, n);
                 totalRead += n;

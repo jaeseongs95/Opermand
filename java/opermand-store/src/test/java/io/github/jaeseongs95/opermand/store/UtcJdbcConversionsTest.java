@@ -171,6 +171,7 @@ class UtcJdbcConversionsTest {
             Mockito.verify(delegateRs).getObject("updated_at", LocalDateTime.class);
             Mockito.verify(delegateRs).getObject("name");
             Mockito.verify(delegateRs).getObject("unknown_col");
+            Mockito.verify(delegateRs).getObject(4, String.class);
         }
     }
 

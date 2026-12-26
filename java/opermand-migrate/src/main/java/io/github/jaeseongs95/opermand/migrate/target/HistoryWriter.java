@@ -150,10 +150,23 @@ public final class HistoryWriter {
                 index++;
             }
             return new PreparedPlan(plan, inputAttachments, stepResults);
-        } catch (RuntimeException e) {
-            store.discard(inputAttachments);
-            stepResults.values().forEach(store::discard);
+        } catch (RuntimeException | Error e) {
+            discardQuietly(inputAttachments, e);
+            for (PreparedImportAttachments resultAttachments : stepResults.values()) {
+                discardQuietly(resultAttachments, e);
+            }
             throw e;
+        }
+    }
+
+    private void discardQuietly(PreparedImportAttachments prepared, Throwable primary) {
+        if (prepared == null) {
+            return;
+        }
+        try {
+            store.discard(prepared);
+        } catch (RuntimeException | Error discardEx) {
+            primary.addSuppressed(discardEx);
         }
     }
 
@@ -162,13 +175,32 @@ public final class HistoryWriter {
         if (prepared == null) {
             return;
         }
+        Throwable primary = null;
         if (prepared.inputAttachments() != null) {
-            store.discard(prepared.inputAttachments());
+            try {
+                store.discard(prepared.inputAttachments());
+            } catch (RuntimeException | Error ex) {
+                primary = ex;
+            }
         }
         for (PreparedImportAttachments resultAttachments : prepared.stepResultAttachments().values()) {
             if (resultAttachments != null) {
-                store.discard(resultAttachments);
+                try {
+                    store.discard(resultAttachments);
+                } catch (RuntimeException | Error ex) {
+                    if (primary == null) {
+                        primary = ex;
+                    } else {
+                        primary.addSuppressed(ex);
+                    }
+                }
             }
+        }
+        if (primary != null) {
+            if (primary instanceof Error error) {
+                throw error;
+            }
+            throw (RuntimeException) primary;
         }
     }
 

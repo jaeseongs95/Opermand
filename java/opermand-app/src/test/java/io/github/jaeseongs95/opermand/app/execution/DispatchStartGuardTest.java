@@ -216,7 +216,9 @@ class DispatchStartGuardTest {
     @AfterEach
     void detachLogs() {
         dispatcherLogger.detachAppender(dispatcherLogs);
+        dispatcherLogs.stop();
         downloadRunnerLogger.detachAppender(downloadRunnerLogs);
+        downloadRunnerLogs.stop();
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0513")

@@ -217,6 +217,7 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
             KeyFactory kf = KeyFactory.getInstance(ED25519_ALGORITHM);
             PrivateKey privateKey = kf.generatePrivate(new PKCS8EncodedKeySpec(pkcs8));
             PublicKey publicKey = kf.generatePublic(new X509EncodedKeySpec(x509));
+            verifyEd25519KeyPairMatch(privateKey, publicKey, file);
             String rawPubB64Url = extractRawEd25519PublicKeyBase64Url(x509);
             return new LoadedSigningKey(keyId, privateKey, publicKey, rawPubB64Url);
         } catch (GeneralSecurityException | IllegalArgumentException e) {
@@ -227,6 +228,20 @@ public final class FileOAuthSigningKeyStore implements OAuthSigningKeyStore {
             zeroize(line1);
             zeroize(pkcs8);
             zeroize(x509);
+        }
+    }
+
+    private static void verifyEd25519KeyPairMatch(PrivateKey privateKey, PublicKey publicKey, Path file) throws GeneralSecurityException {
+        byte[] probe = new byte[] {'o', 'p', 'e', 'r', 'm', 'a', 'n', 'd', '-', 'k', 'p', '-', 'c', 'h', 'k'};
+        java.security.Signature signer = java.security.Signature.getInstance(ED25519_ALGORITHM);
+        signer.initSign(privateKey);
+        signer.update(probe);
+        byte[] signature = signer.sign();
+        java.security.Signature verifier = java.security.Signature.getInstance(ED25519_ALGORITHM);
+        verifier.initVerify(publicKey);
+        verifier.update(probe);
+        if (!verifier.verify(signature)) {
+            throw new UnsafeStorageException(file.toString(), "Ed25519 private key does not match public key");
         }
     }
 

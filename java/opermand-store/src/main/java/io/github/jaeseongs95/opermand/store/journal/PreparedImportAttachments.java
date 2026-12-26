@@ -16,6 +16,10 @@ public final class PreparedImportAttachments {
         this.delegate = Objects.requireNonNull(delegate, "delegate");
     }
 
+    public static PreparedImportAttachments empty() {
+        return new PreparedImportAttachments(PreparedOperationAttachments.empty());
+    }
+
     public boolean isConsumed() {
         return delegate.isConsumed();
     }

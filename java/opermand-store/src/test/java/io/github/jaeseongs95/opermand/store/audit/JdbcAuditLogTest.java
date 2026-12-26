@@ -118,7 +118,8 @@ class JdbcAuditLogTest {
             JdbcAuditLog brokenLog = new JdbcAuditLog(JdbcClient.create(emptyDb), CLOCK, timestamps);
             assertThatThrownBy(() -> brokenLog.append(new AuditEvent(AuditAction.SUBMITTED, OP, "will fail")))
                 .isInstanceOf(AuditFailedException.class)
-                .hasMessageContaining("SUBMITTED");
+                .hasMessageContaining("SUBMITTED")
+                .hasCauseInstanceOf(org.springframework.dao.DataAccessException.class);
         } finally {
             emptyDb.destroy();
         }

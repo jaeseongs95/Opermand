@@ -105,8 +105,7 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 /**
  * What a download answers when something goes wrong that is not a result of the SFTP adapter: a download only reads, so a failure of the portal's own store or code is a
  * read-only failure and never an unknown outcome with a reconciliation, wherever it happens on the way from the dispatcher to the adapter. The runner is the one place that
- * sorts the exceptions. The registry and the payload store are JDK proxies that record their calls, the target source and the remote transfer are plain classes (there is no
- * mocking library in this project).
+ * sorts the exceptions. The registry and the payload store are JDK proxies that record their calls.
  */
 @VeridgerKind("UNIT")
 @ResourceLock("logback")
@@ -135,6 +134,7 @@ class DownloadOperationRunnerFailureTest {
     @AfterEach
     void releaseLog() {
         logger.detachAppender(appender);
+        appender.stop();
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3974")

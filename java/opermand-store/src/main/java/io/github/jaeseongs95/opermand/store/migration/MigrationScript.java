@@ -33,7 +33,16 @@ record MigrationScript(long version, String file, byte[] bytes, String digest) {
 
     /** The text of the script as the database takes it: the long text type of the database for {@code ${long_text}}; nothing else is rewritten. */
     String text(String longTextType) {
-        return new String(bytes, StandardCharsets.UTF_8).replace(LONG_TEXT, longTextType);
+        try {
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes))
+                .toString()
+                .replace(LONG_TEXT, longTextType);
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new IllegalStateException("Migration script " + file + " is not valid UTF-8", e);
+        }
     }
 
     @Override

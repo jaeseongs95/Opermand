@@ -187,6 +187,9 @@ public final class OAuthKeyBootstrapService implements StartupStep {
             }
             LoadedSigningKey loaded = onDisk.get(row.keyId().value());
             if (loaded == null) {
+                if (row.state() == OAuthKeyState.ACTIVE) {
+                    throw new IllegalStateException("Active OAuth signing key file is missing on disk: " + row.keyId().value());
+                }
                 continue;
             }
             if (!loaded.rawPublicKeyBase64Url().equals(row.publicKeyBase64Url())) {

@@ -351,7 +351,8 @@ class ChunkedAeadCodecEdgeCasesTest {
                 java.util.Arrays.copyOf(finalizedRaw, finalizedRaw.length - ChunkedAeadCodec.FRAME_OVERHEAD_BYTES));
         try (FileChannel ch = FileChannel.open(missingSeal, StandardOpenOption.READ)) {
             assertThatThrownBy(() -> codec.plaintextLength(ch, Scope.OUTPUT_OUT, FILE_ID))
-                    .isInstanceOf(CorruptedEncryptedPayloadException.class);
+                    .isInstanceOfSatisfying(CorruptedEncryptedPayloadException.class,
+                        e -> assertThat(e.reason()).isIn(Reason.TRUNCATED_FRAME, Reason.AUTH_FAILED));
         }
         // Strip an entire full chunk while leaving header + seal intact -> seal AAD mismatch (AUTH_FAILED)
         Path droppedChunk = dir.resolve("dropped-chunk.bin");

@@ -474,7 +474,7 @@ public class JdbcArtifactRegistry implements ArtifactRegistry {
         for (int depth = 0; current != null && depth < 16; depth++) {
             if (current instanceof java.sql.SQLException sqlEx) {
                 String state = sqlEx.getSQLState();
-                if ("23503".equals(state) || "23506".equals(state)) {
+                if ("23503".equals(state) || "23506".equals(state) || "23000".equals(state)) {
                     return true;
                 }
             }

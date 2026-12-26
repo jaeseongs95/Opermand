@@ -73,6 +73,9 @@ import io.github.jaeseongs95.opermand.domain.target.TargetRevision;
  */
 public class DirectTransferService {
 
+    private static final int CHUNK_LOCK_STRIPES = 64;
+
+    private final Object[] chunkLocks = createChunkLocks();
     private final ArtifactRegistry registry;
     private final ArtifactPayloadStore payloads;
     private final MaintenanceStore maintenance;
@@ -248,6 +251,19 @@ public class DirectTransferService {
         Objects.requireNonNull(bytes, "bytes");
         Objects.requireNonNull(expectedProtocol, "expectedProtocol");
         Digest actual = payloadDigests.validateChunkAndDigest(sequence, bytes, claimedSha256);
+        synchronized (chunkLock(id)) {
+            return appendChunkLocked(id, sequence, bytes, actual, expectedProtocol, requiredOwner);
+        }
+    }
+
+    private ArtifactRecord appendChunkLocked(
+        ArtifactId id,
+        int sequence,
+        byte[] bytes,
+        Digest actual,
+        UploadProtocol expectedProtocol,
+        OwnerId requiredOwner
+    ) {
         ArtifactRecord record = Objects.requireNonNull(readTx.execute(_ -> {
             requireOpen();
             ArtifactRecord found = requireTransferUpload(id);
@@ -300,6 +316,18 @@ public class DirectTransferService {
             }
             throw ex;
         }
+    }
+
+    private Object chunkLock(ArtifactId id) {
+        return chunkLocks[Math.floorMod(id.hashCode(), CHUNK_LOCK_STRIPES)];
+    }
+
+    private static Object[] createChunkLocks() {
+        Object[] locks = new Object[CHUNK_LOCK_STRIPES];
+        for (int i = 0; i < locks.length; i++) {
+            locks[i] = new Object();
+        }
+        return locks;
     }
 
     /** Reads the status of a transfer upload and any submitted operation. */

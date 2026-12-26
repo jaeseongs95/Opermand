@@ -94,6 +94,9 @@ public class StagedFileService {
 
     private static final Logger LOG = LoggerFactory.getLogger(StagedFileService.class);
 
+    private static final int CHUNK_LOCK_STRIPES = 64;
+
+    private final Object[] chunkLocks = createChunkLocks();
     private final ArtifactRegistry registry;
     private final ArtifactPayloadStore payloads;
     private final ArtifactImporter importer;
@@ -227,6 +230,12 @@ public class StagedFileService {
         Objects.requireNonNull(bytes, "bytes");
         Objects.requireNonNull(claimed, "claimed");
         Digest actual = payloadDigests.validateChunkAndDigest(sequence, bytes, claimed);
+        synchronized (chunkLock(uuid)) {
+            appendLocked(owner, uuid, sequence, bytes, actual);
+        }
+    }
+
+    private void appendLocked(OwnerId owner, ArtifactUuid uuid, int sequence, byte[] bytes, Digest actual) {
         ArtifactRecord record = Objects.requireNonNull(readTx.execute(_ -> {
             requireOpen();
             return owned(owner, uuid);
@@ -270,6 +279,18 @@ public class StagedFileService {
             }
             throw ex;
         }
+    }
+
+    private Object chunkLock(ArtifactUuid uuid) {
+        return chunkLocks[Math.floorMod(uuid.hashCode(), CHUNK_LOCK_STRIPES)];
+    }
+
+    private static Object[] createChunkLocks() {
+        Object[] locks = new Object[CHUNK_LOCK_STRIPES];
+        for (int i = 0; i < locks.length; i++) {
+            locks[i] = new Object();
+        }
+        return locks;
     }
 
     /** Ends the upload: every byte must be there; the whole file is hashed outside any transaction and marked {@code READY} in a short write transaction. */

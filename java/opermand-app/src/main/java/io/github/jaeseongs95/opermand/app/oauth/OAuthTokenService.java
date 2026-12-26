@@ -159,8 +159,9 @@ public final class OAuthTokenService {
     // ---- Dynamic Client Registration (RFC 7591) ----
 
     public DcrResult registerDcrClient(String clientName, List<String> redirectUris, String tokenEndpointAuthMethod) {
+        OAuthServerSettings.Snapshot snap = settings.snapshot();
         OAuthRuntimePolicy policy = policyHolder.current();
-        if (!settings.mcpOAuthEnabled() || !policy.dcrEnabled() || settings.paused()) {
+        if (!snap.mcpOAuthEnabled() || !policy.dcrEnabled() || snap.paused()) {
             return new DcrResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
         }
         String authMethodWire;
@@ -273,22 +274,23 @@ public final class OAuthTokenService {
     // ---- Token Endpoint (RFC 6749 / OAuth 2.1 / RFC 7636 / RFC 8707) ----
 
     public TokenExchangeResult exchangeToken(TokenRequest req) {
-        if (!settings.mcpOAuthEnabled()) {
+        OAuthServerSettings.Snapshot snap = settings.snapshot();
+        if (!snap.mcpOAuthEnabled()) {
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_REQUEST);
         }
         if (OAuthProtocolConstants.GRANT_TYPE_AUTHORIZATION_CODE.equals(req.grantType())) {
-            if (settings.paused()) {
+            if (snap.paused()) {
                 return new TokenExchangeResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE);
             }
-            return exchangeAuthorizationCode(req);
+            return exchangeAuthorizationCode(req, snap);
         }
         if (OAuthProtocolConstants.GRANT_TYPE_REFRESH_TOKEN.equals(req.grantType())) {
-            return exchangeRefreshToken(req);
+            return exchangeRefreshToken(req, snap);
         }
         return new TokenExchangeResult.Rejected(OAuthProtocolError.UNSUPPORTED_GRANT_TYPE);
     }
 
-    private TokenExchangeResult exchangeAuthorizationCode(TokenRequest req) {
+    private TokenExchangeResult exchangeAuthorizationCode(TokenRequest req, OAuthServerSettings.Snapshot snap) {
         if (isBlank(req.code()) || isBlank(req.redirectUri()) || isBlank(req.codeVerifier()) || isBlank(req.clientId())
             || hasControlOrOuterWhitespace(req.code())
             || hasControlOrOuterWhitespace(req.redirectUri())
@@ -296,7 +298,7 @@ public final class OAuthTokenService {
             || hasControlOrOuterWhitespace(req.clientId())) {
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_REQUEST);
         }
-        ExchangeContextCheck contextCheck = validateAndResolveExchangeContext(req.resource(), req.clientId());
+        ExchangeContextCheck contextCheck = validateAndResolveExchangeContext(req.resource(), req.clientId(), snap);
         if (contextCheck.rejection() != null) {
             return contextCheck.rejection();
         }
@@ -305,7 +307,7 @@ public final class OAuthTokenService {
         OAuthRuntimePolicy policy = policyHolder.current();
         Instant now = clock.instant();
 
-        CodeOutcome outcome = tx.execute(_ -> executeAuthCodeExchange(req, ctx, codeHash, policy, now));
+        CodeOutcome outcome = tx.execute(_ -> executeAuthCodeExchange(req, ctx, codeHash, policy, now, snap));
         if (outcome != null && outcome.result() != null) {
             if (outcome.issuedFamilyId() != null) {
                 appendAuditSafely(AuditAction.OAUTH_GRANT_ISSUED, outcome.issuedFamilyId().value(),
@@ -322,7 +324,8 @@ public final class OAuthTokenService {
         ValidatedExchangeContext ctx,
         String codeHash,
         OAuthRuntimePolicy policy,
-        Instant now
+        Instant now,
+        OAuthServerSettings.Snapshot snap
     ) {
         ClientRow client = repository.findClient(ctx.clientId()).orElse(null);
         if (!authenticateClient(client, req.clientSecret(), req.presentedAuthMethod())) {
@@ -342,7 +345,7 @@ public final class OAuthTokenService {
         if (repository.consumeAuthCode(authCode.id(), now, newFamilyId) != 1) {
             return new CodeOutcome(null, null);
         }
-        TokenExchangeResult issued = issueFamilyAndTokens(authCode, ctx, newFamilyId, policy, now);
+        TokenExchangeResult issued = issueFamilyAndTokens(authCode, ctx, newFamilyId, policy, now, snap);
         return new CodeOutcome(issued, newFamilyId);
     }
 
@@ -361,7 +364,8 @@ public final class OAuthTokenService {
         ValidatedExchangeContext ctx,
         OAuthFamilyId newFamilyId,
         OAuthRuntimePolicy policy,
-        Instant now
+        Instant now,
+        OAuthServerSettings.Snapshot snap
     ) {
         Set<OAuthScope> scopes = OAuthScope.parseSpaceDelimited(authCode.grantedScopes());
         Instant familyExpiresAt = scopes.contains(OAuthScope.OFFLINE_ACCESS)
@@ -382,7 +386,7 @@ public final class OAuthTokenService {
             ));
         }
 
-        String jwt = signAccessToken(ctx, OAuthOwnerIdFormat.parse(authCode.ownerId()), newFamilyId, scopes, policy, now);
+        String jwt = signAccessToken(ctx, OAuthOwnerIdFormat.parse(authCode.ownerId()), newFamilyId, scopes, policy, now, snap);
         return new TokenExchangeResult.Issued(
             jwt, OAuthProtocolConstants.TOKEN_TYPE_BEARER, policy.accessTokenTtl().toSeconds(), rawRefreshToken, authCode.grantedScopes()
         );
@@ -404,13 +408,13 @@ public final class OAuthTokenService {
         }
     }
 
-    private TokenExchangeResult exchangeRefreshToken(TokenRequest req) {
+    private TokenExchangeResult exchangeRefreshToken(TokenRequest req, OAuthServerSettings.Snapshot snap) {
         if (isBlank(req.refreshToken()) || isBlank(req.clientId())
             || hasControlOrOuterWhitespace(req.refreshToken())
             || hasControlOrOuterWhitespace(req.clientId())) {
             return new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_REQUEST);
         }
-        ExchangeContextCheck contextCheck = validateAndResolveExchangeContext(req.resource(), req.clientId());
+        ExchangeContextCheck contextCheck = validateAndResolveExchangeContext(req.resource(), req.clientId(), snap);
         if (contextCheck.rejection() != null) {
             return contextCheck.rejection();
         }
@@ -423,7 +427,7 @@ public final class OAuthTokenService {
         OAuthRuntimePolicy policy = policyHolder.current();
         Instant now = clock.instant();
 
-        TokenExchangeResult rotatedResult = tx.execute(status -> executeRefreshRotation(status, ctx, tokenHash, policy, now));
+        TokenExchangeResult rotatedResult = tx.execute(status -> executeRefreshRotation(status, ctx, tokenHash, policy, now, snap));
         if (rotatedResult != null) {
             return rotatedResult;
         }
@@ -436,7 +440,8 @@ public final class OAuthTokenService {
         ValidatedExchangeContext ctx,
         String tokenHash,
         OAuthRuntimePolicy policy,
-        Instant now
+        Instant now,
+        OAuthServerSettings.Snapshot snap
     ) {
         if (repository.rotateRefreshTokenIfActive(tokenHash, now) != 1) {
             return null;
@@ -462,7 +467,7 @@ public final class OAuthTokenService {
         ));
 
         Set<OAuthScope> scopes = OAuthScope.parseSpaceDelimited(family.grantedScopes());
-        String jwt = signAccessToken(ctx, OAuthOwnerIdFormat.parse(family.ownerId()), family.familyId(), scopes, policy, now);
+        String jwt = signAccessToken(ctx, OAuthOwnerIdFormat.parse(family.ownerId()), family.familyId(), scopes, policy, now, snap);
         return new TokenExchangeResult.Issued(
             jwt, OAuthProtocolConstants.TOKEN_TYPE_BEARER, policy.accessTokenTtl().toSeconds(), nextRawRefresh, family.grantedScopes()
         );
@@ -490,7 +495,8 @@ public final class OAuthTokenService {
     // ---- Revocation Endpoint (RFC 7009) ----
 
     public boolean revokeToken(String token, String clientIdRaw, String clientSecret, OAuthClientAuthMethod authMethod) {
-        if (!settings.mcpOAuthEnabled() || isBlank(clientIdRaw)) {
+        OAuthServerSettings.Snapshot snap = settings.snapshot();
+        if (!snap.mcpOAuthEnabled() || isBlank(clientIdRaw)) {
             return false;
         }
         OAuthClientId clientId = parseClientIdOrNull(clientIdRaw);
@@ -503,7 +509,7 @@ public final class OAuthTokenService {
         Instant now = clock.instant();
         OAuthFamilyId revokedFamily = revokeOwnedRefreshToken(token, clientId, now);
         if (revokedFamily == null && token.contains(".")) {
-            revokedFamily = revokeOwnedAccessToken(token, clientId, now);
+            revokedFamily = revokeOwnedAccessToken(token, clientId, now, snap);
         }
         if (revokedFamily != null) {
             appendAuditSafely(AuditAction.OAUTH_GRANT_REVOKED, revokedFamily.value(),
@@ -528,9 +534,14 @@ public final class OAuthTokenService {
         });
     }
 
-    private OAuthFamilyId revokeOwnedAccessToken(String rawJwt, OAuthClientId callerClientId, Instant now) {
-        String issuer = uriPolicy.originOf(settings.publicUrl());
-        String audience = normalizeExpectedResource();
+    private OAuthFamilyId revokeOwnedAccessToken(
+        String rawJwt,
+        OAuthClientId callerClientId,
+        Instant now,
+        OAuthServerSettings.Snapshot snap
+    ) {
+        String issuer = uriPolicy.originOf(snap.publicUrl());
+        String audience = normalizeExpectedResource(snap);
         OAuthAccessTokenCodec.AccessTokenClaims claims = tokenCodec
             .verifyClaimsIgnoringExpiry(rawJwt, keyRingHolder.current(), issuer, audience, now)
             .orElse(null);
@@ -556,8 +567,12 @@ public final class OAuthTokenService {
 
     // ---- Shared Validation & Signing Helpers ----
 
-    private ExchangeContextCheck validateAndResolveExchangeContext(String resource, String clientIdRaw) {
-        String expectedResource = normalizeExpectedResource();
+    private ExchangeContextCheck validateAndResolveExchangeContext(
+        String resource,
+        String clientIdRaw,
+        OAuthServerSettings.Snapshot snap
+    ) {
+        String expectedResource = normalizeExpectedResource(snap);
         if (!matchesExpectedResource(resource, expectedResource)) {
             return new ExchangeContextCheck(null, new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_TARGET));
         }
@@ -578,11 +593,12 @@ public final class OAuthTokenService {
         OAuthFamilyId familyId,
         Set<OAuthScope> scopes,
         OAuthRuntimePolicy policy,
-        Instant now
+        Instant now,
+        OAuthServerSettings.Snapshot snap
     ) {
         return tokenCodec.sign(new AccessTokenIssueRequest(
             ctx.signingKey(),
-            uriPolicy.originOf(settings.publicUrl()),
+            uriPolicy.originOf(snap.publicUrl()),
             ctx.expectedResource(),
             new AccessTokenSubject(ownerId, ctx.clientId(), familyId, scopes),
             now,
@@ -626,8 +642,8 @@ public final class OAuthTokenService {
         return OAuthTokens.constantTimeEquals(client.secretHash(), presentedHash);
     }
 
-    private String normalizeExpectedResource() {
-        return uriPolicy.normalizeResourceUrl(settings.publicUrl());
+    private String normalizeExpectedResource(OAuthServerSettings.Snapshot snap) {
+        return uriPolicy.normalizeResourceUrl(snap.publicUrl());
     }
 
     private boolean matchesExpectedResource(String rawResource, String expectedNormalized) {

@@ -32,7 +32,7 @@ public final class TargetCheck {
     /** The ids of the operations the store already holds as moved by an earlier run. */
     public Set<String> check(MigrationInput input) {
         List<PlannedRow> planned = input.planned();
-        Set<RequestKey> allKeys = new LinkedHashSet<>(planned.size() * 2);
+        Set<RequestKey> allKeys = LinkedHashSet.newLinkedHashSet(planned.size());
         for (PlannedRow row : planned) {
             allKeys.add(row.key());
         }
@@ -74,8 +74,9 @@ public final class TargetCheck {
         }
         int existingUnknown = existing.unknownOperations();
         report.targetFound(alreadyMoved.size(), existingUnknown, input.unknownBudget());
-        if (existingUnknown + pendingUnknown >= input.unknownBudget()) {
-            report.issue("UNKNOWN_BUDGET", "target store", "the store would hold " + (existingUnknown + pendingUnknown) + " unknown operations (" + existingUnknown + " now, " + pendingUnknown
+        long projectedUnknown = (long) existingUnknown + (long) pendingUnknown;
+        if (projectedUnknown >= input.unknownBudget()) {
+            report.issue("UNKNOWN_BUDGET", "target store", "the store would hold " + projectedUnknown + " unknown operations (" + existingUnknown + " now, " + pendingUnknown
                 + " to move) and the unknown budget is " + input.unknownBudget() + ": the 3.0 server starts no new operation while the budget is used up. Nothing was written. Reconcile the 2.x"
                 + " unknown operations first, or state the larger budget the server runs with (--unknown-budget)");
         }

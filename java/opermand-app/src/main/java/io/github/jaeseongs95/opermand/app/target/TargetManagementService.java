@@ -13,12 +13,15 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.regex.Pattern;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import io.github.jaeseongs95.opermand.app.lifecycle.StartupStep;
@@ -244,29 +247,38 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 validateResolvedTarget(target, profileMap);
 
                 ManagedTargetRecord targetRecord = new ManagedTargetRecord(target, TargetOrigin.MANAGED, now);
-                committed = persistMutation(
-                    command.expectedVersion(),
-                    now,
-                    () -> {
-                        if (findTarget(store.loadAll(), id) != null) {
-                            throw new TargetManagementException(
-                                TargetManagementError.ALREADY_EXISTS,
-                                "Target '" + id.value() + "' already exists"
-                            );
+                AtomicBoolean txCommitted = new AtomicBoolean(false);
+                try {
+                    committed = persistMutation(
+                        command.expectedVersion(),
+                        now,
+                        txCommitted,
+                        () -> {
+                            if (findTarget(store.loadAll(), id) != null) {
+                                throw new TargetManagementException(
+                                    TargetManagementError.ALREADY_EXISTS,
+                                    "Target '" + id.value() + "' already exists"
+                                );
+                            }
+                            for (ManagedProfileRecord p : ownedToUpsert) {
+                                store.upsertProfile(p);
+                            }
+                            store.upsertTarget(targetRecord);
+                            auditLog.append(new AuditEvent(
+                                AuditAction.TARGET_ATTACHED,
+                                new AuditSubject.TargetSubject(id),
+                                AuditActorKind.OWNER,
+                                sanitizeCorrelationKey(actor),
+                                "Attached target " + id.value() + " (" + mode.name() + ", enabled=" + command.enabled() + ")"
+                            ));
                         }
-                        for (ManagedProfileRecord p : ownedToUpsert) {
-                            store.upsertProfile(p);
-                        }
-                        store.upsertTarget(targetRecord);
-                        auditLog.append(new AuditEvent(
-                            AuditAction.TARGET_ATTACHED,
-                            new AuditSubject.TargetSubject(id),
-                            AuditActorKind.OWNER,
-                            sanitizeCorrelationKey(actor),
-                            "Attached target " + id.value() + " (" + mode.name() + ", enabled=" + command.enabled() + ")"
-                        ));
+                    );
+                } catch (RuntimeException ex) {
+                    if (!txCommitted.get()) {
+                        deleteSecretsBestEffort(createdSecrets);
                     }
-                );
+                    throw ex;
+                }
             } catch (RuntimeException ex) {
                 deleteSecretsBestEffort(createdSecrets);
                 throw ex;
@@ -433,26 +445,35 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
                 validateAllTargetsAfterUpdate(current, updatedTarget, profileMap);
 
                 ManagedTargetRecord updatedRecord = new ManagedTargetRecord(updatedTarget, existingRecord.origin(), now);
-                committed = persistMutation(
-                    command.expectedVersion(),
-                    now,
-                    () -> {
-                        for (ManagedProfileRecord p : profilesToUpsert) {
-                            store.upsertProfile(p);
+                AtomicBoolean txCommitted = new AtomicBoolean(false);
+                try {
+                    committed = persistMutation(
+                        command.expectedVersion(),
+                        now,
+                        txCommitted,
+                        () -> {
+                            for (ManagedProfileRecord p : profilesToUpsert) {
+                                store.upsertProfile(p);
+                            }
+                            store.upsertTarget(updatedRecord);
+                            for (ManagedProfileRecord orphan : ownedToDeleteAfterCommit) {
+                                store.deleteProfile(orphan.alias());
+                            }
+                            auditLog.append(new AuditEvent(
+                                AuditAction.TARGET_UPDATED,
+                                new AuditSubject.TargetSubject(id),
+                                AuditActorKind.OWNER,
+                                sanitizeCorrelationKey(actor),
+                                "Updated target " + id.value() + " (enabled=" + command.enabled() + ", mode=" + mode.name() + ")"
+                            ));
                         }
-                        store.upsertTarget(updatedRecord);
-                        for (ManagedProfileRecord orphan : ownedToDeleteAfterCommit) {
-                            store.deleteProfile(orphan.alias());
-                        }
-                        auditLog.append(new AuditEvent(
-                            AuditAction.TARGET_UPDATED,
-                            new AuditSubject.TargetSubject(id),
-                            AuditActorKind.OWNER,
-                            sanitizeCorrelationKey(actor),
-                            "Updated target " + id.value() + " (enabled=" + command.enabled() + ", mode=" + mode.name() + ")"
-                        ));
+                    );
+                } catch (RuntimeException ex) {
+                    if (!txCommitted.get()) {
+                        deleteSecretsBestEffort(createdSecrets);
                     }
-                );
+                    throw ex;
+                }
             } catch (RuntimeException ex) {
                 deleteSecretsBestEffort(createdSecrets);
                 throw ex;
@@ -581,7 +602,19 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
     }
 
     private ManagedTargetSnapshot persistMutation(long expectedVersion, Instant now, Runnable insideTx) {
+        return persistMutation(expectedVersion, now, new AtomicBoolean(false), insideTx);
+    }
+
+    private ManagedTargetSnapshot persistMutation(long expectedVersion, Instant now, AtomicBoolean committed, Runnable insideTx) {
         ManagedTargetSnapshot result = transactions.execute(_ -> {
+            if (TransactionSynchronizationManager.isSynchronizationActive()) {
+                TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                    @Override
+                    public void afterCommit() {
+                        committed.set(true);
+                    }
+                });
+            }
             if (!store.advanceVersion(expectedVersion, now)) {
                 throw new TargetManagementException(
                     TargetManagementError.REVISION_CONFLICT,
@@ -591,6 +624,7 @@ public class TargetManagementService implements TargetManagementPort, StartupSte
             insideTx.run();
             return store.loadAll();
         });
+        committed.set(true);
         return Objects.requireNonNull(result, "Managed target catalog mutation returned null snapshot");
     }
 

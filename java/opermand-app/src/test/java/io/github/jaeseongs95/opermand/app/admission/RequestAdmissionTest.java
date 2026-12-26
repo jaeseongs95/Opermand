@@ -313,12 +313,7 @@ class RequestAdmissionTest {
             queued.toCompletableFuture().join().release();
         }
         assertThat(admission.snapshot()).isEqualTo(new AdmissionSnapshot(0, 0, 0, false));
-        java.lang.reflect.Field listenersField = CancelSource.class.getDeclaredField("listeners");
-        listenersField.setAccessible(true);
-        assertThat((java.util.Collection<?>) listenersField.get(sharedCancel)).isEmpty();
-        java.lang.reflect.Field requestedField = CancelSource.class.getDeclaredField("requested");
-        requestedField.setAccessible(true);
-        CompletableFuture<?> requested = (CompletableFuture<?>) requestedField.get(sharedCancel);
-        assertThat(requested.getNumberOfDependents()).isZero();
+        assertThat(sharedCancel.activeListenerCount()).isZero();
+        assertThat(sharedCancel.requestedDependentCount()).isZero();
     }
 }

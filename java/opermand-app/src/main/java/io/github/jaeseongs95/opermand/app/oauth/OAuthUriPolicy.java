@@ -1,7 +1,12 @@
 package io.github.jaeseongs95.opermand.app.oauth;
 
+import java.io.ByteArrayOutputStream;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -47,6 +52,7 @@ public final class OAuthUriPolicy {
         URI uri = parseStrictUri(parseTarget);
         rejectRedirectUserInfoOrFragment(uri);
         rejectUnsafePathSegments(uri.getRawPath(), LABEL_REDIRECT_URI);
+        rejectUnsafeQuery(uri.getRawQuery(), LABEL_REDIRECT_URI);
 
         String scheme = lower(uri.getScheme());
         String host = requireHost(uri, LABEL_REDIRECT_URI);
@@ -84,7 +90,13 @@ public final class OAuthUriPolicy {
         }
         URI candidateUri = tryParseStrictUri(candidate).orElse(null);
         if (candidateUri == null || candidateUri.getRawFragment() != null || candidateUri.getRawUserInfo() != null
-            || hasUnsafePathSegments(candidateUri.getRawPath())) {
+            || hasUnsafePathSegments(candidateUri.getRawPath()) || hasUnsafeQuery(candidateUri.getRawQuery())) {
+            return false;
+        }
+        String scheme = lower(candidateUri.getScheme());
+        String host = lower(candidateUri.getHost());
+        if (host == null || host.isBlank() || host.endsWith(".")
+            || (!SCHEME_HTTPS.equals(scheme) && !(SCHEME_HTTP.equals(scheme) && isLoopbackHost(host)))) {
             return false;
         }
         for (String registered : registeredUris) {
@@ -167,7 +179,8 @@ public final class OAuthUriPolicy {
         }
         URI uri = tryParseStrictUri(rawUri).orElse(null);
         if (uri == null || uri.getRawFragment() != null || uri.getRawUserInfo() != null
-            || hasUnsafePathSegments(uri.getRawPath())) {
+            || rawUri.contains(WILDCARD_SUFFIX)
+            || hasUnsafePathSegments(uri.getRawPath()) || hasUnsafeQuery(uri.getRawQuery())) {
             return false;
         }
         String scheme = lower(uri.getScheme());
@@ -310,6 +323,7 @@ public final class OAuthUriPolicy {
 
     private static String originOfValue(String rawUrl) {
         URI uri = parseNonBlankUrl(rawUrl);
+        rejectNonRedirectUserInfo(uri, "URL");
         String scheme = lower(uri.getScheme());
         String host = requireHost(uri, "URL");
         return formatOrigin(scheme, host, uri.getPort());
@@ -317,11 +331,18 @@ public final class OAuthUriPolicy {
 
     public String hostOf(String rawUrl) {
         URI uri = parseNonBlankUrl(rawUrl);
+        rejectNonRedirectUserInfo(uri, "URL");
         String host = requireHost(uri, "URL");
         if (host.startsWith("[") && host.endsWith("]")) {
             return host.substring(1, host.length() - 1);
         }
         return host;
+    }
+
+    private static void rejectNonRedirectUserInfo(URI uri, String label) {
+        if (uri.getRawUserInfo() != null) {
+            throw new IllegalArgumentException(label + " must not contain userinfo");
+        }
     }
 
     private static URI parseNonBlankUrl(String rawUrl) {
@@ -388,19 +409,36 @@ public final class OAuthUriPolicy {
         }
     }
 
+    private static void rejectUnsafeQuery(String rawQuery, String label) {
+        if (hasUnsafeQuery(rawQuery)) {
+            throw new IllegalArgumentException(label + " query must not contain control, hidden, malformed UTF-8, semicolons, or encoded path separators");
+        }
+    }
+
     private static boolean hasUnsafePathSegments(String rawPath) {
-        if (rawPath == null || rawPath.isEmpty()) {
+        return hasUnsafeEncodedComponent(rawPath, true);
+    }
+
+    private static boolean hasUnsafeQuery(String rawQuery) {
+        return hasUnsafeEncodedComponent(rawQuery, false);
+    }
+
+    private static boolean hasUnsafeEncodedComponent(String raw, boolean isPath) {
+        if (raw == null || raw.isEmpty()) {
             return false;
         }
-        String current = rawPath;
+        String current = raw;
         for (int pass = 0; pass <= MAX_PERCENT_DECODE_PASSES; pass++) {
-            if (containsUnsafePathForm(current)) {
+            if (Utf8Text.hasInvalidOrHiddenCharacters(current) || containsUnsafeComponentForm(current, isPath, pass)) {
                 return true;
             }
             if (current.indexOf('%') < 0) {
                 return false;
             }
-            String decoded = decodeAsciiPercentEscapesOnce(current);
+            String decoded = decodePercentEscapesUtf8StrictOnce(current);
+            if (decoded == null) {
+                return true;
+            }
             if (decoded.equals(current)) {
                 return false;
             }
@@ -409,11 +447,19 @@ public final class OAuthUriPolicy {
         return true;
     }
 
-    private static boolean containsUnsafePathForm(String value) {
+    private static boolean containsUnsafeComponentForm(String value, boolean isPath, int pass) {
         String lower = value.toLowerCase(Locale.ROOT);
-        if (lower.contains("\\") || lower.contains("//") || lower.contains(";")
-            || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%2e") || lower.contains("%3b")
-            || containsControlOrEncodedControl(lower)) {
+        if (lower.contains(";") || lower.contains("%3b") || containsControlOrEncodedControl(lower)) {
+            return true;
+        }
+        if (!isPath) {
+            if (pass == 0) {
+                return lower.contains("%252f") || lower.contains("%255c");
+            }
+            return lower.contains("%2f") || lower.contains("%5c");
+        }
+        if (lower.contains("\\") || lower.contains("//")
+            || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%2e")) {
             return true;
         }
         String[] segments = value.split("/", -1);
@@ -445,8 +491,9 @@ public final class OAuthUriPolicy {
         return false;
     }
 
-    private static String decodeAsciiPercentEscapesOnce(String value) {
+    private static String decodePercentEscapesUtf8StrictOnce(String value) {
         StringBuilder sb = null;
+        ByteArrayOutputStream run = null;
         int len = value.length();
         int i = 0;
         while (i < len) {
@@ -455,24 +502,45 @@ public final class OAuthUriPolicy {
                 int hi = hexDigit(value.charAt(i + 1));
                 int lo = hexDigit(value.charAt(i + 2));
                 if (hi >= 0 && lo >= 0) {
-                    int decoded = (hi << 4) | lo;
-                    if (decoded <= 0x7F) {
-                        if (sb == null) {
-                            sb = new StringBuilder(len);
-                            sb.append(value, 0, i);
-                        }
-                        sb.append((char) decoded);
-                        i += 3;
-                        continue;
+                    if (sb == null) {
+                        sb = new StringBuilder(len);
+                        sb.append(value, 0, i);
                     }
+                    if (run == null) {
+                        run = new ByteArrayOutputStream(16);
+                    }
+                    run.write((hi << 4) | lo);
+                    i += 3;
+                    continue;
                 }
+            }
+            if (run != null && run.size() > 0) {
+                if (!appendDecodedUtf8(sb, run.toByteArray())) {
+                    return null;
+                }
+                run.reset();
             }
             if (sb != null) {
                 sb.append(c);
             }
             i++;
         }
+        if (run != null && run.size() > 0 && !appendDecodedUtf8(sb, run.toByteArray())) {
+            return null;
+        }
         return sb == null ? value : sb.toString();
+    }
+
+    private static boolean appendDecodedUtf8(StringBuilder sb, byte[] bytes) {
+        try {
+            sb.append(StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(bytes)));
+            return true;
+        } catch (CharacterCodingException e) {
+            return false;
+        }
     }
 
     private static int hexDigit(char c) {

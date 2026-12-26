@@ -311,7 +311,7 @@ public class SqlBuilder {
      * Translates a portable {@code db/expand} SQL statement for the target {@link Database} dialect at execution time:
      * rewrites {@code ALTER TABLE ... ADD COLUMN} (Oracle {@code ADD (...)}, SQL Server {@code ADD ...}), converts
      * {@code TIMESTAMP(6)} / {@code TIMESTAMP} for SQL Server ({@code DATETIME2(6)}) and MariaDB/MySQL ({@code DATETIME(6)}),
-     * adapts {@code CHAR_LENGTH} and oversized {@code VARCHAR(>4000)} for Oracle/SQL Server/Db2,
+     * adapts {@code CHAR_LENGTH}, and converts oversized {@code VARCHAR(>4000)} to {@code CLOB} on Oracle,
      * and quotes reserved column names ({@code position}, {@code scope}) outside string literals and comments.
      */
     public static String translateMigrationDdl(Database database, String statement) {
@@ -350,7 +350,7 @@ public class SqlBuilder {
             if (!upper.startsWith("CONSTRAINT ") && !upper.startsWith("PRIMARY KEY") && !upper.startsWith("UNIQUE")
                     && !upper.startsWith("CHECK") && !upper.startsWith("FOREIGN KEY")) {
                 int space = findFirstWhitespace(trimmed);
-                if (space > 0 && trimmed.toUpperCase(Locale.ROOT).contains("NOT NULL")) {
+                if (space > 0 && containsNotNullOutsideLiterals(trimmed)) {
                     notNullCols.add(unquoteIdentifier(trimmed.substring(0, space)).toLowerCase(Locale.ROOT));
                 }
             }
@@ -627,11 +627,36 @@ public class SqlBuilder {
         return -1;
     }
 
+    private static boolean containsNotNullOutsideLiterals(String sql) {
+        StringBuilder codeOnly = new StringBuilder(sql.length());
+        int len = sql.length();
+        for (int i = 0; i < len; ) {
+            char c = sql.charAt(i);
+            if (c == '\'' || c == '"') {
+                i = skipQuoted(sql, i, c);
+                codeOnly.append(' ');
+            } else if (c == '-' && i + 1 < len && sql.charAt(i + 1) == '-') {
+                int nl = sql.indexOf('\n', i + 2);
+                i = nl < 0 ? len : nl + 1;
+                codeOnly.append(' ');
+            } else if (c == '/' && i + 1 < len && sql.charAt(i + 1) == '*') {
+                int close = sql.indexOf("*/", i + 2);
+                i = close < 0 ? len : close + 2;
+                codeOnly.append(' ');
+            } else {
+                codeOnly.append(Character.toUpperCase(c));
+                i++;
+            }
+        }
+        return codeOnly.toString().contains("NOT NULL");
+    }
+
     private static String unquoteIdentifier(String id) {
         if (id.length() >= 2 && ((id.startsWith("\"") && id.endsWith("\""))
                 || (id.startsWith("`") && id.endsWith("`"))
                 || (id.startsWith("[") && id.endsWith("]")))) {
-            return id.substring(1, id.length() - 1);
+            String inner = id.substring(1, id.length() - 1);
+            return id.startsWith("\"") ? inner.replace("\"\"", "\"") : inner;
         }
         return id;
     }

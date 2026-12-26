@@ -17,6 +17,7 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -73,6 +74,7 @@ class ReadCommandServiceTest {
     private OperationIntake intake;
     private OperationsService operations;
     private AtomicReference<Instant> now;
+    private AtomicLong nanos;
     private ReadCommandService service;
 
     @BeforeEach
@@ -81,6 +83,7 @@ class ReadCommandServiceTest {
         intake = mock(OperationIntake.class);
         operations = mock(OperationsService.class);
         now = new AtomicReference<>(START);
+        nanos = new AtomicLong(10_000_000_000L);
 
         TargetPlatform linux = mock(TargetPlatform.class);
         when(linux.os()).thenReturn(TargetOs.LINUX);
@@ -106,7 +109,7 @@ class ReadCommandServiceTest {
                 return now.get();
             }
         };
-        service = new ReadCommandService(targets, new TargetPlatformRegistry(List.of(linux, windows)), intake, operations, DIGESTER, mutableClock);
+        service = new ReadCommandService(targets, new TargetPlatformRegistry(List.of(linux, windows)), intake, operations, DIGESTER, mutableClock, nanos::get);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-4058")
@@ -129,16 +132,18 @@ class ReadCommandServiceTest {
             .isEqualTo(RequestErrorCode.READ_COMMAND_NOT_STARTED);
         verify(operations).cancel(OP_ID);
 
-        // 2. Non-terminal after waitLimit expires -> returns current non-terminal operation
+        // 2. Non-terminal after waitLimit expires -> returns current non-terminal operation (unaffected by wall-clock rollback)
         when(intake.submit(any())).thenReturn(queued);
         when(operations.observe(eq(OP_ID), any(), any())).thenAnswer(_ -> {
-            now.set(START.plusSeconds(5));
+            now.set(START.minusSeconds(60));
+            nanos.addAndGet(Duration.ofSeconds(5).toNanos());
             return CompletableFuture.completedStage(new Observation(queued, true));
         });
         assertThat(service.run(req)).isSameAs(queued);
 
         // 3. Observe fails with RuntimeException -> unwrapped directly
         now.set(START);
+        nanos.set(10_000_000_000L);
         RequestRefusedException runtimeCause = new RequestRefusedException(RequestErrorCode.TARGET_REVISION_CONFLICT);
         when(operations.observe(eq(OP_ID), any(), any())).thenReturn(CompletableFuture.failedStage(runtimeCause));
         assertThatThrownBy(() -> service.run(req)).isSameAs(runtimeCause);

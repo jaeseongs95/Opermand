@@ -120,7 +120,17 @@ public class Pat1Envelope {
             throw new AttachmentUnreadableException(id, role, AttachmentUnreadableException.Reason.CORRUPTED_ENVELOPE,
                 "Attachment envelope key header is malformed");
         }
-        String keyId = new String(envelope, 6, keyIdLen, StandardCharsets.UTF_8);
+        String keyId;
+        try {
+            keyId = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(envelope, 6, keyIdLen))
+                .toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new AttachmentUnreadableException(id, role, AttachmentUnreadableException.Reason.CORRUPTED_ENVELOPE,
+                "Attachment envelope key id is not valid UTF-8", e);
+        }
         Optional<SecretKey> key = keyring.findKey(keyId);
         if (key.isEmpty()) {
             throw new AttachmentUnreadableException(id, role, AttachmentUnreadableException.Reason.UNKNOWN_KEY,

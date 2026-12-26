@@ -88,6 +88,26 @@ class MigrateSettingsUnitTest {
         assertThat(writer.probe(plan)).isEqualTo(SettingsWriter.Result.ALREADY_THERE);
         assertThat(writer.write(plan)).isEqualTo(SettingsWriter.Result.ALREADY_THERE);
 
+        // Near-64 KiB legacy input expands slightly over 65,536 bytes when header + BRIDGE_DATA_DIR are added;
+        // reruns and dry-run probe must stay idempotent instead of failing with BoundedFileTooLargeException.
+        Path nearMaxEnv = tempDir.resolve("near-max.env");
+        String padding = "BRIDGE_TARGETS=" + "a".repeat(65_480) + "\n";
+        Files.writeString(nearMaxEnv, padding + "BRIDGE_MCP_PORT=39125\n", StandardCharsets.UTF_8);
+        Path nearMaxOut = tempDir.resolve("near-max-out.env");
+        SettingsPlan nearMaxPlan = new SettingsPlanner().plan(nearMaxEnv, nearMaxOut, tempDir.resolve("data"));
+        assertThat(nearMaxPlan.hasProblems()).isFalse();
+        assertThat(nearMaxPlan.text().getBytes(StandardCharsets.UTF_8).length).isGreaterThan(EnvText.MAX_BYTES);
+        assertThat(writer.write(nearMaxPlan)).isEqualTo(SettingsWriter.Result.WRITTEN);
+        assertThat(writer.probe(nearMaxPlan)).isEqualTo(SettingsWriter.Result.ALREADY_THERE);
+        assertThat(writer.write(nearMaxPlan)).isEqualTo(SettingsWriter.Result.ALREADY_THERE);
+
+        // Hand-expanded >64 KiB existing file is left untouched without error.
+        Path expandedOut = tempDir.resolve("expanded-out.env");
+        Files.writeString(expandedOut, "# " + "b".repeat(70_000) + "\n", StandardCharsets.UTF_8);
+        SettingsPlan expandedPlan = new SettingsPlanner().plan(envFile, expandedOut, tempDir.resolve("data"));
+        assertThat(writer.probe(expandedPlan)).isEqualTo(SettingsWriter.Result.LEFT_AS_IT_IS);
+        assertThat(writer.write(expandedPlan)).isEqualTo(SettingsWriter.Result.LEFT_AS_IT_IS);
+
         Files.writeString(plan.out(), "# edited by operator\n", StandardCharsets.UTF_8);
         assertThat(writer.probe(plan)).isEqualTo(SettingsWriter.Result.LEFT_AS_IT_IS);
         assertThat(writer.write(plan)).isEqualTo(SettingsWriter.Result.LEFT_AS_IT_IS);

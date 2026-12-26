@@ -282,7 +282,7 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
             SAVEPOINTS.releaseIfPresent(conn, savepoint);
             return true;
         } catch (SQLException ex) {
-            if (JdbcSavepoints.UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
+            if (SAVEPOINTS.hasUniqueViolationSqlState(ex)) {
                 SAVEPOINTS.rollbackAndRelease(conn, savepoint);
                 return false;
             }
@@ -296,7 +296,7 @@ public class JdbcRefusalStreakLog implements RefusalStreakLog {
         int i = 0;
         while (i < value.length() && out.length() < maxLength) {
             char ch = value.charAt(i);
-            if (ch == '\0') {
+            if (ch == '\0' || Character.isISOControl(ch)) {
                 out.append('\uFFFD');
                 i++;
             } else if (Character.isHighSurrogate(ch)) {

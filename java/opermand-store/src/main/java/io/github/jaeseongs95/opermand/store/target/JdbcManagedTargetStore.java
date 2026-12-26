@@ -476,7 +476,7 @@ public class JdbcManagedTargetStore implements ManagedTargetStore {
                 SAVEPOINTS.releaseIfPresent(conn, savepoint);
                 return Boolean.TRUE;
             } catch (SQLException ex) {
-                if (JdbcSavepoints.UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
+                if (SAVEPOINTS.hasUniqueViolationSqlState(ex)) {
                     SAVEPOINTS.rollbackAndRelease(conn, savepoint);
                     return Boolean.FALSE;
                 }

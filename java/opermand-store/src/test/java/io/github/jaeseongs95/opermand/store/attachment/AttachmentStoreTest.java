@@ -94,9 +94,26 @@ class AttachmentStoreTest {
         }
 
         @Bean
-        StorageRoots storageRoots() throws IOException {
-            Path base = Files.createTempDirectory("portal-attachment-test");
-            return new StorageRoots(base.resolve("artifacts"), base.resolve("outputs"));
+        TempRoot tempRoot() throws IOException {
+            return new TempRoot(Files.createTempDirectory("portal-attachment-test"));
+        }
+
+        @Bean
+        StorageRoots storageRoots(TempRoot tempRoot) {
+            return new StorageRoots(tempRoot.root.resolve("artifacts"), tempRoot.root.resolve("outputs"));
+        }
+    }
+
+    private static final class TempRoot implements org.springframework.beans.factory.DisposableBean {
+        private final Path root;
+
+        private TempRoot(Path root) {
+            this.root = root;
+        }
+
+        @Override
+        public void destroy() throws IOException {
+            FileSystemUtils.deleteRecursively(root);
         }
     }
 
@@ -121,6 +138,7 @@ class AttachmentStoreTest {
     void cleanUp() throws IOException {
         jdbc.update("DELETE FROM attachment");
         FileSystemUtils.deleteRecursively(roots.attachments());
+        FileSystemUtils.deleteRecursively(roots.outputs());
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0637")

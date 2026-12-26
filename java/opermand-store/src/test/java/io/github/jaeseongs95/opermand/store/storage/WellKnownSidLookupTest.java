@@ -109,23 +109,37 @@ class WellKnownSidLookupTest {
             .isInstanceOf(IOException.class)
             .hasMessageContaining("SystemRoot");
         assertThatThrownBy(() -> TestStorage.resolveCmdExecutable("Windows"))
-            .isInstanceOf(IOException.class)
+            .isInstanceOf(IllegalArgumentException.class)
             .hasMessageContaining("absolute");
         assertThatThrownBy(() -> TestStorage.resolveCmdExecutable("C:\\bad&root"))
             .isInstanceOf(IllegalArgumentException.class);
+        for (String badRoot : List.of(
+            "\\\\?\\C:\\Windows",
+            "//127.0.0.1/c$/Windows",
+            "\\/127.0.0.1/c$/Windows",
+            "C:\\Win\u200Bdows",
+            "C:\\Win\u202Edows",
+            "C:\\Win\u2028dows",
+            " C:\\Windows"
+        )) {
+            assertThatThrownBy(() -> TestStorage.resolveCmdExecutable(badRoot))
+                .as("unsafe SystemRoot %s", badRoot)
+                .isInstanceOf(IllegalArgumentException.class);
+        }
         assertThat(TestStorage.fileStoreOfExistingAncestor(dir.resolve("missing").resolve("deep").resolve("target")))
             .isNotNull();
 
         assertThatThrownBy(() -> TestStorage.createNtfsJunction(dir.resolve("bad&link"), dir))
             .isInstanceOf(IllegalArgumentException.class);
         Path safeTarget = dir.resolve("target");
-        for (String bad : List.of("a&b", "a|b", "a^b", "a<b", "a>b", "a%b", "a!b", "a\"b", "a(b", "a)b", "a;b", "a,b", "a=b", "a\tb", "a\rb", "a\nb", "a\0b", "a\u001Fb", "a\u007Fb")) {
+        for (String bad : List.of("a&b", "a|b", "a^b", "a<b", "a>b", "a%b", "a!b", "a\"b", "a(b", "a)b", "a;b", "a,b", "a=b", "a\tb", "a\rb", "a\nb", "a\0b", "a\u001Fb", "a\u007Fb", "a\u200Bb", "a\u2028b", "-lead", "\u2013lead")) {
+            String rawPath = bad.equals("-lead") || bad.equals("\u2013lead") ? bad : "C:\\tmp\\" + bad;
             Path wrapped = (Path) java.lang.reflect.Proxy.newProxyInstance(
                 Path.class.getClassLoader(),
                 new Class<?>[] {Path.class},
                 (p, method, _) -> switch (method.getName()) {
                     case "toAbsolutePath", "normalize" -> p;
-                    case "toString" -> "C:\\tmp\\" + bad;
+                    case "toString" -> rawPath;
                     default -> throw new AssertionError("Unexpected Path call: " + method.getName());
                 }
             );

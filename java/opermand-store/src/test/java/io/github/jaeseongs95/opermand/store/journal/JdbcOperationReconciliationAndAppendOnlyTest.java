@@ -81,7 +81,7 @@ class JdbcOperationReconciliationAndAppendOnlyTest {
 
         assertThatThrownBy(() -> savepoints.run(() -> jdbc.update(
             "INSERT INTO operation_reconciliation (operation_id, outcome, evidence_kind, confirmed_at, reconciled_by) VALUES (?, 'INVALID', NULL, ?, 'OWNER')",
-            queued.id().value(), java.sql.Timestamp.from(confirmedAt))))
+            queued.id().value(), java.time.LocalDateTime.ofInstant(confirmedAt, java.time.ZoneOffset.UTC))))
             .isInstanceOf(DataIntegrityViolationException.class);
     }
 

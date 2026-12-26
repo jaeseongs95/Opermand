@@ -261,9 +261,33 @@ public class AttachmentKeyring {
             vault.requireRegularNonLink(safeKeyFile);
             storages.requireOwnerOnlyFile(safeKeyFile);
             raw = vault.readBoundedRegularFile(safeKeyFile, MAX_KEYRING_BYTES);
-            String text = new String(raw, StandardCharsets.UTF_8);
-            List<KeyRecord> parsed = parse(text.lines().toList());
-            applyLoaded(parsed);
+            java.nio.CharBuffer decoded = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(raw));
+            try {
+                List<String> lines = new ArrayList<>();
+                int start = 0;
+                for (int i = 0; i < decoded.length(); i++) {
+                    char ch = decoded.charAt(i);
+                    if (ch == '\n' || ch == '\r') {
+                        lines.add(decoded.subSequence(start, i).toString());
+                        if (ch == '\r' && i + 1 < decoded.length() && decoded.charAt(i + 1) == '\n') {
+                            i++;
+                        }
+                        start = i + 1;
+                    }
+                }
+                if (start < decoded.length()) {
+                    lines.add(decoded.subSequence(start, decoded.length()).toString());
+                }
+                List<KeyRecord> parsed = parse(lines);
+                applyLoaded(parsed);
+            } finally {
+                if (decoded.hasArray()) {
+                    Arrays.fill(decoded.array(), '\0');
+                }
+            }
         } catch (IOException e) {
             throw new UncheckedIOException("Failed to read attachment keyring " + keyFile, e);
         } finally {

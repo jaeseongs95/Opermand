@@ -63,4 +63,16 @@ public final class CancelSource implements CancelToken {
         node.fireOnce();
         return () -> { };
     }
+
+    /** Returns the number of registered cancel listeners currently retained (for leak verification). */
+    public int activeListenerCount() {
+        synchronized (lock) {
+            return listeners.size();
+        }
+    }
+
+    /** Returns the number of dependents currently attached to the backing cancellation future (for leak verification). */
+    public int requestedDependentCount() {
+        return requested.getNumberOfDependents();
+    }
 }

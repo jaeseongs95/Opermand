@@ -279,6 +279,27 @@ class ImportRunnerUnitTest {
         assertThat(cleanReport.errorMessage()).contains("rolled back");
         assertThat(preExisting).exists();
         assertThat(orphan).doesNotExist();
+
+        // Error escaping transaction cleans up newly created orphan files and rethrows Error
+        Path errRoot = tempDir.resolve("data-err-tx");
+        StorageRoots errRoots = new StorageRoots(errRoot.resolve("artifacts"), errRoot.resolve("outputs"));
+        Files.createDirectories(errRoots.attachments());
+        Path errOrphan = errRoots.attachments().resolve("err-orphan.bin");
+        MigrationReport errReport = new MigrationReport(MigrationReport.Mode.IMPORT);
+        MigrationInput errInput = new MigrationInput(directory, List.of(), translator, List.of(), Map.of(), 10, errReport);
+        PlatformTransactionManager throwingErrorTx = writingTxManager(() -> {
+            try {
+                Files.writeString(errOrphan, "orphan", StandardCharsets.UTF_8);
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            throw new AssertionError("simulated fatal migration error");
+        });
+        org.assertj.core.api.Assertions.assertThatThrownBy(() ->
+            new ImportRunner(errInput, () -> { }, new EmptyHistory(), null, throwingErrorTx, errRoots)
+                .run(new DefaultApplicationArguments())
+        ).isInstanceOf(AssertionError.class).hasMessageContaining("simulated fatal migration error");
+        assertThat(errOrphan).doesNotExist();
     }
 
     private static ImportRunner createRollbackImportRunner(Path legacyDir, StorageRoots roots, MigrationReport report) {

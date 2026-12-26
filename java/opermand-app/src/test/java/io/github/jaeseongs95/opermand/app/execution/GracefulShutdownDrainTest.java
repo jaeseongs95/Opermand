@@ -144,6 +144,7 @@ class GracefulShutdownDrainTest {
 
         dispatcher.onApplicationEvent(new ContextClosedEvent(rootCtx));
         drainReleaser.join(2000);
+        assertThat(drainReleaser.isAlive()).isFalse();
         assertThat(dispatcher.isOpen()).isFalse();
         assertThat(running.count()).isZero();
 

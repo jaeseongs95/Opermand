@@ -435,8 +435,12 @@ class JdbcAdminSessionStoreTest {
                     if ("update".equals(method.getName())) {
                         return 0;
                     }
-                    Object res = method.invoke(inner, args);
-                    return res == inner ? proxy : res;
+                    try {
+                        Object res = method.invoke(inner, args);
+                        return res == inner ? proxy : res;
+                    } catch (java.lang.reflect.InvocationTargetException e) {
+                        throw e.getTargetException();
+                    }
                 }
             );
         }

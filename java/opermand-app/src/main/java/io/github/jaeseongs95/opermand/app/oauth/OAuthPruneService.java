@@ -101,19 +101,23 @@ public final class OAuthPruneService {
         return revokeUnusedDcrClientsCreatedBefore(now, now, Objects.requireNonNull(revokedBy, "revokedBy"));
     }
 
+    private record BatchOutcome(int fetched, int changed) {
+    }
+
     private int revokeUnusedDcrClientsCreatedBefore(Instant createdBefore, Instant now, String revokedBy) {
         int total = 0;
         while (true) {
-            Integer revoked = tx.execute(_ -> {
+            BatchOutcome outcome = tx.execute(_ -> {
+                List<String> ids = repository.findUnusedDcrClientIdsToRevoke(createdBefore, now, BATCH_SIZE);
                 int count = 0;
-                for (String clientId : repository.findUnusedDcrClientIdsToRevoke(createdBefore, now, BATCH_SIZE)) {
+                for (String clientId : ids) {
                     count += repository.revokeUnusedDcrClient(new OAuthClientId(clientId), now, revokedBy);
                 }
-                return count;
+                return new BatchOutcome(ids.size(), count);
             });
-            int batch = revoked == null ? 0 : revoked;
-            total += batch;
-            if (batch < BATCH_SIZE) {
+            BatchOutcome batch = outcome == null ? new BatchOutcome(0, 0) : outcome;
+            total += batch.changed();
+            if (batch.fetched() < BATCH_SIZE || batch.changed() == 0) {
                 return total;
             }
         }
@@ -209,16 +213,16 @@ public final class OAuthPruneService {
     private int deleteUnusedDcrClientBatches(Instant createdBefore) {
         int total = 0;
         while (true) {
-            Integer deleted = tx.execute(_ -> {
+            BatchOutcome outcome = tx.execute(_ -> {
                 List<String> ids = repository.findPrunableUnusedDcrClientIds(createdBefore, BATCH_SIZE);
                 if (ids.isEmpty()) {
-                    return 0;
+                    return new BatchOutcome(0, 0);
                 }
-                return deleteDcrClientIdsIndividually(ids);
+                return new BatchOutcome(ids.size(), deleteDcrClientIdsIndividually(ids));
             });
-            int batch = deleted == null ? 0 : deleted;
-            total += batch;
-            if (batch < BATCH_SIZE) {
+            BatchOutcome batch = outcome == null ? new BatchOutcome(0, 0) : outcome;
+            total += batch.changed();
+            if (batch.fetched() < BATCH_SIZE || batch.changed() == 0) {
                 return total;
             }
         }

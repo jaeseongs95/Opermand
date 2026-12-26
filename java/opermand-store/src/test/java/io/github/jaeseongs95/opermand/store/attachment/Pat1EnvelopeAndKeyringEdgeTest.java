@@ -278,10 +278,12 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         // Writing onto a non-empty directory triggers UncheckedIOException
         assertThatThrownBy(() -> files.write(dirId, new byte[] {1})).isInstanceOf(UncheckedIOException.class);
 
-        // Quarantining when quarantine path is a regular file triggers UncheckedIOException
+        // Quarantining when quarantine path is a regular file triggers UnsafeStorageException
         Path quarantineBlocker = roots.attachments().resolve("quarantine");
         Files.writeString(quarantineBlocker, "blocker", StandardCharsets.UTF_8);
-        assertThatThrownBy(() -> files.quarantine(ID)).isInstanceOf(RuntimeException.class);
+        assertThatThrownBy(() -> files.quarantine(ID))
+            .isInstanceOf(UnsafeStorageException.class)
+            .hasMessageContaining("not a directory");
         Files.delete(quarantineBlocker);
 
         // Symlink / NTFS junction at keyring or attachment bucket is refused without following on both POSIX and Windows
@@ -352,10 +354,25 @@ class Pat1EnvelopeAndKeyringEdgeTest {
         assertThat(afterFailedReload.keyId()).isEqualTo(originalActive.keyId());
         assertThat(afterFailedReload.secretKey().getEncoded()).isEqualTo(originalActive.secretKey().getEncoded());
 
-        // 3. Constructor proactively rejects UNC and reserved device paths before any OS I/O
-        assertThatThrownBy(() -> new AttachmentKeyring(Path.of("\\\\127.0.0.1\\share\\attachment.keys"),
-            TestStorage.rules(), new SecureRandom(), CLOCK))
-            .isInstanceOf(UnsafeStorageException.class);
+        // 3. Constructor proactively rejects UNC, mixed-slash UNC, extended device, and reserved device paths before any OS I/O
+        for (String badPath : List.of(
+            "\\\\127.0.0.1\\share\\attachment.keys",
+            "\\/127.0.0.1/share/attachment.keys",
+            "\\\\?\\C:\\tmp\\attachment.keys"
+        )) {
+            Path wrapped = (Path) java.lang.reflect.Proxy.newProxyInstance(
+                Path.class.getClassLoader(),
+                new Class<?>[] {Path.class},
+                (p, method, _) -> switch (method.getName()) {
+                    case "toAbsolutePath", "normalize" -> p;
+                    case "toString" -> badPath;
+                    default -> throw new AssertionError("Unexpected Path call: " + method.getName());
+                }
+            );
+            assertThatThrownBy(() -> new AttachmentKeyring(wrapped, TestStorage.rules(), new SecureRandom(), CLOCK))
+                .as("unsafe keyring path %s", badPath)
+                .isInstanceOf(UnsafeStorageException.class);
+        }
         assertThatThrownBy(() -> new AttachmentKeyring(dir.resolve("CON"),
             TestStorage.rules(), new SecureRandom(), CLOCK))
             .isInstanceOf(UnsafeStorageException.class);

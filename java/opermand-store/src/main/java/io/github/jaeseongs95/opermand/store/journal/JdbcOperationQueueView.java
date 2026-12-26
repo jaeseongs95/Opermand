@@ -104,13 +104,17 @@ public class JdbcOperationQueueView implements OperationQueueView {
                 }
                 Set<HeldFence> heldFences = new HashSet<>();
                 List<String> hashList = List.copyOf(conflictHashes);
-                for (int start = 0; start < hashList.size(); start += 500) {
-                    List<String> slice = hashList.subList(start, Math.min(start + 500, hashList.size()));
-                    jdbc.sql("SELECT target_id, target_revision, conflict_digest FROM operation_fence WHERE conflict_digest IN (:hashes)")
-                        .param("hashes", slice)
-                        .query(rs -> {
-                            heldFences.add(new HeldFence(rs.getString("target_id"), rs.getString("target_revision"), rs.getString("conflict_digest")));
-                        });
+                for (int tStart = 0; tStart < targetList.size(); tStart += 500) {
+                    List<String> targetSlice = targetList.subList(tStart, Math.min(tStart + 500, targetList.size()));
+                    for (int start = 0; start < hashList.size(); start += 500) {
+                        List<String> slice = hashList.subList(start, Math.min(start + 500, hashList.size()));
+                        jdbc.sql("SELECT target_id, target_revision, conflict_digest FROM operation_fence WHERE target_id IN (:targets) AND conflict_digest IN (:hashes)")
+                            .param("targets", targetSlice)
+                            .param("hashes", slice)
+                            .query(rs -> {
+                                heldFences.add(new HeldFence(rs.getString("target_id"), rs.getString("target_revision"), rs.getString("conflict_digest")));
+                            });
+                    }
                 }
                 for (QueuedOperation entry : queued) {
                     if (entry.conflictKey() instanceof ConflictKey.Of(String value)) {

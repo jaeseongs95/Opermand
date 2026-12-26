@@ -40,7 +40,7 @@ public final class SettingsWriter {
             files.createNew(out, content);
             return Result.WRITTEN;
         } catch (FileAlreadyExistsException there) {
-            return Arrays.equals(readExistingBounded(out), content) ? Result.ALREADY_THERE : Result.LEFT_AS_IT_IS;
+            return existingMatchesContent(out, content) ? Result.ALREADY_THERE : Result.LEFT_AS_IT_IS;
         }
     }
 
@@ -54,12 +54,24 @@ public final class SettingsWriter {
         if (!Files.exists(safeOut, LinkOption.NOFOLLOW_LINKS)) {
             return Result.WRITTEN;
         }
-        return Arrays.equals(readExistingBounded(safeOut), plan.text().getBytes(StandardCharsets.UTF_8))
+        return existingMatchesContent(safeOut, plan.text().getBytes(StandardCharsets.UTF_8))
             ? Result.ALREADY_THERE
             : Result.LEFT_AS_IT_IS;
     }
 
-    private byte[] readExistingBounded(Path file) throws IOException {
-        return vault.readBoundedRegularFileIo(file, EnvText.MAX_BYTES);
+    private boolean existingMatchesContent(Path file, byte[] content) throws IOException {
+        Path safeFile = vault.validateNoLinkOrReparseInChainIo(file);
+        java.nio.file.attribute.BasicFileAttributes attrs = Files.readAttributes(
+            safeFile,
+            java.nio.file.attribute.BasicFileAttributes.class,
+            LinkOption.NOFOLLOW_LINKS
+        );
+        if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()) {
+            throw new IOException("Settings target is not a regular file: " + safeFile);
+        }
+        if (attrs.size() != content.length) {
+            return false;
+        }
+        return Arrays.equals(vault.readBoundedRegularFileIo(safeFile, content.length), content);
     }
 }

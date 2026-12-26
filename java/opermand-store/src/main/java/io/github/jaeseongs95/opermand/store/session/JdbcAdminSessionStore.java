@@ -142,19 +142,33 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
         ORDER BY last_seen_at DESC, family_id DESC
         """;
 
-    private static final String PRUNE_TOKENS_SQL = """
+    private static final String PRUNE_EXPIRED_TOKENS_SQL = """
         DELETE FROM admin_session_token
         WHERE family_id IN (
             SELECT family_id FROM admin_session_family
             WHERE expires_at <= :cutoff
-               OR (revoked_at IS NOT NULL AND revoked_at <= :cutoff)
         )
         """;
 
-    private static final String PRUNE_FAMILIES_SQL = """
+    private static final String PRUNE_REVOKED_TOKENS_SQL = """
+        DELETE FROM admin_session_token
+        WHERE family_id IN (
+            SELECT family_id FROM admin_session_family
+            WHERE revoked_at IS NOT NULL AND revoked_at <= :cutoff
+        )
+        """;
+
+    private static final String PRUNE_EXPIRED_FAMILIES_SQL = """
         DELETE FROM admin_session_family
-        WHERE (expires_at <= :cutoff
-           OR (revoked_at IS NOT NULL AND revoked_at <= :cutoff))
+        WHERE expires_at <= :cutoff
+          AND NOT EXISTS (
+              SELECT 1 FROM admin_session_token t WHERE t.family_id = admin_session_family.family_id
+          )
+        """;
+
+    private static final String PRUNE_REVOKED_FAMILIES_SQL = """
+        DELETE FROM admin_session_family
+        WHERE revoked_at IS NOT NULL AND revoked_at <= :cutoff
           AND NOT EXISTS (
               SELECT 1 FROM admin_session_token t WHERE t.family_id = admin_session_family.family_id
           )
@@ -207,7 +221,7 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
                     insert.executeUpdate();
                     SAVEPOINTS.releaseIfPresent(conn, savepoint);
                 } catch (SQLException ex) {
-                    if (JdbcSavepoints.UNIQUE_VIOLATION_SQL_STATE.equals(ex.getSQLState())) {
+                    if (SAVEPOINTS.hasUniqueViolationSqlState(ex)) {
                         SAVEPOINTS.rollbackAndRelease(conn, savepoint);
                         Savepoint retrySp = conn.getAutoCommit() ? null : conn.setSavepoint();
                         try (PreparedStatement update = conn.prepareStatement(UPDATE_POLICY_PS_SQL)) {
@@ -357,8 +371,11 @@ public class JdbcAdminSessionStore implements AdminSessionStore {
     public int pruneExpired(Instant cutoff) {
         Objects.requireNonNull(cutoff, "cutoff");
         LocalDateTime cutoffTs = timestamps.write(cutoff);
-        jdbc.sql(PRUNE_TOKENS_SQL).param("cutoff", cutoffTs).update();
-        return jdbc.sql(PRUNE_FAMILIES_SQL).param("cutoff", cutoffTs).update();
+        jdbc.sql(PRUNE_EXPIRED_TOKENS_SQL).param("cutoff", cutoffTs).update();
+        jdbc.sql(PRUNE_REVOKED_TOKENS_SQL).param("cutoff", cutoffTs).update();
+        int expired = jdbc.sql(PRUNE_EXPIRED_FAMILIES_SQL).param("cutoff", cutoffTs).update();
+        int revoked = jdbc.sql(PRUNE_REVOKED_FAMILIES_SQL).param("cutoff", cutoffTs).update();
+        return expired + revoked;
     }
 
     private AdminSessionFamily mapFamily(ResultSet rs) throws SQLException {

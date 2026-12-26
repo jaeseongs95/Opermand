@@ -230,8 +230,9 @@ class OAuthServicesFlowTest {
 
         // Replay consumed auth code -> family revoked with CODE_REPLAY
         TokenExchangeResult replay = tokenService.exchangeToken(authCodeReq);
-        assertThat(replay).isInstanceOf(TokenExchangeResult.Rejected.class);
+        assertThat(replay).isEqualTo(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT));
         assertThat(adminService.listActiveConnections()).isEmpty();
+        assertThat(repo.families.values()).anyMatch(f -> f.revocationReason() == OAuthRevocationReason.CODE_REPLAY && f.revokedAt() != null);
 
         // Fresh grant for refresh reuse test
         String rawHandoff2 = ((HandoffResult.Created) consentService.createHandoff(new AuthorizeRequest(
@@ -247,8 +248,9 @@ class OAuthServicesFlowTest {
         );
         assertThat(tokenService.exchangeToken(refreshReq)).isInstanceOf(TokenExchangeResult.Issued.class);
         // Reuse rotated refresh token -> family revoked!
-        assertThat(tokenService.exchangeToken(refreshReq)).isInstanceOf(TokenExchangeResult.Rejected.class);
+        assertThat(tokenService.exchangeToken(refreshReq)).isEqualTo(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_GRANT));
         assertThat(adminService.listActiveConnections()).isEmpty();
+        assertThat(repo.families.values()).anyMatch(f -> f.revocationReason() == OAuthRevocationReason.REUSE_DETECTED && f.revokedAt() != null);
 
         // DCR boundary checks: null client_name uses default name; control chars or null redirect_uri are rejected
         OAuthTokenService.DcrResult nullNameReg = tokenService.registerDcrClient(
@@ -264,7 +266,7 @@ class OAuthServicesFlowTest {
             "Ctrl Redirect Client",
             List.of("http://127.0.0.1:41234/cb\u0007"),
             OAuthProtocolConstants.AUTH_METHOD_NONE
-        )).isInstanceOf(OAuthTokenService.DcrResult.Rejected.class);
+        )).isEqualTo(new OAuthTokenService.DcrResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI));
 
         java.util.List<String> urisWithNull = new java.util.ArrayList<>();
         urisWithNull.add(null);
@@ -272,7 +274,7 @@ class OAuthServicesFlowTest {
             "Null Redirect Client",
             urisWithNull,
             OAuthProtocolConstants.AUTH_METHOD_NONE
-        )).isInstanceOf(OAuthTokenService.DcrResult.Rejected.class);
+        )).isEqualTo(new OAuthTokenService.DcrResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI));
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0429")
@@ -383,19 +385,19 @@ class OAuthServicesFlowTest {
 
         // Validation rejections
         assertThat(consentService.createHandoff(new AuthorizeRequest(cid, "http://127.0.0.1/cb", "token", challenge, "S256", PUBLIC_URL, "mcp:tools", "s1")))
-            .isInstanceOf(HandoffResult.Rejected.class);
+            .isInstanceOfSatisfying(HandoffResult.Rejected.class, r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_REQUEST));
         assertThat(consentService.createHandoff(new AuthorizeRequest(cid, "http://127.0.0.1/cb", "code", challenge, "plain", PUBLIC_URL, "mcp:tools", "s1")))
-            .isInstanceOf(HandoffResult.Rejected.class);
+            .isInstanceOfSatisfying(HandoffResult.Rejected.class, r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_REQUEST));
         assertThat(consentService.createHandoff(new AuthorizeRequest(cid, "http://127.0.0.1/cb", "code", "short", "S256", PUBLIC_URL, "mcp:tools", "s1")))
-            .isInstanceOf(HandoffResult.Rejected.class);
+            .isInstanceOfSatisfying(HandoffResult.Rejected.class, r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_REQUEST));
         assertThat(consentService.createHandoff(new AuthorizeRequest(cid, "http://127.0.0.1/cb", "code", challenge, "S256", "https://wrong.example/mcp", "mcp:tools", "s1")))
-            .isInstanceOf(HandoffResult.Rejected.class);
+            .isInstanceOfSatisfying(HandoffResult.Rejected.class, r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_TARGET));
         assertThat(consentService.createHandoff(new AuthorizeRequest(cid, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "bad:scope", "s1")))
-            .isInstanceOf(HandoffResult.Rejected.class);
+            .isInstanceOfSatisfying(HandoffResult.Rejected.class, r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_SCOPE));
         assertThat(consentService.createHandoff(new AuthorizeRequest("oc_unknown", "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "s1")))
-            .isInstanceOf(HandoffResult.Rejected.class);
+            .isInstanceOfSatisfying(HandoffResult.Rejected.class, r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_CLIENT));
         assertThat(consentService.createHandoff(new AuthorizeRequest(cid, "https://unregistered.example/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "s1")))
-            .isInstanceOf(HandoffResult.Rejected.class);
+            .isInstanceOfSatisfying(HandoffResult.Rejected.class, r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_REDIRECT_URI));
 
         // Empty/unknown handoff lookups
         assertThat(consentService.hasPendingHandoff(null)).isFalse();
@@ -403,7 +405,8 @@ class OAuthServicesFlowTest {
         assertThat(consentService.hasPendingHandoff("unknown-cookie")).isFalse();
         assertThat(consentService.currentConsent(null)).isEmpty();
         assertThat(consentService.currentConsent("unknown-cookie")).isEmpty();
-        assertThat(consentService.decideConsent(null, consentService.pendingConsentId(null).orElse("no-pending-consent"), true, "oauth:u1", "admin")).isInstanceOf(ConsentDecisionResult.Rejected.class);
+        assertThat(consentService.decideConsent(null, consentService.pendingConsentId(null).orElse("no-pending-consent"), true, "oauth:u1", "admin"))
+            .isInstanceOfSatisfying(ConsentDecisionResult.Rejected.class, r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_REQUEST));
 
         // Create handoff with default scopes (null scope) and DENY it
         HandoffResult created = consentService.createHandoff(new AuthorizeRequest(
@@ -419,7 +422,8 @@ class OAuthServicesFlowTest {
         assertThat(((ConsentDecisionResult.Redirect) denied).redirectUrl()).contains("error=access_denied").contains("state=st-deny");
         assertThat(consentService.hasPendingHandoff(cookie)).isFalse();
         assertThat(consentService.currentConsent(cookie)).isEmpty();
-        assertThat(consentService.decideConsent(cookie, consentService.pendingConsentId(cookie).orElse("no-pending-consent"), false, null, "admin")).isInstanceOf(ConsentDecisionResult.Rejected.class);
+        assertThat(consentService.decideConsent(cookie, consentService.pendingConsentId(cookie).orElse("no-pending-consent"), false, null, "admin"))
+            .isInstanceOfSatisfying(ConsentDecisionResult.Rejected.class, r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_GRANT));
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0432")
@@ -439,15 +443,15 @@ class OAuthServicesFlowTest {
             .isInstanceOf(DcrResult.Registered.class);
         assertThat(tokenService.registerDcrClient("Sub", List.of("https://evil.app.example.com/cb"), "none"))
             .as("allowlist entries are exact hosts, not suffixes")
-            .isInstanceOf(DcrResult.Rejected.class);
+            .isInstanceOfSatisfying(DcrResult.Rejected.class, rej -> assertThat(rej.error()).isEqualTo(OAuthProtocolError.INVALID_REDIRECT_URI));
         assertThat(tokenService.registerDcrClient("Plain http", List.of("http://app.example.com/cb"), "none"))
-            .isInstanceOf(DcrResult.Rejected.class);
+            .isInstanceOfSatisfying(DcrResult.Rejected.class, rej -> assertThat(rej.error()).isEqualTo(OAuthProtocolError.INVALID_REDIRECT_URI));
 
         // client_name: 1..64 characters, no control, format or bidi characters (checked before trim).
         assertThat(tokenService.registerDcrClient("x".repeat(64), List.of("http://127.0.0.1/cb"), "none"))
             .isInstanceOf(DcrResult.Registered.class);
         assertThat(tokenService.registerDcrClient("x".repeat(65), List.of("http://127.0.0.1/cb"), "none"))
-            .isInstanceOf(DcrResult.Rejected.class);
+            .isEqualTo(new DcrResult.Rejected(OAuthProtocolError.INVALID_CLIENT_METADATA));
         for (String badName : List.of(
             "Trusted\u202Eppa",
             "Zero\u200Bwidth",
@@ -506,7 +510,7 @@ class OAuthServicesFlowTest {
         String shown = consentService.pendingConsentId(cookie).orElseThrow();
 
         assertThat(consentService.decideConsent(cookie, null, true, null, "owner"))
-            .isInstanceOf(ConsentDecisionResult.Rejected.class);
+            .isInstanceOfSatisfying(ConsentDecisionResult.Rejected.class, r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_REQUEST));
         assertThat(consentService.decideConsent(cookie, "another-consent", true, null, "owner"))
             .isInstanceOf(ConsentDecisionResult.ConsentChanged.class);
         assertThat(consentService.hasPendingHandoff(cookie)).as("a mismatched decision consumes nothing").isTrue();
@@ -533,7 +537,7 @@ class OAuthServicesFlowTest {
                 .isInstanceOf(HandoffResult.Created.class);
         }
         assertThat(consentService.createHandoff(new AuthorizeRequest(cidA, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "over")))
-            .isInstanceOf(HandoffResult.Rejected.class);
+            .isInstanceOfSatisfying(HandoffResult.Rejected.class, r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.TEMPORARILY_UNAVAILABLE));
         assertThat(consentService.createHandoff(new AuthorizeRequest(cidB, "http://127.0.0.1/cb", "code", challenge, "S256", PUBLIC_URL, "mcp:tools", "b")))
             .as("one client's pending requests do not block another client")
             .isInstanceOf(HandoffResult.Created.class);
@@ -597,34 +601,35 @@ class OAuthServicesFlowTest {
 
         // TokenService DCR + Exchange rejection branches
         assertThat(tokenService.registerDcrClient(" ", List.of("http://127.0.0.1/cb"), "none")).isInstanceOf(DcrResult.Registered.class);
-        assertThat(tokenService.registerDcrClient("Bad", List.of(), "none")).isInstanceOf(DcrResult.Rejected.class);
-        assertThat(tokenService.registerDcrClient("Bad", List.of("http://remote.example/cb"), "none")).isInstanceOf(DcrResult.Rejected.class);
-        assertThat(tokenService.registerDcrClient("Bad", List.of("http://127.0.0.1/cb"), "client_secret_basic")).isInstanceOf(DcrResult.Rejected.class);
+        assertThat(tokenService.registerDcrClient("Bad", List.of(), "none")).isEqualTo(new DcrResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI));
+        assertThat(tokenService.registerDcrClient("Bad", List.of("http://remote.example/cb"), "none")).isEqualTo(new DcrResult.Rejected(OAuthProtocolError.INVALID_REDIRECT_URI));
+        assertThat(tokenService.registerDcrClient("Bad", List.of("http://127.0.0.1/cb"), "client_secret_basic")).isEqualTo(new DcrResult.Rejected(OAuthProtocolError.INVALID_CLIENT_METADATA));
 
         assertThat(tokenService.exchangeToken(new TokenRequest("client_credentials", null, null, null, null, PUBLIC_URL, "oc_1", null, OAuthClientAuthMethod.NONE)))
-            .isInstanceOf(TokenExchangeResult.Rejected.class);
+            .isEqualTo(new TokenExchangeResult.Rejected(OAuthProtocolError.UNSUPPORTED_GRANT_TYPE));
         assertThat(tokenService.exchangeToken(new TokenRequest("authorization_code", "code1", "http://127.0.0.1/cb", "v".repeat(43), null, PUBLIC_URL, "bad client!", null, OAuthClientAuthMethod.NONE)))
-            .isInstanceOf(TokenExchangeResult.Rejected.class);
+            .isEqualTo(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT));
         assertThat(tokenService.exchangeToken(new TokenRequest("authorization_code", "code1", "http://127.0.0.1/cb", "v".repeat(43), null, PUBLIC_URL, "oc_missing", null, OAuthClientAuthMethod.NONE)))
-            .isInstanceOf(TokenExchangeResult.Rejected.class);
+            .isEqualTo(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT));
         assertThat(tokenService.exchangeToken(new TokenRequest("refresh_token", null, null, null, "ort_missing", PUBLIC_URL, "oc_missing", null, OAuthClientAuthMethod.NONE)))
-            .isInstanceOf(TokenExchangeResult.Rejected.class);
+            .isEqualTo(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT));
 
         // Confidential client wrong secret
         RegisteredClient conf = adminService.registerManualClient("Conf", List.of("https://conf.example/cb"), OAuthClientAuthMethod.CLIENT_SECRET_POST, "admin");
         assertThat(tokenService.exchangeToken(new TokenRequest(
             "authorization_code", "code1", "https://conf.example/cb", "v".repeat(43), null, PUBLIC_URL,
             conf.client().clientId().value(), "wrong-secret", OAuthClientAuthMethod.CLIENT_SECRET_POST
-        ))).isInstanceOf(TokenExchangeResult.Rejected.class);
+        ))).isEqualTo(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT));
         assertThat(tokenService.exchangeToken(new TokenRequest(
             "authorization_code", "code1", "https://conf.example/cb", "v".repeat(43), null, PUBLIC_URL,
             conf.client().clientId().value(), null, OAuthClientAuthMethod.NONE
-        ))).isInstanceOf(TokenExchangeResult.Rejected.class);
+        ))).isEqualTo(new TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT));
 
         // Revoke token edge cases (null/blank/unknown/wrong client)
-        tokenService.revokeToken(null, conf.client().clientId().value(), conf.oneTimeClientSecret(), OAuthClientAuthMethod.CLIENT_SECRET_POST);
-        tokenService.revokeToken("ort_unknown", conf.client().clientId().value(), conf.oneTimeClientSecret(), OAuthClientAuthMethod.CLIENT_SECRET_POST);
-        tokenService.revokeToken("ort_unknown", conf.client().clientId().value(), "wrong-secret", OAuthClientAuthMethod.CLIENT_SECRET_POST);
+        assertThat(tokenService.revokeToken(null, conf.client().clientId().value(), conf.oneTimeClientSecret(), OAuthClientAuthMethod.CLIENT_SECRET_POST)).isTrue();
+        assertThat(tokenService.revokeToken("ort_unknown", conf.client().clientId().value(), conf.oneTimeClientSecret(), OAuthClientAuthMethod.CLIENT_SECRET_POST)).isTrue();
+        assertThat(tokenService.revokeToken("ort_unknown", conf.client().clientId().value(), "wrong-secret", OAuthClientAuthMethod.CLIENT_SECRET_POST)).isFalse();
+        assertThat(repo.families).isEmpty();
 
         // PruneService individual DCR fallback + batch loops
         OAuthPruneService fallbackPruner = fallbackPruner();
@@ -696,7 +701,7 @@ class OAuthServicesFlowTest {
             false, prev.dcrMaxClients(), prev.pruneRetention()
         ));
         assertThat(tokenService.registerDcrClient("Blocked", List.of("http://127.0.0.1/cb"), "none"))
-            .isInstanceOf(DcrResult.Rejected.class);
+            .isEqualTo(new DcrResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE));
 
         policyHolder.update(new OAuthRuntimePolicy(
             prev.accessTokenTtl(), prev.refreshTokenTtl(), prev.authCodeTtl(), prev.handoffTtl(),
@@ -705,7 +710,7 @@ class OAuthServicesFlowTest {
         assertThat(tokenService.registerDcrClient("First", List.of("http://127.0.0.1/cb"), "none"))
             .isInstanceOf(DcrResult.Registered.class);
         assertThat(tokenService.registerDcrClient("Second", List.of("http://127.0.0.1/cb"), "none"))
-            .isInstanceOf(DcrResult.Rejected.class);
+            .isEqualTo(new DcrResult.Rejected(OAuthProtocolError.TEMPORARILY_UNAVAILABLE));
     }
 
     private OAuthControlService controlService(OAuthServerRuntime rt, OAuthKeyBootstrapService bootstrap, OAuthControlPersistencePort port) {
@@ -1266,14 +1271,15 @@ class OAuthServicesFlowTest {
         assertThat(adminService.revokeClient(client.clientId(), "owner")).isZero();
         assertThat(consentService.hasPendingHandoff(pending.rawHandoffToken())).isFalse();
         assertThat(consentService.decideConsent(pending.rawHandoffToken(), pendingConsentId, true, "oauth:u1", "owner"))
-            .isInstanceOf(OAuthConsentService.ConsentDecisionResult.Rejected.class);
+            .isInstanceOfSatisfying(OAuthConsentService.ConsentDecisionResult.Rejected.class,
+                r -> assertThat(r.error()).isEqualTo(OAuthProtocolError.INVALID_GRANT));
 
         AuthCodeRow issuedRow = repo.findAuthCodeByCodeHash(OAuthTokens.sha256Hex(issuedCode)).orElseThrow();
         assertThat(issuedRow.consumedAt()).isNotNull();
         assertThat(tokenService.exchangeToken(new OAuthTokenService.TokenRequest(
             "authorization_code", issuedCode, "https://client.example/cb", verifier,
             null, "https://mcp.example/mcp", client.clientId().value(), null, OAuthClientAuthMethod.NONE
-        ))).isInstanceOf(OAuthTokenService.TokenExchangeResult.Rejected.class);
+        ))).isEqualTo(new OAuthTokenService.TokenExchangeResult.Rejected(OAuthProtocolError.INVALID_CLIENT));
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0450")

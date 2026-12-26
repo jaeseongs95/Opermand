@@ -374,7 +374,16 @@ public class ChunkedAeadCodec {
         }
         ByteBuffer keyIdBuf = ByteBuffer.allocate(keyIdLen);
         readFullyAt(channel, FIXED_HEADER_PREFIX, keyIdBuf);
-        String keyId = new String(keyIdBuf.array(), StandardCharsets.UTF_8);
+        String keyId;
+        try {
+            keyId = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(ByteBuffer.wrap(keyIdBuf.array()))
+                .toString();
+        } catch (java.nio.charset.CharacterCodingException e) {
+            throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.INVALID_HEADER, "Invalid UTF-8 in PAE1 key id", e);
+        }
         Optional<SecretKey> key = keyring.findKey(keyId);
         if (key.isEmpty()) {
             throw new CorruptedEncryptedPayloadException(CorruptedEncryptedPayloadException.Reason.UNKNOWN_KEY, "Key " + keyId + " not found in keyring");

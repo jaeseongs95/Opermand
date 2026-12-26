@@ -2,8 +2,9 @@ package io.github.jaeseongs95.opermand.app.operation;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
+import java.util.Objects;
 import java.util.concurrent.CompletionException;
+import java.util.function.LongSupplier;
 
 
 import io.github.jaeseongs95.opermand.app.remote.CancelSource;
@@ -41,15 +42,28 @@ public class ReadCommandService {
     private final OperationIntake intake;
     private final OperationsService operations;
     private final Digester digester;
-    private final Clock clock;
+    private final LongSupplier nanoClock;
 
     public ReadCommandService(CurrentTargets targets, TargetPlatformRegistry platforms, OperationIntake intake, OperationsService operations, Digester digester, Clock clock) {
+        this(targets, platforms, intake, operations, digester, clock, System::nanoTime);
+    }
+
+    public ReadCommandService(
+        CurrentTargets targets,
+        TargetPlatformRegistry platforms,
+        OperationIntake intake,
+        OperationsService operations,
+        Digester digester,
+        Clock clock,
+        LongSupplier nanoClock
+    ) {
         this.targets = targets;
         this.platforms = platforms;
         this.intake = intake;
         this.operations = operations;
         this.digester = digester;
-        this.clock = clock;
+        Objects.requireNonNull(clock, "clock");
+        this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
     }
 
     /** Runs the read-only command and returns the operation as it is after the wait: ended, or still running when the wait limit passed. */
@@ -83,16 +97,29 @@ public class ReadCommandService {
     }
 
     private Operation awaitEnd(OperationId id, Duration limit) {
-        Instant until = clock.instant().plus(limit);
+        long startNanos = nanoClock.getAsLong();
+        long limitNanos = toLimitNanos(limit);
         Operation current = observe(id, limit);
         while (!current.state().isTerminal()) {
-            Duration remaining = Duration.between(clock.instant(), until);
-            if (remaining.isNegative() || remaining.isZero()) {
+            long elapsed = nanoClock.getAsLong() - startNanos;
+            long remainingNanos = limitNanos - elapsed;
+            if (remainingNanos <= 0L) {
                 return current;
             }
-            current = observe(id, remaining);
+            current = observe(id, Duration.ofNanos(remainingNanos));
         }
         return current;
+    }
+
+    private static long toLimitNanos(Duration limit) {
+        if (limit.isNegative() || limit.isZero()) {
+            return 0L;
+        }
+        try {
+            return limit.toNanos();
+        } catch (ArithmeticException e) {
+            return Long.MAX_VALUE;
+        }
     }
 
     private Operation observe(OperationId id, Duration wait) {

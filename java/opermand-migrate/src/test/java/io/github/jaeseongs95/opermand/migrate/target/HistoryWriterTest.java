@@ -75,7 +75,55 @@ class HistoryWriterTest {
         assertThat(refusingStore.saveCalls.get()).isEqualTo(1);
     }
 
-    private static final class RecordingStore implements HistoryWriter.StoreAdapter {
+    @VeridgerCase("SSH_PORTAL-TC-UNIT-4372")
+    @Test
+    @DisplayName("HistoryWriter discards all prepared attachments and preserves primary Error and suppressed failures")
+    void prepareAndDiscardIsolateErrorsAcrossAttachments() {
+        ImportPlan plan = completedPlan(String.format("%048x", 3));
+        io.github.jaeseongs95.opermand.store.journal.PreparedImportAttachments inputAtt =
+            io.github.jaeseongs95.opermand.store.journal.PreparedImportAttachments.empty();
+        io.github.jaeseongs95.opermand.store.journal.PreparedImportAttachments resultAtt =
+            io.github.jaeseongs95.opermand.store.journal.PreparedImportAttachments.empty();
+        AtomicInteger discards = new AtomicInteger();
+        RecordingStore errStore = new RecordingStore(false) {
+            @Override
+            public io.github.jaeseongs95.opermand.store.journal.PreparedImportAttachments prepareInput(
+                io.github.jaeseongs95.opermand.domain.operation.OperationInput input
+            ) {
+                return inputAtt;
+            }
+
+            @Override
+            public io.github.jaeseongs95.opermand.store.journal.PreparedImportAttachments prepareResult(
+                io.github.jaeseongs95.opermand.domain.operation.RecordedResult result
+            ) {
+                throw new AssertionError("prepareResult fatal error");
+            }
+
+            @Override
+            public void discard(io.github.jaeseongs95.opermand.store.journal.PreparedImportAttachments prepared) {
+                int call = discards.incrementAndGet();
+                if (call == 1) {
+                    throw new IllegalStateException("discard input failed");
+                }
+            }
+        };
+        HistoryWriter writer = new HistoryWriter(errStore);
+        assertThatThrownBy(() -> writer.prepare(plan))
+            .isInstanceOf(AssertionError.class)
+            .hasMessageContaining("prepareResult fatal error")
+            .satisfies(ex -> assertThat(ex.getSuppressed()).hasSize(1));
+        assertThat(discards.get()).isEqualTo(1);
+
+        discards.set(0);
+        HistoryWriter.PreparedPlan prepared = new HistoryWriter.PreparedPlan(plan, inputAtt, java.util.Map.of(1, resultAtt));
+        assertThatThrownBy(() -> writer.discard(prepared))
+            .isInstanceOf(IllegalStateException.class)
+            .hasMessageContaining("discard input failed");
+        assertThat(discards.get()).isEqualTo(2);
+    }
+
+    private static class RecordingStore implements HistoryWriter.StoreAdapter {
         private final boolean refuseClaim;
         final AtomicInteger acceptCalls = new AtomicInteger();
         final AtomicInteger claimCalls = new AtomicInteger();

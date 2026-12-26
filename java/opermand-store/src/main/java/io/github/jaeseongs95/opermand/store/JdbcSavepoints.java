@@ -84,7 +84,7 @@ public final class JdbcSavepoints {
         }
     }
 
-    /** Replaces ASCII control characters (including CR, LF, and NUL) with {@code '?'} so untrusted keys cannot forge log lines. */
+    /** Replaces ISO control characters (including CR, LF, NUL, and C1) and Unicode line separators with {@code '?'} so untrusted keys cannot forge log lines. */
     public String sanitizeForLog(String value) {
         if (value == null) {
             return "null";
@@ -92,7 +92,7 @@ public final class JdbcSavepoints {
         StringBuilder out = null;
         for (int i = 0; i < value.length(); i++) {
             char ch = value.charAt(i);
-            if (ch < 0x20 || ch == 0x7F) {
+            if (Character.isISOControl(ch) || ch == '\u2028' || ch == '\u2029') {
                 if (out == null) {
                     out = new StringBuilder(value.length());
                     out.append(value, 0, i);

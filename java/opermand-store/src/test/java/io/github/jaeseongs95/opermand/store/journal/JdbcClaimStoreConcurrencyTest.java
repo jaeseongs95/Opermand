@@ -254,6 +254,7 @@ class JdbcClaimStoreConcurrencyTest {
                         }
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();
+                        throw new IllegalStateException("Interrupted while waiting for concurrent insert", e);
                     }
                 }));
                 assertThat(counted.await(20, TimeUnit.SECONDS)).isTrue();
@@ -296,6 +297,7 @@ class JdbcClaimStoreConcurrencyTest {
                                 }
                             } catch (InterruptedException e) {
                                 Thread.currentThread().interrupt();
+                                throw new IllegalStateException("Interrupted while waiting for concurrent intake", e);
                             }
                         }));
                     } catch (io.github.jaeseongs95.opermand.domain.error.RequestRefusedException refused) {

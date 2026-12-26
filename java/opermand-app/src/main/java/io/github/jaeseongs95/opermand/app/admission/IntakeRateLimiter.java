@@ -2,10 +2,10 @@ package io.github.jaeseongs95.opermand.app.admission;
 
 import java.time.Clock;
 import java.time.Duration;
-import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Objects;
+import java.util.function.LongSupplier;
 
 
 import io.github.jaeseongs95.opermand.domain.error.CapacityErrorCode;
@@ -22,17 +22,24 @@ public class IntakeRateLimiter {
     public static final int DEFAULT_MAX_PER_WINDOW = 1000;
     public static final Duration DEFAULT_WINDOW = Duration.ofSeconds(1);
 
-    private final Clock clock;
+    private final LongSupplier nanoClock;
     private final int maxSubmissionsPerWindow;
     private final Duration window;
-    private final Deque<Instant> recentTimestamps = new ArrayDeque<>();
+    private final long windowNanos;
+    private final boolean overflowWindow;
+    private final Deque<Long> recentNanos = new ArrayDeque<>();
 
     public IntakeRateLimiter(Clock clock) {
         this(clock, DEFAULT_MAX_PER_WINDOW, DEFAULT_WINDOW);
     }
 
     public IntakeRateLimiter(Clock clock, int maxSubmissionsPerWindow, Duration window) {
-        this.clock = Objects.requireNonNull(clock, "clock");
+        this(clock, System::nanoTime, maxSubmissionsPerWindow, window);
+    }
+
+    public IntakeRateLimiter(Clock clock, LongSupplier nanoClock, int maxSubmissionsPerWindow, Duration window) {
+        Objects.requireNonNull(clock, "clock");
+        this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
         if (maxSubmissionsPerWindow < 0) {
             throw new IllegalArgumentException("maxSubmissionsPerWindow must be >= 0");
         }
@@ -42,6 +49,16 @@ public class IntakeRateLimiter {
         }
         this.maxSubmissionsPerWindow = maxSubmissionsPerWindow;
         this.window = window;
+        long nanos;
+        boolean overflow = false;
+        try {
+            nanos = window.toNanos();
+        } catch (ArithmeticException e) {
+            nanos = Long.MAX_VALUE;
+            overflow = true;
+        }
+        this.windowNanos = nanos;
+        this.overflowWindow = overflow;
     }
 
     /** Returns an unbounded limiter used when constructing {@code OperationIntake} without explicit rate limits. */
@@ -54,14 +71,15 @@ public class IntakeRateLimiter {
         if (maxSubmissionsPerWindow == 0 || window.isZero()) {
             return;
         }
-        Instant now = clock.instant();
-        Instant cutoff = now.minus(window);
-        while (!recentTimestamps.isEmpty() && !recentTimestamps.peekFirst().isAfter(cutoff)) {
-            recentTimestamps.removeFirst();
+        long now = nanoClock.getAsLong();
+        if (!overflowWindow) {
+            while (!recentNanos.isEmpty() && now - recentNanos.peekFirst() >= windowNanos) {
+                recentNanos.removeFirst();
+            }
         }
-        if (recentTimestamps.size() >= maxSubmissionsPerWindow) {
+        if (recentNanos.size() >= maxSubmissionsPerWindow) {
             throw new RequestRefusedException(CapacityErrorCode.REQUEST_CAPACITY_EXCEEDED, true, ExecutionAttempt.NOT_ATTEMPTED);
         }
-        recentTimestamps.addLast(now);
+        recentNanos.addLast(now);
     }
 }

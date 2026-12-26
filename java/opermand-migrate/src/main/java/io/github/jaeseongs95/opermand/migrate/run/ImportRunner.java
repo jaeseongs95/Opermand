@@ -95,11 +95,14 @@ public final class ImportRunner implements ApplicationRunner {
             });
             committed = true;
             report.imported(tally.written, tally.unknown);
-        } catch (RuntimeException e) {
+        } catch (RuntimeException | Error e) {
             if (!committed) {
                 discardPrepared(preparedPlans);
+                cleanupNewAttachments(attachmentsBefore, walker);
             }
-            cleanupNewAttachments(attachmentsBefore, walker);
+            if (e instanceof Error error) {
+                throw error;
+            }
             report.error("the migration failed and every write of this run was rolled back: " + e.getClass().getSimpleName() + ": " + e.getMessage());
         }
     }
@@ -121,7 +124,7 @@ public final class ImportRunner implements ApplicationRunner {
         for (HistoryWriter.PreparedPlan prepared : preparedPlans) {
             try {
                 writer.discard(prepared);
-            } catch (RuntimeException ex) {
+            } catch (RuntimeException | Error ex) {
                 LOG.warn("Best-effort discard of prepared migration attachments failed for {}", prepared.plan().id().value(), ex);
             }
         }

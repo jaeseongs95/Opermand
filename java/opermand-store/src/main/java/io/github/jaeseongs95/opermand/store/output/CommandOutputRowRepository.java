@@ -24,10 +24,10 @@ public interface CommandOutputRowRepository extends CrudRepository<CommandOutput
     int bumpVersion(@Param("id") String id, @Param("expected") long expected, @Param("next") long next);
 
     /**
-     * The outputs that are not in {@code state} and whose expiry is not after {@code now}. The cleaner asks it with {@code PENDING}: an output that is still being written is
-     * not the cleaner's (2.x {@code command-output.mjs:338}); its expiry is set again when it is ready or given up. The index {@code ix_command_output_expiry} is on (state, expires_at).
+     * The outputs in any of {@code states} whose expiry is not after {@code now}. The cleaner asks it with {@code READY} and {@code UNAVAILABLE}: an output that is still
+     * being written ({@code PENDING}) is not the cleaner's; its expiry is set again when it is ready or given up. The index {@code ix_command_output_expiry} is on (state, expires_at).
      */
-    List<CommandOutputRow> findByStateNotAndExpiresAtLessThanEqual(OutputState state, Instant now);
+    List<CommandOutputRow> findByStateInAndExpiresAtLessThanEqual(Collection<OutputState> states, Instant now);
 
     List<CommandOutputRow> findByState(OutputState state);
 

@@ -120,7 +120,7 @@ class JdbcOperationQueueViewTest {
         String insertSql = "INSERT INTO operation (id, request_key, owner_id, target_id, target_revision, kind, state, version, approval_mode, profile, "
             + "contract_digest, created_at, updated_at, ready_sequence, recovery_reason, audit_failure, outcome_certainty, reconciliation) "
             + "VALUES (?, ?, 'owner', ?, ?, 'COMMAND', ?, 1, 'OWNER', 'default', ?, ?, ?, ?, 'NONE', 'NONE', 'EXITED', 'NOT_REQUIRED')";
-        Timestamp stamp = Timestamp.valueOf(LocalDateTime.ofInstant(JournalFixture.NOW, ZoneOffset.UTC));
+        LocalDateTime stamp = LocalDateTime.ofInstant(JournalFixture.NOW, ZoneOffset.UTC);
         String hex = JournalFixture.REVISION;
         List<Object[]> batch = new ArrayList<>(535);
         for (int i = 0; i < 520; i++) {

@@ -51,28 +51,49 @@ public class JdbcOAuthRepository implements OAuthRepository {
         """;
 
     private static final String FIND_PRUNABLE_REFRESH_TOKEN_HASHES_SQL = """
-        SELECT r.token_hash
-        FROM oauth_refresh_token r
-        JOIN oauth_token_family f ON f.family_id = r.family_id
-        WHERE (f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff)
-           OR (f.expires_at <= :cutoff)
-           OR (r.rotated_at IS NOT NULL AND r.rotated_at <= :cutoff)
-        ORDER BY r.token_hash
+        SELECT token_hash FROM (
+            SELECT r.token_hash
+            FROM oauth_refresh_token r
+            JOIN oauth_token_family f ON f.family_id = r.family_id
+            WHERE f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff
+            UNION
+            SELECT r.token_hash
+            FROM oauth_refresh_token r
+            JOIN oauth_token_family f ON f.family_id = r.family_id
+            WHERE f.expires_at <= :cutoff
+            UNION
+            SELECT r.token_hash
+            FROM oauth_refresh_token r
+            WHERE r.rotated_at IS NOT NULL AND r.rotated_at <= :cutoff
+        ) prunable_rt
+        ORDER BY token_hash
         """;
 
     private static final String FIND_PRUNABLE_TOKEN_FAMILY_IDS_SQL = """
-        SELECT f.family_id
-        FROM oauth_token_family f
-        WHERE ((f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff) OR f.expires_at <= :cutoff)
-          AND NOT EXISTS (SELECT 1 FROM oauth_refresh_token r WHERE r.family_id = f.family_id)
-        ORDER BY f.family_id
+        SELECT family_id FROM (
+            SELECT f.family_id
+            FROM oauth_token_family f
+            WHERE f.revoked_at IS NOT NULL AND f.revoked_at <= :cutoff
+              AND NOT EXISTS (SELECT 1 FROM oauth_refresh_token r WHERE r.family_id = f.family_id)
+            UNION
+            SELECT f.family_id
+            FROM oauth_token_family f
+            WHERE f.expires_at <= :cutoff
+              AND NOT EXISTS (SELECT 1 FROM oauth_refresh_token r WHERE r.family_id = f.family_id)
+        ) prunable_tfam
+        ORDER BY family_id
         """;
 
     private static final String FIND_PRUNABLE_AUTH_CODE_IDS_SQL = """
-        SELECT id
-        FROM oauth_auth_code
-        WHERE (expires_at IS NOT NULL AND expires_at <= :cutoff)
-           OR (expires_at IS NULL AND handoff_expires_at <= :cutoff)
+        SELECT id FROM (
+            SELECT id
+            FROM oauth_auth_code
+            WHERE expires_at IS NOT NULL AND expires_at <= :cutoff
+            UNION ALL
+            SELECT id
+            FROM oauth_auth_code
+            WHERE expires_at IS NULL AND handoff_expires_at <= :cutoff
+        ) prunable_acode
         ORDER BY id
         """;
 
@@ -443,6 +464,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
 
     @Override
     public int denyAllPendingHandoffs(Instant now, String deniedBy) {
+        // Inclusive >= :now so revocation sweeps fail closed on exact-tick expiry boundaries while live lookups require > :now.
         return jdbc.update(
             "UPDATE oauth_auth_code SET handed_off_at = :now, approved_by = :deniedBy "
                 + "WHERE handed_off_at IS NULL AND handoff_expires_at >= :now",
@@ -662,15 +684,21 @@ public class JdbcOAuthRepository implements OAuthRepository {
         ));
     }
 
-    @Override
-    public int deleteRefreshTokensByHashes(List<String> hashes) {
-        if (hashes.isEmpty()) {
+    private int deleteByIdsChunked(String sql, String paramName, List<String> ids) {
+        if (ids.isEmpty()) {
             return 0;
         }
-        return jdbc.update(
-            "DELETE FROM oauth_refresh_token WHERE token_hash IN (:hashes)",
-            new MapSqlParameterSource("hashes", hashes)
-        );
+        int total = 0;
+        for (int start = 0; start < ids.size(); start += 500) {
+            List<String> slice = ids.subList(start, Math.min(start + 500, ids.size()));
+            total += jdbc.update(sql, new MapSqlParameterSource(paramName, slice));
+        }
+        return total;
+    }
+
+    @Override
+    public int deleteRefreshTokensByHashes(List<String> hashes) {
+        return deleteByIdsChunked("DELETE FROM oauth_refresh_token WHERE token_hash IN (:hashes)", "hashes", hashes);
     }
 
     @Override
@@ -684,13 +712,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
 
     @Override
     public int deleteTokenFamiliesByIds(List<String> familyIds) {
-        if (familyIds.isEmpty()) {
-            return 0;
-        }
-        return jdbc.update(
-            "DELETE FROM oauth_token_family WHERE family_id IN (:ids)",
-            new MapSqlParameterSource("ids", familyIds)
-        );
+        return deleteByIdsChunked("DELETE FROM oauth_token_family WHERE family_id IN (:ids)", "ids", familyIds);
     }
 
     @Override
@@ -704,13 +726,7 @@ public class JdbcOAuthRepository implements OAuthRepository {
 
     @Override
     public int deleteAuthCodesByIds(List<String> ids) {
-        if (ids.isEmpty()) {
-            return 0;
-        }
-        return jdbc.update(
-            "DELETE FROM oauth_auth_code WHERE id IN (:ids)",
-            new MapSqlParameterSource("ids", ids)
-        );
+        return deleteByIdsChunked("DELETE FROM oauth_auth_code WHERE id IN (:ids)", "ids", ids);
     }
 
     @Override

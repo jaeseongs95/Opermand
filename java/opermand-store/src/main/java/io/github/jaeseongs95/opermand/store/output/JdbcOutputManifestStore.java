@@ -179,7 +179,7 @@ public class JdbcOutputManifestStore implements OutputManifestStore {
 
     @Override
     public List<OutputManifest> expired(Instant now) {
-        return manifests(outputs.findByStateNotAndExpiresAtLessThanEqual(OutputState.PENDING, now));
+        return manifests(outputs.findByStateInAndExpiresAtLessThanEqual(List.of(OutputState.READY, OutputState.UNAVAILABLE), now));
     }
 
     @Override

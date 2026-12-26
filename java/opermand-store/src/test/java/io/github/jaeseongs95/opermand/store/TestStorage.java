@@ -122,8 +122,10 @@ public final class TestStorage {
     private static SidLookupProbeResult translateWellKnownSid(String sid, boolean emitStderrProbe) {
         Process process;
         try {
+            Path powershell = io.github.jaeseongs95.opermand.testing.TestFsLinks
+                .resolveWindowsSystemExecutable("System32", "WindowsPowerShell", "v1.0", "powershell.exe");
             String preamble = emitStderrProbe ? "[Console]::Error.WriteLine('noise-on-stderr'); " : "";
-            process = new ProcessBuilder("powershell", "-NoProfile", "-NonInteractive", "-Command",
+            process = new ProcessBuilder(powershell.toString(), "-NoProfile", "-NonInteractive", "-Command",
                 "[Console]::OutputEncoding=[Text.Encoding]::UTF8; " + preamble
                     + "(New-Object System.Security.Principal.SecurityIdentifier('" + sid
                     + "')).Translate([System.Security.Principal.NTAccount]).Value")
@@ -469,17 +471,7 @@ public final class TestStorage {
 
     /** Creates a directory symlink via NIO, falling back to an NTFS junction only when an ACL-only non-POSIX filesystem forbids unprivileged symlinks. */
     public static Path createDirectoryLink(Path link, Path target) throws IOException, InterruptedException {
-        try {
-            Files.createSymbolicLink(link, target);
-            return link;
-        } catch (UnsupportedOperationException | IOException e) {
-            FileStore store = fileStoreOfExistingAncestor(target);
-            if (store == null || !store.supportsFileAttributeView("acl")
-                || FileSystems.getDefault().supportedFileAttributeViews().contains("posix")) {
-                throw e;
-            }
-            return createNtfsJunction(link, target);
-        }
+        return io.github.jaeseongs95.opermand.testing.TestFsLinks.createDirectoryLink(link, target);
     }
 
     public static FileStore fileStoreOfExistingAncestor(Path path) throws IOException {
@@ -491,21 +483,7 @@ public final class TestStorage {
         return io.github.jaeseongs95.opermand.testing.TestFsLinks.createNtfsJunction(link, target);
     }
 
-    private static void rejectCmdSystemRootMetacharacters(String value) {
-        if (CMD_META_PATTERN.matcher(value).find()) {
-            throw new IllegalArgumentException("Refusing to pass cmd.exe metacharacter in junction SystemRoot path: " + value);
-        }
-    }
-
     public static Path resolveCmdExecutable(String systemRoot) throws IOException {
-        if (systemRoot == null || systemRoot.isBlank()) {
-            throw new IOException("SystemRoot environment variable is unset; refusing PATH lookup for cmd.exe");
-        }
-        rejectCmdSystemRootMetacharacters(systemRoot);
-        Path rootPath = Path.of(systemRoot);
-        if (!rootPath.isAbsolute()) {
-            throw new IOException("SystemRoot environment variable must be an absolute path: " + systemRoot);
-        }
         return io.github.jaeseongs95.opermand.testing.TestFsLinks.resolveWindowsCmdExe(systemRoot);
     }
 

@@ -125,7 +125,7 @@ class JdbcStagedRemoveAndUnifiedStagingTest {
         registry.completeConsume(id, ConsumeReason.REMOVED);
         registry.release(id, ReleaseReason.EXPIRED);
         assertThat(removes.find(id, "remove-op-key-00001")).isEmpty();
-        assertThat(List.of(id)).hasSize(1);
+        assertThat(registry.find(id)).isEmpty();
     }
 
     private ArtifactSpec stagedSpec(String operationKey, long size, Digest expectedSha256) {

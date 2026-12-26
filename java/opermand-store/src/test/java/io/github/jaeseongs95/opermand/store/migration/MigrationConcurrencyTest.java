@@ -67,12 +67,19 @@ class MigrationConcurrencyTest {
     @AfterEach
     void closeEverything() throws SQLException {
         try {
-            if (!holder.isClosed()) {
-                holder.rollback();
+            if (holder != null) {
+                try {
+                    if (!holder.isClosed()) {
+                        holder.rollback();
+                    }
+                } finally {
+                    holder.close();
+                }
             }
         } finally {
-            holder.close();
-            executor.shutdownNow();
+            if (executor != null) {
+                executor.shutdownNow();
+            }
         }
     }
 

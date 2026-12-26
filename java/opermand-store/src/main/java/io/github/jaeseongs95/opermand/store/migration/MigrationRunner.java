@@ -34,8 +34,8 @@ import io.github.jaeseongs95.opermand.store.sql.SqlBuilder;
  * The migration runner: the scripts of the jar ({@code V<number>__<description>.sql}) applied in number order, once each, with plain JDBC and {@link #splitStatements}
  * (which splits a script at its semicolons and knows quoted text and comments). What it needs from the database is the SQL standard: a history
  * table of ANSI types, {@code CREATE SCHEMA}, and the declaration of a long text column, which the dialect of {@link SqlBuilder} gives for the product of the connection
- * ({@link SqlBuilder#generateLongText}). The runner has no branch on the DBMS of its own: the history table is plain ANSI SQL and a script is changed in one place only,
- * {@code ${long_text}}.
+ * ({@link SqlBuilder#generateLongText}). The runner translates portable scripts via {@link SqlBuilder#translateMigrationStatements}
+ * for each database dialect at execution time without altering stored checksums.
  *
  * <p><b>Why Flyway is not used.</b> The product runs on H2 by default and on the user's own JDBC driver (PostgreSQL, MariaDB, MySQL, Oracle, Db2, SQL Server). ANSI SQL and
  * {@link SqlBuilder} absorb database differences. Flyway maintains a vendor list and, from version 10, ships per-database modules ({@code flyway-database-postgresql},
@@ -112,6 +112,7 @@ final class MigrationRunner {
     private static final Pattern CREATE_INDEX = Pattern.compile("^\\s*CREATE\\s+(?:UNIQUE\\s+)?INDEX\\s+(?:IF\\s+NOT\\s+EXISTS\\s+)?([A-Za-z0-9_.\"]+)\\s+ON\\s+([A-Za-z0-9_.\"]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ALTER_ADD_COLUMN = Pattern.compile("^\\s*ALTER\\s+TABLE\\s+([A-Za-z0-9_.\"`\\[\\]]+)\\s+ADD\\s+(?:COLUMN\\s+)?(?:\\(\\s*)?([A-Za-z0-9_.\"`\\[\\]]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern ALTER_DROP_CONSTRAINT = Pattern.compile("^\\s*ALTER\\s+TABLE\\s+([A-Za-z0-9_.\"`\\[\\]]+)\\s+DROP\\s+CONSTRAINT\\s+(?:IF\\s+EXISTS\\s+)?([A-Za-z0-9_.\"`\\[\\]]+)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern ALTER_ADD_CONSTRAINT = Pattern.compile("^\\s*ALTER\\s+TABLE\\s+([A-Za-z0-9_.\"`\\[\\]]+)\\s+ADD\\s+CONSTRAINT\\s+([A-Za-z0-9_.\"`\\[\\]]+)", Pattern.CASE_INSENSITIVE);
     private static final Pattern INSERT_INTO = Pattern.compile("^\\s*INSERT\\s+INTO\\s+", Pattern.CASE_INSENSITIVE);
 
     private enum ObjectKind { TABLE, INDEX }
@@ -564,6 +565,16 @@ final class MigrationRunner {
             String constraint = dropConstraint.group(2);
             if (!currentSchemaConstraintExists(connection, database, table, constraint)) {
                 LOG.warn("Resuming migration {} attempt {}: constraint {} on {} is already absent from a prior failed attempt; skipping statement.",
+                    script.file(), attempt, constraint, table);
+                return true;
+            }
+        }
+        Matcher addConstraint = ALTER_ADD_CONSTRAINT.matcher(stripped);
+        if (addConstraint.find()) {
+            String table = addConstraint.group(1);
+            String constraint = addConstraint.group(2);
+            if (currentSchemaConstraintExists(connection, database, table, constraint)) {
+                LOG.warn("Resuming migration {} attempt {}: constraint {} on {} already exists from a prior failed attempt; skipping statement.",
                     script.file(), attempt, constraint, table);
                 return true;
             }

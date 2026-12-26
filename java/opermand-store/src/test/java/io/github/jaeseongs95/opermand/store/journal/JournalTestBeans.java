@@ -62,8 +62,25 @@ class JournalTestBeans {
     }
 
     @Bean
-    StorageRoots storageRoots() throws IOException {
-        Path base = Files.createTempDirectory("portal-journal-test");
-        return new StorageRoots(base.resolve("artifacts"), base.resolve("outputs"));
+    TempRoot tempRoot() throws IOException {
+        return new TempRoot(Files.createTempDirectory("portal-journal-test"));
+    }
+
+    @Bean
+    StorageRoots storageRoots(TempRoot tempRoot) {
+        return new StorageRoots(tempRoot.root.resolve("artifacts"), tempRoot.root.resolve("outputs"));
+    }
+
+    static final class TempRoot implements org.springframework.beans.factory.DisposableBean {
+        private final Path root;
+
+        TempRoot(Path root) {
+            this.root = root;
+        }
+
+        @Override
+        public void destroy() throws IOException {
+            org.springframework.util.FileSystemUtils.deleteRecursively(root);
+        }
     }
 }

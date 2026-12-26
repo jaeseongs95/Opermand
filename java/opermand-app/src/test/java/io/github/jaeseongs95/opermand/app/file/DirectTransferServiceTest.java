@@ -523,6 +523,8 @@ class DirectTransferServiceTest {
         when(registry.findByOperation(OP_ID)).thenReturn(Optional.of(readyTen));
         ArtifactPage emptyAtEof = service.readDownloadPage(OP_ID, 10L, 5);
         assertThat(emptyAtEof.bytes()).isZero();
+        assertThat(emptyAtEof.nextOffset()).isEqualTo(10L);
+        assertThat(emptyAtEof.data()).isEmpty();
         assertThat(emptyAtEof.eof()).isTrue();
 
         // SeekableByteChannel skip
@@ -530,6 +532,8 @@ class DirectTransferServiceTest {
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new InMemorySeekableChannel(content), content.length));
         ArtifactPage seeked = service.readDownloadPage(OP_ID, 4L, 3);
         assertThat(new String(java.util.Base64.getDecoder().decode(seeked.data()), StandardCharsets.UTF_8)).isEqualTo("456");
+        assertThat(seeked.bytes()).isEqualTo(3);
+        assertThat(seeked.nextOffset()).isEqualTo(7L);
         assertThat(seeked.eof()).isFalse();
 
         // Non-seekable ReadableByteChannel skip with short chunks + short read loop + early EOF
@@ -542,6 +546,10 @@ class DirectTransferServiceTest {
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel(big, 4096), big.length));
         ArtifactPage nonSeekablePage = service.readDownloadPage(OP_ID, 17000L, 100);
         assertThat(nonSeekablePage.bytes()).isEqualTo(100);
+        assertThat(nonSeekablePage.nextOffset()).isEqualTo(17100L);
+        assertThat(nonSeekablePage.eof()).isFalse();
+        assertThat(java.util.Base64.getDecoder().decode(nonSeekablePage.data()))
+            .isEqualTo(java.util.Arrays.copyOfRange(big, 17000, 17100));
 
         // Non-seekable early EOF during skip and during read fails closed instead of returning empty/short pages with eof=false
         when(payloads.open(ART_ID)).thenReturn(new PayloadRead(new ChunkedReadableChannel("abc".getBytes(StandardCharsets.UTF_8), 2), big.length));
