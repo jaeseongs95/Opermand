@@ -448,7 +448,7 @@ class EnvironmentCredentialSourceTest {
 
         CredentialLookup lookup = resolve("auth = \"key\"\nkeyRef = " + literal(key), Map.of("SSH_AUTH_SOCK", "/run/agent.sock"));
 
-        assertThat(keyOf(lookup).pem()).isNotNull();
+        assertThat(keyOf(lookup).pem().reveal()).isEqualTo("the key\n".toCharArray());
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0823")

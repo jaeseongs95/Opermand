@@ -305,10 +305,17 @@ class EmbeddedSshServerTest {
                 boolean bWon = b.get(LIMIT.toSeconds(), java.util.concurrent.TimeUnit.SECONDS);
                 if (aWon == bWon) {
                     bothWon.add("round " + round + ": " + (aWon ? "both renamed" : "neither renamed"));
+                } else {
+                    String expectedWon = aWon ? "a" + round : "b" + round;
+                    String loserSource = aWon ? "from-b-" + round : "from-a-" + round;
+                    String expectedLoser = aWon ? "b" + round : "a" + round;
+                    assertThat(Files.readString(root.resolve("won-" + round))).isEqualTo(expectedWon);
+                    assertThat(Files.readString(root.resolve(loserSource))).isEqualTo(expectedLoser);
                 }
             }
         } finally {
             pair.shutdownNow();
+            assertThat(pair.awaitTermination(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
         }
         assertThat(bothWon).as("rounds out of %d in which the rename did not have exactly one winner", rounds).isEmpty();
     }
@@ -318,8 +325,13 @@ class EmbeddedSshServerTest {
             together.await();
             sftp.rename(from, to);
             return true;
-        } catch (IOException e) {
+        } catch (org.apache.sshd.sftp.common.SftpException e) {
+            assertThat(e.getStatus())
+                .as("unexpected SFTP rename status for %s -> %s", from, to)
+                .isIn(org.apache.sshd.sftp.common.SftpConstants.SSH_FX_FILE_ALREADY_EXISTS, org.apache.sshd.sftp.common.SftpConstants.SSH_FX_FAILURE);
             return false;
+        } catch (IOException e) {
+            throw new IllegalStateException("Unexpected non-SFTP I/O failure during rename race", e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException(e);

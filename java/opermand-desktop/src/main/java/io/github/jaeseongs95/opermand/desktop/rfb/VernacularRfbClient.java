@@ -152,7 +152,7 @@ final class VernacularRfbClient implements RfbClientPort {
             );
             try {
                 closeQuietSocket(connectedSocket);
-            } catch (RuntimeException closeEx) {
+            } catch (RuntimeException | Error closeEx) {
                 failure.addSuppressed(closeEx);
             }
             throw failure;
@@ -182,6 +182,13 @@ final class VernacularRfbClient implements RfbClientPort {
             guardedSocket.setSoTimeout(0);
         } catch (IOException ex) {
             throw failAndClose(classifyConnectFailure(ex), ex);
+        } catch (RuntimeException | Error ex) {
+            try {
+                close();
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
+            throw ex;
         }
     }
 
@@ -349,7 +356,7 @@ final class VernacularRfbClient implements RfbClientPort {
         DesktopFailureException primary = cause == null ? new DesktopFailureException(failure) : new DesktopFailureException(failure, cause);
         try {
             close();
-        } catch (RuntimeException closeEx) {
+        } catch (RuntimeException | Error closeEx) {
             primary.addSuppressed(closeEx);
         }
         return primary;
@@ -486,8 +493,11 @@ final class VernacularRfbClient implements RfbClientPort {
             }
             waiter = pendingObserveFuture;
         }
+        if (timeout == null || timeout.isZero() || timeout.isNegative()) {
+            throw new IllegalArgumentException("Observe timeout must be positive");
+        }
         try {
-            return waiter.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+            return waiter.get(clampDurationToLongMillis(timeout), TimeUnit.MILLISECONDS);
         } catch (TimeoutException ex) {
             throw new DesktopFailureException(classifier.operationTimeout(), ex);
         } catch (InterruptedException ex) {
@@ -663,6 +673,7 @@ final class VernacularRfbClient implements RfbClientPort {
         );
         java.awt.image.DirectColorModel colorModel = new java.awt.image.DirectColorModel(24, 0x00FF0000, 0x0000FF00, 0x000000FF);
         BufferedImage image = new BufferedImage(colorModel, raster, false, null);
+        pngEncodeCount.incrementAndGet();
         try (ByteArrayOutputStream out = new ByteArrayOutputStream(Math.max(1024, width * height / 4))) {
             if (!ImageIO.write(image, "png", out)) {
                 throw new DesktopFailureException(
@@ -694,8 +705,21 @@ final class VernacularRfbClient implements RfbClientPort {
         }
     }
 
+    private final java.util.concurrent.atomic.AtomicInteger pngEncodeCount = new java.util.concurrent.atomic.AtomicInteger();
+
+    int pngEncodeCount() {
+        return pngEncodeCount.get();
+    }
+
     private static int clampMillis(Duration duration) {
-        long ms = duration.toMillis();
-        return ms > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) Math.max(1L, ms);
+        return VernacularRfbClientFactory.clampDurationToIntMillis(duration);
+    }
+
+    private static long clampDurationToLongMillis(Duration duration) {
+        try {
+            return Math.max(1L, duration.toMillis());
+        } catch (ArithmeticException overflow) {
+            return duration.isNegative() ? 1L : Long.MAX_VALUE;
+        }
     }
 }

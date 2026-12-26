@@ -99,6 +99,8 @@ class EnvironmentCredentialSourceKeychainTest {
         SshCredential.Password pw = (SshCredential.Password) ((CredentialLookup.Resolved) slash).credential();
         assertThat(new String(pw.password().reveal())).isEqualTo("kpw-secret");
         assertThat(acctOnly).isInstanceOf(CredentialLookup.Resolved.class);
+        SshCredential.Password acctPw = (SshCredential.Password) ((CredentialLookup.Resolved) acctOnly).credential();
+        assertThat(new String(acctPw.password().reveal())).isEqualTo("kpw-secret");
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0794")
@@ -116,9 +118,11 @@ class EnvironmentCredentialSourceKeychainTest {
         assertThat(unsup).isEqualTo(new CredentialLookup.Unsupported(AuthMethod.KEYCHAIN));
     }
 
+    private final java.util.concurrent.atomic.AtomicInteger fileCounter = new java.util.concurrent.atomic.AtomicInteger();
+
     private CredentialLookup resolve(String alias, String extraBody, Map<String, String> envMap, KeychainCredentialProvider provider)
             throws IOException {
-        Path config = Files.writeString(tempDir.resolve(alias + "-" + Math.abs(extraBody.hashCode()) + ".toml"),
+        Path config = Files.writeString(tempDir.resolve(alias + "-" + fileCounter.incrementAndGet() + ".toml"),
             "[[profiles]]\nname = \"" + alias + "\"\nhost = \"127.0.0.1\"\nuser = \"op\"\n"
                 + "trustedHostKey = \"SHA256:test\"\n" + extraBody + "\n");
         ProfileCatalog catalog = new TomlProfileLoader(VALIDATOR).load(config);

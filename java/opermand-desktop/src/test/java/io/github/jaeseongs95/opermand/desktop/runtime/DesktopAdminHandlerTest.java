@@ -197,70 +197,53 @@ class DesktopAdminHandlerTest {
         assertThat(closeDetail.get("closedForwards").asInt()).isEqualTo(1);
 
         // Additional malformed authenticate/input edge branches (non-boolean confirmed, non-string value, missing keysym down, integer overflow, bad action object)
-        assertThatThrownBy(() -> handler.handle("authenticate", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"sas\",\"confirmed\":\"yes\"}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("authenticate", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"credential\",\"confirmed\":true,\"value\":123}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[\"not-obj\"]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"key\",\"keysym\":65,\"down\":\"true\"}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":999999999999,\"y\":0,\"buttons\":0}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":-1,\"y\":0,\"buttons\":0}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"text\",\"text\":\"" + "x".repeat(5000) + "\"}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("open", jsonMapper.readTree(
-            "{\"target\":\"linux-rfb\",\"expectedTargetRevision\":\"" + target.revision().hex() + "\",\"operationKey\":\"\"}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"sessionId\":123,\"epoch\":1}"), "admin:1"))
-            .isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"sessionId\":\"s\",\"epoch\":\"bad\"}"), "admin:1"))
-            .isInstanceOf(RequestRefusedException.class);
+        assertInvalidInput(handler, "authenticate",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"sas\",\"confirmed\":\"yes\"}", "admin:1");
+        assertInvalidInput(handler, "authenticate",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"credential\",\"confirmed\":true,\"value\":123}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[\"not-obj\"]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"key\",\"keysym\":65,\"down\":\"true\"}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":999999999999,\"y\":0,\"buttons\":0}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":-1,\"y\":0,\"buttons\":0}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"text\",\"text\":\"" + "x".repeat(5000) + "\"}]}", "admin:1");
+        assertInvalidInput(handler, "open",
+            "{\"target\":\"linux-rfb\",\"expectedTargetRevision\":\"" + target.revision().hex() + "\",\"operationKey\":\"\"}", "admin:1");
+        assertInvalidInput(handler, "status", "{\"sessionId\":123,\"epoch\":1}", "admin:1");
+        assertInvalidInput(handler, "status", "{\"sessionId\":\"s\",\"epoch\":\"bad\"}", "admin:1");
+        assertInvalidInput(handler, "status", "{\"sessionId\":\"s\",\"epoch\":9223372036854775808}", "admin:1");
+        assertInvalidInput(handler, "status", "{\"sessionId\":\"s\",\"epoch\":-9223372036854775809}", "admin:1");
 
         // Null payload, null owner, missing fields, null optionalText, non-string optionalText, missing/non-int/underflow int, >128 actions
         assertThatThrownBy(() -> handler.handle("open", null, "admin:1"))
-            .isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_INPUT));
         assertThatThrownBy(() -> handler.handle("open", jsonMapper.readTree("{}"), null))
-            .isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"epoch\":1}"), "admin:1"))
-            .isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"sessionId\":\"\",\"epoch\":1}"), "admin:1"))
-            .isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("status", jsonMapper.readTree("{\"sessionId\":\"s\"}"), "admin:1"))
-            .isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("open", jsonMapper.readTree(
-            "{\"target\":\"linux-rfb\",\"expectedTargetRevision\":\"" + target.revision().hex() + "\",\"operationKey\":123}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("authenticate", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"sas\"}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\"}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":{}}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"key\",\"keysym\":65}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"y\":0,\"buttons\":0}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":\"bad\",\"y\":0,\"buttons\":0}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
-        assertThatThrownBy(() -> handler.handle("input", jsonMapper.readTree(
-            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":-999999999999,\"y\":0,\"buttons\":0}]}"
-        ), "admin:1")).isInstanceOf(RequestRefusedException.class);
+            .isInstanceOf(RequestRefusedException.class)
+            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_INPUT));
+        assertInvalidInput(handler, "status", "{\"epoch\":1}", "admin:1");
+        assertInvalidInput(handler, "status", "{\"sessionId\":\"\",\"epoch\":1}", "admin:1");
+        assertInvalidInput(handler, "status", "{\"sessionId\":\"s\"}", "admin:1");
+        assertInvalidInput(handler, "open",
+            "{\"target\":\"linux-rfb\",\"expectedTargetRevision\":\"" + target.revision().hex() + "\",\"operationKey\":123}", "admin:1");
+        assertInvalidInput(handler, "authenticate",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"action\":\"sas\"}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\"}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":{}}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"key\",\"keysym\":65}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"y\":0,\"buttons\":0}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":\"bad\",\"y\":0,\"buttons\":0}]}", "admin:1");
+        assertInvalidInput(handler, "input",
+            "{\"sessionId\":\"s\",\"epoch\":1,\"frameId\":\"f\",\"geometryRevision\":1,\"sequence\":1,\"requestKey\":\"k1\",\"actions\":[{\"type\":\"pointer\",\"x\":-999999999999,\"y\":0,\"buttons\":0}]}", "admin:1");
 
         StringBuilder tooManyActions = new StringBuilder("[");
         for (int i = 0; i < 129; i++) {
@@ -308,6 +291,50 @@ class DesktopAdminHandlerTest {
         assertThatThrownBy(() -> handler.handle("open", jsonMapper.readTree(openJson), "admin:1"))
             .isInstanceOf(RequestRefusedException.class)
             .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_START_TIMEOUT));
+
+        // Expired lease maps to DESKTOP_EXPIRED
+        var now = new java.util.concurrent.atomic.AtomicReference<>(T0);
+        Clock mutableClock = new Clock() {
+            @Override
+            public java.time.ZoneId getZone() {
+                return ZoneOffset.UTC;
+            }
+
+            @Override
+            public Clock withZone(java.time.ZoneId zone) {
+                return this;
+            }
+
+            @Override
+            public java.time.Instant instant() {
+                return now.get();
+            }
+        };
+        RemoteForwarder expForwarder = (_, _) -> new ForwardOpenResult.Opened(new io.github.jaeseongs95.opermand.app.remote.ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 19090;
+            }
+
+            @Override
+            public io.github.jaeseongs95.opermand.domain.operation.CleanupState release() {
+                return io.github.jaeseongs95.opermand.domain.operation.CleanupState.COMPLETE;
+            }
+        });
+        DesktopSessionCoordinator expCoordinator = newCoordinator(tmpDir, mutableClock, target, expForwarder);
+        DesktopAdminHandler expHandler = new DesktopAdminHandler(expCoordinator, classifier, jsonMapper);
+        DesktopActionOutcome opened = expHandler.handle("open", jsonMapper.readTree(openJson), "admin:exp");
+        now.set(T0.plus(Duration.ofHours(2)));
+        assertThatThrownBy(() -> expHandler.handle("observe",
+            jsonMapper.readTree("{\"sessionId\":\"" + opened.sessionId() + "\",\"epoch\":" + opened.epoch() + "}"), "admin:exp"))
+            .isInstanceOf(RequestRefusedException.class)
+            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_EXPIRED));
+    }
+
+    private void assertInvalidInput(DesktopAdminHandler handler, String action, String json, String owner) {
+        assertThatThrownBy(() -> handler.handle(action, jsonMapper.readTree(json), owner))
+            .isInstanceOf(RequestRefusedException.class)
+            .satisfies(ex -> assertThat(((RequestRefusedException) ex).code()).isEqualTo(DesktopErrorCode.DESKTOP_INVALID_INPUT));
     }
 
     private DesktopSessionCoordinator newCoordinator(
@@ -423,7 +450,17 @@ class DesktopAdminHandlerTest {
 
         @Override
         public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
-            return false;
+            return bySession.computeIfPresent(sessionId, (_, current) -> {
+                if (current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
+                    return current;
+                }
+                return new DesktopLeaseRecord(
+                    current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
+                    current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.EXPIRED,
+                    current.openedAt(), current.expiresAt(), expiredAt, current.version() + 1L
+                );
+            }) != null && bySession.get(sessionId).state() == DesktopLeaseState.EXPIRED
+                && bySession.get(sessionId).version() == expectedVersion + 1L;
         }
 
         @Override

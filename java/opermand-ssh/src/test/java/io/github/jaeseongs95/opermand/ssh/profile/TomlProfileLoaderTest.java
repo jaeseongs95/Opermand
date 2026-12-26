@@ -162,14 +162,16 @@ class TomlProfileLoaderTest {
     @VeridgerCase("SSH_PORTAL-TC-UNIT-4214")
     @Test
     @Tag("fs-posix")
+    @org.junit.jupiter.api.Timeout(30)
     @DisplayName("a FIFO in place of the profile file is refused before any read starts (it would block); runs where permission bits exist, the FIFO made by mkfifo")
     void aFifoInPlaceOfTheFileIsRefusedBeforeReading() throws Exception {
         TestFiles.requireOrSkip("posix", Files.getFileStore(directory).supportsFileAttributeView("posix"),
             "the file store of the test folder has no posix view (it is an NTFS volume); the Linux CI requires it (-Pportal.test.require=posix) and fails instead of skipping");
         Path fifo = directory.resolve("profiles.fifo");
         // Java has no API to create a FIFO, so the system tool does it (the product itself starts no local process, only this test does, and only to make the fixture).
-        Process made = new ProcessBuilder("mkfifo", fifo.toString()).inheritIO().start();
-        assertThat(made.waitFor()).as("mkfifo").isZero();
+        TestFiles.HelperProcessResult made = TestFiles.runHelperProcess(new ProcessBuilder("mkfifo", "--", fifo.toString()), new byte[0], 10);
+        assertThat(made.finished()).as("mkfifo finished: %s", made.output()).isTrue();
+        assertThat(made.exitCode()).as("mkfifo exit: %s", made.output()).isZero();
 
         // Preemptive: a loader that starts reading the FIFO would block forever, and the test must fail instead of hanging.
         assertTimeoutPreemptively(Duration.ofSeconds(20), () -> assertThatThrownBy(() -> loader.load(fifo))

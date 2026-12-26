@@ -3,7 +3,9 @@ package io.github.jaeseongs95.opermand.desktop.preflight;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.Objects;
 import java.util.Set;
 
@@ -84,7 +86,8 @@ public final class X11PreflightCheck {
 
     /** Verifies {@code tmpDir} and {@code tmpDir/.X11-unix} before launching Xvnc. */
     public void verify() {
-        if (!Files.exists(tmpDir, LinkOption.NOFOLLOW_LINKS) || !Files.isDirectory(tmpDir, LinkOption.NOFOLLOW_LINKS)) {
+        BasicFileAttributes tmpAttrs = readDirAttributesOrFail(tmpDir, TMP_DIR_LABEL, false);
+        if (tmpAttrs == null || !tmpAttrs.isDirectory() || tmpAttrs.isSymbolicLink() || tmpAttrs.isOther()) {
             throw new DesktopFailureException(
                 classifier.x11PreflightFailed("Directory " + TMP_DIR_LABEL + " does not exist or is not a directory.")
             );
@@ -97,8 +100,9 @@ public final class X11PreflightCheck {
         verifyPosixMode(tmpDir, true);
 
         Path x11UnixDir = tmpDir.resolve(".X11-unix");
-        if (Files.exists(x11UnixDir, LinkOption.NOFOLLOW_LINKS)) {
-            if (!Files.isDirectory(x11UnixDir, LinkOption.NOFOLLOW_LINKS)) {
+        BasicFileAttributes x11Attrs = readDirAttributesOrFail(x11UnixDir, X11_UNIX_DIR_LABEL, true);
+        if (x11Attrs != null) {
+            if (!x11Attrs.isDirectory() || x11Attrs.isSymbolicLink() || x11Attrs.isOther()) {
                 throw new DesktopFailureException(
                     classifier.x11PreflightFailed(X11_UNIX_DIR_LABEL + " exists but is not a directory.")
                 );
@@ -109,6 +113,26 @@ public final class X11PreflightCheck {
                 );
             }
             verifyPosixMode(x11UnixDir, false);
+        }
+    }
+
+    private BasicFileAttributes readDirAttributesOrFail(Path path, String label, boolean allowMissing) {
+        try {
+            return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            if (allowMissing) {
+                return null;
+            }
+            throw new DesktopFailureException(
+                classifier.x11PreflightFailed("Directory " + label + " does not exist or is not a directory."),
+                missing
+            );
+        } catch (IOException ex) {
+            LOG.warn("Failed to inspect directory attributes for {}", label, ex);
+            throw new DesktopFailureException(
+                classifier.x11PreflightFailed("Could not inspect directory " + label + "."),
+                ex
+            );
         }
     }
 

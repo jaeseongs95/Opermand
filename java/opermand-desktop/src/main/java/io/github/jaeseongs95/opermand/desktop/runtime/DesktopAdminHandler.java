@@ -185,18 +185,25 @@ public final class DesktopAdminHandler {
             }
             valueChars = payload.get("value").asString().toCharArray();
         }
-        DesktopSessionCoordinator.InputOutcome outcome = coordinator.authenticateWithSnapshot(
-            ownerId,
-            target.sessionId(),
-            target.epoch(),
-            target.frameId(),
-            target.geometryRevision(),
-            target.sequence(),
-            target.requestKey(),
-            authAction,
-            confirmed,
-            valueChars
-        );
+        DesktopSessionCoordinator.InputOutcome outcome;
+        try {
+            outcome = coordinator.authenticateWithSnapshot(
+                ownerId,
+                target.sessionId(),
+                target.epoch(),
+                target.frameId(),
+                target.geometryRevision(),
+                target.sequence(),
+                target.requestKey(),
+                authAction,
+                confirmed,
+                valueChars
+            );
+        } finally {
+            if (valueChars != null) {
+                java.util.Arrays.fill(valueChars, '\0');
+            }
+        }
         InputReceipt receipt = outcome.receipt();
         DesktopSessionSnapshot snap = outcome.session();
         String detail = jsonMapper.writeValueAsString(new InputDetail(receipt.sequence(), receipt.requestKey(), receipt.state()));
@@ -346,7 +353,7 @@ public final class DesktopAdminHandler {
 
     private long requirePositiveLong(JsonNode obj, String field) {
         JsonNode node = obj.get(field);
-        if (node == null || !node.isIntegralNumber()) {
+        if (node == null || !node.isIntegralNumber() || !node.canConvertToLong()) {
             throw invalidInput();
         }
         long value = node.longValue();
@@ -358,7 +365,7 @@ public final class DesktopAdminHandler {
 
     private int requireInt(JsonNode obj, String field) {
         JsonNode node = obj.get(field);
-        if (node == null || !node.isIntegralNumber()) {
+        if (node == null || !node.isIntegralNumber() || !node.canConvertToLong()) {
             throw invalidInput();
         }
         long val = node.longValue();

@@ -3,8 +3,6 @@ package io.github.jaeseongs95.opermand.ssh.platform;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -17,7 +15,6 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
-import java.util.zip.GZIPInputStream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -49,8 +46,8 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 class PythonSourceReceiverTest {
 
     private static final String WINDOWS_PREFIX = "powershell.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"";
-    private static final Pattern PACKED = Pattern.compile("FromBase64String\\('([A-Za-z0-9+/=]+)'\\)");
-    private static final Pattern FILE_NAME = Pattern.compile("\\$s\\.FileName=\\[Text\\.UTF8Encoding]::new\\(\\$false,\\$true\\)\\.GetString\\(\\[Convert]::FromBase64String\\('([A-Za-z0-9+/=]+)'\\)\\)");
+    private static final Pattern FILE_NAME = Pattern.compile("\\.FileName=\\[Text\\.UTF8Encoding]::new\\(\\[bool]0,\\[bool]1\\)\\.GetString\\(\\[Convert]::FromBase64String\\('([A-Za-z0-9+/=]+)'\\)\\)");
+    private static final Pattern ARGUMENTS_B64 = Pattern.compile("\\.Arguments=\\[Text\\.UTF8Encoding]::new\\(\\[bool]0,\\[bool]1\\)\\.GetString\\(\\[Convert]::FromBase64String\\('([A-Za-z0-9+/=]+)'\\)\\)");
     private static final String PYTHON = "C:\\Program Files\\Python\\python.exe";
 
     private final RemoteScripts scripts = new RemoteScripts();
@@ -231,57 +228,65 @@ class PythonSourceReceiverTest {
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0709")
     @Test
-    @DisplayName("Windows 명령 줄은 powershell.exe ... -Command \"& (...)\" 이고 부트스트랩에 \" $ ` % CR LF가 없으며 8000자 이하다")
+    @DisplayName("Windows command line runs the direct dollar/quote-free launcher with zero GZipStream or ScriptBlock::Create within 8000 chars")
     void windowsCommandLineShape() {
         PreparedCommand command = windows("print('x')\n", List.of("a\"b", "$(ignored); &"), "C:\\", PYTHON, false);
         String line = command.commandLine();
-        assertThat(line).matches("powershell\\.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \"& \\(.+\\)\"");
-        assertThat(bootstrapOf(command)).doesNotContainPattern("[\"$`%\\r\\n]")
+        assertThat(line).matches("powershell\\.exe -NoLogo -NoProfile -NonInteractive -WindowStyle Hidden -Command \".+\"");
+        String body = launcherOf(command);
+        assertThat(body).doesNotContainPattern("[\"$`%\\r\\n]")
+            .doesNotContainIgnoringCase("GZipStream")
+            .doesNotContainIgnoringCase("scriptblock")
             .contains("Set-Variable ErrorActionPreference 'Stop' -Scope Local")
-            .contains("[Text.UTF8Encoding]::new([bool]0,[bool]1),[bool]0")
-            .contains("-eq 65279")
-            .contains("-cne (Get-Variable s1 -ValueOnly)")
-            .contains("[Text.Encoding]::UTF8.GetByteCount((Get-Variable s0 -ValueOnly))")
-            .contains("&([scriptblock]::Create((Get-Variable s0 -ValueOnly)))")
+            .contains("Set-Variable PSModuleAutoLoadingPreference 'None' -Scope Local")
+            .contains("[Text.UTF8Encoding]::new([bool]0,[bool]1).GetString")
             .contains(".Dispose()")
             .contains("exit 125");
         assertThat(line.length()).isLessThanOrEqualTo(8000);
+        PreparedCommand maxTagged = receiver.prepareWindows(
+            new SourceText("x".repeat(SourceText.MAX_BYTES)),
+            SourceArguments.none(),
+            new WindowsDirectory("C:\\" + "w".repeat(509)),
+            new WindowsPythonExecutable("C:\\" + "p".repeat(498) + "\\python.exe"),
+            true,
+            "t".repeat(128)
+        );
+        assertThat(maxTagged.commandLine().length()).isLessThanOrEqualTo(8000);
+        assertThat(launcherOf(maxTagged)).doesNotContainPattern("[\"$`%\\r\\n]");
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0710")
     @Test
     @DisplayName("launcher: 원문·인자·폴더 비노출, 바이트 단위 복사, finally에서 Close, 상승 요청 없음, 인터프리터는 base64 복원식")
-    void windowsLauncherCopiesBytesAndHidesUserData() throws IOException {
+    void windowsLauncherCopiesBytesAndHidesUserData() {
         String source = "print('한글 source stays on stdin')\r\n";
         PreparedCommand command = windows(source, List.of("a\"b", "한글", "C:\\tail\\", "$(ignored); &"), "C:\\work folder", PYTHON, false);
         String launcher = launcherOf(command);
 
         assertThat(launcher).doesNotContain("source stays on stdin").doesNotContain("ignored").doesNotContain("tail").doesNotContain("work folder").doesNotContain("한글");
         assertThat(launcher).doesNotContainPattern("StandardInput\\.(?:Write|WriteLine)\\s*\\(");
-        assertThat(launcher).contains("$i=$p.StandardInput.BaseStream;$b=[byte[]]::new(8192);try{while(($n=[SshApproval.Stdin]::Read($b,0,$b.Length)) -gt 0){$i.Write($b,0,$n)}}")
-            .contains("finally{$i.Dispose()}")
-            .contains("$p.Kill()")
-            .contains("$p.WaitForExit(2000)")
-            .contains("$p.Dispose()");
+        assertThat(launcher).contains("[SshApproval.Stdin]::Read((Get-Variable b -ValueOnly),0,(Get-Variable b -ValueOnly).Length)")
+            .contains("finally{(Get-Variable i -ValueOnly).Dispose()}")
+            .contains(".Kill()")
+            .contains(".WaitForExit(2000)")
+            .contains(".Dispose()");
         assertThat(launcher).doesNotContainPattern("Console]::OpenStandardInput|ConsoleStream").doesNotContain("StandardInput.Close()").doesNotContainPattern("RunAs|Verb|sudo");
         assertThat(launcher).contains(scripts.line(RemoteScript.WINDOWS_STDIN_READER));
         Matcher fileName = FILE_NAME.matcher(launcher);
         assertThat(fileName.find()).isTrue();
         assertThat(new String(Base64.getDecoder().decode(fileName.group(1)), StandardCharsets.UTF_8)).isEqualTo(PYTHON);
-        assertThat(launcher).contains("$s.Arguments='");
+        assertThat(ARGUMENTS_B64.matcher(launcher).find()).isTrue();
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0711")
     @Test
-    @DisplayName("launcher 인수 문자열은 고정 수신기와 프레임의 길이·SHA-256뿐이다(CreateProcess 인용, 작은따옴표 두 배)")
-    void windowsLauncherArgumentsAreTheFixedReceiverAndTheFrameDigest() throws IOException {
+    @DisplayName("launcher 인수 문자열은 고정 수신기와 프레임의 길이·SHA-256뿐이다(CreateProcess 인용, base64 데이터)")
+    void windowsLauncherArgumentsAreTheFixedReceiverAndTheFrameDigest() {
         PreparedCommand command = windows("print('x')\n", List.of("secret-arg"), "C:\\secret-dir", PYTHON, false);
         String launcher = launcherOf(command);
-        int start = launcher.indexOf("$s.Arguments='") + "$s.Arguments='".length();
-        int end = launcher.indexOf("';if(-not [IO.File]::Exists($s.FileName))", start);
-        assertThat(start).isPositive();
-        assertThat(end).isGreaterThan(start);
-        String arguments = launcher.substring(start, end).replace("''", "'");
+        Matcher matcher = ARGUMENTS_B64.matcher(launcher);
+        assertThat(matcher.find()).isTrue();
+        String arguments = new String(Base64.getDecoder().decode(matcher.group(1)), StandardCharsets.UTF_8);
 
         byte[] frame = command.stdin().bytes();
         assertThat(arguments).isEqualTo("\"-I\" \"-B\" \"-S\" \"-X\" \"utf8\" \"-c\" \"" + scripts.text(RemoteScript.PYTHON_RECEIVER_WINDOWS) + "\" \"" + frame.length + "\" \"" + sha256(frame) + "\"");
@@ -291,7 +296,7 @@ class PythonSourceReceiverTest {
     @VeridgerCase("SSH_PORTAL-TC-SEC-0712")
     @Test
     @DisplayName("곡선 따옴표·calc.exe 인자와 곡선 따옴표 경로는 launcher 평문에 없고 인터프리터는 base64 복원식이다")
-    void curlyQuotesNeverReachTheLauncherText() throws IOException {
+    void curlyQuotesNeverReachTheLauncherText() {
         String curlyQuotes = new String(new char[]{0x2018, 0x2019, 0x201c, 0x201d});
         String curlyInjection = (char) 0x2019 + "; calc.exe; }catch{};#";
         String interpreter = "C:\\" + curlyQuotes + "\\python.exe";
@@ -307,7 +312,7 @@ class PythonSourceReceiverTest {
     @VeridgerCase("SSH_PORTAL-TC-SEC-0713")
     @Test
     @DisplayName("elevate: 헤더가 \"elevate\":true이고 수신기가 compile 앞에서 IsUserAnAdmin을 검사하며 launcher는 상승을 요청하지 않는다")
-    void windowsElevationIsAnAdministratorTokenCheckInTheReceiver() throws IOException {
+    void windowsElevationIsAnAdministratorTokenCheckInTheReceiver() {
         PreparedCommand command = windows("pass\n", List.of(), "C:\\", PYTHON, true);
         assertThat(headerOf(command)).endsWith("\"elevate\":true}");
         assertThat(launcherOf(command)).doesNotContainPattern("RunAs|Verb|sudo");
@@ -319,7 +324,7 @@ class PythonSourceReceiverTest {
     @VeridgerCase("SSH_PORTAL-TC-SEC-0714")
     @Test
     @DisplayName("hostedtoolcache 인터프리터 경로 2종(역슬래시·슬래시)을 받는다")
-    void hostedToolCachePathsAreAccepted() throws IOException {
+    void hostedToolCachePathsAreAccepted() {
         for (String path : List.of("C:\\hostedtoolcache\\windows\\Python\\3.12.10\\x64\\python.exe", "C:/hostedtoolcache/windows/Python/3.13.9/x64/python.exe")) {
             Matcher fileName = FILE_NAME.matcher(launcherOf(windows("pass\n", List.of(), "C:\\", path, false)));
             assertThat(fileName.find()).isTrue();
@@ -381,8 +386,8 @@ class PythonSourceReceiverTest {
             "sys.argv=['<ssh-python-source-v1>',*v['argv']]", "exec(c,m.__dict__)");
         assertInOrder(text, steps);
         assertThat(text)
-            .contains("try:\n if len(sys.argv)<3: raise ValueError()\n n=int(sys.argv[1])\nexcept Exception: sys.exit(125)")
-            .contains("type(v) is not dict")
+            .contains("try:\n if len(sys.argv)!=3: raise ValueError()\n n=int(sys.argv[1])\nexcept Exception: sys.exit(125)")
+            .contains("type(v) is not dict or set(v)!=set(('sourceBytes','sourceSha256','argv','cwd','elevate'))")
             .contains("type(v['sourceBytes']) is not int")
             .contains("type(v['elevate']) is not bool")
             .contains("type(v['argv']) is not list")
@@ -499,19 +504,10 @@ class PythonSourceReceiverTest {
     }
 
     /** The text inside the double quotes of {@code -Command "..."}. */
-    private static String bootstrapOf(PreparedCommand command) {
+    private static String launcherOf(PreparedCommand command) {
         String line = command.commandLine();
         assertThat(line).startsWith(WINDOWS_PREFIX).endsWith("\"");
         return line.substring(WINDOWS_PREFIX.length(), line.length() - 1);
-    }
-
-    /** The launcher the bootstrap unpacks. */
-    private static String launcherOf(PreparedCommand command) throws IOException {
-        Matcher packed = PACKED.matcher(bootstrapOf(command));
-        assertThat(packed.find()).as("the bootstrap holds a base64 gzip text").isTrue();
-        try (GZIPInputStream gunzip = new GZIPInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(packed.group(1))))) {
-            return new String(gunzip.readAllBytes(), StandardCharsets.UTF_8);
-        }
     }
 
     private static String sha256(byte[] bytes) {

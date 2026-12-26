@@ -1,6 +1,7 @@
 package io.github.jaeseongs95.opermand.desktop.session;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -759,15 +760,18 @@ public final class DesktopSessionCoordinator {
     }
 
     long closeAllWaitTimeoutNanos() {
-        long connectMs;
-        try {
-            connectMs = Math.max(0L, settings.connectTimeout().toMillis());
-        } catch (ArithmeticException overflow) {
-            connectMs = Long.MAX_VALUE;
-        }
+        long connectMs = clampDurationMillis(settings.connectTimeout());
         long doubledMs = connectMs > 60_000L ? 120_000L : connectMs * 2L;
         long waitMs = Math.clamp(doubledMs, 30_000L, 120_000L);
         return TimeUnit.MILLISECONDS.toNanos(waitMs);
+    }
+
+    private static long clampDurationMillis(Duration duration) {
+        try {
+            return Math.max(0L, duration.toMillis());
+        } catch (ArithmeticException overflow) {
+            return duration.isNegative() ? 0L : Long.MAX_VALUE;
+        }
     }
 
     public int activeSessionCount() {
@@ -833,7 +837,7 @@ public final class DesktopSessionCoordinator {
                 }
                 try {
                     session.client.sendInput(actions);
-                } catch (RuntimeException ex) {
+                } catch (RuntimeException | Error ex) {
                     disposeLocked(session, false, false, false);
                     persistClosed = true;
                     throw ex;
@@ -861,7 +865,7 @@ public final class DesktopSessionCoordinator {
         }
         if (!existing.readyFuture.isDone()) {
             try {
-                existing.readyFuture.get(settings.connectTimeout().toMillis(), TimeUnit.MILLISECONDS);
+                existing.readyFuture.get(clampDurationMillis(settings.connectTimeout()), TimeUnit.MILLISECONDS);
             } catch (TimeoutException ex) {
                 throw new DesktopFailureException(classifier.startTimeout(), ex);
             } catch (InterruptedException ex) {

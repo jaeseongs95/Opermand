@@ -714,7 +714,9 @@ class GuardedRfbSocketTest {
                 out.writeByte(0);
                 out.writeShort(1);
                 writeOriginRectHeader(out, 2, 2, 0);
-                out.write(new byte[16]);
+                byte[] pixels = new byte[16];
+                java.util.Arrays.fill(pixels, (byte) 0x7F);
+                out.write(pixels);
             });
             try (GuardedRfbSocket guarded = openPostInit(serverWire, 64)) {
                 OutputStream out = guarded.getOutputStream();

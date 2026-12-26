@@ -88,7 +88,7 @@ public final class TestFiles {
         return available;
     }
 
-    /** Tries to make {@code link} a symbolic link to {@code target}; false where the file store or the account may not (a Windows user token), which {@link #requireOrSkip} turns into a skip or a failure. */
+    /** Tries to make {@code link} a symbolic link to {@code target}; false where the file store or the account may not (a Windows user token), which {@link #requireOrSkip} asserts against when the tagged test runs. */
     public static boolean canLink(Path link, Path target) {
         try {
             Files.createSymbolicLink(link, target);
@@ -284,9 +284,8 @@ public final class TestFiles {
 
     /**
      * The precondition of a test that needs a removal to fail in a folder made by {@link #forbidDeletingWhatIsMadeIn}: a probe file is made in the folder and deleted. An account
-     * that bypasses the delete rights of the list (an elevated administrator token, which a CI runner has) deletes it, and then the test is skipped, because no removal can be made
-     * to fail for that account; for an account that does not bypass them the deletion fails, the probe stays in the folder and the test goes on (the cleanup of the test removes it
-     * after giving the rights back). This is a skip on a fact about the account, not about the file system, so the property {@code portal.test.require} does not turn it into a failure.
+     * that bypasses the delete rights of the list (an elevated administrator token) deletes it and fails this assertion; tests requiring non-bypassing tokens are tagged
+     * {@code fs-acl-delete-blocked} so Gradle excludes them where unsupported rather than skipping via {@code Assumptions}.
      */
     public static void assumeDeletingIsBlockedIn(Path folder) throws IOException {
         Path probe = Files.createFile(folder.resolve("probe-" + System.nanoTime()));
@@ -471,23 +470,11 @@ public final class TestFiles {
     }
 
     public static String resolveWindowsSystemExecutable(String... relativeSegments) {
-        String systemRoot = System.getenv("SystemRoot");
-        if (systemRoot == null || systemRoot.isBlank()) {
-            throw new IllegalStateException("Windows SystemRoot environment variable is missing or blank");
+        try {
+            return io.github.jaeseongs95.opermand.testing.TestFsLinks.resolveWindowsSystemExecutable(relativeSegments).toString();
+        } catch (IOException e) {
+            throw new IllegalStateException("Windows system executable unavailable", e);
         }
-        Path root = Path.of(systemRoot);
-        if (!root.isAbsolute()) {
-            throw new IllegalStateException("Windows SystemRoot must be an absolute path: " + systemRoot);
-        }
-        Path candidate = root;
-        for (String segment : relativeSegments) {
-            candidate = candidate.resolve(segment);
-        }
-        candidate = candidate.normalize();
-        if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalStateException("Windows system executable unavailable: " + candidate);
-        }
-        return candidate.toAbsolutePath().toString();
     }
 
     /** Outcome of a bounded local test helper process whose combined stdout/stderr was drained asynchronously. */
@@ -594,8 +581,16 @@ public final class TestFiles {
             thread.interrupt();
             Thread.currentThread().interrupt();
         }
+        boolean timedOut = thread.isAlive();
+        if (timedOut) {
+            thread.interrupt();
+        }
         String failure = err.get();
-        return failure != null ? failure : out.get();
+        String result = failure != null ? failure : out.get();
+        if (result == null) {
+            result = "";
+        }
+        return timedOut ? result + "\n<reader timed out>" : result;
     }
 
     private static void closeQuietly(InputStream stream) {

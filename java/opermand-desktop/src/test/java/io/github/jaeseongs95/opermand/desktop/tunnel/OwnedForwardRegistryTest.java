@@ -169,7 +169,7 @@ class OwnedForwardRegistryTest {
         RemoteForwarder unconfirmed = (_, _) -> new ForwardOpenResult.Unconfirmed(new UnconfirmedCause.TransportLost());
         assertOpenAndTrackFails(registry, "sess-unconfirmed", unconfirmed, T0.plusSeconds(60), DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
 
-        assertThat(registry.teardownAll()).isNotEmpty();
+        assertThat(registry.teardownAll()).hasSize(4);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3573")
@@ -235,9 +235,11 @@ class OwnedForwardRegistryTest {
                 throw new IllegalStateException("close failed");
             }
         };
+        int releasesBeforeLate = releases.get();
         assertThatThrownBy(() -> registry.register("sess-null-state", throwingLate))
             .isInstanceOf(DesktopFailureException.class)
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_CLOSED));
+        assertThat(releases.get()).isEqualTo(releasesBeforeLate + 1);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3574")
@@ -362,6 +364,26 @@ class OwnedForwardRegistryTest {
             assertThatThrownBy(() -> joinedError.get(5, TimeUnit.SECONDS))
                 .hasRootCauseInstanceOf(AssertionError.class);
         }
+
+        // Multi-handle teardown where first handle throws Error still releases remaining handles and retains closed receipt
+        AtomicInteger secondHandleReleases = new AtomicInteger();
+        registry.register("sess-multi-error", new ForwardHandle() {
+            @Override
+            public int localPort() {
+                return 43203;
+            }
+
+            @Override
+            public CleanupState release() {
+                throw new AssertionError("first handle fatal error");
+            }
+        });
+        registry.register("sess-multi-error", handle(43204, CleanupState.COMPLETE, secondHandleReleases));
+        assertThatThrownBy(() -> registry.teardownSession("sess-multi-error", true))
+            .isInstanceOf(AssertionError.class)
+            .hasMessageContaining("first handle fatal error");
+        assertThat(secondHandleReleases.get()).isEqualTo(1);
+        assertThat(registry.activeForwardCount("sess-multi-error")).isZero();
     }
 
     private static void assertOpenAndTrackFails(

@@ -33,6 +33,7 @@ final class SharedCommandUtilityRules {
         boolean sawRemoteColonSpec;
         boolean optionsEnded;
         boolean sawOldCluster;
+        boolean sawArchiveFlag;
         final Deque<TarArgKind> pendingArgs = new ArrayDeque<>();
     }
 
@@ -143,7 +144,7 @@ final class SharedCommandUtilityRules {
             state.sawOldCluster = true;
             return isUnsafeTarOldCluster(arg, state);
         }
-        if (!state.sawOldCluster && hasRemoteColonSpec(arg, allowWindowsDrive)) {
+        if ((!state.sawOldCluster || !state.sawArchiveFlag) && hasRemoteColonSpec(arg, allowWindowsDrive)) {
             state.sawRemoteColonSpec = true;
         }
         return false;
@@ -165,11 +166,15 @@ final class SharedCommandUtilityRules {
         } else if ("--force-local".equals(arg)) {
             state.forceLocal = true;
         } else if ("--file".equals(arg)) {
+            state.sawArchiveFlag = true;
             state.pendingArgs.addLast(TarArgKind.ARCHIVE);
         } else if ("--directory".equals(arg)) {
             state.pendingArgs.addLast(TarArgKind.VALUE);
-        } else if (arg.startsWith("--file=") && hasRemoteColonSpec(arg.substring("--file=".length()), allowWindowsDrive)) {
-            state.sawRemoteColonSpec = true;
+        } else if (arg.startsWith("--file=")) {
+            state.sawArchiveFlag = true;
+            if (hasRemoteColonSpec(arg.substring("--file=".length()), allowWindowsDrive)) {
+                state.sawRemoteColonSpec = true;
+            }
         }
         return false;
     }
@@ -185,6 +190,7 @@ final class SharedCommandUtilityRules {
                 continue;
             }
             if (ch == 'f') {
+                state.sawArchiveFlag = true;
                 if (k + 1 < arg.length()) {
                     state.sawRemoteColonSpec |= hasRemoteColonSpec(arg.substring(k + 1), allowWindowsDrive);
                 } else {
@@ -209,6 +215,7 @@ final class SharedCommandUtilityRules {
             if (ch == 't') {
                 state.explicitReadOnly = true;
             } else if (ch == 'f') {
+                state.sawArchiveFlag = true;
                 state.pendingArgs.addLast(TarArgKind.ARCHIVE);
             } else if (ch == 'C') {
                 state.pendingArgs.addLast(TarArgKind.VALUE);

@@ -515,8 +515,10 @@ public final class WindowsCommandLineGrammar implements CommandLineGrammar {
             if (trimmed.startsWith("-") || trimmed.startsWith("/")) {
                 int colon = trimmed.indexOf(':');
                 int eq = trimmed.indexOf('=');
-                int sep = colon > 0 && eq > 0 ? Math.min(colon, eq) : Math.max(colon, eq);
-                if (sep > 0 && hasUncInSemicolonList(trimmed.substring(sep + 1))) {
+                if (colon > 0 && hasUncInSemicolonList(trimmed.substring(colon + 1))) {
+                    return true;
+                }
+                if (eq > 0 && hasUncInSemicolonList(trimmed.substring(eq + 1))) {
                     return true;
                 }
                 if (trimmed.startsWith("-") && !trimmed.startsWith("--") && hasGluedShortOptionUnc(trimmed)) {

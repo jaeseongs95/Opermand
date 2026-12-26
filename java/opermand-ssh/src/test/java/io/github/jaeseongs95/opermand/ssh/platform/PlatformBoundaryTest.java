@@ -399,12 +399,12 @@ class PlatformBoundaryTest {
         // Control chars in arguments exercise all jsonString branches (\b, \f, \t, \u0001, double-quote, backslash)
         SourceArguments specialArgs = new SourceArguments(List.of("a\"b\\c\bd\fe\tf\u0001g"));
         PreparedCommand tagged = receiver.prepareWindows(source, specialArgs, cwd, py, false, "exec_tag-1.2");
-        assertThat(tagged.commandLine()).contains("$__opermandTag='exec_tag-1.2';");
+        assertThat(tagged.commandLine()).contains("Set-Variable __opermandTag 'exec_tag-1.2';");
         String frame = new String(tagged.stdin().bytes(), StandardCharsets.UTF_8);
         assertThat(frame).contains("\\\"b\\\\c\\bd\\fe\\tf\\u0001g");
 
         PreparedCommand blankTag = receiver.prepareWindows(source, SourceArguments.none(), cwd, py, true, "   ");
-        assertThat(blankTag.commandLine()).doesNotContain("$__opermandTag");
+        assertThat(blankTag.commandLine()).doesNotContain("__opermandTag");
 
         assertThatThrownBy(() -> receiver.prepareWindows(source, SourceArguments.none(), cwd, py, false, "bad tag!"))
             .isInstanceOf(IllegalArgumentException.class);

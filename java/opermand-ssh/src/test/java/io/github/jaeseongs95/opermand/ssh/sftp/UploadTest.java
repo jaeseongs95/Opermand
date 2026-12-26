@@ -736,7 +736,16 @@ class UploadTest {
                 () -> testBed.transfer().upload(testBed.upload("/race.bin", first, OverwriteMode.FAIL_IF_EXISTS), TransferBed.source(first), testBed.control()), executor);
             CompletableFuture<UploadResult> other = CompletableFuture.supplyAsync(
                 () -> testBed.transfer().upload(testBed.upload("/race.bin", second, OverwriteMode.FAIL_IF_EXISTS), TransferBed.source(second), testBed.control()), executor);
-            List<UploadResult> results = List.of(one.get(), other.get());
+            List<UploadResult> results;
+            try {
+                results = List.of(
+                    one.get(30, java.util.concurrent.TimeUnit.SECONDS),
+                    other.get(30, java.util.concurrent.TimeUnit.SECONDS)
+                );
+            } finally {
+                one.cancel(true);
+                other.cancel(true);
+            }
 
             assertThat(results.stream().filter(result -> result instanceof UploadResult.Published).count()).as("published, results: %s", results).isEqualTo(1);
             assertThat(results.stream().filter(result -> result instanceof UploadResult.Refused refused && refused.code() == TransferErrorCode.DESTINATION_EXISTS).count())

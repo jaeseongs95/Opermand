@@ -5,7 +5,7 @@ n=0
 v=None
 c=None
 try:
- if len(sys.argv)<3: raise ValueError()
+ if len(sys.argv)!=3: raise ValueError()
  n=int(sys.argv[1])
 except Exception: sys.exit(125)
 if not 0<n<=24576: sys.exit(125)
@@ -16,7 +16,7 @@ try:
  h=int(b[:p])
  if not 0<h<=8192: raise ValueError()
  v=json.loads(b[p:p+h].decode('utf-8','strict'))
- if type(v) is not dict or type(v['sourceBytes']) is not int or type(v['sourceSha256']) is not str or type(v['elevate']) is not bool or type(v['cwd']) is not str or type(v['argv']) is not list or not all(type(x) is str for x in v['argv']): raise ValueError()
+ if type(v) is not dict or set(v)!=set(('sourceBytes','sourceSha256','argv','cwd','elevate')) or type(v['sourceBytes']) is not int or type(v['sourceSha256']) is not str or type(v['elevate']) is not bool or type(v['cwd']) is not str or type(v['argv']) is not list or not all(type(x) is str for x in v['argv']): raise ValueError()
  b=b[p+h:]
  if not 0<len(b)<=16384 or len(b)!=v['sourceBytes'] or hashlib.sha256(b).hexdigest()!=v['sourceSha256']: raise ValueError()
 except Exception: sys.exit(125)

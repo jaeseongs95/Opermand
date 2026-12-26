@@ -1,13 +1,10 @@
 package io.github.jaeseongs95.opermand.ssh.platform;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.nio.ByteBuffer;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
-import java.util.Base64;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -15,8 +12,6 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.zip.Deflater;
-import java.util.zip.GZIPOutputStream;
 
 import org.springframework.core.io.ClassPathResource;
 
@@ -87,21 +82,6 @@ public final class RemoteScripts {
         return filled.toString();
     }
 
-    /**
-     * The base64 text of the gzip form of the UTF-8 bytes of the text, compressed as far as the JDK goes. A receiver that is sent in this form fits the line the
-     * target's shell accepts even with a working directory and a native preparation in it. The bytes may differ from another gzip implementation; unpacked they are the same.
-     */
-    public String gzipBase64(String text) {
-        Objects.requireNonNull(text, "text");
-        ByteArrayOutputStream packed = new ByteArrayOutputStream();
-        try (GZIPOutputStream gzip = new BestGzipOutputStream(packed)) {
-            gzip.write(text.getBytes(StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            throw new IllegalStateException("Packing a text into memory failed", e);
-        }
-        return Base64.getEncoder().encodeToString(packed.toByteArray());
-    }
-
     private static String withoutFinalLineBreak(String text) {
         return text.endsWith("\n") ? text.substring(0, text.length() - 1) : text;
     }
@@ -114,15 +94,6 @@ public final class RemoteScripts {
             return decoded.replace("\r\n", "\n");
         } catch (IOException e) {
             throw new IllegalStateException("The fixed script " + DIRECTORY + script.resourceName() + " cannot be read as UTF-8 from the classpath", e);
-        }
-    }
-
-    /** A gzip stream at the best compression level: {@link GZIPOutputStream} has no constructor for it, but its deflater is open to a subclass. */
-    private static final class BestGzipOutputStream extends GZIPOutputStream {
-
-        BestGzipOutputStream(OutputStream out) throws IOException {
-            super(out);
-            def.setLevel(Deflater.BEST_COMPRESSION);
         }
     }
 }

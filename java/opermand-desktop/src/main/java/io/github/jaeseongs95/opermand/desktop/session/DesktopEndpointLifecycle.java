@@ -225,14 +225,15 @@ final class DesktopEndpointLifecycle {
             leaseExpiresAt
         );
 
-        RfbSessionOptions rfbOptions = new RfbSessionOptions(
-            endpoint.vncPassword() == null && settings.allowAttachedRfbNoneSecurity(),
-            settings.maxPixels(),
-            settings.connectTimeout(),
-            settings.observeTimeout(),
-            endpoint.vncPassword()
-        );
+        RfbSessionOptions rfbOptions;
         try {
+            rfbOptions = new RfbSessionOptions(
+                endpoint.vncPassword() == null && settings.allowAttachedRfbNoneSecurity(),
+                settings.maxPixels(),
+                settings.connectTimeout(),
+                settings.observeTimeout(),
+                endpoint.vncPassword()
+            );
             return rfbClientFactory.open(LOOPBACK_HOST, forward.localPort(), rfbOptions, cancelSource);
         } catch (RuntimeException | Error ex) {
             try {
@@ -276,7 +277,7 @@ final class DesktopEndpointLifecycle {
         }
         try {
             executor.execute(() -> releaseEndpointSync(target, targetRevision, endpoint, sessionId));
-        } catch (TaskRejectedException ex) {
+        } catch (java.util.concurrent.RejectedExecutionException ex) {
             LOG.warn("Async managed Xvnc teardown queue rejected session {}", sessionId, ex);
         }
     }

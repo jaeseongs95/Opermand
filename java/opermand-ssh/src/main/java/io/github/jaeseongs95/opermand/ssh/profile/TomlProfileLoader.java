@@ -94,7 +94,12 @@ public final class TomlProfileLoader {
 
     private String readText(Path path) {
         try {
-            return Files.readString(path, StandardCharsets.UTF_8);
+            byte[] raw = Files.readAllBytes(path);
+            return StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(raw))
+                .toString();
         } catch (NoSuchFileException e) {
             throw new ConfigNotFoundException(path.toString(), e);
         } catch (IOException e) {

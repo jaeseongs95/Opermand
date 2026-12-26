@@ -210,11 +210,24 @@ class WindowsMetadataPreservingReplacerTest {
     @Tag("windows-only")
     @DisplayName("Real PowerShell replacement preserves protected explicit NTFS DACL, owner, Low integrity label, and creation time, and refuses NTFS junctions and read-only targets")
     void realPowerShellReplacementPreservesNtfsMetadataAndRefusesReparsePoints(@TempDir Path tempDir) throws IOException, InterruptedException {
+        String psExe = io.github.jaeseongs95.opermand.ssh.profile.TestFiles.resolveWindowsSystemExecutable(
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe"
+        );
+        String icaclsExe = io.github.jaeseongs95.opermand.ssh.profile.TestFiles.resolveWindowsSystemExecutable(
+            "System32", "icacls.exe"
+        );
+        String encodedIcacls = Base64.getEncoder().encodeToString(icaclsExe.getBytes(StandardCharsets.UTF_8));
         RemoteExecutor localPowershellExecutor = (request, _, _) -> {
             try {
+                String line = request.command().commandLine();
+                String marker = " -EncodedCommand ";
+                int idx = line.indexOf(marker);
+                assertThat(idx).as("expected -EncodedCommand in %s", line).isPositive();
+                String encoded = line.substring(idx + marker.length());
                 io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
                     io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
-                        new ProcessBuilder(request.command().commandLine().split(" ")),
+                        new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+                            "-InputFormat", "Text", "-OutputFormat", "Text", "-EncodedCommand", encoded),
                         request.command().stdin().bytes(),
                         20
                     );
@@ -234,7 +247,8 @@ class WindowsMetadataPreservingReplacerTest {
         Path targetFile = Files.writeString(realDir.resolve("target.txt"), "original-bytes", StandardCharsets.UTF_8);
         String encodedTarget = Base64.getEncoder().encodeToString(targetFile.toString().getBytes(StandardCharsets.UTF_8));
         String setupAndInspectScript = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';"
-            + "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encodedTarget + "'));"
+            + "$p=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + encodedTarget + "'));"
+            + "$icacls=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + encodedIcacls + "'));"
             + "$t=New-Object DateTime(2020,1,2,3,4,5,[DateTimeKind]::Utc);"
             + "[IO.File]::SetCreationTimeUtc($p,$t);"
             + "$acl=Get-Acl -LiteralPath $p;"
@@ -243,22 +257,23 @@ class WindowsMetadataPreservingReplacerTest {
             + "$u=[Security.Principal.WindowsIdentity]::GetCurrent().Name;"
             + "$acl.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule($u,'FullControl','Allow')));"
             + "Set-Acl -LiteralPath $p -AclObject $acl;"
-            + "& icacls.exe $p /setintegritylevel Low | Out-Null;"
+            + "& $icacls $p /setintegritylevel Low | Out-Null;"
             + "if($LASTEXITCODE -ne 0){exit 11};"
             + "Write-Output ('SDDL=' + (Get-Acl -LiteralPath $p).Sddl);"
             + "Write-Output ('CTIME=' + [IO.File]::GetCreationTimeUtc($p).ToString('o'));"
             + "$save=$p + '.sddl.tmp';"
-            + "try{& icacls.exe $p /save $save | Out-Null;"
+            + "try{& $icacls $p /save $save | Out-Null;"
             + "if($LASTEXITCODE -ne 0){exit 12};"
             + "$saved=([IO.File]::ReadAllText($save,[Text.Encoding]::Unicode) -replace \"`r?`n\",' | ');"
             + "Write-Output ('ICACLS_SDDL=' + $saved)}finally{if([IO.File]::Exists($save)){[IO.File]::Delete($save)}};"
             + "exit 0";
         String inspectScript = "$ErrorActionPreference='Stop';$ProgressPreference='SilentlyContinue';"
-            + "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + encodedTarget + "'));"
+            + "$p=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + encodedTarget + "'));"
+            + "$icacls=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + encodedIcacls + "'));"
             + "Write-Output ('SDDL=' + (Get-Acl -LiteralPath $p).Sddl);"
             + "Write-Output ('CTIME=' + [IO.File]::GetCreationTimeUtc($p).ToString('o'));"
             + "$save=$p + '.sddl.tmp';"
-            + "try{& icacls.exe $p /save $save | Out-Null;"
+            + "try{& $icacls $p /save $save | Out-Null;"
             + "if($LASTEXITCODE -ne 0){exit 12};"
             + "$saved=([IO.File]::ReadAllText($save,[Text.Encoding]::Unicode) -replace \"`r?`n\",' | ');"
             + "Write-Output ('ICACLS_SDDL=' + $saved)}finally{if([IO.File]::Exists($save)){[IO.File]::Delete($save)}};"
@@ -333,10 +348,13 @@ class WindowsMetadataPreservingReplacerTest {
     }
 
     private static String runLocalPowerShell(String script) throws IOException, InterruptedException {
+        String psExe = io.github.jaeseongs95.opermand.ssh.profile.TestFiles.resolveWindowsSystemExecutable(
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe"
+        );
         String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
         io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
             io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
-                new ProcessBuilder("powershell.exe", "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
+                new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded),
                 new byte[0],
                 20
             );

@@ -50,7 +50,7 @@ public final class WindowsReparseProbe implements HiddenLinkProbe {
      * anything else, so that it does not depend on the caller.
      */
     private static final String SCRIPT = "$ErrorActionPreference='Stop';"
-        + "$p=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('" + PLACEHOLDER + "')).Replace('/','\\');"
+        + "$p=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('" + PLACEHOLDER + "')).Replace('/','\\');"
         + "if($p -notmatch '^[A-Za-z]:\\\\.'){exit " + UNREADABLE + "};"
         + "$c=$p.Substring(0,3);"
         + "foreach($x in $p.Substring(3).Split('\\')){$c=[IO.Path]::Combine($c,$x);"

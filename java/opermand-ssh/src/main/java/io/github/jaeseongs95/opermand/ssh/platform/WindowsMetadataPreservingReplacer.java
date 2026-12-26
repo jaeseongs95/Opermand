@@ -43,6 +43,11 @@ import org.springframework.util.unit.DataSize;
  * without following links, rejecting any reparse point or directory target. On success the displaced original remains at
  * {@code backupName} so {@link io.github.jaeseongs95.opermand.ssh.sftp.AtomicReplacer} can read back the replaced file
  * over SFTP and either delete the backup or roll back.
+ *
+ * <p><b>Threat-model constraint:</b> Win32 {@code ReplaceFileW} operates on path names rather than pinned open file
+ * handles, so a hostile co-tenant with write access to an ancestor directory could theoretically swap a path component
+ * between the {@code GetAttributes} check and {@code File.Replace}. Target directories used for metadata-preserving
+ * replacement must therefore be restricted to trusted owners (no untrusted concurrent directory writers).
  */
 public final class WindowsMetadataPreservingReplacer implements MetadataPreservingReplacer {
 
@@ -71,9 +76,9 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
      */
     private static final String SCRIPT = ("""
         $ErrorActionPreference='Stop';
-        $dst=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@@DST@@')).Replace('/','\\');
-        $tmpName=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@@TMP@@'));
-        $bakName=[Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('@@BAK@@'));
+        $dst=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('@@DST@@')).Replace('/','\\');
+        $tmpName=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('@@TMP@@'));
+        $bakName=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('@@BAK@@'));
         if($dst -notmatch '^[A-Za-z]:\\\\.' -or $dst.IndexOf(':',2) -ge 0 -or $tmpName -notmatch '^\\.opermand-[0-9a-f]+\\.part$' -or $bakName -notmatch '^\\.opermand-bak-[0-9a-f]+$'){exit %d};
         $dir=[IO.Path]::GetDirectoryName($dst);
         $src=[IO.Path]::Combine($dir,$tmpName);
@@ -104,7 +109,7 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
         catch{exit %d};
         if($bakExists){if($ba -band [IO.FileAttributes]::ReparsePoint){exit %d};exit %d};
         # Best-effort TakeOwnership grant for non-elevated tokens lacking SeRestorePrivilege; File.Replace below fails closed.
-        try{$fi=New-Object IO.FileInfo($src);$sc=$fi.GetAccessControl([Security.AccessControl.AccessControlSections]::Access);$sc.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,[Security.AccessControl.FileSystemRights]::TakeOwnership,[Security.AccessControl.AccessControlType]::Allow)));$fi.SetAccessControl($sc)}catch{Write-Verbose ('TakeOwnership grant skipped: ' + $_.Exception.GetType().Name)};
+        try{$fi=New-Object IO.FileInfo($src);$sc=$fi.GetAccessControl([Security.AccessControl.AccessControlSections]::Access);$sc.AddAccessRule((New-Object Security.AccessControl.FileSystemAccessRule([Security.Principal.WindowsIdentity]::GetCurrent().User,[Security.AccessControl.FileSystemRights]::TakeOwnership,[Security.AccessControl.AccessControlType]::Allow)));$fi.SetAccessControl($sc)}catch [UnauthorizedAccessException],[Security.AccessControl.PrivilegeNotHeldException]{Write-Verbose ('TakeOwnership grant skipped: ' + $_.Exception.GetType().Name)}catch{exit %d};
         try{[IO.File]::Replace($src,$dst,$bak,$false);exit 0}
         catch [UnauthorizedAccessException]{$bp=$true;try{[void][IO.File]::GetAttributes($bak)}catch [IO.FileNotFoundException]{$bp=$false}catch{$bp=$true};if($bp){exit %d};exit %d}
         catch{$bp=$true;try{[void][IO.File]::GetAttributes($bak)}catch [IO.FileNotFoundException]{$bp=$false}catch{$bp=$true};if($bp){exit %d};exit %d}
@@ -114,6 +119,7 @@ public final class WindowsMetadataPreservingReplacer implements MetadataPreservi
             EXIT_UNSAFE_PATH, EXIT_UNSAFE_PATH, EXIT_UNSAFE_PATH,
             EXIT_FILE_CHANGED, EXIT_PERMISSION_DENIED, EXIT_STAGING_UNAVAILABLE, EXIT_UNSAFE_PATH,
             EXIT_FILE_CHANGED, EXIT_PERMISSION_DENIED, EXIT_STAGING_UNAVAILABLE, EXIT_UNSAFE_PATH, EXIT_FILE_CHANGED,
+            EXIT_STAGING_UNAVAILABLE,
             EXIT_RESTORE_UNCONFIRMED, EXIT_PERMISSION_DENIED,
             EXIT_RESTORE_UNCONFIRMED, EXIT_STAGING_UNAVAILABLE
         );

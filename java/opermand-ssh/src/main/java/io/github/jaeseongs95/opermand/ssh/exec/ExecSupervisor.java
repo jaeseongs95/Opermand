@@ -166,6 +166,11 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
             try {
                 // The permit goes back only when the channel is closed (or MINA's own close timeout has passed), so the session never has more channels than it permits.
                 channel.close(false).await(closeTimeout);
+            } catch (java.io.InterruptedIOException e) {
+                if (!(e instanceof java.net.SocketTimeoutException)) {
+                    Thread.currentThread().interrupt();
+                }
+                LOG.debug("Waiting for exec channel close was interrupted", e);
             } catch (IOException e) {
                 LOG.debug("Waiting for exec channel close ended early", e);
             }
@@ -186,6 +191,10 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
 
     boolean isProcessTreeCleanupConfirmed() {
         return processTreeCleanupConfirmed;
+    }
+
+    boolean isSettled() {
+        return settled.isDone();
     }
 
     void closeQuietly(Closeable stream) {
@@ -470,6 +479,11 @@ final class ExecSupervisor implements SupervisedExecChannel.Events {
                     LOG.warn("Remote process-tree cleanup finished without success confirmation (exit status={})", exitStatus);
                 }
             }
+        } catch (java.io.InterruptedIOException e) {
+            if (!(e instanceof java.net.SocketTimeoutException)) {
+                Thread.currentThread().interrupt();
+            }
+            LOG.warn("Remote process-tree cleanup was interrupted", e);
         } catch (IOException | RuntimeException e) {
             LOG.warn("Remote process-tree cleanup failed", e);
         } finally {

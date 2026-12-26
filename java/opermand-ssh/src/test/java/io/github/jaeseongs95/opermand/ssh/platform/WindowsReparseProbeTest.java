@@ -164,11 +164,20 @@ class WindowsReparseProbeTest {
     }
 
     private static RemoteExecutor localPowerShellExecutor() {
+        String psExe = io.github.jaeseongs95.opermand.ssh.profile.TestFiles.resolveWindowsSystemExecutable(
+            "System32", "WindowsPowerShell", "v1.0", "powershell.exe"
+        );
         return (request, _, _) -> {
             try {
+                String line = request.command().commandLine();
+                String marker = " -EncodedCommand ";
+                int idx = line.indexOf(marker);
+                assertThat(idx).as("expected -EncodedCommand in %s", line).isPositive();
+                String encoded = line.substring(idx + marker.length());
                 io.github.jaeseongs95.opermand.ssh.profile.TestFiles.HelperProcessResult result =
                     io.github.jaeseongs95.opermand.ssh.profile.TestFiles.runHelperProcess(
-                        new ProcessBuilder("cmd.exe", "/c", request.command().commandLine()),
+                        new ProcessBuilder(psExe, "-NoLogo", "-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden",
+                            "-InputFormat", "Text", "-OutputFormat", "Text", "-EncodedCommand", encoded),
                         request.command().stdin().bytes(),
                         20
                     );

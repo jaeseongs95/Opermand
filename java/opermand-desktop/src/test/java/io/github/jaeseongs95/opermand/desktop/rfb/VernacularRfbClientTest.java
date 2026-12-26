@@ -323,7 +323,7 @@ class VernacularRfbClientTest {
                 assertThatThrownBy(() -> client.observe(Duration.ofSeconds(2)))
                     .isInstanceOf(DesktopFailureException.class)
                     .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode())
-                        .isIn(DesktopErrorCode.DESKTOP_INVALID_FRAME, DesktopErrorCode.DESKTOP_TRANSPORT_CLOSED));
+                        .isEqualTo(DesktopErrorCode.DESKTOP_INVALID_FRAME));
             }
         }
     }
@@ -342,10 +342,12 @@ class VernacularRfbClientTest {
         unconnected.close();
 
         // 2. Socket setSoTimeout throwing SocketTimeoutException -> DESKTOP_START_TIMEOUT and IOException -> DESKTOP_TRANSPORT_FAILED
-        VernacularRfbClientFactory setSoFailFactory = createSetSoFailFactory();
+        java.util.concurrent.atomic.AtomicInteger observedTimeout = new java.util.concurrent.atomic.AtomicInteger(-1);
+        VernacularRfbClientFactory setSoFailFactory = createSetSoFailFactory(observedTimeout);
         assertOpenFails(setSoFailFactory, "127.0.0.1", 5900,
             new RfbSessionOptions(true, 4_194_304, Duration.ofMillis((long) Integer.MAX_VALUE + 500L), Duration.ofSeconds(1)),
             new CancelSource(), DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
+        assertThat(observedTimeout.get()).isEqualTo(Integer.MAX_VALUE);
 
         // 3. Mid-connect cancel with a socket whose close() throws IOException (exercises factory closeQuietly catch)
         CancelSource midCancel = new CancelSource();
@@ -362,7 +364,24 @@ class VernacularRfbClientTest {
         assertOpenFails(midCancelCloseFailFactory, "127.0.0.1", 5900, RfbSessionOptions.defaults(true), midCancel,
             DesktopErrorCode.DESKTOP_CLOSED);
 
-        // 4. defaultConnect IO failure on closed port
+        // 4. VernacularRfbClientFactory.open closes socket and preserves Error (attaching close failure as suppressed)
+        AtomicBoolean errorSocketClosed = new AtomicBoolean();
+        VernacularRfbClientFactory errorOnSetSoFactory = new VernacularRfbClientFactory(classifier, (_, _, _) -> new Socket() {
+            @Override public InputStream getInputStream() { return new ByteArrayInputStream(new byte[0]); }
+            @Override public OutputStream getOutputStream() { return new ByteArrayOutputStream(); }
+            @Override public synchronized void setSoTimeout(int timeout) { throw new AssertionError("fatal setSo error"); }
+            @Override public synchronized void close() {
+                errorSocketClosed.set(true);
+                throw new IllegalStateException("secondary close failure");
+            }
+        });
+        assertThatThrownBy(() -> errorOnSetSoFactory.open("127.0.0.1", 5900, RfbSessionOptions.defaults(true), new CancelSource()))
+            .isInstanceOf(AssertionError.class)
+            .hasMessageContaining("fatal setSo error")
+            .satisfies(ex -> assertThat(ex.getSuppressed()).hasSize(1));
+        assertThat(errorSocketClosed.get()).isTrue();
+
+        // 5. defaultConnect IO failure on closed port
         int closedPort;
         try (ServerSocket ss = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
             closedPort = ss.getLocalPort();
@@ -598,7 +617,8 @@ class VernacularRfbClientTest {
 
         // 3. Streams succeed, setSoTimeout throws SocketException, and close() throws IOException -> exercises clampMillis > MAX_VALUE, connect IOException catch, and close() catch
         AtomicBoolean closeAttempted = new AtomicBoolean();
-        VernacularRfbClientFactory setSoFailFactory = createFailingSetSoFactory(closeAttempted);
+        java.util.concurrent.atomic.AtomicInteger observedClamped = new java.util.concurrent.atomic.AtomicInteger(-1);
+        VernacularRfbClientFactory setSoFailFactory = createFailingSetSoFactory(closeAttempted, observedClamped);
         RfbSessionOptions hugeTimeout = new RfbSessionOptions(
             true,
             4_194_304,
@@ -607,7 +627,9 @@ class VernacularRfbClientTest {
         );
         assertOpenFails(setSoFailFactory, "127.0.0.1", 5900, hugeTimeout, new CancelSource(),
             DesktopErrorCode.DESKTOP_TRANSPORT_FAILED);
+        assertThat(observedClamped.get()).isEqualTo(Integer.MAX_VALUE);
         assertThat(closeAttempted.get()).isTrue();
+        assertThat(VernacularRfbClientFactory.clampDurationToIntMillis(Duration.ofSeconds(Long.MAX_VALUE))).isEqualTo(Integer.MAX_VALUE);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3522")
@@ -869,12 +891,15 @@ class VernacularRfbClientTest {
             CountDownLatch sent1 = new CountDownLatch(1);
             server.enqueue(new FrameDirective(4, 3, 0x112233, false, sent1, null));
 
-            try (RfbClientPort client = factory.open("127.0.0.1", server.port(), RfbSessionOptions.defaults(true), new CancelSource())) {
+            try (RfbClientPort port = factory.open("127.0.0.1", server.port(), RfbSessionOptions.defaults(true), new CancelSource())) {
+                VernacularRfbClient client = (VernacularRfbClient) port;
                 DesktopFrame frame1 = client.observe(Duration.ofSeconds(5));
                 assertThat(frame1.width()).isEqualTo(4);
                 assertThat(frame1.height()).isEqualTo(3);
                 assertThat(frame1.geometryRevision()).isEqualTo(1L);
                 assertThat(readPixelRgb(frame1.pngBytes())).isEqualTo(0x112233);
+                int encodesAfterFrame1 = client.pngEncodeCount();
+                assertThat(encodesAfterFrame1).isEqualTo(1);
 
                 // Frame 2: identical pixels & geometry -> new RawSnapshot triggers content-equality PNG cache hit
                 CountDownLatch sent2 = new CountDownLatch(1);
@@ -885,6 +910,7 @@ class VernacularRfbClientTest {
                 DesktopFrame frame2 = client.observe(Duration.ofSeconds(5));
                 assertThat(frame2.pngBytes()).containsExactly(frame1.pngBytes());
                 assertThat(frame2.geometryRevision()).isEqualTo(1L);
+                assertThat(client.pngEncodeCount()).isEqualTo(encodesAfterFrame1);
 
                 // Frame 3: same dimensions (4x3) with changed pixel color -> PNG cache miss & re-encode
                 CountDownLatch sent3 = new CountDownLatch(1);
@@ -894,6 +920,7 @@ class VernacularRfbClientTest {
                 assertThat(frame3.width()).isEqualTo(4);
                 assertThat(frame3.height()).isEqualTo(3);
                 assertThat(frame3.geometryRevision()).isEqualTo(1L);
+                assertThat(client.pngEncodeCount()).isGreaterThan(encodesAfterFrame1);
 
                 // Frame 4: height change (4x3 -> 4x4) -> increments geometryRevision and re-encodes
                 CountDownLatch sent4 = new CountDownLatch(1);
@@ -938,6 +965,81 @@ class VernacularRfbClientTest {
         cappedClient.onScreenUpdate(new com.shinyhut.vernacular.client.rendering.ImageBuffer(5, 5, false));
         assertThat(cappedClient.isClosed()).isTrue();
         assertThat(cappedClient.frameCopyCount()).isZero();
+        assertThatThrownBy(() -> cappedClient.awaitFrame(Duration.ofSeconds(1)))
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_FRAME_LIMIT));
+
+        // 1c. Live connected client receiving oversized frame closes socket without self-join deadlock and records DESKTOP_FRAME_LIMIT
+        try (ScriptedRfbServer oversizeServer = new ScriptedRfbServer(4, 3)) {
+            oversizeServer.start();
+            CountDownLatch sent1 = new CountDownLatch(1);
+            oversizeServer.enqueue(new FrameDirective(4, 3, 0x112233, false, sent1, null));
+            CountDownLatch allowReadExit = new CountDownLatch(1);
+            java.util.concurrent.atomic.AtomicBoolean wrapperClosed = new java.util.concurrent.atomic.AtomicBoolean();
+            VernacularRfbClientFactory stalledReadFactory = new VernacularRfbClientFactory(classifier, (h, p, t) -> {
+                Socket raw = VernacularRfbClientFactory.defaultConnect(h, p, t);
+                return new Socket() {
+                    private final InputStream wrappedIn = new java.io.FilterInputStream(raw.getInputStream()) {
+                        @Override
+                        public int read(byte[] b, int off, int len) throws IOException {
+                            try {
+                                return super.read(b, off, len);
+                            } catch (SocketException closed) {
+                                awaitLatchQuietly(allowReadExit);
+                                throw closed;
+                            }
+                        }
+
+                        @Override
+                        public int read() throws IOException {
+                            try {
+                                return super.read();
+                            } catch (SocketException closed) {
+                                awaitLatchQuietly(allowReadExit);
+                                throw closed;
+                            }
+                        }
+                    };
+
+                    @Override public InputStream getInputStream() { return wrappedIn; }
+                    @Override public OutputStream getOutputStream() throws IOException { return raw.getOutputStream(); }
+                    @Override public synchronized void setSoTimeout(int timeout) throws SocketException { raw.setSoTimeout(timeout); }
+                    @Override public boolean isClosed() { return wrapperClosed.get() || raw.isClosed(); }
+                    @Override public boolean isConnected() { return raw.isConnected(); }
+                    @Override public synchronized void close() throws IOException {
+                        wrapperClosed.set(true);
+                        raw.close();
+                    }
+                };
+            }, 50);
+            RfbSessionOptions tightLimit = new RfbSessionOptions(true, 16, Duration.ofSeconds(5), Duration.ofSeconds(5));
+            try (RfbClientPort port = stalledReadFactory.open("127.0.0.1", oversizeServer.port(), tightLimit, new CancelSource());
+                 SimpleAsyncTaskExecutor eventExec = new SimpleAsyncTaskExecutor("rfb-oversize-evt-")) {
+                VernacularRfbClient liveClient = (VernacularRfbClient) port;
+                assertThat(sent1.await(5, TimeUnit.SECONDS)).isTrue();
+                eventExec.setVirtualThreads(true);
+                java.util.concurrent.CompletableFuture<Void> callback = new java.util.concurrent.CompletableFuture<>();
+                eventExec.execute(() -> {
+                    try {
+                        liveClient.onScreenUpdate(new com.shinyhut.vernacular.client.rendering.ImageBuffer(5, 5, false));
+                        callback.complete(null);
+                    } catch (Throwable ex) {
+                        callback.completeExceptionally(ex);
+                    }
+                });
+                try {
+                    callback.get(1, TimeUnit.SECONDS);
+                    assertThat(wrapperClosed.get()).isTrue();
+                    assertThatThrownBy(() -> liveClient.observe(Duration.ofSeconds(1)))
+                        .isInstanceOf(DesktopFailureException.class)
+                        .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_FRAME_LIMIT));
+                } finally {
+                    allowReadExit.countDown();
+                }
+            } finally {
+                allowReadExit.countDown();
+            }
+        }
 
         // 2. Live RFB session: multiple frames arriving while idle allocate zero copies until observe() runs once,
         // and a repeated observe() without new screen updates performs no additional copy.
@@ -1105,15 +1207,25 @@ class VernacularRfbClientTest {
         RfbClientPort client,
         java.util.function.Predicate<DesktopFrame> predicate
     ) throws InterruptedException {
-        Instant deadline = Clock.systemUTC().instant().plusSeconds(5);
+        long deadlineNanos = System.nanoTime() + TimeUnit.SECONDS.toNanos(5L);
         DesktopFrame latest = client.observe(Duration.ofSeconds(2));
-        while (!predicate.test(latest) && Clock.systemUTC().instant().isBefore(deadline)) {
+        while (!predicate.test(latest) && System.nanoTime() < deadlineNanos) {
             CountDownLatch pause = new CountDownLatch(1);
             assertThat(pause.await(20, TimeUnit.MILLISECONDS)).isFalse();
             latest = client.observe(Duration.ofSeconds(2));
         }
         assertThat(predicate.test(latest)).isTrue();
         return latest;
+    }
+
+    private static void awaitLatchQuietly(CountDownLatch latch) {
+        try {
+            if (!latch.await(5, TimeUnit.SECONDS)) {
+                LOG.debug("Read exit latch timed out in oversized-frame test");
+            }
+        } catch (InterruptedException ex) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     private static void assertOpenFails(
@@ -1133,10 +1245,21 @@ class VernacularRfbClientTest {
             .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(expectedCode));
     }
 
-    private VernacularRfbClientFactory createSetSoFailFactory() {
+    private VernacularRfbClientFactory createSetSoFailFactory(java.util.concurrent.atomic.AtomicInteger observedTimeout) {
         Socket timeoutOnSetSo = new Socket() {
             @Override
+            public InputStream getInputStream() {
+                return new ByteArrayInputStream(new byte[0]);
+            }
+
+            @Override
+            public OutputStream getOutputStream() {
+                return new ByteArrayOutputStream();
+            }
+
+            @Override
             public synchronized void setSoTimeout(int timeout) throws SocketException {
+                observedTimeout.set(timeout);
                 throw new SocketException("setSoTimeout boom");
             }
 
@@ -1148,7 +1271,8 @@ class VernacularRfbClientTest {
         return new VernacularRfbClientFactory(classifier, (_, _, _) -> timeoutOnSetSo);
     }
 
-    private VernacularRfbClientFactory createFailingSetSoFactory(AtomicBoolean closeAttempted) {
+    private VernacularRfbClientFactory createFailingSetSoFactory(AtomicBoolean closeAttempted,
+                                                                 java.util.concurrent.atomic.AtomicInteger observedTimeout) {
         Socket failingSetSoSocket = new Socket() {
             @Override
             public InputStream getInputStream() {
@@ -1162,6 +1286,7 @@ class VernacularRfbClientTest {
 
             @Override
             public synchronized void setSoTimeout(int timeout) throws SocketException {
+                observedTimeout.set(timeout);
                 throw new SocketException("setSoTimeout failed with " + timeout);
             }
 

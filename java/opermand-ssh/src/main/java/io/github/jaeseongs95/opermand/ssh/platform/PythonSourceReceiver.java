@@ -128,8 +128,8 @@ public final class PythonSourceReceiver {
     }
 
     /**
-     * The command of a source run on a Windows target (2.x prepareWindowsPythonSource). The line is {@code powershell.exe ... -Command "<bootstrap>"}; the bootstrap
-     * unpacks a fixed launcher that starts the Python interpreter with the fixed receiver and copies the standard input to it byte by byte. The standard input is the
+     * The command of a source run on a Windows target (2.x prepareWindowsPythonSource). The line is {@code powershell.exe ... -Command "<launcher>"}; the dollar/quote-free
+     * fixed launcher starts the Python interpreter with the fixed receiver and copies the standard input to it byte by byte (no gzip bootstrap). The standard input is the
      * frame: the UTF-8 length of the header, a line break, the JSON header ({@code sourceBytes}, {@code sourceSha256}, {@code argv}, {@code cwd}, {@code elevate}), then
      * the source. When {@code elevate} is true the receiver refuses to run without an administrator token (exit code 126); nothing here asks Windows to raise rights.
      *
@@ -190,11 +190,9 @@ public final class PythonSourceReceiver {
         String launcher = scripts.fill(RemoteScript.WINDOWS_SOURCE_LAUNCHER, Map.of(
             "STDIN_READER", scripts.line(RemoteScript.WINDOWS_STDIN_READER),
             "INTERPRETER_BASE64", Base64.getEncoder().encodeToString(interpreter.value().getBytes(StandardCharsets.UTF_8)),
-            "ARGUMENTS", fixedArguments.replace("'", "''"),
-            "ERROR_REPORT", scripts.line(RemoteScript.WINDOWS_ERROR_REPORT)));
-        String bootstrap = scripts.fill(RemoteScript.WINDOWS_SOURCE_BOOTSTRAP, Map.of("PACKED", scripts.gzipBase64(launcher)));
-        String tagPrefix = executionTag != null && !executionTag.isBlank() ? "$__opermandTag='" + executionTag + "';" : "";
-        return WINDOWS_COMMAND_PREFIX + tagPrefix + bootstrap + "\"";
+            "ARGUMENTS_BASE64", Base64.getEncoder().encodeToString(fixedArguments.getBytes(StandardCharsets.UTF_8))));
+        String tagPrefix = executionTag != null && !executionTag.isBlank() ? "Set-Variable __opermandTag '" + executionTag + "';" : "";
+        return WINDOWS_COMMAND_PREFIX + tagPrefix + launcher + "\"";
     }
 
     /** The revision of the environment a POSIX receiver gives the source: the SHA-256 of the policy text (2.x PYTHON_SOURCE_ENVIRONMENT_REVISION). */

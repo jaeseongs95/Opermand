@@ -382,7 +382,13 @@ public final class EnvironmentCredentialSource implements SshCredentialSource {
             }
         }
         try {
-            return new FileRead.Text(Files.readString(file, StandardCharsets.UTF_8));
+            byte[] raw = Files.readAllBytes(file);
+            String text = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(raw))
+                .toString();
+            return new FileRead.Text(text);
         } catch (IOException e) {
             LOG.warn("{} cannot be read ({})", source, e.getClass().getSimpleName());
             return new FileRead.Unreadable();

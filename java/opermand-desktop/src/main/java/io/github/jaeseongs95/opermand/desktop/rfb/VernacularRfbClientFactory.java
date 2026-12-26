@@ -93,10 +93,10 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
         VernacularRfbClient client = new VernacularRfbClient(classifier, options, targetFramesPerSecond);
         try {
             client.connect(socket);
-        } catch (RuntimeException ex) {
+        } catch (RuntimeException | Error ex) {
             try {
                 client.close();
-            } catch (RuntimeException closeEx) {
+            } catch (RuntimeException | Error closeEx) {
                 ex.addSuppressed(closeEx);
             }
             throw ex;
@@ -112,13 +112,25 @@ public final class VernacularRfbClientFactory implements RfbClientFactory {
 
     static Socket defaultConnect(String host, int port, Duration timeout) throws IOException {
         Socket socket = new Socket();
-        int timeoutMs = (int) Math.clamp(timeout.toMillis(), 1L, Integer.MAX_VALUE);
+        int timeoutMs = clampDurationToIntMillis(timeout);
         try {
             socket.connect(new InetSocketAddress(host, port), timeoutMs);
             return socket;
-        } catch (IOException | RuntimeException ex) {
-            closeQuietly(socket);
+        } catch (IOException | RuntimeException | Error ex) {
+            try {
+                closeQuietly(socket);
+            } catch (RuntimeException | Error closeEx) {
+                ex.addSuppressed(closeEx);
+            }
             throw ex;
+        }
+    }
+
+    static int clampDurationToIntMillis(Duration duration) {
+        try {
+            return (int) Math.clamp(duration.toMillis(), 1L, Integer.MAX_VALUE);
+        } catch (ArithmeticException overflow) {
+            return duration.isNegative() ? 1 : Integer.MAX_VALUE;
         }
     }
 

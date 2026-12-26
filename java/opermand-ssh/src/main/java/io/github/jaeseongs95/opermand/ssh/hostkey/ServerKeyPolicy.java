@@ -80,6 +80,7 @@ public final class ServerKeyPolicy {
                 throw new ProfileConfigException(ProfileConfigException.Code.KNOWN_HOSTS_UNSAFE, "The file of known hosts " + file + " is not a regular file");
             }
             privateFiles.createPrivateFile(file);
+            // Existing symlinks to regular files are intentionally followed (dangling symlinks were refused above) so operator-managed dotfiles work.
             if (!Files.isRegularFile(file)) {
                 throw new ProfileConfigException(ProfileConfigException.Code.KNOWN_HOSTS_UNSAFE, "The file of known hosts " + file + " is not a regular file");
             }

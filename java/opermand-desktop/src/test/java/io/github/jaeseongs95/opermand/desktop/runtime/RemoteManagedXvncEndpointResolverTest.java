@@ -446,16 +446,27 @@ class RemoteManagedXvncEndpointResolverTest {
         foundResolver.releaseEndpoint(currentTarget.target(), emptyEndpoint);
         assertThat(executions).hasSize(2);
 
-        // RuntimeException from RemoteExecutor during teardown is caught and does not propagate
-        RemoteManagedXvncEndpointResolver failingTeardownResolver = new RemoteManagedXvncEndpointResolver(
-            (_, _, _) -> {
-                throw new IllegalStateException("ssh teardown transport lost");
-            },
-            _ -> new TargetLookup.Found(currentTarget),
-            classifier,
-            settings
-        );
-        failingTeardownResolver.releaseEndpoint(currentTarget.target(), currentTarget.revision(), fullEndpoint);
+        // RuntimeException from RemoteExecutor during teardown is caught, logged as WARN, and does not propagate
+        Logger resolverLogger = (Logger) LoggerFactory.getLogger(RemoteManagedXvncEndpointResolver.class);
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.start();
+        resolverLogger.addAppender(appender);
+        try {
+            RemoteManagedXvncEndpointResolver failingTeardownResolver = new RemoteManagedXvncEndpointResolver(
+                (_, _, _) -> {
+                    throw new IllegalStateException("ssh teardown transport lost");
+                },
+                _ -> new TargetLookup.Found(currentTarget),
+                classifier,
+                settings
+            );
+            failingTeardownResolver.releaseEndpoint(currentTarget.target(), currentTarget.revision(), fullEndpoint);
+            assertThat(appender.list)
+                .anySatisfy(event -> assertThat(event.getLevel()).isEqualTo(Level.WARN));
+        } finally {
+            resolverLogger.detachAppender(appender);
+            appender.stop();
+        }
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3533")

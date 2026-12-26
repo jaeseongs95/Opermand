@@ -234,7 +234,7 @@ public class AtomicReplacer {
                 ? new UploadResult.Unconfirmed(new UnconfirmedCause.DurabilityUnconfirmed(), CleanupState.COMPLETE)
                 : new UploadResult.Published(job.expectedSha256(), clock.instant(), method);
             case Backup.Named(String name) -> {
-                CleanupState cleanup = remove(job.client(), job.location().sibling(name));
+                CleanupState cleanup = remove(job.client(), job.location().sibling(name), job.onTransportLost());
                 if (durability == Durability.FAILED) {
                     yield new UploadResult.Unconfirmed(new UnconfirmedCause.DurabilityUnconfirmed(), cleanup);
                 }
@@ -259,7 +259,7 @@ public class AtomicReplacer {
     /** The target did not exist before: its original state comes back by removing the new file, and that is confirmed by looking for it. */
     private UploadResult removeNewFile(ReplaceJob job, SftpFailureClassifier.Verdict.Refusal reason) {
         String name = job.location().file();
-        if (remove(job.client(), name) == CleanupState.COMPLETE && checker.inspect(job.client(), job.location()) instanceof PathInspection.Absent) {
+        if (remove(job.client(), name, job.onTransportLost()) == CleanupState.COMPLETE && checker.inspect(job.client(), job.location()) instanceof PathInspection.Absent) {
             return new UploadResult.RolledBack(reason.code(), reason.diagnostic(), new RestoreEvidence(clock.instant()));
         }
         return new UploadResult.Unconfirmed(new UnconfirmedCause.DurabilityUnconfirmed(), CleanupState.INCOMPLETE);
@@ -286,7 +286,7 @@ public class AtomicReplacer {
         if (!original) {
             return new UploadResult.Unconfirmed(unconfirmed, CleanupState.INCOMPLETE);
         }
-        if (remove(client, job.tempPath()) != CleanupState.COMPLETE) {
+        if (remove(client, job.tempPath(), job.onTransportLost()) != CleanupState.COMPLETE) {
             return new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(job.tempName()), CleanupState.INCOMPLETE);
         }
         return new UploadResult.RolledBack(reason.code(), reason.diagnostic(), new RestoreEvidence(clock.instant()));
@@ -405,7 +405,7 @@ public class AtomicReplacer {
 
     /** The target is unchanged: remove the temporary file and report the refusal, or report that the file could not be removed. */
     private UploadResult refuse(ReplaceJob job, TransferErrorCode code, FileDiagnostic diagnostic) {
-        if (remove(job.client(), job.tempPath()) == CleanupState.COMPLETE) {
+        if (remove(job.client(), job.tempPath(), job.onTransportLost()) == CleanupState.COMPLETE) {
             return new UploadResult.Refused(code, diagnostic, CleanupState.COMPLETE);
         }
         return new UploadResult.Unconfirmed(new UnconfirmedCause.CleanupUnconfirmed(job.tempName()), CleanupState.INCOMPLETE);

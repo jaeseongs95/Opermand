@@ -21,9 +21,10 @@ import org.apache.sshd.sftp.client.SftpClient;
  * @param expectedSha256 the digest of the content that was written and verified in the temporary file
  * @param target optional remote execution target for metadata-preserving replacement (may be {@code null} when SFTP rename is used)
  * @param limits optional transfer limits for metadata-preserving replacement (may be {@code null} when SFTP rename is used)
+ * @param onTransportLost callback invoked when cleanup detects transport loss so the pooled session is discarded
  */
 record ReplaceJob(SftpClient client, SftpLocation location, String tempName, PathInspection original, OverwriteMode overwrite, long expectedSize,
-                  Digest expectedSha256, RemoteTarget target, TransferLimits limits) {
+                  Digest expectedSha256, RemoteTarget target, TransferLimits limits, Runnable onTransportLost) {
 
     ReplaceJob {
         Objects.requireNonNull(client, "client");
@@ -32,6 +33,7 @@ record ReplaceJob(SftpClient client, SftpLocation location, String tempName, Pat
         Objects.requireNonNull(original, "original");
         Objects.requireNonNull(overwrite, "overwrite");
         Objects.requireNonNull(expectedSha256, "expectedSha256");
+        onTransportLost = onTransportLost != null ? onTransportLost : () -> { };
         if (!(original instanceof PathInspection.Absent) && !(original instanceof PathInspection.Present)) {
             throw new IllegalArgumentException("The original is a file that exists or one that does not");
         }
@@ -42,7 +44,12 @@ record ReplaceJob(SftpClient client, SftpLocation location, String tempName, Pat
 
     ReplaceJob(SftpClient client, SftpLocation location, String tempName, PathInspection original, OverwriteMode overwrite, long expectedSize,
                Digest expectedSha256) {
-        this(client, location, tempName, original, overwrite, expectedSize, expectedSha256, null, null);
+        this(client, location, tempName, original, overwrite, expectedSize, expectedSha256, null, null, () -> { });
+    }
+
+    ReplaceJob(SftpClient client, SftpLocation location, String tempName, PathInspection original, OverwriteMode overwrite, long expectedSize,
+               Digest expectedSha256, RemoteTarget target, TransferLimits limits) {
+        this(client, location, tempName, original, overwrite, expectedSize, expectedSha256, target, limits, () -> { });
     }
 
     /** The SFTP path of the temporary file. */

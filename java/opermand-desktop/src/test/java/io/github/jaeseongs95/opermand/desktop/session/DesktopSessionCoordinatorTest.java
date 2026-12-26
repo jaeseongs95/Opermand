@@ -831,11 +831,9 @@ class DesktopSessionCoordinatorTest {
                     }
                 });
                 closeAllFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
-                try {
-                    openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS);
-                } catch (java.util.concurrent.ExecutionException ex) {
-                    assertThat(ex.getCause()).isInstanceOf(DesktopFailureException.class);
-                }
+                assertThatThrownBy(() -> openFuture.get(5, java.util.concurrent.TimeUnit.SECONDS))
+                    .isInstanceOf(java.util.concurrent.ExecutionException.class)
+                    .hasCauseInstanceOf(DesktopFailureException.class);
                 assertThat(closeAllReturnedBeforeReserve.get()).isFalse();
                 assertThat(reserveDoneAtCloseAllReturn.get())
                     .as("closeAll must wait for an in-flight admissionLock reservation before snapshotting sessions")
@@ -1468,30 +1466,36 @@ class DesktopSessionCoordinatorTest {
 
         @Override
         public boolean closeIfOpen(String sessionId, long expectedVersion, Instant closedAt) {
-            DesktopLeaseRecord current = bySession.get(sessionId);
-            if (current == null || current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
-                return false;
-            }
-            bySession.put(sessionId, new DesktopLeaseRecord(
-                current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
-                current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.CLOSED,
-                current.openedAt(), current.expiresAt(), closedAt, current.version() + 1L, current.owner()
-            ));
-            return true;
+            java.util.concurrent.atomic.AtomicBoolean updated = new java.util.concurrent.atomic.AtomicBoolean();
+            bySession.computeIfPresent(sessionId, (_, current) -> {
+                if (current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
+                    return current;
+                }
+                updated.set(true);
+                return new DesktopLeaseRecord(
+                    current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
+                    current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.CLOSED,
+                    current.openedAt(), current.expiresAt(), closedAt, current.version() + 1L, current.owner()
+                );
+            });
+            return updated.get();
         }
 
         @Override
         public boolean expireIfOpen(String sessionId, long expectedVersion, Instant expiredAt) {
-            DesktopLeaseRecord current = bySession.get(sessionId);
-            if (current == null || current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
-                return false;
-            }
-            bySession.put(sessionId, new DesktopLeaseRecord(
-                current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
-                current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.EXPIRED,
-                current.openedAt(), current.expiresAt(), expiredAt, current.version() + 1L, current.owner()
-            ));
-            return true;
+            java.util.concurrent.atomic.AtomicBoolean updated = new java.util.concurrent.atomic.AtomicBoolean();
+            bySession.computeIfPresent(sessionId, (_, current) -> {
+                if (current.state() != DesktopLeaseState.OPEN || current.version() != expectedVersion) {
+                    return current;
+                }
+                updated.set(true);
+                return new DesktopLeaseRecord(
+                    current.sessionId(), current.operationKey(), current.inputDigest(), current.targetId(),
+                    current.targetRevision(), current.backend(), current.epoch(), DesktopLeaseState.EXPIRED,
+                    current.openedAt(), current.expiresAt(), expiredAt, current.version() + 1L, current.owner()
+                );
+            });
+            return updated.get();
         }
 
         @Override
@@ -2209,7 +2213,8 @@ class DesktopSessionCoordinatorTest {
         DesktopSessionSnapshot first = coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-1-0000000001"));
         assertThat(first.state()).isEqualTo(DesktopSessionState.OPEN);
         assertThatThrownBy(() -> coord.open(OWNER_1, rfb.target().id(), rfb.revision(), new RequestKey("op-reap-2-0000000001")))
-            .isInstanceOf(DesktopFailureException.class);
+            .isInstanceOf(DesktopFailureException.class)
+            .satisfies(ex -> assertThat(((DesktopFailureException) ex).errorCode()).isEqualTo(DesktopErrorCode.DESKTOP_RESOURCE_BUSY));
 
         // Advance past idle TTL (2m) -> eager reap on open() reclaims capacity without close()
         clock.advance(Duration.ofMinutes(3));
@@ -4465,6 +4470,57 @@ class DesktopSessionCoordinatorTest {
         assertThat(errFwdReleases.get()).isEqualTo(1);
         assertThat(errRegistry.activeForwardCount(snap.sessionId())).isZero();
         assertThat(errEndpointReleases.get()).isEqualTo(1);
+
+        // Error thrown by sendInput() also disposes the session and cleans up resources
+        AtomicInteger inputErrCloses = new AtomicInteger();
+        AtomicInteger inputErrFwds = new AtomicInteger();
+        AtomicInteger inputErrEndpoints = new AtomicInteger();
+        RemoteForwarder inputErrForwarder = (_, _) -> new ForwardOpenResult.Opened(new ForwardHandle() {
+            @Override public int localPort() { return 46910; }
+            @Override public CleanupState release() {
+                inputErrFwds.incrementAndGet();
+                return CleanupState.COMPLETE;
+            }
+        });
+        RfbClientFactory inputErrFactory = (_, _, _, _) -> {
+            FakeRfbClient delegate = new FakeRfbClient(classifier);
+            return new RfbClientPort() {
+                @Override public DesktopFrame observe(Duration timeout) { return delegate.observe(timeout); }
+                @Override public void sendInput(DesktopActions actions) {
+                    throw new AssertionError("simulated fatal error during sendInput");
+                }
+                @Override public DesktopReadiness readState(Instant observedAt) { return delegate.readState(observedAt); }
+                @Override public boolean isClosed() { return delegate.isClosed(); }
+                @Override public boolean releaseHeldInputs() { return true; }
+                @Override public void close() {
+                    inputErrCloses.incrementAndGet();
+                    delegate.close();
+                }
+            };
+        };
+        DesktopSessionCoordinator.ManagedXvncEndpointResolver inputErrResolver = new DesktopSessionCoordinator.ManagedXvncEndpointResolver() {
+            @Override public boolean performsRemoteX11Preflight() { return true; }
+            @Override public int resolveLoopbackRfbPort(Target t, String sid, CancelSource cs) { return 5922; }
+            @Override public void releaseEndpoint(Target t, DesktopSessionCoordinator.ManagedXvncEndpoint ep) {
+                inputErrEndpoints.incrementAndGet();
+            }
+        };
+        DesktopSessionCoordinator inputErrCoordinator = new DesktopSessionCoordinator(
+            new DesktopLeaseService(new InMemoryLeaseStore(), digester, clock), xvncSource, inputErrForwarder, inputErrFactory,
+            new OwnedForwardRegistry(classifier, clock), new X11PreflightCheck(tmpDir, classifier),
+            classifier, digester, clock, testSettings(tmpDir), inputErrResolver
+        );
+        DesktopSessionSnapshot inputSnap = inputErrCoordinator.open(OWNER_1, xvncTarget.target().id(), xvncTarget.revision(), new RequestKey("op-error-input-01"));
+        ObserveResult observed = inputErrCoordinator.observe(OWNER_1, inputSnap.sessionId(), inputSnap.epoch());
+        assertThatThrownBy(() -> inputErrCoordinator.input(
+            OWNER_1, inputSnap.sessionId(), inputSnap.epoch(),
+            observed.frameId(), observed.geometryRevision(), 1L, "input-err-key-1",
+            new DesktopActions(List.of(new DesktopAction.KeyAction(0x0061, true)))
+        )).isInstanceOf(AssertionError.class).hasMessageContaining("sendInput");
+        assertThat(inputErrCoordinator.activeSessionCount()).isZero();
+        assertThat(inputErrCloses.get()).isEqualTo(1);
+        assertThat(inputErrFwds.get()).isEqualTo(1);
+        assertThat(inputErrEndpoints.get()).isEqualTo(1);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3564")

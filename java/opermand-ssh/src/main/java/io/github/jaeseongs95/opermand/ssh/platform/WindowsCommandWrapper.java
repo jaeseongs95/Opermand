@@ -34,9 +34,9 @@ import io.github.jaeseongs95.opermand.domain.text.Utf8Text;
  * <p>Two ways to a command line, both a single {@code powershell.exe ... -EncodedCommand <base64 of UTF-16LE>} line of at most 8000 characters, the limit of the
  * Windows shell for a command line:
  * <ul>
- *   <li>{@link #prepare}: the user's command. The line carries a gzip receiver; the command itself travels as the standard input, byte for byte. The receiver reads
- *       the input through the end, checks its length and SHA-256, and compiles it only then. The digest binds the transport bytes. It is not a safety or an
- *       authority proof.</li>
+ *   <li>{@link #prepare}: the user's command. The line carries the direct command receiver (no gzip stub); the optional working directory bytes followed by the
+ *       command bytes travel as the standard input frame. The receiver reads the frame through the end, checks its length and SHA-256, rejects leading BOMs, and
+ *       compiles the command only then. The digest binds the transport bytes. It is not a safety or an authority proof.</li>
  *   <li>{@link #wrap}: a sentence the portal itself fixed (a read-only query). The sentence is part of the line and nothing is sent as input.</li>
  * </ul>
  * The class holds no state that changes, so one instance serves every thread.
@@ -102,20 +102,22 @@ public final class WindowsCommandWrapper {
     private PreparedCommand prepareInternal(CommandText command, WorkingDirectory workdir, String executionTag) {
         Objects.requireNonNull(command, "command");
         Objects.requireNonNull(workdir, "workdir");
-        byte[] bytes = command.value().getBytes(StandardCharsets.UTF_8);
+        byte[] cmdBytes = command.value().getBytes(StandardCharsets.UTF_8);
+        byte[] workdirBytes = workdirBytes(workdir);
+        byte[] stdinFrame = workdirBytes.length == 0 ? cmdBytes : concat(workdirBytes, cmdBytes);
         String errorReport = scripts.line(RemoteScript.WINDOWS_ERROR_REPORT);
         String receiver = scripts.fill(RemoteScript.WINDOWS_COMMAND_RECEIVER, Map.of(
             "STDIN_READER", scripts.line(RemoteScript.WINDOWS_STDIN_READER),
-            "BUFFER_LENGTH", Integer.toString(bytes.length + 1),
-            "BYTE_COUNT", Integer.toString(bytes.length),
-            "SHA256", digester.digest(bytes).hex(),
-            "PRELUDE", workdirPrelude(workdir) + modulePrelude(command.value()),
+            "BUFFER_LENGTH", Integer.toString(stdinFrame.length + 1),
+            "BYTE_COUNT", Integer.toString(stdinFrame.length),
+            "WORKDIR_BYTES", Integer.toString(workdirBytes.length),
+            "SHA256", digester.digest(stdinFrame).hex(),
+            "PRELUDE", preparePrelude(command.value(), workdirBytes.length > 0),
             "ERROR_REPORT", errorReport));
-        String stub = scripts.fill(RemoteScript.WINDOWS_RECEIVER_STUB, Map.of("PACKED", scripts.gzipBase64(receiver), "ERROR_REPORT", errorReport));
         if (executionTag != null) {
-            stub = alignedTagAssignment(executionTag) + stub;
+            receiver = alignedTagAssignment(executionTag) + receiver;
         }
-        return new PreparedCommand(encodedCommandLine(stub), new StdinBytes(bytes), CommandKind.COMMAND);
+        return new PreparedCommand(encodedCommandLine(receiver), new StdinBytes(stdinFrame), CommandKind.COMMAND);
     }
 
     /**
@@ -337,28 +339,45 @@ public final class WindowsCommandWrapper {
             || c == '\u3000' || c == '\ufeff';
     }
 
-    /** The lines that move into the directory; empty for the directory the login gives. The path goes in as base64 data, so no character of it can become code. */
-    private String workdirPrelude(WorkingDirectory workdir) {
+    /** The UTF-8 bytes of the working directory prefix carried on stdin; empty for the directory the login gives. */
+    private static byte[] workdirBytes(WorkingDirectory workdir) {
         return switch (workdir) {
-            case WorkingDirectory.Default() -> "";
-            case WorkingDirectory.DriveRoot(WindowsDirectory root) -> encodeWorkdir(root.value());
+            case WorkingDirectory.Default() -> new byte[0];
+            case WorkingDirectory.DriveRoot(WindowsDirectory root) -> checkedWorkdirBytes(root.value());
             case WorkingDirectory.At(RemotePath directory) -> {
                 if (!(directory instanceof WindowsRemotePath(String value))) {
                     throw new IllegalArgumentException("A Windows target takes a Windows path");
                 }
-                yield encodeWorkdir(value);
+                yield checkedWorkdirBytes(value);
             }
         };
     }
 
-    private String encodeWorkdir(String path) {
+    private static byte[] checkedWorkdirBytes(String path) {
         byte[] bytes = path.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > WindowsDirectory.MAX_BYTES) {
             throw new RequestRefusedException(RequestErrorCode.INVALID_OPERATION_INPUT);
         }
-        return scripts.fill(RemoteScript.WINDOWS_WORKDIR, Map.of(
-            "IMPORT_MANAGEMENT", importModule(MANAGEMENT_MODULE, false),
-            "WORKDIR_BASE64", Base64.getEncoder().encodeToString(bytes)));
+        return bytes;
+    }
+
+    private static byte[] concat(byte[] first, byte[] second) {
+        byte[] combined = new byte[first.length + second.length];
+        System.arraycopy(first, 0, combined, 0, first.length);
+        System.arraycopy(second, 0, combined, first.length, second.length);
+        return combined;
+    }
+
+    private String preparePrelude(String command, boolean hasWorkdir) {
+        if (!hasWorkdir) {
+            return modulePrelude(command);
+        }
+        String name = new Utf8Text(command).trimmed().value();
+        if (GET_LOCATION.equalsIgnoreCase(name)) {
+            return scripts.fill(RemoteScript.WINDOWS_WORKDIR, Map.of("IMPORT_MANAGEMENT", importModule(MANAGEMENT_MODULE, true)));
+        }
+        String workdirPart = scripts.fill(RemoteScript.WINDOWS_WORKDIR, Map.of("IMPORT_MANAGEMENT", importModule(MANAGEMENT_MODULE, false)));
+        return GET_DATE.equalsIgnoreCase(name) ? workdirPart + importModule(UTILITY_MODULE, true) : workdirPart;
     }
 
     /**

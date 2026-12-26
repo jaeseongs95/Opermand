@@ -156,13 +156,29 @@ public final class OwnedForwardRegistry {
     private TeardownReceipt releaseTrackedHandles(List<ForwardHandle> toRelease, boolean releaseSent) {
         int closedCount = 0;
         int incompleteCount = 0;
+        Throwable primaryFailure = null;
         for (ForwardHandle handle : toRelease) {
-            CleanupState state = releaseAndConfirm(handle);
-            if (state == CleanupState.COMPLETE) {
-                closedCount++;
-            } else {
+            try {
+                CleanupState state = releaseAndConfirm(handle);
+                if (state == CleanupState.COMPLETE) {
+                    closedCount++;
+                } else {
+                    incompleteCount++;
+                }
+            } catch (RuntimeException | Error ex) {
                 incompleteCount++;
+                if (primaryFailure == null) {
+                    primaryFailure = ex;
+                } else {
+                    primaryFailure.addSuppressed(ex);
+                }
             }
+        }
+        if (primaryFailure != null) {
+            if (primaryFailure instanceof Error error) {
+                throw error;
+            }
+            throw (RuntimeException) primaryFailure;
         }
 
         TeardownStatus status;
@@ -196,20 +212,31 @@ public final class OwnedForwardRegistry {
         synchronized (closedOrder) {
             closedOrder.remove(sessionId);
             closedOrder.addLast(sessionId);
-            while (closedOrder.size() > MAX_RETAINED_CLOSED_RECEIPTS) {
+            int attempts = closedOrder.size();
+            while (closedOrder.size() > MAX_RETAINED_CLOSED_RECEIPTS && attempts-- > 0) {
                 String oldest = closedOrder.pollFirst();
-                if (oldest != null && !oldest.equals(sessionId)) {
-                    SessionForwards oldOwnership = sessions.get(oldest);
-                    if (oldOwnership != null) {
-                        synchronized (oldOwnership.lock) {
-                            if (oldOwnership.closed
-                                && oldOwnership.handles.isEmpty()
-                                && oldOwnership.teardownFuture != null
-                                && oldOwnership.teardownFuture.isDone()) {
-                                sessions.remove(oldest, oldOwnership);
-                            }
-                        }
+                if (oldest == null) {
+                    break;
+                }
+                if (oldest.equals(sessionId)) {
+                    closedOrder.addLast(oldest);
+                    continue;
+                }
+                SessionForwards oldOwnership = sessions.get(oldest);
+                if (oldOwnership == null) {
+                    continue;
+                }
+                boolean evicted = false;
+                synchronized (oldOwnership.lock) {
+                    if (oldOwnership.closed
+                        && oldOwnership.handles.isEmpty()
+                        && oldOwnership.teardownFuture != null
+                        && oldOwnership.teardownFuture.isDone()) {
+                        evicted = sessions.remove(oldest, oldOwnership);
                     }
+                }
+                if (!evicted) {
+                    closedOrder.addLast(oldest);
                 }
             }
         }

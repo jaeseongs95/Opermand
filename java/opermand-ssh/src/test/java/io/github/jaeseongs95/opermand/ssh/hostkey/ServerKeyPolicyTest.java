@@ -463,8 +463,8 @@ class ServerKeyPolicyTest {
     @Test
     @DisplayName("tofu and strict modes do not emit warnings when built")
     void tofuAndStrictModesAreSilentWhenBuilt() {
-        policy(HostKeyMode.TOFU);
-        policy(HostKeyMode.STRICT);
+        assertThat(policy(HostKeyMode.TOFU)).isNotNull();
+        assertThat(policy(HostKeyMode.STRICT)).isNotNull();
         assertThat(warnMessages()).isEmpty();
     }
 }

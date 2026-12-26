@@ -354,6 +354,8 @@ class ExecBoundaryTest {
         sup3.signalLater(ChannelSignals.KILL);
         sup3.settleIfRunning();
         assertThat(sup3.isProcessTreeCleanupConfirmed()).isFalse();
+        assertThat(sup3.supervisedChannel().isClosed()).isTrue();
+        assertThat(sup3.isSettled()).isTrue();
 
         assertThatCode(() -> sup3.closeQuietly(null)).doesNotThrowAnyException();
         AtomicBoolean closeAttempted = new AtomicBoolean();
@@ -382,6 +384,37 @@ class ExecBoundaryTest {
         assertThat(sup4.notDispatchedReason(StopReason.CANCEL)).isEqualTo(ExecutionReason.CANCEL);
         assertThatThrownBy(() -> sup4.notDispatchedReason(StopReason.INPUT_FAILED))
             .isInstanceOf(IllegalStateException.class);
+
+        // 4b. ProcessTreeKill restores interrupt flag on InterruptedIOException, but not on SocketTimeoutException
+        ClientSession interruptedCleanupSession = stubClientSession(true, conn, null, new java.io.InterruptedIOException("cleanup interrupted"));
+        TestChannelLeases.Handle hInt = TestChannelLeases.create(interruptedCleanupSession, false, 3, FIXED_CLOCK);
+        ExecSupervisor supInt = new ExecSupervisor(
+            treeReq, _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+            hInt.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), Runnable::run, FIXED_CLOCK,
+            new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
+        try {
+            supInt.requestWritten();
+            supInt.requestStop(StopReason.CANCEL);
+            assertThat(Thread.interrupted()).as("InterruptedIOException must restore interrupt flag").isTrue();
+            assertThat(supInt.isProcessTreeCleanupConfirmed()).isFalse();
+        } finally {
+            Thread.interrupted();
+        }
+
+        ClientSession timeoutCleanupSession = stubClientSession(true, conn, null, new java.net.SocketTimeoutException("cleanup timeout"));
+        TestChannelLeases.Handle hTimeout = TestChannelLeases.create(timeoutCleanupSession, false, 3, FIXED_CLOCK);
+        ExecSupervisor supTimeout = new ExecSupervisor(
+            treeReq, _ -> new SinkResult.Accepted(), new ExecutionControl(new CancelSource(), () -> { }),
+            hTimeout.lease(), new TimelineRecorder(FIXED_CLOCK), new RecordingScheduler(new ArrayList<>()), Runnable::run, FIXED_CLOCK,
+            new ChannelSignals(), AdapterFixture.defaultSettings(), new ExecOutcomes());
+        try {
+            supTimeout.requestWritten();
+            supTimeout.requestStop(StopReason.CANCEL);
+            assertThat(Thread.interrupted()).as("SocketTimeoutException must not set interrupt flag").isFalse();
+            assertThat(supTimeout.isProcessTreeCleanupConfirmed()).isFalse();
+        } finally {
+            Thread.interrupted();
+        }
 
         // 5. run() with pre-canceled control settles before channel.open()
         CancelSource preCancel = new CancelSource();

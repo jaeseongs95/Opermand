@@ -358,9 +358,13 @@ class SessionBoundaryTest {
         SshSessionPool poolAlive = new SshSessionPool(settings, failingResolveConnector, FIXED_CLOCK, Runnable::run, noopScheduler(), SessionReapSettings.defaults());
         SshSessionPool.SlotValue.Live liveSlotVal = poolAlive.live(ALIAS, new java.util.concurrent.CompletableFuture<>(), new ConnectOutcome.Connected(countingClient, responsiveSess, List.of(ttyHop)));
         PooledSession livePooled = liveSlotVal.session();
+        poolAlive.slots().put(ALIAS, java.util.concurrent.CompletableFuture.completedFuture(liveSlotVal));
         assertThat(poolAlive.isAlive(livePooled)).isTrue();
         poolAlive.closeIdleSessions();
         poolAlive.destroy();
+        assertThat(livePooled.retired()).isTrue();
+        assertThat(stoppedCount.get()).isEqualTo(2);
+        assertThat(poolAlive.slots()).isEmpty();
 
         // 5. PoolSessionSource with real embedded SSH server: Leased + discard(), NoChannelPermit -> CHANNEL_OPEN_FAILED, Canceled -> CANCELLED, Failed -> CONNECT_FAILED
         try (io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer server = io.github.jaeseongs95.opermand.ssh.testkit.EmbeddedSshServer.builder().password("u", "p").start();

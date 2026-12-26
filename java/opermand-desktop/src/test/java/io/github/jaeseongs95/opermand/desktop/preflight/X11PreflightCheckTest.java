@@ -114,7 +114,7 @@ class X11PreflightCheckTest {
     @VeridgerCase("SSH_PORTAL-TC-UNIT-3512")
     @Test
     @DisplayName("rejects missing tmp directory, regular file as tmp, or file in place of .X11-unix")
-    void rejectsMissingDirAndNonDirectoryX11Unix(@TempDir Path root) throws IOException {
+    void rejectsMissingDirAndNonDirectoryX11Unix(@TempDir Path root) throws Exception {
         X11PreflightCheck missing = new X11PreflightCheck(root.resolve("missing"), classifier);
         assertThatThrownBy(missing::verify)
             .isInstanceOf(DesktopFailureException.class)
@@ -181,8 +181,22 @@ class X11PreflightCheckTest {
         // Non-POSIX mode probe passes when directories exist and are writable
         new X11PreflightCheck(x11Parent, classifier, _ -> new X11PreflightCheck.ModeResult.NonPosix()).verify();
 
-        X11PreflightCheck defaultTmp = new X11PreflightCheck(classifier);
-        assertThat(defaultTmp).isNotNull();
+        // Symlink / reparse point at X11 directory is rejected without following
+        Path realTarget = Files.createDirectory(x11Parent.resolve("real-tmp-target"));
+        Path linkRoot = x11Parent.resolve("link-root");
+        io.github.jaeseongs95.opermand.testing.TestFsLinks.createDirectoryLink(linkRoot, realTarget);
+        try {
+            X11PreflightCheck symlinkTmp = new X11PreflightCheck(
+                linkRoot,
+                classifier,
+                _ -> new X11PreflightCheck.ModeResult.PosixMode(MODE_1777)
+            );
+            assertThatThrownBy(symlinkTmp::verify)
+                .isInstanceOf(DesktopFailureException.class)
+                .satisfies(ex -> assertThat(((DesktopFailureException) ex).diagnosticCode()).isEqualTo("DESKTOP_XVNC_START_FAILED"));
+        } finally {
+            Files.deleteIfExists(linkRoot);
+        }
 
         X11PreflightCheck nonWritableTmp = new X11PreflightCheck(
             x11Parent,

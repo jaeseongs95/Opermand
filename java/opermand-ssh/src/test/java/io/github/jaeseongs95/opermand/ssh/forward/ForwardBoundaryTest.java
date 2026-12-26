@@ -216,6 +216,7 @@ class ForwardBoundaryTest {
         } finally {
             blockTask.countDown();
             pool.shutdownNow();
+            assertThat(pool.awaitTermination(5, TimeUnit.SECONDS)).isTrue();
         }
 
         AtomicBoolean acceptedClosed = new AtomicBoolean();
@@ -233,10 +234,18 @@ class ForwardBoundaryTest {
         fwdAlreadyClosing.acceptOne();
         assertThat(acceptedClosed).isTrue();
 
+        acceptedClosed.set(false);
         LocalForward fwdStreamErr = new LocalForward(leaseOf(stubSession(true, false, okCh, null)), okCh, oneShot, Duration.ofMillis(30), Runnable::run);
         fwdStreamErr.acceptOne();
+        assertThat(acceptedClosed).as("stream failure closes accepted socket").isTrue();
+        assertThat(fwdStreamErr.release()).isEqualTo(CleanupState.COMPLETE);
 
-        fwdStreamErr.spawn(() -> { throw new RuntimeException("pump boom"); });
+        AtomicBoolean spawnRan = new AtomicBoolean();
+        org.assertj.core.api.Assertions.assertThatCode(() -> fwdStreamErr.spawn(() -> {
+            spawnRan.set(true);
+            throw new RuntimeException("pump boom");
+        })).doesNotThrowAnyException();
+        assertThat(spawnRan).isTrue();
 
         LocalForward.shutdownOutputQuietly(null);
         LocalForward.shutdownOutputQuietly(closingSocket);

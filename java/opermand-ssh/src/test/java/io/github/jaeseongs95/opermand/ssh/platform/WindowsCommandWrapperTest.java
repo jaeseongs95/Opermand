@@ -3,20 +3,16 @@ package io.github.jaeseongs95.opermand.ssh.platform;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-import java.io.ByteArrayInputStream;
-import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Random;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import java.util.zip.GZIPInputStream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -47,9 +43,6 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 class WindowsCommandWrapperTest {
 
     private static final String ENCODED = " -EncodedCommand ";
-    private static final Pattern PACKED = Pattern.compile("FromBase64String\\('([A-Za-z0-9+/=]+)'\\)");
-    private static final Pattern WORKDIR_DATA = Pattern.compile(
-        "\\$workdir=\\[Text\\.UTF8Encoding]::new\\(\\$false,\\$true\\)\\.GetString\\(\\[Convert]::FromBase64String\\('([A-Za-z0-9+/=]+)'\\)\\)");
     private static final String CLIXML_PROGRESS =
         "#< CLIXML\r\n<Objs Version=\"1.1.0.1\"><Obj S=\"progress\" RefId=\"0\"><MS><PR N=\"Record\" /></MS></Obj></Objs>";
 
@@ -60,22 +53,22 @@ class WindowsCommandWrapperTest {
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0757")
     @Test
-    @DisplayName("직접 래퍼·수신기 부트스트랩·gzip 수신기 세 경로 모두 원 오류와 위치를 보고하고 일반 문구는 없다")
-    void everyCatchPathReportsTheOriginalErrorAndPosition() throws IOException {
+    @DisplayName("direct wrapper and direct command receiver report the original error and position without generic messages or gzip stub")
+    void everyCatchPathReportsTheOriginalErrorAndPosition() {
         String marker = "throw 'deliberate-test-error-7f3a'";
         PreparedCommand direct = wrapper.wrap(marker);
         PreparedCommand prepared = wrapper.prepare(new CommandText(marker), new WorkingDirectory.Default());
         String directScript = decodedScript(direct);
-        String bootstrap = decodedScript(prepared);
-        String receiver = unpack(bootstrap);
+        String receiver = decodedScript(prepared);
 
-        for (String script : List.of(directScript, bootstrap, receiver)) {
+        for (String script : List.of(directScript, receiver)) {
             assertThat(script).contains("[Console]::Error.WriteLine($_.ToString())").contains("InvocationInfo.PositionMessage")
-                .doesNotContain("WriteLine('Windows command failed')");
+                .doesNotContain("WriteLine('Windows command failed')")
+                .doesNotContainIgnoringCase("GZipStream");
         }
         assertThat(prepared.stdin().bytes()).isEqualTo(marker.getBytes(StandardCharsets.UTF_8));
         assertThat(directScript).contains(marker).contains("$ProgressPreference='SilentlyContinue'");
-        assertThat(receiver).contains("$ProgressPreference='SilentlyContinue'");
+        assertThat(receiver).contains("Set-Variable ProgressPreference SilentlyContinue -Scope Local");
     }
 
     //
@@ -217,7 +210,7 @@ class WindowsCommandWrapperTest {
     @VeridgerCase("SSH_PORTAL-TC-SEC-0765")
     @Test
     @DisplayName("정확히 32768바이트 원문은 stdin으로 가고 수신기는 길이·해시에 결속되며 원문은 시작 명령에 없다")
-    void maximumCommandTravelsAsStdinBoundToLengthAndHash() throws IOException {
+    void maximumCommandTravelsAsStdinBoundToLengthAndHash() {
         String prefix = "Write-Output '한글 😀 %PATH% !X! ` $literal'; #";
         String raw = prefix + "x".repeat(CommandText.MAX_BYTES - prefix.getBytes(StandardCharsets.UTF_8).length);
         byte[] rawBytes = raw.getBytes(StandardCharsets.UTF_8);
@@ -231,12 +224,12 @@ class WindowsCommandWrapperTest {
         assertThat(plan.commandLine().length()).isLessThan(8000);
         assertThat(receiver).doesNotContain(raw).contains(sha256(rawBytes)).contains(scripts.line(RemoteScript.WINDOWS_STDIN_READER));
         assertThat(receiver).doesNotContainPattern("OpenStandardInput|Console]::In");
-        assertThat(receiver).containsPattern("\\[SshApproval.Stdin]::Read\\(\\$buffer,\\$count,\\$buffer.Length-\\$count\\)");
-        assertThat(receiver).containsPattern("CreateInstance\\(\\[byte],32769\\)");
-        assertThat(receiver).containsPattern("\\$count -ne 32768");
-        assertThat(receiver).containsPattern("\\[Text.UTF8Encoding]::new\\(\\$false,\\$true\\)");
-        assertThat(receiver).containsPattern("Microsoft.PowerShell.Core\\\\Out-Default");
-        assertThat(receiver).containsPattern("exit \\$LASTEXITCODE");
+        assertThat(receiver).contains("[SshApproval.Stdin]::Read($b,$c,$b.Length-$c)");
+        assertThat(receiver).contains("[byte[]]::new(32769)");
+        assertThat(receiver).contains("$c -ne 32768");
+        assertThat(receiver).contains("$u=[Text.UTF8Encoding]::new($false,$true)");
+        assertThat(receiver).contains("Microsoft.PowerShell.Core\\Out-Default");
+        assertThat(receiver).contains("exit $LASTEXITCODE");
         assertThat(receiver).doesNotContainPattern("Exception\\.Message");
         assertThatThrownBy(() -> new CommandText(raw + "x")).isInstanceOf(IllegalArgumentException.class);
     }
@@ -245,41 +238,46 @@ class WindowsCommandWrapperTest {
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0766")
     @Test
-    @DisplayName("stdin 읽기 조각은 실제 파이프 종료(109)만 EOF로 보고 핸들·작업 폴더·모듈 자동 로딩을 건드리지 않는다")
+    @DisplayName("stdin 읽기 조각은 실제 파이프 종료(109)만 EOF로 보고 핸들·작업 폴더·모듈 자동 로딩을 건드리지 않으며 \" $ ` % CR LF가 없다")
     void stdinReaderTreatsOnlyTheRealPipeEndAsEof() {
         String reader = scripts.line(RemoteScript.WINDOWS_STDIN_READER);
+        assertThat(reader).doesNotContainPattern("[\"$`%\\r\\n]");
         assertThat(reader).containsPattern("new SafeFileHandle\\(GetStdHandle\\(-10\\),false\\)");
         assertThat(reader).containsPattern("ReadFile\\(SafeFileHandle h,\\[Out]byte\\[] b");
         assertThat(reader).containsPattern("bool ok=ReadFile\\([^;]+;int e=Marshal.GetLastWin32Error\\(\\);if\\(!ok\\)\\{if\\(e==109\\)return 0;throw new System\\.ComponentModel\\.Win32Exception\\(e\\);}if\\(r==0\\)return 0;");
         assertThat(reader).doesNotContainPattern("for\\(;;\\)");
         assertThat(reader).doesNotContainPattern("CloseHandle|\\.Dispose|PSModuleAutoLoadingPreference|SetCurrentDirectory");
-        assertThat(reader).startsWith("&{$ProgressPreference='SilentlyContinue';Microsoft.PowerShell.Core\\Import-Module");
-        assertThat(reader).contains("-Scope Local -Force -ErrorAction Stop").contains("$PSHOME,'Modules','Microsoft.PowerShell.Utility'");
+        assertThat(reader).startsWith("&{Set-Variable ProgressPreference SilentlyContinue -Scope Local;Microsoft.PowerShell.Core\\Import-Module");
+        assertThat(reader).contains("-Scope Local -Force -ErrorAction Stop").contains("(Get-Variable PSHOME -ValueOnly),'Modules','Microsoft.PowerShell.Utility'");
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0767")
     @Test
     @DisplayName("509개 작은따옴표 작업 폴더로 준비해도 시작 명령은 8000자 미만이고 stdin 읽기는 해시 앞, 길이 검사는 소스 생성 앞이다")
-    void receiverReadsBeforeHashingAndChecksLengthBeforeCompiling() throws IOException {
+    void receiverReadsBeforeHashingAndChecksLengthBeforeCompiling() {
         String raw = "Microsoft.PowerShell.Utility\\Get-Date";
-        PreparedCommand plan = wrapper.prepare(new CommandText(raw), at("C:\\" + "'".repeat(509)));
+        String workdir = "C:\\" + "'".repeat(509);
+        byte[] workdirBytes = workdir.getBytes(StandardCharsets.UTF_8);
+        byte[] cmdBytes = raw.getBytes(StandardCharsets.UTF_8);
+        PreparedCommand plan = wrapper.prepare(new CommandText(raw), at(workdir));
         String receiver = receiverOf(plan);
 
         assertThat(plan.commandLine().length()).isLessThan(8000);
-        assertThat(plan.stdin().bytes()).isEqualTo(raw.getBytes(StandardCharsets.UTF_8));
-        assertThat(receiver.indexOf("$read=[SshApproval.Stdin]::Read")).isPositive().isLessThan(receiver.indexOf("$hash="));
-        assertThat(receiver.indexOf("if($count -ne ")).isPositive().isLessThan(receiver.indexOf("$source="));
-        assertThat(receiver.indexOf("$hash=")).isLessThan(receiver.indexOf("if($actual -ne "));
-        assertThat(receiver.indexOf("if($actual -ne ")).isLessThan(receiver.indexOf("[ScriptBlock]::Create($source)"));
-        assertThat(receiver).containsPattern("if\\(\\$read -eq 0\\)\\{break}");
+        assertThat(Arrays.copyOfRange(plan.stdin().bytes(), 0, workdirBytes.length)).isEqualTo(workdirBytes);
+        assertThat(Arrays.copyOfRange(plan.stdin().bytes(), workdirBytes.length, plan.stdin().bytes().length)).isEqualTo(cmdBytes);
+        assertThat(receiver.indexOf("$r=[SshApproval.Stdin]::Read")).isPositive().isLessThan(receiver.indexOf("$h="));
+        assertThat(receiver.indexOf("if($c -ne ")).isPositive().isLessThan(receiver.indexOf("$source="));
+        assertThat(receiver.indexOf("$h=")).isLessThan(receiver.indexOf("if($a -ne "));
+        assertThat(receiver.indexOf("if($a -ne ")).isLessThan(receiver.indexOf("[ScriptBlock]::Create($source)"));
+        assertThat(receiver).containsPattern("if\\(\\$r -eq 0\\)\\{break}");
     }
 
     //
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0768")
     @Test
-    @DisplayName("의사난수 512바이트 작업 폴더와 32KiB 원문·모듈 한정 명령 3종 모두 시작 명령 8000자 이하이고 폴더는 base64 데이터로만 있다")
-    void variedMaximumDirectoryStaysInsideTheLimit() throws IOException {
+    @DisplayName("128자 태그 + 의사난수 512바이트 작업 폴더 + 32KiB 원문·모듈 한정 명령 3종 모두 시작 명령 8000자 이하이고 폴더는 stdin 프레임으로만 간다")
+    void variedMaximumDirectoryStaysInsideTheLimit() {
         List<Character> alphabet = new ArrayList<>();
         for (char c = 33; c <= 126; c++) {
             if ("<>\"|?*:/\\".indexOf(c) < 0) {
@@ -292,16 +290,20 @@ class WindowsCommandWrapperTest {
             directory.append(alphabet.get(random.nextInt(alphabet.size())));
         }
         String workdir = directory.append('x').toString();
-        assertThat(workdir.getBytes(StandardCharsets.UTF_8)).hasSize(512);
+        byte[] workdirBytes = workdir.getBytes(StandardCharsets.UTF_8);
+        assertThat(workdirBytes).hasSize(512);
 
         String prefix = "[Console]::Write('ok');#";
         String big = prefix + "x".repeat(CommandText.MAX_BYTES - prefix.length());
+        String maxTag = "t".repeat(128);
         for (String command : List.of(big, "Microsoft.PowerShell.Utility\\Get-Date", "Microsoft.PowerShell.Management\\Get-Location")) {
-            PreparedCommand plan = wrapper.prepare(new CommandText(command), at(workdir));
+            PreparedCommand plan = wrapper.prepare(new CommandText(command), at(workdir), maxTag);
             assertThat(plan.commandLine().length()).as("line length for %s", command.substring(0, 12)).isLessThanOrEqualTo(8000);
-            assertThat(plan.stdin().bytes()).isEqualTo(command.getBytes(StandardCharsets.UTF_8));
+            byte[] frame = plan.stdin().bytes();
+            assertThat(Arrays.copyOfRange(frame, 0, workdirBytes.length)).isEqualTo(workdirBytes);
+            assertThat(Arrays.copyOfRange(frame, workdirBytes.length, frame.length)).isEqualTo(command.getBytes(StandardCharsets.UTF_8));
             String receiver = receiverOf(plan);
-            assertThat(receiver).contains(Base64.getEncoder().encodeToString(workdir.getBytes(StandardCharsets.UTF_8))).doesNotContain(workdir);
+            assertThat(receiver).doesNotContain(workdir).contains("$w=$u.GetString($b,0,512)");
         }
     }
 
@@ -309,15 +311,17 @@ class WindowsCommandWrapperTest {
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0769")
     @Test
-    @DisplayName("작업 폴더는 base64 데이터 복원식으로 결속되고 평문이 없으며 Set-Location·SetCurrentDirectory·읽기 전용 모듈 고정을 가진다")
-    void directoryIsBoundAsDataAndReadOnlyModulesStayPinned() throws IOException {
+    @DisplayName("작업 폴더는 stdin 프레임 접두에서 엄격 UTF-8 복원되고 평문이 없으며 Set-Location·SetCurrentDirectory·읽기 전용 모듈 고정을 가진다")
+    void directoryIsBoundAsDataAndReadOnlyModulesStayPinned() {
         String workdir = "C:\\한글\\owner's files";
-        String receiver = receiverOf(wrapper.prepare(new CommandText("Microsoft.PowerShell.Utility\\Get-Date"), at(workdir)));
-        assertThat(receiver).contains("$workdir=[Text.UTF8Encoding]::new($false,$true).GetString([Convert]::FromBase64String('"
-            + Base64.getEncoder().encodeToString(workdir.getBytes(StandardCharsets.UTF_8)) + "'))");
+        byte[] workdirBytes = workdir.getBytes(StandardCharsets.UTF_8);
+        PreparedCommand plan = wrapper.prepare(new CommandText("Microsoft.PowerShell.Utility\\Get-Date"), at(workdir));
+        String receiver = receiverOf(plan);
+        assertThat(receiver).contains("$w=$u.GetString($b,0," + workdirBytes.length + ")");
         assertThat(receiver).doesNotContain(workdir);
-        assertThat(receiver).contains("Set-Location -LiteralPath $workdir").contains("SetCurrentDirectory($workdir)");
+        assertThat(receiver).contains("Set-Location -LiteralPath $w").contains("SetCurrentDirectory($w)");
         assertThat(receiver).contains("$PSHOME,'Modules','Microsoft.PowerShell.Utility'").contains("$PSModuleAutoLoadingPreference='None'");
+        assertThat(Arrays.copyOfRange(plan.stdin().bytes(), 0, workdirBytes.length)).isEqualTo(workdirBytes);
 
         String normal = receiverOf(wrapper.prepare(new CommandText("whoami.exe"), at("C:\\work")));
         assertThat(normal).as("an ordinary command's directory does not change module autoloading").doesNotContain("$PSModuleAutoLoadingPreference='None'");
@@ -341,17 +345,18 @@ class WindowsCommandWrapperTest {
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0771")
     @Test
-    @DisplayName("일반·곡선 작은따옴표와 곡선 큰따옴표가 든 작업 폴더도 코드가 아니라 데이터로 복원되고 calc.exe 평문이 없다")
-    void quotesInTheDirectoryNeverBecomeCode() throws IOException {
+    @DisplayName("일반·곡선 작은따옴표와 곡선 큰따옴표가 든 작업 폴더도 코드가 아니라 stdin 프레임 데이터로 복원되고 calc.exe 평문이 없다")
+    void quotesInTheDirectoryNeverBecomeCode() {
         for (String quote : List.of("'", Character.toString(0x2018), Character.toString(0x2019), Character.toString(0x201c), Character.toString(0x201d))) {
             String workdir = "C:\\한글\\owner" + quote + "; calc.exe; # files";
+            byte[] workdirBytes = workdir.getBytes(StandardCharsets.UTF_8);
             PreparedCommand plan = wrapper.prepare(new CommandText("whoami.exe"), at(workdir));
             String receiver = receiverOf(plan);
-            Matcher data = WORKDIR_DATA.matcher(receiver);
-            assertThat(data.find()).as("the directory is a fixed base64 restore expression").isTrue();
-            assertThat(new String(Base64.getDecoder().decode(data.group(1)), StandardCharsets.UTF_8)).isEqualTo(workdir);
+            assertThat(receiver).contains("$w=$u.GetString($b,0," + workdirBytes.length + ")");
             assertThat(receiver).doesNotContain(workdir).doesNotContain("calc.exe");
-            assertThat(new String(plan.stdin().bytes(), StandardCharsets.UTF_8)).isEqualTo("whoami.exe");
+            byte[] frame = plan.stdin().bytes();
+            assertThat(new String(Arrays.copyOfRange(frame, 0, workdirBytes.length), StandardCharsets.UTF_8)).isEqualTo(workdir);
+            assertThat(new String(Arrays.copyOfRange(frame, workdirBytes.length, frame.length), StandardCharsets.UTF_8)).isEqualTo("whoami.exe");
         }
     }
 
@@ -437,7 +442,8 @@ class WindowsCommandWrapperTest {
         assertThat(otherCommand.commandLine()).as("same length, other bytes: the receiver holds another hash").isNotEqualTo(base.commandLine());
         assertThat(wrapper.prepare(new CommandText("whoami.exe"), at("C:\\other")).commandLine()).isNotEqualTo(base.commandLine());
         assertThat(wrapper.prepare(new CommandText("whoami.exe"), new WorkingDirectory.Default()).commandLine()).isNotEqualTo(base.commandLine());
-        assertThat(wrapper.prepare(new CommandText("a\r\nb"), at("C:\\work")).stdin().bytes()).as("CR LF is kept").isEqualTo("a\r\nb".getBytes(StandardCharsets.UTF_8));
+        byte[] crlfFrame = wrapper.prepare(new CommandText("a\r\nb"), at("C:\\work")).stdin().bytes();
+        assertThat(new String(crlfFrame, StandardCharsets.UTF_8)).as("CR LF is kept").endsWith("a\r\nb");
     }
 
     // process-tree tagging & cleanup
@@ -504,17 +510,9 @@ class WindowsCommandWrapperTest {
         return new String(Base64.getDecoder().decode(encoded), StandardCharsets.UTF_16LE);
     }
 
-    /** The receiver text of a prepared user command: the gzip text the stub holds, unpacked. */
-    private static String receiverOf(PreparedCommand command) throws IOException {
-        return unpack(decodedScript(command));
-    }
-
-    private static String unpack(String stub) throws IOException {
-        Matcher packed = PACKED.matcher(stub);
-        assertThat(packed.find()).as("the stub holds a base64 gzip text").isTrue();
-        try (GZIPInputStream gunzip = new GZIPInputStream(new ByteArrayInputStream(Base64.getDecoder().decode(packed.group(1))))) {
-            return new String(gunzip.readAllBytes(), StandardCharsets.UTF_8);
-        }
+    /** The receiver text of a prepared user command (direct, no gzip stub). */
+    private static String receiverOf(PreparedCommand command) {
+        return decodedScript(command);
     }
 
     private static String sha256(byte[] bytes) {
