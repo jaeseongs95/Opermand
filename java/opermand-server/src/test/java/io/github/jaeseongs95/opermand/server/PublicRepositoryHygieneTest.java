@@ -32,13 +32,13 @@ class PublicRepositoryHygieneTest {
     private static final Pattern INTERNAL_PREFIX_TOKEN = Pattern.compile("\\bags[-_]", Pattern.CASE_INSENSITIVE);
     private static final Pattern INTERNAL_PHASE_TOKEN = Pattern.compile(
         "(?i:(?:^|[^a-z0-9])b8[a-z](?:_[a-z0-9]+)?(?=$|[^a-z0-9]))"
-            + "|(?i:(?:^|[^a-z0-9])wave\\s*\\d+(?=$|[^a-z0-9]))"
+            + "|(?i:(?:^|[^a-z0-9])wave[-\\s]*\\d+(?=$|[^a-z0-9]))"
             + "|(?<=[a-z])Wave\\d+(?=$|[^a-z0-9]|[A-Z])"
             + "|\\bR[1-9]\\d*\\b"
     );
     private static final Pattern INTERNAL_LEDGER_OR_AUDIT_TOKEN = Pattern.compile(
-        "\\b(?:SSH_" + "PORTAL(?:-[A-Z]+-\\d+)?|ADR-\\d{4}|VER-\\d{4}|[ISTCD]-\\d{4})\\b"
-            + "|(?i:(?:^|[^a-z0-9])sec-?\\d{2,4}(?=$|[^a-z0-9]))"
+        "\\b(?:SSH_" + "PORTAL(?:-[A-Z]+-\\d+)?|ADR-\\d{4}|VER-\\d{4}|[ISTCDR]-\\d{4}|TC-[A-Z]+-\\d{4})\\b"
+            + "|(?i:(?:^|[^a-z0-9])(?:sec[-_]?\\d{2,4}|S\\d+-NEW-\\d{2}|F-S\\d+-\\d{2}|P\\d+[A-Z]-(?:F|NEW-|P\\d+-)\\d+)(?=$|[^a-z0-9]))"
             + "|(?i:\\bre-" + "audit\\b)"
             + "|(?i:\\baudit\\s+round\\s+R?\\d+\\b)"
             + "|(?i:\\bround\\s+R\\d+\\b)"
@@ -49,10 +49,11 @@ class PublicRepositoryHygieneTest {
             + "|(?i:\\(\\s*re" + "work\\s*\\))"
     );
     private static final Pattern INTERNAL_SONAR_RULE_TOKEN = Pattern.compile(
-        "\\b(?:java|javascript|typescript|python|kotlin|xml|docker|sh|c|cpp|Web):S\\d{3,4}\\b"
+        "\\b(?:java|javascript|typescript|python|kotlin|xml|docker|sh|c|cpp|Web|secrets|css|plsql):S\\d{3,4}\\b"
     );
     private static final Pattern PRIVATE_ENVIRONMENT_TOKEN = Pattern.compile(
-        "\\b(?:sonar|ledger(?:-[a-z0-9]+)?)\\.[a-z0-9-]+\\.dev\\b"
+        "\\b(?:sonar|nexus|idea|ledger(?:-[a-z0-9]+)?)\\.[a-z0-9.-]+\\.(?:dev|internal|lan|local)\\b"
+            + "|\\b(?:[a-z0-9-]+\\.)*internal\\.lan\\b"
             + "|\\b(?:test|prod)_server_" + "mcp\\b"
             + "|\\bd:[/\\\\]+gemini\\b"
             + "|\\b[a-z]:[/\\\\]+users[/\\\\]+(?!operator\\b|user\\b|x\\b|alice\\b|bob\\b|example\\b|admin\\b|your-?user\\b)[a-z0-9._-]{4,}\\b",
@@ -76,20 +77,6 @@ class PublicRepositoryHygieneTest {
             + "(?:\\s*,\\s*['\"]SSH_" + "PORTAL-TC-[A-Z][A-Z0-9_]{0,31}-\\d{4,}['\"])*\\s*\\)"
     );
     private static final Pattern ISO_DATE_PATTERN = Pattern.compile("\\b20\\d{2}-\\d{2}-\\d{2}\\b");
-    private static final List<String> ROOT_MARKDOWN_FILES = List.of(
-        "README.md",
-        "README.ko.md",
-        "CHANGELOG.md",
-        "CHANGELOG.ko.md",
-        "CONTRIBUTING.md",
-        "CONTRIBUTING.ko.md",
-        "SECURITY.md",
-        "SECURITY.ko.md",
-        "GOVERNANCE.md",
-        "GOVERNANCE.ko.md",
-        "ADDITIONAL-TERMS.en.md",
-        "ADDITIONAL-TERMS.ko.md"
-    );
     private static final Set<String> EXTENSIONLESS_TEXT_FILES = Set.of(
         "Dockerfile",
         "control",
@@ -104,44 +91,34 @@ class PublicRepositoryHygieneTest {
     @DisplayName("tracked root markdown, workflows, docs, java sources, packaging, and native files contain no internal identifiers or private environment markers")
     void repositoryContainsNoInternalIdentifiers() throws IOException {
         Path repoRoot = findRepoRoot();
-        for (String rootFile : ROOT_MARKDOWN_FILES) {
-            Path file = repoRoot.resolve(rootFile);
-            if (Files.isRegularFile(file)) {
+        try (Stream<Path> topLevel = Files.list(repoRoot)) {
+            List<Path> rootFiles = topLevel
+                .filter(Files::isRegularFile)
+                .filter(p -> {
+                    String name = p.getFileName().toString();
+                    return name.endsWith(".md") || name.startsWith(".");
+                })
+                .toList();
+            for (Path file : rootFiles) {
                 assertNoInternalIdentifiers(repoRoot, file);
             }
         }
 
-        Path workflowsDir = repoRoot.resolve(".github").resolve("workflows");
-        if (Files.isDirectory(workflowsDir)) {
-            try (Stream<Path> walk = Files.walk(workflowsDir)) {
-                List<Path> workflowFiles = walk
-                    .filter(Files::isRegularFile)
-                    .filter(p -> {
-                        String name = p.getFileName().toString();
-                        return name.endsWith(".yml") || name.endsWith(".yaml");
-                    })
-                    .toList();
-                for (Path file : workflowFiles) {
-                    assertNoInternalIdentifiers(repoRoot, file);
-                }
-            }
-        }
-
-        Path githubScriptsDir = repoRoot.resolve(".github").resolve("scripts");
-        if (Files.isDirectory(githubScriptsDir)) {
-            try (Stream<Path> walk = Files.walk(githubScriptsDir)) {
-                List<Path> scriptFiles = walk
+        Path githubDir = repoRoot.resolve(".github");
+        if (Files.isDirectory(githubDir)) {
+            try (Stream<Path> walk = Files.walk(githubDir)) {
+                List<Path> githubFiles = walk
                     .filter(Files::isRegularFile)
                     .filter(PublicRepositoryHygieneTest::isTextFile)
                     .toList();
-                for (Path file : scriptFiles) {
+                for (Path file : githubFiles) {
                     assertNoInternalIdentifiers(repoRoot, file);
                 }
             }
         }
 
         Set<String> skippedDirs = Set.of("build", ".gradle", ".git", "node_modules");
-        for (String relativeDir : List.of("java", "docs", "packaging", "native", "docker")) {
+        for (String relativeDir : List.of("java", "docs", "packaging", "native", "docker", "dev")) {
             Path root = repoRoot.resolve(relativeDir);
             if (!Files.isDirectory(root)) {
                 continue;
@@ -351,6 +328,19 @@ class PublicRepositoryHygieneTest {
         assertThat(isTextFile(Path.of("java/gradle/wrapper/gradle-wrapper.jar"))).isFalse();
 
         assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://" + "sonar.private.dev").find()).isTrue();
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://" + "nexus.private.dev").find()).isTrue();
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://" + "idea.private.dev").find()).isTrue();
+        assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://" + "sonar.internal.lan").find()).isTrue();
+        assertThat(INTERNAL_PHASE_TOKEN.matcher("Wave-" + "2").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("sec_" + "01").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("R-" + "0007").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("TC-" + "INT-0342").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("S3-" + "NEW-01").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("F-" + "S11-03").find()).isTrue();
+        assertThat(INTERNAL_LEDGER_OR_AUDIT_TOKEN.matcher("P8B-" + "F01").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("secrets:" + "S1234").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("css:" + "S1234").find()).isTrue();
+        assertThat(INTERNAL_SONAR_RULE_TOKEN.matcher("plsql:" + "S1234").find()).isTrue();
         assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://" + "ledger-mcp.private.dev").find()).isTrue();
         assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("https://" + "ledger-admin.private.dev").find()).isTrue();
         assertThat(PRIVATE_ENVIRONMENT_TOKEN.matcher("server " + "test_server_" + "mcp").find()).isTrue();

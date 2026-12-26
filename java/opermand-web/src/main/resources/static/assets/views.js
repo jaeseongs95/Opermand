@@ -64,6 +64,7 @@ export function renderLoginView(root, session, { hasError, onAuthenticated }) {
       name: 'token',
       id: 'login-token-input',
       autocomplete: 'current-password',
+      spellcheck: 'false',
       required: true,
     });
     const toggleVisBtn = el('button', {
@@ -290,7 +291,7 @@ export async function renderDevicesView(root, { isStale = () => false, signal = 
             async function revokeDevice() {
               feedbackSlot.replaceChildren();
               try {
-                await apiRequest(`/api/devices/${dev.id}/revoke`, { method: 'POST' });
+                await apiRequest(`/api/devices/${encodeURIComponent(dev.id)}/revoke`, { method: 'POST' });
                 if (isStale()) return;
                 showToast(t('deviceRevokedSuccess', { name: dev.name }), ALERT_TONE.SUCCESS);
                 await loadDevices();
@@ -366,7 +367,7 @@ export async function renderReconciliationView(root, { onRefreshBanner, isStale 
     try {
       await runLocked(triggerBtn, async () => {
         try {
-          await apiRequest(`/api/operations/${id}/reconcile`, { method: 'POST', body: { outcome } });
+          await apiRequest(`/api/operations/${encodeURIComponent(id)}/reconcile`, { method: 'POST', body: { outcome } });
           if (isStale()) return;
           const msg = t('reconcileSuccess', { id: id.slice(0, 12), outcome: outcomeLabel });
           statusSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));

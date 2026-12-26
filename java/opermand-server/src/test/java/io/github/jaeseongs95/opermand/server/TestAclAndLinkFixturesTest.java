@@ -48,14 +48,32 @@ class TestAclAndLinkFixturesTest {
         assertThatThrownBy(() -> TestAclAndLinkFixtures.resolveCmdExecutable("   ", ""))
             .isInstanceOf(IllegalStateException.class)
             .hasMessageContaining("refusing bare cmd.exe lookup");
-        assertThatThrownBy(() -> TestAclAndLinkFixtures.resolveCmdExecutable(tempDir.toString(), null))
-            .isInstanceOf(IllegalStateException.class)
-            .hasMessageContaining("cmd.exe not found");
+        assertThatThrownBy(() -> TestAclAndLinkFixtures.resolveCmdExecutable("/tmp/not-windows-root", null))
+            .isInstanceOf(IllegalArgumentException.class)
+            .hasMessageContaining("rooted absolute Windows path");
+        assertThatThrownBy(() -> TestAclAndLinkFixtures.resolveCmdExecutable("\\\\?\\C:\\Windows", null))
+            .isInstanceOf(IllegalArgumentException.class);
 
-        Path system32 = Files.createDirectories(tempDir.resolve("System32"));
-        Path fakeCmd = Files.writeString(system32.resolve("cmd.exe"), "stub", StandardCharsets.UTF_8);
-        assertThat(TestAclAndLinkFixtures.resolveCmdExecutable(tempDir.toString(), null))
-            .isEqualTo(fakeCmd.toAbsolutePath().normalize().toString());
+        Path rootPath = tempDir.toAbsolutePath().getRoot();
+        String rootText = rootPath == null ? "" : rootPath.toString();
+        boolean windowsDriveRoot = rootText.length() >= 3
+            && Character.isLetter(rootText.charAt(0))
+            && rootText.charAt(1) == ':'
+            && (rootText.charAt(2) == '\\' || rootText.charAt(2) == '/');
+        if (windowsDriveRoot) {
+            assertThatThrownBy(() -> TestAclAndLinkFixtures.resolveCmdExecutable(tempDir.toString(), null))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("cmd.exe not found");
+
+            Path system32 = Files.createDirectories(tempDir.resolve("System32"));
+            Path fakeCmd = Files.writeString(system32.resolve("cmd.exe"), "stub", StandardCharsets.UTF_8);
+            assertThat(TestAclAndLinkFixtures.resolveCmdExecutable(tempDir.toString(), null))
+                .isEqualTo(fakeCmd.toAbsolutePath().normalize().toString());
+        } else {
+            assertThatThrownBy(() -> TestAclAndLinkFixtures.resolveCmdExecutable(tempDir.toString(), null))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("rooted absolute Windows path");
+        }
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0936")

@@ -210,6 +210,7 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
             if (credRawPtr.equals(MemorySegment.NULL)) {
                 return new KeychainLookupResult.NotFound();
             }
+            Throwable primary = null;
             try {
                 MemorySegment cred = reinterpretSegment(credRawPtr, CREDENTIAL_W_LAYOUT.byteSize(), arena);
                 int blobSize = (int) BLOB_SIZE_HANDLE.get(cred, 0L);
@@ -234,8 +235,19 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
                 } finally {
                     Arrays.fill(bytes, (byte) 0);
                 }
+            } catch (Throwable ex) {
+                primary = ex;
+                throw ex;
             } finally {
-                credFree.invokeExact(credRawPtr);
+                if (primary != null) {
+                    try {
+                        credFree.invokeExact(credRawPtr);
+                    } catch (Throwable cleanup) {
+                        primary.addSuppressed(cleanup);
+                    }
+                } else {
+                    credFree.invokeExact(credRawPtr);
+                }
             }
         }
     }
@@ -268,7 +280,7 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
 
     private static String decodeLossless(byte[] bytes) {
         if (bytes.length >= 2 && (bytes[0] & 0xFF) == 0xFF && (bytes[1] & 0xFF) == 0xFE) {
-            return new String(bytes, 2, bytes.length - 2, StandardCharsets.UTF_16LE);
+            return decodeUtf16LeStrict(bytes, 2, bytes.length - 2);
         }
         if (bytes.length >= 3 && (bytes[0] & 0xFF) == 0xEF && (bytes[1] & 0xFF) == 0xBB && (bytes[2] & 0xFF) == 0xBF) {
             return decodeUtf8Strict(bytes, 3, bytes.length - 3);
@@ -287,7 +299,7 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
             }
         }
         if (hasNul) {
-            return new String(bytes, StandardCharsets.UTF_16LE);
+            return decodeUtf16LeStrict(bytes, 0, bytes.length);
         }
         if (allAscii) {
             return new String(bytes, StandardCharsets.UTF_8);
@@ -296,7 +308,27 @@ public final class WindowsCredReadKeychain implements KeychainCredentialProvider
         try {
             return tryDecodeUtf8Strict(bytes, 0, bytes.length);
         } catch (CharacterCodingException notUtf8) {
-            return new String(bytes, StandardCharsets.UTF_16LE);
+            return decodeUtf16LeStrict(bytes, 0, bytes.length);
+        }
+    }
+
+    private static String decodeUtf16LeStrict(byte[] bytes, int offset, int length) {
+        if ((length & 1) != 0) {
+            throw new IllegalArgumentException("Windows Credential blob is not valid UTF-16LE");
+        }
+        CharsetDecoder strictUtf16Le = StandardCharsets.UTF_16LE.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT);
+        CharBuffer decoded = null;
+        try {
+            decoded = strictUtf16Le.decode(ByteBuffer.wrap(bytes, offset, length));
+            return decoded.toString();
+        } catch (CharacterCodingException ex) {
+            throw new IllegalArgumentException("Windows Credential blob is not valid UTF-16LE", ex);
+        } finally {
+            if (decoded != null && decoded.hasArray()) {
+                Arrays.fill(decoded.array(), '\0');
+            }
         }
     }
 

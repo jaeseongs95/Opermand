@@ -68,7 +68,7 @@ public class PortalReleaseUpdater implements ReleaseUpdatePort, AutoCloseable {
     private static final int MAX_CHECKSUMS_BYTES = 64 * 1024;
     private static final long MAX_JAR_BYTES = 256L * 1024L * 1024L;
     private static final long RESTART_DELAY_MILLIS = 300L;
-    private static final int MAX_RETAINED_BACKUPS = 2;
+    static final int MAX_RETAINED_BACKUPS = 2;
     private static final Set<String> PINNED_RELEASE_HOSTS = Set.of(
         "github.com",
         "objects.githubusercontent.com",

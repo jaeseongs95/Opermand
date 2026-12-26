@@ -144,40 +144,46 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
 
     @Override
     public ReleaseStatusView check(boolean refresh) {
-        Instant now = clock.instant();
-        CachedCheck existing = cached;
-        if (!refresh && existing != null && now.isBefore(existing.expiresAt())) {
-            return existing.view();
-        }
-        CompletableFuture<ReleaseStatusView> created = new CompletableFuture<>();
-        if (inFlight.compareAndSet(null, created)) {
-            try {
-                ReleaseStatusView live = fetchLatest(now);
-                if (live.status() != ReleaseCheckStatus.UNAVAILABLE) {
-                    cached = new CachedCheck(live, now.plus(cacheTtl));
+        for (int attempt = 0; attempt < 2; attempt++) {
+            Instant now = clock.instant();
+            CachedCheck existing = cached;
+            if (!refresh && existing != null && now.isBefore(existing.expiresAt())) {
+                return existing.view();
+            }
+            CompletableFuture<ReleaseStatusView> created = new CompletableFuture<>();
+            if (inFlight.compareAndSet(null, created)) {
+                try {
+                    ReleaseStatusView live = fetchLatest(now);
+                    if (live.status() != ReleaseCheckStatus.UNAVAILABLE) {
+                        cached = new CachedCheck(live, now.plus(cacheTtl));
+                    }
+                    created.complete(live);
+                    return live;
+                } catch (RuntimeException ex) {
+                    created.completeExceptionally(ex);
+                    throw ex;
+                } finally {
+                    inFlight.compareAndSet(created, null);
                 }
-                created.complete(live);
-                return live;
-            } catch (RuntimeException ex) {
-                created.completeExceptionally(ex);
-                throw ex;
-            } finally {
-                inFlight.compareAndSet(created, null);
+            }
+            CompletableFuture<ReleaseStatusView> shared = inFlight.get();
+            if (shared == null) {
+                if (refresh) {
+                    return fetchLatest(clock.instant());
+                }
+                continue;
+            }
+            try {
+                return shared.get(CONNECT_TIMEOUT.plus(READ_TIMEOUT).toMillis(), TimeUnit.MILLISECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+                return unavailable(clock.instant());
+            } catch (ExecutionException | TimeoutException ex) {
+                LOG.warn("Waiting for in-flight release check against {} failed", releaseApiUrl, ex);
+                return unavailable(clock.instant());
             }
         }
-        CompletableFuture<ReleaseStatusView> shared = inFlight.get();
-        if (shared == null) {
-            return refresh ? fetchLatest(clock.instant()) : check(false);
-        }
-        try {
-            return shared.get(CONNECT_TIMEOUT.plus(READ_TIMEOUT).toMillis(), TimeUnit.MILLISECONDS);
-        } catch (InterruptedException ex) {
-            Thread.currentThread().interrupt();
-            return unavailable(clock.instant());
-        } catch (ExecutionException | TimeoutException ex) {
-            LOG.warn("Waiting for in-flight release check against {} failed", releaseApiUrl, ex);
-            return unavailable(clock.instant());
-        }
+        return fetchLatest(clock.instant());
     }
 
     private ReleaseStatusView fetchLatest(Instant now) {
@@ -281,6 +287,12 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
     }
 
     private static ReleasePayload parseReleasePayload(byte[] jsonBytes) {
+        if (jsonBytes.length >= 3
+            && (jsonBytes[0] & 0xFF) == 0xEF
+            && (jsonBytes[1] & 0xFF) == 0xBB
+            && (jsonBytes[2] & 0xFF) == 0xBF) {
+            return null;
+        }
         String tagName = null;
         String htmlUrl = null;
         String publishedAt = null;
@@ -313,21 +325,7 @@ public class PortalReleaseChecker implements ReleaseCheckPort, DisposableBean, A
     }
 
     private static byte[] readBounded(InputStream in) throws IOException {
-        if (in == null) {
-            return null;
-        }
-        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream(8192);
-        byte[] buf = new byte[4096];
-        int total = 0;
-        int read;
-        while ((read = in.read(buf)) >= 0) {
-            total += read;
-            if (total > MAX_RESPONSE_BYTES) {
-                return null;
-            }
-            out.write(buf, 0, read);
-        }
-        return out.toByteArray();
+        return io.github.jaeseongs95.opermand.web.security.AdminRequestPolicy.readBoundedBytes(in, MAX_RESPONSE_BYTES);
     }
 
     private static String normalizeTag(String tag) {

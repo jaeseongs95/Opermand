@@ -39,6 +39,12 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 @VeridgerKind("INT")
 class OptionalAdminControllersTest {
 
+    private static final java.time.Instant FIXED_NOW = java.time.Instant.parse("2026-12-26T00:00:00Z");
+    private static final java.time.Clock FIXED_CLOCK = java.time.Clock.fixed(FIXED_NOW, java.time.ZoneOffset.UTC);
+    private static final String ADMIN_TOKEN = "optional-admin-test-token-1234";
+    private static final String OPERATOR_TOKEN = "optional-operator-test-token-1234";
+    private static final String VIEWER_TOKEN = "optional-viewer-test-token-1234";
+
     private final JsonMapper mapper = JsonMapper.builder().build();
     private final Digester digester = new Sha256Digester();
 
@@ -46,7 +52,8 @@ class OptionalAdminControllersTest {
     @Test
     @DisplayName("DesktopAdminController derives ownerId server-side, rejects caller ownerId, and forwards actions")
     void desktopControllerValidatesAndForwards() throws Exception {
-        AdminRequestHelper helper = minimalHelper();
+        HelperFixture fixture = minimalHelper();
+        AdminRequestHelper helper = fixture.helper();
         DesktopAdminPort stubPort = (action, _, derivedOwnerId) ->
             new DesktopAdminPort.DesktopActionView(action, "sess-1", 1L, "open", "default", "rev", 1000L, derivedOwnerId);
         MockMvc mvc = MockMvcBuilders.standaloneSetup(new DesktopAdminController(stubPort, digester, helper))
@@ -56,7 +63,7 @@ class OptionalAdminControllersTest {
         TestingAuthenticationToken auth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("sub-1"), null, "ROLE_OWNER");
         auth.setAuthenticated(true);
         org.springframework.mock.web.MockHttpSession freshSession = new org.springframework.mock.web.MockHttpSession();
-        new BrowserSessionAdapter(java.time.Clock.systemUTC()).markAuthenticated(freshSession, java.time.Instant.now());
+        new BrowserSessionAdapter(FIXED_CLOCK).markAuthenticated(freshSession, FIXED_NOW);
 
         // Expired or missing step-up session is blocked with 403 OWNER_REAUTH_REQUIRED on open, input, and authenticate
         for (String protectedAction : List.of("open", "input", "authenticate")) {
@@ -72,6 +79,7 @@ class OptionalAdminControllersTest {
         for (String nonStepUpAction : List.of("status", "observe", "close")) {
             mvc.perform(post("/api/desktop/" + nonStepUpAction)
                     .principal(auth)
+                    .session(freshSession)
                     .contentType(MediaType.APPLICATION_JSON)
                     .content("{\"target\":\"default\"}"))
                 .andExpect(status().isOk())
@@ -94,6 +102,7 @@ class OptionalAdminControllersTest {
         tokenAuth.setAuthenticated(true);
         mvc.perform(post("/api/desktop/open")
                 .principal(tokenAuth)
+                .header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"target\":\"default\"}"))
             .andExpect(status().isOk())
@@ -103,6 +112,7 @@ class OptionalAdminControllersTest {
         opAuth.setAuthenticated(true);
         mvc.perform(post("/api/desktop/open")
                 .principal(opAuth)
+                .header("Authorization", "Bearer " + OPERATOR_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"target\":\"default\"}"))
             .andExpect(status().isOk())
@@ -112,26 +122,30 @@ class OptionalAdminControllersTest {
         viewerAuth.setAuthenticated(true);
         mvc.perform(post("/api/desktop/open")
                 .principal(viewerAuth)
+                .header("Authorization", "Bearer " + VIEWER_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"target\":\"default\"}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.detail").value("admin:" + digester.digestUtf8("viewer-token").hex()));
 
+        var issuedDevice = fixture.deviceTokens().issue("dev", "owner");
         var devAuth = new TestingAuthenticationToken(
-            new AdminPrincipal.Device(new io.github.jaeseongs95.opermand.domain.device.DeviceTokenId("abcdefghijklmnopqrstuv"), "dev"),
+            new AdminPrincipal.Device(issuedDevice.id(), issuedDevice.name()),
             null,
             "ROLE_OWNER"
         );
         devAuth.setAuthenticated(true);
         mvc.perform(post("/api/desktop/open")
                 .principal(devAuth)
+                .header("Authorization", "Bearer " + issuedDevice.token())
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"target\":\"default\"}"))
             .andExpect(status().isOk())
-            .andExpect(jsonPath("$.detail").value("admin:" + digester.digestUtf8("device:abcdefghijklmnopqrstuv").hex()));
+            .andExpect(jsonPath("$.detail").value("admin:" + digester.digestUtf8("device:" + issuedDevice.id().value()).hex()));
 
         mvc.perform(post("/api/desktop/open")
                 .principal(auth)
+                .session(freshSession)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"ownerId\":\"spoofed\"}"))
             .andExpect(status().isBadRequest())
@@ -139,6 +153,7 @@ class OptionalAdminControllersTest {
 
         mvc.perform(post("/api/desktop/status")
                 .principal(auth)
+                .session(freshSession)
                 .contentType(MediaType.TEXT_PLAIN)
                 .content("{}"))
             .andExpect(status().isUnsupportedMediaType())
@@ -157,7 +172,7 @@ class OptionalAdminControllersTest {
     @Test
     @DisplayName("EnvironmentAdminController serves GET, save, and restart when EnvironmentEditorPort is present")
     void environmentControllerServesGetSaveRestart() throws Exception {
-        AdminRequestHelper helper = minimalHelper();
+        AdminRequestHelper helper = minimalHelper().helper();
         EnvironmentEditorPort stubEditor = new EnvironmentEditorPort() {
             @Override
             public EnvironmentStateView get() {
@@ -203,6 +218,7 @@ class OptionalAdminControllersTest {
 
         mvc.perform(post("/api/environment")
                 .principal(ownerToken)
+                .header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"expectedRevision\":\"rev-1\",\"acknowledged\":true,\"changes\":{\"BRIDGE_DISPLAY_NAME\":\"Updated\"}}"))
             .andExpect(status().isOk())
@@ -212,18 +228,21 @@ class OptionalAdminControllersTest {
         // Static OwnerToken cannot mutate OAuth keys through /api/environment (must use interactive OwnerSession)
         mvc.perform(post("/api/environment")
                 .principal(ownerToken)
+                .header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"expectedRevision\":\"rev-1\",\"acknowledged\":true,\"changes\":{\"BRIDGE_OAUTH_DCR_ENABLED\":\"true\"}}"))
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mvc.perform(post("/api/environment")
                 .principal(ownerToken)
+                .header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"expectedRevision\":\"rev-1\",\"acknowledged\":true,\"changes\":{\"BRIDGE_ADMIN_OAUTH_ENABLED\":\"true\"}}"))
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.code").value("FORBIDDEN"));
         mvc.perform(post("/api/environment")
                 .principal(ownerToken)
+                .header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{not-valid-json"))
             .andExpect(status().isBadRequest())
@@ -231,6 +250,7 @@ class OptionalAdminControllersTest {
 
         mvc.perform(post("/api/environment")
                 .principal(ownerToken)
+                .header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"values\":{}}"))
             .andExpect(status().isOk())
@@ -239,31 +259,59 @@ class OptionalAdminControllersTest {
 
         mvc.perform(post("/api/environment/restart")
                 .principal(ownerToken)
+                .header("Authorization", "Bearer " + ADMIN_TOKEN)
                 .contentType(MediaType.APPLICATION_JSON)
                 .content("{\"values\":{}}"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.restartRequested").value(true));
     }
 
-    private AdminRequestHelper minimalHelper() {
+    private record HelperFixture(AdminRequestHelper helper, DeviceTokenService deviceTokens) {
+    }
+
+    private HelperFixture minimalHelper() {
         WebSecuritySettings settings = new WebSecuritySettings(
-            AdminAuthMode.TOKEN, null, null, "https://admin.opermand.test", "", "", null, "", null, "", "", false
+            AdminAuthMode.TOKEN,
+            null,
+            io.github.jaeseongs95.opermand.app.remote.SecretValue.of(ADMIN_TOKEN),
+            "https://admin.opermand.test",
+            "",
+            "",
+            null,
+            "",
+            null,
+            "",
+            "",
+            false,
+            false,
+            false,
+            io.github.jaeseongs95.opermand.app.remote.SecretValue.of(VIEWER_TOKEN),
+            io.github.jaeseongs95.opermand.app.remote.SecretValue.of(OPERATOR_TOKEN),
+            WebSecuritySettings.DEFAULT_STEP_UP_WINDOW,
+            java.util.Map.of(),
+            WebSecuritySettings.DEFAULT_ADMIN_SESSION_IDLE_TIMEOUT,
+            WebSecuritySettings.DEFAULT_ADMIN_SESSION_MAX_LIFETIME
         );
-        BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(java.time.Clock.systemUTC());
-        DeviceTokenService noopDevices = new DeviceTokenService(
+        BrowserSessionAdapter sessionAdapter = new BrowserSessionAdapter(FIXED_CLOCK);
+        java.util.Map<io.github.jaeseongs95.opermand.domain.device.DeviceTokenId, io.github.jaeseongs95.opermand.domain.device.DeviceToken> devices =
+            new java.util.concurrent.ConcurrentHashMap<>();
+        DeviceTokenService deviceService = new DeviceTokenService(
             new io.github.jaeseongs95.opermand.app.device.DeviceTokenStore() {
                 @Override
                 public void insert(io.github.jaeseongs95.opermand.domain.device.DeviceToken token) {
+                    devices.put(token.id(), token);
                 }
 
                 @Override
                 public java.util.Optional<io.github.jaeseongs95.opermand.domain.device.DeviceToken> findById(io.github.jaeseongs95.opermand.domain.device.DeviceTokenId id) {
-                    return java.util.Optional.empty();
+                    return java.util.Optional.ofNullable(devices.get(id));
                 }
 
                 @Override
                 public List<io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary> listAll() {
-                    return List.of();
+                    return devices.values().stream()
+                        .map(t -> new io.github.jaeseongs95.opermand.domain.device.DeviceTokenSummary(t.id(), t.name(), t.createdAt(), t.revokedAt()))
+                        .toList();
                 }
 
                 @Override
@@ -273,11 +321,11 @@ class OptionalAdminControllersTest {
             },
             _ -> { },
             digester,
-            java.time.Clock.systemUTC(),
+            FIXED_CLOCK,
             new java.security.SecureRandom()
         );
         ConfiguredTargets targets = List::of;
         TargetSource source = TargetLookup.NotRegistered::new;
-        return new AdminRequestHelper(mapper, noopDevices, sessionAdapter, settings, targets, source);
+        return new HelperFixture(new AdminRequestHelper(mapper, deviceService, sessionAdapter, settings, targets, source), deviceService);
     }
 }

@@ -75,6 +75,7 @@ public final class OAuthControlController {
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_MODE), Set.of());
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         OAuthOperatingMode target = parseMode(body.get(FIELD_MODE));
         try {
             return toChangeView(controlService.changeMode(target, principal.ownerIdentity()));
@@ -93,6 +94,7 @@ public final class OAuthControlController {
             Set.of(FIELD_PUBLIC_URL, FIELD_AUTHORIZATION_URL, FIELD_ADMIN_MCP_RESOURCE_URL),
             Set.of()
         );
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         String publicUrl = readUrl(body.get(FIELD_PUBLIC_URL));
         String authorizationUrl = readUrl(body.get(FIELD_AUTHORIZATION_URL));
         String resourceUrl = readUrl(body.get(FIELD_ADMIN_MCP_RESOURCE_URL));
@@ -109,6 +111,7 @@ public final class OAuthControlController {
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_REASON), Set.of());
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         JsonNode reasonNode = body.get(FIELD_REASON);
         if (reasonNode == null || !reasonNode.isString()) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, ERR_INVALID_INPUT);

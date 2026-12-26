@@ -107,7 +107,14 @@ public class LegacyKeyGuard implements EnvironmentPostProcessor, Ordered {
         }
         PrivateFileVault.requireLocalPath(trimmedDir);
         Path dbBase = Path.of(trimmedDir).toAbsolutePath().normalize().resolve("portal");
-        String jdbcUrl = "jdbc:h2:file:" + dbBase.toString().replace('\\', '/');
+        String dbBaseText = dbBase.toString();
+        for (int i = 0; i < dbBaseText.length(); i++) {
+            char c = dbBaseText.charAt(i);
+            if (c == ';' || c == '\r' || c == '\n' || c == '\0') {
+                throw new IllegalArgumentException("Resolved JDBC database path contains forbidden delimiter or control character");
+            }
+        }
+        String jdbcUrl = "jdbc:h2:file:" + dbBaseText.replace('\\', '/');
         environment.getPropertySources().addLast(new MapPropertySource(DEFAULT_DATASOURCE_SOURCE, Map.of("spring.datasource.url", jdbcUrl)));
     }
 }

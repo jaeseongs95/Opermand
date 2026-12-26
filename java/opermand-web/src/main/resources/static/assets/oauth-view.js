@@ -121,6 +121,7 @@ function buildConsentCard(ctx, consent) {
     type: 'text',
     value: consent.suggestedOwnerId || '',
     placeholder: 'oauth:client-name',
+    spellcheck: false,
     className: 'env-control',
   });
   const isDcr = consent.registrationKind === 'DCR';
@@ -197,6 +198,7 @@ function makeBoundedNumberInput(minVal, maxVal, currentVal) {
     min: String(minVal),
     max: String(maxVal),
     value: String(currentVal),
+    required: true,
   });
 }
 
@@ -234,6 +236,7 @@ function buildPolicyForm(ctx, policy) {
     className: 'env-control',
     value: (policy.dcrRedirectHosts || []).join(', '),
     placeholder: 'app.example.com, client.example.org',
+    spellcheck: false,
   });
   const saveBtn = el('button', { type: 'submit', className: 'btn', textContent: t('oauthPolicySave') });
 

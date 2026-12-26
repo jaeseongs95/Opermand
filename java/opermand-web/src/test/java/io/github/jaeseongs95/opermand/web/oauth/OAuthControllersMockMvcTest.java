@@ -707,6 +707,35 @@ class OAuthControllersMockMvcTest {
             .andExpect(jsonPath("$.control.mode").value("PAUSED"));
         assertThat(persistedControl.get().paused()).isTrue();
 
+        // Revoking/invalidating the session during body reading must fail closed after body read without mutating state.
+        MockHttpSession revokedMidRead = new MockHttpSession();
+        sessionAdapter.markAuthenticated(revokedMidRead, FIXED_CLOCK.instant());
+        mockMvc.perform(put("/api/oauth/control/mode").session(revokedMidRead).principal(ownerAuth)
+                .contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"OFF\"}")
+                .with(req -> {
+                    MockHttpServletRequest wrapped = new MockHttpServletRequest(req.getServletContext(), req.getMethod(), req.getRequestURI()) {
+                        private boolean invalidated;
+
+                        @Override
+                        public ServletInputStream getInputStream() {
+                            if (!invalidated) {
+                                invalidated = true;
+                                revokedMidRead.invalidate();
+                            }
+                            return super.getInputStream();
+                        }
+                    };
+                    wrapped.setSession(revokedMidRead);
+                    wrapped.setUserPrincipal(req.getUserPrincipal());
+                    wrapped.setContentType(req.getContentType());
+                    wrapped.setContent("{\"mode\":\"OFF\"}".getBytes(StandardCharsets.UTF_8));
+                    wrapped.setServletPath(req.getServletPath());
+                    return wrapped;
+                }))
+            .andExpect(status().isUnauthorized())
+            .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
+        assertThat(settings.mode()).isEqualTo(io.github.jaeseongs95.opermand.app.oauth.OAuthOperatingMode.PAUSED);
+
         mockMvc.perform(put("/api/oauth/control/mode").session(ownerSession).principal(ownerAuth)
                 .contentType(MediaType.APPLICATION_JSON).content("{\"mode\":\"OFF\"}"))
             .andExpect(status().isOk())
@@ -1752,7 +1781,7 @@ class OAuthControllersMockMvcTest {
                 LoadedSigningKey loaded = new LoadedSigningKey(keyId, kp.getPrivate(), kp.getPublic(), x);
                 keys.put(keyId.value(), loaded);
                 return loaded;
-            } catch (Exception e) {
+            } catch (java.security.GeneralSecurityException e) {
                 throw new IllegalStateException(e);
             }
         }

@@ -359,6 +359,13 @@ test('renderBridgeView renders unit hints, bool/url/secret/custom controls, read
     const root500 = new FakeElement('div');
     await renderBridgeView(root500, {});
     assert.ok(root500.queryAll(n => n.getAttribute('role') === 'alert').some(a => a.textContent.includes('env backend down')));
+    assert.equal(root500.queryAll(n => n.className.includes('loading-state')).length, 0, 'loading spinner must be cleared on initial 500');
+    const retryBtn500 = root500.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Refresh')[0];
+    assert.ok(retryBtn500, 'retry button must be rendered on initial 500');
+    globalThis.fetch = async () => jsonResponse({ revision: 'rev-retry', entries: [] });
+    await retryBtn500.click();
+    await new Promise(r => origSetTimeout(r, 20));
+    assert.equal(root500.queryAll(n => n.className.includes('env-editor-card')).length, 1, 'retry button must reload editor');
 
     // 9. Object.prototype key names in entries do not crash ENV_FIELD_META lookup
     globalThis.fetch = async () => jsonResponse({

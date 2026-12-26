@@ -172,7 +172,14 @@ export async function renderSessionsView(root, { session = null, onSessionUpdate
         revokeCancelBtn.hidden = false;
         return;
       }
-      void runLocked(revokeAllBtn, executeRevokeAll);
+      void runLocked(revokeAllBtn, async () => {
+        revokeCancelBtn.disabled = true;
+        try {
+          await executeRevokeAll();
+        } finally {
+          revokeCancelBtn.disabled = false;
+        }
+      });
     },
   });
 

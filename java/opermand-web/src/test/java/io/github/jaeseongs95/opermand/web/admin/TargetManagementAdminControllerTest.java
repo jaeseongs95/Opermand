@@ -64,6 +64,9 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 @VeridgerKind("INT")
 class TargetManagementAdminControllerTest {
 
+    private static final Instant FIXED_NOW = Instant.parse("2026-12-26T00:00:00Z");
+    private static final Clock FIXED_CLOCK = Clock.fixed(FIXED_NOW, java.time.ZoneOffset.UTC);
+
     private final JsonMapper mapper = JsonMapper.builder().build();
 
     private AdminRequestHelper helper() {
@@ -76,7 +79,7 @@ class TargetManagementAdminControllerTest {
             },
             _ -> {},
             new Sha256Digester(),
-            Clock.systemUTC(),
+            FIXED_CLOCK,
             new java.security.SecureRandom()
         );
         WebSecuritySettings settings = new WebSecuritySettings(
@@ -88,7 +91,7 @@ class TargetManagementAdminControllerTest {
         );
         ConfiguredTargets targets = List::of;
         TargetSource source = TargetLookup.NotRegistered::new;
-        return new AdminRequestHelper(mapper, devices, new BrowserSessionAdapter(Clock.systemUTC()), settings, targets, source);
+        return new AdminRequestHelper(mapper, devices, new BrowserSessionAdapter(FIXED_CLOCK), settings, targets, source);
     }
 
     private static TargetManagementPort.ManagedTargetView sampleView(String id) {
@@ -145,7 +148,7 @@ class TargetManagementAdminControllerTest {
         TestingAuthenticationToken sessionAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("sub-1"), null, "ROLE_OWNER");
         sessionAuth.setAuthenticated(true);
         MockHttpSession freshSession = new MockHttpSession();
-        new BrowserSessionAdapter(Clock.systemUTC()).markAuthenticated(freshSession, Instant.now());
+        new BrowserSessionAdapter(FIXED_CLOCK).markAuthenticated(freshSession, FIXED_NOW);
 
         // GET succeeds and never contains secret strings
         mvc.perform(get("/api/targets/manage").principal(sessionAuth))
@@ -245,7 +248,7 @@ class TargetManagementAdminControllerTest {
         TestingAuthenticationToken sessionAuth = new TestingAuthenticationToken(new AdminPrincipal.OwnerSession("sub-1"), null, "ROLE_OWNER");
         sessionAuth.setAuthenticated(true);
         MockHttpSession freshSession = new MockHttpSession();
-        new BrowserSessionAdapter(Clock.systemUTC()).markAuthenticated(freshSession, Instant.now());
+        new BrowserSessionAdapter(FIXED_CLOCK).markAuthenticated(freshSession, FIXED_NOW);
 
         // Error mappings across endpoints
         nextError.set(new TargetManagementException(TargetManagementError.INVALID_CONFIG, "bad cfg"));
@@ -520,7 +523,7 @@ class TargetManagementAdminControllerTest {
 
     private static MockHttpSession freshStepUpSession() {
         MockHttpSession session = new MockHttpSession();
-        new BrowserSessionAdapter(Clock.systemUTC()).markAuthenticated(session, Instant.now());
+        new BrowserSessionAdapter(FIXED_CLOCK).markAuthenticated(session, FIXED_NOW);
         return session;
     }
 

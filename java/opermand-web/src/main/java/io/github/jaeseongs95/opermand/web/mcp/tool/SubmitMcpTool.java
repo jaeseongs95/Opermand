@@ -237,15 +237,15 @@ public final class SubmitMcpTool implements McpTool {
             }
             OperationId candidateId = operationIds.next();
             sourcePlans.register(candidateId, registeredSource);
+            boolean kept = false;
             try {
                 Operation stored = intake.submit(newOp, candidateId);
-                if (!stored.id().equals(candidateId)) {
+                kept = stored.id().equals(candidateId);
+                return presenter.presentOperation(stored, false, null);
+            } finally {
+                if (!kept) {
                     sourcePlans.remove(candidateId);
                 }
-                return presenter.presentOperation(stored, false, null);
-            } catch (RuntimeException ex) {
-                sourcePlans.remove(candidateId);
-                throw ex;
             }
         });
     }

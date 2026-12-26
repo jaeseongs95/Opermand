@@ -21,9 +21,9 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
  * The smallest test that reads the files of the 3.0 contract baseline ({@code contract/**}). It pins the facts that
  * the web and MCP adapters build on, so that a later edit of the baseline that breaks one of them fails here. It
  * does not replace the adapter contract tests: {@code AdminRoutesContractTest} compares the routes the server really registers,
- * {@code McpToolListContractTest} compares the tools the server really lists, and {@code SettingsContractTest} compares the keys
- * the product really reads. When a dedicated contract test exists it takes
- * over the matching case below and the case is deleted in the same change.
+ * {@code McpToolListContractTest} compares the tools the server really lists, and
+ * {@code SettingsContractTest} (in {@code opermand-server}) compares the keys the product really reads.
+ * This test remains as a fast module-local sanity check on the baseline JSON resources themselves.
  */
 @VeridgerKind("UNIT")
 class ContractBaselineIntegrityTest {
@@ -38,7 +38,7 @@ class ContractBaselineIntegrityTest {
     @DisplayName("every route of admin-routes.json has a 3.0 category, no route is listed twice and the owner catch-all is the last one")
     void everyRouteHasACategory() {
         JsonNode routes = read("contract/http/admin-routes.json");
-        assertThat(routes.size()).as("routes: baseline routes plus session policy, revoke, revoke-all, version update, dynamic target management, batch operation watch, and built-in OAuth 2.1 endpoints").isEqualTo(92);
+        assertThat(routes.size()).as("routes: baseline routes plus session reauth/policy/revoke, source offer, version update, dynamic target management, batch operation watch, and built-in OAuth 2.1 endpoints").isEqualTo(94);
         Set<String> seen = new HashSet<>();
         for (JsonNode route : routes) {
             String key = route.path("method").asString() + " " + route.path("pathPattern").asString();

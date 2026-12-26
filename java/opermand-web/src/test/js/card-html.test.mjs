@@ -154,6 +154,7 @@ function harness() {
     }),
     parentWin,
     parentMessages,
+    doc: fakeEnv.document,
     elements,
     intervals,
     getClearIntervalCalls: () => clearIntervalCalls,
@@ -1404,4 +1405,61 @@ test('card.html increments contextSeq on pagehide so late arrayBuffer resolution
   h.dispose();
   deferreds[1]();
   await uploadPromise2;
+}));
+
+test('card.html supports ko-to-en host locale switching, stops polling on isError, and meets WCAG 1.4.11 border contrast', veridgerCase('SSH_PORTAL-TC-UI-0261', async () => {
+  const h = harness();
+  h.onMessage({
+    source: h.parentWin,
+    data: { jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { locale: 'ko-KR' } },
+  });
+  assert.equal(h.doc.documentElement.lang, 'ko');
+  h.onMessage({
+    source: h.parentWin,
+    data: { jsonrpc: '2.0', method: 'ui/notifications/host-context-changed', params: { locale: 'en-US' } },
+  });
+  assert.equal(h.doc.documentElement.lang, 'en');
+
+  // Polling must stop when show-approval returns isError: true
+  h.onMessage({
+    source: h.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      method: 'ui/notifications/tool-result',
+      params: { structuredContent: { id: 'job-err-poll', kind: 'command', state: 'pending', target: 'alpha' }, _meta: { sshApproval: {} } },
+    },
+  });
+  assert.equal(h.intervals.size, 1);
+  const pollTick = [...h.intervals.values()][0];
+  const tickP = pollTick();
+  const pollCall = h.parentMessages.at(-1);
+  h.onMessage({
+    source: h.parentWin,
+    data: {
+      jsonrpc: '2.0',
+      id: pollCall.msg.id,
+      result: { isError: true, content: [{ type: 'text', text: 'poll failed' }] },
+    },
+  });
+  await tickP;
+  assert.equal(h.intervals.size, 0, 'polling must stop when tool response has isError=true');
+  h.dispose();
+
+  // WCAG 2.2 SC 1.4.11 non-text border contrast >= 3.0:1 for light & dark --line tokens
+  const lum = hex => {
+    const rgb = [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  };
+  const ratio = (a, b) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const cardHtml = fs.readFileSync(new URL('../../main/resources/mcp/card.html', import.meta.url), 'utf8');
+  assert.match(cardHtml, /--color-border-primary:\s*#78889c/);
+  assert.match(cardHtml, /--color-border-primary:\s*#637694/);
+  assert.ok(ratio('#78889c', '#ffffff') >= 3.0);
+  assert.ok(ratio('#78889c', '#f6f8fc') >= 3.0);
+  assert.ok(ratio('#637694', '#141b26') >= 3.0);
+  assert.ok(ratio('#637694', '#1c2536') >= 3.0);
 }));

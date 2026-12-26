@@ -452,6 +452,8 @@ class SecurityChainsCoverageTest {
             sessionAdapter.markAuthenticated(expProbe);
             MockHttpSession expStatic = new MockHttpSession();
             sessionAdapter.markAuthenticated(expStatic);
+            MockHttpSession expDownload = new MockHttpSession();
+            sessionAdapter.markAuthenticated(expDownload);
             MockHttpSession expLogin = new MockHttpSession();
             sessionAdapter.markAuthenticated(expLogin);
             clock.advance(Duration.ofMinutes(35));
@@ -462,6 +464,11 @@ class SecurityChainsCoverageTest {
                 .andExpect(status().isOk());
             mvc.perform(get("/assets/app.js").servletPath("/assets/app.js").session(expStatic))
                 .andExpect(status().isOk());
+            mvc.perform(get("/downloads/" + "a".repeat(48) + "/" + "b".repeat(32))
+                    .servletPath("/downloads/" + "a".repeat(48) + "/" + "b".repeat(32))
+                    .session(expDownload))
+                .andExpect(status().isOk());
+            assertThat(expDownload.isInvalid()).isTrue();
             mvc.perform(post(TokenLoginFilter.LOGIN_PATH).servletPath(TokenLoginFilter.LOGIN_PATH)
                     .contentType(org.springframework.http.MediaType.APPLICATION_FORM_URLENCODED)
                     .session(expLogin)

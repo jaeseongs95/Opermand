@@ -48,9 +48,6 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         "LANG",
         "DISPLAY",
         "WAYLAND_DISPLAY",
-        "SYSTEMROOT",
-        "TEMP",
-        "TMP",
         "TMPDIR",
         DBUS_ENV
     );
@@ -164,10 +161,11 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         Process process = pb.start();
         SimpleAsyncTaskExecutor drainExecutor = new SimpleAsyncTaskExecutor("secret-tool-");
         drainExecutor.setVirtualThreads(true);
+        CompletableFuture<BoundedOutput> stdoutFuture = null;
         try {
             process.getOutputStream().close();
             // Drain stdout on a dedicated virtual thread before waitFor so secrets >64 KiB never deadlock the pipe or occupy commonPool.
-            CompletableFuture<BoundedOutput> stdoutFuture = CompletableFuture.supplyAsync(() -> {
+            stdoutFuture = CompletableFuture.supplyAsync(() -> {
                 try (InputStream in = process.getInputStream()) {
                     return readBoundedOutput(in);
                 } catch (IOException e) {
@@ -183,6 +181,9 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
             BoundedOutput stdout = awaitStdout(stdoutFuture, timeoutSeconds);
             return new CommandOutput(process.exitValue(), stdout.text(), false, stdout.truncated());
         } finally {
+            if (stdoutFuture != null && !stdoutFuture.isDone()) {
+                stdoutFuture.cancel(true);
+            }
             process.destroyForcibly();
             if (process.isAlive()) {
                 try {
@@ -194,15 +195,22 @@ public final class LinuxSecretToolKeychain implements KeychainCredentialProvider
         }
     }
 
-    private static BoundedOutput awaitStdout(CompletableFuture<BoundedOutput> future, long timeoutSeconds)
+    static BoundedOutput awaitStdout(CompletableFuture<BoundedOutput> future, long timeoutSeconds)
             throws IOException, InterruptedException {
         try {
             return future.get(Math.max(1L, timeoutSeconds), TimeUnit.SECONDS);
         } catch (ExecutionException e) {
-            if (e.getCause() instanceof IOException io) {
+            Throwable cause = e.getCause();
+            if (cause instanceof Error err) {
+                throw err;
+            }
+            if (cause instanceof RuntimeException runtime) {
+                throw runtime;
+            }
+            if (cause instanceof IOException io) {
                 throw io;
             }
-            throw new IOException("Failed reading secret-tool output", e.getCause());
+            throw new IOException("Failed reading secret-tool output", cause);
         } catch (TimeoutException e) {
             future.cancel(true);
             throw new IOException("Timed out draining secret-tool stdout", e);

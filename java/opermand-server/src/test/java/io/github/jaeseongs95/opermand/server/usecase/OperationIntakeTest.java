@@ -9,6 +9,8 @@ import java.time.Instant;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -90,10 +92,12 @@ class OperationIntakeTest {
     void theSameKeyIsOneOperation() throws Exception {
         NewOperation spec = kit.command("touch same-key");
         Operation first = intake.submit(spec);
-        CompletableFuture<Operation> parallel = CompletableFuture.supplyAsync(() -> intake.submit(spec));
-        CompletableFuture<Operation> another = CompletableFuture.supplyAsync(() -> intake.submit(spec));
-        assertThat(parallel.get(20, TimeUnit.SECONDS).id()).isEqualTo(first.id());
-        assertThat(another.get(20, TimeUnit.SECONDS).id()).isEqualTo(first.id());
+        try (ExecutorService submitExec = Executors.newVirtualThreadPerTaskExecutor()) {
+            CompletableFuture<Operation> parallel = CompletableFuture.supplyAsync(() -> intake.submit(spec), submitExec);
+            CompletableFuture<Operation> another = CompletableFuture.supplyAsync(() -> intake.submit(spec), submitExec);
+            assertThat(parallel.get(20, TimeUnit.SECONDS).id()).isEqualTo(first.id());
+            assertThat(another.get(20, TimeUnit.SECONDS).id()).isEqualTo(first.id());
+        }
         assertThat(intake.submit(spec).id()).isEqualTo(first.id());
         assertThat(journal.findByRequestKey(spec.requestKey()).orElseThrow().id()).isEqualTo(first.id());
         assertThat(audit.actionsOf(first.id())).containsExactly(AuditAction.SUBMITTED);

@@ -342,8 +342,8 @@ export function initCard(env = globalThis) {
     if (ctx.theme === THEME_VALUE.DARK || ctx.theme === THEME_VALUE.LIGHT) {
       doc.documentElement.setAttribute('data-theme', ctx.theme);
     }
-    if (typeof ctx.locale === 'string' && ctx.locale.toLowerCase().startsWith(CARD_LOCALE.KO)) {
-      state.lang = CARD_LOCALE.KO;
+    if (typeof ctx.locale === 'string' && ctx.locale.trim().length > 0) {
+      state.lang = ctx.locale.trim().toLowerCase().startsWith(CARD_LOCALE.KO) ? CARD_LOCALE.KO : CARD_LOCALE.EN;
     }
   }
 
@@ -480,7 +480,7 @@ export function initCard(env = globalThis) {
   }
 
   function transferKeyOf(tr) {
-    return `${tr.target || 'default'}|${tr.remotePath || ''}|${tr.direction || ''}|${Boolean(tr.elevate)}|${Boolean(tr.overwrite)}`;
+    return JSON.stringify([tr.direction || '', tr.target || 'default', tr.remotePath || '', Boolean(tr.elevate), Boolean(tr.overwrite)]);
   }
 
   /**
@@ -596,6 +596,9 @@ export function initCard(env = globalThis) {
       try {
         const latest = await callTool('show-approval', { id: jobId });
         if (myPollSeq === state.pollSeq && myContextSeq === state.contextSeq && state.pollJobId === jobId) {
+          if (latest?.isError) {
+            stopPoll();
+          }
           applyToolResult(latest);
         }
       } catch (err) {
@@ -698,10 +701,7 @@ export function initCard(env = globalThis) {
         formatSelect.value = state.outputFormat;
         return;
       }
-      state.outputFormat = formatSelect.value;
-      state.outputText = '';
-      state.outputNextOffset = 0;
-      void readOutputPage(outputId, 0);
+      void readOutputPage(outputId, 0, formatSelect.value);
     });
     panel.replaceChildren(
       el('div', { className: 'controls' },
@@ -719,22 +719,29 @@ export function initCard(env = globalThis) {
     );
   }
 
-  async function readOutputPage(outputId, offsetBytes) {
+  async function readOutputPage(outputId, offsetBytes, requestedFormat = state.outputFormat) {
     const targetJobId = state.job?.id;
     if (!targetJobId) return;
     await withBusy(async myContextSeq => {
+      if (offsetBytes === 0 && requestedFormat === state.outputFormat) {
+        state.outputText = '';
+      }
       const ticket = state.meta.outputTicket || state.meta.viewTicket || state.meta.ticket;
       const res = await callTool('ui-read-command-output', {
         id: targetJobId,
         outputId,
         ticket,
         offsetBytes,
-        format: state.outputFormat,
+        format: requestedFormat,
       });
       if (myContextSeq !== state.contextSeq || state.mode !== CARD_MODE.JOB || state.job?.id !== targetJobId) {
         return;
       }
+      if (res?.isError) {
+        return;
+      }
       const chunk = res?._meta?.sshOutput?.text ?? '';
+      state.outputFormat = requestedFormat;
       state.outputText = offsetBytes === 0 ? chunk : state.outputText + chunk;
       state.outputEof = Boolean(res?.structuredContent?.eof ?? true);
       state.outputNextOffset = Number(res?.structuredContent?.nextOffset ?? 0);
@@ -937,7 +944,6 @@ export function initCard(env = globalThis) {
         textContent: t('readOutput'),
         disabled: state.busy ? 'disabled' : null,
         onClick: () => {
-          state.outputText = '';
           void readOutputPage(outId, 0);
         },
       }));
@@ -1078,11 +1084,13 @@ export function initCard(env = globalThis) {
 
   render();
   if (win.parent !== win) {
+    const initContextSeq = state.contextSeq;
     rpcRequest('ui/initialize', {
       appInfo: { name: 'Opermand Card', version: '4.5.4' },
       appCapabilities: {},
       protocolVersion: '2026-01-26',
     }).then(init => {
+      if (disposed || initContextSeq !== state.contextSeq) return;
       applyHostContext(init?.hostContext);
       rpcNotify('ui/notifications/initialized', {});
       render();

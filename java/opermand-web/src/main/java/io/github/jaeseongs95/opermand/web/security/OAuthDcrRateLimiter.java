@@ -57,7 +57,7 @@ public final class OAuthDcrRateLimiter {
         if (cur.windowStart != windowStart) {
             return new WindowBucket(windowStart, new AtomicInteger(1));
         }
-        cur.count.incrementAndGet();
+        cur.count.updateAndGet(c -> c < Integer.MAX_VALUE ? c + 1 : Integer.MAX_VALUE);
         return cur;
     }
 

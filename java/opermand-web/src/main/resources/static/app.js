@@ -555,6 +555,11 @@ async function handleSignOut(triggerBtn) {
     if (postOutSeq !== getSessionSeq()) {
       return;
     }
+    if (refreshed?.authenticated) {
+      updateChrome(refreshed);
+      showToast(t('signOutFailed'), ALERT_TONE.ERROR, 4500);
+      return;
+    }
     updateChrome(refreshed);
     navigate('/signed-out', { moveFocus: true });
   });

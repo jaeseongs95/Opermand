@@ -286,17 +286,47 @@ export async function submitTokenLogin(token) {
 }
 
 export async function signOut() {
-  const headers = {};
-  if (state.csrfToken) {
-    headers['X-CSRF-TOKEN'] = state.csrfToken;
+  if (!state.csrfToken) {
+    const probed = await probeSession({ force: true }).catch(() => null);
+    if (probed && !probed.authenticated) {
+      invalidateSessionState();
+      return { ok: true, status: 200 };
+    }
+  }
+  const doLogout = async () => {
+    const headers = {};
+    if (state.csrfToken) {
+      headers['X-CSRF-TOKEN'] = state.csrfToken;
+    }
+    return fetch('/logout', {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers,
+      redirect: 'manual',
+    });
+  };
+  const isLogoutSuccess = resp =>
+    Boolean(resp) && (resp.type === 'opaqueredirect' || (resp.status >= 300 && resp.status < 400) || resp.ok);
+
+  let response = await doLogout();
+  if (response.status === 403) {
+    const refreshed = await probeSession({ force: true }).catch(() => null);
+    if (refreshed && !refreshed.authenticated) {
+      invalidateSessionState();
+      return { ok: true, status: 200 };
+    }
+    if (refreshed?.authenticated && state.csrfToken) {
+      response = await doLogout();
+    }
+  }
+  if (!isLogoutSuccess(response)) {
+    const problem = await response.json?.().catch(() => null);
+    const code = problem?.code || `HTTP_${response.status}`;
+    const err = new Error(code);
+    err.status = response.status;
+    err.code = code;
+    throw err;
   }
   invalidateSessionState();
-  const response = await fetch('/logout', {
-    method: 'POST',
-    credentials: 'same-origin',
-    headers,
-    redirect: 'manual',
-  });
-  state.csrfToken = null;
   return response;
 }

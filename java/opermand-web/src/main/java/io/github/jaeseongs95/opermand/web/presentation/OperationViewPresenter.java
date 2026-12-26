@@ -464,6 +464,7 @@ public class OperationViewPresenter {
         byte[] bytes = readFormatRange(manifest.id(), resolvedFormat, span, cursor, toRead);
         long nextCursor = cursor + bytes.length;
         boolean eof = nextCursor >= total;
+        // Byte-cursor paging can split multi-byte UTF-8 sequences across page boundaries; bytes are decoded per page.
         return new OutputPage(
             new String(bytes, StandardCharsets.UTF_8),
             cursor,
@@ -497,8 +498,11 @@ public class OperationViewPresenter {
                     buf.limit(remaining);
                 }
                 int n = read.channel().read(buf);
-                if (n <= 0) {
-                    break;
+                if (n < 0) {
+                    throw new IOException("Premature EOF reading command output");
+                }
+                if (n == 0) {
+                    throw new IOException("Zero-byte read reading command output");
                 }
                 buf.flip();
                 out.write(buf.array(), 0, n);
@@ -520,7 +524,10 @@ public class OperationViewPresenter {
             }
             int n = channel.read(scratch);
             if (n < 0) {
-                break;
+                throw new IOException("Premature EOF skipping command output");
+            }
+            if (n == 0) {
+                throw new IOException("Zero-byte read skipping command output");
             }
             remaining -= n;
         }

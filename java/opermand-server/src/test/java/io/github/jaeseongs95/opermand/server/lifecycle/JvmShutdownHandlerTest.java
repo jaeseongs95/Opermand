@@ -203,16 +203,47 @@ class JvmShutdownHandlerTest {
             SubprocessProbe.class.getName()
         ).redirectErrorStream(true).start();
 
+        java.util.concurrent.atomic.AtomicReference<String> outputRef = new java.util.concurrent.atomic.AtomicReference<>("");
+        Thread drainer = Thread.ofVirtual().start(() -> {
+            try (java.io.InputStream in = process.getInputStream()) {
+                outputRef.set(readBoundedUtf8(in, 64 * 1024));
+            } catch (IOException ignored) {
+                // Pipe closed during forced termination.
+            }
+        });
         try {
             boolean finished = process.waitFor(20, TimeUnit.SECONDS);
-            String output = new String(process.getInputStream().readAllBytes());
+            drainer.join(2_000L);
+            String output = outputRef.get();
             assertThat(finished).as("subprocess finished cleanly: %s", output).isTrue();
             assertThat(process.exitValue()).as("subprocess exit code (output=%s)", output).isEqualTo(75);
         } finally {
             if (process.isAlive()) {
                 process.destroyForcibly();
             }
+            drainer.interrupt();
         }
+    }
+
+    private static String readBoundedUtf8(java.io.InputStream in, int maxBytes) throws IOException {
+        java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+        byte[] chunk = new byte[4096];
+        boolean truncated = false;
+        int n;
+        while ((n = in.read(chunk)) >= 0) {
+            int rem = maxBytes - buf.size();
+            if (rem > 0) {
+                int copy = Math.min(rem, n);
+                buf.write(chunk, 0, copy);
+                if (copy < n) {
+                    truncated = true;
+                }
+            } else {
+                truncated = true;
+            }
+        }
+        String text = buf.toString(java.nio.charset.StandardCharsets.UTF_8);
+        return truncated ? text + "\n<truncated>" : text;
     }
 
     private static Path resolveJavaExecutable() throws IOException {

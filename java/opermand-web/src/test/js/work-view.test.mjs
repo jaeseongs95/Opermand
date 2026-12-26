@@ -830,3 +830,68 @@ test('work view handles inspectSource success/error, refresh, unknown metric, ge
   assert.equal(countsSeen.at(-1), 0);
   cleanup?.();
 }));
+
+test('renderPendingList clears stale activePrompts when rebuilding cards so auto-refresh continues', veridgerCase('SSH_PORTAL-TC-UI-0260', async () => {
+  const opA = 'c'.repeat(48);
+  const opB = 'd'.repeat(48);
+  let pendingItems = [
+    { id: opA, targetId: 'alpha', kind: 'command', state: 'pending', command: 'echo A', createdAt: '2026-12-02T00:00:00Z' },
+    { id: opB, targetId: 'beta', kind: 'command', state: 'pending', command: 'echo B', createdAt: '2026-12-02T00:00:00Z' },
+  ];
+  let pendingFetches = 0;
+  let intervalCb = null;
+  const origSetInterval = globalThis.setInterval;
+  const origClearInterval = globalThis.clearInterval;
+  globalThis.setInterval = fn => { intervalCb = fn; return 77; };
+  globalThis.clearInterval = () => {};
+  globalThis.fetch = async (url, opts = {}) => {
+    const method = opts.method || 'GET';
+    if (url === '/api/targets') return jsonResponse({ targets: [{ id: 'alpha' }, { id: 'beta' }] });
+    if (url.startsWith('/api/automation-metrics')) return jsonResponse({ pending: pendingItems.length, queued: 0, running: 0, completed: 0, failed: 0, denied: 0, unknown: 0 });
+    if (url.startsWith('/api/pending')) {
+      pendingFetches += 1;
+      return jsonResponse(pendingItems);
+    }
+    if (url === `/api/${opB}/approve` && method === 'POST') {
+      return jsonResponse({ code: 'OWNER_REAUTH_REQUIRED', detail: 'reauth' }, 403);
+    }
+    if (url === `/api/${opA}/approve` && method === 'POST') {
+      pendingItems = [pendingItems[1]];
+      return jsonResponse({ ok: true });
+    }
+    return jsonResponse({});
+  };
+  try {
+    const root = new FakeElement('div');
+    let cleanup;
+    await renderWorkView(root, {
+      session: { mode: 'token', authenticated: true },
+      onPendingCountChange: () => {},
+      registerCleanup: fn => { cleanup = fn; },
+    });
+    const autoRefresh = root.queryAll(n => n.id === 'work-auto-refresh')[0];
+    assert.ok(autoRefresh, 'work-auto-refresh checkbox must exist');
+    autoRefresh.checked = true;
+    autoRefresh.dispatch('change');
+    assert.equal(typeof intervalCb, 'function', 'auto-refresh interval must register when enabled');
+
+    const approveBtns = root.queryAll(n => n.tagName === 'BUTTON' && n.textContent === 'Approve');
+    await approveBtns[1].click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(root.queryAll(n => n.className.includes('step-up-prompt')).length, 1);
+
+    const beforeRefresh = pendingFetches;
+    await approveBtns[0].click();
+    await new Promise(r => setTimeout(r, 15));
+    assert.ok(pendingFetches > beforeRefresh);
+
+    const beforeTick = pendingFetches;
+    await intervalCb?.();
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(pendingFetches, beforeTick + 1, 'auto-refresh tick must resume after pending list rebuild discarded stale prompt DOM');
+    cleanup?.();
+  } finally {
+    globalThis.setInterval = origSetInterval;
+    globalThis.clearInterval = origClearInterval;
+  }
+}));

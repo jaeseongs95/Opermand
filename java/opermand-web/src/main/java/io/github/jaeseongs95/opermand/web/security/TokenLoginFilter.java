@@ -185,7 +185,8 @@ public class TokenLoginFilter extends OncePerRequestFilter {
             throw new IllegalArgumentException("Unexpected login form parameters");
         }
         String[] values = params.get("token");
-        if (values == null || values.length != 1 || values[0] == null || values[0].length() > MAX_LOGIN_TOKEN_LENGTH) {
+        if (values == null || values.length != 1 || values[0] == null || values[0].length() > MAX_LOGIN_TOKEN_LENGTH
+            || io.github.jaeseongs95.opermand.domain.text.Utf8Text.hasInvalidOrHiddenCharacters(values[0])) {
             throw new IllegalArgumentException("Invalid token parameter");
         }
         return values[0];

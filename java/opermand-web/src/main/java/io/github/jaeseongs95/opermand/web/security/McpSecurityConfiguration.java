@@ -70,6 +70,7 @@ public final class McpSecurityConfiguration {
     static final int MAX_DUPLICATE_KEY_VALUES = 8;
     static final int MAX_FORM_KEY_LENGTH = 256;
     static final int MAX_FORM_VALUE_LENGTH = 8_192;
+    static final int MAX_RAW_QUERY_LENGTH = 16_384;
     private static final String CACHE_CONTROL_NO_STORE = "no-store";
     private static final String HEADER_PRAGMA_NO_CACHE = "no-cache";
     private static final String HEADER_CONTENT_TYPE_OPTIONS = "X-Content-Type-Options";
@@ -210,6 +211,9 @@ public final class McpSecurityConfiguration {
     public static Map<String, List<String>> parseStrictQueryParameters(String rawQuery) {
         Map<String, List<String>> parsed = new LinkedHashMap<>();
         if (rawQuery != null && !rawQuery.isEmpty()) {
+            if (rawQuery.length() > MAX_RAW_QUERY_LENGTH) {
+                throw new MalformedFormBodyException("Query string exceeds maximum length");
+            }
             BoundedBodyHttpServletRequest.parseFormBody(rawQuery, parsed);
         }
         return parsed;
@@ -746,6 +750,9 @@ public final class McpSecurityConfiguration {
             if (rawQuery == null || rawQuery.isEmpty()) {
                 return true;
             }
+            if (rawQuery.length() > MAX_RAW_QUERY_LENGTH) {
+                return false;
+            }
             try {
                 BoundedBodyHttpServletRequest.parseFormBody(rawQuery, new LinkedHashMap<>());
                 return true;
@@ -832,6 +839,9 @@ public final class McpSecurityConfiguration {
                 int queryCount = 0;
                 Map<String, Integer> queryKeyCounts = new LinkedHashMap<>();
                 if (rawQuery != null && !rawQuery.isEmpty()) {
+                    if (rawQuery.length() > MAX_RAW_QUERY_LENGTH) {
+                        throw new MalformedFormBodyException("Query string exceeds maximum length");
+                    }
                     parseFormBody(rawQuery, queryParams);
                     for (Map.Entry<String, List<String>> entry : queryParams.entrySet()) {
                         int size = entry.getValue().size();
@@ -1066,6 +1076,7 @@ public final class McpSecurityConfiguration {
             try {
                 return Charset.forName(encoding);
             } catch (IllegalCharsetNameException | UnsupportedCharsetException ex) {
+                // Unknown request encodings fall back to UTF-8 for compatibility with callers expecting getReader() UTF-8 fallback.
                 return StandardCharsets.UTF_8;
             }
         }

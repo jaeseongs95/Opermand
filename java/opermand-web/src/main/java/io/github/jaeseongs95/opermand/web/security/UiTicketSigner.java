@@ -43,12 +43,16 @@ public class UiTicketSigner {
         this.clock = Objects.requireNonNull(clock, "clock");
         if (settings.uiTicketKey() != null && settings.uiTicketKey().length() > 0) {
             char[] revealed = settings.uiTicketKey().reveal();
+            ByteBuffer encoded = null;
             try {
-                ByteBuffer encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(revealed));
+                encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(revealed));
                 byte[] bytes = new byte[encoded.remaining()];
                 encoded.get(bytes);
                 this.signingKey = bytes;
             } finally {
+                if (encoded != null && encoded.hasArray()) {
+                    Arrays.fill(encoded.array(), (byte) 0);
+                }
                 Arrays.fill(revealed, '\0');
             }
         } else {
@@ -123,6 +127,7 @@ public class UiTicketSigner {
     /** Verifies a scoped UI card capability token. */
     public boolean verifyCardTicket(String ticket, CardTicketScope scope, String subjectId) {
         Objects.requireNonNull(scope, "scope");
+        Objects.requireNonNull(subjectId, "subjectId");
         if (!isValidUnexpiredShape(ticket)) {
             return false;
         }

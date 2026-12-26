@@ -220,9 +220,21 @@ class UiToolDefinitionsTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final McpJsonMapper mcpJson = new JacksonMcpJsonMapper(json);
 
+    private final List<SimpleAsyncTaskScheduler> createdSchedulers = new ArrayList<>();
+
     @AfterEach
     void clearSecurityContext() {
         SecurityContextHolder.clearContext();
+        for (SimpleAsyncTaskScheduler s : createdSchedulers) {
+            s.close();
+        }
+        createdSchedulers.clear();
+    }
+
+    private SimpleAsyncTaskScheduler trackedScheduler() {
+        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+        createdSchedulers.add(scheduler);
+        return scheduler;
     }
 
     @VeridgerCase("SSH_PORTAL-TC-INT-0415")
@@ -243,21 +255,26 @@ class UiToolDefinitionsTest {
 
         List<Runnable> contexts = List.of(
             SecurityContextHolder::clearContext,
-            () -> setRole(McpSecurityConfiguration.ROLE_MCP, "mcp-client")
+            () -> setRole(McpSecurityConfiguration.ROLE_MCP, UI_OWNER)
         );
 
-        for (Runnable setContext : contexts) {
-            setContext.run();
+        for (int idx = 0; idx < contexts.size(); idx++) {
+            boolean isEmptyContext = idx == 0;
+            contexts.get(idx).run();
 
             for (Operation op : List.of(pending, out.operation(), dl)) {
-                CallToolResult showApp = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", op.id().value()));
-                assertThat(showApp.isError()).isFalse();
-                Map<?, ?> sshApproval = sshApprovalMeta(showApp);
-                assertThat(sshApproval.get("uiEnabled")).isEqualTo(false);
-                assertThat(sshApproval.containsKey("ticket")).isFalse();
-                assertThat(sshApproval.containsKey("decisionTicket")).isFalse();
-                assertThat(sshApproval.containsKey("downloadTicket")).isFalse();
-                assertThat(sshApproval.containsKey("outputTicket")).isFalse();
+                if (isEmptyContext) {
+                    assertUiRefused(f.uiSpecs, "show-approval", Map.of("id", op.id().value()), "REQUEST_REFUSED");
+                } else {
+                    CallToolResult showApp = invokeRaw(f.uiSpecs, "show-approval", Map.of("id", op.id().value()));
+                    assertThat(showApp.isError()).isFalse();
+                    Map<?, ?> sshApproval = sshApprovalMeta(showApp);
+                    assertThat(sshApproval.get("uiEnabled")).isEqualTo(false);
+                    assertThat(sshApproval.containsKey("ticket")).isFalse();
+                    assertThat(sshApproval.containsKey("decisionTicket")).isFalse();
+                    assertThat(sshApproval.containsKey("downloadTicket")).isFalse();
+                    assertThat(sshApproval.containsKey("outputTicket")).isFalse();
+                }
             }
 
             assertUiRefused(f.uiSpecs, "show-file-transfer", Map.of(
@@ -617,12 +634,12 @@ class UiToolDefinitionsTest {
             "id", pending2.id().value(), "action", "approve", "ticket", pending2Ticket
         ), "REQUEST_REFUSED");
 
-        // Non-AdminPrincipal authenticated ROLE_OWNER falls back to UI_OWNER
+        // Non-AdminPrincipal authenticated ROLE_OWNER fails closed without falling back to UI_OWNER
         setRole(BearerTokenAuthenticationProvider.ROLE_OWNER, "plain-principal");
-        CallToolResult decidedFallback = invokeRaw(f.uiSpecs, "ui-decide-request", Map.of(
+        assertUiRefused(f.uiSpecs, "ui-decide-request", Map.of(
             "id", pending2.id().value(), "action", "deny", "ticket", pending2Ticket
-        ));
-        assertThat(decidedFallback.isError()).isFalse();
+        ), "REQUEST_REFUSED");
+        setRole(BearerTokenAuthenticationProvider.ROLE_OWNER, new AdminPrincipal.OwnerToken());
 
         // Fixture with null securitySettings / occupied maintenance / blank adminOrigin / multiple non-default targets
         Fixture nullSecFixture = new Fixture(true, true, false, false, List.of());
@@ -739,7 +756,11 @@ class UiToolDefinitionsTest {
 
     static List<McpTool> registeredUiTools() {
         UiToolDefinitionsTest holder = new UiToolDefinitionsTest();
-        return holder.new Fixture(true).tools;
+        try {
+            return holder.new Fixture(true).tools;
+        } finally {
+            holder.clearSecurityContext();
+        }
     }
 
     private final class Fixture {
@@ -832,7 +853,7 @@ class UiToolDefinitionsTest {
             };
             AuditGate auditGate = new AuditGate(_ -> { });
             OutcomeAudit outcomeAudit = new OutcomeAudit(auditGate, journal, CLOCK);
-            SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+            SimpleAsyncTaskScheduler scheduler = trackedScheduler();
             OperationWrites writes = new OperationWrites(
                 journal,
                 new OperationEvents(_ -> { }),

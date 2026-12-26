@@ -129,6 +129,8 @@ class AdminRoutesContractTest {
             // core admin and OAuth paths are registered in the live admin child context
             assertThat(registeredPaths).contains(
                 "/api/session",
+                "/api/session/reauth",
+                "/api/source-offer",
                 "/api/targets",
                 "/api/targets/manage",
                 "/api/pending",
@@ -305,7 +307,45 @@ class AdminRoutesContractTest {
 
             // Verify AdminRouteMatchers is wired in admin context
             assertThat(portal.admin().getBean(AdminRouteMatchers.class)).isNotNull();
+
+            // Bidirectional parity: every live registered admin route pattern (excluding /error) matches a declared admin-routes.json entry
+            List<java.util.regex.Pattern> declaredAdminPatterns = new java.util.ArrayList<>();
+            for (JsonNode route : routes) {
+                if (!"admin".equals(route.path("port").asString())) {
+                    continue;
+                }
+                String rawPattern = route.path("pathPattern").asString();
+                if (!rawPattern.startsWith("^") || rawPattern.contains(" with query ")) {
+                    continue;
+                }
+                declaredAdminPatterns.add(java.util.regex.Pattern.compile(rawPattern));
+            }
+            for (String pathPattern : registeredPaths) {
+                if ("/error".equals(pathPattern)) {
+                    continue;
+                }
+                String sample = samplePathFor(pathPattern);
+                boolean matched = declaredAdminPatterns.stream().anyMatch(p -> p.matcher(sample).matches());
+                assertThat(matched)
+                    .as("Live registered admin route %s (sample %s) must match an entry in admin-routes.json", pathPattern, sample)
+                    .isTrue();
+            }
         }
+    }
+
+    private static String samplePathFor(String pattern) {
+        return pattern
+            .replace("{id:[a-f0-9]{48}}", HEX48)
+            .replace("{id:[A-Za-z0-9_-]{22}}", DEVICE_ID)
+            .replace("{id:[a-z][a-z0-9_-]{0,31}}", "alpha")
+            .replace("{nonce:[a-f0-9]{32}}", "0".repeat(32))
+            .replace("{uuid:[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}}", UUID_V4)
+            .replace("{seq:0|[1-9][0-9]*}", "0")
+            .replace("{clientId}", "client-1")
+            .replace("{familyId}", "family-1")
+            .replace("{keyId}", "key-1")
+            .replace("{action}", "open")
+            .replace("{*path}", "index.js");
     }
 
     private static void verifyBaselineContract(JsonNode routes) {

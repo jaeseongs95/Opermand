@@ -238,9 +238,10 @@ class PortalReleaseCheckerTest {
             slowServer.start();
             String slowUrl = "http://127.0.0.1:" + slowServer.getAddress().getPort() + "/releases/latest";
             RestClient timedClient = RestClient.builder().requestFactory(PortalReleaseChecker.defaultRequestFactory()).build();
-            try (PortalReleaseChecker singleFlightChecker = new PortalReleaseChecker(timedClient, clock, slowUrl, "3.0.0", Duration.ofMinutes(15))) {
+            try (PortalReleaseChecker singleFlightChecker = new PortalReleaseChecker(timedClient, clock, slowUrl, "3.0.0", Duration.ofMinutes(15));
+                 java.util.concurrent.ExecutorService sfExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
                 java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> f1 =
-                    java.util.concurrent.CompletableFuture.supplyAsync(() -> singleFlightChecker.check(false));
+                    java.util.concurrent.CompletableFuture.supplyAsync(() -> singleFlightChecker.check(false), sfExec);
                 assertThat(arrived.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
                 java.util.concurrent.atomic.AtomicReference<Thread> followerThread = new java.util.concurrent.atomic.AtomicReference<>();
                 java.util.concurrent.CountDownLatch followerStarted = new java.util.concurrent.CountDownLatch(1);
@@ -249,7 +250,7 @@ class PortalReleaseCheckerTest {
                         followerThread.set(Thread.currentThread());
                         followerStarted.countDown();
                         return singleFlightChecker.check(false);
-                    });
+                    }, sfExec);
                 assertThat(followerStarted.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
                 long waitDeadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
                 while (System.nanoTime() < waitDeadline) {
@@ -297,9 +298,10 @@ class PortalReleaseCheckerTest {
             .build();
         try (PortalReleaseChecker failingChecker = new PortalReleaseChecker(
             throwingClient, clock, "http://127.0.0.1:1/releases/latest", "3.0.0", Duration.ofMinutes(5)
-        )) {
+        );
+             java.util.concurrent.ExecutorService leaderExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> leaderFuture =
-                java.util.concurrent.CompletableFuture.supplyAsync(() -> failingChecker.check(false));
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> failingChecker.check(false), leaderExec);
             assertThat(leaderEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
             AtomicReference<ReleaseCheckPort.ReleaseStatusView> followerResult = new AtomicReference<>();
             Thread followerThread = new Thread(() -> followerResult.set(failingChecker.check(false)), "release-checker-follower");
@@ -338,9 +340,10 @@ class PortalReleaseCheckerTest {
             .build();
         try (PortalReleaseChecker interruptChecker = new PortalReleaseChecker(
             blockingClient, clock, "http://127.0.0.1:1/releases/latest", "3.0.0", Duration.ofMinutes(5)
-        )) {
+        );
+             java.util.concurrent.ExecutorService holderExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
             java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> holderFuture =
-                java.util.concurrent.CompletableFuture.supplyAsync(() -> interruptChecker.check(false));
+                java.util.concurrent.CompletableFuture.supplyAsync(() -> interruptChecker.check(false), holderExec);
             try {
                 assertThat(secondLeaderEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
                 Thread.currentThread().interrupt();
@@ -349,9 +352,7 @@ class PortalReleaseCheckerTest {
                     assertThat(interruptedView.status()).isEqualTo(ReleaseCheckStatus.UNAVAILABLE);
                     assertThat(Thread.currentThread().isInterrupted()).isTrue();
                 } finally {
-                    if (Thread.interrupted()) {
-                        assertThat(Thread.currentThread().isInterrupted()).isFalse();
-                    }
+                    Thread.interrupted();
                 }
             } finally {
                 releaseSecondLeader.countDown();
@@ -463,9 +464,10 @@ class PortalReleaseCheckerTest {
                     .build();
                 try (PortalReleaseChecker raceChecker = new PortalReleaseChecker(
                     failingLeaderClient, clock, "http://127.0.0.1:1/releases/latest", "3.0.0", Duration.ofMinutes(5)
-                )) {
+                );
+                     java.util.concurrent.ExecutorService raceExec = java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor()) {
                     java.util.concurrent.CompletableFuture<ReleaseCheckPort.ReleaseStatusView> leaderFuture =
-                        java.util.concurrent.CompletableFuture.supplyAsync(() -> raceChecker.check(true));
+                        java.util.concurrent.CompletableFuture.supplyAsync(() -> raceChecker.check(true), raceExec);
                     assertThat(leaderEntered.await(5, java.util.concurrent.TimeUnit.SECONDS)).isTrue();
                     AtomicReference<ReleaseCheckPort.ReleaseStatusView> followerRef = new AtomicReference<>();
                     Thread followerThread = new Thread(() -> followerRef.set(raceChecker.check(true)), "release-log-follower");

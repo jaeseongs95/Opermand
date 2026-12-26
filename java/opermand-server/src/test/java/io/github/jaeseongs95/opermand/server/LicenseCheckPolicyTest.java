@@ -52,6 +52,15 @@ class LicenseCheckPolicyTest {
         assertThat(script).contains("not-really-apache-2.0");
         assertThat(script).contains("lgpl-2.0.html#sec3.0");
         assertThat(script).contains("migrated-from-2.0-to-2.1");
+        assertThat(script).contains("https://evil.example/proprietary-only");
+        assertThat(script).contains("LICENSE-2.0?custom=1");
+        assertThat(script).contains("LICENSE-2.0#sec9");
+        assertThat(script).contains("user:pass@opensource.org");
+        assertThat(script).contains("file:///etc/passwd");
+        assertThat(script).contains("GNU Lesser General Public License v2.1 or later");
+        assertThat(script).contains("LOCAL_FILE:");
+        assertThat(script).doesNotContain("getSubprojects()");
+        assertThat(script).doesNotContain("sub.getProviders().provider(");
         assertThat(script).contains("CheckDependencyLicensesTask");
     }
 

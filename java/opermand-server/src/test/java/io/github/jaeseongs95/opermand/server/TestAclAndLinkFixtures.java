@@ -93,10 +93,10 @@ public final class TestAclAndLinkFixtures {
         if (systemRoot == null || systemRoot.isBlank()) {
             throw new IllegalStateException("SystemRoot is not set; refusing bare cmd.exe lookup");
         }
-        Path candidate = Path.of(systemRoot, "System32", "cmd.exe");
-        if (!Files.isRegularFile(candidate, LinkOption.NOFOLLOW_LINKS)) {
-            throw new IllegalStateException("cmd.exe not found as a regular non-link file at " + candidate);
+        try {
+            return TestFsLinks.resolveWindowsCmdExe(systemRoot).toString();
+        } catch (IOException ex) {
+            throw new IllegalStateException("cmd.exe not found as a regular non-link file under " + systemRoot, ex);
         }
-        return candidate.toAbsolutePath().normalize().toString();
     }
 }

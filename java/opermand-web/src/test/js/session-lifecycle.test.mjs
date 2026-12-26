@@ -164,6 +164,7 @@ test('probeSession deduplicates concurrent callers and signOut invalidates in-fl
   const seqBefore = api.getSessionSeq();
 
   // Two simultaneous probeSession calls coalesce into a single GET /api/session
+  api.setCsrfToken('active-csrf');
   const p1 = api.probeSession();
   const p2 = api.probeSession();
   assert.equal(p1, p2, 'Concurrent probeSession calls must share one in-flight request');
@@ -294,9 +295,9 @@ test('styles.css mobile breakpoint enforces >= 44px touch targets for inline car
     assert.ok(mobileBlock.includes(selector), `Expected mobile 44px touch target selector ${selector} in styles.css`);
   }
   assert.match(mobileBlock, /min-height:\s*44px/);
-  assert.match(mobileBlock, /\.toast-region\s*\{[^}]*position:\s*sticky[^}]*top:\s*8px[^}]*width:\s*100%/);
+  assert.match(mobileBlock, /\.toast-region\s*\{[^}]*position:\s*static[^}]*width:\s*100%/);
   assert.match(mobileBlock, /\.toast-region:empty\s*\{[^}]*display:\s*none/);
-  assert.match(css, /\.toast-region\s*\{[^}]*position:\s*sticky[^}]*top:\s*8px/);
+  assert.match(css, /\.toast-region\s*\{[^}]*position:\s*static/);
   assert.match(css, /\.toast-dismiss\s*\{/);
   assert.match(mobileBlock, /\.toast-dismiss\s*\{[^}]*min-width:\s*44px[^}]*min-height:\s*44px/);
   assert.match(css, /\.toast\s*\{[^}]*overflow-wrap:\s*anywhere/);
@@ -836,4 +837,67 @@ test('visibilitychange session refresh probe logs a warning instead of silently 
     Date.now = origDateNow;
     globalThis.document.hidden = false;
   }
+}));
+
+test('signOut preserves CSRF on network failure, retries once on 403, refuses false sign-out on 403/500, and styles meet WCAG 1.4.11 border contrast', veridgerCase('SSH_PORTAL-TC-UI-0262', async () => {
+  api.invalidateSessionState();
+  api.setCsrfToken('live-csrf-1');
+  const seenCsrf = [];
+  let logoutAttempts = 0;
+  globalThis.fetch = async (url, opts = {}) => {
+    if (url === '/logout') {
+      logoutAttempts += 1;
+      seenCsrf.push(opts.headers?.['X-CSRF-TOKEN'] ?? null);
+      if (logoutAttempts === 1) throw new Error('network blip');
+      if (logoutAttempts === 2) return jsonResponse({ code: 'CSRF' }, 403);
+      return { ok: true, status: 200, type: 'basic', json: async () => ({}) };
+    }
+    if (url === '/api/session') {
+      return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'refreshed-csrf-2' });
+    }
+    return jsonResponse({});
+  };
+
+  await assert.rejects(() => api.signOut(), /network blip/);
+  assert.equal(seenCsrf[0], 'live-csrf-1');
+  // Retry after network error still carries original CSRF, then 403 triggers probe + retry with refreshed CSRF
+  const okRes = await api.signOut();
+  assert.equal(okRes.status, 200);
+  assert.deepEqual(seenCsrf, ['live-csrf-1', 'live-csrf-1', 'refreshed-csrf-2']);
+
+  // Persistent 403 throws and preserves CSRF
+  api.setCsrfToken('sticky-csrf');
+  globalThis.fetch = async url => {
+    if (url === '/logout') return jsonResponse({ code: 'FORBIDDEN' }, 403);
+    if (url === '/api/session') return jsonResponse({ mode: 'token', authenticated: true, csrfToken: 'sticky-csrf' });
+    return jsonResponse({});
+  };
+  await assert.rejects(() => api.signOut(), err => err.status === 403 && err.code === 'FORBIDDEN');
+
+  // Persistent 500 throws
+  api.setCsrfToken('csrf-500');
+  globalThis.fetch = async url => {
+    if (url === '/logout') return jsonResponse({ code: 'ERR' }, 500);
+    return jsonResponse({});
+  };
+  await assert.rejects(() => api.signOut(), err => err.status === 500);
+
+  // Admin UI styles.css WCAG 2.2 SC 1.4.11 non-text border contrast >= 3.0:1
+  const fs = await import('node:fs');
+  const css = fs.readFileSync(new URL('../../main/resources/static/assets/styles.css', import.meta.url), 'utf8');
+  const m = css.match(/--line-strong:\s*light-dark\((#[0-9a-fA-F]{6}),\s*(#[0-9a-fA-F]{6})\)/);
+  assert.ok(m, '--line-strong light-dark token must exist');
+  const lum = hex => {
+    const rgb = [1, 3, 5].map(i => Number.parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(c => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+  };
+  const ratio = (a, b) => {
+    const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  assert.ok(ratio(m[1], '#ffffff') >= 3.0);
+  assert.ok(ratio(m[1], '#f8fafc') >= 3.0);
+  assert.ok(ratio(m[2], '#131c2b') >= 3.0);
+  assert.ok(ratio(m[2], '#192437') >= 3.0);
 }));

@@ -363,7 +363,7 @@ class SessionProbeControllerTest {
         assertProblem(controller.reauth(revokedReauth, revokedRes, ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
         assertThat(stepUpUpdatedBeforeInvalidation.get()).as("HttpSession step-up must not refresh before persistent refresh succeeds").isFalse();
         assertThat(boundHttpSession.isInvalid()).as("HttpSession must be immediately invalidated on persistent refreshStepUp failure").isTrue();
-        assertThat(revokedRes.getHeader("Set-Cookie")).contains("Max-Age=0");
+        assertDualHostCookieDeletion(revokedRes.getHeaders("Set-Cookie"));
 
         // Same invariant when persistent family is bound only via HttpSession FAMILY_ID_ATTR (without REQ_ATTR_SESSION)
         MockHttpSession attrOnlySession = new MockHttpSession() {
@@ -1085,12 +1085,17 @@ class SessionProbeControllerTest {
         adapter.markAuthenticated(session, BASE_TIME);
 
         // 1. Duplicate Content-Type header (via wrapper since MockHttpServletRequest.addHeader overwrites Content-Type) -> 415 across /reauth, /policy, /revoke
-        assertProblem(controller.reauth(withDuplicateContentType("/api/session/reauth", session, "{\"token\":\"" + ADMIN_TOKEN + "\"}"), ownerAuth()),
-            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
-        assertProblem(controller.updatePolicy(withDuplicateContentType("/api/session/policy", session, "{\"ttlMinutes\":120}"), ownerAuth()),
-            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
-        assertProblem(controller.revokeSession(withDuplicateContentType("/api/session/revoke", session, "{\"familyId\":\"00000000-0000-0000-0000-000000000001\"}"), new MockHttpServletResponse(), ownerAuth()),
-            HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+        for (List<String> dupValues : List.of(
+            List.of("application/json", "text/plain"),
+            List.of("application/json", "application/json")
+        )) {
+            assertProblem(controller.reauth(withDuplicateContentType("/api/session/reauth", session, "{\"token\":\"" + ADMIN_TOKEN + "\"}", dupValues), ownerAuth()),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+            assertProblem(controller.updatePolicy(withDuplicateContentType("/api/session/policy", session, "{\"ttlMinutes\":120}", dupValues), ownerAuth()),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+            assertProblem(controller.revokeSession(withDuplicateContentType("/api/session/revoke", session, "{\"familyId\":\"00000000-0000-0000-0000-000000000001\"}", dupValues), new MockHttpServletResponse(), ownerAuth()),
+                HttpStatus.UNSUPPORTED_MEDIA_TYPE, "INVALID_OPERATION_INPUT");
+        }
 
         // 2. Non-UTF-8 charset and arbitrary extra parameters -> 415 across /reauth, /policy, /revoke
         for (String badCt : List.of("application/json; charset=iso-8859-1", "application/json; foo=bar", "application/json; charset=utf-8; foo=bar")) {
@@ -1160,17 +1165,19 @@ class SessionProbeControllerTest {
         assertProblem(controller.revokeAllSessions(revokedRevokeAll, new MockHttpServletResponse(), ownerAuth()), HttpStatus.UNAUTHORIZED, "UNAUTHENTICATED");
     }
 
-    private static jakarta.servlet.http.HttpServletRequest withDuplicateContentType(String path, MockHttpSession session, String body) {
-        MockHttpServletRequest base = withContentType(path, session, "application/json", body);
-        return new jakarta.servlet.http.HttpServletRequestWrapper(base) {
+    private static jakarta.servlet.http.HttpServletRequest withDuplicateContentType(String path, MockHttpSession session, String body, List<String> values) {
+        MockHttpServletRequest base = withContentType(path, session, values.getFirst(), body);
+        jakarta.servlet.http.HttpServletRequest wrapped = new jakarta.servlet.http.HttpServletRequestWrapper(base) {
             @Override
             public java.util.Enumeration<String> getHeaders(String name) {
                 if ("Content-Type".equalsIgnoreCase(name)) {
-                    return java.util.Collections.enumeration(List.of("application/json", "text/plain"));
+                    return java.util.Collections.enumeration(values);
                 }
                 return super.getHeaders(name);
             }
         };
+        assertThat(java.util.Collections.list(wrapped.getHeaders("Content-Type"))).hasSize(2);
+        return wrapped;
     }
 
     private static MockHttpServletRequest withContentType(String path, MockHttpSession session, String contentType, String body) {

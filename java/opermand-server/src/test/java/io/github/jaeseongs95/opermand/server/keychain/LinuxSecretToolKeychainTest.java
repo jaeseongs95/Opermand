@@ -207,10 +207,19 @@ class LinuxSecretToolKeychainTest {
         env.put("LD_PRELOAD", "/tmp/evil.so");
         env.put("JAVA_TOOL_OPTIONS", "-agentlib:jdwp");
 
+        env.put("SYSTEMROOT", "C:\\Windows");
+        env.put("TEMP", "/tmp/bad");
+        env.put("TMP", "/tmp/bad");
         LinuxSecretToolKeychain.scrubChildEnvironment(env, "unix:path=/run/user/1000/bus");
 
         assertThat(env).containsOnlyKeys("PATH", "HOME", "LC_ALL", "DBUS_SESSION_BUS_ADDRESS");
         assertThat(env.get("DBUS_SESSION_BUS_ADDRESS")).isEqualTo("unix:path=/run/user/1000/bus");
+
+        AssertionError fatal = new AssertionError("boom");
+        java.util.concurrent.CompletableFuture<LinuxSecretToolKeychain.BoundedOutput> failedFuture =
+            java.util.concurrent.CompletableFuture.failedFuture(fatal);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> LinuxSecretToolKeychain.awaitStdout(failedFuture, 1))
+            .isSameAs(fatal);
     }
 
     @VeridgerCase("SSH_PORTAL-TC-SEC-0952")

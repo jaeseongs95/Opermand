@@ -235,6 +235,19 @@ class McpAndAdminEdgeIntegrationTest {
 
             String mcpSessionId = initMcp(mcpHttp);
 
+            // Reject duplicate JSON-RPC keys on POST /mcp (strict duplicate detection on mcpServerJsonMapper).
+            Reply dupKeyReply = mcpHttp.post().uri("/mcp")
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + MCP_TOKEN)
+                .header("Mcp-Session-Id", mcpSessionId)
+                .contentType(MediaType.APPLICATION_JSON)
+                .accept(MediaType.APPLICATION_JSON, MediaType.TEXT_EVENT_STREAM)
+                .body("{\"jsonrpc\":\"2.0\",\"id\":1,\"id\":2,\"method\":\"tools/list\",\"params\":{}}")
+                .exchange((_, res) -> new Reply(res.getStatusCode().value(), new String(res.getBody().readAllBytes(), StandardCharsets.UTF_8)), true);
+            assertThat(dupKeyReply.status() >= 400 || dupKeyReply.body().contains("\"error\""))
+                .as("duplicate JSON-RPC key must be rejected, got status=%d body=%s", dupKeyReply.status(), dupKeyReply.body())
+                .isTrue();
+            assertThat(dupKeyReply.body()).doesNotContain("\"tools\"");
+
             // ---- 1. MCP submit(source) + Admin GET /api/{id}/source ----
             JsonNode srcSub = mcpCall(mcpHttp, mcpSessionId, "submit", Map.of(
                 "kind", "source",
@@ -636,7 +649,16 @@ class McpAndAdminEdgeIntegrationTest {
         Digester digester,
         String existingTransferId
     ) {
-        // submit validation & idempotent replay / conflict / default-target resolution
+        TestingAuthenticationToken mcpAuth = new TestingAuthenticationToken(
+            new io.github.jaeseongs95.opermand.domain.id.OwnerId("owner"), null, io.github.jaeseongs95.opermand.web.security.McpSecurityConfiguration.ROLE_MCP
+        );
+        mcpAuth.setAuthenticated(true);
+        SecurityContext mcpCtx = SecurityContextHolder.createEmptyContext();
+        mcpCtx.setAuthentication(mcpAuth);
+        SecurityContext prevCtx = SecurityContextHolder.getContext();
+        SecurityContextHolder.setContext(mcpCtx);
+        try {
+            // submit validation & idempotent replay / conflict / default-target resolution
         assertThat(invokeTool(pubSpecs, "submit", Map.of(
             "kind", "bogus", "operationKey", "pub-err-kind-00001", "expectedTargetRevision", revHex
         )).path("error").path("code").asString()).isEqualTo("INVALID_OPERATION_INPUT");
@@ -784,6 +806,9 @@ class McpAndAdminEdgeIntegrationTest {
             "sessionId", closedSessionId, "epoch", closedEpoch, "requestKey", "desk-stale-req-1",
             "frameId", "f1", "geometryRevision", 1, "sequence", 1, "actions", List.of(Map.of("type", "text", "text", "a"))
         )).path("error").path("code").asString()).isEqualTo("DESKTOP_STALE_LEASE");
+        } finally {
+            SecurityContextHolder.setContext(prevCtx);
+        }
     }
 
     private static void verifyUiToolEdgePaths(

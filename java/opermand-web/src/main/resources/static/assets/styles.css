@@ -7,7 +7,7 @@
   --ink: light-dark(#0f172a, #e8eef8);
   --muted: light-dark(#475569, #9fb0c9);
   --line: light-dark(#dbe3ee, #253247);
-  --line-strong: light-dark(#c2cfe0, #354663);
+  --line-strong: light-dark(#78889c, #637694);
   --accent: light-dark(#1d4ed8, #8ab0ff);
   --accent-btn-bg: light-dark(#1d4ed8, #2563eb);
   --accent-btn-hover: light-dark(#1e40af, #1d4ed8);
@@ -342,7 +342,7 @@ body.is-unauthenticated .view-root {
   min-height: 32px;
   padding: 4px 10px;
   border-radius: 8px;
-  border: 1px solid var(--line);
+  border: 1px solid var(--line-strong);
   background: var(--surface);
   color: var(--ink);
   font-size: 13px;
@@ -1613,15 +1613,13 @@ html:has(.env-sticky-bar) {
 }
 
 .toast-region {
-  position: sticky;
-  top: 8px;
-  z-index: 300;
+  position: static;
+  padding: 8px 24px 0;
   display: flex;
   flex-direction: column;
   gap: 8px;
   width: 100%;
   max-width: 100%;
-  pointer-events: none;
 }
 
 .toast-region:empty {
@@ -1913,11 +1911,16 @@ html:has(.env-sticky-bar) {
   }
 
   .toast-region {
-    position: sticky;
-    top: 8px;
+    position: static;
+    padding: 8px 14px 0;
     width: 100%;
     max-width: none;
-    pointer-events: none;
+  }
+
+  #version-badge {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
   }
 
   .toast-region:empty {

@@ -42,6 +42,7 @@ public class EnvironmentAdminController {
     public EnvironmentEditorPort.EnvironmentMutationView saveEnvironment(HttpServletRequest request, Authentication authentication) {
         helper.requireStepUp(request, authentication);
         String json = readValidatedJsonBody(request);
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         if (modifiesOAuthKey(json)) {
             helper.requireBrowserOwnerSession(authentication);
         }
@@ -52,6 +53,7 @@ public class EnvironmentAdminController {
     public EnvironmentEditorPort.EnvironmentMutationView restartEnvironment(HttpServletRequest request, Authentication authentication) {
         helper.requireStepUp(request, authentication);
         String json = readValidatedJsonBody(request);
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         return editor.restart(json);
     }
 

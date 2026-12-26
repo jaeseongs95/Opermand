@@ -889,6 +889,28 @@ class PortalReleaseUpdaterTest {
             .extracting(ex -> ((AdminApiException) ex).code())
             .isEqualTo(SelfUpdateReason.RELEASE_DOWNLOAD_FAILED.code());
 
+        StubHttpClient badUtf8ChecksumsClient = new StubHttpClient(
+            (_, _) -> StubResponse.of(200, Map.of(), new byte[] {(byte) 0xC3, 0x28, 0x0A}),
+            new AtomicBoolean()
+        );
+        try (PortalReleaseUpdater badUtf8Updater = new PortalReleaseUpdater(
+            _ -> available("3.3.0", "3.4.0"),
+            reason -> new RestartOutcome.Accepted(75, reason),
+            new RestartGate(List.of()),
+            guard,
+            SupervisorKind.SYSTEMD,
+            immediateScheduler(),
+            FIXED_CLOCK,
+            badUtf8ChecksumsClient,
+            currentJar,
+            URI.create("http://127.0.0.1:8080/dl")
+        )) {
+            assertThatThrownBy(() -> badUtf8Updater.triggerUpdate(null))
+                .isInstanceOf(AdminApiException.class)
+                .extracting(ex -> ((AdminApiException) ex).code())
+                .isEqualTo("RELEASE_CHECKSUMS_INVALID");
+        }
+
         StubHttpClient blankLocClient = new StubHttpClient(
             (_, _) -> StubResponse.of(307, Map.of("Location", List.of("   ")), new byte[0]),
             new AtomicBoolean()

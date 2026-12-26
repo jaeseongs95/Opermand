@@ -277,6 +277,22 @@ class AdminControllersCoverageTest {
     private static final String ADMIN_TOKEN = "admin-test-secret-token-1234";
     private static final JsonMapper JSON = JsonMapper.builder().build();
 
+    private final List<SimpleAsyncTaskScheduler> createdSchedulers = new ArrayList<>();
+
+    @org.junit.jupiter.api.AfterEach
+    void closeSchedulers() {
+        for (SimpleAsyncTaskScheduler s : createdSchedulers) {
+            s.close();
+        }
+        createdSchedulers.clear();
+    }
+
+    private SimpleAsyncTaskScheduler trackedScheduler() {
+        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+        createdSchedulers.add(scheduler);
+        return scheduler;
+    }
+
     @VeridgerCase("SSH_PORTAL-TC-INT-0395")
     @Test
     @DisplayName("AdminSystemController validates capacity, command-policy, maintenance, and per-target automation metrics")
@@ -935,7 +951,7 @@ class AdminControllersCoverageTest {
 
         AtomicReference<Throwable> nextObserveFail = new AtomicReference<>();
         AtomicReference<java.util.function.Supplier<CompletionStage<io.github.jaeseongs95.opermand.app.event.WaitResult>>> nextAwaitAny = new AtomicReference<>();
-        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+        SimpleAsyncTaskScheduler scheduler = trackedScheduler();
         OperationWrites writes = new OperationWrites(journal, new OperationEvents(_ -> { }), new TerminalNotifier(null) {
             @Override
             public void ended(Operation op) {
@@ -1038,6 +1054,8 @@ class AdminControllersCoverageTest {
         AtomicInteger liveSlots = new AtomicInteger();
         AtomicInteger peakSlots = new AtomicInteger();
         AtomicInteger successfulAcquires = new AtomicInteger();
+        java.util.concurrent.ConcurrentLinkedQueue<Throwable> workerErrors = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        AtomicInteger completedLoops = new AtomicInteger();
         List<Thread> workers = new ArrayList<>(threads);
         for (int t = 0; t < threads; t++) {
             Thread worker = new Thread(() -> {
@@ -1052,9 +1070,13 @@ class AdminControllersCoverageTest {
                             liveSlots.decrementAndGet();
                             opController.releasePrincipalSlot(contendedPrincipal);
                         }
+                        completedLoops.incrementAndGet();
                     }
-                } catch (Exception ex) {
-                    throw new RuntimeException(ex);
+                } catch (InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    workerErrors.add(ex);
+                } catch (Throwable ex) {
+                    workerErrors.add(ex);
                 }
             });
             workers.add(worker);
@@ -1064,6 +1086,8 @@ class AdminControllersCoverageTest {
             w.join(15_000L);
             assertThat(w.isAlive()).isFalse();
         }
+        assertThat(workerErrors).isEmpty();
+        assertThat(completedLoops.get()).isEqualTo(threads * iterations);
         assertThat(successfulAcquires.get()).isGreaterThan(0);
         assertThat(peakSlots.get()).isLessThanOrEqualTo(OperationAdminController.MAX_CONCURRENT_WATCH_BATCHES_PER_PRINCIPAL);
         assertThat(liveSlots.get()).isZero();
@@ -1326,16 +1350,16 @@ class AdminControllersCoverageTest {
             .andExpect(status().isForbidden())
             .andExpect(jsonPath("$.code").value("OWNER_REAUTH_REQUIRED"));
 
-        mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":123}"))
+        mvc.perform(post("/api/devices").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"name\":123}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
-        mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"   \"}"))
+        mvc.perform(post("/api/devices").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"   \"}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
-        mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + "x".repeat(200) + "\"}"))
+        mvc.perform(post("/api/devices").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"" + "x".repeat(200) + "\"}"))
             .andExpect(status().isBadRequest())
             .andExpect(jsonPath("$.code").value("INVALID_OPERATION_INPUT"));
-        String issuedResp = mvc.perform(post("/api/devices").principal(ownerAuth).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"laptop\"}"))
+        String issuedResp = mvc.perform(post("/api/devices").principal(ownerAuth).header("Authorization", "Bearer " + ADMIN_TOKEN).contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"laptop\"}"))
             .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
         String devId = JSON.readTree(issuedResp).path("id").asString();
         mvc.perform(get("/api/devices")).andExpect(status().isOk()).andExpect(jsonPath("$.devices.length()").value(1));
@@ -1702,7 +1726,7 @@ class AdminControllersCoverageTest {
 
         AtomicReference<java.util.function.Supplier<CompletionStage<Observation>>> nextObserve = new AtomicReference<>();
         AtomicReference<java.util.function.Function<CancelToken, CompletionStage<WaitResult>>> nextAwaitAny = new AtomicReference<>();
-        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+        SimpleAsyncTaskScheduler scheduler = trackedScheduler();
         OperationWrites writes = new OperationWrites(journal, new OperationEvents(_ -> { }), new TerminalNotifier(null) {
             @Override
             public void ended(Operation op) {
@@ -2085,7 +2109,24 @@ class AdminControllersCoverageTest {
         if (initial.getRequest().isAsyncStarted()) {
             return mvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.asyncDispatch(initial));
         }
-        return mvc.perform(request);
+        return new org.springframework.test.web.servlet.ResultActions() {
+            @Override
+            public org.springframework.test.web.servlet.ResultActions andExpect(org.springframework.test.web.servlet.ResultMatcher matcher) throws Exception {
+                matcher.match(initial);
+                return this;
+            }
+
+            @Override
+            public org.springframework.test.web.servlet.ResultActions andDo(org.springframework.test.web.servlet.ResultHandler handler) throws Exception {
+                handler.handle(initial);
+                return this;
+            }
+
+            @Override
+            public org.springframework.test.web.servlet.MvcResult andReturn() {
+                return initial;
+            }
+        };
     }
 
     private static AdminRequestHelper newHelper(ConfiguredTargets ct, TargetSource source, DeviceTokenStore deviceStore) {
@@ -2096,7 +2137,7 @@ class AdminControllersCoverageTest {
         return new AdminRequestHelper(JSON, new DeviceTokenService(deviceStore, _ -> { }, DIGESTER, CLOCK, new java.security.SecureRandom()), new BrowserSessionAdapter(CLOCK), sec, ct, source);
     }
 
-    private static OperationIntake newIntake(
+    private OperationIntake newIntake(
         OperationJournal journal,
         MaintenanceStore maintStore,
         CurrentTargets currentTargets,
@@ -2136,7 +2177,7 @@ class AdminControllersCoverageTest {
             }
         };
         AuditGate auditGate = new AuditGate(_ -> { });
-        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+        SimpleAsyncTaskScheduler scheduler = trackedScheduler();
         OperationWrites writes = new OperationWrites(journal, new OperationEvents(_ -> { }), new TerminalNotifier(null) {
             @Override
             public void ended(Operation op) {

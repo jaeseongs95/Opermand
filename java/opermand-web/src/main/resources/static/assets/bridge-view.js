@@ -249,7 +249,7 @@ export async function renderBridgeView(
       value: original,
       placeholder: entry.secret && entry.configured ? t('secretKeepPlaceholder') : defaultPlaceholder(meta),
       spellcheck: false,
-      autocomplete: 'off',
+      autocomplete: entry.secret ? 'new-password' : 'off',
     });
     attachImeSafeEnter(input);
     return { control: input, original };
@@ -698,7 +698,18 @@ export async function renderBridgeView(
       if (err.status === 404) {
         editorSlot.replaceChildren(el('section', { className: 'card' }, alertBox(ALERT_TONE.INFO, t('envUnavailable'))));
       } else {
-        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, err.message));
+        const msg = formatEnvError(err);
+        feedbackSlot.replaceChildren(alertBox(ALERT_TONE.ERROR, msg));
+        const retryBtn = el('button', {
+          type: 'button',
+          className: 'btn secondary',
+          textContent: t('refresh'),
+          onClick: () => void runLocked(retryBtn, loadEnv),
+        });
+        editorSlot.replaceChildren(el('section', { className: 'card' },
+          alertBox(ALERT_TONE.ERROR, msg),
+          el('div', { className: 'actions inline-controls' }, retryBtn)
+        ));
       }
     } finally {
       linked.dispose();

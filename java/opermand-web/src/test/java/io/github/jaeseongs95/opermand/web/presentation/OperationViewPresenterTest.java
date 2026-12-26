@@ -1185,4 +1185,100 @@ class OperationViewPresenterTest {
             return List.of();
         }
     }
+
+    @VeridgerCase("SSH_PORTAL-TC-UI-0263")
+    @Test
+    @DisplayName("readAdminOutputPage fails closed with OUTPUT_CAPTURE_FAILED on premature EOF or zero-byte channel reads")
+    void readOutputPageFailsClosedOnPrematureEofAndZeroByteRead() {
+        StubArtifactRegistry artifacts = new StubArtifactRegistry();
+        StubOutputManifestStore outputs = new StubOutputManifestStore();
+        OutputBinding outBinding = new OutputBinding(OP_ID, new OutputTarget.Bound(new TargetId("default"), REV));
+        byte[] content = "hello world".getBytes(StandardCharsets.UTF_8);
+        FormatSpan span = new FormatSpan(0L, content.length, SHA, List.of(SHA));
+        outputs.byOperation.put(OP_ID, new OutputManifest(
+            OUT_ID, outBinding, OutputState.READY, NOW.plusSeconds(3600),
+            content.length, content.length, new OutputFormats(Map.of(OutputFormat.TEXT, span)), new StreamInfo.NoStream(), 1L
+        ));
+        for (int readReturn : new int[]{-1, 0}) {
+            OutputPayloadStore payloads = new OutputPayloadStore() {
+                @Override
+                public long append(OutputId id, StreamFrame frame) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public OutputFormats finish(OutputId id, byte[] json, byte[] text) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public PayloadRead openFormat(OutputId id, OutputFormat format, FormatSpan sp) {
+                    ReadableByteChannel bad = new ReadableByteChannel() {
+                        private boolean closed;
+
+                        @Override
+                        public int read(ByteBuffer dst) {
+                            return readReturn;
+                        }
+
+                        @Override
+                        public boolean isOpen() {
+                            return !closed;
+                        }
+
+                        @Override
+                        public void close() {
+                            closed = true;
+                        }
+                    };
+                    return new PayloadRead(bad, sp.sizeBytes());
+                }
+
+                @Override
+                public PayloadRead openStream(OutputId id) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public Digest streamDigest(OutputId id) {
+                    throw new UnsupportedOperationException();
+                }
+
+                @Override
+                public void delete(OutputId id) {
+                }
+
+                @Override
+                public long retainedBytes(OutputId id) {
+                    return 0L;
+                }
+
+                @Override
+                public void quarantine(OutputId id) {
+                }
+
+                @Override
+                public Set<OutputId> stored() {
+                    return Set.of();
+                }
+
+                @Override
+                public DiskSpace usable() {
+                    return new DiskSpace(1_000_000L);
+                }
+            };
+            OperationViewPresenter p = presenter(
+                List.of(), TargetLookup.NotRegistered::new, null,
+                artifacts, outputs, payloads, new StubJournal(), null, null
+            );
+            assertThatThrownBy(() -> p.readAdminOutputPage(OP_ID, 0L, 8))
+                .isInstanceOf(RequestRefusedException.class)
+                .extracting(ex -> ((RequestRefusedException) ex).code())
+                .isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
+            assertThatThrownBy(() -> p.readAdminOutputPage(OP_ID, 4L, 4))
+                .isInstanceOf(RequestRefusedException.class)
+                .extracting(ex -> ((RequestRefusedException) ex).code())
+                .isEqualTo(ExecutionErrorCode.OUTPUT_CAPTURE_FAILED);
+        }
+    }
 }

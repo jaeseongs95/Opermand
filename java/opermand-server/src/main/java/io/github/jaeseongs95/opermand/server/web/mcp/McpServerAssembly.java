@@ -18,10 +18,13 @@ import io.modelcontextprotocol.server.McpServerFeatures.SyncToolSpecification;
 import org.jspecify.annotations.NonNull;
 import org.springframework.ai.mcp.server.common.autoconfigure.properties.McpServerProperties;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.beans.factory.config.BeanPostProcessor;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.context.annotation.Import;
+import tools.jackson.core.StreamReadFeature;
+import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.json.JsonMapper;
 
 import io.github.jaeseongs95.opermand.app.capacity.ConfiguredTargets;
@@ -112,12 +115,32 @@ public class McpServerAssembly {
     }
 
     @Bean
+    public static BeanPostProcessor mcpServerJsonMapperCustomizer() {
+        return new BeanPostProcessor() {
+            @Override
+            public Object postProcessAfterInitialization(@NonNull Object bean, @NonNull String beanName) {
+                if (bean instanceof JsonMapper mapper && "mcpServerJsonMapper".equals(beanName)) {
+                    return mapper.rebuild()
+                        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+                        .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+                        .build();
+                }
+                return bean;
+            }
+        };
+    }
+
+    @Bean
     public List<SyncToolSpecification> mcpTools(
-        JsonMapper jsonMapper,
+        @Qualifier("mcpServerJsonMapper") JsonMapper jsonMapper,
         PublicToolDefinitions publicTools,
         UiToolDefinitions uiTools
     ) {
-        McpJsonMapper mcpJson = new JacksonMcpJsonMapper(jsonMapper);
+        JsonMapper strictMapper = jsonMapper.rebuild()
+            .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+            .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+            .build();
+        McpJsonMapper mcpJson = new JacksonMcpJsonMapper(strictMapper);
         List<SyncToolSpecification> all = new ArrayList<>(24);
         all.addAll(publicTools.specifications(mcpJson));
         all.addAll(uiTools.specifications(mcpJson));

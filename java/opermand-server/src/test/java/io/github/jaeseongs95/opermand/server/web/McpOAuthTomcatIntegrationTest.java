@@ -497,11 +497,11 @@ class McpOAuthTomcatIntegrationTest {
             // 8. Malformed percent-encoding and invalid UTF-8 on /oauth/token and /oauth/revoke -> 400 invalid_request
             String badPctCode = issueAuthorizationCode(basicClient.client().clientId().value(), verifierBasic);
             for (String malformedTokenBody : List.of(
-                "grant_type=authorization_code&grant_type=bad%GG&code=" + urlEncode(badPctCode)
+                "grant_type=bad%GG&code=" + urlEncode(badPctCode)
                     + "&redirect_uri=" + urlEncode(REDIRECT_URI)
                     + "&code_verifier=" + urlEncode(verifierBasic)
                     + "&resource=" + urlEncode(PUBLIC_URL),
-                "grant_type=authorization_code&grant_type=x%2&code=" + urlEncode(badPctCode)
+                "grant_type=x%2&code=" + urlEncode(badPctCode)
                     + "&redirect_uri=" + urlEncode(REDIRECT_URI)
                     + "&code_verifier=" + urlEncode(verifierBasic)
                     + "&resource=" + urlEncode(PUBLIC_URL),

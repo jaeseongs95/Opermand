@@ -666,6 +666,7 @@ export async function renderManagedTargetsPanel(
         textContent: t('targetDetachBtn'),
         onClick: () => {
           confirmRow.hidden = false;
+          cancelDetachBtn.focus?.();
         },
       });
       const confirmDetachBtn = el('button', {
@@ -681,6 +682,7 @@ export async function renderManagedTargetsPanel(
                 method: 'DELETE',
               });
               if (isStale()) return;
+              testResults.delete(tgt.id);
               const msg = t('targetDetachedMsg', { id: tgt.id });
               feedbackSlot.replaceChildren(alertBox(ALERT_TONE.SUCCESS, msg));
               showToast(msg, ALERT_TONE.SUCCESS);

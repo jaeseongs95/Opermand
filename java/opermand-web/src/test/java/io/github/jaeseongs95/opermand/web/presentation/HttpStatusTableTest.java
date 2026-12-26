@@ -23,7 +23,7 @@ import io.github.jaeseongs95.opermand.testing.VeridgerKind;
 
 /**
  * verifies {@link HttpStatusTable} maps every single {@link ErrorCode} constant across all 8 enums
- * (all 217 contract error codes) to an HTTP 4xx/5xx status with zero gaps.
+ * (all 216 contract error codes) to an HTTP 4xx/5xx status with zero gaps.
  */
 @VeridgerKind("UNIT")
 class HttpStatusTableTest {

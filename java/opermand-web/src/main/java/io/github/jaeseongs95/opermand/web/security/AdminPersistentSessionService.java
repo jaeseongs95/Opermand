@@ -415,7 +415,7 @@ public class AdminPersistentSessionService {
         AdminSessionFamily latest = rec != null ? store.findFamily(rec.familyId()).orElse(null) : null;
         if (revokeIfIneligible(latest, currentPolicy(), now) || !store.updateAuthTime(latest.familyId(), now, now)) {
             if (response != null) {
-                clearSessionCookie(response);
+                clearAllSessionCookies(response);
             }
             return Optional.empty();
         }

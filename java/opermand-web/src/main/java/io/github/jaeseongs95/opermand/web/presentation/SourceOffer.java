@@ -12,8 +12,17 @@ public record SourceOffer(String url) {
 
     public SourceOffer {
         Objects.requireNonNull(url, "url");
-        if (!url.startsWith("https://")) {
-            throw new IllegalArgumentException("SourceOffer url must use https://");
+        if (!url.startsWith("https://") || io.github.jaeseongs95.opermand.domain.text.Utf8Text.hasInvalidOrHiddenCharacters(url)) {
+            throw new IllegalArgumentException("SourceOffer url must use https:// without control or hidden characters");
+        }
+        java.net.URI parsed;
+        try {
+            parsed = java.net.URI.create(url);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("SourceOffer url must be a valid https:// URI", ex);
+        }
+        if (!"https".equalsIgnoreCase(parsed.getScheme()) || parsed.getHost() == null || parsed.getHost().isBlank()) {
+            throw new IllegalArgumentException("SourceOffer url must specify a host");
         }
     }
 

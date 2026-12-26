@@ -184,7 +184,7 @@ export async function renderHistoryView(root, { navigate = null, registerCleanup
       },
     });
     try {
-      const full = await apiRequest(`/api/${op.id}`, { signal: linked.signal });
+      const full = await apiRequest(`/api/${encodeURIComponent(op.id)}`, { signal: linked.signal });
       if (isStale() || dismissedByUser || seq !== inspectSeq) return;
       const outputSlot = el('div');
       const downloadSlot = el('div');
@@ -209,7 +209,7 @@ export async function renderHistoryView(root, { navigate = null, registerCleanup
       async function loadDownloadLink() {
         const curDlSeq = ++dlSeq;
         try {
-          const dl = await apiRequest(`/api/${full.id}/download`, { method: 'POST', signal: linked.signal });
+          const dl = await apiRequest(`/api/${encodeURIComponent(full.id)}/download`, { method: 'POST', signal: linked.signal });
           if (isStale() || dismissedByUser || seq !== inspectSeq || curDlSeq !== dlSeq) return;
           const label = full.fileName || dl.downloadUrl;
           if (!isSafeHttpOrRelativeUrl(dl.downloadUrl)) {
@@ -246,7 +246,7 @@ export async function renderHistoryView(root, { navigate = null, registerCleanup
           text = '';
         }
         try {
-          const page = await apiRequest(`/api/outputs/${full.id}?offset=${offset}&limit=4096&format=${format}`, { signal: outLinked.signal });
+          const page = await apiRequest(`/api/outputs/${encodeURIComponent(full.id)}?offset=${offset}&limit=4096&format=${encodeURIComponent(format)}`, { signal: outLinked.signal });
           if (isStale() || dismissedByUser || seq !== inspectSeq || curOutSeq !== outSeq) return;
           text = reset ? (page.text || '') : (text + (page.text || ''));
           offset = Number(page.nextOffset ?? offset);
@@ -510,6 +510,7 @@ export async function renderHistoryView(root, { navigate = null, registerCleanup
   } catch (err) {
     if (isAbortError(err) || isStale()) return;
     console.debug?.('Targets list unavailable for history filter', err);
+    statusSlot.replaceChildren(alertBox(ALERT_TONE.WARN, err?.message || t('requestFailed')));
   }
   if (!isStale()) {
     await loadAll();

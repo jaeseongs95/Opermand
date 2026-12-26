@@ -101,7 +101,12 @@ public class McpToolCatalog {
 
     private JsonNode readJson(String classpathLocation) {
         try {
-            String raw = new ClassPathResource(classpathLocation).getContentAsString(StandardCharsets.UTF_8);
+            byte[] bytes = new ClassPathResource(classpathLocation).getContentAsByteArray();
+            String raw = StandardCharsets.UTF_8.newDecoder()
+                .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                .decode(java.nio.ByteBuffer.wrap(bytes))
+                .toString();
             return jsonMapper.readTree(raw);
         } catch (IOException ex) {
             throw new UncheckedIOException("Failed to read MCP resource " + classpathLocation, ex);

@@ -166,7 +166,7 @@ export async function renderWorkView(
     inspectAbort = linked;
     statusSlot.replaceChildren();
     try {
-      const src = await apiRequest(`/api/${opId}/source`, { signal: linked.signal });
+      const src = await apiRequest(`/api/${encodeURIComponent(opId)}/source`, { signal: linked.signal });
       if (isStale() || myInspectSeq !== inspectSeq) return;
       closeInspector?.();
       closeInspector = mountInspectorPanel(detailSlot, {
@@ -259,17 +259,9 @@ export async function renderWorkView(
       }));
       return;
     }
-    const currentIds = new Set(items.map(op => op.id));
-    for (const promptId of [...activePrompts]) {
-      if (!currentIds.has(promptId)) {
-        activePrompts.delete(promptId);
-      }
-    }
-    for (const errId of [...activeErrors]) {
-      if (!currentIds.has(errId)) {
-        activeErrors.delete(errId);
-      }
-    }
+    // Rebuilding pendingSlot discards any mounted card prompt/error DOM nodes; clear tracking sets to stay in sync.
+    activePrompts.clear();
+    activeErrors.clear();
     const list = el('div');
     for (const op of items) {
       const shortId = op.id.slice(0, 12);
@@ -292,7 +284,7 @@ export async function renderWorkView(
         activePrompts.delete(op.id);
         activeErrors.delete(op.id);
         try {
-          await apiRequest(`/api/${op.id}/${DECISION_ACTION.APPROVE}`, { method: 'POST' });
+          await apiRequest(`/api/${encodeURIComponent(op.id)}/${DECISION_ACTION.APPROVE}`, { method: 'POST' });
           if (isStale()) return;
           showToast(t('approveSuccess', { id: shortId }), ALERT_TONE.SUCCESS);
           await load();
@@ -308,7 +300,7 @@ export async function renderWorkView(
         activePrompts.delete(op.id);
         activeErrors.delete(op.id);
         try {
-          await apiRequest(`/api/${op.id}/${DECISION_ACTION.DENY}`, { method: 'POST' });
+          await apiRequest(`/api/${encodeURIComponent(op.id)}/${DECISION_ACTION.DENY}`, { method: 'POST' });
           if (isStale()) return;
           showToast(t('denySuccess', { id: shortId }), ALERT_TONE.WARN);
           await load();
@@ -367,7 +359,7 @@ export async function renderWorkView(
       probeSession,
       reauth: reauthWithToken,
       retryFn: async () => {
-        await apiRequest(`/api/${opId}/${decisionAction}`, { method: 'POST' });
+        await apiRequest(`/api/${encodeURIComponent(opId)}/${decisionAction}`, { method: 'POST' });
         if (isStale()) return;
         activePrompts.delete(opId);
         showToast(

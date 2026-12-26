@@ -152,7 +152,7 @@ public class StartupFailureGuard {
                     PendingState state = readMarker();
                     String fileName = state.target().getFileName() != null ? state.target().getFileName().toString() : "";
                     if (fileName.endsWith(".jar")) {
-                        PortalReleaseUpdater.pruneOldBackups(state.target().getParent(), fileName, 2, state.backup());
+                        PortalReleaseUpdater.pruneOldBackups(state.target().getParent(), fileName, PortalReleaseUpdater.MAX_RETAINED_BACKUPS, state.backup());
                     }
                 } catch (IOException | IllegalArgumentException | UnsafeStorageException | UncheckedIOException ex) {
                     LOG.debug("Skipping JAR backup pruning while clearing pending marker '{}'", markerPath, ex);

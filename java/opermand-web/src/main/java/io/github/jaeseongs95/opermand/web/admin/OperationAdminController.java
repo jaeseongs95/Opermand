@@ -188,19 +188,23 @@ public class OperationAdminController {
             }
         };
 
+        boolean handedOff = false;
         try {
             BatchEvaluation initial = evaluateWatchBatch(normalized, authentication);
             if (waitMs == 0L || initial.anyChanged() || initial.waitMap().isEmpty()) {
-                releaseSlot.run();
                 DeferredResult<ResponseEntity<Envelope<WatchBatchResponse>>> immediate = new DeferredResult<>();
                 immediate.setResult(noStoreWatchResponse(initial.results(), false));
                 return immediate;
             }
 
-            return registerWatchDeferred(request, authentication, normalized, waitMs, initial, releaseSlot);
-        } catch (RuntimeException ex) {
-            releaseSlot.run();
-            throw ex;
+            DeferredResult<ResponseEntity<Envelope<WatchBatchResponse>>> deferred =
+                registerWatchDeferred(request, authentication, normalized, waitMs, initial, releaseSlot);
+            handedOff = true;
+            return deferred;
+        } finally {
+            if (!handedOff) {
+                releaseSlot.run();
+            }
         }
     }
 

@@ -46,6 +46,9 @@ public class DesktopAdminController {
     ) {
         DesktopAdminAction resolvedAction = DesktopAdminAction.fromWire(action)
             .orElseThrow(() -> new AdminApiException(HttpStatus.BAD_REQUEST, DesktopErrorCode.DESKTOP_INVALID_INPUT.name()));
+        if (resolvedAction.requiresStepUp()) {
+            helper.requireStepUp(request, authentication);
+        }
         helper.requireContentTypeAndEncoding(request, "application/json", false, AdminApiErrorCode.JSON_REQUIRED.wireCode());
         JsonNode body = helper.readJsonObject(
             request,
@@ -56,10 +59,7 @@ public class DesktopAdminController {
         if (body.has("ownerId")) {
             throw new AdminApiException(HttpStatus.BAD_REQUEST, DesktopErrorCode.DESKTOP_INVALID_INPUT.name());
         }
-        AdminPrincipal principal = helper.requirePrincipal(authentication);
-        if (resolvedAction.requiresStepUp()) {
-            helper.requireStepUp(request, authentication);
-        }
+        AdminPrincipal principal = helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
         String subject = switch (principal) {
             case AdminPrincipal.OwnerToken ignored -> "owner-token";
             case AdminPrincipal.OperatorToken ignored -> "operator-token";

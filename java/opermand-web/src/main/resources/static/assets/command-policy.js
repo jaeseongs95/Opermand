@@ -244,6 +244,7 @@ export function renderCommandPolicyPanel(
         },
       });
       removeActionNodes.push(confirmRemoveBtn, cancelRemoveBtn);
+      queueMicrotask(() => cancelRemoveBtn.focus?.());
     } else {
       removeActionNodes.push(el('button', {
         type: 'button',
@@ -297,6 +298,20 @@ export function renderCommandPolicyPanel(
       }
       if (rule.targetId !== undefined && typeof rule.targetId !== 'string') {
         return false;
+      }
+      if (rule.os !== undefined && rule.os !== null && typeof rule.os !== 'string') {
+        return false;
+      }
+      if (rule.profile !== undefined && rule.profile !== null && typeof rule.profile !== 'string') {
+        return false;
+      }
+      if (rule.sourceExecutionContract !== undefined && rule.sourceExecutionContract !== null && typeof rule.sourceExecutionContract !== 'string') {
+        return false;
+      }
+      for (const boolKey of ['allowAutoApproveUploads', 'allowAutoApproveDownloads', 'allowAutoApproveSudo', 'testServer']) {
+        if (rule[boolKey] !== undefined && rule[boolKey] !== null && typeof rule[boolKey] !== 'boolean') {
+          return false;
+        }
       }
       if (rule.commands !== undefined && rule.commands !== null
           && (!Array.isArray(rule.commands) || !rule.commands.every(c => typeof c === 'string'))) {

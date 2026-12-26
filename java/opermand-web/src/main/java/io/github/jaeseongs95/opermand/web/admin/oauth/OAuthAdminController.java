@@ -155,6 +155,7 @@ public final class OAuthAdminController {
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_DECISION, FIELD_CONSENT_ID), Set.of(FIELD_OWNER_ID));
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
 
         boolean approve = parseDecision(requireString(body, FIELD_DECISION));
         String ownerId = optionalString(body, FIELD_OWNER_ID, null);
@@ -204,6 +205,7 @@ public final class OAuthAdminController {
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_CLIENT_NAME, FIELD_REDIRECT_URIS), Set.of(FIELD_AUTH_METHOD));
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
 
         String clientName = requireString(body, FIELD_CLIENT_NAME);
         List<String> redirectUris = readStringArray(body.get(FIELD_REDIRECT_URIS));
@@ -230,6 +232,7 @@ public final class OAuthAdminController {
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(FIELD_CLIENT_NAME, FIELD_REDIRECT_URIS), Set.of());
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
 
         OAuthClientId clientId = parseClientId(rawClientId);
         String clientName = requireString(body, FIELD_CLIENT_NAME);
@@ -363,6 +366,7 @@ public final class OAuthAdminController {
         helper.requireNoQueryString(request, ERR_INVALID_INPUT);
         helper.requireStepUp(request, authentication);
         JsonNode body = readValidatedJsonBody(request, Set.of(), POLICY_FIELDS);
+        helper.reverifyPrincipal(request, authentication, AdminApiErrorCode.OWNER_REAUTH_REQUIRED.wireCode());
 
         OAuthRuntimePolicy cur = policyHolder.current();
         long accessTtl = readLongOrDefault(body, FIELD_ACCESS_TTL, cur.accessTokenTtl().toSeconds());

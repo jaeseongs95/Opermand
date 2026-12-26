@@ -67,7 +67,9 @@ public class LoginThrottle {
                 bucket.failures = 0;
                 bucket.blockedUntil = null;
             }
-            bucket.failures++;
+            if (bucket.failures < Integer.MAX_VALUE) {
+                bucket.failures++;
+            }
             bucket.lastAttemptAt = now;
             if (bucket.failures >= FAILURE_THRESHOLD) {
                 Duration delay = backoffFor(bucket.failures);

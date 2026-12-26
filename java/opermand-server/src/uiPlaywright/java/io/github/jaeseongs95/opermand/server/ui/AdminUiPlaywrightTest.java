@@ -464,7 +464,7 @@ class AdminUiPlaywrightTest {
                 page.locator("nav a[href='/preferences']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Preferences")).waitFor();
                 page.locator("#pref-theme").selectOption("dark");
-                Double primaryContrast = (Double) page.evaluate("""
+                double primaryContrast = ((Number) page.evaluate("""
                     () => {
                       const probe = document.createElement('button');
                       probe.className = 'btn';
@@ -484,9 +484,9 @@ class AdminUiPlaywrightTest {
                       probe.remove();
                       return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
                     }
-                    """);
+                    """)).doubleValue();
                 assertThat(primaryContrast).isGreaterThanOrEqualTo(4.5);
-                Double darkHoverContrast = (Double) page.evaluate("""
+                double darkHoverContrast = ((Number) page.evaluate("""
                     () => {
                       const parseRgb = str => str.match(/\\d+(\\.\\d+)?/g).slice(0, 3).map(Number);
                       const lum = ([r, g, b]) => {
@@ -507,14 +507,14 @@ class AdminUiPlaywrightTest {
                       probe.remove();
                       return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
                     }
-                    """);
+                    """)).doubleValue();
                 assertThat(darkHoverContrast).as("dark mode --accent-btn-hover contrast").isGreaterThanOrEqualTo(4.5);
                 page.locator("nav a[href='/bridge']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
-                Double darkTabCountContrast = (Double) page.evaluate("""
+                page.locator("#env-tab-general .env-tab-count").waitFor(new com.microsoft.playwright.Locator.WaitForOptions().setState(com.microsoft.playwright.options.WaitForSelectorState.ATTACHED));
+                double darkTabCountContrast = ((Number) page.evaluate("""
                     () => {
                       const badge = document.querySelector('#env-tab-general .env-tab-count');
-                      if (!badge) return -1;
                       const parseRgb = str => str.match(/\\d+(\\.\\d+)?/g).slice(0, 3).map(Number);
                       const lum = ([r, g, b]) => {
                         const ch = [r, g, b].map(v => {
@@ -528,7 +528,7 @@ class AdminUiPlaywrightTest {
                       const bg = lum(parseRgb(cs.backgroundColor));
                       return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
                     }
-                    """);
+                    """)).doubleValue();
                 assertThat(darkTabCountContrast).as("dark mode active .env-tab-count contrast").isGreaterThanOrEqualTo(4.5);
                 page.locator("nav a[href='/preferences']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Preferences")).waitFor();
@@ -552,10 +552,10 @@ class AdminUiPlaywrightTest {
                 assertThat(lightBgConfirmed).as("explicit light theme stays light under dark OS").isTrue();
                 page.locator("nav a[href='/bridge']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Bridge Environment")).waitFor();
-                Double lightTabCountContrast = (Double) page.evaluate("""
+                page.locator("#env-tab-general .env-tab-count").waitFor(new com.microsoft.playwright.Locator.WaitForOptions().setState(com.microsoft.playwright.options.WaitForSelectorState.ATTACHED));
+                double lightTabCountContrast = ((Number) page.evaluate("""
                     () => {
                       const badge = document.querySelector('#env-tab-general .env-tab-count');
-                      if (!badge) return -1;
                       const parseRgb = str => str.match(/\\d+(\\.\\d+)?/g).slice(0, 3).map(Number);
                       const lum = ([r, g, b]) => {
                         const ch = [r, g, b].map(v => {
@@ -569,7 +569,7 @@ class AdminUiPlaywrightTest {
                       const bg = lum(parseRgb(cs.backgroundColor));
                       return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
                     }
-                    """);
+                    """)).doubleValue();
                 assertThat(lightTabCountContrast).as("light mode active .env-tab-count contrast").isGreaterThanOrEqualTo(4.5);
                 page.locator("nav a[href='/preferences']").click();
                 page.locator("h1", new Page.LocatorOptions().setHasText("Preferences")).waitFor();
@@ -585,6 +585,7 @@ class AdminUiPlaywrightTest {
                     for (String route : List.of("/", "/history", "/servers", "/devices", "/sessions", "/oauth", "/reconciliation", "/bridge", "/updates", "/preferences")) {
                         page.locator("nav a[href='" + route + "']").click();
                         page.locator("#view-root h1").waitFor();
+                        page.waitForFunction("() => document.querySelectorAll('#view-root .loading-state').length === 0");
                         if ("/sessions".equals(route)) {
                             page.locator("#active-sessions-table tbody tr").first().waitFor();
                         }
@@ -1036,16 +1037,16 @@ class AdminUiPlaywrightTest {
                 inlineAlert.locator(".step-up-error [role='alert']").waitFor();
                 assertThat(stepUpInput.isVisible()).isTrue();
                 assertThat(stepUpVerifyBtn.isVisible()).isTrue();
-                for (int[] mobileVp : new int[][]{{320, 640}, {360, 640}}) {
-                    page.setViewportSize(mobileVp[0], mobileVp[1]);
+                for (int[] vp : new int[][]{{320, 640}, {360, 640}, {1024, 768}}) {
+                    page.setViewportSize(vp[0], vp[1]);
                     assertThat(page.locator(".toast-region").count())
-                        .as(".toast-region must exist while verifying overlap at %dx%d", mobileVp[0], mobileVp[1])
+                        .as(".toast-region must exist while verifying overlap at %dx%d", vp[0], vp[1])
                         .isGreaterThan(0);
                     assertThat(page.locator(".card-feedback .step-up-prompt").count())
-                        .as(".step-up-prompt must exist while verifying overlap at %dx%d", mobileVp[0], mobileVp[1])
+                        .as(".step-up-prompt must exist while verifying overlap at %dx%d", vp[0], vp[1])
                         .isGreaterThan(0);
                     assertThat(page.locator(".toast-region .toast").count())
-                        .as("active .toast must exist while verifying overlap at %dx%d", mobileVp[0], mobileVp[1])
+                        .as("active .toast must exist while verifying overlap at %dx%d", vp[0], vp[1])
                         .isGreaterThan(0);
                     Boolean toastClearOfStepUp = (Boolean) page.evaluate("""
                         () => {
@@ -1054,16 +1055,28 @@ class AdminUiPlaywrightTest {
                           if (!region || !prompt) return false;
                           const toasts = Array.from(region.querySelectorAll('.toast'));
                           if (toasts.length === 0) return false;
-                          const overlaps = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
-                          const regionRect = region.getBoundingClientRect();
-                          const input = prompt.querySelector("input[type='password']");
-                          const buttons = Array.from(prompt.querySelectorAll('button'));
-                          if (input && overlaps(regionRect, input.getBoundingClientRect())) return false;
-                          return buttons.every(btn => !overlaps(regionRect, btn.getBoundingClientRect()));
+                          const extraToast = toasts[0].cloneNode(true);
+                          extraToast.dataset.probe = '1';
+                          region.appendChild(extraToast);
+                          try {
+                            prompt.scrollIntoView({ block: 'center' });
+                            const overlaps = (a, b) => !(a.right <= b.left || a.left >= b.right || a.bottom <= b.top || a.top >= b.bottom);
+                            const regionRect = region.getBoundingClientRect();
+                            const input = prompt.querySelector("input[type='password']");
+                            const buttons = Array.from(prompt.querySelectorAll('button'));
+                            if (input && overlaps(regionRect, input.getBoundingClientRect())) return false;
+                            if (!buttons.every(btn => !overlaps(regionRect, btn.getBoundingClientRect()))) return false;
+                            window.scrollTo(0, 0);
+                            const topRegionRect = region.getBoundingClientRect();
+                            if (input && overlaps(topRegionRect, input.getBoundingClientRect())) return false;
+                            return buttons.every(btn => !overlaps(topRegionRect, btn.getBoundingClientRect()));
+                          } finally {
+                            extraToast.remove();
+                          }
                         }
                         """);
                     assertThat(toastClearOfStepUp)
-                        .as(".toast-region must not overlap .step-up-prompt controls at %dx%d", mobileVp[0], mobileVp[1])
+                        .as(".toast-region must not overlap .step-up-prompt controls after scrolling with multiple toasts at %dx%d", vp[0], vp[1])
                         .isTrue();
                 }
                 page.setViewportSize(390, 844);

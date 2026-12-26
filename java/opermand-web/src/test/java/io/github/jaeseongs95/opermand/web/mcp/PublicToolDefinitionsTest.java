@@ -226,6 +226,54 @@ class PublicToolDefinitionsTest {
     private final JsonMapper json = JsonMapper.builder().build();
     private final McpJsonMapper mcpJson = new JacksonMcpJsonMapper(json);
 
+    @org.junit.jupiter.api.BeforeEach
+    void authenticateOwner() {
+        var ctx = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+        ctx.setAuthentication(org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+            new OwnerId("owner"),
+            null,
+            List.of()
+        ));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(ctx);
+    }
+
+    @org.junit.jupiter.api.AfterEach
+    void clearSecurityContext() {
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+    }
+
+    @VeridgerCase("SSH_PORTAL-TC-INT-1173")
+    @Test
+    @DisplayName("McpToolSupport.resolveCallerOwner fails closed when unauthenticated or holding an unrecognized principal")
+    void resolveCallerOwnerFailsClosedWithoutAuthenticatedOwner() {
+        io.github.jaeseongs95.opermand.web.mcp.tool.McpToolSupport support = new io.github.jaeseongs95.opermand.web.mcp.tool.McpToolSupport();
+        org.springframework.security.core.context.SecurityContextHolder.clearContext();
+        assertThatThrownBy(support::resolveCallerOwner)
+            .isInstanceOf(io.github.jaeseongs95.opermand.domain.error.RequestRefusedException.class)
+            .extracting(ex -> ((io.github.jaeseongs95.opermand.domain.error.RequestRefusedException) ex).code())
+            .isEqualTo(RequestErrorCode.REQUEST_REFUSED);
+
+        var unknownCtx = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+        unknownCtx.setAuthentication(org.springframework.security.authentication.UsernamePasswordAuthenticationToken.authenticated(
+            "unexpected-string-principal", null, List.of()
+        ));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(unknownCtx);
+        assertThatThrownBy(support::resolveCallerOwner)
+            .isInstanceOf(io.github.jaeseongs95.opermand.domain.error.RequestRefusedException.class)
+            .extracting(ex -> ((io.github.jaeseongs95.opermand.domain.error.RequestRefusedException) ex).code())
+            .isEqualTo(RequestErrorCode.REQUEST_REFUSED);
+
+        var unauthCtx = org.springframework.security.core.context.SecurityContextHolder.createEmptyContext();
+        unauthCtx.setAuthentication(org.springframework.security.authentication.UsernamePasswordAuthenticationToken.unauthenticated(
+            new OwnerId("owner"), null
+        ));
+        org.springframework.security.core.context.SecurityContextHolder.setContext(unauthCtx);
+        assertThatThrownBy(support::resolveCallerOwner)
+            .isInstanceOf(io.github.jaeseongs95.opermand.domain.error.RequestRefusedException.class)
+            .extracting(ex -> ((io.github.jaeseongs95.opermand.domain.error.RequestRefusedException) ex).code())
+            .isEqualTo(RequestErrorCode.REQUEST_REFUSED);
+    }
+
     @VeridgerCase("SSH_PORTAL-TC-INT-0411")
     @Test
     @DisplayName("Covers submit command/source/download validation, Windows drive roots, target resolution, and source plan cleanup")
@@ -859,6 +907,22 @@ class PublicToolDefinitionsTest {
         return json.readTree(text);
     }
 
+    private final List<SimpleAsyncTaskScheduler> createdSchedulers = new ArrayList<>();
+
+    @org.junit.jupiter.api.AfterEach
+    void closeSchedulers() {
+        for (SimpleAsyncTaskScheduler s : createdSchedulers) {
+            s.close();
+        }
+        createdSchedulers.clear();
+    }
+
+    private SimpleAsyncTaskScheduler trackedScheduler() {
+        SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+        createdSchedulers.add(scheduler);
+        return scheduler;
+    }
+
     private void assertError(CallToolResult result, String expectedCode) {
         assertThat(result.isError()).isTrue();
         JsonNode body = textJson(result);
@@ -959,7 +1023,7 @@ class PublicToolDefinitionsTest {
             };
             AuditGate auditGate = new AuditGate(_ -> { });
             OutcomeAudit outcomeAudit = new OutcomeAudit(auditGate, journal, CLOCK);
-            SimpleAsyncTaskScheduler scheduler = new SimpleAsyncTaskScheduler();
+            SimpleAsyncTaskScheduler scheduler = trackedScheduler();
             OperationWrites writes = new OperationWrites(
                 journal,
                 new OperationEvents(_ -> { }),
@@ -1126,7 +1190,11 @@ class PublicToolDefinitionsTest {
 
     static List<McpTool> registeredPublicTools() {
         PublicToolDefinitionsTest holder = new PublicToolDefinitionsTest();
-        return holder.new Fixture(List.of(resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop()))).tools;
+        try {
+            return holder.new Fixture(List.of(resolvedTarget("default", TargetOs.LINUX, true, new DesktopSettings.NoDesktop()))).tools;
+        } finally {
+            holder.closeSchedulers();
+        }
     }
 
     private static ResolvedTarget resolvedTarget(String id, TargetOs os, boolean withSourceRuntime, DesktopSettings desktop) {

@@ -395,6 +395,7 @@ public class AdminSecurityAssembly {
                 if (!AdminPersistentSessionService.hasSessionCookie(request)
                     && !routes.sessionProbe().matches(request)
                     && !routes.staticResources().matches(request)
+                    && !routes.downloadCapability().matches(request)
                     && !routes.loginEndpoints().matches(request)
                     && !routes.oauthAuthorize().matches(request)) {
                     securityRefusal.write(response, WebLayerErrorCode.UNAUTHENTICATED);

@@ -187,6 +187,18 @@ class WindowsCredReadKeychainTest {
         assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
             new byte[] {(byte) 0xE2, (byte) 0x82, 0x41}
         )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-8");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0xFF, (byte) 0xFE, 0x41, 0x00, 0x42}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-16LE");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {(byte) 0xFF, (byte) 0xFE, 0x00, (byte) 0xD8, 0x41, 0x00}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-16LE");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {0x00, (byte) 0xD8, 0x00, 0x00, 0x41, 0x00}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-16LE");
+        assertThatThrownBy(() -> WindowsCredReadKeychain.decodeCredentialBlob(
+            new byte[] {0x00, (byte) 0xD8, 0x41, 0x00}
+        )).isInstanceOf(IllegalArgumentException.class).hasMessageContaining("UTF-16LE");
 
         java.util.concurrent.atomic.AtomicInteger freeCount = new java.util.concurrent.atomic.AtomicInteger();
         try (Arena arena = Arena.ofConfined()) {
